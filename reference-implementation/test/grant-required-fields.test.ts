@@ -186,13 +186,13 @@ async function updateSyntheticGrant(grantId: string, alter: (grant: JsonObject) 
     assert.equal(typeof saved, "string");
     const grant = JSON.parse(String(saved)) as JsonObject;
     alter(grant);
-    await postgresQuery("UPDATE grants SET grant_json = $1::jsonb WHERE grant_id = $2", [JSON.stringify(grant), grantId]);
+    await postgresQuery("UPDATE grants SET grant_digest = NULL, grant_json = $1::jsonb WHERE grant_id = $2", [JSON.stringify(grant), grantId]);
     return;
   }
   const row = getDb().prepare("SELECT grant_json FROM grants WHERE grant_id = ?").get(grantId) as { grant_json: string };
   const grant = JSON.parse(row.grant_json) as JsonObject;
   alter(grant);
-  getDb().prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?").run(JSON.stringify(grant), grantId);
+  getDb().prepare("UPDATE grants SET grant_digest = NULL, grant_json = ? WHERE grant_id = ?").run(JSON.stringify(grant), grantId);
 }
 
 test("persisted grant version, HTTP contract version and declaration revision are distinct", async () => {

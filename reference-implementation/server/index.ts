@@ -248,7 +248,7 @@ import {
   setConnectorSummaryReconcileObservationSink,
 } from "./connector-summary-read-model.ts";
 import { createConnectorSummaryReconcileObservationSink } from "./connector-summary-reconcile-observability.ts";
-import { closeDb, getDb, initDb } from "./db.ts";
+import { closeDb, flushSqliteCommits, getDb, initDb } from "./db.ts";
 import {
   collectDeploymentDiagnostics,
   probeDiskHeadroom,
@@ -4315,7 +4315,7 @@ export async function resolveGrantScopedStateGrant(connectorId: string, grantId:
                 client_id AS grant_client_id,
                 access_mode AS grant_access_mode,
                 expires_at AS grant_expires_at,
-                grant_json::text AS grant_json,
+                grant_json::text AS grant_json, grant_digest,
                 storage_binding_json::text AS storage_binding_json,
                 trace_id, scenario_id
          FROM grants
@@ -5036,6 +5036,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
     ...(testStartupPhaseProfilingEnabled() ? { __startupProfileNameForTest: "as" as const } : {}),
+  });
+  // An ended access, a delete request, a used code or a new token is on the disk before the reply that confirms it
+  // (Core, Lifecycle durability). Reads and introspection confirm nothing new, so they don't wait.
+  app.fastify.addHook("onSend", async (request) => {
+    if (request.method !== "GET" && request.method !== "HEAD" && request.routeOptions.url !== "/introspect") {
+      await flushSqliteCommits();
+    }
   });
   const reachabilityContract = opts.reachabilityContract ?? parseReachabilityContract();
   const hosted = opts.ownerExposurePosture?.hosted ?? reachabilityContractIsHosted(reachabilityContract);

@@ -87,6 +87,7 @@ import {
 } from "../../operations/rs-records-ingest/index.ts";
 import { canonicalConnectorKey } from "../connector-key.ts";
 import { HOSTED_INGEST_MAX_LINE_BYTES } from "../hosted-ingest-limits.ts";
+import { type PairwiseReadToken, pairwiseOwnerReadMap, parsePairwiseReadSelector } from "../pairwise-rs-identity.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
@@ -537,7 +538,7 @@ export interface MountRsMutationContext {
   // Capability: resolve the owner's connector instance namespace for storage routing
   readonly resolveOwnerConnectorNamespace: (
     req: RouteRequest,
-    connectorId: string,
+    connectorId: string | null,
     opts?: { allowStatuses?: readonly string[]; connectorInstanceId?: string | null }
   ) => Promise<ConnectorNamespaceLike>;
 
@@ -950,6 +951,38 @@ export function mountRsEventSubscriptions(app: AppLike, ctx: MountRsMutationCont
   );
 }
 
+interface OwnerDeleteTarget {
+  readonly connectorId: string | null;
+  readonly connectorInstanceId: string | null;
+  /** Why the request selects no account; thrown where the route reports a refused deletion. */
+  readonly refusal?: Error & { code?: string };
+}
+
+/**
+ * Which account an owner's delete acts on. `instance_id` (or `connection_id`, for a saved link) selects it by the
+ * handle that rows carry, by the same rule as a single-record read; the source then follows from the account. The
+ * stored-id alias `connector_instance_id` keeps working when neither is sent.
+ */
+async function resolveOwnerDeleteTarget(ctx: MountRsMutationContext, req: RouteRequest): Promise<OwnerDeleteTarget> {
+  const { connector_instance_id: storedIdAlias, ...query } = req.query;
+  const connectorId = canonicalizeConnectorId(ctx.resolveSingleConnectorIdQueryValue(query.connector_id));
+  const connectorInstanceId = ctx.resolveSingleConnectorIdQueryValue(storedIdAlias);
+  const namesAccount = Object.hasOwn(query, "instance_id") || Object.hasOwn(query, "connection_id");
+  if (!namesAccount && (connectorId || connectorInstanceId)) {
+    return { connectorId, connectorInstanceId };
+  }
+  try {
+    const { internalId } = parsePairwiseReadSelector(query, pairwiseOwnerReadMap(req.tokenInfo as PairwiseReadToken));
+    if (connectorInstanceId && connectorInstanceId !== internalId) {
+      throw Object.assign(new Error("Instance selectors must name the same instance"), { code: "invalid_request" });
+    }
+    const namespace = await ctx.resolveOwnerConnectorNamespace(req, connectorId, { connectorInstanceId: internalId });
+    return { connectorId: connectorId ?? namespace.connectorId, connectorInstanceId: internalId };
+  } catch (err) {
+    return { connectorId, connectorInstanceId: null, refusal: err as Error & { code?: string } };
+  }
+}
+
 // DELETE /v1/streams/:stream/records (polyfill mode only)
 //
 // Bulk-delete semantics live in the canonical `rs.records.delete_stream`
@@ -964,8 +997,7 @@ export function mountRsRecordsDeleteStream(app: AppLike, ctx: MountRsMutationCon
     ctx.requireToken,
     ctx.requireOwner,
     async (req: RouteRequest, res: RouteResponse) => {
-      const connectorId = canonicalizeConnectorId(ctx.resolveSingleConnectorIdQueryValue(req.query.connector_id));
-      const connectorInstanceId = ctx.resolveSingleConnectorIdQueryValue(req.query.connector_instance_id);
+      const { connectorId, connectorInstanceId, refusal } = await resolveOwnerDeleteTarget(ctx, req);
       const mutationContext = ctx.buildMutationContext(req, res, {
         connectorId,
         connectorInstanceId,
@@ -974,6 +1006,9 @@ export function mountRsRecordsDeleteStream(app: AppLike, ctx: MountRsMutationCon
         streamId: req.params.stream ?? null,
       });
       try {
+        if (refusal) {
+          throw refusal;
+        }
         let storageNamespace: ConnectorNamespaceLike | null = null;
         const dependencies: RecordsDeleteStreamDependencies = {
           deleteAllRecords: async (cid: string, streamName: string) => {
@@ -1060,8 +1095,7 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
     ctx.requireOwner,
     ctx.rejectUnsupportedCoreVersion,
     async (req: RouteRequest, res: RouteResponse) => {
-      const connectorId = canonicalizeConnectorId(ctx.resolveSingleConnectorIdQueryValue(req.query.connector_id));
-      const connectorInstanceId = ctx.resolveSingleConnectorIdQueryValue(req.query.connector_instance_id);
+      const { connectorId, connectorInstanceId, refusal } = await resolveOwnerDeleteTarget(ctx, req);
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       const requestedRecordId = req.params.id ?? "";
       const mutationContext = ctx.buildMutationContext(req, res, {
@@ -1073,6 +1107,9 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
         streamId: req.params.stream ?? null,
       });
       try {
+        if (refusal) {
+          throw refusal;
+        }
         let storageNamespace: ConnectorNamespaceLike | null = null;
         const dependencies: RecordsDeleteDependencies = {
           deleteRecord: async (cid: string, streamName: string, recordId: string) => {
@@ -1133,16 +1170,15 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
         });
         return res.status(204).end();
       } catch (err) {
-        return await ctx.rejectMutation(
-          res,
-          req,
-          mutationContext,
-          err as Error & {
-            code?: string;
-            trace_id?: string;
-            scenario_id?: string;
-          }
-        );
+        const error = err as Error & { code?: string; trace_id?: string; scenario_id?: string };
+        // Core has one code for a missing account selector on a single record, for a delete as for a read.
+        const refused =
+          error.code === "ambiguous_connector_instance"
+            ? Object.assign(new Error("instance_id is required when more than one record instance is available"), {
+                code: "invalid_request",
+              })
+            : error;
+        return await ctx.rejectMutation(res, req, mutationContext, refused);
       }
     }
   );

@@ -1571,7 +1571,7 @@ for (const scenario of [
         const row = getDb().prepare("SELECT grant_json FROM grants WHERE grant_id = ?")
           .get(member.grant_id) as { grant_json: string };
         const grant = JSON.parse(row.grant_json) as Record<string, unknown>;
-        getDb().prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?")
+        getDb().prepare("UPDATE grants SET grant_digest = NULL, grant_json = ? WHERE grant_id = ?")
           .run(JSON.stringify({ ...grant, [field]: value }), member.grant_id);
       }
       for (const member of members.slice(scenario.damaged, scenario.damaged + scenario.revoked)) {

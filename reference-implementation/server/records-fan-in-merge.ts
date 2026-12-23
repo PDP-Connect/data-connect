@@ -10,9 +10,11 @@
  * about engines or tokens: the order comes from a `FanInKeyRanker`, which
  * ranks sort keys exactly as the engine's own per-connection ORDER BY does.
  *
- * Global order is (engine key order, connection index, input position), in
- * the requested direction for the first two. The connection tie-break and the
- * input-position tie-break are defined here once for every engine.
+ * Global order is (sort value, connection index, primary key, input position),
+ * in the requested direction for the first three (Core §8 "Stable sort"). A
+ * stream without a sort field has one sort value, so its list goes connection
+ * by connection. The order of these parts is defined here once for every
+ * engine; each connection's own order is (sort value, primary key).
  *
  * A connection that may hold rows beyond its buffer contributes a blocking
  * frontier: once its buffer is used up, nothing ranked after that frontier is
@@ -24,12 +26,20 @@
 export type FanInOrder = "ASC" | "DESC";
 
 /**
+ * One key's place in the engine's per-connection ORDER BY: `value` by the sort
+ * value alone, `key` by the sort value and the primary key. Equals share a rank.
+ */
+export interface FanInKeyRank {
+  key: number;
+  value: number;
+}
+
+/**
  * Engine comparator. Returns one rank per key, aligned with `keys`, such that
- * a lower rank comes first in the engine's per-connection ORDER BY for
- * `order` and equal keys get equal ranks. Keys are the engine's own sort
+ * a lower rank comes first for `order`. Keys are the engine's own sort
  * positions; this module never looks inside them.
  */
-export type FanInKeyRanker = (keys: readonly unknown[], order: FanInOrder) => Promise<number[]>;
+export type FanInKeyRanker = (keys: readonly unknown[], order: FanInOrder) => Promise<FanInKeyRank[]>;
 
 /** A sort key and the canonical index of the connection it belongs to. */
 export interface FanInRowKey {
@@ -81,10 +91,13 @@ export async function rankFanInEntries(
   );
   const direction = order === "ASC" ? 1 : -1;
   const sorted = entries
-    .map((entry, index) => ({ binding: entry.binding, index, keyRank: keyRanks[index] ?? 0 }))
+    .map((entry, index) => ({ binding: entry.binding, index, rank: keyRanks[index] ?? { key: 0, value: 0 } }))
     .sort(
       (left, right) =>
-        left.keyRank - right.keyRank || (left.binding - right.binding) * direction || left.index - right.index
+        left.rank.value - right.rank.value ||
+        (left.binding - right.binding) * direction ||
+        left.rank.key - right.rank.key ||
+        left.index - right.index
     );
   const ranks = new Array<number>(entries.length);
   sorted.forEach(({ index }, rank) => {

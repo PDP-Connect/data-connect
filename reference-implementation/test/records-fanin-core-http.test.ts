@@ -284,8 +284,8 @@ async function pruneChangesThrough(ctx: Ctx, instanceId: string, version: number
 // A legitimately issued sync token for the current state (Core §4 two
 // cursor spaces). The RI's `beginning` bootstrap is the only way to obtain a
 // first token; Core does not yet specify one (review item S2).
-async function baselineToken(ctx: Ctx, token: string): Promise<string> {
-  const session = await traverse(ctx, token, { changes_since: "beginning", limit: 100 });
+async function baselineToken(ctx: Ctx, token: string, order?: "asc"): Promise<string> {
+  const session = await traverse(ctx, token, { changes_since: "beginning", limit: 100, ...(order && { order }) });
   assert.equal(typeof session.last.next_changes_since, "string");
   return String(session.last.next_changes_since);
 }
@@ -328,9 +328,21 @@ acceptance("F1/F2/F3 order, missing bucket and continuation across three granted
   ]) {
     const token = await grantToken(ctx, instanceIds);
     const asc = await traverse(ctx, token, { limit: 2, order: "asc" });
-    assert.deepEqual(asc.ids, [["a", "b"], ["c", "d"], ["e", "m"], ["n"]], "F1");
+    // Equal sort values, and records without one, follow the app's own handles (which differ per run), then the key.
+    const handleOf = (id: string) =>
+      String(asc.pages.flatMap((page) => page.data ?? []).find((record) => record.id === id)?.instance_id);
+    const aFirst = handleOf("a") < handleOf("b");
+    assert.deepEqual(
+      asc.ids,
+      aFirst ? [["a", "c"], ["b", "d"], ["e", "m"], ["n"]] : [["b", "a"], ["c", "d"], ["e", "n"], ["m"]],
+      "F1"
+    );
     const desc = await traverse(ctx, token, { limit: 2, order: "desc" });
-    assert.deepEqual(desc.ids, [["e", "d"], ["c", "b"], ["a", "n"], ["m"]], "F2");
+    assert.deepEqual(
+      desc.ids,
+      aFirst ? [["e", "d"], ["b", "c"], ["a", "n"], ["m"]] : [["e", "d"], ["c", "a"], ["b", "m"], ["n"]],
+      "F2"
+    );
     const byDefault = await traverse(ctx, token, { limit: 2 });
     assert.deepEqual(byDefault.ids, desc.ids, "F3: order defaults to desc");
   }
@@ -491,6 +503,7 @@ acceptance("D1/D2/D5/D7 change sessions follow Core order, freeze the horizon an
   await put(u, row("x", 5));
   const token = await grantToken(ctx, [a, b, e]);
   const t0 = await baselineToken(ctx, token);
+  const t0Asc = await baselineToken(ctx, token, "asc");
 
   await put(b, row("b", 10, "v2"));
   await put(a, row("a", 10, "v2"));
@@ -502,10 +515,17 @@ acceptance("D1/D2/D5/D7 change sessions follow Core order, freeze the horizon an
   // Connections follow the app's own handles, which differ per run; inside one the keys follow the asked order.
   assert.ok(["c,b|a", "a,c|b"].includes(changedIds(desc).map(String).join("|")), `D1 desc: ${JSON.stringify(changedIds(desc))}`);
 
+  // Core "Incremental sync": the order is part of the query a sync token belongs to.
+  for (const query of [{ changes_since: t0, order: "asc" }, { changes_since: t0Asc }, { changes_since: t0Asc, order: "desc" }]) {
+    const crossed = await read(ctx, token, query);
+    assert.equal(crossed.status, 400, JSON.stringify(query));
+    assert.deepEqual(errorOf(crossed), { code: "invalid_cursor", type: "invalid_request_error" });
+  }
+
   const asc = await traverse(
     ctx,
     token,
-    { changes_since: t0, limit: 2, order: "asc" },
+    { changes_since: t0Asc, limit: 2, order: "asc" },
     {
       afterPage: async (index) => {
         if (index === 0) {
@@ -536,7 +556,7 @@ acceptance("D1/D2/D5/D7 change sessions follow Core order, freeze the horizon an
 
   await put(a, { c: 10, id: "a", secret: "only-secret", v: "v2" });
   await put(b, { c: 10, id: "b", secret: "only-secret", v: "v2" });
-  const hiddenOnly = await traverse(ctx, token, { changes_since: t2, limit: 25 });
+  const hiddenOnly = await traverse(ctx, token, { changes_since: t2, limit: 25, order: "asc" });
   assert.deepEqual(changedIds(hiddenOnly), [[]], "D5: hidden-only changes are not visible");
   assert.equal(typeof hiddenOnly.last.next_changes_since, "string", "D5: next_changes_since still present");
 
@@ -591,7 +611,7 @@ acceptance("D3/D4 tombstones and missing-cursor changes page by primary key", as
   await put(b4, row("b", undefined));
   await put(b4, row("z", null));
   const token4 = await grantToken(ctx, [a4, b4, e4]);
-  const t4 = await baselineToken(ctx, token4);
+  const t4 = await baselineToken(ctx, token4, "asc");
   await put(a4, row("a", null, "v2"));
   await put(b4, row("b", undefined, "v2"));
   await put(b4, { id: "z" }, { op: "delete" });

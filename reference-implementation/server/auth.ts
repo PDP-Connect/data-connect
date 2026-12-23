@@ -81,7 +81,7 @@ import {
   readCoreSelectionMinimum,
   withFrozenRequiredFields,
 } from "./core-source-authorization.ts";
-import { getDb, runWithSqliteBusyRetry } from "./db.ts";
+import { fillSqliteGrantDigests, getDb, runWithSqliteBusyRetry } from "./db.ts";
 import {
   classifyGrantDeadline,
   derivePackageLifecycle,
@@ -101,6 +101,7 @@ import {
   mintAccessTokenId,
   storedAccessTokenId,
 } from "./stores/access-token-store.ts";
+import { grantDigest } from "../lib/grant-digest.ts";
 import { accessTokenFingerprint, accessTokenIdOf, deriveTokenAuditId, digestOfAccessTokenId } from "../lib/access-token-id.ts";
 import {
   base64UrlSha256,
@@ -111,7 +112,7 @@ import {
 } from "./oauth-substrate/primitives.ts";
 import { HostedMcpPackageCommitUnknown } from "./hosted-mcp-package-error.ts";
 import { requestedInstanceHandleSql, resolveRequestedInstanceHandles } from "./pairwise-identity.ts";
-import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
+import { fillPostgresGrantDigests, isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import { buildPendingConsentAuthorizationUrl, defaultAsBaseUrl } from "./consent-link.ts";
 import { compareRecordBounds, parseInstantParts, readBoundOfType } from "./record-filters.ts";
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
@@ -3122,6 +3123,10 @@ export function requirePersistedGrantState(row: DbRow = {}): {
     if (!isRecord(parsedGrant)) {
       throw buildGrantInvalidError();
     }
+    // A caller that did not read the digest is a mistake in this server, not a grant to serve unchecked.
+    if (row.grant_digest === undefined || (row.grant_digest !== null && row.grant_digest !== grantDigest(parsedGrant))) {
+      throw buildGrantInvalidError();
+    }
     let tokenBinding: { clientId: unknown; expiresAt: unknown; grantId: unknown; subjectId: unknown } | undefined;
     if (row.token_kind === "client") {
       tokenBinding = {
@@ -6064,8 +6069,8 @@ async function persistApprovedSingleGrantAtomically({
       await client.query(
         `INSERT INTO grants(
            grant_id, subject_id, client_id, storage_binding_json, grant_json,
-           trust_signal_json, access_mode, issued_at, expires_at, trace_id, scenario_id
-         ) VALUES($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11)`,
+           trust_signal_json, access_mode, issued_at, expires_at, trace_id, scenario_id, grant_digest
+         ) VALUES($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11, $12)`,
         [
           grantId,
           subjectId,
@@ -6078,6 +6083,7 @@ async function persistApprovedSingleGrantAtomically({
           expiresAt,
           traceContext.trace_id,
           traceContext.scenario_id ?? null,
+          grantDigest(grantJson),
         ]
       );
       const { tokenId } = await insertPostgresGrantToken(client, { clientId, expiresAt, grantId, subjectId });
@@ -6136,6 +6142,7 @@ async function persistApprovedSingleGrantAtomically({
       expiresAt,
       traceContext.trace_id,
       traceContext.scenario_id ?? null,
+      grantDigest(grantJson),
     ]);
     const { tokenId } = insertSqliteGrantTokenInCurrentTransaction({ clientId, expiresAt, grantId, subjectId });
     emitRawSpineEvent(consentApprovedEvent as SpineEventInput, db);
@@ -7610,10 +7617,11 @@ export async function moveSourceIdentityPostgres(client: PostgresTransactionClie
     webhookCollision.rows.length > 0 || webhookEventCollision.rows.length > 0
   );
   await client.query(
-    `UPDATE grants SET grant_json = jsonb_set(grant_json, '{source,id}', to_jsonb($2::text))
+    `UPDATE grants SET grant_digest = NULL, grant_json = jsonb_set(grant_json, '{source,id}', to_jsonb($2::text))
       WHERE grant_json->'source'->>'id' = $1 AND grant_json->'source'->>'kind' = 'connector'`,
     [move.from, move.to]
   );
+  await fillPostgresGrantDigests(client);
   await client.query(
     `UPDATE grant_package_members SET source_json = jsonb_set(source_json, '{id}', to_jsonb($2::text))
       WHERE source_json->>'id' = $1 AND source_json->>'kind' = 'connector'`,
@@ -7667,9 +7675,10 @@ export function moveSourceIdentitySqlite(move: SourceIdentityMove) {
   ).get(move.from, move.to);
   assertSourceIdentityMovable(move, sharing?.connector_id, collision !== undefined, webhookCollision !== undefined || webhookEventCollision !== undefined);
   db.prepare(
-    `UPDATE grants SET grant_json = json_set(grant_json, '$.source.id', ?)
+    `UPDATE grants SET grant_digest = NULL, grant_json = json_set(grant_json, '$.source.id', ?)
       WHERE json_extract(grant_json, '$.source.id') = ? AND json_extract(grant_json, '$.source.kind') = 'connector'`
   ).run(move.to, move.from);
+  fillSqliteGrantDigests(db);
   db.prepare(
     `UPDATE grant_package_members SET source_json = json_set(source_json, '$.id', ?)
       WHERE json_extract(source_json, '$.id') = ? AND json_extract(source_json, '$.kind') = 'connector'`
@@ -9944,8 +9953,8 @@ async function persistApprovedBatchRowsAtomically(input: {
         await client.query(
           `INSERT INTO grants(
              grant_id, subject_id, client_id, storage_binding_json, grant_json,
-             trust_signal_json, access_mode, issued_at, expires_at, trace_id, scenario_id
-           ) VALUES($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11)`,
+             trust_signal_json, access_mode, issued_at, expires_at, trace_id, scenario_id, grant_digest
+           ) VALUES($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11, $12)`,
           [
             child.grant.grant_id,
             input.subjectId,
@@ -9958,6 +9967,7 @@ async function persistApprovedBatchRowsAtomically(input: {
             child.grant.expires_at ?? null,
             input.traceContext.trace_id,
             input.traceContext.scenario_id ?? null,
+            grantDigest(child.grant),
           ]
         );
         const { tokenId } = await insertPostgresGrantToken(client, {
@@ -10106,6 +10116,7 @@ async function persistApprovedBatchRowsAtomically(input: {
         child.grant.expires_at ?? null,
         input.traceContext.trace_id,
         input.traceContext.scenario_id ?? null,
+        grantDigest(child.grant),
       ]);
       const { tokenId } = insertSqliteGrantTokenInCurrentTransaction({
         clientId: input.clientId,
@@ -10635,7 +10646,7 @@ async function resumeApprovedGrant(
   }
   const row = isPostgresStorageBackend()
     ? await pgOne<DbRow>(
-        `SELECT g.grant_id, g.grant_json::text AS grant_json
+        `SELECT g.grant_id, g.grant_json::text AS grant_json, g.grant_digest
            FROM grants g
           WHERE g.grant_id = $1 AND g.subject_id = $2 AND g.status = 'active'`,
         [pending.grant_id, subjectId]
@@ -11015,8 +11026,8 @@ const postgresGrantPackageStore: GrantPackageStore = {
     pgExec(
       `INSERT INTO grants(
          grant_id, subject_id, client_id, storage_binding_json, grant_json,
-         trust_signal_json, access_mode, issued_at, expires_at, trace_id, scenario_id
-       ) VALUES($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11)`,
+         trust_signal_json, access_mode, issued_at, expires_at, trace_id, scenario_id, grant_digest
+       ) VALUES($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11, $12)`,
       [
         grantId,
         subjectId,
@@ -11029,6 +11040,7 @@ const postgresGrantPackageStore: GrantPackageStore = {
         expiresAt,
         traceId,
         scenarioId,
+        grantDigest(grantJson),
       ]
     ),
   insertPackage: ({
@@ -11060,7 +11072,7 @@ const postgresGrantPackageStore: GrantPackageStore = {
       await postgresQuery<GrantPackageMemberRow>(
         `SELECT gm.package_id, gm.grant_id, gm.token_id, gm.source_json::text AS source_json,
               gm.status, gm.added_at, gm.revoked_at,
-              g.status AS grant_status, g.grant_json::text AS grant_json,
+              g.status AS grant_status, g.grant_json::text AS grant_json, g.grant_digest,
               g.grant_id AS persisted_grant_id, g.subject_id AS grant_subject_id,
               g.client_id AS grant_client_id, g.access_mode AS grant_access_mode,
               g.expires_at AS grant_expires_at,
@@ -11223,6 +11235,7 @@ const sqliteGrantPackageStore: GrantPackageStore = {
       expiresAt,
       traceId,
       scenarioId,
+      grantDigest(grantJson),
     ]),
   insertPackage: ({
     packageId,
@@ -11491,7 +11504,7 @@ const postgresTokenStore: TokenStore = {
                 g.client_id AS grant_client_id,
                 g.access_mode AS grant_access_mode,
                 g.expires_at AS grant_expires_at,
-                g.grant_json::text AS grant_json,
+                g.grant_json::text AS grant_json, g.grant_digest,
                 g.trace_id,
                 g.scenario_id,
                 gp.status AS package_status,
@@ -11927,6 +11940,7 @@ async function persistHostedPackageAtomically(input: {
     child.grant.expires_at ?? null,
     input.traceContext.trace_id,
     input.traceContext.scenario_id ?? null,
+    grantDigest(child.grant),
   ];
   const tokenInput = (child: PreparedHostedPackageChild) => ({
     clientId: input.clientId,
@@ -11974,8 +11988,8 @@ async function persistHostedPackageAtomically(input: {
         await client.query(
           `INSERT INTO grants(
              grant_id, subject_id, client_id, storage_binding_json, grant_json,
-             trust_signal_json, access_mode, issued_at, expires_at, trace_id, scenario_id
-           ) VALUES($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11)`,
+             trust_signal_json, access_mode, issued_at, expires_at, trace_id, scenario_id, grant_digest
+           ) VALUES($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11, $12)`,
           childParams(child)
         );
         child.token = (await insertPostgresGrantToken(client, tokenInput(child))).tokenId;
@@ -13825,7 +13839,7 @@ async function issuePostgresRefreshGrantAccessToken(
             client_id AS grant_client_id, access_mode AS grant_access_mode,
             expires_at AS grant_expires_at,
             access_mode, client_id, consumed, status, subject_id, trace_id, scenario_id,
-            grant_json::text AS grant_json,
+            grant_json::text AS grant_json, grant_digest,
             storage_binding_json::text AS storage_binding_json
        FROM grants
       WHERE grant_id = $1
@@ -14391,7 +14405,7 @@ async function loadGrantIssuanceRow(grantId: string): Promise<GrantIssuanceRow |
                 expires_at AS grant_expires_at,
                 grant_id, subject_id, client_id, access_mode, expires_at,
                 consumed, status, trace_id, scenario_id,
-                grant_json::text AS grant_json,
+                grant_json::text AS grant_json, grant_digest,
                 storage_binding_json::text AS storage_binding_json
            FROM grants WHERE grant_id = $1`,
         [grantId]
@@ -14762,7 +14776,7 @@ async function loadPostgresConsentExchangeGrant(
     const grantResult = await client.query<DbRow>(
       `SELECT grant_id AS persisted_grant_id, subject_id AS grant_subject_id,
               client_id AS grant_client_id, access_mode AS grant_access_mode,
-              expires_at AS grant_expires_at, status, grant_json::text AS grant_json,
+              expires_at AS grant_expires_at, status, grant_json::text AS grant_json, grant_digest,
               storage_binding_json::text AS storage_binding_json
        FROM grants
       WHERE grant_id = $1 AND status = 'active'
@@ -15673,7 +15687,7 @@ async function insertPostgresGrantToken(
             expires_at AS grant_expires_at,
             grant_id, subject_id, client_id, access_mode, expires_at,
             consumed, status, trace_id, scenario_id,
-            grant_json::text AS grant_json,
+            grant_json::text AS grant_json, grant_digest,
             storage_binding_json::text AS storage_binding_json
      FROM grants
      WHERE grant_id = $1
@@ -16311,7 +16325,7 @@ function readGrantForRevocation(grantId: string): Promise<GrantRevocationRow | n
                 client_id AS grant_client_id, access_mode AS grant_access_mode,
                 expires_at AS grant_expires_at,
                 grant_id, access_mode, expires_at,
-                grant_json::text AS grant_json,
+                grant_json::text AS grant_json, grant_digest,
                 storage_binding_json::text AS storage_binding_json
          FROM grants
          WHERE grant_id = $1`,
@@ -16348,7 +16362,7 @@ const APP_ACCESS_GRANT_COLUMNS_PG = `client_id, subject_id, status, trace_id, sc
                 client_id AS grant_client_id, access_mode AS grant_access_mode,
                 expires_at AS grant_expires_at,
                 grant_id, access_mode, expires_at,
-                grant_json::text AS grant_json,
+                grant_json::text AS grant_json, grant_digest,
                 storage_binding_json::text AS storage_binding_json`;
 
 function appAccessNotYoursError(what: string): AuthError {

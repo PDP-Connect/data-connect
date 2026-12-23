@@ -29,7 +29,7 @@ export async function readClientGrants(person: PersonScope, clientId: string): P
   const { personId } = requirePersonScope(person);
   const sql = `SELECT grant_id AS persisted_grant_id, subject_id AS grant_subject_id,
     client_id AS grant_client_id, access_mode AS grant_access_mode,
-    expires_at AS grant_expires_at, grant_json, storage_binding_json, status
+    expires_at AS grant_expires_at, grant_json, storage_binding_json, grant_digest, status
     FROM grants WHERE subject_id = ? AND client_id = ? AND status = 'active'`;
   if (isPostgresStorageBackend()) {
     return (await postgresQuery<GrantRow>(

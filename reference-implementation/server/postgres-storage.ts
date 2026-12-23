@@ -12,6 +12,7 @@
  * Spec: openspec/changes/add-postgres-runtime-storage/
  */
 
+import { grantDigestOrNull, UNRECORDED_GRANTS_SQL } from "../lib/grant-digest.ts";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { Client, type Pool as PgPool, Pool, type PoolClient, type QueryResultRow } from "pg";
@@ -2812,7 +2813,8 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         issued_at TEXT NOT NULL,
         expires_at TEXT,
         trace_id TEXT,
-        scenario_id TEXT
+        scenario_id TEXT,
+        grant_digest TEXT
       );
       ${GRANT_LIFECYCLE_SCHEMA}
       -- When this server got each report; a report stored before these columns has no such time.
@@ -2910,6 +2912,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         issuer TEXT NOT NULL
       );
       ALTER TABLE grants ADD COLUMN IF NOT EXISTS trust_signal_json JSONB;
+      ALTER TABLE grants ADD COLUMN IF NOT EXISTS grant_digest TEXT;
       CREATE INDEX IF NOT EXISTS idx_pg_grants_client_status
         ON grants(client_id, status, issued_at);
       -- Absent-only grant expiry: grants issued before that normalization
@@ -2919,7 +2922,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       -- JSON-null case so string expiries are never touched, and idempotent
       -- so repeated startups are no-ops.
       UPDATE grants
-        SET grant_json = grant_json - 'expires_at'
+        SET grant_json = grant_json - 'expires_at', grant_digest = NULL
         WHERE jsonb_typeof(grant_json->'expires_at') = 'null';
 
       CREATE TABLE IF NOT EXISTS tokens (
@@ -5006,6 +5009,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     await ensurePostgresMigrationLedger(client);
     await migratePostgresRetiredCollectionSourceField(client);
     await migratePostgresGrantRequiredFields(client);
+    await fillPostgresGrantDigests(client);
     await upgradePostgresStoredAccessTokens(client);
     await client.query(`ALTER TABLE acquisition_batches ADD COLUMN IF NOT EXISTS superseded_by_batch_id TEXT REFERENCES acquisition_batches(batch_id) ON DELETE SET NULL`);
     const batchIndex = await client.query<{ indexdef: string }>("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'idx_pg_acquisition_batches_owner_connector_artifact'");
@@ -9933,6 +9937,19 @@ async function migratePostgresRenamedConnectorIds(
   }
 }
 
+/** Records the check value of each grant that has none (see `lib/grant-digest.ts`). */
+export async function fillPostgresGrantDigests(client: Pick<PoolClient, "query">): Promise<void> {
+  const { rows } = await client.query<{ grant_id: string; grant_json: unknown }>(UNRECORDED_GRANTS_SQL);
+  for (const row of rows) {
+    // The guard keeps a value that another process recorded, or a grant it changed, since the read.
+    await client.query("UPDATE grants SET grant_digest = $1 WHERE grant_id = $2 AND grant_digest IS NULL AND grant_json = $3::jsonb", [
+      grantDigestOrNull(row.grant_json),
+      row.grant_id,
+      JSON.stringify(row.grant_json),
+    ]);
+  }
+}
+
 async function migratePostgresGrantRequiredFields(client: PoolClient): Promise<void> {
   await client.query("BEGIN");
   try {
@@ -9966,7 +9983,7 @@ async function migratePostgresGrantRequiredFields(client: PoolClient): Promise<v
       const requiredFor = retainedFieldsFor(row.grant_json, rows, issueData);
       const upgraded = rows.length === 0 && issueData === undefined ? empty : upgradeGrantRequiredFields(row.grant_json, requiredFor);
       if (upgraded === undefined) continue;
-      await client.query("UPDATE grants SET grant_json=$1::jsonb WHERE grant_id=$2", [upgraded, row.grant_id]);
+      await client.query("UPDATE grants SET grant_json=$1::jsonb, grant_digest=NULL WHERE grant_id=$2", [upgraded, row.grant_id]);
       for (const copy of copies.get(row.grant_id) ?? []) {
         const grant = upgradeGrantReplayCopy(copy.grant_json, row.grant_id, requiredFor);
         const response = upgradeGrantReplayResponse(copy.response_json, row.grant_id, requiredFor);

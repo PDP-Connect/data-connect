@@ -1031,7 +1031,7 @@ test("H1 uses the resolved display name, never the client_id URL", async () => {
   // server-consent.md item 1: verified apps show only the tone-colored word.
   assert.match(
     html,
-    /<p[^>]*data-approval-claim[^>]*><bdi>ChatGPT · verified at chatgpt\.com<\/bdi><\/p>/,
+    /<p[^>]*data-approval-claim[^>]*><bdi><bdi data-approval-claimed-name>ChatGPT<\/bdi> · verified at chatgpt\.com<\/bdi><\/p>/,
     "the trust line is concise and visually marked"
   );
   // The claim never widens past domain control. "Verified app" would be the
@@ -1063,7 +1063,7 @@ test("H1 names no app for a client with no distinct origin identity", async () =
   const html = await renderPicker(makeCaps(), { client: PREREGISTERED_CLIENT });
   // A name the client gave about itself, with nothing verified, is not the headline: it is under Who is asking.
   assert.match(html, /<h1[^>]*>An app wants to read data from 4 data sources<\/h1>/, "H1 names no unverified app");
-  assert.match(html, /Says it is Demo App\./);
+  assert.match(html, /Says it is <bdi data-approval-claimed-name>Demo App<\/bdi>\./);
 });
 
 test("the approval surface follows the console wording and order", async () => {
@@ -1078,7 +1078,7 @@ test("the approval surface follows the console wording and order", async () => {
     },
   });
   const titleIndex = html.indexOf("<h1><bdi>ChatGPT</bdi> wants to read data from 4 data sources</h1>");
-  const trustIndex = html.indexOf('ChatGPT · verified at chatgpt.com');
+  const trustIndex = html.indexOf('<bdi data-approval-claimed-name>ChatGPT</bdi> · verified at chatgpt.com');
   const sourceIndex = html.indexOf(`>${approvalLabels.read}</h2>`);
   const allowIndex = html.indexOf('name="decision" value="allow"');
   const refuseIndex = html.indexOf('name="decision" value="cancel"');

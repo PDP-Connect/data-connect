@@ -1591,7 +1591,7 @@ async function mutateGrantSource(grantId: string, mutate: (source: JsonRecord) =
   );
   grant.source = mutate(requireJsonRecord(grant.source, "persisted grant_json.source"));
 
-  getDb().prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?").run(JSON.stringify(grant), grantId);
+  getDb().prepare("UPDATE grants SET grant_digest = NULL, grant_json = ? WHERE grant_id = ?").run(JSON.stringify(grant), grantId);
 }
 
 // biome-ignore lint/suspicious/useAwait: Async callback preserves the dependency contract and rejection timing.
@@ -2671,7 +2671,7 @@ test("PDPP reference implementation integration", async (t) => {
         assert.equal(consentResp.status, 200);
         const consentHtml = await consentResp.text();
         assert.match(consentHtml, REGISTERED_LONGVIEW_SPOTIFY_TITLE);
-        assert.match(consentHtml, /Says it is Registered Longview\./);
+        assert.match(consentHtml, /Says it is <bdi data-approval-claimed-name>Registered Longview<\/bdi>\./);
         assert.doesNotMatch(consentHtml, REGEXP_30);
 
         const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, TEST_OWNER);
@@ -5006,7 +5006,7 @@ test("PDPP reference implementation integration", async (t) => {
         getDb()
           .prepare(`
         UPDATE grants
-        SET grant_json = ?,
+        SET grant_digest = NULL, grant_json = ?,
             storage_binding_json = ?
         WHERE grant_id = ?
       `)
@@ -5152,7 +5152,7 @@ test("PDPP reference implementation integration", async (t) => {
         getDb()
           .prepare(`
         UPDATE grants
-        SET grant_json = ?
+        SET grant_digest = NULL, grant_json = ?
         WHERE grant_id = ?
       `)
           .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
@@ -5252,7 +5252,7 @@ test("PDPP reference implementation integration", async (t) => {
         getDb()
           .prepare(`
         UPDATE grants
-        SET grant_json = ?
+        SET grant_digest = NULL, grant_json = ?
         WHERE grant_id = ?
       `)
           .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
@@ -5362,7 +5362,7 @@ test("PDPP reference implementation integration", async (t) => {
         getDb()
           .prepare(`
         UPDATE grants
-        SET grant_json = ?
+        SET grant_digest = NULL, grant_json = ?
         WHERE grant_id = ?
       `)
           .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
@@ -5453,7 +5453,7 @@ test("PDPP reference implementation integration", async (t) => {
         getDb()
           .prepare(`
         UPDATE grants
-        SET grant_json = ?
+        SET grant_digest = NULL, grant_json = ?
         WHERE grant_id = ?
       `)
           .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
@@ -5522,7 +5522,7 @@ test("PDPP reference implementation integration", async (t) => {
         getDb()
           .prepare(`
         UPDATE grants
-        SET grant_json = ?
+        SET grant_digest = NULL, grant_json = ?
         WHERE grant_id = ?
       `)
           .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
@@ -5586,7 +5586,7 @@ test("PDPP reference implementation integration", async (t) => {
         getDb()
           .prepare(`
         UPDATE grants
-        SET grant_json = ?
+        SET grant_digest = NULL, grant_json = ?
         WHERE grant_id = ?
       `)
           .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
@@ -6892,7 +6892,7 @@ test("PDPP reference implementation integration", async (t) => {
       getDb()
         .prepare(`
         UPDATE grants
-        SET grant_json = ?
+        SET grant_digest = NULL, grant_json = ?
         WHERE grant_id = ?
       `)
         .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
@@ -6943,7 +6943,7 @@ test("PDPP reference implementation integration", async (t) => {
         getDb()
           .prepare(`
         UPDATE grants
-        SET grant_json = ?
+        SET grant_digest = NULL, grant_json = ?
         WHERE grant_id = ?
       `)
           .run(JSON.stringify(malformedGrant), approved.grant.grant_id);

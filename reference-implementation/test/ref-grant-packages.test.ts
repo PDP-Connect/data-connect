@@ -681,7 +681,7 @@ test("package revoke still revokes an invalid stored child grant", async () => {
     assert.equal(typeof token, "string");
     assert.equal((await introspect(token)).active, true);
     getDb()
-      .prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?")
+      .prepare("UPDATE grants SET grant_digest = NULL, grant_json = ? WHERE grant_id = ?")
       .run('{"not":"a valid persisted grant"}', child.grant_id);
     const revoke = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
       body: JSON.stringify({ pdpp_disposition: "keep" }),

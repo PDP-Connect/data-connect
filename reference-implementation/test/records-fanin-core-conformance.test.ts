@@ -1041,7 +1041,8 @@ fanInCase("F3 multipart numeric keys keep one order through change cursors and t
     const ordinary = await traverse((p) => fanIn(f, f.bindings, PAIRS, f.grant(PAIRS), p), { limit: 1, order });
     assert.deepEqual(
       ids(ordinary),
-      (order === "asc" ? [2, 2, 10, 10] : [10, 10, 2, 2]).map((n) => JSON.stringify(["x", n]))
+      (order === "asc" ? [2, 10, 2, 10] : [10, 2, 10, 2]).map((n) => JSON.stringify(["x", n])),
+      "equal sort values go connection by connection"
     );
     const pages = await traverse((p) => fanIn(f, f.bindings, PAIRS, f.grant(PAIRS), p), {
       changes_since: "beginning",
@@ -1207,7 +1208,7 @@ fanInCase("review P3 omitted data primary keys use the full typed envelope key",
       const pages = await traverse((p) => fanIn(f, f.bindings, stream, f.grant(stream), p), { limit: 1, order });
       assert.deepEqual(
         ids(pages),
-        expected.flatMap((id) => [id, id]),
+        [...expected, ...expected],
         `${stream} ${order}: fan-in typed fallback`
       );
     }

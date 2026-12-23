@@ -14,7 +14,7 @@
 -- issued in one transaction share an added_at, so grant_id breaks the tie and
 -- makes the ordering total.
 SELECT gm.package_id, gm.grant_id, gm.token_id, gm.source_json, gm.status, gm.added_at, gm.revoked_at,
-       g.status AS grant_status, g.grant_json, g.storage_binding_json,
+       g.status AS grant_status, g.grant_json, g.grant_digest, g.storage_binding_json,
        g.grant_id AS persisted_grant_id, g.subject_id AS grant_subject_id,
        g.client_id AS grant_client_id, g.access_mode AS grant_access_mode,
        g.expires_at AS grant_expires_at,

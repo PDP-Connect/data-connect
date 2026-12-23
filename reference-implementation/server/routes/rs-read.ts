@@ -313,9 +313,13 @@ function recordListCursorContext(
 
 type RecordListCursorContext = ReturnType<typeof recordListCursorContext>;
 
-/** A sync token marks a point in time, so the next session may ask for another page order. */
+/**
+ * A sync token is bound to the order too (Core "Incremental sync"). The default order is written as null, as in the
+ * tokens handed out before the order was bound, so an app that never asked for an order goes on from the token it holds.
+ */
 function contextForKind(context: RecordListCursorContext, kind: RsCursorKind) {
-  return kind === "changes_since" ? { ...context, query: { ...context.query, order: null } } : context;
+  const { order } = context.query;
+  return kind === "changes_since" ? { ...context, query: { ...context.query, order: order === "desc" ? null : order } } : context;
 }
 
 function invalidPublicCursor(param: string): Error {

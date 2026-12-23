@@ -129,7 +129,7 @@ test("SQLite upgrades grants and their replay copies once using the issued conse
     initDb(path);
     assert.equal(readGrant("grant-old"), expected);
     assert.deepEqual(ledger(), migrated);
-    getDb().prepare("UPDATE grants SET grant_json=? WHERE grant_id='grant-old'").run(old);
+    getDb().prepare("UPDATE grants SET grant_digest = NULL, grant_json=? WHERE grant_id='grant-old'").run(old);
     closeDb();
 
     initDb(path);
@@ -192,7 +192,7 @@ test("PostgreSQL upgrades grants and their replay copies once using the issued c
         assert.deepEqual(attempt?.grant_json, upgraded("a-old", ["id"]));
         assert.deepEqual(JSON.parse(attempt?.response_json ?? "{}"), { grant: upgraded("a-old", ["id"]), token_type: "Bearer" });
 
-        await postgresQuery("UPDATE grants SET grant_json=$1::jsonb WHERE grant_id='a-old'", [JSON.stringify(grant("a-old"))]);
+        await postgresQuery("UPDATE grants SET grant_digest = NULL, grant_json=$1::jsonb WHERE grant_id='a-old'", [JSON.stringify(grant("a-old"))]);
         await bootstrapPostgresSchema();
         assert.deepEqual((await stored())[0], grant("a-old"), "a member lost after the upgrade is damage and stays visible");
       } finally {

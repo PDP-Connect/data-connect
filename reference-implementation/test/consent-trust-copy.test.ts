@@ -25,7 +25,7 @@ test("server approval headings and identity shorten a 500-character app name", (
     // Only the app whose address DataConnect verified is named in the headline; the other says "An app".
     assert.ok(html.includes(base === domainClient ? `<h1><bdi>${shortened}</bdi> wants to read` : "<h1>An app wants to read"));
     assert.match(html, /<p data-approval-claim><bdi>/);
-    assert.match(html, new RegExp(shortened + "(?: · verified at example.com|\\.)</bdi></p>"));
+    assert.match(html, new RegExp(`<bdi data-approval-claimed-name>${shortened}</bdi>(?: · verified at example.com|\\.)</bdi></p>`));
     assert.ok(!html.includes("W".repeat(60)));
   }
 });
@@ -116,7 +116,7 @@ test("the hosted approval names the selected return host, including loopback, an
   const render = (redirect_uri: string, client: typeof operatorClient | typeof domainClient) =>
     renderHostedMcpSourceSelection("owner", { redirect_uri }, "csrf", "DataConnect", caps, ui, { client, registeredRedirectUris: redirects });
   const publicHtml = await render(redirects[1]!, operatorClient);
-  assert.match(publicHtml, /Says it is Self-reported name\./);
+  assert.match(publicHtml, /Says it is <bdi data-approval-claimed-name>Self-reported name<\/bdi>\./);
   assert.match(publicHtml, /After you approve, you go back to chosen\.example\./);
   assert.doesNotMatch(publicHtml, /unused\.example/);
   const local = await render(redirects[2]!, operatorClient);
@@ -124,7 +124,7 @@ test("the hosted approval names the selected return host, including loopback, an
   assert.match(local, /Approve only if you started this yourself a moment ago\./);
   const localDocument = { ...domainClient, set_up_on_server: true };
   const configured = await render(redirects[1]!, localDocument);
-  assert.match(configured, /Example · set up on this server/);
+  assert.match(configured, /<bdi data-approval-claimed-name>Example<\/bdi> · set up on this server/);
   assert.doesNotMatch(configured, /Approve only if/);
 });
 

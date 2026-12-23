@@ -1650,6 +1650,15 @@ function headlineName(client: ConsentTrustFacts): string | null {
   return approvalHeadlineName(consentTrustFacts(client));
 }
 
+/** The claim as one sentence, with the app's own name set apart in it, so a name cannot reorder or pass for the words around it. */
+function renderClaimWithName(claim: string, name: string | null | undefined, ui: ConsentUiRenderer): string {
+  const at = name ? claim.indexOf(name) : -1;
+  if (!name || at < 0) {
+    return ui.escapeHtml(claim);
+  }
+  return `${ui.escapeHtml(claim.slice(0, at))}<bdi data-approval-claimed-name>${ui.escapeHtml(name)}</bdi>${ui.escapeHtml(claim.slice(at + name.length))}`;
+}
+
 export function renderSingleConsentIdentity(
   client: ConsentTrustFacts & Partial<Pick<ConsentClientDisplay, "policyLinks">>,
   ui: ConsentUiRenderer,
@@ -1665,7 +1674,7 @@ export function renderSingleConsentIdentity(
   // How far this server checked the app, for a reader of the page that is not a person.
   const authored = [claims, renderConsentPolicyLinks(client.policyLinks, ui)].join("");
   const trust = client.isUnverified ? "unverified" : client.verifiedDomain ? "domain" : "operator";
-  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><h2 class="pdpp-title">${approvalLabels.identity}</h2><div data-approval-identity data-approval-app-trust="${trust}"><p data-approval-claim><bdi>${ui.escapeHtml(identity.title)}</bdi></p>${factsLine}${warning}${authored ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${authored}</div>` : ""}</div></section>`;
+  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><h2 class="pdpp-title">${approvalLabels.identity}</h2><div data-approval-identity data-approval-app-trust="${trust}"><p data-approval-claim><bdi>${renderClaimWithName(identity.title, client.displayName, ui)}</bdi></p>${factsLine}${warning}${authored ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${authored}</div>` : ""}</div></section>`;
 }
 
 export { approvalDuration as consentAccessWords } from "@pdpp/display";

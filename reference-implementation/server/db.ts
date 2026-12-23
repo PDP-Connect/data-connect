@@ -21,9 +21,11 @@
  * call sites to hoist statements to module scope.
  */
 
+import { grantDigestOrNull, UNRECORDED_GRANTS_SQL } from "../lib/grant-digest.ts";
 import { parseRecordInstantKeyBigInt } from "./record-filters.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { type FileHandle, open } from "node:fs/promises";
 import { dirname } from "node:path";
 import { personDayWindow } from "@pdpp/display/date-words";
 import { load as loadSqliteVec } from "sqlite-vec";
@@ -81,6 +83,7 @@ interface SqliteStatement {
 }
 
 interface SqliteDatabase {
+  readonly name: string;
   close: () => SqliteDatabase;
   exec: (source: string) => SqliteDatabase;
   function: (name: string, options: { deterministic?: boolean }, fn: (...args: unknown[]) => unknown) => SqliteDatabase;
@@ -325,6 +328,32 @@ export function getDb(): DatabaseHandle {
 
 export function getSqliteStoreCacheIdentity(): string {
   return sqliteStoreCacheIdentity;
+}
+
+/**
+ * Puts every committed SQLite change on the disk. With `synchronous = NORMAL` a commit is in the write-ahead log but
+ * not yet flushed, so a power cut can lose it. Flushing the log covers each earlier commit, as `synchronous = FULL`
+ * does, without making each commit of a sync pay for it. PostgreSQL and in-memory databases have nothing to flush here.
+ */
+export async function flushSqliteCommits(): Promise<void> {
+  const path = db?.name;
+  if (!path || path === ":memory:") {
+    return;
+  }
+  let log: FileHandle;
+  try {
+    log = await open(`${path}-wal`, "r+");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return;
+    }
+    throw error;
+  }
+  try {
+    await log.datasync();
+  } finally {
+    await log.close();
+  }
 }
 
 /**
@@ -1004,7 +1033,8 @@ CREATE TABLE IF NOT EXISTS grants (
   issued_at      TEXT NOT NULL,
   expires_at     TEXT,
   trace_id       TEXT,
-  scenario_id    TEXT
+  scenario_id    TEXT,
+  grant_digest   TEXT
 );
 
 ${GRANT_LIFECYCLE_SCHEMA}
@@ -6668,6 +6698,15 @@ function migrateSpineEventsConnectorInstanceIdBackfill(
   return result;
 }
 
+/** Records the check value of each grant that has none (see `lib/grant-digest.ts`). */
+export function fillSqliteGrantDigests(db: Pick<SqliteDatabase, "prepare">): void {
+  const record = db.prepare("UPDATE grants SET grant_digest = ? WHERE grant_id = ?");
+  for (const row of db.prepare(UNRECORDED_GRANTS_SQL).all<{ grant_id: string; grant_json: string }>()) {
+    const digest = grantDigestOrNull(row.grant_json);
+    if (digest !== null) record.run(digest, row.grant_id);
+  }
+}
+
 /**
  * Permissions stored before `required_fields` existed get it once, from the source description the person approved.
  * A row that loses the member later is damaged, not old, so the COMPLETE receipt keeps this from hiding it.
@@ -6678,7 +6717,7 @@ function migrateGrantRequiredFields(raw: SqliteDatabase): void {
       .get(GRANT_REQUIRED_FIELDS_MIGRATION_ID)) return;
     const evidence = raw.prepare(GRANT_REQUIRED_FIELDS_EVIDENCE_SQL);
     const issuance = raw.prepare(GRANT_REQUIRED_FIELDS_ISSUANCE_SQL);
-    const updateGrant = raw.prepare("UPDATE grants SET grant_json=? WHERE grant_id=?");
+    const updateGrant = raw.prepare("UPDATE grants SET grant_json=?, grant_digest=NULL WHERE grant_id=?");
     const attempts = raw.prepare("SELECT id, grant_id, grant_json, response_json FROM agent_connect_attempts WHERE grant_id IS NOT NULL");
     const updateAttempt = raw.prepare("UPDATE agent_connect_attempts SET grant_json=COALESCE(?,grant_json), response_json=COALESCE(?,response_json) WHERE id=?");
     type Attempt = { id: string; grant_id: string; grant_json: string | null; response_json: string | null };
@@ -7289,6 +7328,7 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   // introspection rejects this credential family without a session.
   addColumnIfMissing(raw, "tokens", "owner_session_id_hash", "TEXT");
   addColumnIfMissing(raw, "tokens", "internal_owner_bearer", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "grants", "grant_digest", "TEXT");
   raw.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_live_owner_session
     ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = 0`);
   raw.exec(
@@ -7322,7 +7362,7 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   }
   raw.exec(`
     UPDATE grants
-       SET grant_json = json_remove(grant_json, '$.expires_at')
+       SET grant_json = json_remove(grant_json, '$.expires_at'), grant_digest = NULL
      WHERE json_valid(grant_json)
        AND json_type(grant_json, '$.expires_at') = 'null';
   `);
@@ -7776,6 +7816,7 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
   // first, then `data.connection_id`.
   migrateSpineEventsConnectorInstanceIdBackfill(scope, raw, opts);
   migrateGrantRequiredFields(raw);
+  fillSqliteGrantDigests(raw);
   upgradeSqliteStoredAccessTokens(raw);
   migrateRetiredCollectionSourceField(raw);
   migrateRunHistoryDeviceRunProvenance(scope, raw);

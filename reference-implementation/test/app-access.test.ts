@@ -707,7 +707,7 @@ test("a multi-connection permission attributes reads to the right connection and
     };
     const grant = JSON.parse(row.grant_json);
     grant.streams[0].instance_ids.push("cin_other");
-    db.prepare("UPDATE grants SET grant_json=? WHERE grant_id='in_force'").run(JSON.stringify(grant));
+    db.prepare("UPDATE grants SET grant_digest = NULL, grant_json=? WHERE grant_id='in_force'").run(JSON.stringify(grant));
     await spine.emitSpineEvent({
       event_type: "disclosure.served",
       grant_id: "in_force",

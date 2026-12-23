@@ -288,13 +288,13 @@ test("source declaration snapshot survives same-version replacement and deletion
       const malformedGrant = structuredClone(approved.grant) as Record<string, unknown>;
       malformedGrant[mutation.field] = mutation.value;
       getDb()
-        .prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?")
+        .prepare("UPDATE grants SET grant_digest = NULL, grant_json = ? WHERE grant_id = ?")
         .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
       // biome-ignore lint/performance/noAwaitInLoops: each mutation must be restored before the next persisted-row probe.
       assert.equal((await introspect(approved.token)).active, false, `tampered ${mutation.field} must fail closed`);
     }
     getDb()
-      .prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?")
+      .prepare("UPDATE grants SET grant_digest = NULL, grant_json = ? WHERE grant_id = ?")
       .run(persistedGrantJson, approved.grant.grant_id);
 
     getDb().prepare("UPDATE tokens SET client_id = ? WHERE token_id = ?").run("client_tampered", accessTokenIdOf(approved.token));
@@ -335,6 +335,7 @@ test("source declaration snapshot survives same-version replacement and deletion
                        access_mode AS grant_access_mode,
                        expires_at AS grant_expires_at,
                        grant_json,
+                       grant_digest,
                        storage_binding_json
                 FROM grants
                 WHERE grant_id = ?`)
@@ -901,7 +902,7 @@ test("private hosted wildcard expansion preserves the chosen instance across eve
     const foreignChildGrant = structuredClone(originalChildGrant);
     foreignChildGrant.subject = { id: "owner_foreign" };
     getDb()
-      .prepare("UPDATE grants SET subject_id = ?, grant_json = ? WHERE grant_id = ?")
+      .prepare("UPDATE grants SET grant_digest = NULL, subject_id = ?, grant_json = ? WHERE grant_id = ?")
       .run("owner_foreign", JSON.stringify(foreignChildGrant), memberRow.grant_id);
     getDb().prepare("UPDATE tokens SET subject_id = ? WHERE token_id = ?").run("owner_foreign", memberRow.token_id);
     const foreignMemberAccess = (await getGrantPackageAccess(packageId)) as { members?: unknown[] } | null;
@@ -911,7 +912,7 @@ test("private hosted wildcard expansion preserves the chosen instance across eve
       "a valid child bound to another subject cannot be exposed through this package"
     );
     getDb()
-      .prepare("UPDATE grants SET subject_id = ?, grant_json = ? WHERE grant_id = ?")
+      .prepare("UPDATE grants SET grant_digest = NULL, subject_id = ?, grant_json = ? WHERE grant_id = ?")
       .run("owner_local", JSON.stringify(originalChildGrant), memberRow.grant_id);
     getDb().prepare("UPDATE tokens SET subject_id = ? WHERE token_id = ?").run("owner_local", memberRow.token_id);
     assert.equal(

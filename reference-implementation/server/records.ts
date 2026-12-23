@@ -4116,21 +4116,26 @@ function sqliteRecordOrder(manifestStream: ManifestStream | null | undefined, or
       }
     );
   }
+  const sortValueTerms = [...terms];
   primaryKeyColumns.forEach((column, index) => {
     terms.push({ sql: column, order, value: (position) => position?.primary_key?.[index] ?? null });
   });
-  return {
-    primaryKeyColumns,
-    orderByParts: terms.map((term) => `${term.sql} ${term.order}`),
-    compare(left: LogicalPosition | null | undefined, right: LogicalPosition | null | undefined): number {
-      for (const term of terms) {
+  const compareBy =
+    (by: typeof terms) =>
+    (left: LogicalPosition | null | undefined, right: LogicalPosition | null | undefined): number => {
+      for (const term of by) {
         const cmp = compareSqliteSqlValues(term.value(left), term.value(right));
         if (cmp) {
           return cmp * (term.order === "ASC" ? 1 : -1);
         }
       }
       return 0;
-    },
+    };
+  return {
+    primaryKeyColumns,
+    orderByParts: terms.map((term) => `${term.sql} ${term.order}`),
+    compare: compareBy(terms),
+    compareSortValue: compareBy(sortValueTerms),
     seek(position: LogicalPosition): { binds: BindValue[]; sql: string } {
       const binds: BindValue[] = [];
       const branches = terms.map((term, index) => {
@@ -7788,13 +7793,18 @@ function compareSqliteSqlValues(left: unknown, right: unknown): number {
 function sqliteFanInRanker(manifestStream: ManifestStream | null): FanInKeyRanker {
   const inSql = classifyCursorFieldSqlSupport(manifestStream).supported;
   return (keys, order) => {
-    const compare = inSql
-      ? sqliteRecordOrder(manifestStream, order).compare
-      : (left: LogicalPosition | null, right: LogicalPosition | null) =>
-          compareLogicalPositions(left, right, manifestStream, order);
-    return Promise.resolve(
-      denseRanks(keys, (left, right) => compare(left as LogicalPosition | null, right as LogicalPosition | null))
-    );
+    const { compare, compareSortValue } = inSql
+      ? sqliteRecordOrder(manifestStream, order)
+      : {
+          compare: (left: LogicalPosition | null, right: LogicalPosition | null) =>
+            compareLogicalPositions(left, right, manifestStream, order),
+          compareSortValue: (left: LogicalPosition | null, right: LogicalPosition | null) =>
+            compareCursorField(left, right, manifestStream, order === "ASC" ? 1 : -1),
+        };
+    const ranksBy = (by: typeof compare) =>
+      denseRanks(keys, (left, right) => by(left as LogicalPosition | null, right as LogicalPosition | null));
+    const values = ranksBy(compareSortValue);
+    return Promise.resolve(ranksBy(compare).map((key, index) => ({ key, value: values[index] ?? 0 })));
   };
 }
 
@@ -8096,8 +8106,8 @@ async function respondFanInChanges(
  *
  * Under fan-in the combined list keeps the single-connection contract (see
  * "Multi-connection read" above): `limit` bounds the combined page, records
- * follow the backend's `(cursor_field, primary_key)` order with a connection
- * tie-break, `next_cursor` continues the traversal with only the Core
+ * follow Core's `(cursor_field, instance_id, primary_key)` order,
+ * `next_cursor` continues the traversal with only the Core
  * parameters, and `changes_since` sessions keep one horizon per connection.
  *
  * `meta.count` is summed across bindings only when every binding produced an
@@ -8149,9 +8159,11 @@ export async function queryRecordsAcrossBindings(
   const scope = fanInTokenScope(ordered, grant, stream, opts);
   const pub: FanInPublicRead = {
     extraWarnings,
-    // A page resumes connection by connection, so its cursor holds only for this reading order.
+    // A page resumes connection by connection, so its cursor holds only for this reading order. `tie` refuses a
+    // cursor from before connections came ahead of keys: resuming it in this order could skip records.
     query: {
       ...fanInQueryShape(requestParams, order),
+      tie: "connection",
       connections: ordered.map((binding) => binding.connectorInstanceId),
     },
     read: {

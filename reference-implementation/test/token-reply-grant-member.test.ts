@@ -14,7 +14,7 @@ import "./helpers/configured-console-origin.ts";
 import test from "node:test";
 import { exchangeOAuthRefreshToken, getGrantPackageAccess, introspect, revokeGrant } from "../server/auth.ts";
 import { __setCrashPointHookForTest } from "../server/crash-point.ts";
-import { getDb } from "../server/db.ts";
+import { fillSqliteGrantDigests, getDb } from "../server/db.ts";
 import {
   closeServer,
   completeMultiSourcePackageFlow,
@@ -313,6 +313,7 @@ async function signedInWithRefreshToken() {
   });
   assert.equal(first.status, 200, JSON.stringify(first.body));
   return {
+    accessToken: first.body.access_token as string,
     clientId: client.client_id,
     close: () => closeServer(server),
     grantId: first.body.grant_id as string,
@@ -458,7 +459,7 @@ test("a renewal the rotation would refuse never runs the projection", async () =
         const document = JSON.parse(stored.grant_json) as Record<string, unknown>;
         document.access_mode = "single_use";
         getDb()
-          .prepare("UPDATE grants SET access_mode = 'single_use', consumed = 1, grant_json = ? WHERE grant_id = ?")
+          .prepare("UPDATE grants SET grant_digest = NULL, access_mode = 'single_use', consumed = 1, grant_json = ? WHERE grant_id = ?")
           .run(JSON.stringify(document), app.grantId);
       } else if (how === "ended grant, refresh row still active") {
         getDb().prepare("UPDATE grants SET status = 'revoked' WHERE grant_id = ?").run(app.grantId);
@@ -553,5 +554,29 @@ test("a token that covers several grants lists each one as its own element, at s
     await assertResolved(after.body, [kept]);
   } finally {
     await closeServer(server);
+  }
+});
+
+test("a stored grant that was widened on its own is not active, not renewed, and not repaired at the next start", async () => {
+  const app = await signedInWithRefreshToken();
+  try {
+    const db = getDb();
+    const { grant_digest: issued } = db.prepare("SELECT grant_digest FROM grants WHERE grant_id = ?").get(app.grantId) as { grant_digest: string };
+    assert.match(issued, /^[0-9a-f]{64}$/, "a grant is issued with its check value");
+    assert.equal((await introspect(app.accessToken)).active, true, "the grant as issued");
+    db.prepare("UPDATE grants SET grant_json = json_insert(grant_json, '$.streams[0].fields[#]', 'a_field_nobody_approved') WHERE grant_id = ?").run(app.grantId);
+    fillSqliteGrantDigests(db);
+    assert.notEqual((await introspect(app.accessToken)).active, true);
+    const renewed = await app.post({ client_id: app.clientId, grant_type: "refresh_token", refresh_token: app.refreshToken });
+    assert.ok(renewed.status >= 400 && renewed.status < 500, JSON.stringify(renewed.body));
+    assert.equal(renewed.body.access_token, undefined);
+
+    // A grant stored before the column existed gets its value once.
+    db.prepare("UPDATE grants SET grant_json = json_remove(grant_json, '$.streams[0].fields[#-1]'), grant_digest = NULL WHERE grant_id = ?").run(app.grantId);
+    fillSqliteGrantDigests(db);
+    assert.equal((db.prepare("SELECT grant_digest FROM grants WHERE grant_id = ?").get(app.grantId) as { grant_digest: string }).grant_digest, issued);
+    assert.equal((await introspect(app.accessToken)).active, true);
+  } finally {
+    await app.close();
   }
 });

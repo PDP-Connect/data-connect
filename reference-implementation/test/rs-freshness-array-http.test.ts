@@ -82,7 +82,9 @@ test("the stream list gives an app one freshness entry per instance of the grant
 			assert.deepEqual(Object.keys(entry).sort(), ["instance_id", "last_success_at"], "no failure time, no other member");
 		}
 	}
-	const top = rowsOf(reply).find((row) => row.name === "top_artists" && row.instance_id === CLIENT_A) as Record<string, unknown>;
+	const tops = rowsOf(reply).filter((row) => row.name === "top_artists");
+	assert.equal(tops.length, 1, "a stream that two instances hold is listed once");
+	const top = tops[0] as Record<string, unknown>;
 	const seen = byHandle(entriesOf(top));
 	// The success of the hour still open is not shown; the older one, in an interval that has ended, is, cut to its hour.
 	assert.equal(seen.get(CLIENT_A)?.last_success_at, OLD_SUCCESS_SHOWN);
@@ -120,7 +122,7 @@ test("the owner gets an array too: the owner's handles, as on records, exact tim
 		assert.equal(reply.status, 200, reply.text);
 		const holder = path.startsWith("/v1/streams/top_artists")
 			? reply.body
-			: rowsOf(reply).find((row) => row.name === "top_artists" && row.connection_id === INTERNAL_A) as Record<string, unknown>;
+			: rowsOf(reply).find((row) => row.name === "top_artists") as Record<string, unknown>;
 		const seen = byHandle(entriesOf(holder));
 		assert.deepEqual([...seen.keys()].sort(), [OWNER_A, OWNER_B], path);
 		assert.deepEqual(seen.get(OWNER_A), { instance_id: OWNER_A, last_failure_at: null, last_success_at: OLD_SUCCESS });

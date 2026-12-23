@@ -563,12 +563,12 @@ if (POSTGRES_URL) {
 
     const tamperedGrant = structuredClone(grantJson);
     tamperedGrant.client = { client_id: "client_tampered" };
-    await postgresQuery("UPDATE grants SET grant_json = $1::jsonb WHERE grant_id = $2", [
+    await postgresQuery("UPDATE grants SET grant_digest = NULL, grant_json = $1::jsonb WHERE grant_id = $2", [
       JSON.stringify(tamperedGrant),
       approved.grant.grant_id,
     ]);
     assert.equal((await introspect(approved.token)).active, false, "Postgres grant-column mismatch must fail closed");
-    await postgresQuery("UPDATE grants SET grant_json = $1::jsonb WHERE grant_id = $2", [
+    await postgresQuery("UPDATE grants SET grant_digest = NULL, grant_json = $1::jsonb WHERE grant_id = $2", [
       JSON.stringify(grantJson),
       approved.grant.grant_id,
     ]);

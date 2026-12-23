@@ -848,7 +848,7 @@ export function createAgentConnectAttemptStore(): AgentConnectAttemptStore {
       }
       // The stored reply leaves the token out; each delivery puts it back.
       const accessToken = await accessTokenFor(attempt.token);
-      const withToken = (reply: Record<string, unknown>) => ({ access_token: accessToken, ...reply });
+      const withToken = (reply: Record<string, unknown>) => ({ ...reply, access_token: accessToken });
       if (attempt.responseJson) {
         const reply = await replayStoredResponse(id, attempt.responseJson);
         return { body: withToken(reply), outcome: "approved", replay: true };

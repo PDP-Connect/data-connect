@@ -45,7 +45,7 @@ function errorCode(body: unknown): string | undefined {
 
 test("pre-contract persisted bytes are rejected by the current grant reader", () => {
   assert.throws(
-    () => requirePersistedGrantState({ grant_json: V01_LEGACY_BYTES, storage_binding_json: null }),
+    () => requirePersistedGrantState({ grant_digest: null, grant_json: V01_LEGACY_BYTES, storage_binding_json: null }),
     (error: unknown) => {
       assert.ok(error instanceof Error);
       assert.equal((error as Error & { code?: string }).code, "authorization_state.unsupported_legacy_shape");

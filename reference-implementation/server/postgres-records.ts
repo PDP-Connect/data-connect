@@ -3146,7 +3146,10 @@ export async function postgresReadFanInChangesWindow(
  * PostgreSQL so text collation matches the per-connection reads exactly. Equal keys get equal ranks; records.ts breaks
  * ties by connection.
  */
-export async function postgresRankFanInKeys(keys: readonly unknown[], order: "ASC" | "DESC"): Promise<number[]> {
+export async function postgresRankFanInKeys(
+  keys: readonly unknown[],
+  order: "ASC" | "DESC"
+): Promise<Array<{ key: number; value: number }>> {
   if (keys.length === 0) {
     return [];
   }
@@ -3154,7 +3157,8 @@ export async function postgresRankFanInKeys(keys: readonly unknown[], order: "AS
   const dir = order === "ASC" ? "ASC" : "DESC";
   const result = await postgresQuery(
     `SELECT (t.ord - 1)::int AS __rn,
-            dense_rank() OVER (ORDER BY t.cursor_value ${dir} NULLS LAST, t.primary_key_text ${dir})::int AS __rank
+            dense_rank() OVER (ORDER BY t.cursor_value ${dir} NULLS LAST)::int AS __value,
+            dense_rank() OVER (ORDER BY t.cursor_value ${dir} NULLS LAST, t.primary_key_text ${dir})::int AS __key
        FROM unnest($1::text[], $2::text[])
             WITH ORDINALITY AS t(cursor_value, primary_key_text, ord)`,
     [
@@ -3162,9 +3166,9 @@ export async function postgresRankFanInKeys(keys: readonly unknown[], order: "AS
       parsed.map((key) => key.primary_key_text),
     ]
   );
-  const ranks = new Array<number>(keys.length);
-  for (const row of result.rows as unknown as Array<{ __rank: number; __rn: number }>) {
-    ranks[Number(row.__rn)] = Number(row.__rank);
+  const ranks = new Array<{ key: number; value: number }>(keys.length);
+  for (const row of result.rows as unknown as Array<{ __key: number; __rn: number; __value: number }>) {
+    ranks[Number(row.__rn)] = { key: Number(row.__key), value: Number(row.__value) };
   }
   return ranks;
 }
