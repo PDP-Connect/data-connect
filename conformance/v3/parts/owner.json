@@ -39,6 +39,7 @@
     }
   },
   "ownerLifecycleView": [
+    { "url": "{as}/grants/*/revoke", "top": { "complete": "revoked" } },
     {
       "url": "{as}/_ref/grants",
       "grants": {
