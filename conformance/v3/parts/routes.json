@@ -573,6 +573,23 @@
           }
         }
       }
+    },
+    "deviceAuthorization": {
+      "method": "POST",
+      "url": "{as}/oauth/device_authorization",
+      "as": "none",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": {
+        "client_id": "{clientId}",
+        "resource": "{rs}/mcp",
+        "authorization_details": "{authorizationDetails}"
+      },
+      "returns": {
+        "deviceCode": "$.device_code",
+        "verificationUri": "$.verification_uri_complete"
+      }
     }
   },
   "localResourceResolution": {
