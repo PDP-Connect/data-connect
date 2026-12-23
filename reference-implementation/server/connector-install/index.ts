@@ -63,6 +63,7 @@ import {
   type LocalConnectorSourceStore,
   readConfinedFile,
 } from "./local-source.ts";
+import { registryFetch } from "./registry-fetch.ts";
 import { nowIso } from "../utc-timestamp.ts";
 
 const CORE_MODULE = "@opendatalabs/data-connectors-tools/installer-core";
@@ -2334,7 +2335,7 @@ export function createConnectorInstallService(options: {
       }
       return null;
     };
-    const limitedTransport = createConfigLimitedFetch(fetch, entry.digest);
+    const limitedTransport = createConfigLimitedFetch(registryFetch, entry.digest);
     const artifact = await core.fetchResolvedArtifact(
       null,
       {
@@ -2713,7 +2714,7 @@ async function loadCatalogFromPinnedCore(
     registry: "ghcr.io",
     // Catalog views use one attempt; fresh installs retain their retry policy.
     ...(bounded ? { retryOptions: { attempts: 1 }, timeoutMs: waitMs ?? CATALOG_FALLBACK_WAIT_MS } : {}),
-    ...(signal ? { fetchImpl: (url: string | URL | Request, init?: RequestInit) => fetch(url, { ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal }) } : {}),
+    fetchImpl: signal ? abortableBy(signal, registryFetch) : registryFetch,
     ...(lastAcceptedGeneratedAt ? { lastAcceptedGeneratedAt } : {}),
   })) as { catalog?: { generated_at?: string; connectors?: unknown[] } };
   const connectors = value.catalog?.connectors;
@@ -2880,16 +2881,31 @@ export function createConfigLimitedFetch(
   return { configDigest: () => discoveredConfigDigest, fetchImpl };
 }
 
-async function installPinnedArtifact(
+/** Where packages come from. Production uses the published registry; a test serves its own. */
+export interface PackageSource {
+  /** Installer-core options a test registry needs, such as its allowed name and signature verifier. */
+  readonly coreOptions?: Readonly<Record<string, unknown>>;
+  readonly fetch: typeof fetch;
+  readonly registry: string;
+}
+
+const PUBLISHED_SOURCE: PackageSource = { fetch: registryFetch, registry: "ghcr.io" };
+
+function abortableBy(signal: AbortSignal, baseFetch: typeof fetch): typeof fetch {
+  return (input, init) =>
+    baseFetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal });
+}
+
+export async function installPinnedArtifact(
   root: string,
   entry: ConnectorCatalogEntry,
-  signal: AbortSignal
+  signal: AbortSignal,
+  source: PackageSource = PUBLISHED_SOURCE
 ): Promise<PinnedInstallResult> {
   const core = await loadPinnedCore();
-  const abortableFetch: FetchLike = (input, init) =>
-    fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal });
+  const abortableFetch = abortableBy(signal, source.fetch);
   const identityResolver = ({ registry, repository }: { registry: string; repository: string }) => {
-    if (registry === "ghcr.io" && repository === `pdp-connect/connector/${entry.connector_key}`) {
+    if (registry === source.registry && repository === `pdp-connect/connector/${entry.connector_key}`) {
       return core.DEFAULT_OCI_SIGSTORE_CERTIFICATE_IDENTITY;
     }
     return null;
@@ -2906,13 +2922,14 @@ async function installPinnedArtifact(
       oci: {
         ...(entry.config_digest ? { configDigest: entry.config_digest } : {}),
         digest: entry.digest,
-        registry: "ghcr.io",
+        registry: source.registry,
         repository: `pdp-connect/connector/${entry.connector_key}`,
       },
       provenancePath: "provenance.json",
       version: entry.version ?? entry.digest,
     },
     {
+      ...source.coreOptions,
       fetchImpl: preflightTransport.fetchImpl,
       ociCertificateIdentityResolver: identityResolver,
     }
@@ -2933,6 +2950,7 @@ async function installPinnedArtifact(
   }
   const limitedTransport = createConfigLimitedFetch(abortableFetch, entry.digest);
   await core.installFromLock({
+    ...source.coreOptions,
     fetchImpl: limitedTransport.fetchImpl,
     installRoot: root,
     layout: "source",
@@ -2947,7 +2965,7 @@ async function installPinnedArtifact(
           oci: {
             configDigest,
             digest: entry.digest,
-            registry: "ghcr.io",
+            registry: source.registry,
             repository: `pdp-connect/connector/${entry.connector_key}`,
           },
           provenancePath: "provenance.json",
@@ -2957,10 +2975,7 @@ async function installPinnedArtifact(
       lockVersion: "2.0",
     },
     maxConfigBytes: MAX_CONFIG_BYTES,
-    ociCertificateIdentityResolver: ({ registry, repository }: { registry: string; repository: string }) =>
-      registry === "ghcr.io" && repository === `pdp-connect/connector/${entry.connector_key}`
-        ? core.DEFAULT_OCI_SIGSTORE_CERTIFICATE_IDENTITY
-        : null,
+    ociCertificateIdentityResolver: identityResolver,
     source: null,
   });
   const installedConfigDigest = limitedTransport.configDigest();
