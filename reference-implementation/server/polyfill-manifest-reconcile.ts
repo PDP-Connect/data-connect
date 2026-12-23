@@ -57,7 +57,7 @@ import {
   listRecordIdentityGenerationsByConnector,
   setRecordIdentityGeneration,
 } from "./records.ts";
-import { noticeRenamedRecords } from "./records-renamed-notice.ts";
+import { declaredRecordIdentityGeneration, noticeRenamedRecords } from "./records-renamed-notice.ts";
 
 // Auth.js wires these as untyped JS functions; until that file
 // migrates, we re-declare the narrow shape this module relies on so
@@ -382,33 +382,6 @@ interface ShippedManifestSource {
  * stream view) trips the structural diff but NOT the fingerprint
  * transition, so records are preserved.
  */
-/**
- * Read a manifest's own declared `capabilities.record_identity.generation`
- * — an integer a connector AUTHOR bumps when their record_key derivation
- * changes in a way that breaks idempotency against previously-emitted
- * records (see B2 in the manual-upload-large-artifact task report for a
- * worked example). Absent/malformed resolves to 0, matching a legacy
- * manifest that never declared this field.
- *
- * RI holds NO knowledge of what a "record-identity-generation transition"
- * means for any specific connector; this function only extracts a plain
- * integer from a manifest object. All connector-specific semantics
- * (chatId schemes, content-hash message ids, whatever a future connector
- * invents) live entirely in that connector's own manifest + code, never
- * in RI.
- */
-function declaredRecordIdentityGeneration(manifest: unknown): number {
-  const capabilitiesRaw = (manifest as { capabilities?: unknown } | null)?.capabilities;
-  if (!capabilitiesRaw || typeof capabilitiesRaw !== "object" || Array.isArray(capabilitiesRaw)) {
-    return 0;
-  }
-  const recordIdentityRaw = (capabilitiesRaw as { record_identity?: unknown }).record_identity;
-  if (!recordIdentityRaw || typeof recordIdentityRaw !== "object" || Array.isArray(recordIdentityRaw)) {
-    return 0;
-  }
-  const generationRaw = (recordIdentityRaw as { generation?: unknown }).generation;
-  return typeof generationRaw === "number" && Number.isInteger(generationRaw) && generationRaw >= 0 ? generationRaw : 0;
-}
 
 /**
  * Reconcile every instance of `connectorId` against the shipped manifest's

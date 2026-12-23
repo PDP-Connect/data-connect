@@ -13,6 +13,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { detectMismatches } from "../scripts/repair/record-current-projection-repair.ts";
 import { getConnectorManifest } from "../server/auth.ts";
+import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { REGISTRY_CONNECTOR_PREFIX } from "../server/connector-key.ts";
 import { systemScope } from "../server/person-scope.ts";
 import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
@@ -335,6 +336,52 @@ for (const backend of BACKENDS) {
 			// A later start-up with the same manifest says nothing more.
 			await reconcilePolyfillManifestsUnchanged(harness);
 			assert.equal((await notices()).length, 1);
+		});
+	});
+
+	test(`a renaming update installed in the app clears nothing and tells the owner once (${backend})`, {
+		skip: skipUnavailable(backend),
+		timeout: 120_000,
+	}, async () => {
+		await withOwnerDeleteHarness(backend, async (harness) => {
+			const app = await owner(harness);
+			const renamed = async () =>
+				(
+					(await getConnectorSummaryForRoute(harness.instanceId)) as {
+						records_renamed?: { deleted_record_count: number };
+					}
+				).records_renamed;
+			const install = async (generation: number, version: string) => {
+				const persisted = await persistedManifest(harness);
+				await installedConnectorManifestRegistration.registerManifest({
+					...persisted,
+					connector_id: `${REGISTRY_CONNECTOR_PREFIX}${harness.connectorId}`,
+					connector_key: harness.connectorId,
+					capabilities: {
+						...persisted.capabilities,
+						record_identity: { generation },
+					},
+					version,
+				});
+			};
+			await app.sync([line("r1", "one"), line("r2", "two")]);
+			await install(1, "98.0.0");
+			assert.equal(await renamed(), undefined, "the owner deleted nothing");
+
+			assert.equal(await app.delete("r1"), 204);
+			await install(1, "98.0.1");
+			assert.equal(await renamed(), undefined, "this update renames nothing");
+
+			await install(2, "98.0.2");
+			assert.deepEqual(await renamed(), { deleted_record_count: 1 });
+			assert.deepEqual(
+				(await read(harness, await harness.ownerToken())).ids,
+				["r2"],
+				"records stay",
+			);
+			// The next start-up finds the same manifest and changes nothing.
+			await reconcilePolyfillManifestsUnchanged(harness);
+			assert.deepEqual(await renamed(), { deleted_record_count: 1 });
 		});
 	});
 
