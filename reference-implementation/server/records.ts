@@ -192,6 +192,7 @@ import {
   markRetainedSizeTopRowsStale,
   markRetainedSizeStreamDirty,
 } from "./retained-size-read-model.ts";
+import { reportInvalidRecordTime } from "./invalid-record-time.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import { sortInstant } from "./sort-instant.ts";
 import { createStorageBackend } from "./storage-backend.ts";
@@ -2427,13 +2428,19 @@ async function ingestSqliteRecord(
   // silently unvalidated for the common `["id"]` case.
   const attemptStreamFacts = options.attemptContext?.streams?.[stream] ?? null;
   let appendOnly: boolean;
+  let consentTimeField: string | null | undefined;
   if (options.attemptContext) {
     assertRecordIdentity(attemptStreamFacts?.primaryKey ?? [], key, data);
     appendOnly = attemptStreamFacts?.appendOnly === true;
+    consentTimeField = attemptStreamFacts?.consentTimeField;
   } else {
     const declared = getDeclaredStream(connectorId, stream);
     assertRecordIdentity(normalizePrimaryKey(declared?.primary_key), key, data);
     appendOnly = isAppendOnlyStream(declared);
+    consentTimeField = declared?.consent_time_field;
+  }
+  if (op !== "delete") {
+    reportInvalidRecordTime({ connectorId, data, field: consentTimeField, recordKey, stream });
   }
 
   const effectiveEmittedAt = emitted_at || nowIso();
@@ -9627,7 +9634,7 @@ export async function backfillSqliteRecordSemanticTimesForManifest(
 function getDeclaredStream(
   connectorId: string,
   streamName: string
-): { primary_key?: unknown; semantics?: unknown } | null {
+): { consent_time_field?: string; primary_key?: unknown; semantics?: unknown } | null {
   const row = getOne<ConnectorManifestRow>(referenceQueries.authConnectorsGetManifestById, [connectorId]);
   if (!row?.manifest) {
     return null;
