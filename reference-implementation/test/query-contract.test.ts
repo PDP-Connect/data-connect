@@ -283,8 +283,11 @@ async function emitSyntheticRun({
   runId,
   status,
   occurredAt,
+  streams = ["top_artists"],
 }: {
   connectorId: string;
+  /** The streams the run was started for. */
+  streams?: readonly string[];
   /** The connection the run belongs to. Defaults to a synthetic one no record is stored under. */
   connectorInstanceId?: string;
   runId: string;
@@ -316,8 +319,8 @@ async function emitSyntheticRun({
     actor_type: "runtime",
     data: {
       connector_instance_id: connectorInstanceId ?? `cin_synthetic_${connectorId}`,
-      scope: { streams: [{ name: "top_artists" }] },
-      scope_streams: ["top_artists"],
+      scope: { streams: streams.map((name) => ({ name })) },
+      scope_streams: streams,
       source: { id: connectorId, kind: "connector" },
       ..._stamp,
     },
@@ -1263,6 +1266,7 @@ test("a grant shows each stream the last sync of that stream's own connection", 
         occurredAt: aAt,
         runId: "run_scope_a",
         status: "succeeded",
+        streams: ["top_artists", "saved_tracks"],
       });
       const grantFor = (streams: JsonObject[]) =>
         approveGrant(asUrl, ownerSubject, {

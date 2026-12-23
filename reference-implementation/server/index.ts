@@ -271,7 +271,7 @@ import {
   getConnectorFreshnessEvidence,
   listOwnerStreamInstanceIds,
 } from "./connector-schema-builder.ts";
-import { readRsFreshness } from "./rs-freshness.ts";
+import { grantReadScope, readRsFreshness } from "./rs-freshness.ts";
 import {
   encodeHostedMcpSelection,
   encodeHostedMcpStreamSelection,
@@ -4830,16 +4830,17 @@ async function getVisibleStreamFreshness({
   const person = personScopeFromBearer(tokenInfo);
   const connectorId = (storageBinding as { connector_id?: string | null } | null | undefined)?.connector_id ?? null;
   if (grant) {
-    const granted = grantStreams.find((entry) => entry.name === stream)?.instance_ids;
+    const entry = grantStreams.find((candidate) => candidate.name === stream);
+    const granted = entry?.instance_ids;
     const instanceIds = Array.isArray(granted) ? (granted as string[]) : [];
     return instanceIds.length === 0
       ? null
-      : readRsFreshness({ audience: "client", connectorId, instanceIds, person });
+      : readRsFreshness({ audience: "client", connectorId, instanceIds, person, stream: grantReadScope(stream, entry) });
   }
   const instanceIds = await listOwnerStreamInstanceIds({ person, storageBinding, streamName: stream });
   return instanceIds.length === 0
     ? null
-    : readRsFreshness({ audience: "owner", connectorId, instanceIds, person });
+    : readRsFreshness({ audience: "owner", connectorId, instanceIds, person, stream: { name: stream } });
 }
 
 // ─── AS App ─────────────────────────────────────────────────────────────────

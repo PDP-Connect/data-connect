@@ -118,7 +118,7 @@ import { normalizeProjectionFields } from "../../operations/read-projection.ts";
 import { SYNTAX_BEFORE_GRANT_LOCAL } from "../syntax-before-grant.ts";
 import { isClientEventToken, openClientEventToken } from "../client-event-tokens.ts";
 import { listLiveGrantedSchemaSources, listOwnerStreamInstanceIds } from "../connector-schema-builder.ts";
-import { type RsFreshnessEntry, readRsFreshness } from "../rs-freshness.ts";
+import { grantReadScope, type RsFreshnessEntry, readRsFreshness } from "../rs-freshness.ts";
 import { rejectExpandWithChangesFeed } from "../record-expand-helpers.ts";
 import { filteredChangesFeedError, rejectUnsupportedClientQuery } from "../record-filters.ts";
 import {
@@ -2222,7 +2222,9 @@ function ownerFreshnessReader(
       storageBinding: { connector_id: connectorId },
       streamName: summary.name,
     });
-    return instanceIds.length === 0 ? null : readRsFreshness({ audience: "owner", connectorId, instanceIds, person });
+    return instanceIds.length === 0
+      ? null
+      : readRsFreshness({ audience: "owner", connectorId, instanceIds, person, stream: { name: summary.name } });
   };
 }
 
@@ -2471,6 +2473,7 @@ async function buildStreamsListClientPlan(
             connectorId: (grantResolved.storageBinding as { connector_id?: string | null }).connector_id ?? null,
             instanceIds,
             person,
+            stream: grantReadScope(String(summary.name), streamGrant),
           });
     },
   };

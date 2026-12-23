@@ -37,6 +37,7 @@ import {
   projectAppAccess,
 } from "./app-access.ts";
 import { readAppReadingProjection } from "./app-history.ts";
+import { findRunScope, type RunStreamScope } from "./run-scope.ts";
 import { findSavingResumeTry } from "./saving-resume-try.ts";
 
 export const APP_ACCESS_EVENTS_SQL = `SELECT g.grant_id, e.connector_instance_id,
@@ -338,6 +339,8 @@ export interface Summary {
   readonly first_at: string | null;
   /** Which automatic try this run was, when the scheduler started it to resume a saving stop (`findSavingResumeTry`). */
   readonly saving_resume_try?: number;
+  /** The streams a run could write, when its records say (`findRunScope`). */
+  readonly run_scope?: readonly RunStreamScope[];
   readonly grant_id: string | null;
   readonly grant_package_id?: string | null;
   readonly id?: string;
@@ -1029,6 +1032,7 @@ function assembleSummaryObject(
   const { connector, source } = sourceProjection;
   const { connectionId, browserSurfaceFields } = browserSurfaceProjection;
   const savingResumeTry = findSavingResumeTry(events);
+  const runScope = findRunScope(events);
   let failure: FailureSummary | null = null;
   if (failureEvent) {
     const failureData = asObject(failureEvent.data);
@@ -1065,6 +1069,7 @@ function assembleSummaryObject(
     trace_id: last?.trace_id || null,
     ...browserSurfaceFields,
     ...(savingResumeTry === undefined ? {} : { saving_resume_try: savingResumeTry }),
+    ...(runScope && { run_scope: runScope }),
   };
 }
 
