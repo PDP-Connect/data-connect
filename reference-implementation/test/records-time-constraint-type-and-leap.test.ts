@@ -32,6 +32,7 @@ const CONNECTOR_ID = "time-type-and-leap";
 const DAYS = "days";
 const MOMENTS = "moments";
 const WEIRD = "weird";
+const FINE = "fine";
 // A field name with a quote, a backslash and a double quote must stay inside its literal on every path.
 const WEIRD_FIELD = `o'k\\x"y`;
 
@@ -59,8 +60,18 @@ const MOMENT_VALUES: Record<string, string> = {
   earlier: "2016-12-31T12:00:00Z",
   dateOnly: "2016-12-31", // a date in a date-time field
   year0: "0000-06-01T00:00:00Z",
-  subMs: "2016-12-31T12:00:00.0005Z", // cut to 12:00:00.000
-  leapSub: "2016-12-31T23:59:60.0005Z", // cut to 23:59:60.000
+  subMs: "2016-12-31T12:00:00.0005Z",
+  leapSub: "2016-12-31T23:59:60.0005Z",
+};
+
+// Instants less than a millisecond apart, and one written with more digits and an offset.
+const FINE_VALUES: Record<string, string> = {
+  before: "2026-01-01T00:00:00.123456788Z",
+  atSince: "2026-01-01T00:00:00.123456789Z",
+  atSinceLonger: "2026-01-01T09:00:00.123456789000+09:00",
+  inside: "2026-01-01T00:00:00.12345678900000000001Z",
+  atUntil: "2026-01-01T00:00:00.123456791Z",
+  wholeMs: "2026-01-01T00:00:00.123Z",
 };
 
 const WEIRD_VALUES: Record<string, string> = {
@@ -94,6 +105,7 @@ const manifest = withFixtureSourceDeclaration(
       manifestStream(DAYS, "day", "date"),
       manifestStream(MOMENTS, "at", "date-time"),
       manifestStream(WEIRD, WEIRD_FIELD, "date-time"),
+      manifestStream(FINE, "at", "date-time"),
     ],
     version: "1.0.0",
   },
@@ -106,6 +118,7 @@ async function seed(): Promise<void> {
     [DAYS, "day", DAY_VALUES],
     [MOMENTS, "at", MOMENT_VALUES],
     [WEIRD, WEIRD_FIELD, WEIRD_VALUES],
+    [FINE, "at", FINE_VALUES],
   ] as const) {
     for (const [id, value] of Object.entries(values)) {
       // biome-ignore lint/performance/noAwaitInLoops: seeding keeps a fixed order.
@@ -126,11 +139,11 @@ interface Scenario {
   timeConstraint: Record<string, string>;
 }
 
-const FIELD: Record<string, string> = { [DAYS]: "day", [MOMENTS]: "at", [WEIRD]: WEIRD_FIELD };
+const FIELD: Record<string, string> = { [DAYS]: "day", [MOMENTS]: "at", [FINE]: "at", [WEIRD]: WEIRD_FIELD };
 const VALUES: Record<string, Record<string, string>> = {
   [DAYS]: DAY_VALUES,
   [MOMENTS]: MOMENT_VALUES,
-  [WEIRD]: WEIRD_VALUES,
+  [FINE]: FINE_VALUES, [WEIRD]: WEIRD_VALUES,
 };
 
 const SCENARIOS: Scenario[] = [
@@ -186,25 +199,36 @@ const SCENARIOS: Scenario[] = [
     stream: MOMENTS,
     timeConstraint: { type: "date-time", until: "2017-01-01T00:00:00Z" },
   },
+  // Core compares fractional seconds exactly, at any length, and never rounds.
   {
-    // A since with digits below a millisecond rounds up, so a value cut to the millisecond before it stays out.
     expected: ["leapFraction", "leapLower", "leapNegZero", "leapOffset", "lastOfMinute", "leapSub", "m1"].sort(),
-    name: "a since finer than a millisecond rounds up",
+    name: "a since finer than a millisecond leaves out what is before it in the same millisecond",
     stream: MOMENTS,
     timeConstraint: { since: "2016-12-31T12:00:00.0009Z", type: "date-time", until: "2017-01-01T00:00:00Z" },
   },
   {
-    expected: ["leapFraction"],
-    name: "a since finer than a millisecond rounds up inside a leap second",
+    expected: ["leapFraction", "leapSub"],
+    name: "a since finer than a millisecond is exact inside a leap second",
     stream: MOMENTS,
-    timeConstraint: { since: "2016-12-31T23:59:60.0009Z", type: "date-time", until: "2017-01-01T00:00:00Z" },
+    timeConstraint: { since: "2016-12-31T23:59:60.0005Z", type: "date-time", until: "2017-01-01T00:00:00Z" },
   },
   {
-    // An until finer than a millisecond is cut, the safe side: the value cut to the same millisecond is excluded.
-    expected: ["earlier", "lastOfMinute", "leapFraction", "leapLower", "leapNegZero", "leapOffset", "leapSub", "m1", "subMs"].sort(),
-    name: "an until finer than a millisecond is cut",
+    expected: ["earlier", "lastOfMinute", "leapLower", "leapNegZero", "leapOffset", "m1", "subMs"].sort(),
+    name: "an until finer than a millisecond keeps what is before it in the same millisecond",
     stream: MOMENTS,
-    timeConstraint: { since: "2016-12-31T12:00:00.000Z", type: "date-time", until: "2016-12-31T23:59:60.9999Z" },
+    timeConstraint: { since: "2016-12-31T12:00:00.000Z", type: "date-time", until: "2016-12-31T23:59:60.0005Z" },
+  },
+  {
+    expected: ["atSince", "atSinceLonger", "inside"],
+    name: "a window of two nanoseconds holds its start and not its end, whatever the offsets",
+    stream: FINE,
+    timeConstraint: { since: "2026-01-01T01:00:00.123456789+01:00", type: "date-time", until: "2025-12-31T19:00:00.123456791-05:00" },
+  },
+  {
+    expected: ["atSince", "atSinceLonger", "atUntil", "before", "inside", "wholeMs"],
+    name: "a since on a whole millisecond keeps every finer value after it",
+    stream: FINE,
+    timeConstraint: { since: "2026-01-01T00:00:00.123Z", type: "date-time" },
   },
   {
     expected: ["w1"],

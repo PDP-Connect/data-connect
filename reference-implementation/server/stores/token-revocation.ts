@@ -133,6 +133,7 @@ export async function revokePresentedToken(
         ownerErasureReportedAt: disposition.reportedAt ?? null,
         ownerErasureSubjectId: subjectId,
       }),
+      ...(currentlyAuthenticated && disposition?.kind === "keep" && { ownerKeepGrantIds: "all" as const }),
     }
   );
   for (const failure of ended.event_failures) {

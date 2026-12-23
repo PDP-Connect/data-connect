@@ -210,26 +210,17 @@ export const INSTANT_KEY_SCALE = 1001;
 // whole milliseconds cannot express; the key scales milliseconds by INSTANT_KEY_SCALE and puts it in the gap.
 // `type` is the frozen `time_constraint.type` of a stored value: a `date` value must be a full-date, a `date-time`
 // value must carry a time of day. Without a type any ISO date or date-time reads.
-export function parseInstantKey(
-  value: unknown,
-  type?: "date" | "date-time",
-  rounding: "down" | "up" = "down"
-): number | null {
-  const parts = parseInstantParts(value, type, rounding);
+export function parseInstantKey(value: unknown, type?: "date" | "date-time"): number | null {
+  const parts = parseInstantParts(value, type);
   return parts === null ? null : parts.ms * INSTANT_KEY_SCALE + parts.slot;
 }
 
 /**
  * The key as two exact integers, `ms * INSTANT_KEY_SCALE + slot`, for a database that must compare the key exactly
- * (a JS number is not exact above 2^53, which year 2255 reaches). `rounding: "up"` is for a `since` bound: digits
- * below a millisecond round up to the next millisecond (a value is cut to the millisecond, so cutting the bound too
- * would disclose a value that is before it); an `until` bound and a stored value are cut.
+ * (a JS number is not exact above 2^53, which year 2255 reaches). Digits below a millisecond are cut here and are what
+ * {@link subMillisecondDigits} returns; two instants with the same key are ordered by them.
  */
-export function parseInstantParts(
-  value: unknown,
-  type?: "date" | "date-time",
-  rounding: "down" | "up" = "down"
-): { ms: number; slot: number } | null {
+export function parseInstantParts(value: unknown, type?: "date" | "date-time"): { ms: number; slot: number } | null {
   if (typeof value !== "string") {
     return null;
   }
@@ -248,7 +239,6 @@ export function parseInstantParts(
   }
   const leap = second === "60";
   const fractionMs = fraction === undefined ? 0 : Number(fraction.slice(0, 3).padEnd(3, "0"));
-  const roundUp = rounding === "up" && fraction !== undefined && /[1-9]/.test(fraction.slice(3));
   at.setUTCHours(Number(hour ?? 0), Number(minute ?? 0), leap ? 0 : Number(second ?? 0), leap ? 0 : fractionMs);
   const offsetMinutes =
     sign === undefined ? 0 : (sign === "-" ? -1 : 1) * (Number(offsetHour) * 60 + Number(offsetMinute ?? 0));
@@ -257,16 +247,25 @@ export function parseInstantParts(
     return null;
   }
   if (!leap) {
-    return { ms: instant + (roundUp ? 1 : 0), slot: 0 };
+    return { ms: instant, slot: 0 };
   }
   // `instant` is the start of the minute that holds the leap second, in UTC.
   const next = instant + 60_000;
   if (next % 86_400_000 !== 0 || !LEAP_SECOND_DAYS.includes(new Date(instant).toISOString().slice(0, 10))) {
     return null;
   }
-  // The leap second takes slots 1..1000 after `:59.999`; slot 1001 is the next minute, which is where rounding up
-  // from the last leap millisecond lands.
-  return { ms: next - 1, slot: fractionMs + 1 + (roundUp ? 1 : 0) };
+  // The leap second takes slots 1..1000 after `:59.999`; slot 1001 is the next minute.
+  return { ms: next - 1, slot: fractionMs + 1 };
+}
+
+const BELOW_MILLISECOND = /:\d{2}\.\d{3}(\d+)/;
+
+/**
+ * The digits of a second that an instant key leaves out, without trailing zeros. As text they order as the fractions
+ * do, at any length. Core compares fractional seconds exactly and never rounds.
+ */
+export function subMillisecondDigits(value: unknown): string {
+  return typeof value === "string" ? (BELOW_MILLISECOND.exec(value)?.[1] ?? "").replace(/0+$/u, "") : "";
 }
 
 /** Milliseconds since the epoch of a valid value; a leap second has no millisecond and reads as null here. */
@@ -322,12 +321,10 @@ export function parseRecordInstantKeyBigInt(value: unknown, type?: "date" | "dat
   return parts === null ? null : instantKeyBigInt(parts);
 }
 
-export function parseBoundInstantKeyBigInt(
-  bound: string,
-  rounding: "down" | "up" = "down"
-): bigint | null {
-  const parts = parseInstantParts(bound, undefined, rounding);
-  return parts === null ? null : instantKeyBigInt(parts);
+/** A grant bound, read once here for every backend: its key, and the digits that decide between equal keys. */
+export function parseTimeBound(bound: string | null): { key: bigint; digits: string } | null {
+  const parts = parseInstantParts(bound);
+  return parts === null ? null : { key: instantKeyBigInt(parts), digits: subMillisecondDigits(bound) };
 }
 
 // RFC 3339 `date-time` and `full-date`: the two forms a grant's bound may take (Core, "Time range bounds").
@@ -350,17 +347,15 @@ export function readBoundOfType(bound: unknown, type: "date" | "date-time"): num
 /** Compare validated calendar dates or exact RFC 3339 instants without changing their wire spelling. */
 export function compareRecordBounds(left: string, right: string, type: "date" | "date-time"): -1 | 0 | 1 | null {
   const shape = type === "date" ? FULL_DATE_ONLY : RFC3339_DATE_TIME;
-  const leftMatch = shape.exec(left);
-  const rightMatch = shape.exec(right);
-  if (!leftMatch || !rightMatch) return null;
+  if (!(shape.test(left) && shape.test(right))) return null;
   const a = parseInstantParts(left, type);
   const b = parseInstantParts(right, type);
   if (!a || !b) return null;
   if (a.ms !== b.ms) return a.ms < b.ms ? -1 : 1;
   if (a.slot !== b.slot) return a.slot < b.slot ? -1 : 1;
   // Milliseconds decide only the prefix; compare all remaining decimal digits exactly.
-  const aTail = (leftMatch[1] ?? "").slice(3).replace(/0+$/u, "");
-  const bTail = (rightMatch[1] ?? "").slice(3).replace(/0+$/u, "");
+  const aTail = subMillisecondDigits(left);
+  const bTail = subMillisecondDigits(right);
   return aTail < bTail ? -1 : aTail > bTail ? 1 : 0;
 }
 
@@ -680,14 +675,17 @@ export function passesTimeConstraint(data: JsonObject | null, value: unknown): b
   if (recordTime === null) {
     return false;
   }
-  const since = constraint.since === undefined ? null : parseBoundInstantKeyBigInt(constraint.since, "up");
-  const until = constraint.until === undefined ? null : parseBoundInstantKeyBigInt(constraint.until);
+  const digits = subMillisecondDigits(data?.[constraint.field]);
+  const before = (bound: { key: bigint; digits: string }) =>
+    recordTime < bound.key || (recordTime === bound.key && digits < bound.digits);
+  const since = constraint.since === undefined ? null : parseTimeBound(constraint.since);
+  const until = constraint.until === undefined ? null : parseTimeBound(constraint.until);
   // A bound the reader cannot read is never "no bound": the record is withheld. (`requireTimeConstraint` above already
   // refuses such a grant; this keeps the comparison closed on its own.)
   if ((constraint.since !== undefined && since === null) || (constraint.until !== undefined && until === null)) {
     return false;
   }
-  return !((since !== null && recordTime < since) || (until !== null && recordTime >= until));
+  return !((since !== null && before(since)) || (until !== null && !before(until)));
 }
 
 export function passesGrantRecordConstraints(

@@ -96,7 +96,7 @@ export interface ConsentScreenModel {
     /**
      * The raw `client_id`, needed to compute `decision_digest` over the client
      * identity this screen displayed. A public authorize parameter, not a
-     * secret — but it is never rendered, only bound into the approval.
+     * secret. It is bound into the approval, and shown when the app gave no name.
      */
     readonly id: string;
     /** Same-origin URL for AS-cached approved logo bytes; null uses the monogram fallback. */

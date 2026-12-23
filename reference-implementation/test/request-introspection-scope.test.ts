@@ -75,6 +75,30 @@ test("a remembered result past its exp or cache_expires_at is introspected again
   }
 });
 
+test("an answer that arrives after its lifetime is never used, inside a scope or outside one", async () => {
+  for (const inScope of [true, false]) {
+    let nowMs = 1_000_000;
+    let calls = 0;
+    // The first answer takes 61 seconds; the token was revoked in the meantime.
+    const slowThenRevoked = (): Promise<Info> => {
+      calls += 1;
+      if (calls > 1) return Promise.resolve({ active: false, inactive_reason: "token_revoked" });
+      nowMs += 61_000;
+      return Promise.resolve({ active: true });
+    };
+    const ask = (introspect: () => Promise<Info>) => () => introspectOncePerScope("a", introspect, () => nowMs);
+    const run = (introspect: () => Promise<Info>) => (inScope ? runInIntrospectionScope(ask(introspect)) : ask(introspect)());
+    assert.deepEqual(await run(slowThenRevoked), { active: false, inactive_reason: "token_revoked" });
+    assert.equal(calls, 2);
+
+    const expiresOnTheWay = (): Promise<Info> => {
+      nowMs += 2000;
+      return Promise.resolve({ active: true, exp: nowMs / 1000 - 1 });
+    };
+    assert.equal((await run(expiresOnTheWay)).active, false);
+  }
+});
+
 test("a remembered result is reused for 59 seconds and introspected again at 60", async () => {
   const { calls, introspect } = countingIntrospector();
   let nowMs = 5_000_000;

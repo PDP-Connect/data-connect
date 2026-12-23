@@ -399,7 +399,7 @@ export function mountRefGrantPackagesRevoke(app: AppLike, ctx: MountRefGrantsCon
         const result = await ctx.revokeGrantPackage(id, {
           endedBy: "owner",
           ...(typeof xRequestId === "string" ? { request_id: xRequestId } : {}),
-          ...(disposition === "delete" ? { ownerErasureSubjectId: scope.personId } : {}),
+          ...(disposition === "delete" ? { ownerErasureSubjectId: scope.personId } : { ownerKeepGrantIds: "all" as const }),
         });
         const after = await ctx.getGrantPackageForOwner(id, scope);
         const body = {

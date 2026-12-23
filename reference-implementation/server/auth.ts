@@ -12947,6 +12947,8 @@ export async function revokeGrantPackage(
     endedBy?: GrantEndedBy;
     /** The owner who asks that the app delete the data of every grant this call ends. */
     ownerErasureSubjectId?: string;
+    /** The owner's answer that the app may keep the data of every grant this call ends. */
+    ownerKeepGrantIds?: "all";
   } = {}
 ): Promise<Record<string, unknown>> {
   const activeMembers = await listActiveGrantPackageMembersForRevocation(packageId);
@@ -16223,8 +16225,8 @@ interface GrantRevocationContext {
   ownerErasureSubjectId?: string;
   /** The grants the instruction to delete is for, when the owner chose for each grant. Absent means all of them. */
   ownerErasureGrantIds?: readonly string[];
-  /** Explicit Keep answers on checked, owner-scoped grant IDs only. */
-  ownerKeepGrantIds?: readonly string[];
+  /** The owner's answer that the app may keep the data: for these checked grants, or for every grant this call ends. */
+  ownerKeepGrantIds?: readonly string[] | "all";
   /** With the instruction to delete: when the app says it learned of the choice, or null when it did not say. */
   ownerErasureReportedAt?: string | null;
   request_id?: string | null;
@@ -16235,6 +16237,20 @@ interface GrantRevocationContext {
 /** Only for grants the same transaction took from active to revoked: an older ending keeps no recorded cause. */
 const POSTGRES_RECORD_ENDED_BY_SQL =
   "UPDATE pdpp_lifecycle_grants SET ended_by = $1 WHERE grant_id = ANY($2::text[]) AND subject_id = $3 AND ending = 'revoked' AND ended_by IS NULL";
+/**
+ * For a grant the caller has checked; the row's person is the grant's own. A permission that ended before the server
+ * kept this history has no row yet: the answer makes one.
+ */
+const POSTGRES_RECORD_OWNER_KEPT_SQL = `INSERT INTO pdpp_lifecycle_grants (grant_id, subject_id, client_id, owner_kept_at)
+  SELECT grant_id, subject_id, client_id, $1 FROM grants WHERE grant_id = $2
+  ON CONFLICT (grant_id) DO UPDATE SET owner_kept_at = COALESCE(pdpp_lifecycle_grants.owner_kept_at, excluded.owner_kept_at)`;
+const recordSqliteOwnerKept = (at: string, grantId: string): void => {
+  getDb().prepare(
+    `INSERT INTO pdpp_lifecycle_grants (grant_id, subject_id, client_id, owner_kept_at)
+     SELECT grant_id, subject_id, client_id, ? FROM grants WHERE grant_id = ?
+     ON CONFLICT (grant_id) DO UPDATE SET owner_kept_at = COALESCE(pdpp_lifecycle_grants.owner_kept_at, excluded.owner_kept_at)`
+  ).run(at, grantId);
+};
 const recordSqliteEndedBy = (endedBy: GrantEndedBy, grantId: string): void => {
   exec(referenceQueries.authGrantLifecycleRecordEndedBy, [endedBy, grantId]);
 };
@@ -16313,14 +16329,24 @@ export function endGrantInSqliteTransaction(grantId: string, ownerErasureSubject
   return row?.status === "active";
 }
 
-async function revokeGrantStorage(grantId: string, { endedBy, ownerErasureSubjectId }: GrantRevocationContext): Promise<void> {
+async function revokeGrantStorage(
+  grantId: string,
+  { endedBy, ownerErasureSubjectId, ownerKeepGrantIds }: GrantRevocationContext
+): Promise<void> {
+  const kept = ownerKeepGrantIds === "all" || ownerKeepGrantIds?.includes(grantId) === true;
   // One transaction: a kill between statements rolls back the whole cascade.
   if (isPostgresStorageBackend()) {
-    await withPostgresTransaction((client) => endGrantInPostgresTransaction(client, grantId, ownerErasureSubjectId, endedBy));
+    await withPostgresTransaction(async (client) => {
+      await endGrantInPostgresTransaction(client, grantId, ownerErasureSubjectId, endedBy);
+      if (kept) await client.query(POSTGRES_RECORD_OWNER_KEPT_SQL, [nowIso(), grantId]);
+    });
     return;
   }
-  const ending = () => endGrantInSqliteTransaction(grantId, ownerErasureSubjectId, endedBy);
-  if (ownerErasureSubjectId !== undefined) writeTransaction(ending);
+  const ending = () => {
+    endGrantInSqliteTransaction(grantId, ownerErasureSubjectId, endedBy);
+    if (kept) recordSqliteOwnerKept(nowIso(), grantId);
+  };
+  if (ownerErasureSubjectId !== undefined || kept) writeTransaction(ending);
   else transaction(ending);
 }
 
@@ -16479,15 +16505,9 @@ async function endAppAccessPostgres(
         await client.query(POSTGRES_RECORD_ENDED_BY_SQL, [endedBy, active, subjectId]);
       }
     }
-    // A permission that ended before the server kept this history has no row yet: the answer makes one.
-    for (const id of ownerKeepGrantIds ?? []) {
-      if (!requestedGrantIds.includes(id)) throw appAccessNotYoursError("Grant");
-      await client.query(
-        `INSERT INTO pdpp_lifecycle_grants (grant_id, subject_id, client_id, owner_kept_at)
-         SELECT grant_id, subject_id, client_id, $1 FROM grants WHERE grant_id = $2 AND subject_id = $3
-         ON CONFLICT (grant_id) DO UPDATE SET owner_kept_at = COALESCE(pdpp_lifecycle_grants.owner_kept_at, excluded.owner_kept_at)`,
-        [revokedAt, id, subjectId],
-      );
+    for (const id of ownerKeepGrantIds === "all" ? grantIds : ownerKeepGrantIds ?? []) {
+      if (!grantIds.includes(id)) throw appAccessNotYoursError("Grant");
+      await client.query(POSTGRES_RECORD_OWNER_KEPT_SQL, [revokedAt, id]);
     }
     crashPoint("app-removal:after-grants-revoked");
     await client.query(
@@ -16573,14 +16593,10 @@ function endAppAccessSqlite(
       db.prepare("UPDATE grants SET status = 'revoked' WHERE grant_id = ? AND subject_id = ?").run(grantId, subjectId);
       if (endedBy !== undefined && status === "active") recordSqliteEndedBy(endedBy, grantId);
     }
-    // A permission that ended before the server kept this history has no row yet: the answer makes one.
-    for (const id of ownerKeepGrantIds ?? []) {
-      if (!requestedGrantIds.includes(id)) throw appAccessNotYoursError("Grant");
-      db.prepare(
-        `INSERT INTO pdpp_lifecycle_grants (grant_id, subject_id, client_id, owner_kept_at)
-         SELECT grant_id, subject_id, client_id, ? FROM grants WHERE grant_id = ? AND subject_id = ?
-         ON CONFLICT (grant_id) DO UPDATE SET owner_kept_at = COALESCE(pdpp_lifecycle_grants.owner_kept_at, excluded.owner_kept_at)`,
-      ).run(revokedAt, id, subjectId);
+    const endedIds = rows.map((row) => row.grant_id);
+    for (const id of ownerKeepGrantIds === "all" ? endedIds : ownerKeepGrantIds ?? []) {
+      if (!endedIds.includes(id)) throw appAccessNotYoursError("Grant");
+      recordSqliteOwnerKept(revokedAt, id);
     }
     crashPoint("app-removal:after-grants-revoked");
     for (const packageId of packageIds) {

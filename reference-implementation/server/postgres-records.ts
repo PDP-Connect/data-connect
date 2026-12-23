@@ -89,7 +89,7 @@ import {
   INSTANT_KEY_SCALE,
   LEAP_SECOND_DAYS,
   nonNullSchemaTypes,
-  parseInstantParts,
+  parseTimeBound,
   passesRequestFilters,
   passesTimeConstraint,
   rejectFiltersWithChangesFeed,
@@ -1320,17 +1320,25 @@ export function __buildPostgresFilterClauseForTest(
   };
 }
 
+/** The digits of a second below the millisecond in a stored field, as `subMillisecondDigits` reads them. Ordered as bytes. */
+function postgresInstantDigitsExpr(field: string): string {
+  return `(rtrim(coalesce(substring(${postgresTopLevelJsonExpr(field)} from ':[0-9]{2}[.][0-9]{3}([0-9]+)'), ''), '0') COLLATE "C")`;
+}
+
 /**
- * A grant bound as the exact instant key the SQL compares with, computed once by the JavaScript reader so a bound is
- * never read a second way in SQL. A `since` rounds up to the next millisecond, an `until` is cut. A bound it cannot
- * read is refused: `requireTimeConstraint` throws first for a stored grant, and this throws if one ever gets here.
+ * Compare a stored field with a grant bound. The JavaScript reader reads the bound, so it is never read a second way in
+ * SQL. Only a bound with digits below a millisecond needs them compared: `(key, digits)` against its own pair. A bound it
+ * cannot read is refused: `requireTimeConstraint` throws first for a stored grant, and this throws if one ever gets here.
  */
-function boundInstantKey(bound: string | null, rounding: "down" | "up"): string {
-  const parts = bound === null ? null : parseInstantParts(bound, undefined, rounding);
-  if (parts === null) {
+function grantTimeClause(field: string, timeExpr: string, operator: ">=" | "<", bound: string | null, params: unknown[]): string {
+  const read = parseTimeBound(bound);
+  if (read === null) {
     throw Object.assign(new Error("Grant time_constraint is malformed"), { code: "grant_invalid" });
   }
-  return (BigInt(parts.ms) * BigInt(INSTANT_KEY_SCALE) + BigInt(parts.slot)).toString();
+  const key = `$${params.push(read.key.toString())}::numeric`;
+  return read.digits === ""
+    ? `${timeExpr} ${operator} ${key}`
+    : `(${timeExpr}, ${postgresInstantDigitsExpr(field)}) ${operator} (${key}, $${params.push(read.digits)}::text)`;
 }
 
 function appendGrantTimeClauses(
@@ -1341,12 +1349,10 @@ function appendGrantTimeClauses(
   const grantTimeExpr = postgresGrantTimeExpr(timeConstraint.field, timeConstraint.type);
   whereParts.push(`${grantTimeExpr} IS NOT NULL`);
   if (timeConstraint.since !== undefined) {
-    params.push(boundInstantKey(timeConstraint.since, "up"));
-    whereParts.push(`${grantTimeExpr} >= $${params.length}::numeric`);
+    whereParts.push(grantTimeClause(timeConstraint.field, grantTimeExpr, ">=", timeConstraint.since, params));
   }
   if (timeConstraint.until !== undefined) {
-    params.push(boundInstantKey(timeConstraint.until, "down"));
-    whereParts.push(`${grantTimeExpr} < $${params.length}::numeric`);
+    whereParts.push(grantTimeClause(timeConstraint.field, grantTimeExpr, "<", timeConstraint.until, params));
   }
 }
 

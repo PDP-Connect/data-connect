@@ -1626,12 +1626,13 @@ export function renderPurposeLines(client: ConsentTrustFacts, requests: Readonly
   return [...lines].map(line => `<p class="pdpp-caption"><bdi>${ui.escapeHtml(line)}</bdi></p>`).join("");
 }
 
-type ConsentTrustFacts = Pick<ConsentClientDisplay, "displayName" | "isUnverified" | "verifiedDomain" | "nameNotice" | "setUpOnServer">;
+type ConsentTrustFacts = Pick<ConsentClientDisplay, "clientId" | "displayName" | "isUnverified" | "verifiedDomain" | "nameNotice" | "setUpOnServer">;
 
 /** What this server vouches for about the app. The headline and the identity section both read this, and only this. */
 function consentTrustFacts(client: ConsentTrustFacts) {
   return {
     name: client.nameNotice ? null : client.displayName,
+    clientId: client.clientId ?? null,
     setUpOnServer: client.setUpOnServer === true || (!client.isUnverified && !client.verifiedDomain),
     verifiedHost: client.isUnverified ? null : client.verifiedDomain,
   };
@@ -2241,6 +2242,8 @@ function renderAuthorshipBlock(
 }
 
 export interface ConsentClientDisplay {
+  // The ID the app signs in with. The page shows it when the app gave no name.
+  clientId?: string | null;
   // CLIENT: the client's own self-described display (its app name).
   clientFacts: Array<{ label: string; value?: unknown; html?: string }>;
   // Whether to render an "unverified" indicator (client-display:675). No
@@ -2384,6 +2387,7 @@ export function buildConsentClientDisplay(
     const vouchedName = approvalAppName(trust.operatorDisplayName, clientName);
     return {
       clientFacts: [{ label: "Requesting app", value: vouchedName }],
+      clientId,
       displayName: vouchedName,
       domainLabel: hostLabelFromClientId(clientId),
       isUnverified: !trust.isTrusted,
@@ -2418,6 +2422,7 @@ export function buildConsentClientDisplay(
   const resolvedDisplayName = approvalAppName(clientName, identity);
   return {
     clientFacts,
+    clientId,
     // spec-core.md:673 — display the resolved name when available; the
     // client_id is only the fallback.
     displayName: resolvedDisplayName,

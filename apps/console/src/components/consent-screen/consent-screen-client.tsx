@@ -244,6 +244,7 @@ function WhoIsAsking({ client, purpose, unchecked }: { client: ConsentScreenMode
   const identity = approvalIdentity({
     // When who is asking was not checked, the only name the page may show is the one the request gave.
     name: unchecked ? unchecked.claimedName : client.nameNotice ? null : client.name,
+    clientId: client.id,
     ...clientTrustFacts(client),
     returnHost: client.returnTo,
     checked: !unchecked,
