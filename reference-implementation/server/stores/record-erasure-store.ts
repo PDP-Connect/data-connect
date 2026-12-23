@@ -23,6 +23,7 @@ import {
 	isRefusedCopyOf,
 	keepFields,
 	ownerDeleteHoldsKey,
+	type SavedPageCursor,
 	snapshotHoldsRecord,
 } from "../record-erasure.ts";
 import { deleteSqliteRecordBlobBindingsAndOrphans } from "./blob-reclamation-store.ts";
@@ -69,6 +70,8 @@ const SNAPSHOT_TABLES = [
 	"lexical_search_snapshots",
 	"semantic_search_snapshots",
 ] as const;
+const PAGE_CURSORS = `SELECT token_digest, internal_cursor, connector_instance_ids, stream
+  FROM rs_opaque_cursors WHERE kind = 'page'`;
 // The record owner's own grants: another person's say nothing about who may read this record.
 const LIVE_GRANTS = `SELECT grant_json, expires_at FROM grants
   WHERE status = 'active'
@@ -89,9 +92,6 @@ function bytesOf(rows: readonly RefusedRow[]): number {
 	return rows.reduce((total, row) => total + Number(row.payload_bytes), 0);
 }
 
-/** `primaryKeyText` is the stored sort text a page cursor may hold in place of the key. */
-export function eraseSqliteRecordContent(
-	scope: ErasureScope,
 /** A record's vectors are filed under `[stream, field]` scope keys; the range covers every field of the stream. */
 function eraseSqliteRecordVectors({
 	connectorInstanceId,
@@ -131,6 +131,9 @@ function eraseSqliteRecordVectors({
 	}
 }
 
+/** `primaryKeyText` is the stored sort text a page cursor may hold in place of the key. */
+export function eraseSqliteRecordContent(
+	scope: ErasureScope,
 	primaryKeyText: string | null = null,
 ): ErasedSize {
 	const { connectorInstanceId, recordKey, stream } = scope;
@@ -203,19 +206,19 @@ function eraseSqliteRecordVectors({
 		]);
 	}
 
+	eraseSqliteRecordVectors(scope);
+
 	const files = deleteSqliteRecordBlobBindingsAndOrphans(
 		connectorInstanceId,
 		stream,
-	eraseSqliteRecordVectors(scope);
-
 		recordKey,
 	);
 
 	const identities = new Set([recordKey, primaryKeyText ?? recordKey]);
-	for (const row of read<{ internal_cursor: string; token_digest: string }>(
-		"SELECT token_digest, internal_cursor FROM rs_opaque_cursors WHERE kind = 'page'",
+	for (const row of read<SavedPageCursor & { token_digest: string }>(
+		PAGE_CURSORS,
 	)) {
-		if (cursorHoldsRecord(row.internal_cursor, identities)) {
+		if (cursorHoldsRecord(row, identities, scope)) {
 			execDynamicSqlAcknowledged(
 				"DELETE FROM rs_opaque_cursors WHERE token_digest = ?",
 				[row.token_digest],
@@ -334,11 +337,11 @@ export async function erasePostgresRecordContent(
 		);
 	}
 
+	await postgresSemanticIndexDeleteWithClient(client, scope);
+
 	const [files] = await read<{ bytes: string; count: string }>(
 		`SELECT COUNT(*) AS count, COALESCE(SUM(b.size_bytes), 0) AS bytes
        FROM blob_bindings AS bb JOIN blobs AS b ON b.blob_id = bb.blob_id
-	await postgresSemanticIndexDeleteWithClient(client, scope);
-
       WHERE bb.connector_instance_id = $1 AND bb.stream = $2 AND bb.record_key = $3`,
 		record,
 	);
@@ -350,13 +353,10 @@ export async function erasePostgresRecordContent(
 	await reclaimFiles(candidates.map((row) => row.blob_id));
 
 	const identities = new Set([recordKey, primaryKeyText ?? recordKey]);
-	for (const row of await read<{
-		internal_cursor: string;
-		token_digest: string;
-	}>(
-		"SELECT token_digest, internal_cursor FROM rs_opaque_cursors WHERE kind = 'page'",
+	for (const row of await read<SavedPageCursor & { token_digest: string }>(
+		PAGE_CURSORS,
 	)) {
-		if (cursorHoldsRecord(row.internal_cursor, identities)) {
+		if (cursorHoldsRecord(row, identities, scope)) {
 			await client.query(
 				"DELETE FROM rs_opaque_cursors WHERE token_digest = $1",
 				[row.token_digest],

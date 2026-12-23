@@ -8182,12 +8182,15 @@ function issueFanInToken(
   kind: RsCursorKind,
   scope: FanInTokenScope,
   query: Record<string, unknown> | null,
-  state: Record<string, unknown>
+  state: Record<string, unknown>,
+  // In the order the read visits them, which the positions in `state` follow; `scope.bindings` is sorted.
+  connectorInstanceIds: readonly string[] = scope.bindings
 ): Promise<string> {
   return issueRsCursor({
     context: query ? { ...scope, query } : scope,
     internalCursor: JSON.stringify(state),
     kind,
+    positions: { connectorInstanceIds, stream: scope.stream },
     // Quota per caller and stream, so one stream's tokens never evict another's.
     scope: { authority: scope.authority, stream: scope.stream },
   });
@@ -8367,11 +8370,9 @@ async function respondFanInRecords(pub: FanInPublicRead, state: FanInRecordsStat
   }
   const response: ListResponse = { data: page.records, has_more: page.hasMore, object: "list" };
   if (page.hasMore) {
-    response.next_cursor = await issueFanInToken("page", pub.scope, pub.query, {
-      ...(pub.read.keyOrder && { key_order: true }),
-      after: page.state.after,
-      at: page.state.at,
-    });
+    const state = { ...(pub.read.keyOrder && { key_order: true }), after: page.state.after, at: page.state.at };
+    const connections = pub.read.bindings.map((binding) => binding.connectorInstanceId);
+    response.next_cursor = await issueFanInToken("page", pub.scope, pub.query, state, connections);
   }
   let meta = finalizeFanInListCount(acc, requestedCount, acc.meta);
   meta = finalizeFanInListWindow(acc, requestedWindow, meta);

@@ -85,15 +85,24 @@ interface CursorRow {
   kind: string;
 }
 
+/** The connections, in the order the read visits them, and the stream whose positions a page cursor holds. */
+export interface RsCursorPositions {
+  connectorInstanceIds: readonly string[];
+  stream: string;
+}
+
 async function insertRow(row: {
   contextDigest: string;
   createdAt: number;
   expiresAt: number;
   internalCursor: string;
   kind: RsCursorKind;
+  positions: RsCursorPositions | undefined;
   scopeDigest: string;
   tokenDigest: string;
 }): Promise<void> {
+  const connections = row.positions ? JSON.stringify(row.positions.connectorInstanceIds) : null;
+  const stream = row.positions?.stream ?? null;
   const quota = RS_CURSOR_QUOTA[row.kind];
   if (isPostgresStorageBackend()) {
     await withPostgresTransaction(async (client) => {
@@ -104,8 +113,9 @@ async function insertRow(row: {
       await client.query("DELETE FROM rs_opaque_cursors WHERE expires_at < $1", [row.createdAt]);
       await client.query(
         `INSERT INTO rs_opaque_cursors
-         (token_digest, kind, scope_digest, context_digest, internal_cursor, created_at, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+         (token_digest, kind, scope_digest, context_digest, internal_cursor, created_at, expires_at,
+          connector_instance_ids, stream)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [
           row.tokenDigest,
           row.kind,
@@ -114,6 +124,8 @@ async function insertRow(row: {
           row.internalCursor,
           row.createdAt,
           row.expiresAt,
+          connections,
+          stream,
         ]
       );
       await client.query(
@@ -133,8 +145,9 @@ async function insertRow(row: {
     db.prepare("DELETE FROM rs_opaque_cursors WHERE expires_at < ?").run(row.createdAt);
     db.prepare(
       `INSERT INTO rs_opaque_cursors
-       (token_digest, kind, scope_digest, context_digest, internal_cursor, created_at, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
+       (token_digest, kind, scope_digest, context_digest, internal_cursor, created_at, expires_at,
+        connector_instance_ids, stream)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       row.tokenDigest,
       row.kind,
@@ -142,7 +155,9 @@ async function insertRow(row: {
       row.contextDigest,
       row.internalCursor,
       row.createdAt,
-      row.expiresAt
+      row.expiresAt,
+      connections,
+      stream
     );
     db.prepare(
       `DELETE FROM rs_opaque_cursors
@@ -179,6 +194,7 @@ export async function issueRsCursor(args: {
   internalCursor: string;
   kind: RsCursorKind;
   now?: number;
+  positions?: RsCursorPositions;
   scope: unknown;
 }): Promise<string> {
   const token = `${TOKEN_PREFIX}${randomBytes(24).toString("base64url")}`;
@@ -189,6 +205,7 @@ export async function issueRsCursor(args: {
     expiresAt: createdAt + RS_CURSOR_TTL_MS[args.kind],
     internalCursor: args.internalCursor,
     kind: args.kind,
+    positions: args.positions,
     scopeDigest: rsCursorDigest(args.scope),
     tokenDigest: sha256(token),
   });

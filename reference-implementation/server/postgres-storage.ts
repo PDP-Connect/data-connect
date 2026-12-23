@@ -4124,7 +4124,9 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         context_digest TEXT NOT NULL,
         internal_cursor TEXT NOT NULL,
         created_at BIGINT NOT NULL,
-        expires_at BIGINT NOT NULL
+        expires_at BIGINT NOT NULL,
+        connector_instance_ids TEXT,
+        stream TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_rs_opaque_cursors_expiry ON rs_opaque_cursors(expires_at);
       CREATE INDEX IF NOT EXISTS idx_rs_opaque_cursors_scope ON rs_opaque_cursors(scope_digest, kind, created_at);
@@ -7834,7 +7836,8 @@ async function retryPostgresRunHistoryMigrationTimeout<T>(
  * service from starting. So the ALTER runs only when the column is missing, and then under the bounded lock wait and
  * retry of the run_history repairs: a contended `records` stops boot with a typed, resumable error. Ingest and the
  * placement reads need the columns, so boot does not serve without them. `owner_erased_kept_fields` on `records` and
- * `record_changes` (nullable, so existing rows stay NULL: never erased) is added the same way.
+ * `record_changes` (nullable, so existing rows stay NULL: never erased) and the two position columns of
+ * `rs_opaque_cursors` are added the same way.
  */
 async function ensurePostgresRecordColumns(
   client: PoolClient,
@@ -7852,15 +7855,25 @@ async function ensurePostgresRecordColumns(
       ddl: "ALTER TABLE record_changes ADD COLUMN IF NOT EXISTS owner_erased_kept_fields TEXT",
       table: "record_changes",
     },
+    {
+      column: "connector_instance_ids",
+      ddl: "ALTER TABLE rs_opaque_cursors ADD COLUMN IF NOT EXISTS connector_instance_ids TEXT",
+      table: "rs_opaque_cursors",
+    },
+    {
+      column: "stream",
+      ddl: "ALTER TABLE rs_opaque_cursors ADD COLUMN IF NOT EXISTS stream TEXT",
+      table: "rs_opaque_cursors",
+    },
   ] as const;
   for (const entry of columns) {
     const { column, ddl } = entry;
     const table = "table" in entry ? entry.table : "records";
-    // biome-ignore lint/performance/noAwaitInLoops: two sequential catalog changes at boot.
+    // biome-ignore lint/performance/noAwaitInLoops: sequential catalog changes at boot.
     if (await hasPostgresColumn(client, table, column)) {
       continue;
     }
-    // biome-ignore lint/performance/noAwaitInLoops: two sequential catalog changes at boot.
+    // biome-ignore lint/performance/noAwaitInLoops: sequential catalog changes at boot.
     await retryPostgresRunHistoryMigrationTimeout(
       `${table} ${column} column`,
       PG_RUN_HISTORY_DEFAULT_TIMEOUTS,
@@ -7869,7 +7882,7 @@ async function ensurePostgresRecordColumns(
         withPostgresMigrationTimeouts(client, PG_RUN_HISTORY_DEFAULT_TIMEOUTS, async () => {
           await client.query(ddl);
         }),
-      { data: "the records columns", tables: table }
+      { data: "the added columns", tables: table }
     );
   }
 }

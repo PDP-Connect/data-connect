@@ -251,29 +251,60 @@ function someObject(
 	);
 }
 
+/** One saved page cursor, as the registry holds it. */
+export interface SavedPageCursor {
+	connector_instance_ids: string | null;
+	internal_cursor: string;
+	stream: string | null;
+}
+
 /**
- * Whether a saved page cursor holds a position on this record. A position holds the record's sort value, which is a copy
- * of a field. `identities` are the record's key and its stored primary-key text.
+ * Whether a saved page cursor holds a position on this record: its connection, stream and key. A position holds the
+ * record's sort value, which is a copy of a field. `identities` are the record's key and its stored primary-key text.
+ * A cursor saved before the registry named its connections and stream is judged on the identities alone.
  */
 export function cursorHoldsRecord(
-	internalCursor: string,
+	cursor: SavedPageCursor,
 	identities: ReadonlySet<string>,
+	record: { connectorInstanceId: string; stream: string },
 ): boolean {
-	return someObject(parsedJson(internalCursor), (object) => {
-		if (!Object.hasOwn(object, "cursor_value")) {
-			return false;
-		}
-		const parts = object.primary_key;
-		const key =
-			Array.isArray(parts) && parts.length > 0
-				? encodeKey(parts.length === 1 ? parts[0] : parts)
-				: null;
-		return (
-			(key !== null && identities.has(key)) ||
-			(typeof object.primary_key_text === "string" &&
-				identities.has(object.primary_key_text))
-		);
-	});
+	const holds = (value: unknown): boolean =>
+		someObject(value, (object) => {
+			if (!Object.hasOwn(object, "cursor_value")) {
+				return false;
+			}
+			const parts = object.primary_key;
+			const key =
+				Array.isArray(parts) && parts.length > 0
+					? encodeKey(parts.length === 1 ? parts[0] : parts)
+					: null;
+			return (
+				(key !== null && identities.has(key)) ||
+				(typeof object.primary_key_text === "string" &&
+					identities.has(object.primary_key_text))
+			);
+		});
+	const state = parsedJson(cursor.internal_cursor);
+	if (cursor.stream === null || cursor.connector_instance_ids === null) {
+		return holds(state);
+	}
+	if (cursor.stream !== record.stream) {
+		return false;
+	}
+	const connections = JSON.parse(cursor.connector_instance_ids) as string[];
+	const index = connections.indexOf(record.connectorInstanceId);
+	if (index < 0) {
+		return false;
+	}
+	if (connections.length === 1) {
+		return holds(state);
+	}
+	// A read over several connections keeps one resume position per connection, and names the last row's connection.
+	const { after, at } = (state ?? {}) as {
+		after?: unknown[];
+		at?: { binding?: unknown; key?: unknown } | null;
+	};
+	return holds(after?.[index]) || (at?.binding === index && holds(at.key));
 }
 
 /** Whether a saved search result set holds a hit on this record. A hit holds a snippet of its text. */
