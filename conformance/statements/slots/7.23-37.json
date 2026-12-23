@@ -15,7 +15,7 @@
     "7.23-37"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "DataConnect does not compact resolved history into terminal records. A grant's history row holds its IDs, times, status and the owner's answer, and no record from a source.",
+  "statement": "DataConnect does not compact resolved history into terminal records. A grant's history row holds its IDs, times, status, the approved terms and the owner's answer. The approved terms can list record IDs, but the row holds no record content.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

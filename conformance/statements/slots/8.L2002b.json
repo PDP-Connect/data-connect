@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "8.L2002b",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2002,
+    "coreText": "For an owner token, there is one entry `{ source_id, instance_id, rs_instance }` for each instance in the owner's connection scope, with the owner's handle.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "8.L2002b"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "For an owner's token the server lists each active connection of that person, with the source's ID, the owner's own handle and the stored ID (reference-implementation/server/pairwise-as-bindings.ts:347-395). A connection whose connector declares no source has no source ID, so it is left out and reported in the server's log.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}
