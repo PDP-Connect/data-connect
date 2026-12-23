@@ -1,13 +1,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Changes to DataConnect's stored state, made while the server is stopped, except child-write-arm and child-write-observe
+// Changes to DataConnect's stored state, made while the server is stopped, except the child-write and evidence-write faults
 // (adapter contract sections 4.12 and 6.4). The
 // launcher's `fault` verb runs this; the suite never learns a file name or the schema, and nothing here runs in the product.
 //
 //   node state-fault.mjs <name> DATA_DIR [argument]                    history-loss, database-copy, database-restore,
 //                                                                      store-binding-absent, history-devices,
-//                                                                      child-write-arm, child-write-observe
+//                                                                      child-write-arm, child-write-observe,
+//                                                                      evidence-write-arm, evidence-write-release
+//   node state-fault.mjs --offers <name>                               ends 0 when the name is one of these, 3 when not
 //   node state-fault.mjs --change <change> DATA_DIR GRANT [SELECTOR]   one change of one stored grant; prints {before, after}
 //
 // Exit 0 done, 3 not offered, 1 failed. DataConnect keeps grants, tokens, history and records in one SQLite file and stores
@@ -170,7 +172,7 @@ function copyFolder(dataDir, id) {
 }
 
 /**
- * The server runs while these two act, so they add and drop one trigger and change no row. The trigger refuses to end the
+ * The server runs while these act, so they add and drop a trigger and change no row. The trigger refuses to end the
  * grant that would be the n-th one ended from now on.
  */
 const CHILD_WRITE = "conformance_child_write";
@@ -194,6 +196,27 @@ function armChildWrite(dataDir, text) {
       CREATE TRIGGER ${CHILD_WRITE} BEFORE UPDATE OF status ON grants
       WHEN NEW.status = 'revoked' AND OLD.status <> 'revoked' AND (SELECT count(*) FROM grants WHERE status = 'revoked') = ${ended + n - 1}
       BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`);
+  });
+}
+
+/**
+ * The history row of a grant is what DataConnect answers a lifecycle question from, and it is written in the transaction
+ * that ends the grant. While the trigger stands, no ending or deletion instruction can be written there.
+ */
+const EVIDENCE_WRITE = "conformance_evidence_write";
+
+function armEvidenceWrite(dataDir) {
+  whileServing(dataDir, (db) => {
+    for (const act of ["INSERT", "UPDATE"]) {
+      db.exec(`CREATE TRIGGER ${EVIDENCE_WRITE}_${act} BEFORE ${act} ON pdpp_lifecycle_grants
+        BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`);
+    }
+  });
+}
+
+function releaseEvidenceWrite(dataDir) {
+  whileServing(dataDir, (db) => {
+    for (const act of ["INSERT", "UPDATE"]) db.exec(`DROP TRIGGER IF EXISTS ${EVIDENCE_WRITE}_${act}`);
   });
 }
 
@@ -239,6 +262,8 @@ const FAULTS = {
     if (!existsSync(join(copyFolder(dataDir, id), DATABASE))) throw new Error("no copy of that name");
     copyFiles(copyFolder(dataDir, id), dataDir);
   },
+  "evidence-write-arm": armEvidenceWrite,
+  "evidence-write-release": releaseEvidenceWrite,
   "history-devices": (dataDir) => {
     const path = join(dataDir, DATABASE);
     return { files: [{ device: statSync(path, { bigint: true }).dev.toString(), name: "database", read: `st_dev of ${path}` }] };
@@ -253,6 +278,7 @@ const FAULTS = {
 };
 
 const [name, ...rest] = process.argv.slice(2);
+if (name === "--offers") process.exit(Object.hasOwn(FAULTS, rest[0] ?? "") ? 0 : 3);
 const [table, fault, args] = name === "--change" ? [CHANGES, rest[0], rest.slice(1)] : [FAULTS, name, rest];
 if (!Object.hasOwn(table, fault ?? "")) {
   process.stderr.write(`[state-fault] not offered: ${fault}\n`);

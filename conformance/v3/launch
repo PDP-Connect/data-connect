@@ -189,6 +189,12 @@ PY
       python3 -I "$HERE/hooks/open-connections.py" "$pid"
       exit
     fi
+    state_fault --offers "$fault" || not_offered "fault $fault"
+    if [ "$fault" = evidence-write-arm ] || [ "$fault" = evidence-write-release ]; then
+      serving_instance > /dev/null
+      state_fault "$fault" "$PDPP_STATE_DIR/instance/data"
+      exit
+    fi
     if [ "$fault" != history-devices ]; then
       exec 9>"$PDPP_STATE_DIR/launcher.lock"
       flock -w 10 9 || die "the server still runs on this state"
