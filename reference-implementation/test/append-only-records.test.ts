@@ -113,7 +113,7 @@ async function keepsTheFirstCopy(rows: Rows): Promise<void> {
   assert.deepEqual(await stored(rows, "events"), before);
 
   // Deletion is not blocked, and a deleted event is no longer stored, so it can be added again.
-  assert.equal(lineOutcomeOf(await send("events", {}, { op: "delete" })), "applied");
+  assert.equal(lineOutcomeOf(await send("events", { id: "e1" }, { op: "delete" })), "applied");
   assert.equal(lineOutcomeOf(await send("events", { ...original, amount: 2 })), "applied");
   assert.equal((await stored(rows, "events")).data.amount, 2);
 

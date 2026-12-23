@@ -111,15 +111,16 @@ export function normalizePrimaryKey(primaryKey: unknown): string[] {
 // Shared write-path identity guard used by both the SQLite and Postgres record
 // stores so the two backends cannot diverge. `primaryKeyFields` is the
 // manifest-declared primary_key (already normalized); `key` is the record's
-// key tuple (single string for a one-field key, ordered array for compound).
-// Each declared field present in `data` must equal its position in the key
-// tuple. Fields omitted from `data` are not checked. When no primary-key fields
-// are known, falls back to the legacy `data.id` guard so the common ["id"] case
-// is never silently unvalidated. Throws an Error with code
-// 'invalid_record_identity' on mismatch.
-// Legacy fallback used when no primary-key fields are known: the common
-// ["id"] case is never silently unvalidated. A single-field key arrives as a
-// scalar; anything else (or a mismatch) is compared against `data.id`.
+// key (single string for a one-field key, ordered array for compound). When the
+// stream declares a primary key, every write, upsert or delete, must carry one
+// non-empty string key part per declared field, and `data` must hold each of
+// those fields as a string equal to its part (Core: a delete's data contains
+// every primary-key field matching the key; key parts are non-empty strings).
+// When no primary-key fields are known, falls back to the legacy `data.id`
+// guard so the common ["id"] case is never silently unvalidated. Throws an
+// Error with code 'invalid_record_identity'.
+// Legacy fallback: a single-field key arrives as a scalar; anything else (or a
+// mismatch) is compared against `data.id`.
 function assertLegacyIdIdentity(key: RecordKey, data: JsonObject): void {
   // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
   const single = typeof key === "string" ? key : Array.isArray(key) && key.length === 1 ? key[0] : null;
@@ -128,54 +129,44 @@ function assertLegacyIdIdentity(key: RecordKey, data: JsonObject): void {
   }
 }
 
-// Compare each declared primary-key field present in `data` against its
-// position in the key tuple. A single-field key arrives as a scalar (string or
-// number; encodeKey stores either as a string downstream); a compound key
-// arrives as an array. Fields omitted from `data`, and key positions the key
-// tuple does not provide, are not checked.
-function assertPrimaryKeyIdentity(fields: string[], key: RecordKey, data: JsonObject): void {
-  // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
-  const keyParts = typeof key === "string" || typeof key === "number" ? [String(key)] : Array.isArray(key) ? key : [];
-  for (let i = 0; i < fields.length; i += 1) {
-    const field = fields[i];
-    if (field === undefined) {
-      continue;
-    }
-    const dataValue = data[field];
-    if (dataValue === undefined) {
-      continue;
-    }
-    // The key tuple may be shorter than the declared primary_key (a key part
-    // can be absent); only compare positions the key actually provides, so a
-    // missing key part is not falsely reported as a mismatch against
-    // String(undefined).
-    if (keyParts[i] === undefined) {
-      continue;
-    }
-    if (String(dataValue) !== String(keyParts[i])) {
-      const err = new QueryError(
-        `key and data disagree on primary-key field '${field}': key part=${keyParts[i]}, data.${field}=${dataValue}`,
+function isKeyPart(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function assertPrimaryKeyIdentity(fields: string[], key: unknown, data: unknown): void {
+  const keyParts: unknown[] = Array.isArray(key) ? key : [key];
+  if (keyParts.length !== fields.length || !keyParts.every(isKeyPart)) {
+    throw new QueryError(
+      `key must have one non-empty string part for each primary-key field (${fields.join(", ")})`,
+      "invalid_record_identity"
+    );
+  }
+  if (data === null || typeof data !== "object" || Array.isArray(data)) {
+    throw new QueryError("data must be an object holding every primary-key field", "invalid_record_identity");
+  }
+  for (const [i, field] of fields.entries()) {
+    const dataValue = (data as JsonObject)[field];
+    if (dataValue !== keyParts[i]) {
+      throw new QueryError(
+        `key and data disagree on primary-key field '${field}': key part=${keyParts[i]}, data.${field}=${JSON.stringify(dataValue)}`,
         "invalid_record_identity"
       );
-      throw err;
     }
   }
 }
 
 export function assertRecordIdentity(primaryKeyFields: unknown, key: RecordKey, data: unknown): void {
-  if (data === null || typeof data !== "object") {
-    return;
-  }
   const fields = Array.isArray(primaryKeyFields)
     ? primaryKeyFields.filter((field): field is string => typeof field === "string")
     : [];
 
-  if (fields.length === 0) {
-    assertLegacyIdIdentity(key, data as JsonObject);
+  if (fields.length > 0) {
+    assertPrimaryKeyIdentity(fields, key, data);
     return;
   }
-
-  assertPrimaryKeyIdentity(fields, key, data as JsonObject);
+  if (data !== null && typeof data === "object") {
+    assertLegacyIdIdentity(key, data as JsonObject);
+  }
 }
 
 /**

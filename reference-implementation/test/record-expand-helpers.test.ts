@@ -51,9 +51,10 @@ test("normalizePrimaryKey normalizes arrays, strings, and rejects junk", () => {
   assert.deepEqual(normalizePrimaryKey(42), []);
 });
 
-test("assertRecordIdentity is a no-op for null / non-object data", () => {
-  assert.doesNotThrow(() => assertRecordIdentity(["id"], "k", null));
-  assert.doesNotThrow(() => assertRecordIdentity(["id"], "k", "not-an-object"));
+test("assertRecordIdentity refuses missing data for a declared key, and ignores it with none", () => {
+  assert.throws(() => assertRecordIdentity(["id"], "k", null));
+  assert.throws(() => assertRecordIdentity(["id"], "k", "not-an-object"));
+  assert.doesNotThrow(() => assertRecordIdentity([], "k", null));
 });
 
 test("assertRecordIdentity falls back to data.id when no primary-key fields known", () => {
@@ -70,8 +71,7 @@ test("assertRecordIdentity falls back to data.id when no primary-key fields know
 
 test("assertRecordIdentity checks a single declared primary-key field", () => {
   assert.doesNotThrow(() => assertRecordIdentity(["id"], "rec-1", { id: "rec-1" }));
-  // Numeric key vs string data compare via String().
-  assert.doesNotThrow(() => assertRecordIdentity(["id"], 5, { id: 5 }));
+  assert.throws(() => assertRecordIdentity(["id"], "5", { id: 5 }));
   assert.throws(
     () => assertRecordIdentity(["id"], "rec-1", { id: "rec-2" }),
     (err: unknown) => isQueryError(err) && err.code === "invalid_record_identity"
@@ -87,15 +87,9 @@ test("assertRecordIdentity checks each position of a compound key", () => {
   );
 });
 
-test("assertRecordIdentity skips fields omitted from data", () => {
-  // `b` absent from data → not checked, no throw.
-  assert.doesNotThrow(() => assertRecordIdentity(["a", "b"], ["1", "2"], { a: "1" }));
-});
-
-test("assertRecordIdentity skips key positions the tuple does not provide", () => {
-  // Key tuple shorter than declared PK: position 1 is undefined → skipped,
-  // so a present data.b is not falsely compared against String(undefined).
-  assert.doesNotThrow(() => assertRecordIdentity(["a", "b"], ["1"], { a: "1", b: "anything" }));
+test("assertRecordIdentity requires every declared field and one key part each", () => {
+  assert.throws(() => assertRecordIdentity(["a", "b"], ["1", "2"], { a: "1" }));
+  assert.throws(() => assertRecordIdentity(["a", "b"], ["1"], { a: "1", b: "2" }));
 });
 
 test("parseIntegerValue accepts integer numbers and integer strings", () => {

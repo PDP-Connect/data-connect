@@ -203,7 +203,7 @@ function deviceRecord(
   return {
     data:
       op === "delete"
-        ? {}
+        ? { id: key }
         : {
             content,
             id: key,

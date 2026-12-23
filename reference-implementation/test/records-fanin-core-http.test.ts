@@ -159,7 +159,7 @@ async function put(instanceId: string, data: Json, opts: { op?: "delete" } = {})
   await ingestRecord(
     { connector_id: CONNECTOR_KEY, connector_instance_id: instanceId },
     {
-      data: opts.op ? null : data,
+      data,
       emitted_at: new Date(Date.UTC(2026, 9, 1, 0, 0, emitCounter)).toISOString(),
       key: String(data.id),
       ...(opts.op ? { op: opts.op } : {}),

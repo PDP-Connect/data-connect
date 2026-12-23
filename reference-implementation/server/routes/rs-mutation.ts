@@ -1124,12 +1124,14 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
               (await ctx.resolveOwnerConnectorNamespace(req, cid, {
                 connectorInstanceId,
               }));
-            // ctx.deleteRecord is untyped (.js host); it returns the deleted count.
-            return ctx.deleteRecord(
+            // ctx.deleteRecord is untyped (.js host): SQLite returns the deleted
+            // count, Postgres the write outcome.
+            const deleted = (await ctx.deleteRecord(
               ctx.storageTargetForConnectorNamespace(namespace),
               streamName,
               recordId
-            ) as Promise<number>;
+            )) as number | { changed: boolean };
+            return typeof deleted === "number" ? deleted : Number(deleted.changed);
           },
           hasManifestStream: async (cid: string, streamName: string) => {
             const manifest = await ctx.resolveRegisteredConnectorManifest(cid);

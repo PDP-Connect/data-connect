@@ -4,10 +4,9 @@
 // Pure-logic oracle for assertRecordIdentity (server/record-expand-helpers.js),
 // the shared write-path identity guard that keeps the SQLite and Postgres record
 // stores from diverging: each manifest-declared primary-key field present in the
-// record `data` must equal its position in the record's key tuple, else it
-// throws Error with code 'invalid_record_identity'. Fields omitted from data,
-// short key tuples, and null data are graceful skips. Previously untested by
-// name. No DB.
+// record `data` must be a non-empty string equal to its part of the key, one part
+// per field, for upsert and delete alike, else it throws Error with code
+// 'invalid_record_identity'. No DB.
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -49,23 +48,25 @@ test("compound key: each declared field present in data must match its key posit
   );
 });
 
-test("compound key: a field omitted from data is not checked", () => {
-  assert.doesNotThrow(() => assertRecordIdentity(["a", "b"], ["1", "2"], { a: "1" }));
+test("compound key: every declared field must be present in data", () => {
+  assert.throws(() => assertRecordIdentity(["a", "b"], ["1", "2"], { a: "1" }), identityError());
 });
 
-test("compound key: a key tuple shorter than the declared fields skips missing key parts", () => {
-  // data.b is present but the key tuple has no position 1 -> not a false mismatch.
-  assert.doesNotThrow(() => assertRecordIdentity(["a", "b"], ["1"], { a: "1", b: "2" }));
+test("the key has exactly one part per declared field", () => {
+  assert.throws(() => assertRecordIdentity(["a", "b"], ["1"], { a: "1", b: "2" }), identityError());
+  assert.throws(() => assertRecordIdentity(["a"], ["1", "2"], { a: "1" }), identityError());
 });
 
-test("single-field key: a scalar string or number key stringifies for comparison", () => {
+test("key parts and key fields are non-empty strings", () => {
   assert.doesNotThrow(() => assertRecordIdentity(["a"], "x", { a: "x" }));
-  assert.doesNotThrow(() => assertRecordIdentity(["a"], 5, { a: 5 }));
+  assert.throws(() => assertRecordIdentity(["a"], 5 as never, { a: "5" }), identityError());
+  assert.throws(() => assertRecordIdentity(["a"], "5", { a: 5 }), identityError());
+  assert.throws(() => assertRecordIdentity(["a"], "", { a: "" }), identityError());
   assert.throws(() => assertRecordIdentity(["a"], "x", { a: "y" }), identityError());
 });
 
-test("null / non-object data is a no-op", () => {
-  assert.doesNotThrow(() => assertRecordIdentity(["a"], "x", null));
-  assert.doesNotThrow(() => assertRecordIdentity(["a"], "x", undefined));
-  assert.doesNotThrow(() => assertRecordIdentity(["a"], "x", "not-an-object"));
+test("data must be an object when the stream declares its key", () => {
+  for (const data of [null, undefined, "not-an-object", ["x"]]) {
+    assert.throws(() => assertRecordIdentity(["a"], "x", data), identityError());
+  }
 });

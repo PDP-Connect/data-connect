@@ -1291,8 +1291,8 @@ function normalizeDeviceIngestRecord(record: unknown, index: number) {
       err.param = "records";
       throw err;
     }
-  } else if (hasData && (!data || typeof data !== "object" || Array.isArray(data) || Object.keys(data).length > 0)) {
-    const err = new Error(`records[${index}].data must be omitted or {} for delete`) as Error & {
+  } else if (hasData && (!data || typeof data !== "object" || Array.isArray(data))) {
+    const err = new Error(`records[${index}].data must be an object for delete`) as Error & {
       code: string;
       param: string;
     };
@@ -1301,7 +1301,8 @@ function normalizeDeviceIngestRecord(record: unknown, index: number) {
     throw err;
   }
   return {
-    data: op === "delete" ? {} : data,
+    // A delete names its record in `data` too; the identity guard checks it.
+    data: data ?? {},
     emitted_at: typeof r.emitted_at === "string" ? r.emitted_at : undefined,
     key,
     op,

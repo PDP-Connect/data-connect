@@ -395,6 +395,7 @@ async function seedPerson(
 			{
 				data: {
 					blob_ref: { blob_id: blobId },
+					id: `attach_${label}_1`,
 					filename: `${label}.txt`,
 					message_id: recordKey,
 					mime_type: "text/plain",

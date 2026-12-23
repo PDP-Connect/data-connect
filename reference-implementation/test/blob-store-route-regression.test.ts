@@ -326,6 +326,7 @@ test("GET /v1/blobs/:blob_id returns 200 with bytes when a visible record refere
       data: {
         blob_ref: { blob_id: uploadBody.blob_id },
         filename: "hello.txt",
+        id: "attach_1",
         message_id: "msg_1",
         mime_type: "text/plain",
         size_bytes: bytes.byteLength,
