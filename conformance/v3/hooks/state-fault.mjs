@@ -82,7 +82,8 @@ function tokensOf(db, name) {
   if (name.startsWith("token:")) {
     const digest = name.slice("token:".length);
     const ids = db.prepare("SELECT token_id FROM tokens").all().map((row) => row.token_id);
-    return ids.filter((id) => id === digest || sha256(id) === digest);
+    // The server stores "tki_" and the digest of a token; an older one stored the token.
+    return ids.filter((id) => id === `tki_${digest}` || id === digest || sha256(id) === digest);
   }
   return db.prepare("SELECT token_id FROM tokens WHERE grant_id = ? ORDER BY created_at, token_id").all(name).map((row) => row.token_id);
 }
