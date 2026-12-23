@@ -8,8 +8,9 @@
  * has to look at the declared format before it builds the bound.
  *
  * The fixtures are real shipped manifests (Amazon `orders.order_date` is a
- * `date` field; ChatGPT `messages` is a `date-time` field; Steam
- * `owned_games.rtime_last_played` is an integer), not shapes made up to pass.
+ * `date` field; ChatGPT `messages` is a `date-time` field). Steam's
+ * `owned_games.rtime_last_played` is a real integer field; released manifests
+ * no longer use it as the time field, so the refusal case points at it again.
  */
 
 import assert from "node:assert/strict";
@@ -200,9 +201,12 @@ test("a day picked on a date-time field stays an instant", () => {
 
 test("a stream whose time field is neither a date nor a date-time cannot be limited by date", () => {
   const source = shipped("steam.json", STEAM);
-  const { resolved } = pick(source, STEAM, "owned_games", "2026-03-01", "2026-03-03");
+  const epochStream = { ...source.stream("owned_games"), consent_time_field: "rtime_last_played" };
+  const resolved = resolveStreamScopeSelection(epochStream as never, { since: "2026-03-01", until: "2026-03-03" });
   assert.ok("error" in resolved, "the picker refuses a date limit on an epoch-seconds field");
-  assert.equal(resolveStreamScopeCapability(source.stream("owned_games")).timeField, null);
+  assert.equal(resolveStreamScopeCapability(epochStream).timeField, null);
+  // The released Steam manifest dates a game by the RFC 3339 field instead, so it can be limited.
+  assert.equal(resolveStreamScopeCapability(source.stream("owned_games")).timeField, "last_played_at");
 });
 
 test("the resolver refuses a time field whose format is missing, unknown, or not a time", () => {

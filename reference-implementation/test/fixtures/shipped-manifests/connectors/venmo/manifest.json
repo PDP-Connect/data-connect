@@ -9,7 +9,7 @@
 	},
 	"connector_key": "venmo",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/venmo",
-	"version": "0.2.39",
+	"version": "0.2.42",
 	"display_name": "Venmo",
 	"brand": {
 		"icon": "icon.svg",
@@ -257,6 +257,15 @@
 					"id": {
 						"type": "string"
 					},
+					"title": {
+						"type": ["string", "null"],
+						"description": "Who the payment was with, then the note, joined by a colon: the counterparty name and the note, or only the one that is present. Absent when the counterparty cannot be told and there is no note.",
+						"x_pdpp_role": "primary-title"
+					},
+					"counterparty_name": {
+						"type": ["string", "null"],
+						"description": "Name of the person on the other side of the payment from the owner: their display name, or their username when there is none. Absent when the owner or the counterparty cannot be told."
+					},
 					"payment_id": {
 						"type": ["string", "null"]
 					},
@@ -278,7 +287,10 @@
 						"enum": ["pay", "charge"]
 					},
 					"amount_cents": {
-						"type": ["integer", "null"]
+						"type": ["integer", "null"],
+						"x_pdpp_role": "amount",
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency": "USD"
 					},
 					"audience": {
 						"type": ["string", "null"],
@@ -339,8 +351,8 @@
 			"incremental": false,
 			"query": {
 				"search": {
-					"lexical_fields": ["note", "status", "payment_type", "device_used"],
-					"semantic_fields": ["note"]
+					"lexical_fields": ["title", "counterparty_name", "note", "status", "payment_type", "device_used"],
+					"semantic_fields": ["title", "note"]
 				},
 				"range_filters": {
 					"date_created": ["gte", "gt", "lte", "lt"],

@@ -478,14 +478,15 @@ for (const backend of ["sqlite", "postgres"] as const) {
         ["m150"]
       );
       assert.equal(descendingNext.body.has_more, false);
-      // A deletion in a filtered feed is the same bare tombstone as a filter
+      // A source's deletion in a filtered feed is the same bare tombstone as a filter
       // exit, and deleting a record the filter never matched reports nothing.
       const beforeDeletes = await request(`${base}/records?fields=id&${filters}&changes_since=beginning`, modern.token);
       assert.equal(beforeDeletes.status, 200, JSON.stringify(beforeDeletes.body));
       assert.ok(beforeDeletes.body.data.some((record) => record.id === "b"));
       assert.ok(!beforeDeletes.body.data.some((record) => record.id === "a"));
-      await deleteRecord(target, stream.name, "b");
-      await deleteRecord(target, stream.name, "a");
+      for (const id of ["b", "a"]) {
+        await ingestRecord(target, { data: { id }, key: id, op: "delete", stream: stream.name });
+      }
       const deletions = await request(
         `${base}/records?fields=id&${filters}&changes_since=${encodeURIComponent(beforeDeletes.body.next_changes_since)}`,
         modern.token
@@ -503,6 +504,21 @@ for (const backend of ["sqlite", "postgres"] as const) {
         "stream",
       ]);
       assert.equal(deletions.body.data[0]?.deleted, true);
+      // The owner's deletion erases the record's values, so a feed whose filter names one of them can no longer say
+      // whether it held the record: its token has expired, and it starts again without the record.
+      await write("b", "active", 11);
+      const beforeErasure = await request(`${base}/records?fields=id&${filters}&changes_since=beginning`, modern.token);
+      assert.ok(beforeErasure.body.data.some((record) => record.id === "b"));
+      await deleteRecord(target, stream.name, "b");
+      const expired = await request(
+        `${base}/records?fields=id&${filters}&changes_since=${encodeURIComponent(beforeErasure.body.next_changes_since)}`,
+        modern.token
+      );
+      assert.equal(expired.status, 410, JSON.stringify(expired.body));
+      assert.equal(expired.body.error.code, "cursor_expired");
+      const restarted = await request(`${base}/records?fields=id&${filters}&changes_since=beginning`, modern.token);
+      assert.equal(restarted.status, 200, JSON.stringify(restarted.body));
+      assert.ok(!restarted.body.data.some((record) => record.id === "b"));
     } finally {
       await closeTestServer(server);
       closeDb();

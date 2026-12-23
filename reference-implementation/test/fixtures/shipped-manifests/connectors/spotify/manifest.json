@@ -9,7 +9,7 @@
 	},
 	"connector_key": "spotify",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/spotify",
-	"version": "0.1.66",
+	"version": "0.1.73",
 	"display_name": "Spotify",
 	"brand": {
 		"icon": "icon.svg",
@@ -209,7 +209,7 @@
 				"type": "object",
 				"properties": {
 					"id": {
-						"type": ["string", "null"]
+						"type": "string"
 					},
 					"identity_unresolved": {
 						"type": "boolean"

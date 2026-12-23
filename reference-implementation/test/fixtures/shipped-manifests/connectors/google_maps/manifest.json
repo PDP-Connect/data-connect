@@ -4,12 +4,12 @@
 	"source": {
 		"id": "https://registry.pdpp.dev/sources/google_maps",
 		"display": {
-			"name": "Google Maps Timeline Import"
+			"name": "Google Maps"
 		}
 	},
 	"connector_key": "google-maps",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/google-maps",
-	"version": "0.1.30",
+	"version": "0.1.31",
 	"display_name": "Google Maps Timeline Import",
 	"brand": {
 		"icon": "icon.svg",

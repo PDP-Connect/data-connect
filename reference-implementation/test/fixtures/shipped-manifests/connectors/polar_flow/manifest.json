@@ -9,7 +9,7 @@
 	},
 	"connector_key": "polar-flow",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/polar-flow",
-	"version": "0.1.10",
+	"version": "0.1.14",
 	"display_name": "Polar Flow",
 	"brand": {
 		"icon": "icon.svg",

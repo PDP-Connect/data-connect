@@ -4,12 +4,12 @@
 	"source": {
 		"id": "https://registry.pdpp.dev/sources/netflix_export",
 		"display": {
-			"name": "Netflix Export"
+			"name": "Netflix"
 		}
 	},
 	"connector_key": "netflix-export",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/netflix-export",
-	"version": "0.1.38",
+	"version": "0.1.40",
 	"display_name": "Netflix Export",
 	"brand": {
 		"icon": "icon.svg",

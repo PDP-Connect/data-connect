@@ -450,10 +450,15 @@ const appleContactsSource = source(
 // ---------------------------------------------------------------- Steam
 
 const STEAM_ID = "76561198000000042"
+/** The Steam connector sends both: the epoch seconds Steam reports, and the same instant as RFC 3339. Null when never played. */
+const playedAt = (ms: number | null) => ({
+  last_played_at: ms === null ? null : new Date(ms).toISOString(),
+  rtime_last_played: ms === null ? null : Math.floor(ms / 1000),
+})
 /** `lastPlayed` is a day ("2026-11-08", played at 9 pm) or a day and a clock time ("2026-11-20 12:20"). */
 const game = (appid: number, name: string, hours: number, lastPlayed: string | null) => ({
   appid, id: String(appid), name, playtime_forever: Math.round(hours * 60), playtime_linux: 0, playtime_mac: 0, playtime_windows: Math.round(hours * 60),
-  rtime_last_played: lastPlayed ? Math.floor(Date.parse(at(lastPlayed.slice(0, 10), lastPlayed.slice(11) || "21:00")) / 1000) : null, steamid: STEAM_ID,
+  ...playedAt(lastPlayed ? Date.parse(at(lastPlayed.slice(0, 10), lastPlayed.slice(11) || "21:00")) : null), steamid: STEAM_ID,
 })
 const steamSource = source(
   "steam", "Steam",

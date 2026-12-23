@@ -9,7 +9,7 @@
 	},
 	"connector_key": "github-browser",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/github-browser",
-	"version": "0.3.32",
+	"version": "0.3.36",
 	"display_name": "GitHub (browser session)",
 	"brand": {
 		"icon": "icon.svg",
@@ -60,6 +60,10 @@
 			"name": "profile",
 			"required": true,
 			"description": "Legacy GitHub profile, pinned repositories, organization links, achievements, and displayed contribution count, collected from the signed-in profile page.",
+			"display": {
+				"label": "Your GitHub profile",
+				"detail": "Username, name, bio, company, location, pinned repositories, organizations, achievements and your contribution count, as shown on your profile page."
+			},
 			"semantics": "mutable_state",
 			"schema": {
 				"type": "object",
@@ -230,6 +234,10 @@
 			"name": "repositories",
 			"required": true,
 			"description": "Repositories displayed in the signed-in user's repositories tab.",
+			"display": {
+				"label": "Your GitHub repositories",
+				"detail": "The repositories listed on your profile's repositories tab."
+			},
 			"semantics": "mutable_state",
 			"schema": {
 				"type": "object",
@@ -312,6 +320,10 @@
 			"name": "starred",
 			"required": true,
 			"description": "Repositories displayed in the signed-in user's starred list.",
+			"display": {
+				"label": "Your starred GitHub repositories",
+				"detail": "The repositories you have starred."
+			},
 			"semantics": "mutable_state",
 			"schema": {
 				"type": "object",
@@ -385,6 +397,10 @@
 			"name": "events",
 			"required": true,
 			"description": "One legacy aggregate snapshot of public events. A full 300-event cap is partial and never advances completion.",
+			"display": {
+				"label": "Your public GitHub events",
+				"detail": "A snapshot of your recent public activity. GitHub shows at most 300 events, so this can be partial."
+			},
 			"semantics": "mutable_state",
 			"schema": {
 				"type": "object",
@@ -490,6 +506,10 @@
 			"name": "contributions",
 			"required": true,
 			"description": "One legacy aggregate of contribution days and available summaries. Missing or blocked year views retain readable days without completion; completion requires all four views.",
+			"display": {
+				"label": "Your GitHub contributions",
+				"detail": "Your contribution days and yearly summaries, as shown on your profile page."
+			},
 			"semantics": "mutable_state",
 			"schema": {
 				"type": "object",
@@ -612,6 +632,10 @@
 			"name": "history",
 			"required": true,
 			"description": "One legacy aggregate snapshot of authored issues and pull requests. Each type completes after exactly min(stable total_count, 1000) valid distinct items; totals above 1000 describe a bounded search window. Otherwise the snapshot and checkpoint are withheld.",
+			"display": {
+				"label": "Your GitHub issues and pull requests",
+				"detail": "A snapshot of the issues and pull requests you have written. GitHub search shows at most 1000 of each type."
+			},
 			"semantics": "mutable_state",
 			"schema": {
 				"type": "object",

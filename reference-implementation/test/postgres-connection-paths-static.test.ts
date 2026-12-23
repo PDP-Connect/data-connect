@@ -86,6 +86,7 @@ const OWNER_OPERATIONS = [
   "compact-record-history-dry-run-all",
   "connector-cursor-reset",
   "connector-instance-groups-migrate",
+  "erase-earlier-owner-deletes",
   "gmail-backfill-target-extend",
   "gmail-delta-blanked-envelope-restore",
   "mark-storage-restored",

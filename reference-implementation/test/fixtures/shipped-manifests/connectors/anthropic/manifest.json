@@ -9,7 +9,7 @@
 	},
 	"connector_key": "anthropic",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/anthropic",
-	"version": "0.2.76",
+	"version": "0.2.89",
 	"protocol_capabilities": ["BLOB"],
 	"display_name": "Claude (Anthropic)",
 	"brand": {
@@ -82,7 +82,7 @@
 					},
 					"name_source": {
 						"type": "string",
-						"enum": ["browser_menu", "users_json", "none"]
+						"enum": ["browser_menu", "users_json", "account_api", "none"]
 					},
 					"metadata_status": {
 						"type": "string",
@@ -599,14 +599,17 @@
 		}
 	],
 	"reason_display_messages": {
+		"account_profile_unverified": "The exported user could not be matched to the signed-in Claude account. A later run can retry the profile.",
 		"export_pending": "Claude is still preparing your data export. This will finish automatically on a later run.",
+		"export_pending_deferred": "Claude is still preparing your data export. This will finish automatically on a later run.",
 		"no_chat_organization": "No Claude organization with chat access could be found for this account.",
 		"export_request_failed": "Claude couldn't start preparing your data export. This will retry automatically.",
 		"export_rate_limited": "Claude is limiting export requests for this account. No new export is requested before the time Claude gave, or for 24 hours if Claude gave no time.",
 		"export_auth_rejected": "Claude rejected the export request. Sign in to Claude again, then retry.",
+		"export_verification_required": "Claude needs to confirm it's you. Try again, tap Export data, and enter the code Claude emails you.",
 		"export_response_unrecognized": "Claude answered the export request in a format this connector does not recognize. Your existing data was not changed.",
-		"export_part_download_failed": "Part of your Claude data export could not be downloaded (the link may have already been used or expired). A later run downloads the same export again when it can, or requests a new one after 24 hours.",
-		"export_layout_unrecognized": "Your Claude data export arrived in a format this connector does not recognize, so nothing was imported. Your existing data was not changed.",
+		"export_part_download_failed": "Part of your Claude data export could not be downloaded or read. A later run downloads the same export again when it can, or requests a new one after 24 hours.",
+		"export_layout_unrecognized": "Your Claude data export arrived in an unfamiliar format. We couldn't import the archive.",
 		"export_recently_requested": "A Claude data export was requested less than 24 hours ago. To avoid sending you another email, a new export will be requested later.",
 		"export_items_unparseable": "Some items in your Claude data export could not be read and were not imported.",
 		"export_conversation_incomplete": "Some conversations or messages in your Claude data export could not be fully read. Affected data has not been marked as fully imported.",

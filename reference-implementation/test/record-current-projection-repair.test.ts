@@ -249,6 +249,7 @@ if (POSTGRES_URL) {
         deleted_at TEXT,
         cursor_value TEXT,
         primary_key_text TEXT NOT NULL,
+        erased_kept_fields TEXT,
         UNIQUE(connector_instance_id, stream, record_key)
       );
       CREATE TABLE IF NOT EXISTS record_changes (
@@ -261,6 +262,7 @@ if (POSTGRES_URL) {
         emitted_at TEXT NOT NULL,
         deleted BOOLEAN NOT NULL DEFAULT FALSE,
         deleted_at TEXT,
+        erased_kept_fields TEXT,
         PRIMARY KEY(connector_instance_id, stream, version)
       );
       CREATE TABLE IF NOT EXISTS version_counter (
@@ -658,6 +660,32 @@ if (POSTGRES_URL) {
       const dryPreview = onlyPreview(dry.previews);
       assert.equal(dryPreview.kind, MISMATCH_KINDS.UNRESOLVED_PRUNED);
       assert.equal(dry.repairableCount, 0);
+    });
+  });
+
+  test("the row a clearing keeps for an owner's delete is not a mismatch", async () => {
+    await withFixture(async (ctx) => {
+      const { pool, connectorInstanceId, stream } = ctx;
+      await setCounter(pool, ctx, 3);
+      // Deleted by the owner, then the stream's history was cleared: a current row with no history.
+      await seedCurrent(pool, ctx, "held-1", 3, { amount: 7, id: "held-1" });
+      await pool.query(
+        `UPDATE records SET deleted = TRUE, record_json = '{}'::jsonb, erased_kept_fields = '{}'
+          WHERE connector_instance_id = $1 AND record_key = $2`,
+        [connectorInstanceId, "held-1"]
+      );
+
+      const dry = await runRepair({
+        apply: false,
+        applyDeletes: false,
+        connectorInstanceId,
+        limit: null,
+        pool,
+        recordKey: null,
+        stamp: ctx.stamp,
+        stream,
+      });
+      assert.deepEqual(dry.previews, []);
     });
   });
 

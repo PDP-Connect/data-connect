@@ -85,6 +85,9 @@ export const UNEXERCISED_COLUMNS: Readonly<Record<string, string>> = {
 	"owner_device_auth.token_id": "set when a device authorization is approved and issues a token; the world's request is pending",
 	"pdpp_lifecycle_grants.ending": "set when a grant ends (grant-lifecycle-storage.ts); the world's grants stay in force",
 	"pdpp_lifecycle_grants.ended_by": "set when a grant ends (grant-lifecycle-storage.ts); the world's grants stay in force",
+	"record_changes.erased_kept_fields":
+		"set only when the owner deletes a record, to the date fields kept from it; the world's records are not deleted",
+	"records.erased_kept_fields": "set only when the owner deletes a record, to the date fields kept from it; the world's records are not deleted",
 	"record_rejections.accepted_record_key": "set when a rejected record is later accepted; the world's rejection stays rejected",
 	"record_rejections.accepted_run_id": "set when a rejected record is later accepted; the world's rejection stays rejected",
 	"spine_events.interaction_id": "set on a run's interaction events; A's spine events are grant and consent events",

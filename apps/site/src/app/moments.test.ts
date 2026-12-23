@@ -72,7 +72,7 @@ test("each scene moment shows the rows it names, or the newest of each service; 
     for (const row of view.rows) assert.ok(services.has(row.connectorId), `${view.key} shows a ${row.connectorId} row`);
   }
   const money = views.find((view) => view.key === "what-it-was")!;
-  assert.deepEqual(money.rows.map((row) => row.name), ["Checking", "Queen mattress, medium firm", "Mattress protector, queen"]);
+  assert.deepEqual(money.rows.map((row) => row.name), ["Amazon", "Queen mattress, medium firm", "Mattress protector, queen"]);
   for (const row of money.rows) assert.ok(row.name.length <= 30, `${row.name} is cut on a 390-wide phone`);
 });
 
@@ -96,7 +96,7 @@ test("a row whose record has no time of its own shows no date and no stray separ
 
 test("the scene's Work moment (which leaves the opening) still shows both deposits and then the invoice, newest first", async () => {
   const paid = (await momentViews()).find((view) => view.key === "paid");
-  assert.deepEqual(paid?.rows.map((row) => row.name), ["Checking", "Checking", "Invoice 1042, Henderson & Co., $2,400"]);
+  assert.deepEqual(paid?.rows.map((row) => row.name), ["Okafor Design", "Brightline Studio", "Invoice 1042, Henderson & Co., $2,400"]);
 });
 
 test("an undated row follows the dated ones of its card, in the scene's order", async () => {

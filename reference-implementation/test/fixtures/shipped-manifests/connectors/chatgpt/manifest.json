@@ -9,7 +9,7 @@
 	},
 	"connector_key": "chatgpt",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/chatgpt",
-	"version": "0.3.30",
+	"version": "0.3.39",
 	"protocol_capabilities": ["BLOB"],
 	"display_name": "ChatGPT",
 	"brand": {
@@ -1602,6 +1602,7 @@
 		"pagination_cap_truncated": "There were more ChatGPT results than we could safely page through in one run, so we stopped early",
 		"parse_error": "ChatGPT sent back a response we couldn't read",
 		"shape_check_failed": "The data didn't look like we expected",
+		"owned_list_stalled": "ChatGPT did not finish listing your saved GPTs or shared links, so it will try again",
 		"shared_conversations_page_repeated": "ChatGPT kept sending back shared links we had already read, so we stopped early and will try again"
 	}
 }
