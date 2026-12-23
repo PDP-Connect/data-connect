@@ -4,6 +4,9 @@
     "secret": "${RS_CLIENT_SECRET}"
   },
   "absentCapabilities": {
+    "partial-update": {
+      "source": "repo:reference-implementation/server/routes/rs-mutation.ts; records are written whole through POST /v1/ingest/:stream and removed by DELETE. No route applies a partial change to a stored record (the only PATCH there updates an event subscription), and no profile the server implements defines one."
+    },
     "introspection-cache": {
       "source": "repo:reference-implementation/server/request-introspection-scope.ts; the server asks for a token's status again on every request. An answer is shared only between the steps of one request and is never kept for the next one, so there is no cache lifetime to set."
     },
