@@ -103,8 +103,9 @@ export async function upgradePostgresStoredAccessTokens(client: PoolClient): Pro
   await client.query("BEGIN");
   try {
     await client.query("SET LOCAL statement_timeout = '30min'");
-    await replaceTokensInHistory(client, systemScope("token ids in the history of every person"));
+    // The lock comes first: a token issued after the history is read would keep its readable copy there.
     await client.query(`LOCK TABLE ${TOKEN_ID_COLUMNS.map(([table]) => table).join(", ")} IN SHARE ROW EXCLUSIVE MODE`);
+    await replaceTokensInHistory(client, systemScope("token ids in the history of every person"));
     await client.query(PG_REPLACE);
     await client.query(
       `UPDATE agent_connect_attempts SET response_json = (response_json::jsonb - 'access_token')::text

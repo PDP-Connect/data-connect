@@ -24,6 +24,7 @@
 import { parseRecordInstantKeyBigInt } from "./record-filters.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { type FileHandle, open } from "node:fs/promises";
 import { dirname } from "node:path";
 import { personDayWindow } from "@pdpp/display/date-words";
 import { load as loadSqliteVec } from "sqlite-vec";
@@ -81,6 +82,7 @@ interface SqliteStatement {
 }
 
 interface SqliteDatabase {
+  readonly name: string;
   close: () => SqliteDatabase;
   exec: (source: string) => SqliteDatabase;
   function: (name: string, options: { deterministic?: boolean }, fn: (...args: unknown[]) => unknown) => SqliteDatabase;
@@ -325,6 +327,32 @@ export function getDb(): DatabaseHandle {
 
 export function getSqliteStoreCacheIdentity(): string {
   return sqliteStoreCacheIdentity;
+}
+
+/**
+ * Puts every committed SQLite change on the disk. With `synchronous = NORMAL` a commit is in the write-ahead log but
+ * not yet flushed, so a power cut can lose it. Flushing the log covers each earlier commit, as `synchronous = FULL`
+ * does, without making each commit of a sync pay for it. PostgreSQL and in-memory databases have nothing to flush here.
+ */
+export async function flushSqliteCommits(): Promise<void> {
+  const path = db?.name;
+  if (!path || path === ":memory:") {
+    return;
+  }
+  let log: FileHandle;
+  try {
+    log = await open(`${path}-wal`, "r+");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return;
+    }
+    throw error;
+  }
+  try {
+    await log.datasync();
+  } finally {
+    await log.close();
+  }
 }
 
 /**
