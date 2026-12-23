@@ -37,6 +37,8 @@ export function skipUnavailable(backend: Backend): string | false {
 }
 
 export const STREAM = "erase_items";
+/** A second stream of the same connection, declared like the first, for tests that need one. */
+export const OTHER_STREAM = "erase_others";
 
 export interface Body {
 	approval_review_revision: string;
@@ -85,19 +87,24 @@ export interface Harness {
 	ownerToken(): Promise<string>;
 }
 
+interface HarnessOptions {
+	readonly dbPath?: string;
+	readonly grants?: boolean;
+}
+
 const FIELDS = ["id", "status", "amount", "time", "body", "sortkey"];
 
 /**
  * `grants` serves client grants for the stream; without it the owner's ingest and delete routes are served. Each
- * PostgreSQL run has a database of its own.
+ * PostgreSQL run has a database of its own. SQLite keeps its database in memory unless `dbPath` names a file.
  */
 export async function withOwnerDeleteHarness(
 	backend: Backend,
 	run: (harness: Harness) => Promise<void>,
-	{ grants = false }: { grants?: boolean } = {},
+	options: HarnessOptions = {},
 ): Promise<void> {
 	if (backend !== "postgres") {
-		await runHarness(backend, null, run, grants);
+		await runHarness(backend, null, run, options);
 		return;
 	}
 	await withTemporaryPostgresDatabase(
@@ -106,7 +113,7 @@ export async function withOwnerDeleteHarness(
 			connectionString: configuredPostgresTestUrl ?? "",
 			databaseName: `pdpp_test_owner_delete_${process.pid}_${Math.random().toString(36).slice(2, 8)}`,
 		},
-		(databaseUrl) => runHarness(backend, databaseUrl, run, grants),
+		(databaseUrl) => runHarness(backend, databaseUrl, run, options),
 	);
 }
 
@@ -114,7 +121,7 @@ async function runHarness(
 	backend: Backend,
 	databaseUrl: string | null,
 	run: (harness: Harness) => Promise<void>,
-	grants: boolean,
+	{ dbPath = ":memory:", grants = false }: HarnessOptions,
 ): Promise<void> {
 	const native = JSON.parse(
 		readFileSync(
@@ -156,7 +163,7 @@ async function runHarness(
 		semantics: "mutable_state",
 	};
 	runtime.connector_id = runtime.connector_key;
-	runtime.streams = [stream];
+	runtime.streams = [stream, { ...stream, name: OTHER_STREAM }];
 	for (const key of ["source_declaration", "selection_presets", "profiles"]) {
 		Reflect.deleteProperty(runtime, key);
 	}
@@ -167,7 +174,7 @@ async function runHarness(
 	const instanceId = `cin_owner_delete_${process.pid}_${Math.random().toString(36).slice(2, 10)}`;
 	const server = await startServer({
 		asPort: 0,
-		dbPath: ":memory:",
+		dbPath,
 		...(grants ? { nativeManifest: native } : {}),
 		rsPort: 0,
 		...(databaseUrl

@@ -8006,6 +8006,8 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
     // invalid on in-memory DBs.
     if (path !== ":memory:") {
       raw.pragma("journal_mode = WAL");
+    // Deleted content is overwritten with zeros, so it does not stay readable in free pages of the file. Per connection.
+    raw.pragma("secure_delete = ON");
       raw.pragma("synchronous = NORMAL");
       raw.pragma("temp_store = MEMORY");
       raw.pragma("mmap_size = 268435456");

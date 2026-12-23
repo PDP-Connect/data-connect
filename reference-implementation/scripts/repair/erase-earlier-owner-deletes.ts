@@ -60,6 +60,9 @@ import {
 	markSearchIndexDirtyPostgres,
 	markSearchIndexDirtySqlite,
 } from "../../server/stores/search-index-dirty-store.ts";
+import { BACKUP_TABLE_PREFIX as COMPACTION_BACKUP_PREFIX } from "../compact-record-history.ts";
+import { BACKUP_TABLE_PREFIX as GMAIL_RESTORE_BACKUP_PREFIX } from "./gmail-delta-blanked-envelope-restore.ts";
+import { BACKUP_TABLE_PREFIX as PROJECTION_REPAIR_BACKUP_PREFIX } from "./record-current-projection-repair.ts";
 
 export interface EarlierDelete {
 	readonly connectorId: string;
@@ -78,10 +81,24 @@ export interface Counts {
 	versions: number;
 }
 
+/**
+ * The tables other repair scripts copy records into before they change them. Their other backup tables hold sync state,
+ * source settings or run events, not records.
+ */
+const RECORD_BACKUP_PREFIXES = [
+	COMPACTION_BACKUP_PREFIX,
+	GMAIL_RESTORE_BACKUP_PREFIX,
+	PROJECTION_REPAIR_BACKUP_PREFIX,
+];
+
 export interface Report {
+	/** Backup tables that exist and still hold earlier copies of records. */
+	readonly backupTables: readonly string[];
 	readonly certain: Counts;
 	readonly erased: number;
 	readonly notCertain: Counts;
+	/** SQLite keeps what was freed before this version in unused parts of its file until it is rebuilt. */
+	readonly vacuumNeeded: boolean;
 }
 
 async function query<Row>(sql: string, params: unknown[] = []): Promise<Row[]> {
@@ -425,6 +442,20 @@ async function erase(target: EarlierDelete): Promise<boolean> {
 	});
 }
 
+async function recordBackupTables(): Promise<string[]> {
+	const tables = await query<{ name: string }>(
+		isPostgresStorageBackend()
+			? "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = ANY(current_schemas(false))"
+			: "SELECT name FROM sqlite_master WHERE type = 'table'",
+	);
+	return tables
+		.map((table) => table.name)
+		.filter((name) =>
+			RECORD_BACKUP_PREFIXES.some((prefix) => name.startsWith(`${prefix}_`)),
+		)
+		.sort();
+}
+
 /** Count what earlier owner deletes left, and with `apply` erase the certain ones. Storage must be open. */
 export async function eraseEarlierOwnerDeletes({
 	apply,
@@ -447,7 +478,13 @@ export async function eraseEarlierOwnerDeletes({
 			);
 		}
 	}
-	return { certain, erased, notCertain };
+	return {
+		backupTables: await recordBackupTables(),
+		certain,
+		erased,
+		notCertain,
+		vacuumNeeded: apply && !isPostgresStorageBackend(),
+	};
 }
 
 export function formatReport(report: Report, apply: boolean): string {
@@ -459,6 +496,16 @@ export function formatReport(report: Report, apply: boolean): string {
 		apply
 			? `erased: ${report.erased} record(s)`
 			: "nothing was changed; re-run with --apply to erase the certain ones",
+		...(report.vacuumNeeded
+			? [
+					"content freed by earlier deletes stays in unused parts of the database file until VACUUM is run",
+				]
+			: []),
+		...(report.backupTables.length > 0
+			? [
+					`these backup tables still hold earlier copies of records, and are not changed: ${report.backupTables.join(", ")}`,
+				]
+			: []),
 	].join("\n");
 }
 

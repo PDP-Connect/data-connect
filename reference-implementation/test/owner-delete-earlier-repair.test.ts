@@ -5,7 +5,10 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { eraseEarlierOwnerDeletes } from "../scripts/repair/erase-earlier-owner-deletes.ts";
+import {
+	eraseEarlierOwnerDeletes,
+	formatReport,
+} from "../scripts/repair/erase-earlier-owner-deletes.ts";
 import { rebuildRetainedSize } from "../server/retained-size-read-model.ts";
 import {
 	BACKENDS,
@@ -179,9 +182,24 @@ for (const backend of BACKENDS) {
 			await asDeletedBeforeErasure(harness, "mine", before);
 			await rebuildRetainedSize();
 			const places = await placesHolding(harness, "pe7qxv");
+			// Tables the other repair scripts make: three hold earlier copies of records, the fourth only sync state.
+			for (const table of [
+				"compact_record_history_backup_t1",
+				"gdber_backup_t1",
+				"rcpr_backup_t1",
+				"ccr_backup_t1",
+			]) {
+				await harness.sql(`CREATE TABLE ${table} (record_json TEXT)`);
+			}
 
 			const counted = await eraseEarlierOwnerDeletes({ apply: false });
 			assert.equal(counted.erased, 0);
+			const printed = formatReport(counted, false);
+			assert.match(
+				printed,
+				/compact_record_history_backup_t1, gdber_backup_t1, rcpr_backup_t1/,
+			);
+			assert.doesNotMatch(printed, /ccr_backup_t1|VACUUM/);
 			assert.deepEqual(
 				{ ...counted.certain, bytes: counted.certain.bytes > 0 },
 				{ bytes: true, files: 1, records: 1, versions: 3 },
@@ -195,6 +213,11 @@ for (const backend of BACKENDS) {
 
 			const applied = await eraseEarlierOwnerDeletes({ apply: true });
 			assert.equal(applied.erased, 1);
+			// Only SQLite keeps freed content in its own file until it is rebuilt.
+			assert.equal(
+				formatReport(applied, true).includes("VACUUM"),
+				backend === "sqlite",
+			);
 			await harness.drain();
 			assert.deepEqual(await placesHolding(harness, "pe7qxv"), []);
 			assert.notDeepEqual(

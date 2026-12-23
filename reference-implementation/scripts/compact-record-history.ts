@@ -324,6 +324,8 @@ export interface CompactionPolicy {
   stream: string;
 }
 
+export const BACKUP_TABLE_PREFIX = "compact_record_history_backup";
+
 /** A single `record_changes` history row as read by `planCompaction`. */
 export interface HistoryRow {
   deleted: boolean;
@@ -982,7 +984,7 @@ export async function applyCompaction({ pool, plan, runId }: ApplyCompactionInpu
     return { backupTable: null, deleted: 0, inserted: 0, runId };
   }
 
-  const backupTable = `compact_record_history_backup_${runId}`;
+  const backupTable = `${BACKUP_TABLE_PREFIX}_${runId}`;
   // Create backup table once per run, shared across (connector_instance_id, stream).
   await pool.query(
     `CREATE TABLE IF NOT EXISTS ${quoteIdent(backupTable)} (

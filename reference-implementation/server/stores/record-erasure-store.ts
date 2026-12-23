@@ -3,8 +3,9 @@
 
 /**
  * Removes one owner-deleted record's content from every table that copies it, on SQLite and PostgreSQL, inside the
- * delete's own transaction. `../record-erasure.ts` says what is kept. The search indexes are not here: the delete marks
- * their scope dirty and index maintenance removes the record, so a failed step is repaired later.
+ * delete's own transaction. `../record-erasure.ts` says what is kept. The full-text index is not here: the delete marks
+ * its scope dirty and index maintenance removes the record, so a failed step is repaired later. Stored vectors are
+ * removed here, because index maintenance does nothing for them when no meaning-index backend is configured.
  */
 
 import type { PoolClient } from "pg";
@@ -14,6 +15,8 @@ import {
 	iterateDynamicSqlAcknowledged,
 	referenceQueries,
 } from "../../lib/db.ts";
+import { getDb } from "../db.ts";
+import { postgresSemanticIndexDeleteWithClient } from "../postgres-search.ts";
 import {
 	cursorHoldsRecord,
 	dateFieldsToKeep,
@@ -89,6 +92,45 @@ function bytesOf(rows: readonly RefusedRow[]): number {
 /** `primaryKeyText` is the stored sort text a page cursor may hold in place of the key. */
 export function eraseSqliteRecordContent(
 	scope: ErasureScope,
+/** A record's vectors are filed under `[stream, field]` scope keys; the range covers every field of the stream. */
+function eraseSqliteRecordVectors({
+	connectorInstanceId,
+	recordKey,
+	stream,
+}: ErasureScope): void {
+	const prefix = `${JSON.stringify([stream]).slice(0, -1)},`;
+	const params = [
+		connectorInstanceId,
+		prefix,
+		`${prefix.slice(0, -1)}-`,
+		recordKey,
+	];
+	const here =
+		"connector_instance_id = ? AND scope_key COLLATE BINARY >= ? AND scope_key COLLATE BINARY < ? AND record_key = ?";
+	// REVIEWED-DYNAMIC: one record's own vectors; the vec0 table exists only once a sqlite-vec backend has run.
+	const vectorTable = [
+		...iterateDynamicSqlAcknowledged(
+			"SELECT 1 FROM sqlite_master WHERE name = 'semantic_search_vec'",
+		),
+	];
+	if (getDb().vectorIndexKind === "sqlite-vec" && vectorTable.length > 0) {
+		for (const { rowid } of [
+			...iterateDynamicSqlAcknowledged<{ rowid: number }>(
+				`SELECT rowid FROM semantic_search_rowid WHERE ${here}`,
+				params,
+			),
+		]) {
+			execDynamicSqlAcknowledged(
+				"DELETE FROM semantic_search_vec WHERE rowid = ?",
+				[rowid],
+			);
+		}
+	}
+	for (const table of ["semantic_search_rowid", "semantic_search_blob"]) {
+		execDynamicSqlAcknowledged(`DELETE FROM ${table} WHERE ${here}`, params);
+	}
+}
+
 	primaryKeyText: string | null = null,
 ): ErasedSize {
 	const { connectorInstanceId, recordKey, stream } = scope;
@@ -164,6 +206,8 @@ export function eraseSqliteRecordContent(
 	const files = deleteSqliteRecordBlobBindingsAndOrphans(
 		connectorInstanceId,
 		stream,
+	eraseSqliteRecordVectors(scope);
+
 		recordKey,
 	);
 
@@ -293,6 +337,8 @@ export async function erasePostgresRecordContent(
 	const [files] = await read<{ bytes: string; count: string }>(
 		`SELECT COUNT(*) AS count, COALESCE(SUM(b.size_bytes), 0) AS bytes
        FROM blob_bindings AS bb JOIN blobs AS b ON b.blob_id = bb.blob_id
+	await postgresSemanticIndexDeleteWithClient(client, scope);
+
       WHERE bb.connector_instance_id = $1 AND bb.stream = $2 AND bb.record_key = $3`,
 		record,
 	);
