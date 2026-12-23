@@ -310,6 +310,7 @@
         "type": "RECORD",
         "stream": "{stream}",
         "key": "{record.key}",
+        "data": "{record.data}",
         "emitted_at": "{record.emittedAt}",
         "op": "delete"
       }
