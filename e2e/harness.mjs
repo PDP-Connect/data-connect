@@ -196,6 +196,8 @@ export async function runOwnedHarness(
       const secrets = [
         extraEnv.PDPP_OWNER_PASSWORD,
         extraEnv.E2E_OWNER_PASSWORD,
+        extraEnv.E2E_DESKTOP_PROOF,
+        extraEnv.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF,
       ].filter(Boolean)
       const redact = line => {
         for (const secret of secrets)
@@ -320,6 +322,9 @@ async function startStack({ root, launch, signal, ownCleanup }, args, reuseBuild
   await mkdir(data, { mode: 0o700 })
   const nonce = randomBytes(24).toString("hex")
   const password = randomBytes(32).toString("hex")
+  // The desktop window's proof that it is this computer: the console shows "This computer" only to a
+  // browser carrying it (cookie pdpp_owner_credential_reveal), as the desktop app's own window does.
+  const desktopProof = randomBytes(32).toString("hex")
   await writeFile(join(data, MARKER), nonce, { mode: 0o600 })
   const ports = new Set()
   while (ports.size < 3) ports.add(await freePort())
@@ -330,6 +335,7 @@ async function startStack({ root, launch, signal, ownCleanup }, args, reuseBuild
     PDPP_MANAGED_DESKTOP_HOST: "1",
     PDPP_DB_PATH: join(data, "e2e.sqlite"),
     PDPP_OWNER_PASSWORD: password,
+    PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: desktopProof,
     PDPP_REFERENCE_MODE: "composed",
     PDPP_REFERENCE_ORIGIN: origin,
     PDPP_AS_URL: `http://127.0.0.1:${asPort}`,
@@ -405,6 +411,7 @@ async function startStack({ root, launch, signal, ownCleanup }, args, reuseBuild
         E2E_RS_URL: shared.PDPP_RS_URL,
         E2E_DATA_DIR: data,
         E2E_OWNER_PASSWORD: password,
+        E2E_DESKTOP_PROOF: desktopProof,
         E2E_HARNESS_ROOT: root,
         E2E_HARNESS_NONCE: nonce,
         E2E_CONSOLE_MODE: consoleDev ? "dev" : "production",

@@ -1,14 +1,15 @@
 {
   "id": "first-collection",
   "name": "Inspecting the result of a successful seeded collection",
-  "seed": ["spotify"],
+  "seed": [
+    "spotify"
+  ],
   "steps": [
     {
       "id": "setup-result",
       "open": "/connect/status/[seed-connection:spotify]",
-      "readyText": "Connection active",
-      "openDetails": true,
-      "assertText": "Records are available for this account."
+      "readyText": "Spotify records were copied",
+      "assertText": "Open records"
     }
   ]
 }

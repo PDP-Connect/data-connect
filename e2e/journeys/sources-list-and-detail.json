@@ -1,7 +1,11 @@
 {
   "id": "sources-list-and-detail",
   "name": "The list of data sources, and opening one data source",
-  "seed": ["spotify", "github", "reddit"],
+  "seed": [
+    "spotify",
+    "github",
+    "reddit"
+  ],
   "steps": [
     {
       "id": "sources-list",
@@ -17,16 +21,16 @@
       "desktopAction": {
         "type": "click",
         "role": "link",
-        "name": "Open Spotify"
+        "name": "Spotify"
       },
       "phoneAction": {
         "type": "click",
         "role": "link",
-        "name": "Open Spotify"
+        "name": "Spotify"
       },
       "readyText": "What is here",
-      "readyPathIncludes": "/sources/cin_",
-      "phonePathIncludes": "/sources/cin_",
+      "readyPathIncludes": "/data-sources/cin_",
+      "phonePathIncludes": "/data-sources/cin_",
       "assertText": "Spotify",
       "desktopReadyHeading": "What is here",
       "phoneReadyHeading": "What is here"

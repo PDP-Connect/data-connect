@@ -23,21 +23,11 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 ## Driving it with Playwright
 
-**Journey status:** `partly`. **Journey file:** `counts-and-totals`. **Combined isolated run:** `counts-and-totals`: **pass**.
-
-**What it verifies:** The home capture runs after the seed connector has emitted 21 Spotify records.
-
-**Reaches:** The seeded Overview page renders and says “One or more sources are not healthy.”
-
-**Stops at:** The journey asserts the headline, not every total or count definition; the seed run has unmeasured coverage and freshness.
-
-**Run one journey:**
+**Journey status:** no journey of its own. The `home-page` journey opens the same page on a seeded account.
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: counts-and-totals"
+pnpm --dir e2e run test:e2e capture.spec.ts -g "journey: home-page"
 ```
-
-**Evidence:** `evidence/counts-and-totals/<run-id>/` contains desktop and phone screenshots plus visible text.
 
 ## Gotchas
 

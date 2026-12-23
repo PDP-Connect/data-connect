@@ -23,6 +23,7 @@ const REMOTE_BASE_URL = process.env.E2E_REMOTE_BASE_URL ?? ""
 const BUFFERING_BASE_URL = process.env.E2E_BUFFERING_BASE_URL ?? ""
 const OWNER_PASSWORD = process.env.E2E_OWNER_PASSWORD ?? ""
 const DATA_DIR = process.env.E2E_DATA_DIR ?? ""
+const DESKTOP_PROOF = process.env.E2E_DESKTOP_PROOF ?? ""
 
 const WATCHER_TICK_MS = 250
 const WATCHER_APPLY_AFTER_MS = 2000
@@ -131,6 +132,10 @@ async function newOwnerContext(
     extraHTTPHeaders: { "ngrok-skip-browser-warning": "1" },
   })
   track(context)
+  // "This computer" answers only to the desktop app's window; carry its proof.
+  await context.addCookies([
+    { name: "pdpp_owner_credential_reveal", value: DESKTOP_PROOF, url: baseUrl },
+  ])
   const page = await context.newPage()
   await page.goto(`${baseUrl}/owner/login?return_to=%2Fsettings`)
   await page.getByLabel("Password", { exact: true }).fill(OWNER_PASSWORD)
@@ -147,7 +152,7 @@ async function openSettings(
   baseUrl: string
 ): Promise<Page> {
   const page = await context.newPage()
-  await page.goto(`${baseUrl}/settings`)
+  await page.goto(`${baseUrl}/settings/this-computer`)
   await expect(page.locator("#autostart-enabled")).toBeEnabled({
     timeout: 20_000,
   })
