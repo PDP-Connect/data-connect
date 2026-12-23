@@ -185,7 +185,7 @@ interface Fixture {
   connectorId: string;
   grant: (
     stream: string,
-    opts?: { fields?: string[]; filterFields?: Record<string, unknown>; instances?: string[] }
+    opts?: { fields?: string[]; filterFields?: Record<string, unknown>; instances?: string[]; keyOrder?: boolean }
   ) => Json;
   ingest: (instanceId: string, stream: string, data: Json, opts?: { emittedAt?: string; op?: string }) => Promise<void>;
   instance: (label: string) => string;
@@ -214,6 +214,7 @@ async function fixture(backend: Backend, labels: string[]): Promise<Fixture> {
           fields: opts.fields ?? STREAM_FIELDS[stream],
           ...(opts.filterFields ? { filter_fields: opts.filterFields } : {}),
           instance_ids: opts.instances ?? bindings.map((b) => b.connectorInstanceId),
+          ...(!opts.keyOrder && { sort_field: manifest.streams.find((entry) => entry.name === stream)?.cursor_field }),
           name: stream,
         },
       ],
@@ -348,6 +349,26 @@ function fanInCase(name: string, run: Case): void {
 }
 
 // ─── D2/D3/D4: records list ─────────────────────────────────────────────────
+
+fanInCase("client without a sort field orders by connection and record key", async (backend) => {
+  const f = await fixture(backend, ["a", "b"]);
+  const [a, b] = f.bindings.map((binding) => binding.connectorInstanceId) as [string, string];
+  for (const [instance, id, minute] of [
+    [a, "9", 1], [a, "10", 5], [a, "\u{10000}", 2], [a, "\uE000", 4],
+    [b, "z", 0], [b, "aa", 3],
+  ] as const) {
+    await f.ingest(instance, EVENTS, { id, occurred_at: iso(minute), title: id });
+  }
+  const grant = f.grant(EVENTS, { keyOrder: true });
+  const read = (params: Json) => fanIn(f, f.bindings, EVENTS, grant, params);
+  const asc = ["10", "9", "\uE000", "\u{10000}", "aa", "z"];
+  assert.deepEqual(ids(await traverse(read, { limit: 2, order: "asc" })), asc);
+  assert.deepEqual(ids(await traverse(read, { limit: 2, order: "desc" })), [...asc].reverse());
+  assert.deepEqual(ids(await traverse(read, { limit: 2 })), [...asc].reverse());
+  const one = (params: Json) =>
+    fanIn(f, [f.bindings[0]!], EVENTS, f.grant(EVENTS, { keyOrder: true, instances: [a] }), params);
+  assert.deepEqual(ids(await traverse(one, { limit: 2, order: "asc" })), asc.slice(0, 4));
+});
 
 fanInCase("D3/D4 interleaved connections page in global order with a selector-free next_cursor", async (backend) => {
   const f = await fixture(backend, ["a", "b"]);

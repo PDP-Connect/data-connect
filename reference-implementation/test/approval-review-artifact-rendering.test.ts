@@ -1427,3 +1427,19 @@ test("retained batch consent follows the indexed child and legacy account identi
     await closeServer(server);
   }
 });
+
+test("the technical details of a final approval keep the app's own words apart from what the server enforces", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    const requestUri = await stage(asUrl, [selection("Recommendations")]);
+    await finalizeJsonReview(asUrl, requestUri);
+    const response = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
+    const { document } = parseHTML(await response.text());
+    const author = (label: string) =>
+      [...document.querySelectorAll("[data-authorship]")]
+        .filter((block) => [...block.querySelectorAll("dt")].some((term) => term.textContent?.trim() === label))
+        .map((block) => block.getAttribute("data-authorship"));
+    for (const label of ["Display name", "Client URI", "Purpose code", "Retention duration"]) assert.deepEqual(author(label), ["client"], label);
+    for (const label of ["Client ID", "Subject ID", "Access mode"]) assert.deepEqual(author(label), ["protocol"], label);
+  } finally { await closeServer(server); }
+});
