@@ -2157,7 +2157,7 @@ function validateRequestedQueryFieldParams(
   requestParams: Record<string, unknown>,
   manifestStream: { schema?: { properties?: Record<string, unknown> } } | null | undefined,
   readableFields: readonly string[] = [],
-  grantFields?: readonly string[]
+  grant?: { readonly fields: readonly string[]; readonly dropped: "omit" | "serve" }
 ): unknown[] {
   if (requestParams.fields !== null && requestParams.fields !== undefined) {
     const normalizedFields = normalizeFieldListParam(requestParams.fields);
@@ -2170,11 +2170,14 @@ function validateRequestedQueryFieldParams(
   }
 
   const allowedFields = new Set(Object.keys(manifestStream?.schema?.properties || {}));
-  const warnings = grantFields ? omitUnavailableGrantedFields(requestParams, allowedFields, grantFields) : [];
+  // A field the grant holds stays readable when the stream stops declaring it (Core: never re-validate a grant against
+  // the current declaration). A frozen 0.2.0 grant omits it with a warning instead.
+  const omits = grant?.dropped === "omit";
+  const warnings = omits ? omitUnavailableGrantedFields(requestParams, allowedFields, grant.fields) : [];
 
   if (manifestStream && Array.isArray(requestParams.fields)) {
     const unknownFields = (requestParams.fields as string[]).filter(
-      (field: string) => !allowedFields.has(field) && !grantFields?.includes(field)
+      (field: string) => !allowedFields.has(field) && !grant?.fields.includes(field)
     );
     if (unknownFields.length) {
       const err = new Error(unknownFieldMessage(unknownFields, readableFields)) as Error & { code: string };
@@ -2183,7 +2186,7 @@ function validateRequestedQueryFieldParams(
     }
   }
 
-  if (allowedFields.size && !grantFields && requestParams.filter && typeof requestParams.filter === "object") {
+  if (allowedFields.size && !omits && requestParams.filter && typeof requestParams.filter === "object") {
     const unknownFilterFields = Object.keys(requestParams.filter).filter((field: string) => !allowedFields.has(field));
     if (unknownFilterFields.length) {
       const err = new Error(unknownFieldMessage(unknownFilterFields, readableFields)) as Error & { code: string };
