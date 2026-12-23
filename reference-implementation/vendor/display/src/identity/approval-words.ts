@@ -902,6 +902,8 @@ export interface ApprovalTimeTerms {
   contentMayExceed?: boolean;
   continuous?: boolean;
   meaning?: string | null;
+  /** The source can hold a record of this type with no date; a date limit leaves those out. */
+  undatedPossible?: boolean;
 }
 
 /** A bound as the server compares it: a whole day, or an instant to the minute (to the second or finer when it has them). */
@@ -922,7 +924,7 @@ function approvalBound(value: string): string {
  */
 export function approvalTimeLimits(
   time: { field?: string | null; since?: string | null; until?: string | null } | null | undefined,
-  { contentMayExceed, continuous, meaning }: ApprovalTimeTerms = {}
+  { contentMayExceed, continuous, meaning, undatedPossible }: ApprovalTimeTerms = {}
 ): string[] {
   if (!(time?.since || time?.until)) {
     return [];
@@ -935,6 +937,7 @@ export function approvalTimeLimits(
   return [
     `${from}${to}${onward}.`,
     `Counted by ${field}: ${meaning?.trim() || `the ${byDay ? "date" : "time"} the source records`}`.replace(/(?<![.!?])$/u, "."),
+    ...(undatedPossible ? ["Records without a date are not included."] : []),
     ...(contentMayExceed ? ["Some of these records can contain data from outside these dates."] : []),
     ...(continuous ? ["The app can see when a record leaves these dates because its own date changed."] : []),
   ];
