@@ -22,6 +22,9 @@
     "browser-cross-origin": {
       "source": "repo:reference-implementation/server/index.ts; the server registers no CORS handling and no route answers with access-control-allow-origin, so a web page on another origin cannot read it. Its web console is served from the same origin."
     },
+    "lifecycle-compaction": {
+      "source": "repo:reference-implementation/server/people-purge.ts; no code compacts ended permissions or their history into smaller records, so each keeps its rows. The one deletion of them (DELETE FROM grants) removes everything of a person who was removed from the server."
+    },
     "byte-ranges": {
       "source": "repo:reference-implementation/server/routes/rs-read.ts; GET /v1/blobs/:blob_id sends the whole stored file (serveResolvedBlob ends in res.send of all bytes). It reads no Range header, sends no Accept-Ranges and answers no 206, and no other route serves a file."
     },
