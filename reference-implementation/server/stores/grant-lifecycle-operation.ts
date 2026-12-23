@@ -16,7 +16,7 @@ import type {
   LifecycleReport,
   LifecycleRequest,
 } from "../../operations/as-grant-lifecycle/index.ts";
-import { accessTokenIdOf } from "../../lib/access-token-id.ts";
+import { accessTokenIdOf, digestOfAccessTokenId } from "../../lib/access-token-id.ts";
 import { exec, getMany, getOne, MAX_PAGE_LIMIT, referenceQueries, writeTransaction } from "../../lib/db.ts";
 import { endGrantInPostgresTransaction, endGrantInSqliteTransaction, generateId } from "../auth.ts";
 import { classifyGrantDeadline, isGrantLive } from "../grant-lifecycle.ts";
@@ -92,7 +92,7 @@ export function* run(query: MutationQuery, params: readonly Value[]): Work<void>
   yield { kind: "run", query, params };
 }
 function* coverageOf(token: string): Work<readonly CoverageRow[]> {
-  return (yield { key: lifecycleCredentialDigest(token), kind: "all", query: LOOKUP }) as readonly CoverageRow[];
+  return (yield { key: digestOfAccessTokenId(yield* storedTokenId(token)), kind: "all", query: LOOKUP }) as readonly CoverageRow[];
 }
 
 function sqliteStep(step: Step): unknown {
@@ -173,7 +173,8 @@ export function* storedTokenId(token: string): Work<string> {
 export function* identifyToken(token: string): Work<readonly CoverageRow[]> {
   const known = yield* coverageOf(token);
   if (known.length > 0) return known;
-  const access = yield* one<TokenRow>(referenceQueries.authGrantLifecycleReadAccessToken, [yield* storedTokenId(token)]);
+  const tokenId = yield* storedTokenId(token);
+  const access = yield* one<TokenRow>(referenceQueries.authGrantLifecycleReadAccessToken, [tokenId]);
   const issued = access ?? (yield* one<TokenRow>(referenceQueries.authGrantLifecycleReadRefreshToken, [hashOAuthRefreshToken(token)]));
   if (!issued) return [];
   const grantIds = issued.package_id === null
@@ -188,7 +189,7 @@ export function* identifyToken(token: string): Work<readonly CoverageRow[]> {
       grantIds,
       kind: access ? "access_token" : "refresh_token",
       subjectId: issued.subject_id,
-      tokenDigest: lifecycleCredentialDigest(token),
+      tokenDigest: digestOfAccessTokenId(tokenId),
     },
   };
   return yield* coverageOf(token);

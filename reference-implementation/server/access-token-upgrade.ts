@@ -13,6 +13,7 @@
  */
 import type { PoolClient } from "pg";
 import { accessTokenIdOf, deriveTokenAuditId } from "../lib/access-token-id.ts";
+import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 
 /** Every column that names an access token. */
 const TOKEN_ID_COLUMNS = [
@@ -83,9 +84,14 @@ const PG_REPLACE = `WITH ${TOKEN_ID_COLUMNS.map(
 
 const pgAuditId = (column: string): string =>
   `'tokfp_' || translate(rtrim(encode(sha256(convert_to(${column}, 'UTF8')), 'base64'), '='), '+/', '-_')`;
-const PG_REPLACE_HISTORY = `UPDATE spine_events SET ${HISTORY_COLUMNS.map(
-  ([column, where]) => `${column} = CASE WHEN ${where} THEN ${pgAuditId(column)} ELSE ${column} END`,
-).join(", ")} WHERE ${HISTORY_COLUMNS.map(([, where]) => `(${where})`).join(" OR ")}`;
+async function replaceTokensInHistory(client: PoolClient, scope: SystemScope): Promise<void> {
+  requireSystemScope(scope);
+  await client.query(
+    `UPDATE spine_events SET ${HISTORY_COLUMNS.map(
+      ([column, where]) => `${column} = CASE WHEN ${where} THEN ${pgAuditId(column)} ELSE ${column} END`,
+    ).join(", ")} WHERE ${HISTORY_COLUMNS.map(([, where]) => `(${where})`).join(" OR ")}`,
+  );
+}
 
 export async function upgradePostgresStoredAccessTokens(client: PoolClient): Promise<void> {
   const stored = await client.query<{ found: boolean }>(
@@ -97,7 +103,7 @@ export async function upgradePostgresStoredAccessTokens(client: PoolClient): Pro
   await client.query("BEGIN");
   try {
     await client.query("SET LOCAL statement_timeout = '30min'");
-    await client.query(PG_REPLACE_HISTORY);
+    await replaceTokensInHistory(client, systemScope("token ids in the history of every person"));
     await client.query(`LOCK TABLE ${TOKEN_ID_COLUMNS.map(([table]) => table).join(", ")} IN SHARE ROW EXCLUSIVE MODE`);
     await client.query(PG_REPLACE);
     await client.query(

@@ -21,7 +21,11 @@ import {
 } from "../server/auth.ts";
 import { getDb } from "../server/db.ts";
 import { closePostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
-import { accessTokenFor, forgetHeldAccessTokensForTests } from "../server/stores/access-token-store.ts";
+import {
+  accessTokenFor,
+  forgetHeldAccessTokensForTests,
+  storedAccessTokenId,
+} from "../server/stores/access-token-store.ts";
 import { lookupGrantLifecycleByCredentialDigest } from "../server/stores/grant-lifecycle-storage.ts";
 import { revokePresentedToken } from "../server/stores/token-revocation.ts";
 import {
@@ -179,10 +183,10 @@ scenario("a token delivered again after a restart is a second token with the sam
   for (const token of [approved.token, again]) {
     assert.equal(await isActive(token), false, "ending the grant ends both tokens");
   }
-  await rows(spec, "DELETE FROM consent_exchange_codes RETURNING code_hash");
-  await rows(spec, "DELETE FROM tokens WHERE token_id = ? RETURNING token_id", [tokenId]);
   for (const token of [approved.token, again]) {
-    const lifecycle = await lookupGrantLifecycleByCredentialDigest(digestOfAccessTokenId(accessTokenIdOf(token)));
+    const lifecycle = await lookupGrantLifecycleByCredentialDigest(
+      digestOfAccessTokenId(await storedAccessTokenId(token)),
+    );
     assert.deepEqual(
       lifecycle?.grants.map(({ grantId }) => grantId),
       [approved.grantId],

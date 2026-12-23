@@ -19,10 +19,11 @@ import {
   loadOwnerConnectorInstanceGroupsSqlite,
   resolveCanonicalConnectorInstanceId,
 } from "./connector-instance-canonicalization.ts";
-import { getDb } from "./db.ts";
-import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+import { isPostgresStorageBackend } from "./postgres-storage.ts";
+import { systemScope } from "./person-scope.ts";
 import { installHasSeveralPeople } from "./stores/people-store.ts";
 import {
+  connectionHasStoredRecords,
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
 } from "./stores/connector-instance-store.ts";
@@ -61,18 +62,6 @@ export function projectPinnedConnectionDisplayName(
     connectorId: connectorId || instance.connectorId,
     connectorInstanceId,
   });
-}
-
-/**
- * Whether records of a connection are stored, also when its own row is lost (its records are then archived). A lost row
- * leaves no owner to filter by; this answers yes or no for an id the caller's grant already names.
- */
-async function hasStoredRecords(connectorInstanceId: string): Promise<boolean> {
-  if (isPostgresStorageBackend()) {
-    const { rows } = await postgresQuery("SELECT 1 FROM records WHERE connector_instance_id = $1 LIMIT 1", [connectorInstanceId]);
-    return rows.length > 0;
-  }
-  return getDb().prepare("SELECT 1 FROM records WHERE connector_instance_id = ? LIMIT 1").get(connectorInstanceId) !== undefined;
 }
 
 /** A grant names a connection that the owner deleted: 403 `grant_invalid`. */
@@ -371,7 +360,7 @@ export async function resolveFanInBindings({
           return null;
         }
         // With several people, records whose row is lost can no longer be shown to be this person's.
-        if (hasHadPeople || !(await hasStoredRecords(connectorInstanceId))) {
+        if (hasHadPeople || !(await connectionHasStoredRecords(connectorInstanceId, systemScope("whether a connection a grant names was deleted")))) {
           throw new GrantedConnectionGoneError();
         }
         return { connectorId, connectorInstanceId, displayName: await lookupConnectionDisplayName(connectorInstanceId, connectorId) };

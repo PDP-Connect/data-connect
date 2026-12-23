@@ -57,7 +57,8 @@ export async function change(sql: string): Promise<void> {
 
 /**
  * What one read came to: whether the reader answered as it does when it works, and the whole answer. Working means a
- * success, or the typed refusal a reader gives when the person has no connection it may read (`connection_not_found`):
+ * success, or a typed refusal: the person has no connection the reader may read (`connection_not_found`), or the
+ * connection an app's permission names was deleted (`grant_invalid`):
  * that is the server's answer, not a failure. Anything else (a 5xx, a 401 or 403, a reply that is not JSON-RPC) is a
  * reader that failed, and its silence proves nothing.
  */
@@ -72,16 +73,17 @@ interface Read {
 }
 
 const NO_CONNECTION = /"connection_not_found"|\\"connection_not_found\\"/;
+const CONNECTION_GONE = /\\?"grant_invalid\\?"[\s\S]*Grant is malformed or no longer valid/;
 
 async function get(url: string, headers: Record<string, string>): Promise<Answer> {
 	const response = await fetch(url, { headers, redirect: "manual" });
 	const text = `${response.status} ${await response.text()}`;
-	return { ok: response.ok || (response.status === 404 && NO_CONNECTION.test(text)), text };
+	return { ok: response.ok || (response.status === 404 && NO_CONNECTION.test(text)) || (response.status === 403 && CONNECTION_GONE.test(text)), text };
 }
 
 async function tool(world: PeopleWorld | SoloOwnerWorld, token: string, name: string, args: Record<string, unknown>): Promise<Answer> {
 	const answer = await rpc(world as PeopleWorld, token, "tools/call", { arguments: args, name });
-	return { ok: answer.outcome === "success" || (answer.outcome === "refused" && NO_CONNECTION.test(answer.text)), text: answer.text };
+	return { ok: answer.outcome === "success" || (answer.outcome === "refused" && (NO_CONNECTION.test(answer.text) || CONNECTION_GONE.test(answer.text))), text: answer.text };
 }
 
 /** The reads of one world: whose connection is whose, a marker write, and every read that returned a secret. */
@@ -166,8 +168,11 @@ export function worldReads(world: PeopleWorld | SoloOwnerWorld) {
 	 */
 	async function offered(id: PersonId): Promise<string[]> {
 		const response = await fetch(`${world.rsUrl}/v1/schema`, { headers: { Authorization: `Bearer ${person(id).app.accessToken}` } });
+		const text = await response.text();
+		// An app whose only connection was deleted is told so, and is offered nothing.
+		if (response.status === 403 && CONNECTION_GONE.test(text)) return [];
 		assert.equal(response.status, 200, "schema discovery answers");
-		const body = (await response.json()) as { connectors?: { streams?: { granted_connections?: { connection_id?: string; instance_id?: string }[] }[] }[] };
+		const body = JSON.parse(text) as { connectors?: { streams?: { granted_connections?: { connection_id?: string; instance_id?: string }[] }[] }[] };
 		const ids = (body.connectors ?? []).flatMap((connector) =>
 			(connector.streams ?? []).flatMap((stream) => (stream.granted_connections ?? []).flatMap((connection) => [connection.instance_id, connection.connection_id].filter((value): value is string => typeof value === "string"))),
 		);

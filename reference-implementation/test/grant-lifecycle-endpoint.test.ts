@@ -10,10 +10,12 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { startServer } from "../server/index.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
+import { accessTokenFor, forgetHeldAccessTokensForTests } from "../server/stores/access-token-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
@@ -164,6 +166,12 @@ async function lifecycleOfTwoGrants(storage: { databaseUrl?: string; storageBack
     assert.equal(active.status, 200, JSON.stringify(active.body));
     assert.deepEqual([active.entry.read_state, active.entry.held_data, active.entry.erasure], ["active", "permitted", undefined]);
 
+    // A token delivered again after a restart gets the answers of the first one.
+    forgetHeldAccessTokensForTests();
+    const [keptAgain, erasedAgain] = [await accessTokenFor(accessTokenIdOf(kept.token)), await accessTokenFor(accessTokenIdOf(erased.token))];
+    assert.notEqual(keptAgain, kept.token);
+    assert.equal((await ask({ grant_id: kept.grantId, token: keptAgain })).entry.read_state, "active");
+
     // A grant this token does not cover and one that does not exist answer alike.
     const uncovered = await ask({ grant_id: erased.grantId, token: kept.token });
     const unknown = await ask({ grant_id: "grant_unknown", token: kept.token });
@@ -188,6 +196,8 @@ async function lifecycleOfTwoGrants(storage: { databaseUrl?: string; storageBack
     assert.equal(Date.parse(erasure.stop_use_by ?? "") - Date.parse(erasure.effective_at ?? ""), 48 * 60 * 60 * 1000);
     const again = await ask({ grant_id: erased.grantId, token: erased.token });
     assert.deepEqual([again.entry.ended_at, again.entry.erasure], [told.entry.ended_at, erasure], "a repeated question gets the same ending");
+    const toldAgain = await ask({ grant_id: erased.grantId, token: erasedAgain });
+    assert.deepEqual([toldAgain.entry.ended_at, toldAgain.entry.erasure], [told.entry.ended_at, erasure], "a token delivered again gets the same ending");
     const lateReport = await ask({
       grant_id: erased.grantId,
       instruction_id: String(erasure.instruction_id),
