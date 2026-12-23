@@ -6622,10 +6622,8 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
  * connector_instance_ids -- every other instance of this connector type is
  * left untouched, including its records, version counters, and blob
  * bindings. Omitted (the default), this deletes for every instance of the
- * connector type, as before. Added so a per-instance-scoped caller (e.g. a
- * record-identity-generation reconcile that must only touch instances
- * still on an old generation) can reuse this function's per-instance-fenced
- * deletion machinery without inheriting its connector-wide blast radius.
+ * connector type. No server path passes it today; the teardown tests use it to
+ * take one instance down at a time.
  */
 export async function deleteAllRecordsForConnector(connectorId: string, instanceIdFilter?: ReadonlySet<string>) {
   if (typeof connectorId !== "string" || !connectorId) {
@@ -6844,62 +6842,6 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
   crashPoint("connector-teardown:after-instances");
 
   return { deletedCount, streams };
-}
-
-interface RecordIdentityGenerationRow {
-  connector_instance_id: string;
-  record_identity_generation: number | string;
-}
-
-/**
- * Every instance's `record_identity_generation` checkpoint for a connector
- * type. Consumed by the generic (connector-agnostic) manifest reconcile
- * pass to decide, per instance, whether it is behind the shipped manifest's
- * declared `capabilities.record_identity.generation` — the reconcile code
- * itself never learns what "generation" means for any specific connector,
- * only that these are two integers to compare. See
- * `ensureRecordIdentityGenerationColumn` in db.ts for the column design.
- */
-export async function listRecordIdentityGenerationsByConnector(
-  connectorId: string
-): Promise<Array<{ connectorInstanceId: string; generation: number }>> {
-  const storageConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
-  if (isPostgresStorageBackend()) {
-    const result = await postgresQuery<RecordIdentityGenerationRow>(
-      "SELECT connector_instance_id, record_identity_generation FROM connector_instances WHERE connector_id = $1 ORDER BY connector_instance_id ASC",
-      [storageConnectorId]
-    );
-    return result.rows.map((row) => ({
-      connectorInstanceId: row.connector_instance_id,
-      generation: Number(row.record_identity_generation),
-    }));
-  }
-  const rows = allowUnboundedReadAcknowledged<RecordIdentityGenerationRow>(
-    referenceQueries.connectorInstancesListGenerationByConnector,
-    [storageConnectorId]
-  );
-  return rows.map((row) => ({
-    connectorInstanceId: row.connector_instance_id,
-    generation: Number(row.record_identity_generation),
-  }));
-}
-
-/**
- * Set a single instance's `record_identity_generation` checkpoint to
- * `generation`. Called only AFTER that instance's records have been
- * successfully invalidated (or on first registration, when there is
- * nothing to invalidate) so the checkpoint always reflects what the
- * instance's data actually reflects.
- */
-export async function setRecordIdentityGeneration(connectorInstanceId: string, generation: number): Promise<void> {
-  if (isPostgresStorageBackend()) {
-    await postgresQuery(
-      "UPDATE connector_instances SET record_identity_generation = $1 WHERE connector_instance_id = $2",
-      [generation, connectorInstanceId]
-    );
-    return;
-  }
-  exec(referenceQueries.connectorInstancesSetRecordIdentityGeneration, [generation, connectorInstanceId]);
 }
 
 /**

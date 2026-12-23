@@ -2370,12 +2370,12 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         ADD COLUMN IF NOT EXISTS record_reset_generation BIGINT NOT NULL DEFAULT 0;
       ALTER TABLE connector_instances
         ADD COLUMN IF NOT EXISTS manifest_generation BIGINT NOT NULL DEFAULT 0;
-      -- Generic, connector-agnostic record-identity-generation checkpoint:
-      -- see ensureRecordIdentityGenerationColumn's doc comment in db.ts for
-      -- the full design (compared against a manifest's own declared
-      -- capabilities.record_identity.generation at reconcile time).
+      -- The numbering of record names this connection is on, and when an update last raised it: see
+      -- ensureRecordIdentityGenerationColumns in db.ts.
       ALTER TABLE connector_instances
         ADD COLUMN IF NOT EXISTS record_identity_generation BIGINT NOT NULL DEFAULT 0;
+      ALTER TABLE connector_instances
+        ADD COLUMN IF NOT EXISTS records_renamed_at TEXT;
       -- Per-connection collection revision: see ensureCollectionRevisionColumns
       -- in db.ts and server/stores/collection-revision-store.ts.
       ALTER TABLE connector_instances

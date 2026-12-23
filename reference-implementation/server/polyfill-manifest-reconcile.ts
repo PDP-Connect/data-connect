@@ -52,12 +52,8 @@ import { pinnedLocalCollectorManifest } from "./local-collector-profiles.ts";
 // records.js is also still JavaScript. The invalidation helper is
 // scoped to the reconciliation flip path; see the design notes under
 // openspec/changes/reconcile-invalidates-stale-records/.
-import {
-  deleteAllRecordsForConnector,
-  listRecordIdentityGenerationsByConnector,
-  setRecordIdentityGeneration,
-} from "./records.ts";
-import { declaredRecordIdentityGeneration, noticeRenamedRecords } from "./records-renamed-notice.ts";
+import { deleteAllRecordsForConnector } from "./records.ts";
+import { markAllRenamedRecords } from "./records-renamed-notice.ts";
 
 // Auth.js wires these as untyped JS functions; until that file
 // migrates, we re-declare the narrow shape this module relies on so
@@ -311,11 +307,10 @@ async function loadShippedManifest(
 
 async function invalidatePriorRecords(
   connectorId: string,
-  log: ReconcileLog,
-  instanceIdFilter?: ReadonlySet<string>
+  log: ReconcileLog
 ): Promise<{ ok: true; invalidatedConnectors: number; invalidatedRecords: number } | { ok: false }> {
   try {
-    const invalidation = await deleteAllRecordsForConnectorTyped(connectorId, instanceIdFilter);
+    const invalidation = await deleteAllRecordsForConnectorTyped(connectorId);
     if (invalidation.deletedCount > 0) {
       log(
         `[manifest-reconcile] invalidated ${connectorId}: ${invalidation.deletedCount} record(s) across streams [${invalidation.streams.join(", ")}] before applying new manifest`
@@ -382,100 +377,6 @@ interface ShippedManifestSource {
  * stream view) trips the structural diff but NOT the fingerprint
  * transition, so records are preserved.
  */
-
-/**
- * Reconcile every instance of `connectorId` against the shipped manifest's
- * declared record-identity generation. For each instance whose OWN
- * `record_identity_generation` checkpoint is behind the shipped value:
- * invalidate ONLY that instance's records (via `deleteAllRecordsForConnector`'s
- * `instanceIdFilter`, never the whole connector type), then advance its
- * checkpoint to the shipped generation. Instances already caught up are
- * left completely untouched — no read, no write, no fence. Instances that
- * are AHEAD (shipped generation lower than an instance's checkpoint, e.g. a
- * manifest rollback) are also left untouched: this function only closes a
- * behind-checkpoint gap, it never regresses one.
- *
- * A connector that has never declared this field, and a shipped manifest
- * that still doesn't declare it either, is the (0, 0) steady state: every
- * instance's checkpoint is 0, the shipped generation is 0, nothing is ever
- * behind, so this reconcile pass is a pure no-op for every connector that
- * doesn't use the mechanism. Bumping the shipped manifest's declared
- * generation is the ONLY way to opt an instance in; ordinary manifest
- * evolution (new streams, semantic_fields, description fixes) never
- * touches `capabilities.record_identity.generation` and so never
- * invalidates anything.
- */
-// Test-only, opt-in delay between reading each instance's checkpoint and
-// acting on it (delete + advance) — widens the read-then-write window a
-// concurrent-reconcile race must land in to be deterministically
-// reproducible rather than a timing-luck flake, matching
-// testOnlyUpsertTombstoneCheckDelay in connector-instance-store.ts. A
-// complete no-op unless PDPP_TEST_RECORD_IDENTITY_RECONCILE_DELAY_MS is set
-// to a positive integer (never set in production). See
-// test/polyfill-manifest-reconcile-invalidation-postgres.test.ts.
-async function testOnlyRecordIdentityReconcileDelay(): Promise<void> {
-  const raw = process.env.PDPP_TEST_RECORD_IDENTITY_RECONCILE_DELAY_MS;
-  const ms = raw ? Number.parseInt(raw, 10) : 0;
-  if (!Number.isFinite(ms) || ms <= 0) {
-    return;
-  }
-  await new Promise((done) => setTimeout(done, ms));
-}
-
-async function reconcileRecordIdentityGeneration(
-  connectorId: string,
-  shippedGeneration: number,
-  log: ReconcileLog
-): Promise<{ ok: boolean; invalidatedConnectors: number; invalidatedRecords: number }> {
-  if (shippedGeneration <= 0) {
-    return { invalidatedConnectors: 0, invalidatedRecords: 0, ok: true };
-  }
-  let instances: Array<{ connectorInstanceId: string; generation: number }>;
-  try {
-    instances = await listRecordIdentityGenerationsByConnector(connectorId);
-  } catch (err) {
-    log(`[manifest-reconcile] record-identity-generation lookup failed for ${connectorId}: ${errorMessage(err)}`);
-    return { invalidatedConnectors: 0, invalidatedRecords: 0, ok: false };
-  }
-  await testOnlyRecordIdentityReconcileDelay();
-  const behindInstanceIds = new Set(
-    instances
-      .filter((instance) => instance.generation < shippedGeneration)
-      .map((instance) => instance.connectorInstanceId)
-  );
-  if (behindInstanceIds.size === 0) {
-    return { invalidatedConnectors: 0, invalidatedRecords: 0, ok: true };
-  }
-  const invalidation = await invalidatePriorRecords(connectorId, log, behindInstanceIds);
-  if (!invalidation.ok) {
-    return { invalidatedConnectors: 0, invalidatedRecords: 0, ok: false };
-  }
-  for (const connectorInstanceId of behindInstanceIds) {
-    try {
-      // Before the checkpoint, so a failure here is tried again at the next start-up.
-      await noticeRenamedRecords({ connectorId, connectorInstanceId, generation: shippedGeneration });
-      // biome-ignore lint/performance/noAwaitInLoops: Sequential to keep each instance's checkpoint write clearly attributable if one fails.
-      await setRecordIdentityGeneration(connectorInstanceId, shippedGeneration);
-    } catch (err) {
-      log(
-        `[manifest-reconcile] failed to advance record_identity_generation for instance ${connectorInstanceId}: ${errorMessage(err)}`
-      );
-      return {
-        invalidatedConnectors: invalidation.invalidatedConnectors,
-        invalidatedRecords: invalidation.invalidatedRecords,
-        ok: false,
-      };
-    }
-  }
-  log(
-    `[manifest-reconcile] advanced record_identity_generation to ${shippedGeneration} for ${behindInstanceIds.size} instance(s) of ${connectorId}`
-  );
-  return {
-    invalidatedConnectors: invalidation.invalidatedConnectors,
-    invalidatedRecords: invalidation.invalidatedRecords,
-    ok: true,
-  };
-}
 
 function isFixtureToPolyfillTransition(
   connectorId: string,
@@ -605,18 +506,6 @@ async function reconcileChangedManifestEntry(
     // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
     invalidatedRecords = invalidation.invalidatedRecords;
   }
-  // Generic, connector-agnostic record-identity-generation reconcile: runs
-  // independently of the fixture-transition check above (both can fire on
-  // the same pass; `deleteAllRecordsForConnector`'s per-instance fencing
-  // makes a second, instance-filtered invalidation call safe even if the
-  // fixture-transition branch above already touched this connector type).
-  const shippedGeneration = declaredRecordIdentityGeneration(shipped);
-  const generationReconcile = await reconcileRecordIdentityGeneration(connectorId, shippedGeneration, ctx.log);
-  if (!generationReconcile.ok) {
-    return { errors: 1, invalidatedConnectors, invalidatedRecords };
-  }
-  invalidatedConnectors += generationReconcile.invalidatedConnectors;
-  invalidatedRecords += generationReconcile.invalidatedRecords;
   const registration = await applyShippedManifest(shipped, connectorId, entryName, ctx.log);
   return {
     errors: registration.ok ? 0 : 1,
@@ -779,6 +668,7 @@ export async function reconcilePolyfillManifests(opts: ReconcileOptions = {}): P
     ? await directoryManifestSources(manifestsDir, log)
     : await installedManifestSources(installStore ?? createConnectorInstallStore(), log);
   if ("disabled_reason" in sources) {
+    await markAllRenamedRecords(log);
     return { ...EMPTY_SUMMARY, disabled_reason: sources.disabled_reason };
   }
 
@@ -791,5 +681,7 @@ export async function reconcilePolyfillManifests(opts: ReconcileOptions = {}): P
     // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
     applyDelta(summary, await reconcileEntry(source, ctx));
   }
+  // After the manifests are in place, for every connector: an update may have been registered and not yet marked.
+  await markAllRenamedRecords(log);
   return summary;
 }

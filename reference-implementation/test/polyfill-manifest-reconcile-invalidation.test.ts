@@ -457,11 +457,8 @@ test(
 // (`connector_instances.record_identity_generation`) -- with zero
 // awareness of what "generation" means for any given connector.
 //
-// Critically, invalidation is PER INSTANCE, never connector-wide: only
-// instances whose checkpoint is behind the shipped generation are touched
-// (via deleteAllRecordsForConnector's instanceIdFilter); sibling instances
-// of the same connector type that are already caught up are left
-// completely untouched, including their data.
+// A raised generation clears nothing: the instances behind it are dated (`records_renamed_at`) and advanced, and the
+// others are left as they are.
 
 const GENERATION_CONNECTOR_ID = "generation-fixture";
 const GENERATION_STORAGE_CONNECTOR_ID = "generation-fixture";
@@ -548,7 +545,7 @@ function recordIdentityGeneration(connectorInstanceId: string): number {
 }
 
 test(
-  "reconciliation invalidates prior-generation records for an instance behind the shipped manifest's declared record_identity.generation",
+  "a raised record_identity.generation clears nothing and advances the instance behind it",
   withTmpDb(async ({ dir }) => {
     await registerConnector(generationManifestV1());
     await seedGenerationInstance("cin_gen_solo", "solo@example.com");
@@ -563,35 +560,29 @@ test(
     const manifestsDir = writeManifestsDir(dir, "polyfill", { "generation-fixture.json": generationManifestV2() });
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
-    const lines: string[] = [];
     const summary = await reconcilePolyfillManifests({
       enabled: true,
-      log: (line) => lines.push(line),
+      log: () => {
+        /* intentionally empty */
+      },
       manifestsDir,
       referenceFixturesDir,
     });
 
-    assert.equal(
-      recordCount(GENERATION_STORAGE_CONNECTOR_ID),
-      0,
-      "old-generation records are invalidated, not left to duplicate"
-    );
-    assert.equal(summary.invalidatedConnectors, 1);
-    assert.equal(summary.invalidatedRecords, 2);
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2, "the earlier records stay");
+    assert.equal(summary.invalidatedConnectors, 0);
+    assert.equal(summary.invalidatedRecords, 0);
     assert.equal(summary.updated, 1, "manifest was re-registered to v0.2.0");
     assert.equal(summary.errors, 0);
     assert.equal(recordIdentityGeneration("cin_gen_solo"), 1, "instance checkpoint advances to the shipped generation");
 
     const persisted = await mustGetConnectorManifest(GENERATION_CONNECTOR_ID);
     assert.equal(persisted.version, "0.2.0");
-
-    const invalidationLine = lines.find((line) => line.includes("invalidated"));
-    assert.ok(invalidationLine, "reconciliation emits an invalidation log line for the generation transition");
   })
 );
 
 test(
-  "reconciliation with two instances of the same connector invalidates ONLY the instance behind the declared generation; the caught-up sibling and its data survive untouched",
+  "with two instances of one connector, only the one behind the declared generation is advanced; neither loses records",
   withTmpDb(async ({ dir }) => {
     // cin_gen_behind is created under manifest v1 (declared generation 0
     // implicitly) and ingests data under the OLD scheme.
@@ -603,8 +594,7 @@ test(
     });
 
     // The connector's manifest is bumped to v2 (generation 1) and
-    // reconciled once, invalidating cin_gen_behind and advancing its
-    // checkpoint to 1.
+    // reconciled once, advancing cin_gen_behind's checkpoint to 1.
     const manifestsDirV2 = writeManifestsDir(dir, "polyfill-v2", {
       "generation-fixture.json": generationManifestV2(),
     });
@@ -616,7 +606,7 @@ test(
       manifestsDir: manifestsDirV2,
       referenceFixturesDir: writeManifestsDir(dir, "reference-v2", {}),
     });
-    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 0, "cin_gen_behind's old-generation data is gone");
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2, "cin_gen_behind keeps its earlier records");
     assert.equal(recordIdentityGeneration("cin_gen_behind"), 1);
 
     // cin_gen_caught_up is created AFTER the manifest is already at
@@ -638,7 +628,7 @@ test(
         stream: "items",
       }
     );
-    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 1, "baseline: only the caught-up instance has data");
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 3, "two earlier records and one of the new one");
 
     // An UNRELATED manifest edit (a new description) bumps content but not
     // the declared generation. Reconciliation fires (manifest changed) and
@@ -665,8 +655,8 @@ test(
     assert.equal(summary.invalidatedRecords, 0);
     assert.equal(
       recordCount(GENERATION_STORAGE_CONNECTOR_ID),
-      1,
-      "the caught-up instance's current-generation record survives untouched"
+      3,
+      "all records survive"
     );
     assert.equal(recordIdentityGeneration("cin_gen_behind"), 1, "already-reconciled sibling checkpoint is unchanged");
     assert.equal(recordIdentityGeneration("cin_gen_caught_up"), 1, "caught-up instance checkpoint is unchanged");
@@ -682,7 +672,7 @@ test(
         stream: "items",
       }
     );
-    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2, "caught-up instance remains fully collectable");
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 4, "caught-up instance remains fully collectable");
   })
 );
 

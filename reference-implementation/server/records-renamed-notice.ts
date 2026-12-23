@@ -2,25 +2,43 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Tells the owner that an update changed how a source names its records, so records they deleted may come back: a
- * delete is kept by the record's ID, and the record returns under a new one. The notice is a stored attention record
- * that asks nothing of the owner, so it changes no status and holds back no sync. One is written per connection and
- * numbering, and only when the connection has a record the owner deleted.
+ * An update that changes how a source names its records clears nothing. The connection keeps its earlier records, and
+ * the date of the change (`records_renamed_at`) tells them from later ones. The owner is told that importing the same
+ * data again adds a second copy, and how many records they deleted may return: a delete is kept by the record's ID,
+ * and the record returns under a new one. The notice is a stored attention record that asks nothing of the owner, so it
+ * changes no status and holds back no sync. One is kept per connection and numbering.
  */
 
 import { type AttentionRecord, createAttention } from "../runtime/attention.ts";
 import { getConnectorManifest } from "./auth.ts";
-import {
-	canonicalConnectorKey,
-	canonicalConnectorKeyFromManifest,
-} from "./connector-key.ts";
-import { listRecordIdentityGenerationsByConnector } from "./records.ts";
+import { canonicalConnectorKey } from "./connector-key.ts";
+import { systemScope } from "./person-scope.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
-import { countOwnerDeletedRecords } from "./stores/record-erasure-store.ts";
+import {
+	countOwnerDeletedEarlierRecords,
+	getRenamedConnection,
+	hasEarlierRecord,
+	isEarlierRecord,
+	listConnectedConnectorIds,
+	listRenamedConnections,
+	type RenamedConnection,
+	stampRecordsRenamed,
+} from "./stores/records-renamed-store.ts";
 
 const REASON_CODE = "records_renamed";
-/** How long the connection's page shows it. Nothing else ends it. */
+/** How long the connection's page shows it, from the rename or the last delete of an earlier record. */
 const SHOWN_FOR_MS = 90 * 24 * 60 * 60 * 1000;
+
+// A connector update renames the records of every connection it has, whoever owns it.
+const SCOPE = systemScope("date the records a connector update renamed");
+
+type Log = (message: string) => void;
+
+const logWarning: Log = (message) => console.warn(message);
+
+function failure(what: string, err: unknown): string {
+	return `[records-renamed] ${what}: ${err instanceof Error ? err.message : String(err)}`;
+}
 
 /**
  * Read a manifest's own declared `capabilities.record_identity.generation`
@@ -50,59 +68,22 @@ export function declaredRecordIdentityGeneration(manifest: unknown): number {
 	return typeof generationRaw === "number" && Number.isInteger(generationRaw) && generationRaw >= 0 ? generationRaw : 0;
 }
 
-/**
- * For an update installed in the app, before it is registered. Such an update clears no records, so a connection keeps
- * its old records and its old generation; the next import brings the new names. Only the update that raises the
- * generation gives the notice, not each later one.
- */
-export async function noticeRecordsRenamedByInstall(
-	manifest: Record<string, unknown>,
-): Promise<void> {
-	const generation = declaredRecordIdentityGeneration(manifest);
-	const connectorId = canonicalConnectorKeyFromManifest(manifest);
-	if (generation === 0 || connectorId === null) {
-		return;
-	}
-	// A stored manifest that no longer validates cannot be read; it counts as the first numbering.
-	const stored = await getConnectorManifest(connectorId).catch(() => null);
-	if (declaredRecordIdentityGeneration(stored) >= generation) {
-		return;
-	}
-	for (const connection of await listRecordIdentityGenerationsByConnector(
-		connectorId,
-	)) {
-		if (connection.generation < generation) {
-			await noticeRenamedRecords({
-				connectorId,
-				connectorInstanceId: connection.connectorInstanceId,
-				generation,
-			});
-		}
-	}
-}
+const noticeId = ({ connectorInstanceId, generation }: RenamedConnection): string =>
+	`att_${REASON_CODE}_${connectorInstanceId}_${generation}`;
 
-export async function noticeRenamedRecords({
-	connectorId,
-	connectorInstanceId,
-	generation,
-	now = new Date(),
-}: {
-	connectorId: string;
-	connectorInstanceId: string;
-	generation: number;
-	now?: Date;
-}): Promise<void> {
-	const deletedRecords = await countOwnerDeletedRecords(connectorInstanceId);
-	if (deletedRecords === 0) {
-		return;
-	}
-	// A published manifest names itself by the registry's URL; the connection, and every reader, has the short key.
-	const connectorKey = canonicalConnectorKey(connectorId) ?? connectorId;
+async function writeNotice(
+	connectorKey: string,
+	connection: RenamedConnection,
+	deletedRecords: number,
+	expiresAt?: string,
+): Promise<void> {
+	const { connectorInstanceId, generation } = connection;
+	const now = new Date();
 	const record = createAttention({
 		connection_id: connectorInstanceId,
 		dedupe_key: `${connectorKey}:${connectorInstanceId}:${REASON_CODE}:${generation}`,
-		expires_at: new Date(now.getTime() + SHOWN_FOR_MS).toISOString(),
-		id: `att_${REASON_CODE}_${connectorInstanceId}_${generation}`,
+		expires_at: expiresAt ?? new Date(now.getTime() + SHOWN_FOR_MS).toISOString(),
+		id: noticeId(connection),
 		metadata: { deleted_record_count: deletedRecords },
 		now: now.toISOString(),
 		owner_action: "none",
@@ -116,6 +97,84 @@ export async function noticeRenamedRecords({
 		connectorInstanceId,
 		record,
 	});
+}
+
+/** Write the notice a renamed connection lacks, or set right its count. Its end date stays as it was. */
+async function bringNotice(connectorKey: string, connection: RenamedConnection): Promise<void> {
+	const stored = await getDefaultConnectorAttentionStore().getAttentionById(noticeId(connection));
+	if (!(stored || (await hasEarlierRecord(SCOPE, connection)))) {
+		return;
+	}
+	const deletedRecords = await countOwnerDeletedEarlierRecords(SCOPE, connection);
+	if (stored?.metadata.deleted_record_count === deletedRecords) {
+		return;
+	}
+	await writeNotice(connectorKey, connection, deletedRecords, stored?.expires_at ?? undefined);
+}
+
+/**
+ * Bring one connector's connections up to the numbering of its stored manifest, and bring the notices. Runs after an
+ * in-app registration, at start-up and at an owner's delete, so whatever one of them could not finish the next one
+ * does. It never throws: the update or delete it follows has already happened.
+ */
+export async function markRenamedRecords(connectorId: string, log: Log = logWarning): Promise<void> {
+	// A published manifest names itself by the registry's URL; the connection, and every reader, has the short key.
+	const connectorKey = canonicalConnectorKey(connectorId) ?? connectorId;
+	try {
+		// A stored manifest that no longer validates cannot be read; it counts as the first numbering.
+		const generation = declaredRecordIdentityGeneration(await getConnectorManifest(connectorKey).catch(() => null));
+		if (generation === 0) {
+			return;
+		}
+		await stampRecordsRenamed(SCOPE, connectorKey, generation, new Date().toISOString());
+		for (const connection of await listRenamedConnections(SCOPE, connectorKey)) {
+			await bringNotice(connectorKey, connection).catch((err: unknown) =>
+				log(failure(`no notice for ${connection.connectorInstanceId}`, err)),
+			);
+		}
+	} catch (err) {
+		log(failure(`could not mark the records of ${connectorKey}`, err));
+	}
+}
+
+/** Every connector with a connection, for start-up. */
+export async function markAllRenamedRecords(log: Log = logWarning): Promise<void> {
+	try {
+		for (const connectorId of await listConnectedConnectorIds(SCOPE)) {
+			await markRenamedRecords(connectorId, log);
+		}
+	} catch (err) {
+		log(failure("could not list the connections", err));
+	}
+}
+
+/**
+ * After an owner deleted one record: whether it is from before an update renamed the source's records, so the next
+ * import may bring it back. If so, the notice counts it.
+ */
+export async function noteOwnerDelete(
+	{
+		connectorId,
+		connectorInstanceId,
+		stream,
+		recordKey,
+	}: { connectorId: string; connectorInstanceId: string; stream: string; recordKey: string },
+	log: Log = logWarning,
+): Promise<boolean> {
+	await markRenamedRecords(connectorId, log);
+	try {
+		const connection = await getRenamedConnection(SCOPE, connectorInstanceId);
+		if (!(connection && (await isEarlierRecord(SCOPE, connection, stream, recordKey)))) {
+			return false;
+		}
+		await countOwnerDeletedEarlierRecords(SCOPE, connection)
+			.then((count) => writeNotice(canonicalConnectorKey(connectorId) ?? connectorId, connection, count))
+			.catch((err: unknown) => log(failure(`no notice for ${connectorInstanceId}`, err)));
+		return true;
+	} catch (err) {
+		log(failure(`could not tell whether a deleted record of ${connectorInstanceId} is an earlier one`, err));
+		return false;
+	}
 }
 
 /** The notice among a connection's open attention records, newest first, as the connection summary serves it. */
