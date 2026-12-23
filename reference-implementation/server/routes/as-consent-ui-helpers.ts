@@ -2495,6 +2495,7 @@ export function renderReviewedScopeFacts(
     <p data-approval-exact-fields>Fields: <bdi>${ui.escapeHtml(displayList(stream.fields))}</bdi></p>
     <p data-approval-exact-instances>Instance IDs: <bdi>${ui.escapeHtml(displayList(stream.instance_ids))}</bdi></p>
     ${floor === undefined ? "" : `<p data-approval-exact-floor>Always included fields: <bdi>${ui.escapeHtml(floor)}</bdi></p>`}
+    ${stream.resources?.length ? `<p data-approval-exact-resources>Only these records: <bdi>${ui.escapeHtml(displayList(stream.resources))}</bdi></p>` : ""}
   </section>`;
 }
 

@@ -621,7 +621,9 @@ test("final default page shows the number of specific records and keeps their id
   const response = await invoke(mount(undefined, pending), "GET /consent", "html");
   const html = String(response.body);
   assert.match(html, /Only 2 specific records/);
-  assert.doesNotMatch(html, /playlist-one|playlist-two/);
+  const [, facts = ""] = html.match(/<details class="hosted-ui-details" data-approval-final-facts>([\s\S]*?)<\/details>/) ?? [];
+  assert.match(facts, /Only these records: <bdi>playlist-one, playlist-two<\/bdi>/);
+  assert.doesNotMatch(html.replace(facts, ""), /playlist-one|playlist-two/);
   assert.match(html, /Technical details/);
 });
 
