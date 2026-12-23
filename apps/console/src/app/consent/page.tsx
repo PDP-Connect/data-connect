@@ -17,6 +17,7 @@
  * back on the same decision rather than the dashboard.
  */
 
+import { approvalHeldDataDisclosure, approvalRetention } from "@pdpp/display";
 import type { Metadata } from "next";
 import { getReferencePublicOrigin } from "@/app/(console)/lib/owner-token.ts";
 import { verifyDashboardSession } from "@/app/(console)/lib/verify-session.ts";
@@ -64,8 +65,6 @@ export default async function ConsentPage({
   }
   if (demo) {
     const { buildConsentDemoModel } = await import("@/components/consent-screen/consent-screen-demo.ts");
-    // Not the server's page builder: it reads its stylesheets from disk and cannot load in this build.
-    const { approvalHeldDataDisclosure, approvalRetention } = await import("@pdpp/display");
     const basicDemoModel = buildConsentDemoModel(demo);
     const demoModel = { ...basicDemoModel, afterGrant: approvalHeldDataDisclosure(basicDemoModel.client.name, approvalRetention(basicDemoModel.client.name, null)) };
     async function acceptDemoAction(): Promise<ConsentActionResult> {
