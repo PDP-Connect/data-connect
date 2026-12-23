@@ -98,56 +98,45 @@ test("rs.streams.list propagates a null stream_count_limit when grant.streams is
   assert.equal(result.queryData.stream_count_limit, null);
 });
 
-test("rs.streams.list preserves connection identity fields populated by the host adapter", async () => {
-  // Multi-connection deployments emit one summary per (stream, connection_id).
-  // The operation does not invent or transform identity — it just preserves
-  // whatever the host adapter's listSummaries() returns, so callers can
-  // attribute and disambiguate. Owned by
-  //   openspec/changes/expose-connection-identity-on-public-read.
-  const summaries: StreamSummary[] = [
-    {
-      connection_id: "cin_aaa",
-      connector_instance_id: "cin_aaa",
-      display_name: "laptop Amazon",
-      last_updated: "2026-05-01T12:00:00Z",
-      name: "orders",
-      object: "stream",
-      record_count: 12,
-    },
-    {
-      connection_id: "cin_bbb",
-      connector_instance_id: "cin_bbb",
-      display_name: "example org Amazon",
-      last_updated: "2026-05-22T08:00:00Z",
-      name: "orders",
-      object: "stream",
-      record_count: 7,
-    },
-  ];
+test("rs.streams.list gives one entry for a stream that several connections hold", async () => {
+  const entry = (over: Partial<StreamSummary>): StreamSummary => ({
+    connection_id: "cin_aaa",
+    connector_instance_id: "cin_aaa",
+    display_name: "laptop Amazon",
+    last_updated: null,
+    name: "orders",
+    object: "stream",
+    record_count: 0,
+    ...over,
+  });
+  const second = { connection_id: "cin_bbb", connector_instance_id: "cin_bbb", display_name: "example org Amazon" };
+  const third = { connection_id: "cin_ccc", connector_instance_id: "cin_ccc", display_name: "spare Amazon" };
+  const alone = entry({ name: "returns", record_count: 3 });
+  const list = async (summaries: StreamSummary[]) =>
+    (
+      await executeStreamsList(
+        { actor: { kind: "owner", subject_id: "subj_1" } },
+        { getSourceDescriptor: () => null, listSummaries: () => Promise.resolve(summaries) }
+      )
+    ).streams;
 
-  const result = await executeStreamsList(
-    { actor: { kind: "owner", subject_id: "subj_1" } },
-    {
-      getSourceDescriptor: () => ({ id: "amazon", kind: "connector" }),
-      listSummaries: () => Promise.resolve(summaries),
-    }
+  assert.deepEqual(
+    await list([
+      entry({ record_count: 12, last_updated: "2026-05-22T08:00:00+02:00" }),
+      entry({ ...second, record_count: 7, last_updated: "2026-05-22T07:00:00Z" }),
+      entry(third),
+      alone,
+    ]),
+    [
+      // Counts add up, the later instant wins whatever its offset, and no single connection is named.
+      { last_updated: "2026-05-22T07:00:00Z", name: "orders", object: "stream", record_count: 19 },
+      // A stream of one connection keeps that connection's identity.
+      alone,
+    ]
   );
 
-  assert.deepEqual(result.streams, summaries);
-  const labels = result.streams.map((entry) => entry.display_name);
-  assert.deepEqual(labels, ["laptop Amazon", "example org Amazon"]);
-  // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
-  const placeholderPattern = /^legacy$|^default_account$|legacy \(pre-header\)/;
-  for (const entry of result.streams) {
-    if (!entry.display_name) {
-      throw new Error("expected every entry in this fixture to carry a display_name");
-    }
-    assert.equal(
-      placeholderPattern.test(entry.display_name),
-      false,
-      `display_name must not be a storage placeholder, got ${entry.display_name}`
-    );
-  }
+  const elsewhere = [entry({ connector_id: "amazon" }), entry({ ...second, connector_id: "ebay" })];
+  assert.deepEqual(await list(elsewhere), elsewhere, "another connector's stream is another stream");
 });
 
 test("rs.streams.list supports owner-wide catalogs with no single source descriptor", async () => {

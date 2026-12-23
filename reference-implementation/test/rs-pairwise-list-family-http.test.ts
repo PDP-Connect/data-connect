@@ -120,17 +120,21 @@ test("owner list rows carry the owner's handle beside the stored connection id, 
 	assert.match(String((reply.body.links as Record<string, unknown>).self), new RegExp(`connection_id=${INTERNAL_A}`));
 });
 
-test("the stream list names each instance by handle, takes the handle as a selector, and shows no stored id", async (t) => {
+test("the stream list has one row per stream, takes the handle as a selector, and shows no stored id", async (t) => {
 	const fx = await makeFixture(t);
 	const all = await fx.client("/v1/streams");
 	assertNoLeak("streams", all);
 	const rows = rowsOf(all);
 	assert.ok(rows.length > 0);
+	assert.equal(new Set(rows.map((row) => row.name)).size, rows.length, "each stream is listed once");
 	for (const row of rows) {
-		assert.ok([CLIENT_A, CLIENT_B].includes(row.instance_id as string), JSON.stringify(row));
+		assert.equal(Object.hasOwn(row, "instance_id"), false, "the freshness entries name the instances");
 		assert.equal(Object.hasOwn(row, "connection_id"), false);
 		assert.equal(Object.hasOwn(row, "connector_instance_id"), false);
 	}
+	const countOf = (reply: Reply) => Number(rowsOf(reply).find((row) => row.name === "top_artists")?.record_count);
+	const counts = await Promise.all([CLIENT_A, CLIENT_B].map(async (handle) => countOf(await fx.client(`/v1/streams?instance_id=${handle}`))));
+	assert.equal(countOf(all), (counts[0] as number) + (counts[1] as number), "the count covers every instance of the grant");
 	for (const selector of [`instance_id=${CLIENT_A}`, `connection_id=${INTERNAL_A}`]) {
 		const one = await fx.client(`/v1/streams?${selector}`);
 		assertNoLeak(selector, one);

@@ -28,11 +28,9 @@ export interface StreamSummary {
   /**
    * Canonical public identifier of the connection (owner-configured
    * account/device/profile) the entry attributes to, when known. Populated
-   * by host adapters from the storage binding; omitted only when the
-   * deployment cannot resolve a single connection for the (stream, actor)
-   * pair — in which case multi-connection deployments SHALL emit one
-   * entry per (stream, connection_id). Owned by:
-   *   openspec/changes/expose-connection-identity-on-public-read
+   * by host adapters from the storage binding. A stream that several
+   * connections hold is one entry without this member (Core "List
+   * streams"); its `freshness` array names each connection.
    */
   connection_id?: string;
   /**
@@ -123,6 +121,36 @@ export interface StreamsListOutput {
 }
 
 /**
+ * Core "List streams": one entry per stream, whatever number of connections holds it. Hosts hand over one summary per
+ * connection. A stream of another connector is another stream, although its name is the same.
+ */
+function oneEntryPerStream(summaries: readonly StreamSummary[]): StreamSummary[] {
+  const entries = new Map<string, StreamSummary>();
+  for (const summary of summaries) {
+    const key = JSON.stringify([summary.connector_id ?? null, summary.name]);
+    const earlier = entries.get(key);
+    if (!earlier) {
+      entries.set(key, summary);
+      continue;
+    }
+    const { connection_id: _connection, connector_instance_id: _alias, display_name: _label, ...stream } = earlier;
+    entries.set(key, {
+      ...stream,
+      last_updated: laterOf(earlier.last_updated, summary.last_updated),
+      record_count: earlier.record_count + summary.record_count,
+    });
+  }
+  return [...entries.values()];
+}
+
+function laterOf(left: string | null, right: string | null): string | null {
+  if (left === null || right === null) {
+    return left ?? right;
+  }
+  return Date.parse(right) > Date.parse(left) ? right : left;
+}
+
+/**
  * Execute the canonical `rs.streams.list` operation.
  *
  * Pure of any transport: callers translate `Request`/`URLSearchParams`/Fastify
@@ -134,7 +162,7 @@ export async function executeStreamsList(
   dependencies: StreamsListDependencies
 ): Promise<StreamsListOutput> {
   const sourceDescriptor = dependencies.getSourceDescriptor();
-  const streams = await dependencies.listSummaries();
+  const streams = oneEntryPerStream(await dependencies.listSummaries());
 
   const queryData: StreamsListOutput["queryData"] = {
     query_shape: "stream_list",
