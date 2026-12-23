@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { approvalEndingWords } from "@pdpp/display";
 import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
@@ -346,6 +347,17 @@ test("each source has its own native radio group and source-specific legend", as
       ["full-end-1", "What should happen to data from Photos?"],
     ]);
   });
+});
+
+test("one access asks the usual question, and several ask for one answer for all", async () => {
+  for (const [sources, legend] of [[["Calendar"], approvalEndingWords.question("Chat helper")], [["Calendar", "Photos"], "Use one answer for all"]] as const) {
+    await withRemoval({
+      review: async () => ({ grants: sources.map((source) => reviewGrant(source, source)) }),
+      end: async () => assert.fail("nothing is answered yet"),
+    }, async (doc) => {
+      assert.equal(doc.querySelector("fieldset > legend")?.textContent, legend);
+    });
+  }
 });
 
 test("a removal of more than access goes ahead when there is none to ask about, and otherwise still asks", async () => {
