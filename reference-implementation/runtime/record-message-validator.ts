@@ -36,8 +36,9 @@ function dataIsValid(data: unknown): boolean {
 /**
  * Validate a RECORD message's shape against spec-core.md's RECORD envelope
  * table: `key` is a non-empty string or string[] (array form for compound
- * primary keys), `data` is a required, non-null, non-array object (except
- * op:"delete", which addresses by key alone and omits data), `emitted_at`
+ * primary keys), `data` is a required, non-null, non-array object (not checked
+ * here for op:"delete"; the record store requires its primary-key fields when
+ * the stream declares them), `emitted_at`
  * is a required ISO 8601 date-time string, `op` is absent, "upsert", or
  * "delete".
  * Throws a bounded, public-safe Error (message built only from field names

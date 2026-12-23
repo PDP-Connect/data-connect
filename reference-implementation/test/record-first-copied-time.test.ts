@@ -54,7 +54,7 @@ const input = { connectionIds: [connectorInstanceId], streams: [stream] };
 const undatedStream = { attemptContext: { streams: { [stream]: { consentTimeField: null, cursorField: null, primaryKey: ["id"] } } } };
 const save = (key: string, value: number, emitted_at: string) =>
   ingestRecord(target, { data: { id: key, value }, emitted_at, key, stream }, undatedStream);
-const softDelete = (key: string, emitted_at: string) => ingestRecord(target, { emitted_at, key, op: "delete", stream }, undatedStream);
+const softDelete = (key: string, emitted_at: string) => ingestRecord(target, { data: { id: key }, emitted_at, key, op: "delete", stream }, undatedStream);
 
 type Backend = "sqlite" | "postgres";
 

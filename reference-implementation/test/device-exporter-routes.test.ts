@@ -918,12 +918,13 @@ test("device ingest preserves op and rejects unsupported op or malformed data be
       ["null-upsert-data", { data: null }],
       ["missing-upsert-data", {}],
       ["null-delete-data", { data: null, op: "delete" }],
-      ["nonempty-delete-data", { data: { ignored: true }, op: "delete" }],
+      ["delete-data-without-key-field", { data: { ignored: true }, op: "delete" }],
+      ["empty-delete-data", { data: {}, op: "delete" }],
       ["identity-mismatch", { data: { id: "private-data-sentinel" } }],
     ];
     assert.notEqual(
       bodyHash([{ data: { id: "same-key" }, op: "upsert", record_key: "same-key", stream: "messages" }]),
-      bodyHash([{ data: {}, op: "delete", record_key: "same-key", stream: "messages" }]),
+      bodyHash([{ data: { id: "same-key" }, op: "delete", record_key: "same-key", stream: "messages" }]),
       "op is part of the canonical body hash"
     );
 
@@ -1302,7 +1303,7 @@ test("duplicate upsert/delete resumes a sticky cursor and leaves only the tombst
           stream: "messages",
         },
         {
-          data: {},
+          data: { id: "same-key" },
           emitted_at: "2026-07-16T00:00:01.000Z",
           op: "delete",
           record_key: "same-key",

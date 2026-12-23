@@ -320,6 +320,8 @@ interface IngestRecord {
 interface IngestOptions {
   attemptContext?: DeviceAttemptContext | null;
   deviceReservation?: JsonObject & { inputIndex: number };
+  /** The key was read back from storage (delete by id); skip the producer identity guard. */
+  keyIsStored?: boolean;
   /** See RecordIngestOptions.requireConnectionAdmission in server/records.ts. */
   requireConnectionAdmission?: boolean;
   /** See RecordIngestOptions.runId in server/records.ts. */
@@ -2255,7 +2257,11 @@ export async function postgresIngestRecord(
     stream,
     attemptStreamFacts ? manifestStreamFromFacts(attemptStreamFacts) : null
   );
-  assertRecordIdentity(normalizePrimaryKey(identityManifestStream?.primary_key), key, data ?? null);
+  // A delete by stored id has only the key: there is no producer data to check,
+  // and a record stored before the guard tightened must stay deletable.
+  if (!options.keyIsStored) {
+    assertRecordIdentity(normalizePrimaryKey(identityManifestStream?.primary_key), key, data ?? null);
+  }
   const appendOnly = isAppendOnlyStream(identityManifestStream);
 
   const effectiveEmittedAt = emittedAt || nowIso();
@@ -2443,12 +2449,11 @@ export function postgresDeleteRecord(
   stream: string,
   recordId: string
 ): Promise<IngestOutcome> {
-  return postgresIngestRecord(storageTarget, {
-    data: {},
-    key: decodeKey(recordId),
-    op: "delete",
-    stream,
-  });
+  return postgresIngestRecord(
+    storageTarget,
+    { data: {}, key: decodeKey(recordId), op: "delete", stream },
+    { keyIsStored: true }
+  );
 }
 
 interface RecordListResponse extends JsonObject {

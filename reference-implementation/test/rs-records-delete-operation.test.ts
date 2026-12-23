@@ -64,12 +64,15 @@ test("rs.records.delete forwards stream and recordId to deleteRecord", async () 
   assert.deepEqual(captured, { cid: "gmail", recordId: "r1", stream: "messages" });
 });
 
-test("rs.records.delete returns the dependency-provided deletedRecordCount", async () => {
-  const out = await executeRecordsDelete(
-    { connectorId: "gmail", recordId: "r1", streamName: "messages" },
-    defaultDeps({ deleteRecord: () => 0 })
+test("rs.records.delete refuses a record the account does not hold with not_found", async () => {
+  await assert.rejects(
+    () =>
+      executeRecordsDelete(
+        { connectorId: "gmail", recordId: "r1", streamName: "messages" },
+        defaultDeps({ deleteRecord: () => 0 })
+      ),
+    { code: "not_found" }
   );
-  assert.equal(out.deletedRecordCount, 0);
 });
 
 test("rs.records.delete runs manifest check before invoking deleteRecord", async () => {

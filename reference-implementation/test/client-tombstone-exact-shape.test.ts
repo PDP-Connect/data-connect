@@ -177,7 +177,7 @@ test("served client tombstone is exactly Core; the owner tombstone also describe
     const ownerCursor = String(ownerOpen.body.next_changes_since);
     assert.ok(clientCursor && ownerCursor, "both sessions reach a terminal page");
 
-    await ingestNdjson(rsUrl, ownerToken, [{ key: "repo-1", op: "delete" }]);
+    await ingestNdjson(rsUrl, ownerToken, [{ data: { id: "repo-1" }, key: "repo-1", op: "delete" }]);
 
     const clientDelta = await fetchJson(`${listPath}?changes_since=${encodeURIComponent(clientCursor)}`, clientAuth);
     const ownerDelta = await fetchJson(

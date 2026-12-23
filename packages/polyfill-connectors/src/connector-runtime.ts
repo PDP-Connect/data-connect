@@ -1172,7 +1172,7 @@ export function makeEmitRecord(deps: {
         type: "RECORD",
         stream,
         key: String(data.id),
-        data: { id: data.id },
+        data: { id: String(data.id) },
         emitted_at: emittedAt,
         op: "delete",
       });

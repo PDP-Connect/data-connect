@@ -66,6 +66,11 @@ const READINGS = "readings";
 const ITEMS = "items";
 const PAIRS = "pairs";
 
+// ITEMS and PAIRS key on `n`; a primary-key field is a string.
+function stringKeys(stream: string, data: Json): Json {
+  return (stream === ITEMS || stream === PAIRS) && data.n !== undefined ? { ...data, n: String(data.n) } : data;
+}
+
 function manifestFor(connectorId: string) {
   return {
     capabilities: { human_interaction: [] },
@@ -115,7 +120,7 @@ function manifestFor(connectorId: string) {
         schema: {
           properties: {
             c: { format: "date-time", type: ["string", "null"] },
-            n: { type: "integer" },
+            n: { type: "string" },
             v: { type: "string" },
           },
           required: ["n"],
@@ -143,7 +148,7 @@ function manifestFor(connectorId: string) {
         schema: {
           properties: {
             c: { format: "date-time", type: ["string", "null"] },
-            n: { type: "integer" },
+            n: { type: "string" },
             tenant: { type: "string" },
           },
           required: ["tenant", "n"],
@@ -221,9 +226,9 @@ async function fixture(backend: Backend, labels: string[]): Promise<Fixture> {
     }),
     ingest: async (instanceId, stream, data, opts = {}) => {
       await ingestRecord({ connector_id: connectorId, connector_instance_id: instanceId }, {
-        data: opts.op === "delete" ? null : data,
+        data: stringKeys(stream, data),
         emitted_at: opts.emittedAt ?? "2026-10-01T00:00:00.000Z",
-        key: stream === PAIRS ? [data.tenant, data.n] : String(data.id ?? data.n),
+        key: stream === PAIRS ? [String(data.tenant), String(data.n)] : String(data.id ?? data.n),
         ...(opts.op ? { op: opts.op } : {}),
         stream,
       } as never);
@@ -1055,14 +1060,14 @@ fanInCase("F3 multipart numeric keys keep one order through change cursors and t
   }
   let since = "beginning";
   const byKeyString = {
-    asc: [10, 2, 10, 2].map((n) => JSON.stringify(["x", n])),
-    desc: [2, 10, 2, 10].map((n) => JSON.stringify(["x", n])),
+    asc: ["10", "2", "10", "2"].map((n) => JSON.stringify(["x", n])),
+    desc: ["2", "10", "2", "10"].map((n) => JSON.stringify(["x", n])),
   };
   for (const order of ["asc", "desc"] as const) {
     const ordinary = await traverse((p) => fanIn(f, f.bindings, PAIRS, f.grant(PAIRS), p), { limit: 1, order });
     assert.deepEqual(
       ids(ordinary),
-      (order === "asc" ? [2, 10, 2, 10] : [10, 2, 10, 2]).map((n) => JSON.stringify(["x", n])),
+      (order === "asc" ? ["10", "2", "10", "2"] : ["2", "10", "2", "10"]).map((n) => JSON.stringify(["x", n])),
       "equal sort values go connection by connection"
     );
     const pages = await traverse((p) => fanIn(f, f.bindings, PAIRS, f.grant(PAIRS), p), {
@@ -1184,57 +1189,6 @@ fanInCase("F4 randomized existing-identity updates match a live-keyset model", a
 // biome-ignore-end lint/performance/noAwaitInLoops: stateful pagination scenarios.
 
 // biome-ignore-start lint/performance/noAwaitInLoops: seed order and continuation are part of the regression.
-fanInCase("review P3 omitted data primary keys use the full typed envelope key", async (backend) => {
-  if (backend.name !== "sqlite") {
-    return;
-  }
-  for (const { stream, singleArray } of [
-    { stream: ITEMS, singleArray: false },
-    { stream: ITEMS, singleArray: true },
-    { stream: PAIRS, singleArray: false },
-  ]) {
-    const f = await fixture(backend, ["a", "b"]);
-    const keyFor = (n: number) => {
-      if (stream === PAIRS) {
-        return ["x", n];
-      }
-      return singleArray ? [String(n)] : String(n);
-    };
-    for (const label of ["a", "b"]) {
-      for (const n of [10, 2, 3]) {
-        // Omitted data fields are accepted by assertPrimaryKeyIdentity; the
-        // envelope key remains the record's complete identity.
-        const data: Json = { c: iso(1) };
-        if (n === 3) {
-          data.n = n;
-          if (stream === PAIRS) {
-            data.tenant = "x";
-          }
-        }
-        await ingestRecord({ connector_id: f.connectorId, connector_instance_id: f.instance(label) }, {
-          data,
-          emitted_at: iso(1),
-          key: keyFor(n),
-          stream,
-        } as never);
-      }
-    }
-    for (const order of ["asc", "desc"] as const) {
-      const expected = (order === "asc" ? [2, 3, 10] : [10, 3, 2]).map((n) => {
-        const key = keyFor(n);
-        return Array.isArray(key) ? JSON.stringify(key) : key;
-      });
-      const local = await traverse((p) => single(f, f.instance("a"), stream, p), { limit: 1, order });
-      assert.deepEqual(ids(local), expected, `${stream} array=${singleArray} ${order}: single-binding typed fallback`);
-      const pages = await traverse((p) => fanIn(f, f.bindings, stream, f.grant(stream), p), { limit: 1, order });
-      assert.deepEqual(
-        ids(pages),
-        [...expected, ...expected],
-        `${stream} ${order}: fan-in typed fallback`
-      );
-    }
-  }
-});
 // biome-ignore-end lint/performance/noAwaitInLoops: ordered regression.
 
 // ─── Review findings on the first revision (dot review of #454) ─────────────
