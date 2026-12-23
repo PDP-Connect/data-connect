@@ -3570,11 +3570,6 @@ function renderReviewedSingleConsentHtml(
   });
 }
 
-/**
- * Renders the active consent review page for GET /consent when a live
- * pending-consent row exists. The owner reviews streams, facts, and submits
- * approve/deny via the rendered form.
- */
 const ACCOUNT_CHOICE_FORM_ID = "hosted-ui-account-choice";
 
 /**
@@ -3623,6 +3618,11 @@ ${options}
   return ui.renderHostedDocument({ body, consoleStyle: true, providerName, title });
 }
 
+/**
+ * Renders the active consent review page for GET /consent when a live
+ * pending-consent row exists. The owner reviews streams, facts, and submits
+ * approve/deny via the rendered form.
+ */
 export function renderPendingGrantConsentHtml(
   pending: PendingGrant,
   requestUri: string,
