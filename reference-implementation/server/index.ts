@@ -841,6 +841,7 @@ interface ResLike {
   getHeader: (name: string) => unknown;
   json: (body: unknown) => ResLike;
   locals?: Record<string, unknown>;
+  log?: { error?: (fields: Record<string, unknown>, message: string) => void };
   raw?: {
     on?: (...args: unknown[]) => void;
     off?: (...args: unknown[]) => void;
@@ -2027,13 +2028,44 @@ async function ensureReferenceConnectorCatalogEntry(
   exec(referenceQueries.authConnectorsInsertIfAbsent, [connectorKey, JSON.stringify(manifest), nowIso()]);
 }
 
+/** The first places in the code an error passed through, without its message. */
+function codeLocations(err: Error): string[] {
+  return (err.stack ?? "")
+    .split("\n")
+    .filter((line) => STACK_FRAME.test(line))
+    .slice(0, 5)
+    .map((line) => line.trim());
+}
+
+const STACK_FRAME = /^\s+at .*:\d+:\d+\)?$/u;
+/** This server's own error codes, as opposed to a driver's (`42P01`, `SQLITE_ERROR`, `ECONNREFUSED`). */
+const OWN_ERROR_CODE = /^[a-z][a-z0-9_.]*$/u;
+
+/**
+ * What the caller is told about an error. An error this server did not raise as an answer (a storage driver's, a bug's)
+ * can name tables or quote stored values, so the caller gets Core's `api_error` and the request id, and the operator's
+ * log gets the error's class, its code and where it was thrown, under the same id.
+ */
+function answerOf(res: ResLike, err: ApiError): { code: string; message: string; status: number } {
+  const own = typeof err.code === "string" && OWN_ERROR_CODE.test(err.code) ? err.code : undefined;
+  const status = (own && codeToStatus[own]) || 500;
+  if (status === 500) {
+    res.log?.error?.(
+      { ...describeErrorForLog(err), request_id: ensureRequestId(res), thrownAt: codeLocations(err) },
+      "request failed"
+    );
+  }
+  return own ? { code: own, message: err.message, status } : { code: "api_error", message: INTERNAL_ERROR_MESSAGE, status };
+}
+
+const INTERNAL_ERROR_MESSAGE = "The server could not complete the request.";
+
 function handleError(res: ResLike, error: Error) {
   const err = error as ApiError;
-  const code = err.code || "api_error";
-  const status = codeToStatus[code] || 500;
   if (err.request_id) {
     res.setHeader("Request-Id", err.request_id);
   }
+  const { code, message, status } = answerOf(res, err);
   if (err.trace_id) {
     setReferenceTraceId(res, err.trace_id);
   }
@@ -2048,7 +2080,7 @@ function handleError(res: ResLike, error: Error) {
     extras.active_run_id = err.active_run_id;
   }
   Object.assign(extras, recoveryAdmissionExtrasForWire(err), connectorNotInstalledExtrasForWire(err));
-  pdppError(res, status, code, err.message, err.param || null, extras);
+  pdppError(res, status, code, message, err.param || null, extras);
 }
 
 function createRequestAbortSignal(req: ReqLike | null | undefined, message: string) {
@@ -2344,8 +2376,7 @@ async function rejectQuery(
     setReferenceTraceId(res, context.traceId);
   }
   await emitQueryRejected(context, req, err);
-  const code = err.code || "api_error";
-  const status = codeToStatus[code] || 500;
+  const { code, message, status } = answerOf(res, err);
   const extras: Record<string, unknown> = {};
   if (Array.isArray(err.available_connections)) {
     extras.available_connections = err.available_connections;
@@ -2353,7 +2384,7 @@ async function rejectQuery(
   if (typeof err.retry_with === "string") {
     extras.retry_with = err.retry_with;
   }
-  return pdppError(res, status, code, err.message, param || err.param || null, extras);
+  return pdppError(res, status, code, message, param || err.param || null, extras);
 }
 
 function buildStateContext(
@@ -2442,7 +2473,8 @@ async function rejectState(res: ResLike, req: ReqLike, context: StateContext, er
       message: err.message,
     },
   });
-  return pdppError(res, status, code, err.message);
+  const answer = answerOf(res, err);
+  return pdppError(res, answer.status, answer.code, answer.message);
 }
 
 function buildMutationContext(
@@ -2545,7 +2577,8 @@ async function rejectMutation(res: ResLike, req: ReqLike, context: MutationConte
       message: err.message,
     },
   });
-  return pdppError(res, status, code, err.message);
+  const answer = answerOf(res, err);
+  return pdppError(res, answer.status, answer.code, answer.message);
 }
 
 // ─── Auth middleware ─────────────────────────────────────────────────────────

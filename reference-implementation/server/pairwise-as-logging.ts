@@ -27,8 +27,8 @@ const LOGGABLE_ERROR_CLASSES: ReadonlySet<string> = new Set([
 ]);
 
 // The driver codes worth seeing in a log: connection loss and refusal, timeouts, lock contention, the
-// SQLSTATEs for a dropped or restarting server, a deadlock, a serialization failure and a unique violation,
-// and the SQLite busy, locked, disk and corruption results. Anything else is left out.
+// SQLSTATEs for a dropped or restarting server, a deadlock, a serialization failure, a unique violation and a missing
+// table or column, and the SQLite general, busy, locked, disk and corruption results. Anything else is left out.
 const LOGGABLE_ERROR_CODES: ReadonlySet<string> = new Set([
   "08000",
   "08001",
@@ -39,6 +39,8 @@ const LOGGABLE_ERROR_CODES: ReadonlySet<string> = new Set([
   "23505",
   "40001",
   "40P01",
+  "42703",
+  "42P01",
   "53100",
   "53200",
   "53300",
@@ -50,12 +52,14 @@ const LOGGABLE_ERROR_CODES: ReadonlySet<string> = new Set([
   "ECONNREFUSED",
   "ECONNRESET",
   "ENOTFOUND",
+  "ERR_SQLITE_ERROR",
   "EPIPE",
   "ETIMEDOUT",
   "SQLITE_BUSY",
   "SQLITE_CANTOPEN",
   "SQLITE_CONSTRAINT",
   "SQLITE_CORRUPT",
+  "SQLITE_ERROR",
   "SQLITE_FULL",
   "SQLITE_IOERR",
   "SQLITE_LOCKED",
