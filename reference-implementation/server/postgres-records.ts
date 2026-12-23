@@ -11,7 +11,7 @@
  * Spec: openspec/changes/add-postgres-runtime-storage/
  */
 
-import { frozenSortField } from "./record-query-helpers.ts";
+import { frozenSortField, usesRecordKeyOrder } from "./record-query-helpers.ts";
 import { appendPostgresBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { placementSqlFor, postgresPlacementMode } from "./explore-timeline-substrate.ts";
 import { requireCursorPlacement, type PlacementMode } from "../operations/rs-explore-timeline/index.ts";
@@ -1410,7 +1410,10 @@ function nonEmptyJsonField(field: unknown): string | null {
   return field;
 }
 
-function recordOrderExpressions(manifestStream: ManifestStream | null): { cursorSql: string; primarySql: string } {
+function recordOrderExpressions(
+  manifestStream: ManifestStream | null, keyOrder = false
+): { cursorSql: string; primarySql: string } {
+  if (keyOrder) return { cursorSql: "NULL::text", primarySql: 'record_key COLLATE "C"' };
   const cursorField = nonEmptyJsonField(manifestStream?.cursor_field);
   return {
     cursorSql: cursorField ? "cursor_value" : "emitted_at",
@@ -2569,6 +2572,7 @@ async function queryPostgresRecordPage({
   fields,
   identity,
   limit,
+  keyOrder,
   manifest,
   manifestStream,
   order,
@@ -2593,6 +2597,7 @@ async function queryPostgresRecordPage({
   fields: string[] | null;
   identity: RecordIdentity | null;
   limit: number;
+  keyOrder: boolean;
   manifest: ConnectorManifest | null;
   manifestStream: ManifestStream | null;
   order: "asc" | "desc";
@@ -2610,6 +2615,11 @@ async function queryPostgresRecordPage({
       err.code = "invalid_cursor";
       throw err;
     }
+    if (keyOrder ? cursorPosition.key_order !== true : cursorPosition.key_order !== undefined) {
+      const err: PgQueryError = new Error("Malformed cursor");
+      err.code = "invalid_cursor";
+      throw err;
+    }
     if (placementMode) {
       requireCursorPlacement(cursorPosition, placementMode);
     } else if (cursorPosition.placementMode !== undefined) {
@@ -2617,6 +2627,11 @@ async function queryPostgresRecordPage({
       err.code = "invalid_cursor";
       throw err;
     }
+  }
+  if (keyOrder && cursorPosition && typeof cursorPosition.primary_key_text !== "string") {
+    const err: PgQueryError = new Error("Malformed cursor");
+    err.code = "invalid_cursor";
+    throw err;
   }
   // The seek selects rows strictly after a position in the ORDER BY below.
   // The null-cursor group comes after present rows in both directions (Core
@@ -2628,6 +2643,10 @@ async function queryPostgresRecordPage({
   // seek below has an OR that no index can bound.
   const orderedByEmittedAt = cursorSql === "emitted_at";
   function seekAfter(position: OrderPosition, params: unknown[]): string {
+    if (keyOrder) {
+      params.push(position.primary_key_text);
+      return ` AND ${primarySql} ${cmp} $${params.length}`;
+    }
     const cursorValue = position.cursor_value ?? null;
     if (orderedByEmittedAt && cursorValue !== null) {
       params.push(cursorValue, position.primary_key_text);
@@ -2675,7 +2694,7 @@ async function queryPostgresRecordPage({
     const params: unknown[] = [...(browseParams ?? countParams)];
     let where = countWhere + (browseWhere ? ` AND ${browseWhere}` : "");
     let keySql = primarySql;
-    let orderBy = `${cursorSql} ${dir}${nulls}, ${primarySql} ${dir}`;
+    let orderBy = keyOrder ? `${primarySql} ${dir}` : `${cursorSql} ${dir}${nulls}, ${primarySql} ${dir}`;
     if (group === undefined) {
       if (position) where += seekAfter(position, params);
     } else {
@@ -2781,6 +2800,7 @@ async function queryPostgresRecordPage({
       cursor_value: last.cursor_value ?? null,
       k: "pg:records",
       order,
+      ...(keyOrder && { key_order: true }),
       ...(placementMode && { placementMode }),
       primary_key_text: last.primary_key_text,
     });
@@ -2804,6 +2824,7 @@ interface PreparedPostgresRecordRead {
   fields: string[] | null;
   identity: RecordIdentity | null;
   limit: number;
+  keyOrder: boolean;
   manifestStream: ManifestStream | null;
   order: "asc" | "desc";
   primarySql: string;
@@ -2831,7 +2852,8 @@ async function preparePostgresRecordRead(
   effective.fields = fields;
   effective.eligibilityFields = changeEligibilityFields(streamGrant, fields);
   const compiledFilters = compileRequestFilters(requestParams.filter, streamGrant, manifestStream ?? {});
-  const { cursorSql, primarySql } = recordOrderExpressions(manifestStream);
+  const keyOrder = usesRecordKeyOrder(manifestStream, streamGrant);
+  const { cursorSql, primarySql } = recordOrderExpressions(manifestStream, keyOrder);
 
   // Canonical contract enforcement: `count` and `sort` go through the same
   // validation discipline as the SQLite reference path, regardless of
@@ -2879,6 +2901,7 @@ async function preparePostgresRecordRead(
     fields,
     identity,
     limit,
+    keyOrder,
     manifestStream,
     order,
     primarySql,
@@ -2914,6 +2937,7 @@ async function queryPostgresRecordList(
     fields,
     identity,
     limit,
+    keyOrder,
     manifestStream,
     order,
     primarySql,
@@ -2938,7 +2962,7 @@ async function queryPostgresRecordList(
   const countParams = [...params];
   const browseWhere: string[] = [];
   if (browseTextRequested(requestParams)) appendPostgresBrowsePredicate(browseWhere, params, manifestStream, manifest?.streams ?? []);
-  const placementMode = browsePlacementRequested(requestParams) && after === undefined
+  const placementMode = !keyOrder && browsePlacementRequested(requestParams) && after === undefined
     ? await postgresPlacementMode()
     : undefined;
 
@@ -2955,6 +2979,7 @@ async function queryPostgresRecordList(
     fields,
     identity,
     limit,
+    keyOrder,
     manifest,
     manifestStream,
     order,
@@ -3148,7 +3173,8 @@ export async function postgresReadFanInChangesWindow(
  */
 export async function postgresRankFanInKeys(
   keys: readonly unknown[],
-  order: "ASC" | "DESC"
+  order: "ASC" | "DESC",
+  keyOrder = false
 ): Promise<Array<{ key: number; value: number }>> {
   if (keys.length === 0) {
     return [];
@@ -3158,7 +3184,7 @@ export async function postgresRankFanInKeys(
   const result = await postgresQuery(
     `SELECT (t.ord - 1)::int AS __rn,
             dense_rank() OVER (ORDER BY t.cursor_value ${dir} NULLS LAST)::int AS __value,
-            dense_rank() OVER (ORDER BY t.cursor_value ${dir} NULLS LAST, t.primary_key_text ${dir})::int AS __key
+            dense_rank() OVER (ORDER BY t.cursor_value ${dir} NULLS LAST, ${keyOrder ? 't.primary_key_text COLLATE "C"' : "t.primary_key_text"} ${dir})::int AS __key
        FROM unnest($1::text[], $2::text[])
             WITH ORDINALITY AS t(cursor_value, primary_key_text, ord)`,
     [

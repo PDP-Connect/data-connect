@@ -68,6 +68,14 @@ export function frozenSortField(
   return manifestStream?.cursor_field || null;
 }
 
+/** A client with no frozen sort field lists by canonical record key, not the owner's cursor. */
+export function usesRecordKeyOrder(
+  manifestStream: ManifestStreamLike | null | undefined,
+  grantStream?: GrantStreamLike | null | undefined
+): boolean {
+  return Array.isArray(grantStream?.instance_ids) && frozenSortField(manifestStream, grantStream) === null;
+}
+
 /**
  * Validate the requested count grade against the canonical
  * `none|estimated|exact` vocabulary. Absent / empty values pass through;

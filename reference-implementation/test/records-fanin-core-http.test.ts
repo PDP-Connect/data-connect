@@ -78,7 +78,8 @@ const STREAM_DECLARATION = {
   primary_key: ["id"],
   schema: {
     properties: {
-      c: { type: ["number", "null"] },
+      // An app's list sorts only by a date or date-time field (Core §7 `sort_field`).
+      c: { format: "date-time", type: ["string", "null"] },
       id: { type: "string" },
       secret: { type: "string" },
       v: { type: "string" },
@@ -169,10 +170,13 @@ async function put(instanceId: string, data: Json, opts: { op?: "delete" } = {})
 
 // `label@value` in the acceptance table: id and cursor c (null or absent).
 function row(id: string, c: number | null | undefined, v = "v1"): Json {
-  return c === undefined ? { id, secret: "hidden", v } : { c, id, secret: "hidden", v };
+  const at = typeof c === "number" ? new Date(Date.UTC(2026, 0, 1) + c * 1000).toISOString() : c;
+  return at === undefined ? { id, secret: "hidden", v } : { c: at, id, secret: "hidden", v };
 }
 
-async function grantToken(ctx: Ctx, instanceIds: string[], grantVersion?: "0.2.0"): Promise<string> {
+async function grantToken(
+  ctx: Ctx, instanceIds: string[], grantVersion?: "0.2.0", fields = ["id", "c", "v"]
+): Promise<string> {
   const par = await http(`${ctx.asUrl}/oauth/par`, {
     body: JSON.stringify({
       authorization_details: [
@@ -181,7 +185,7 @@ async function grantToken(ctx: Ctx, instanceIds: string[], grantVersion?: "0.2.0
           ...(grantVersion ? { grant_version: grantVersion } : {}),
           purpose_code: "https://pdpp.dev/purpose/export",
           source: { id: SOURCE_ID, kind: "connector" },
-          streams: [{ fields: ["id", "c", "v"], instance_ids: instanceIds, name: STREAM }],
+          streams: [{ fields, instance_ids: instanceIds, name: STREAM }],
           type: "https://pdpp.dev/data-access",
         },
       ],
@@ -319,6 +323,27 @@ async function fixtureF(): Promise<{ a: string; b: string; e: string; u: string 
   await put(u, row("x", 5));
   return { a, b, e, u };
 }
+
+acceptance("client grant without the sort field orders by connection and text key", async (ctx) => {
+  const a = await seedInstance("keya"), b = await seedInstance("keyb");
+  for (const [id, value] of [["9", 1], ["10", 5], ["\uE000", 4], ["\u{10000}", 2]] as const) {
+    await put(a, row(id, value));
+  }
+  await put(b, row("aa", 3));
+  await put(b, row("z", 0));
+  const grantReceipt = await grantToken(ctx, [a, b], undefined, ["id", "v"]);
+  const asc = await traverse(ctx, grantReceipt, { limit: 2, order: "asc" });
+  const visible = asc.pages.flatMap((page) => page.data ?? []);
+  const compare = (left: Row, right: Row) =>
+    Buffer.compare(Buffer.from(String(left.instance_id)), Buffer.from(String(right.instance_id))) ||
+    Buffer.compare(Buffer.from(String(left.id)), Buffer.from(String(right.id)));
+  const expected = [...visible].sort(compare).map((record) => String(record.id));
+  assert.equal(expected.length, 6);
+  assert.equal(new Set(expected).size, 6);
+  assert.deepEqual(asc.ids.flat(), expected);
+  assert.deepEqual((await traverse(ctx, grantReceipt, { limit: 2, order: "desc" })).ids.flat(), [...expected].reverse());
+  assert.deepEqual((await traverse(ctx, grantReceipt, { limit: 2 })).ids.flat(), [...expected].reverse());
+});
 
 acceptance("F1/F2/F3 order, missing bucket and continuation across three granted instances", async (ctx) => {
   const { a, b, e } = await fixtureF();
@@ -508,7 +533,7 @@ acceptance("D1/D2/D5/D7 change sessions follow Core order, freeze the horizon an
   await put(b, row("b", 10, "v2"));
   await put(a, row("a", 10, "v2"));
   await put(b, row("c", 30, "v2"));
-  await put(a, { c: 15, id: "h", secret: "changed", v: "h4" });
+  await put(a, { ...row("h", 15, "h4"), secret: "changed" });
   await put(u, row("x", 5, "v2"));
 
   const desc = await traverse(ctx, token, { changes_since: t0, limit: 2, order: "desc" });
@@ -554,8 +579,8 @@ acceptance("D1/D2/D5/D7 change sessions follow Core order, freeze the horizon an
   const t2 = next.last.next_changes_since;
   assert.equal(typeof t2, "string");
 
-  await put(a, { c: 10, id: "a", secret: "only-secret", v: "v2" });
-  await put(b, { c: 10, id: "b", secret: "only-secret", v: "v2" });
+  await put(a, { ...row("a", 10, "v2"), secret: "only-secret" });
+  await put(b, { ...row("b", 10, "v2"), secret: "only-secret" });
   const hiddenOnly = await traverse(ctx, token, { changes_since: t2, limit: 25, order: "asc" });
   assert.deepEqual(changedIds(hiddenOnly), [[]], "D5: hidden-only changes are not visible");
   assert.equal(typeof hiddenOnly.last.next_changes_since, "string", "D5: next_changes_since still present");

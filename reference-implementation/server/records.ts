@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { frozenSortField } from "./record-query-helpers.ts";
+import { frozenSortField, usesRecordKeyOrder } from "./record-query-helpers.ts";
 import { appendSqliteBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
@@ -406,6 +406,7 @@ interface FetchVisibleRecordsArgs {
   cursorPosition: Required<LogicalPosition> | null;
   effective: EffectiveReadScope;
   limit: number;
+  keyOrder?: boolean;
   manifestStream: ManifestStream | null | undefined;
   manifestStreams: readonly unknown[];
   order: PageOrder;
@@ -697,6 +698,7 @@ type PageOrder = "ASC" | "DESC";
 interface PaginationCursor {
   cursor_value?: unknown;
   order?: unknown;
+  key_order?: unknown;
   placementMode?: unknown;
   primary_key?: unknown;
   session?: unknown;
@@ -4076,7 +4078,23 @@ function logSqlFallbackOnce(connectorId: string, stream: string, reason: string)
 // SQLite list-order invariant. SQL ordering, continuation and fan-in ranking
 // all consume these same terms: missing bucket, normalized cursor, then full
 // typed primary key.
-function sqliteRecordOrder(manifestStream: ManifestStream | null | undefined, order: PageOrder) {
+function sqliteRecordOrder(
+  manifestStream: ManifestStream | null | undefined, order: PageOrder, keyOrder = false
+) {
+  if (keyOrder) {
+    const compare = (left: LogicalPosition | null | undefined, right: LogicalPosition | null | undefined) =>
+      compareSqliteSqlValues(left?.primary_key?.[0], right?.primary_key?.[0]) * (order === "ASC" ? 1 : -1);
+    return {
+      primaryKeyColumns: ["record_key"],
+      orderByParts: [`record_key COLLATE BINARY ${order}`],
+      compare,
+      compareSortValue: () => 0,
+      seek(position: LogicalPosition): { binds: BindValue[]; sql: string } {
+        return { binds: [asSqliteBindValue(position.primary_key?.[0])],
+          sql: `AND record_key COLLATE BINARY ${order === "ASC" ? ">" : "<"} ?` };
+      },
+    };
+  }
   const fields = normalizePrimaryKey(manifestStream?.primary_key);
   if (!fields.length) {
     throw new Error("[records] manifest primary_key is required");
@@ -4260,9 +4278,10 @@ function buildPaginatedSqlParts(
   manifestStream: ManifestStream | null | undefined,
   effective: EffectiveReadScope,
   cursorPosition: Required<LogicalPosition> | null,
-  order: PageOrder
+  order: PageOrder,
+  keyOrder = false
 ): PaginatedSqlParts {
-  const ordering = sqliteRecordOrder(manifestStream, order);
+  const ordering = sqliteRecordOrder(manifestStream, order, keyOrder);
   const selectParts = ["record_key", "record_json", "emitted_at"];
 
   const { whereBinds, whereParts } = sqliteRecordPageScope(connectorInstanceId, stream, effective);
@@ -4335,7 +4354,7 @@ function placementPasses(cursorPosition: Required<LogicalPosition> | null, order
 function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
   const {
     connectorId, connectorInstanceId, browsePlacement, browseText, stream, effective, manifestStream,
-    manifestStreams, compiledFilters = [], cursorPosition, limit, order,
+    manifestStreams, compiledFilters = [], cursorPosition, limit, order, keyOrder = false,
   } = args;
   // Graceful per-stream fallback for manifests whose cursor_field is not
   // compatible with the SQL sort path. Registration-time validation catches
@@ -4344,7 +4363,7 @@ function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMo
   // critical browsing working rather than 500-ing. Placement order does not
   // sort by the cursor field, so it never needs the fallback.
   const sqlSupport = classifyCursorFieldSqlSupport(manifestStream);
-  if (!(browsePlacement || sqlSupport.supported)) {
+  if (!(keyOrder || browsePlacement || sqlSupport.supported)) {
     logSqlFallbackOnce(connectorId, stream, sqlSupport.reason ?? "unsupported cursor field");
     return fetchVisibleRecordRowsInMemory({
       browseText: browseText === true,
@@ -4363,7 +4382,7 @@ function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMo
 
   const paginated = browsePlacement
     ? undefined
-    : buildPaginatedSqlParts(connectorInstanceId, stream, manifestStream, effective, cursorPosition, order);
+    : buildPaginatedSqlParts(connectorInstanceId, stream, manifestStream, effective, cursorPosition, order, keyOrder);
   const { whereBinds, whereParts } = paginated ?? sqliteRecordPageScope(connectorInstanceId, stream, effective);
   const passes: SqlitePagePass[] = paginated
     ? [{
@@ -4372,7 +4391,8 @@ function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMo
           emitted_at: row.emitted_at,
           rawData,
           record_key: row.record_key,
-          sortPosition: buildRecordSortPosition(rawData, row.record_key, manifestStream),
+          sortPosition: keyOrder ? { cursor_value: null, primary_key: [row.record_key] }
+            : buildRecordSortPosition(rawData, row.record_key, manifestStream),
         }),
         seekBinds: paginated.seekBinds,
         seekSql: paginated.seekSql,
@@ -4819,11 +4839,14 @@ function parsePageCursor(str: string): PaginationCursor | null {
   return decoded;
 }
 
-function encodeRecordsPageCursor(position: LogicalPosition | null | undefined, order: PageOrder, placementMode?: PlacementMode): string {
+function encodeRecordsPageCursor(
+  position: LogicalPosition | null | undefined, order: PageOrder, placementMode?: PlacementMode, keyOrder = false
+): string {
   return encodeCursor({
     cursor_value: position?.cursor_value ?? null,
     kind: "page",
     order,
+    ...(keyOrder && { key_order: true }),
     ...(placementMode && { placementMode }),
     primary_key: position?.primary_key || [],
     session: "records",
@@ -5078,6 +5101,8 @@ interface PagedRecordsArgs {
   effective: EffectiveReadScope;
   expansions: ReturnType<typeof normalizeExpandRequest>;
   limit: number;
+  keyOrder?: boolean;
+  internalCursor?: boolean;
   manifest: ReadManifest | null;
   manifestStream: ManifestStream;
   order: PageOrder;
@@ -5103,6 +5128,8 @@ async function buildPagedRecordsPage({
   effective,
   expansions,
   limit,
+  keyOrder = false,
+  internalCursor = false,
   manifest,
   manifestStream,
   order,
@@ -5115,8 +5142,15 @@ async function buildPagedRecordsPage({
   positions: LogicalPosition[];
   response: ListResponse;
 }> {
-  const browsePlacement = browsePlacementRequested(requestParams);
+  const browsePlacement = !keyOrder && browsePlacementRequested(requestParams);
   if (paginationCursor) {
+    if (!internalCursor && (keyOrder ? paginationCursor.key_order !== true : paginationCursor.key_order !== undefined)) {
+      throw invalidQueryError("Malformed cursor", "invalid_cursor");
+    }
+    if (keyOrder && (!Array.isArray(paginationCursor.primary_key) || paginationCursor.primary_key.length !== 1 ||
+      typeof paginationCursor.primary_key[0] !== "string")) {
+      throw invalidQueryError("Malformed cursor", "invalid_cursor");
+    }
     if (browsePlacement) requireCursorPlacement(paginationCursor, "placed");
     else if (paginationCursor.placementMode !== undefined) throw invalidQueryError("Malformed cursor", "invalid_cursor");
   }
@@ -5132,6 +5166,7 @@ async function buildPagedRecordsPage({
       : null,
     effective,
     limit,
+    keyOrder,
     manifestStream,
     manifestStreams: manifest?.streams ?? [],
     order,
@@ -5164,7 +5199,7 @@ async function buildPagedRecordsPage({
     if (!lastRow) {
       throw new Error("[records] non-empty record page has no terminal row");
     }
-    response.next_cursor = encodeRecordsPageCursor(lastRow.sortPosition, order, browsePlacement ? "placed" : undefined);
+    response.next_cursor = encodeRecordsPageCursor(lastRow.sortPosition, order, browsePlacement ? "placed" : undefined, keyOrder);
   }
 
   const countOutcome = computeGradedRecordCount({
@@ -5205,6 +5240,7 @@ interface ValidatedQueryContext {
   effective: EffectiveReadScope;
   expansions: ReturnType<typeof normalizeExpandRequest>;
   limit: number;
+  keyOrder: boolean;
   mStream: ManifestStream;
   order: PageOrder;
   paginationCursor: PaginationCursor | null;
@@ -5233,6 +5269,7 @@ async function validateQueryRecordsRequest(
   const requiredFields = mStream.schema?.required ?? [];
   const resolvedSort = validateTopLevelQueryParams(requestParams, mStream, streamGrant);
   const order = resolveListOrder(requestParams.order, resolvedSort);
+  const keyOrder = usesRecordKeyOrder(mStream, streamGrant);
   const { warnings: requestWarnings } = resolveRequestConnectionId(requestParams);
   enforceConnectionNarrowing(requestParams, connectorInstanceId);
 
@@ -5266,6 +5303,7 @@ async function validateQueryRecordsRequest(
     effective,
     expansions,
     limit,
+    keyOrder,
     mStream,
     order,
     paginationCursor,
@@ -5373,6 +5411,7 @@ export async function queryRecords(
     effective: ctx.effective,
     expansions: ctx.expansions,
     limit: ctx.limit,
+    keyOrder: ctx.keyOrder,
     manifest,
     manifestStream: ctx.mStream,
     order: ctx.order,
@@ -7406,6 +7445,7 @@ interface FanInRead {
   bindings: readonly ReadBinding[];
   grant: ReadGrant;
   limit: number;
+  keyOrder?: boolean;
   manifest: ReadManifest | null;
   manifestStream: ManifestStream | null;
   opts: FanInOptions;
@@ -7426,7 +7466,7 @@ interface FanInEngine {
     stream: string,
     start: ChangesStart
   ): Promise<{ epoch: string; head: number }>;
-  ranker(manifestStream: ManifestStream | null): FanInKeyRanker;
+  ranker(manifestStream: ManifestStream | null, keyOrder?: boolean): FanInKeyRanker;
   readChangesWindow(
     binding: ReadBinding,
     read: FanInRead,
@@ -7466,7 +7506,7 @@ const postgresFanInChangesWindow = postgresReadFanInChangesWindow as unknown as 
 const POSTGRES_FAN_IN_ENGINE: FanInEngine = {
   openChangesWindow: (binding, stream, start) =>
     postgresOpenFanInChangesWindow(binding.connectorInstanceId, stream, start),
-  ranker: () => postgresRankFanInKeys,
+  ranker: (_manifestStream, keyOrder) => (keys, order) => postgresRankFanInKeys(keys, order, keyOrder),
   readChangesWindow: (binding, read, window, limits) =>
     postgresFanInChangesWindow(
       buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId),
@@ -7507,7 +7547,7 @@ async function readFanInRecords(
   state: FanInRecordsState;
 }> {
   const engine = fanInEngine();
-  const rankKeys = engine.ranker(read.manifestStream);
+  const rankKeys = engine.ranker(read.manifestStream, read.keyOrder);
   const after = state ? [...state.after] : read.bindings.map(() => null);
   const readPage = (index: number, position: unknown) =>
     engine.readRecordsPage(read.bindings[index] as ReadBinding, read, position);
@@ -7616,6 +7656,8 @@ async function readSqliteFanInRecordsPage(
     effective: ctx.effective,
     expansions: ctx.expansions,
     limit: ctx.limit,
+    keyOrder: ctx.keyOrder,
+    internalCursor: true,
     manifest: read.manifest,
     manifestStream: ctx.mStream,
     order: ctx.order,
@@ -7790,11 +7832,11 @@ function compareSqliteSqlValues(left: unknown, right: unknown): number {
 // The SQLite fan-in comparator: the order SQLite's own reader uses for this
 // stream, i.e. the SQL ORDER BY mirror, or the in-memory fallback comparator
 // for cursor fields the SQL path does not support.
-function sqliteFanInRanker(manifestStream: ManifestStream | null): FanInKeyRanker {
-  const inSql = classifyCursorFieldSqlSupport(manifestStream).supported;
+function sqliteFanInRanker(manifestStream: ManifestStream | null, keyOrder = false): FanInKeyRanker {
+  const inSql = keyOrder || classifyCursorFieldSqlSupport(manifestStream).supported;
   return (keys, order) => {
     const { compare, compareSortValue } = inSql
-      ? sqliteRecordOrder(manifestStream, order)
+      ? sqliteRecordOrder(manifestStream, order, keyOrder)
       : {
           compare: (left: LogicalPosition | null, right: LogicalPosition | null) =>
             compareLogicalPositions(left, right, manifestStream, order),
@@ -8067,6 +8109,7 @@ async function respondFanInRecords(pub: FanInPublicRead, state: FanInRecordsStat
   const response: ListResponse = { data: page.records, has_more: page.hasMore, object: "list" };
   if (page.hasMore) {
     response.next_cursor = await issueFanInToken("page", pub.scope, pub.query, {
+      ...(pub.read.keyOrder && { key_order: true }),
       after: page.state.after,
       at: page.state.at,
     });
@@ -8171,6 +8214,7 @@ export async function queryRecordsAcrossBindings(
       grant,
       // One global limit: it bounds the combined page and each buffer.
       limit: clampRecordsPageLimit(requestParams.limit).limit,
+      keyOrder: usesRecordKeyOrder(manifestStream, grant.streams.find((entry) => entry.name === stream)),
       manifest,
       manifestStream,
       opts,
@@ -8210,6 +8254,7 @@ export async function queryRecordsAcrossBindings(
     rejectUnsupportedChangesParams(requestParams);
     return respondFanInChanges(pub, decodeChangesState(state, ordered.length));
   }
+  if (pub.read.keyOrder ? state.key_order !== true : state.key_order !== undefined) throw malformedFanInToken();
   return respondFanInRecords(pub, decodeRecordsState(state, ordered.length));
 }
 

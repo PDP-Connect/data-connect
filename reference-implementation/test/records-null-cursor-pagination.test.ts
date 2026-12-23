@@ -117,9 +117,13 @@ async function seedConnection(store: InstanceStore, stream: string, rows: Json[]
   for (const data of rows) {
     await ingestRecord(binding, { data, emitted_at: now, key: String(data.id), stream } as never);
   }
-  const grant = { streams: [{ fields: FIELDS[stream], instance_ids: [instanceId], name: stream }] };
-  return (params: Json) =>
-    queryRecords(binding, stream, grant as never, params as never, manifest as never) as unknown as Promise<ListPage>;
+  const sortField = stream === DATED ? "updated_at" : "rank";
+  return (params: Json, keyOrder = false) => {
+    const grant = { streams: [{
+      fields: FIELDS[stream], instance_ids: [instanceId], name: stream, ...(keyOrder ? {} : { sort_field: sortField }),
+    }] };
+    return queryRecords(binding, stream, grant as never, params as never, manifest as never) as unknown as Promise<ListPage>;
+  };
 }
 
 async function pageIds(read: (params: Json) => Promise<ListPage>, order: Order, limit: number): Promise<string[]> {
@@ -274,6 +278,23 @@ const INSTANT_ROWS: Json[] = [
 ];
 const INSTANT_PRESENT_ASC = ["i01", "i02", "i03", "i04", "i05", "i06"];
 const INSTANT_MISSING_ASC = ["i07", "i08", "i09"];
+
+CASES.push([
+  "client without a sort field pages by canonical key, rejects an old field-order cursor",
+  async (store) => {
+    const ids = ["10", "9", "\uE000", "\u{10000}"];
+    const rows = ids.map((id, index) => ({ id, updated_at: `2026-01-0${4-index}T00:00:00Z` }));
+    const read = await seedConnection(store, DATED, rows);
+    const noSort = (params: Json) => read(params, true);
+    assert.deepEqual(await pageIds(noSort, "asc", 2), ids);
+    assert.deepEqual(await pageIds(noSort, "desc", 2), [...ids].reverse());
+    assert.deepEqual((await noSort({ limit: 100 })).data.map(row => String(row.id)), [...ids].reverse());
+    assert.deepEqual(await pageIds(read, "asc", 2), [...ids].reverse());
+    const old = await read({ limit: 2, order: "asc" });
+    assert.equal(typeof old.next_cursor, "string");
+    await assert.rejects(noSort({ limit: 2, order: "asc", cursor: old.next_cursor }), { code: "invalid_cursor" });
+  },
+]);
 
 const SQLITE_CASES: Array<[string, Case]> = [
   [
