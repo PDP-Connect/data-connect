@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { __passesTimeRangeForTest, __validateStartScopeTimeRangeForTest } from "../runtime/index.ts";
 import { registerConnector } from "../server/auth.ts";
-import { closeDb, initDb } from "../server/db.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
 import { __buildPostgresGrantVisibilityForTest, postgresGrantTimeExpr } from "../server/postgres-records.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { passesTimeConstraint, passesTimeRange } from "../server/record-filters.ts";
@@ -64,7 +64,7 @@ const ROWS: Record<string, number | string> = {
   justBelowSinceSeconds: (sinceMs - 0.001) / 1000,
 };
 
-const manifest = withFixtureSourceDeclaration(
+const manifestWithTime = (type: "string" | readonly string[]) => withFixtureSourceDeclaration(
   {
     capabilities: { human_interaction: [] },
     connector_id: CONNECTOR_ID,
@@ -77,7 +77,7 @@ const manifest = withFixtureSourceDeclaration(
         name: STREAM,
         primary_key: ["id"],
         schema: {
-          properties: { at: { format: "date-time", type: ["string", "number"] }, id: { type: "string" } },
+          properties: { at: { format: "date-time", type }, id: { type: "string" } },
           required: ["id", "at"],
           type: "object",
         },
@@ -89,6 +89,13 @@ const manifest = withFixtureSourceDeclaration(
   },
   { sourceId: `https://sources.example/${CONNECTOR_ID}` }
 );
+const manifest = manifestWithTime(["string", "number"]);
+
+/** A connector an earlier release accepted with a time field that also holds numbers; one offered now is refused for it. */
+async function keepConnectorOfEarlierRelease() {
+  await registerConnector(manifestWithTime("string"));
+  getDb().prepare("UPDATE connectors SET manifest = ? WHERE connector_id = ?").run(JSON.stringify(manifest), CONNECTOR_ID);
+}
 
 test("the in-memory readers take a numeric epoch as seconds or milliseconds", () => {
   const constraint = { field: "at", since: SINCE, until: UNTIL };
@@ -115,7 +122,7 @@ test("the in-memory readers take a numeric epoch as seconds or milliseconds", ()
 test("SQLite returns the numeric-time records inside the grant range only", async () => {
   initDb(":memory:");
   try {
-    await registerConnector(manifest);
+    await keepConnectorOfEarlierRelease();
     for (const [id, at] of Object.entries(ROWS)) {
       // biome-ignore lint/performance/noAwaitInLoops: seeding keeps a fixed order.
       await ingestRecord(CONNECTOR_ID, {
@@ -171,7 +178,7 @@ test("at a far-future boundary SQLite and the Postgres bound give the same answe
 
   initDb(":memory:");
   try {
-    await registerConnector(manifest);
+    await keepConnectorOfEarlierRelease();
     for (const [id, at] of Object.entries({ atBound: boundMs, beforeBound: boundMs - 1 })) {
       // biome-ignore lint/performance/noAwaitInLoops: seeding keeps a fixed order.
       await ingestRecord(CONNECTOR_ID, {

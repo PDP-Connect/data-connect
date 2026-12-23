@@ -10,9 +10,10 @@
  * work until the row ends.
  */
 import { accessTokenIdOf, digestOfAccessTokenId } from "../../lib/access-token-id.ts";
-import { exec, getOne, referenceQueries, transaction } from "../../lib/db.ts";
+import { exec, getOne, referenceQueries } from "../../lib/db.ts";
+import { getDb } from "../db.ts";
 import { generateToken } from "../oauth-substrate/primitives.ts";
-import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
+import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 import { nowIso } from "../utc-timestamp.ts";
 
 /** Bounds memory only. A token dropped from here is delivered as an alias. */
@@ -54,36 +55,16 @@ export async function accessTokenFor(tokenId: string): Promise<string> {
   if (known !== undefined) {
     return known;
   }
-  const issuedDigest = digestOfAccessTokenId(tokenId);
   const token = generateToken();
-  const digest = digestOfAccessTokenId(accessTokenIdOf(token));
-  // The lifecycle records must answer for this token as for the first one, also after the token row is gone.
-  const writes = [
-    {
-      params: [digest, tokenId, nowIso()],
-      query: referenceQueries.authAccessTokenAliasesInsert,
-    },
-    {
-      params: [digest, issuedDigest],
-      query: referenceQueries.authAccessTokenAliasesCopyLifecycleCredential,
-    },
-    {
-      params: [digest, issuedDigest],
-      query: referenceQueries.authAccessTokenAliasesCopyLifecycleCoverage,
-    },
-  ] as const;
+  const params = [digestOfAccessTokenId(accessTokenIdOf(token)), tokenId, nowIso()];
+  const query = referenceQueries.authAccessTokenAliasesInsert;
   if (isPostgresStorageBackend()) {
-    await withPostgresTransaction(async (client) => {
-      for (const { params, query } of writes) {
-        await client.query(positional(query.sql), [...params]);
-      }
-    });
+    await postgresQuery(positional(query.sql), params);
   } else {
-    transaction(() => {
-      for (const { params, query } of writes) {
-        exec(query, [...params]);
-      }
-    });
+    if (getDb().inTransaction) {
+      throw new Error("A token is delivered only after its row is committed");
+    }
+    exec(query, params);
   }
   hold(tokenId, token);
   return token;

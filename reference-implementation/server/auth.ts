@@ -15739,18 +15739,8 @@ export async function issueToken(
   expiresAt: string | null,
   meta: { traceContext?: TraceContext | null; source?: string } = {}
 ): Promise<string> {
-  return await accessTokenFor(await issueStoredToken(grantId, subjectId, clientId, expiresAt, meta));
-}
-
-async function issueStoredToken(
-  grantId: string,
-  subjectId: string,
-  clientId: string,
-  expiresAt: string | null,
-  meta: { traceContext?: TraceContext | null; source?: string }
-): Promise<string> {
   if (isPostgresStorageBackend()) {
-    return withPostgresTransaction(async (client) => {
+    const issuedId = await withPostgresTransaction(async (client) => {
       const { tokenId, grantRow, persistedGrant } = await insertPostgresGrantToken(client, {
         clientId,
         expiresAt,
@@ -15782,11 +15772,12 @@ async function issueStoredToken(
 
       return tokenId;
     });
+    return await accessTokenFor(issuedId);
   }
 
   // better-sqlite3 transactions must be synchronous. We prepare the body as a
   // synchronous function and wrap it.
-  return transaction(() => {
+  const issuedId = transaction(() => {
     const { grantRow, persistedGrant, tokenId } = insertSqliteGrantTokenInCurrentTransaction({
       clientId,
       expiresAt,
@@ -15820,6 +15811,7 @@ async function issueStoredToken(
 
     return tokenId;
   });
+  return await accessTokenFor(issuedId);
 }
 async function issueOwnerTokenRecord(
   subjectId: string,

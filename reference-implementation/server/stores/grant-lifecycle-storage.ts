@@ -6,7 +6,8 @@ import { deriveGrantLifecycle } from "../grant-lifecycle.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 import { nowIso } from "../utc-timestamp.ts";
 import { type PersonScope, requirePersonScope } from "../person-scope.ts";
-import { lifecycleCredentialDigest } from "./grant-lifecycle-credentials.ts";
+import { digestOfAccessTokenId } from "../../lib/access-token-id.ts";
+import { storedAccessTokenId } from "./access-token-store.ts";
 
 type StorageRow = {
   subject_id: string;
@@ -94,7 +95,7 @@ export async function lookupGrantLifecycleByCredentialDigest(digest: string): Pr
 
 /** The owner's disable of one token presented as text; a token that is not from this owner's grants changes nothing. */
 export async function disableLifecycleTokenForOwner(token: string, owner: PersonScope): Promise<void> {
-  const digest = lifecycleCredentialDigest(token);
+  const digest = digestOfAccessTokenId(await storedAccessTokenId(token));
   const held = await lookupGrantLifecycleByCredentialDigest(digest);
   if (held) {
     await disableCompromisedLifecycleCredential(digest, owner, held.clientId);

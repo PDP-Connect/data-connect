@@ -36,7 +36,11 @@ function tableContents(db: ReturnType<typeof initDb>) {
 		const count = db
 			.prepare(`SELECT COUNT(*) AS count FROM ${table}`)
 			.get<{ count: number }>()?.count;
-		const rows = db.prepare(`SELECT * FROM ${table}`).all();
+		const rows = db.prepare(`SELECT * FROM ${table}`).all<Record<string, unknown>>();
+		// A receipt says when its schema was built, so its times differ between a snapshot and a fresh database.
+		if (name === "storage_migration_ledger") {
+			for (const row of rows) for (const time of ["started_at", "updated_at", "completed_at"]) delete row[time];
+		}
 		rows.sort((left, right) =>
 			JSON.stringify(left).localeCompare(JSON.stringify(right)),
 		);
