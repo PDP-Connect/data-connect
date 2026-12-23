@@ -7,14 +7,15 @@
  */
 
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { REGISTRY_CONNECTOR_PREFIX } from "../server/connector-key.ts";
 import { ingestRecord } from "../server/records.ts";
-import { markRenamedRecords } from "../server/records-renamed-notice.ts";
+import { markRenamedRecords, noteRecordsCleared } from "../server/records-renamed-notice.ts";
 import { getConnectorSummaryForRoute } from "../server/ref-control.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import { getDefaultConnectorAttentionStore } from "../server/stores/connector-attention-store.ts";
 import {
 	BACKENDS,
 	type Harness,
@@ -509,6 +510,35 @@ backendTest(
 
 		await install(harness, 2, 92);
 		assert.equal(await notice(harness), 1);
+	},
+);
+
+backendTest(
+	"an update that renames the records while the notice ends keeps its date and its notice",
+	async (harness) => {
+		const app = await ownerClient(harness);
+		await app.sync([line("r1")]);
+		await install(harness, 1, 91);
+		await app.sync([line("n1")]);
+		await harness.sql("DELETE FROM records WHERE record_key = ?", ["r1"]);
+		const store = getDefaultConnectorAttentionStore();
+		const end = store.transitionAttention.bind(store);
+		const ending = mock.method(
+			store,
+			"transitionAttention",
+			async (...input: Parameters<typeof end>) => {
+				ending.mock.restore();
+				await install(harness, 0, 92);
+				return end(...input);
+			},
+		);
+
+		await noteRecordsCleared(harness.instanceId);
+
+		assert.equal(ending.mock.callCount(), 1);
+		assert.deepEqual(await numbering(harness), { dated: true, generation: 0 });
+		assert.equal(await notice(harness), 0);
+		assert.deepEqual(await remove(harness, "n1"), WARNS);
 	},
 );
 

@@ -119,11 +119,17 @@ export async function getConnectionNumbering(
 	return (await connections(scope, "connector_instance_id = ?", connectorInstanceId))[0] ?? null;
 }
 
-export function clearRecordsRenamed(scope: SystemScope, connectorInstanceId: string): Promise<void> {
+/** Drops the date that was read, never a newer one an update set since. */
+export function clearRecordsRenamed(
+	scope: SystemScope,
+	{ connectorInstanceId, renamedAt }: RenamedConnection,
+): Promise<void> {
 	requireSystemScope(scope);
-	return write(scope, "UPDATE connector_instances SET records_renamed_at = NULL WHERE connector_instance_id = ?", [
-		connectorInstanceId,
-	]);
+	return write(
+		scope,
+		"UPDATE connector_instances SET records_renamed_at = NULL WHERE connector_instance_id = ? AND records_renamed_at = ?",
+		[connectorInstanceId, renamedAt],
+	);
 }
 
 /** Whether an earlier record is still there, or one the owner deleted, which keeps its marked row. */

@@ -4194,7 +4194,7 @@ async function resolveGrantManifest(tokenInfo: TokenInfo | null | undefined, opt
   return { manifest, source, storageBinding };
 }
 
-async function resolveRegisteredConnectorManifest(connectorId: string) {
+async function findRegisteredConnectorManifest(connectorId: string) {
   // The installed signed artifact is the production source of truth. Core may
   // skip manifest-table persistence, so OAuth and other routes must resolve
   // its active, integrity-checked manifest before falling back to the table.
@@ -4202,7 +4202,11 @@ async function resolveRegisteredConnectorManifest(connectorId: string) {
   if (activeInstall.status === "active") {
     return activeInstall.record.manifest;
   }
-  const manifest = await getConnectorManifest(connectorId);
+  return getConnectorManifest(connectorId);
+}
+
+async function resolveRegisteredConnectorManifest(connectorId: string) {
+  const manifest = await findRegisteredConnectorManifest(connectorId);
   if (!manifest) {
     throw Object.assign(new Error(`Unknown connector: ${connectorId}`), {
       code: "not_found",
@@ -10872,7 +10876,7 @@ async function startServerOwned(
             ? {}
             : { reconcile: opts.reconcilePolyfillManifestsImpl }),
         })
-  ).then(() => markAllRenamedRecords((message) => logger.warn(message)));
+  ).then(() => markAllRenamedRecords((message) => logger.warn(message), findRegisteredConnectorManifest));
 
   // The first relationship-key index pass waits for manifest reconciliation, so the declared set is the installed one.
   const postgresRelationKeyIndexMaintenanceDone = manifestReconciliationDone

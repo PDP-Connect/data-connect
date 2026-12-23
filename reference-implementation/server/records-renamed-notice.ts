@@ -34,6 +34,9 @@ const SCOPE = systemScope("date the records a connector update renamed");
 
 type Log = (message: string) => void;
 
+/** The connector's manifest as this server uses it, or null when it has none. */
+type ReadManifest = (connectorKey: string) => Promise<unknown>;
+
 const logWarning: Log = (message) => console.warn(message);
 
 function failure(what: string, err: unknown): string {
@@ -82,7 +85,12 @@ async function settle(connection: RenamedConnection): Promise<void> {
 		if (shown) {
 			await getDefaultConnectorAttentionStore().transitionAttention({ attentionId: shown.id, to: "resolved" });
 		}
-		await clearRecordsRenamed(SCOPE, connection.connectorInstanceId);
+		await clearRecordsRenamed(SCOPE, connection);
+		// An update that renamed the records again meanwhile has set a newer date, and its notice may be the one just ended.
+		const now = await getConnectionNumbering(SCOPE, connection.connectorInstanceId);
+		if (now?.renamedAt) {
+			await settle({ ...now, renamedAt: now.renamedAt });
+		}
 		return;
 	}
 	const deletedRecords = await countOwnerDeletedEarlierRecords(SCOPE, connection);
@@ -92,14 +100,18 @@ async function settle(connection: RenamedConnection): Promise<void> {
 }
 
 /**
- * Bring one connector's connections to the numbering of its stored manifest, and set their notices right. Runs after an
+ * Bring one connector's connections to the numbering of its manifest, and set their notices right. Runs after an
  * in-app registration and at start-up, so whatever one could not finish the next one does. A manifest that cannot be
  * read changes nothing. It never throws: the update it follows has already happened.
  */
-export async function markRenamedRecords(connectorId: string, log: Log = logWarning): Promise<void> {
+export async function markRenamedRecords(
+	connectorId: string,
+	log: Log = logWarning,
+	readManifest: ReadManifest = getConnectorManifest,
+): Promise<void> {
 	const connectorKey = canonicalConnectorKey(connectorId) ?? connectorId;
 	try {
-		const manifest = await getConnectorManifest(connectorKey);
+		const manifest = await readManifest(connectorKey);
 		if (!manifest) {
 			return;
 		}
@@ -115,11 +127,14 @@ export async function markRenamedRecords(connectorId: string, log: Log = logWarn
 	}
 }
 
-/** Every connector with a connection, for start-up. */
-export async function markAllRenamedRecords(log: Log = logWarning): Promise<void> {
+/**
+ * Every connector with a connection, for start-up. The server passes the reader that prefers an installed package, as
+ * syncs and deletes do: an install that stopped before its manifest was stored has already changed the names.
+ */
+export async function markAllRenamedRecords(log: Log = logWarning, readManifest?: ReadManifest): Promise<void> {
 	try {
 		for (const connectorId of await listConnectedConnectorIds(SCOPE)) {
-			await markRenamedRecords(connectorId, log);
+			await markRenamedRecords(connectorId, log, readManifest);
 		}
 	} catch (err) {
 		log(failure("could not list the connections", err));
