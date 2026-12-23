@@ -86,7 +86,7 @@ test("the server's parser rejects a range on a field the stream does not declare
   const stream = manifestStream({ occurred_at: ALL_OPERATORS });
   const parse = (params: Record<string, string>) => compileRequestFilters(qs.parse(new URLSearchParams(params).toString()).filter, {} as never, stream as never);
   assert.throws(() => parse(recordFilterParams({ range: { ingested_at: { gte: WINDOW.since } } })), /not declared for 'ingested_at'/);
-  assert.throws(() => parse(recordFilterParams({ range: { occurred_at: { gte: "yesterday" } } })), /Invalid date value/);
+  assert.throws(() => parse(recordFilterParams({ range: { occurred_at: { gte: "yesterday" } } })), /Invalid range value/);
   assert.throws(() => parse(recordFilterParams({ range: { occurred_at: { gte: WINDOW.since, ne: WINDOW.until } as never } })), /Unsupported range operator 'ne'/);
   assert.throws(() => parse(recordFilterParams({ range: { missing_at: { gte: WINDOW.since } } })), /Unknown field: missing_at/);
   assert.doesNotThrow(() => parse(recordFilterParams({ range: { occurred_at: { gte: WINDOW.since, lt: WINDOW.until } } })));

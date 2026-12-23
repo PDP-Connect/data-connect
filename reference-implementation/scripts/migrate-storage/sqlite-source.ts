@@ -94,6 +94,10 @@ export function openSqliteSource(url: string, options: { requireTable?: string; 
         );
       }
     }
+    // As on the server's own connection: what a writer deletes does not stay readable in free pages.
+    if (!readonly) {
+      opened.pragma("secure_delete = ON");
+    }
     return opened;
   };
   if (options.writable && options.requireTable) {

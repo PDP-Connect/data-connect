@@ -324,6 +324,8 @@ export interface CompactionPolicy {
   stream: string;
 }
 
+export const BACKUP_TABLE_PREFIX = "compact_record_history_backup";
+
 /** A single `record_changes` history row as read by `planCompaction`. */
 export interface HistoryRow {
   deleted: boolean;
@@ -982,7 +984,7 @@ export async function applyCompaction({ pool, plan, runId }: ApplyCompactionInpu
     return { backupTable: null, deleted: 0, inserted: 0, runId };
   }
 
-  const backupTable = `compact_record_history_backup_${runId}`;
+  const backupTable = `${BACKUP_TABLE_PREFIX}_${runId}`;
   // Create backup table once per run, shared across (connector_instance_id, stream).
   await pool.query(
     `CREATE TABLE IF NOT EXISTS ${quoteIdent(backupTable)} (
@@ -1023,7 +1025,18 @@ export async function applyCompaction({ pool, plan, runId }: ApplyCompactionInpu
       );
     }
 
+    // A record the owner deleted since the plan keeps every version, and no backup table may copy it.
+    const erased = await client.query<{ record_key: string }>(
+      `SELECT record_key FROM records
+        WHERE connector_instance_id = $1 AND stream = $2 AND erased_kept_fields IS NOT NULL`,
+      [plan.connectorInstanceId, plan.stream]
+    );
+    const erasedKeys = new Set(erased.rows.map((row) => row.record_key));
+
     for (const [recordKey, versions] of plan.removableByKey) {
+      if (erasedKeys.has(recordKey)) {
+        continue;
+      }
       const versionsAsNumbers = versions.map(Number);
       const successors = await client.query<{ floor: string | null }>(
         `SELECT MAX((SELECT MIN(n.version) FROM record_changes n

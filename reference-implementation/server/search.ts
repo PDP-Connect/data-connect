@@ -33,6 +33,7 @@ import {
   exec,
   referenceQueries,
   transaction,
+  writeTransaction,
 } from "../lib/db.ts";
 import type {
   SearchLexicalActor,
@@ -105,6 +106,7 @@ import { compileRequestFilters, passesGrantRecordConstraints, passesRequestFilte
 import { mapSearchFanout } from "./search-fanout.ts";
 import { assertCurrentStorageGeneration, currentStorageGeneration } from "./storage-generation.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
+import { setSqliteLexicalSecureDelete } from "./stores/lexical-index-settings-store.ts";
 import { countDirtySearchIndexScopes } from "./stores/search-index-dirty-store.ts";
 import { nowIso, zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
@@ -655,6 +657,28 @@ const postgresSearchIndexStore: LexicalSearchStore = {
     postgresLexicalRecordsCountNonDeleted({ connectorInstanceId, stream }),
 };
 
+/**
+ * Removes every SQLite index row of one connection's stream, and what the index remembers about it.
+ *
+ * The full-text table runs with `secure-delete`, which rewrites each removed term in place. That is right for one record
+ * and takes seconds for a whole stream, so it is off here. The setting is stored in the database and is switched inside
+ * the removal's own transaction, so a rollback restores it. `finally` covers a caller that catches the error and goes on
+ * inside the same transaction. Used by every removal of a whole stream: a stream reset, a connector or connection
+ * removal (both through `lexicalIndexDeleteByConnectorStream`) and the backfill's cleanup of an undeclared or changed
+ * stream.
+ */
+function removeSqliteLexicalStream(connectorInstanceId: string, stream: string): void {
+  writeTransaction(() => {
+    setSqliteLexicalSecureDelete(false);
+    try {
+      exec(referenceQueries.searchIndexDeleteByStream, [connectorInstanceId, stream]);
+      exec(referenceQueries.searchMetaDeleteByStream, [connectorInstanceId, stream]);
+    } finally {
+      setSqliteLexicalSecureDelete(true);
+    }
+  });
+}
+
 const sqliteSearchIndexStore: LexicalSearchStore = {
   indexCountByStream: ({ connectorInstanceId, stream }: { connectorInstanceId: string; stream: string }) => {
     const row = getOne(referenceQueries.searchIndexCountByStream, [connectorInstanceId, stream]);
@@ -672,8 +696,7 @@ const sqliteSearchIndexStore: LexicalSearchStore = {
     exec(referenceQueries.searchIndexDeleteByRecordKey, [connectorInstanceId, stream, recordKey]);
   },
   indexDeleteByStream: ({ connectorInstanceId, stream }: { connectorInstanceId: string; stream: string }) => {
-    exec(referenceQueries.searchIndexDeleteByStream, [connectorInstanceId, stream]);
-    exec(referenceQueries.searchMetaDeleteByStream, [connectorInstanceId, stream]);
+    removeSqliteLexicalStream(connectorInstanceId, stream);
   },
   loadSnapshotRow: (snapshotId: string) =>
     getOne<LexicalSnapshotRow>(referenceQueries.searchSnapshotsGetById, [snapshotId]),
@@ -1604,10 +1627,7 @@ async function deleteLexicalBackfillStream(
     connectorInstanceId,
     generation,
     expected,
-    () => {
-      exec(referenceQueries.searchIndexDeleteByStream, [connectorInstanceId, stream]);
-      exec(referenceQueries.searchMetaDeleteByStream, [connectorInstanceId, stream]);
-    },
+    () => removeSqliteLexicalStream(connectorInstanceId, stream),
     (client) =>
       postgresLexicalIndexDeleteByConnectorStreamWithClient(client, { connectorId, connectorInstanceId, stream })
   );

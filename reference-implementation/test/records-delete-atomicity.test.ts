@@ -252,8 +252,9 @@ test("record_changes is contiguous across mixed ingest/delete/direct-delete writ
     await ingestRecord(CONNECTOR_ID, makeUpsert("a", { v: 1 })); // no-op
     await ingestRecord(CONNECTOR_ID, makeIngestDelete("b")); // v=3 (ingest delete)
     await ingestRecord(CONNECTOR_ID, makeIngestDelete("b")); // no-op
-    const directNoop = await deleteRecord(CONNECTOR_ID, STREAM, "b"); // already-deleted no-op
-    assert.equal(directNoop, 0);
+    // The source's delete left the content, so the owner's erases it, with no new version. A second one is a no-op.
+    assert.equal(await deleteRecord(CONNECTOR_ID, STREAM, "b"), 1);
+    assert.equal(await deleteRecord(CONNECTOR_ID, STREAM, "b"), 0);
     await ingestRecord(CONNECTOR_ID, makeUpsert("c", { v: 1 })); // v=4
     const directDelete = await deleteRecord(CONNECTOR_ID, STREAM, "a"); // v=5 (direct delete)
     assert.equal(directDelete, 1);

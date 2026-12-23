@@ -59,16 +59,17 @@ const DATE_FIELD: Record<string, string> = {
   "groupme/group_messages": "created_at",
   "jellyfin/items": "last_played_date",
   "reddit/saved": "created_utc",
+  "steam/owned_games": "last_played_at",
   "ynab/budgets": "last_modified_on",
   "ynab/transactions": "date",
 }
 /** Streams whose records carry no date of their own (profiles, lists of what is owned or kept). */
 const UNDATED = new Set([
-  "amazon/profile", "apple_contacts/address_books", "apple_contacts/contacts", "groupme/groups", "jellyfin/libraries", "steam/owned_games", "steam/profile",
+  "amazon/profile", "apple_contacts/address_books", "apple_contacts/contacts", "groupme/groups", "jellyfin/libraries", "steam/profile",
   "ynab/accounts",
 ])
-/** The records of a whole year (chats, group messages, films, saved threads): they may fall anywhere from Jan 1 to the scene day. */
-const YEAR_LONG = new Set(["chatgpt/conversations", "chatgpt/messages", "groupme/group_messages", "jellyfin/items", "reddit/saved"])
+/** The records of a whole year (chats, group messages, films, games, saved threads): they may fall anywhere from Jan 1 to the scene day. */
+const YEAR_LONG = new Set(["chatgpt/conversations", "chatgpt/messages", "groupme/group_messages", "jellyfin/items", "reddit/saved", "steam/owned_games"])
 
 /** Two records are dated before the scene's window on purpose (the June chat and the June lease email: a moment). */
 const JUNE_CHAT = /^c0a80101-5a4e-4b1d-8f10-aa0000000004(?::|$)/
@@ -130,6 +131,8 @@ test("every record falls inside the scene's dates", () => {
     const value = record.data[field]
     // A film that was not played this year has an older last play, or none.
     if (id === "jellyfin/items" && (value === null || String(value) < YEAR_FROM)) continue
+    // A game that was never played has no last play.
+    if (id === "steam/owned_games" && value === null) continue
     assert.ok(value !== undefined && value !== null, `${record.key} has no ${field}`)
     const day = typeof value === "string" && value.length === 10
       ? value
@@ -392,7 +395,7 @@ test("Play: Hades has 140 hours, Hades II is owned with none, and exactly four s
   const hadesTwo = only(games.filter(game => game.data.name === "Hades II"), "Hades II")
   assert.equal(Number(hades.data.playtime_forever) / 60, 140)
   assert.equal(hadesTwo.data.playtime_forever, 0)
-  assert.equal(hadesTwo.data.rtime_last_played, null, "never opened")
+  assert.equal(hadesTwo.data.last_played_at, null, "never opened")
   const threads = stream("reddit", "saved").filter(item => String(item.data.title).includes("Hades II"))
   assert.equal(threads.length, 4)
   assert.ok(threads.every(item => item.data.is_post === true))

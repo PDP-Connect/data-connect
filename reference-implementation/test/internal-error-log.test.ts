@@ -67,5 +67,5 @@ if (POSTGRES_URL) {
     }
   });
 } else {
-  test.skip("internal errors in the log (requires PDPP_TEST_POSTGRES_URL)", () => undefined);
+  test("internal errors in the log", { skip: "PDPP_TEST_POSTGRES_URL unset" }, () => undefined);
 }

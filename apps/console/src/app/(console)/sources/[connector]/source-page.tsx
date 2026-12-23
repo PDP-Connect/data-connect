@@ -1053,6 +1053,7 @@ export function ConnectorPageView({
       {!archived ? <Suspense fallback={null}>
         <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} mayFix={updateMayFixLastSync(answerSource)} updates={updates} version={null} />
       </Suspense> : null}
+      {!archived ? <RenamedRecordsNotice language={language} renamed={source.records_renamed} /> : null}
       {!neverConnected ? <SourceRecords action={browseRecords} language={language} model={model} now={renderedAt.getTime()} zone={zone}>
         {manualUploadHref && !installedFilesInvalid ? <div className="rr-g-buttons">
           {!interruptedExportHref ? <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{uploadLabel}</Link> : null}
@@ -1197,6 +1198,20 @@ function OtherAccountsLine({ accounts }: { accounts: readonly { connectionId: st
   return <p className="mb-6 text-sm text-muted-foreground">Also connected: {accounts.map((account, index) => <span key={account.connectionId}>
     {index ? ", " : ""}<Link className="underline underline-offset-4 hover:text-foreground" href={`/data-sources/${encodeURIComponent(account.connectionId)}`}>{account.displayName}</Link>
   </span>)}</p>;
+}
+
+function RenamedRecordsNotice({ renamed, language }: { renamed?: RefConnectorSummary["records_renamed"]; language: string }) {
+  if (!renamed) {
+    return null;
+  }
+  return (
+    <RowGroup label="Records you deleted">
+      <p>
+        An update changed how this source names its records, so they get new IDs when they are imported again.{" "}
+        {countWords(renamed.deleted_record_count, { one: "record you deleted may come back.", other: "records you deleted may come back." }, language)}
+      </p>
+    </RowGroup>
+  );
 }
 
 function OlderSourceRecords({ kinds = [], language }: { kinds?: RefConnectorSummary["older_record_kinds"]; language: string }) {

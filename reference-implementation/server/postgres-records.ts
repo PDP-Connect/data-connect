@@ -18,6 +18,7 @@ import { requireCursorPlacement, type PlacementMode } from "../operations/rs-exp
 import { changeEligibilityFields, projectionRequiredFields } from "../operations/read-projection.ts";
 import { recordPlacement } from "../vendor/display/src/record/record-placement.ts";
 import { createHash } from "node:crypto";
+import type { PoolClient } from "pg";
 import {
   buildLimitClampedWarning,
   clampRecordsPageLimit,
@@ -52,7 +53,7 @@ import { postgresRecordJsonTextExpression } from "./relation-key-index-declarati
 import {
   assertExpansionInstanceAuthorized,
   assertNonEmptyJsonField,
-  assertRecordIdentity,
+  recordIdentityError,
   buildEffectiveFilter,
   normalizeExpandRequest,
   normalizePrimaryKey,
@@ -95,6 +96,14 @@ import {
   rejectFiltersWithChangesFeed,
 } from "./record-filters.ts";
 import { reportInvalidRecordTime } from "./invalid-record-time.ts";
+import {
+  EXPIRED_HISTORY_MESSAGE,
+  erasedKeptFields,
+  OWNER_HELD_ROW_SQL,
+  ownerDeleteHoldsKey,
+  passedFiltersAtHorizon,
+} from "./record-erasure.ts";
+import { type ErasedSize, postgresOwnerDeleteHolds } from "./stores/record-erasure-store.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import {
   firstCopiedAtNow,
@@ -186,6 +195,7 @@ interface PgRow {
   __fk?: string | null;
   __rn?: number;
   binding_inserted?: boolean;
+  erased_kept_fields?: string | null;
   blob_inserted?: boolean;
   retained_size_applied?: boolean;
   blob_bytes?: number | string;
@@ -300,9 +310,22 @@ interface RecordSnapshot {
   deleted: boolean;
   deleted_at: string | null;
   emitted_at: string;
+  /** Set when an owner's delete erased this version (record-erasure.ts). */
+  erasedKept: ReadonlySet<string> | null;
   record_key: string;
   version: number;
 }
+
+/** What an owner's delete tells the erasure that runs inside its transaction. */
+interface ContentErasureFacts {
+  consentTimeField: unknown;
+  /** Absent when no delete entry is appended, because the source had already deleted the record. */
+  deleteVersion?: number;
+  primaryKey: readonly string[];
+  primaryKeyText: string | null;
+}
+
+export type PostgresContentErasure = (client: PoolClient, facts: ContentErasureFacts) => Promise<ErasedSize>;
 
 interface PgQueryError extends Error {
   code?: string;
@@ -321,6 +344,8 @@ interface IngestRecord {
 interface IngestOptions {
   attemptContext?: DeviceAttemptContext | null;
   deviceReservation?: JsonObject & { inputIndex: number };
+  /** Set only by the owner's delete: erase the record's content in the same transaction. */
+  eraseContent?: PostgresContentErasure;
   /** The key was read back from storage (delete by id); skip the producer identity guard. */
   keyIsStored?: boolean;
   /** See RecordIngestOptions.requireConnectionAdmission in server/records.ts. */
@@ -1404,7 +1429,7 @@ async function getPostgresSnapshotAtVersion(
     return null;
   }
   const result = await client.query(
-    `SELECT version, record_json::text AS record_json, emitted_at, deleted, deleted_at
+    `SELECT version, record_json::text AS record_json, emitted_at, deleted, deleted_at, erased_kept_fields
        FROM record_changes
       WHERE connector_instance_id = $1
         AND stream = $2
@@ -1423,6 +1448,7 @@ async function getPostgresSnapshotAtVersion(
     deleted: row.deleted === true,
     deleted_at: row.deleted_at ?? null,
     emitted_at: row.emitted_at,
+    erasedKept: erasedKeptFields(row.erased_kept_fields),
     record_key: recordKey,
     version: Number(row.version),
   };
@@ -2260,15 +2286,17 @@ export async function postgresIngestRecord(
   );
   // A delete by stored id has only the key: there is no producer data to check,
   // and a record stored before the guard tightened must stay deletable.
-  if (!options.keyIsStored) {
-    assertRecordIdentity(normalizePrimaryKey(identityManifestStream?.primary_key), key, data ?? null);
-  }
+  // Raised inside the write below, after it has seen whether the owner deleted this key: a copy of an owner-deleted
+  // record is ignored, not refused.
+  const identityError = options.keyIsStored
+    ? null
+    : recordIdentityError(normalizePrimaryKey(identityManifestStream?.primary_key), key, data ?? null);
   const appendOnly = isAppendOnlyStream(identityManifestStream);
 
   const effectiveEmittedAt = emittedAt || nowIso();
   const changeHistoryLimit = getChangeHistoryLimit();
   let manifestStream: ManifestStream | null = null;
-  if (op !== "delete") {
+  if (op !== "delete" && !identityError) {
     manifestStream = attemptStreamFacts
       ? manifestStreamFromFacts(attemptStreamFacts)
       : await getCachedPostgresManifestStream(resolvedConnectorId, stream);
@@ -2316,6 +2344,8 @@ export async function postgresIngestRecord(
         `SELECT record_json,
               deleted,
               version,
+              erased_kept_fields,
+              primary_key_text,
               COALESCE(octet_length(record_json::text), 0)::bigint AS record_json_bytes,
               ($4::jsonb IS NOT DISTINCT FROM record_json) AS is_identical
        FROM records
@@ -2325,6 +2355,47 @@ export async function postgresIngestRecord(
       );
       const current = currentResult.rows[0] || null;
 
+      if (op !== "delete" && ownerDeleteHoldsKey(current)) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
+      if (identityError) {
+        throw identityError;
+      }
+      if (op === "delete" && options.eraseContent && current?.deleted && !ownerDeleteHoldsKey(current)) {
+        // The source deleted it and its content is still here. The owner's delete erases that, with no new version:
+        // apps were already told of the delete.
+        await markSearchIndexDirtyPostgres(
+          client,
+          { connectorId: resolvedConnectorId, connectorInstanceId, stream },
+          nowIso(),
+          false
+        );
+        const erasedOnly = await options.eraseContent(client, {
+          consentTimeField: identityManifestStream?.consent_time_field,
+          primaryKey: normalizePrimaryKey(identityManifestStream?.primary_key),
+          primaryKeyText: current.primary_key_text == null ? null : String(current.primary_key_text),
+        });
+        await applyRetainedSizeDeltaWithin(client, {
+          connectorId,
+          connectorInstanceId,
+          currentRecordJsonBytesDelta: 0,
+          recordCountDelta: 0,
+          recordHistoryCountDelta: 0,
+          recordHistoryJsonBytesDelta: erasedOnly.historyBytesDelta,
+          blobBytesDelta: -erasedOnly.blobBytes,
+          blobCountDelta: -erasedOnly.blobCount,
+          recordRejectionCountDelta: -erasedOnly.rejectionCount,
+          recordRejectionPayloadBytesDelta: -erasedOnly.rejectionBytes,
+          stream,
+        });
+        return finishDurableOutcome({
+          kind: "changed",
+          op,
+          retainedSizeDeltaApplied: true,
+          selfHeal: false,
+          version: Number(current.version),
+        });
+      }
       if (op === "delete" && (!current || current.deleted)) {
         return finishDurableOutcome({ kind: "noop" });
       }
@@ -2384,7 +2455,16 @@ export async function postgresIngestRecord(
       );
       crashPoint("ingest:after-dirty-mark");
 
-      const insertedChangeJsonBytes = op === "delete" ? currentRecordJsonBytes : nextRecordJsonBytes;
+      // The delete is permanent: the content of the row and of every version goes in this same transaction.
+      const erased = await options.eraseContent?.(client, {
+        consentTimeField: identityManifestStream?.consent_time_field,
+        deleteVersion: nextVersion,
+        primaryKey: normalizePrimaryKey(identityManifestStream?.primary_key),
+        primaryKeyText: current?.primary_key_text == null ? null : String(current.primary_key_text),
+      });
+
+      const insertedChangeJsonBytes =
+        erased?.historyBytesDelta ?? (op === "delete" ? currentRecordJsonBytes : nextRecordJsonBytes);
       const { bytes: prunedBytesForDelta, rows: prunedRowsForDelta } = await prunePostgresRecordChanges({
         changeHistoryLimit,
         client,
@@ -2409,6 +2489,14 @@ export async function postgresIngestRecord(
         })(),
         recordHistoryCountDelta: 1 - prunedRowsForDelta,
         recordHistoryJsonBytesDelta: insertedChangeJsonBytes - prunedBytesForDelta,
+        ...(erased
+          ? {
+              blobBytesDelta: -erased.blobBytes,
+              blobCountDelta: -erased.blobCount,
+              recordRejectionCountDelta: -erased.rejectionCount,
+              recordRejectionPayloadBytesDelta: -erased.rejectionBytes,
+            }
+          : {}),
         stream,
       };
       // The size delta commits with the record it describes. If it cannot be applied, the rows are marked for a
@@ -2452,15 +2540,17 @@ export async function postgresIngestRecord(
   return result;
 }
 
+/** The owner's delete of one record. A source's delete goes through `postgresIngestRecord` and erases nothing. */
 export function postgresDeleteRecord(
   storageTarget: StorageTarget,
   stream: string,
-  recordId: string
+  recordId: string,
+  eraseContent: PostgresContentErasure
 ): Promise<IngestOutcome> {
   return postgresIngestRecord(
     storageTarget,
     { data: {}, key: decodeKey(recordId), op: "delete", stream },
-    { keyIsStored: true }
+    { eraseContent, keyIsStored: true }
   );
 }
 
@@ -2495,22 +2585,26 @@ async function visiblePostgresChange(
   if (!current) {
     return null;
   }
-  const previousVisible =
-    !!previous &&
-    isVisiblePostgresSnapshot(previous, effective) &&
-    passesRequestFilters(previous.data, compiledFilters);
+  // Whether this read held the record at the horizon, by the caller's grant and by its request filter.
+  const served =
+    !!previous && isVisiblePostgresSnapshot(previous, effective) && passedFiltersAtHorizon(previous, compiledFilters);
   if (current.deleted) {
-    return previousVisible ? deletedResponseRecord({ identity, row: current, stream }) : null;
+    return served ? deletedResponseRecord({ identity, row: current, stream }) : null;
   }
-  if (!(isVisiblePostgresSnapshot(current, effective) && passesRequestFilters(current.data, compiledFilters))) {
+  // An erased version that is not the delete entry means the owner deleted the record after this session's horizon.
+  // It cannot be judged by the filter any more; the session holds it back, and the next one reports the delete.
+  const matches = !!current.erasedKept || passesRequestFilters(current.data, compiledFilters);
+  if (!(isVisiblePostgresSnapshot(current, effective) && matches)) {
     // The record still exists but left this read's window or filter. Core §4 "Visibility": one removal, without a time.
-    return previousVisible ? leftQueryResponseRecord({ identity, recordKey: candidate.key, stream }) : null;
+    return served ? leftQueryResponseRecord({ identity, recordKey: candidate.key, stream }) : null;
   }
   const fields = effective.fields ?? null;
   const eligibilityFields = effective.eligibilityFields === undefined ? fields : effective.eligibilityFields;
+  // An erased version compares as changed: what is left of it says nothing about what it held.
   const unchanged =
     !candidate.retell &&
-    previousVisible &&
+    served &&
+    !(previous.erasedKept || current.erasedKept) &&
     JSON.stringify(projectFields(previous.data, eligibilityFields)) ===
       JSON.stringify(projectFields(current.data, eligibilityFields));
   if (unchanged) {
@@ -2590,7 +2684,7 @@ async function validatePostgresChangesWindow(
   // needs no predecessor. A continued page is read at its frozen horizon; once
   // the floor passes that horizon the session expires.
   if ((since > 0 && since < changesFloor) || (sessionMax !== null && sessionMax < changesFloor)) {
-    throw postgresCursorExpired("changes_since cursor predates pruned change history; full re-sync required");
+    throw postgresCursorExpired(EXPIRED_HISTORY_MESSAGE);
   }
   // The counter only grows within a generation, so a token past the head names
   // versions this database never issued, as after restoring an older backup.
@@ -3964,10 +4058,10 @@ async function deletePostgresRecordTailForPair(
     connectorInstanceId,
     stream,
   ]);
-  await client.query("DELETE FROM records WHERE connector_instance_id = $1 AND stream = $2", [
-    connectorInstanceId,
-    stream,
-  ]);
+  await client.query(
+    `DELETE FROM records WHERE connector_instance_id = $1 AND stream = $2 AND NOT ${OWNER_HELD_ROW_SQL}`,
+    [connectorInstanceId, stream]
+  );
   await client.query("DELETE FROM version_counter WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,
@@ -4091,6 +4185,18 @@ async function postgresPersistContentAddressedBlobWithinFence({
       // rationale. See harden-connector-instance-write-fence-transaction-native.
       if (requireConnectionAdmission) {
         await assertPostgresConnectorInstanceWritable(client, effectiveConnectorInstanceId);
+      }
+      // A file for a record the owner deleted is not stored; the write is answered as if it were, so the sync goes on.
+      if (await postgresOwnerDeleteHolds(client, effectiveConnectorInstanceId, stream, recordKey)) {
+        return {
+          binding_inserted: false,
+          blob_id: blobId,
+          blob_inserted: false,
+          mime_type: mimeType,
+          retained_size_applied: false,
+          sha256,
+          size_bytes: sizeBytes,
+        };
       }
       const blobInsert = await client.query(
         `INSERT INTO blobs

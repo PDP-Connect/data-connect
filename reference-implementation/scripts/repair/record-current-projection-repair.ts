@@ -83,6 +83,7 @@ import process from "node:process";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
 import { admitOwnerOperationDatabase } from "../../server/postgres-test-database-guard.ts";
+import { OWNER_HELD_ROW_SQL } from "../../server/record-erasure.ts";
 
 const { Pool } = pg;
 
@@ -490,6 +491,8 @@ export async function detectMismatches({
       WHERE r.connector_instance_id = $1
         AND r.stream = $2
         ${orphanKeyFilter}
+        -- A record the owner deleted keeps its row, with no history, when its stream is cleared.
+        AND NOT ${OWNER_HELD_ROW_SQL}
         AND NOT EXISTS (
           SELECT 1 FROM record_changes c
            WHERE c.connector_instance_id = $1

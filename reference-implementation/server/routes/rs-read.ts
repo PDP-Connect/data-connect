@@ -432,6 +432,7 @@ async function readBoundRecordsPage(
     response[key] = await issueRsCursor({
       context: contextForKind(context, kind), scope: { authority: context.authority, stream: context.stream },
       kind,
+      positions: { connectorInstanceIds: context.bindings, stream: context.stream },
       internalCursor: JSON.stringify({ cursor, since: key === "next_cursor" ? since : null }),
     });
   }

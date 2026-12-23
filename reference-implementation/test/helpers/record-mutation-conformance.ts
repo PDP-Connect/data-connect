@@ -370,8 +370,9 @@ export function runRecordMutationConformance({
       await driver.ingestUpsert("a", { v: 1 }); // no-op
       await driver.ingestDelete("b"); // v=3
       await driver.ingestDelete("b"); // no-op
-      const directNoop = await driver.directDelete("b"); // already-deleted no-op
-      assert.equal(directNoop, 0);
+      // The source's delete left the content, so the owner's erases it, with no new version. A second one is a no-op.
+      assert.equal(await driver.directDelete("b"), 1);
+      assert.equal(await driver.directDelete("b"), 0);
       await driver.ingestUpsert("c", { v: 1 }); // v=4
       const directDelete = await driver.directDelete("a"); // v=5
       assert.equal(directDelete, 1);

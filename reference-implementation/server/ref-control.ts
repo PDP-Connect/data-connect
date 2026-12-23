@@ -195,6 +195,7 @@ import { readLocalCollectorRelease } from "./local-collector-profiles.ts";
 import { mapPendingPressureGaps } from "./pending-pressure-gap-map.ts";
 import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
 import { getPostgresPool, isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+import { recordsRenamedNotice } from "./records-renamed-notice.ts";
 import { readPostgresRecordLiveCountsBatch, readSqliteRecordLiveCountsBatch, type StreamLiveCount } from "./record-live-counts.ts";
 import {
   chooseDisplayTimestamp,
@@ -1056,6 +1057,11 @@ export interface ConnectorSummary {
   readonly last_device_sync_at?: string | null;
   /** Counts of stored kinds hidden from the owner feed because the device profile retired them. */
   readonly older_record_kinds?: readonly { readonly stream: string; readonly record_count: number }[];
+  /**
+   * Set after an update changed how the source names its records on a connection that has records the owner deleted:
+   * those may come back under their new names. Absent otherwise.
+   */
+  readonly records_renamed?: { readonly deleted_record_count: number };
   readonly last_run: ConnectorRunSummary | null;
   readonly last_successful_run: ConnectorRunSummary | null;
   readonly scheduled_failure_streak?: number | null;
@@ -7370,6 +7376,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   const { liveCounts } = input;
   const liveTotal = liveCounts?.reduce((sum, entry) => sum + entry.liveCount, 0) ?? null;
   const measuredOlderKinds = liveCounts?.map(({ stream, liveCount }) => ({ stream, record_count: liveCount }));
+  const recordsRenamed = recordsRenamedNotice(attention.records);
   const olderRecordKinds = declaredDeviceKinds
     ? (measuredOlderKinds ?? (recordSnapshotCurrent && evidence
       ? evidence.stream_records
@@ -7605,6 +7612,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     last_run: authoritativeLastRun,
     last_successful_run: authoritativeLastSuccessfulRun,
     ...(olderRecordKinds.length ? { older_record_kinds: olderRecordKinds } : {}),
+    ...(recordsRenamed ? { records_renamed: recordsRenamed } : {}),
     scheduled_failure_streak: input.scheduledFailureStreak,
     saving_resume_tries: input.savingResumeTries,
     saving_chain_spent: input.savingChainSpent,

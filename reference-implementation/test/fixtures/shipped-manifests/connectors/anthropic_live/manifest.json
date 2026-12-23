@@ -9,8 +9,8 @@
 	},
 	"connector_key": "anthropic-live",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/anthropic-live",
-	"version": "0.3.31",
-	"display_name": "Claude (Live Session)",
+	"version": "0.4.6",
+	"display_name": "Claude",
 	"brand": {
 		"icon": "icon.svg",
 		"background_color": "#D97757"
@@ -55,7 +55,7 @@
 	},
 	"mobile": {
 		"pageshim": {
-			"scope_prefix": "claude_live",
+			"scope_prefix": "claude",
 			"login_url": "https://claude.ai/login",
 			"login_message": "Sign in to Claude, then return here.",
 			"collect_export": "collectAnthropicLive",
@@ -417,6 +417,271 @@
 				},
 				"aggregations": {
 					"count": true
+				}
+			},
+			"coverage_strategy": "full_inventory",
+			"freshness_strategy": "scheduled_window"
+		},
+		{
+			"name": "account_profile",
+			"description": "Claude account name from the signed-in account, the organization's plan label, and the organization read.",
+			"required": false,
+			"display": {
+				"label": "Your Claude account",
+				"detail": "Account name, plan label, and organization identity."
+			},
+			"semantics": "mutable_state",
+			"schema": {
+				"type": "object",
+				"properties": {
+					"id": { "type": "string" },
+					"organization_id": { "type": "string" },
+					"full_name": {
+						"type": ["string", "null"],
+						"x_pdpp_role": "primary-title",
+						"x_pdpp_text_encoding": "pdpp-safe-escape-v1",
+						"description": "Encoded as pdpp-safe-escape-v1: each code unit in U+0000-0008, U+000B, U+000C, U+000E-001F, U+007F-009F or a lone surrogate (U+D800-DFFF not part of a valid pair) is written as a six-character \\uXXXX escape with uppercase hex. A source backslash that starts a \\uXXXX whose code unit is in that set or is U+005C is written \\u005C. All other text, including noncharacters and valid surrogate pairs, is unchanged. To decode, replace each \\uXXXX whose code unit is U+005C or in the escaped set with that code unit. Claude account holder name."
+					},
+					"plan": {
+						"type": ["string", "null"],
+						"x_pdpp_text_encoding": "pdpp-safe-escape-v1",
+						"description": "Encoded as pdpp-safe-escape-v1: each code unit in U+0000-0008, U+000B, U+000C, U+000E-001F, U+007F-009F or a lone surrogate (U+D800-DFFF not part of a valid pair) is written as a six-character \\uXXXX escape with uppercase hex. A source backslash that starts a \\uXXXX whose code unit is in that set or is U+005C is written \\u005C. All other text, including noncharacters and valid surrogate pairs, is unchanged. To decode, replace each \\uXXXX whose code unit is U+005C or in the escaped set with that code unit. Plan label."
+					},
+					"name_source": {
+						"type": "string",
+						"enum": ["browser_menu", "users_json", "account_api", "none"]
+					},
+					"metadata_status": {
+						"type": "string",
+						"enum": ["valid", "absent", "malformed", "ambiguous", "mismatch"]
+					}
+				},
+				"required": [
+					"id",
+					"organization_id",
+					"full_name",
+					"plan",
+					"name_source",
+					"metadata_status"
+				]
+			},
+			"primary_key": ["id"],
+			"query": {
+				"search": { "lexical_fields": ["full_name"] }
+			},
+			"selection": { "fields": true, "resources": false },
+			"incremental": false,
+			"coverage_strategy": "full_inventory",
+			"freshness_strategy": "scheduled_window"
+		},
+		{
+			"name": "projects",
+			"description": "Claude Projects in the signed-in account's chat organization, read live with their documents.",
+			"required": false,
+			"display": {
+				"label": "Your Claude projects",
+				"detail": "Project names, descriptions, create times, associated conversation counts."
+			},
+			"semantics": "mutable_state",
+			"schema": {
+				"type": "object",
+				"properties": {
+					"id": { "type": "string" },
+					"name": {
+						"type": "string",
+						"x_pdpp_role": "primary-title",
+						"x_pdpp_text_encoding": "pdpp-safe-escape-v1",
+						"description": "Encoded as pdpp-safe-escape-v1: each code unit in U+0000-0008, U+000B, U+000C, U+000E-001F, U+007F-009F or a lone surrogate (U+D800-DFFF not part of a valid pair) is written as a six-character \\uXXXX escape with uppercase hex. A source backslash that starts a \\uXXXX whose code unit is in that set or is U+005C is written \\u005C. All other text, including noncharacters and valid surrogate pairs, is unchanged. To decode, replace each \\uXXXX whose code unit is U+005C or in the escaped set with that code unit. Project name. Never truncated. Absent only when the escaped name is over 10000000 characters (the project is still delivered, and the run reports an exceeds_inline_cap count). A project with no name in the source carries the placeholder Untitled project."
+					},
+					"description": {
+						"type": ["string", "null"],
+						"x_pdpp_role": "secondary",
+						"x_pdpp_text_encoding": "pdpp-safe-escape-v1",
+						"description": "Encoded as pdpp-safe-escape-v1: each code unit in U+0000-0008, U+000B, U+000C, U+000E-001F, U+007F-009F or a lone surrogate (U+D800-DFFF not part of a valid pair) is written as a six-character \\uXXXX escape with uppercase hex. A source backslash that starts a \\uXXXX whose code unit is in that set or is U+005C is written \\u005C. All other text, including noncharacters and valid surrogate pairs, is unchanged. To decode, replace each \\uXXXX whose code unit is U+005C or in the escaped set with that code unit. Project description. Never truncated: when the escaped text is over 10000000 characters the field is absent from the record and the run reports an exceeds_inline_cap count."
+					},
+					"create_time": {
+						"type": ["string", "null"],
+						"format": "date-time",
+						"x_pdpp_role": "event-time"
+					},
+					"update_time": {
+						"type": ["string", "null"],
+						"format": "date-time"
+					},
+					"is_archived": { "type": ["boolean", "null"] },
+					"prompt_template": {
+						"type": ["string", "null"],
+						"x_pdpp_text_encoding": "pdpp-safe-escape-v1",
+						"description": "Encoded as pdpp-safe-escape-v1: each code unit in U+0000-0008, U+000B, U+000C, U+000E-001F, U+007F-009F or a lone surrogate (U+D800-DFFF not part of a valid pair) is written as a six-character \\uXXXX escape with uppercase hex. A source backslash that starts a \\uXXXX whose code unit is in that set or is U+005C is written \\u005C. All other text, including noncharacters and valid surrogate pairs, is unchanged. To decode, replace each \\uXXXX whose code unit is U+005C or in the escaped set with that code unit. Project prompt template. Never truncated: when the escaped text is over 10000000 characters the field is absent from the record and the run reports an exceeds_inline_cap count."
+					},
+					"creator": {
+						"type": ["object", "null"],
+						"properties": {
+							"uuid": { "type": "string" },
+							"full_name": {
+								"type": "string",
+								"x_pdpp_text_encoding": "pdpp-safe-escape-v1",
+								"description": "Encoded as pdpp-safe-escape-v1: each code unit in U+0000-0008, U+000B, U+000C, U+000E-001F, U+007F-009F or a lone surrogate (U+D800-DFFF not part of a valid pair) is written as a six-character \\uXXXX escape with uppercase hex. A source backslash that starts a \\uXXXX whose code unit is in that set or is U+005C is written \\u005C. All other text, including noncharacters and valid surrogate pairs, is unchanged. To decode, replace each \\uXXXX whose code unit is U+005C or in the escaped set with that code unit. Creator name. Never truncated: when the escaped text is over 10000000 characters the field is absent from the record and the run reports an exceeds_inline_cap count."
+							}
+						},
+						"additionalProperties": false
+					},
+					"is_private": { "type": ["boolean", "null"] },
+					"is_starter_project": { "type": ["boolean", "null"] },
+					"archived_at": {
+						"type": ["string", "null"],
+						"x_pdpp_text_encoding": "pdpp-safe-escape-v1",
+						"description": "Encoded as pdpp-safe-escape-v1: each code unit in U+0000-0008, U+000B, U+000C, U+000E-001F, U+007F-009F or a lone surrogate (U+D800-DFFF not part of a valid pair) is written as a six-character \\uXXXX escape with uppercase hex. A source backslash that starts a \\uXXXX whose code unit is in that set or is U+005C is written \\u005C. All other text, including noncharacters and valid surrogate pairs, is unchanged. To decode, replace each \\uXXXX whose code unit is U+005C or in the escaped set with that code unit. Archive timestamp as exported. Never truncated: when the escaped text is over 10000000 characters the field is absent from the record and the run reports an exceeds_inline_cap count."
+					},
+					"raw_docs": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"properties": {
+								"uuid": {
+									"type": "string",
+									"x_pdpp_text_encoding": "pdpp-safe-escape-v1",
+									"description": "Encoded as pdpp-safe-escape-v1: each code unit in U+0000-0008, U+000B, U+000C, U+000E-001F, U+007F-009F or a lone surrogate (U+D800-DFFF not part of a valid pair) is written as a six-character \\uXXXX escape with uppercase hex. A source backslash that starts a \\uXXXX whose code unit is in that set or is U+005C is written \\u005C. All other text, including noncharacters and valid surrogate pairs, is unchanged. To decode, replace each \\uXXXX whose code unit is U+005C or in the escaped set with that code unit. Document id as exported."
+								},
+								"filename": {
+									"type": "string",
+									"x_pdpp_text_encoding": "pdpp-safe-escape-v1",
+									"description": "Encoded as pdpp-safe-escape-v1: each code unit in U+0000-0008, U+000B, U+000C, U+000E-001F, U+007F-009F or a lone surrogate (U+D800-DFFF not part of a valid pair) is written as a six-character \\uXXXX escape with uppercase hex. A source backslash that starts a \\uXXXX whose code unit is in that set or is U+005C is written \\u005C. All other text, including noncharacters and valid surrogate pairs, is unchanged. To decode, replace each \\uXXXX whose code unit is U+005C or in the escaped set with that code unit. Document file name."
+								},
+								"content": {
+									"type": "string",
+									"x_pdpp_text_encoding": "pdpp-safe-escape-v1",
+									"description": "Encoded as pdpp-safe-escape-v1: each code unit in U+0000-0008, U+000B, U+000C, U+000E-001F, U+007F-009F or a lone surrogate (U+D800-DFFF not part of a valid pair) is written as a six-character \\uXXXX escape with uppercase hex. A source backslash that starts a \\uXXXX whose code unit is in that set or is U+005C is written \\u005C. All other text, including noncharacters and valid surrogate pairs, is unchanged. To decode, replace each \\uXXXX whose code unit is U+005C or in the escaped set with that code unit. Document text copy; left out (not cut) when over the inline cap, since the document record holds the full text."
+								},
+								"created_at": {
+									"type": "string",
+									"x_pdpp_text_encoding": "pdpp-safe-escape-v1",
+									"description": "Encoded as pdpp-safe-escape-v1: each code unit in U+0000-0008, U+000B, U+000C, U+000E-001F, U+007F-009F or a lone surrogate (U+D800-DFFF not part of a valid pair) is written as a six-character \\uXXXX escape with uppercase hex. A source backslash that starts a \\uXXXX whose code unit is in that set or is U+005C is written \\u005C. All other text, including noncharacters and valid surrogate pairs, is unchanged. To decode, replace each \\uXXXX whose code unit is U+005C or in the escaped set with that code unit. Created timestamp as exported."
+								},
+								"updated_at": {
+									"type": "string",
+									"x_pdpp_text_encoding": "pdpp-safe-escape-v1",
+									"description": "Encoded as pdpp-safe-escape-v1: each code unit in U+0000-0008, U+000B, U+000C, U+000E-001F, U+007F-009F or a lone surrogate (U+D800-DFFF not part of a valid pair) is written as a six-character \\uXXXX escape with uppercase hex. A source backslash that starts a \\uXXXX whose code unit is in that set or is U+005C is written \\u005C. All other text, including noncharacters and valid surrogate pairs, is unchanged. To decode, replace each \\uXXXX whose code unit is U+005C or in the escaped set with that code unit. Updated timestamp as exported."
+								}
+							},
+							"additionalProperties": false
+						}
+					},
+					"blob_ref": {
+						"type": "object",
+						"description": "The raw source envelope as a Core blob. Absent when the envelope is over the host blob cap (33554432 bytes); the typed record and its children are still complete.",
+						"properties": {
+							"blob_id": { "type": "string" },
+							"mime_type": { "type": "string" },
+							"size_bytes": { "type": "integer" },
+							"sha256": { "type": "string" }
+						},
+						"required": ["blob_id", "mime_type", "size_bytes", "sha256"]
+					}
+				},
+				"required": ["id"]
+			},
+			"primary_key": ["id"],
+			"consent_time_field": "create_time",
+			"selection": {
+				"fields": true,
+				"resources": true
+			},
+			"incremental": false,
+			"query": {
+				"search": {
+					"lexical_fields": ["name", "description"],
+					"semantic_fields": ["description"]
+				},
+				"range_filters": {
+					"create_time": ["gte", "gt", "lte", "lt"],
+					"update_time": ["gte", "gt", "lte", "lt"]
+				},
+				"aggregations": {
+					"count": true,
+					"group_by_time": ["create_time"]
+				}
+			},
+			"coverage_strategy": "full_inventory",
+			"freshness_strategy": "scheduled_window"
+		},
+		{
+			"name": "project_documents",
+			"description": "Documents attached to Claude Projects (project knowledge files), read live. Text too large for this connector to store is left out, never cut.",
+			"required": false,
+			"display": {
+				"label": "Your Claude project documents",
+				"detail": "Filenames and content of documents attached to your Claude projects."
+			},
+			"semantics": "mutable_state",
+			"schema": {
+				"type": "object",
+				"properties": {
+					"id": { "type": "string" },
+					"project_id": { "type": "string" },
+					"filename": {
+						"type": ["string", "null"],
+						"x_pdpp_role": "primary-title",
+						"x_pdpp_text_encoding": "pdpp-safe-escape-v1",
+						"description": "Encoded as pdpp-safe-escape-v1: each code unit in U+0000-0008, U+000B, U+000C, U+000E-001F, U+007F-009F or a lone surrogate (U+D800-DFFF not part of a valid pair) is written as a six-character \\uXXXX escape with uppercase hex. A source backslash that starts a \\uXXXX whose code unit is in that set or is U+005C is written \\u005C. All other text, including noncharacters and valid surrogate pairs, is unchanged. To decode, replace each \\uXXXX whose code unit is U+005C or in the escaped set with that code unit. Document file name. Never truncated: when the escaped text is over 10000000 characters the field is absent from the record and the run reports an exceeds_inline_cap count."
+					},
+					"content": {
+						"type": ["string", "null"],
+						"description": "Encoded as pdpp-safe-escape-v1: each code unit in U+0000-0008, U+000B, U+000C, U+000E-001F, U+007F-009F or a lone surrogate (U+D800-DFFF not part of a valid pair) is written as a six-character \\uXXXX escape with uppercase hex. A source backslash that starts a \\uXXXX whose code unit is in that set or is U+005C is written \\u005C. All other text, including noncharacters and valid surrogate pairs, is unchanged. To decode, replace each \\uXXXX whose code unit is U+005C or in the escaped set with that code unit. Full document text. When the escaped text is over 10000000 characters it is not truncated: content is null and blob_ref holds the full text. When the text cannot be stored (the host has no blob store, or its JSON encoding exceeds 33554432 bytes) content and blob_ref are both absent from the record; the run reports an aggregate count.",
+						"x_pdpp_text_encoding": "pdpp-safe-escape-v1"
+					},
+					"blob_ref": {
+						"type": "object",
+						"description": "Present only when content is null because the document text is over the inline cap. The blob (application/json) is the JSON string of the exact source text, with no pdpp-safe-escape-v1 escaping: JSON.parse(bytes) returns the source text for the content field.",
+						"properties": {
+							"blob_id": { "type": "string" },
+							"mime_type": { "type": "string" },
+							"size_bytes": { "type": "integer" },
+							"sha256": { "type": "string" }
+						},
+						"required": ["blob_id", "mime_type", "size_bytes", "sha256"],
+						"x_pdpp_blob_projects_field": "content",
+						"x_pdpp_blob_codec": "json-string-v1"
+					},
+					"create_time": {
+						"type": ["string", "null"],
+						"format": "date-time",
+						"x_pdpp_role": "event-time"
+					},
+					"update_time": {
+						"type": ["string", "null"],
+						"format": "date-time"
+					}
+				},
+				"required": ["id", "project_id"]
+			},
+			"primary_key": ["id"],
+			"consent_time_field": "create_time",
+			"selection": {
+				"fields": true,
+				"resources": true
+			},
+			"incremental": false,
+			"relationships": [
+				{
+					"name": "project",
+					"stream": "projects",
+					"foreign_key": "project_id",
+					"cardinality": "has_one"
+				}
+			],
+			"query": {
+				"search": {
+					"lexical_fields": ["filename", "content"],
+					"semantic_fields": ["content"]
+				},
+				"range_filters": {
+					"create_time": ["gte", "gt", "lte", "lt"],
+					"update_time": ["gte", "gt", "lte", "lt"]
+				},
+				"aggregations": {
+					"count": true,
+					"group_by_time": ["create_time"]
 				}
 			},
 			"coverage_strategy": "full_inventory",

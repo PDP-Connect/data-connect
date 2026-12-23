@@ -2151,6 +2151,8 @@ CREATE TABLE IF NOT EXISTS records (
   version       INTEGER NOT NULL DEFAULT 1,
   deleted       INTEGER NOT NULL DEFAULT 0,
   deleted_at    TEXT,
+  -- Set only by an owner's delete of one record: the JSON array of fields record_json kept (record-erasure.ts).
+  erased_kept_fields TEXT,
   UNIQUE(connector_instance_id, stream, record_key)
 );
 
@@ -2180,6 +2182,7 @@ CREATE TABLE IF NOT EXISTS record_changes (
   emitted_at    TEXT NOT NULL,
   deleted       INTEGER NOT NULL DEFAULT 0,
   deleted_at    TEXT,
+  erased_kept_fields TEXT,
   PRIMARY KEY(connector_instance_id, stream, version)
 );
 
@@ -2285,7 +2288,10 @@ CREATE TABLE IF NOT EXISTS rs_opaque_cursors (
   context_digest  TEXT NOT NULL,
   internal_cursor TEXT NOT NULL,
   created_at      INTEGER NOT NULL,
-  expires_at      INTEGER NOT NULL
+  expires_at      INTEGER NOT NULL,
+  -- The connections (JSON array, in the order the read visits them) and stream a page cursor holds positions in.
+  connector_instance_ids TEXT,
+  stream          TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_rs_opaque_cursors_expiry ON rs_opaque_cursors(expires_at);
 CREATE INDEX IF NOT EXISTS idx_rs_opaque_cursors_scope ON rs_opaque_cursors(scope_digest, kind, created_at);
@@ -7635,6 +7641,12 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   migrateRecordSemanticTimeColumn(raw);
   // Deliberately nullable: existing writes do not prove when a record was first copied.
   addColumnIfMissing(raw, "records", "first_copied_at", "TEXT");
+  // NULL for every row an owner's delete has not erased, so existing rows need no value.
+  addColumnIfMissing(raw, "records", "erased_kept_fields", "TEXT");
+  addColumnIfMissing(raw, "record_changes", "erased_kept_fields", "TEXT");
+  // NULL on a cursor issued before this: a delete then drops it on its record key alone.
+  addColumnIfMissing(raw, "rs_opaque_cursors", "connector_instance_ids", "TEXT");
+  addColumnIfMissing(raw, "rs_opaque_cursors", "stream", "TEXT");
   // SQLite stores the CREATE statement without IF NOT EXISTS. Keep the
   // already-current definitions rather than rebuilding their index trees on every boot.
   const existingIndex = raw.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?");
@@ -7894,6 +7906,9 @@ CREATE TABLE IF NOT EXISTS cimd_client_documents (
       installSqliteRecordLiveCounts(scope, raw);
     })
     .immediate();
+  // A deleted record's words must leave the full-text index's segments too, not only its results. Set after the
+  // migrations above, one of which rebuilds that table; the setting is stored in the database.
+  raw.exec("INSERT INTO lexical_search_index(lexical_search_index, rank) VALUES('secure-delete', 1)");
 }
 
 /**
@@ -7991,6 +8006,8 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
     sqliteStoreCacheGeneration += 1;
     sqliteStoreCacheIdentity = `sqlite:${String(path)}:${sqliteStoreCacheGeneration}`;
     raw.pragma(`busy_timeout = ${busyTimeoutMs}`);
+    // Deleted content is overwritten with zeros, so it does not stay readable in free pages of the file. Per connection.
+    raw.pragma("secure_delete = ON");
 
     // Performance PRAGMAs — see openspec/changes/add-polyfill-connector-system/
     // design-notes/sqlite-performance-recommendations.md for rationale. WAL is

@@ -47,6 +47,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Application queries use seeded storage; none of these tests exercise schema bootstrap.
   "test/app-access.test.ts",
   "test/app-ending-disposition-postgres.test.ts",
+  "test/consent-account-choice.test.ts",
+  "test/package-ending-by-grant-ids.test.ts",
   "test/app-history.test.ts",
   "test/app-looked-at.test.ts",
   // The dry-run store is read against a fixture database to show it cannot write; not schema bootstrap.

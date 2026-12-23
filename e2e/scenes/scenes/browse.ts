@@ -63,7 +63,7 @@ export const browseScenes = [
     // this computer removes one connection at a time, from each connection's menu).
     pages: [{
       actions: [{ exact: true, name: "Remove access", role: "button" }],
-      expect: "will no longer be able to read your data",
+      expect: "Ask it to delete the data",
       name: "app-remove",
       path: "/apps/{grant:g}",
     }],
