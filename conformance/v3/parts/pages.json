@@ -389,6 +389,18 @@
       "match": "{as}/consent?*",
       "commands": [
         [
+          "each",
+          "decision.declineDetails",
+          "d",
+          [
+            [
+              "uncheck",
+              "css",
+              "input[name='approved_source_indexes'][value='{d.index}']"
+            ]
+          ]
+        ],
+        [
           "check",
           "css",
           "input[name='confirm_reviewed_decision']:is([form='hosted-ui-request-allow'], [form='hosted-ui-batch-per-source-form'])",
