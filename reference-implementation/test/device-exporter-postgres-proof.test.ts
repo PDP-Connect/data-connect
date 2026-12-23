@@ -776,7 +776,7 @@ if (DEDICATED_POSTGRES_URL) {
         const records = [
           { ...recordFor("same-key", "before-delete"), op: "upsert" },
           {
-            data: {},
+            data: { id: "same-key" },
             emitted_at: "2026-07-16T00:00:01.000Z",
             op: "delete",
             record_key: "same-key",
