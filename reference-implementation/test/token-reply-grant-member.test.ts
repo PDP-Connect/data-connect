@@ -19,6 +19,7 @@ import {
   closeServer,
   completeMultiSourcePackageFlow,
   fetchJson,
+  introspectAccessToken,
   mustExist,
   prepareOauthCodeFlow,
   registerAuthCodeClient,
@@ -39,6 +40,12 @@ async function storedIdsFor(accessToken: string): Promise<string[]> {
     mustExist(info.subject_id as string | undefined, "the stored subject id"),
     ...(grant?.streams ?? []).flatMap((stream) => stream.instance_ids ?? []),
   ];
+}
+
+interface PackageGrant {
+  grant_id: string;
+  source: { id: string };
+  streams: { instance_ids: string[]; name: string }[];
 }
 
 /** Scan the WHOLE reply, not only `grant`, for a stored id. Returns the leaks as `path: value`. */
@@ -507,12 +514,34 @@ test("a token that covers several grants lists each one as its own element, at s
         return grant.grant_id;
       });
 
+    // What the server tells its own data side about the token: the same grants in full, and for each of them the stored
+    // connection behind every handle, so the data side needs no second question.
+    const assertResolved = async (body: Record<string, unknown>, grantIds: readonly string[]) => {
+      const answer = await introspectAccessToken(asUrl, body.access_token as string);
+      assert.equal(answer.active, true);
+      assert.deepEqual(answer.authorization_details, body.authorization_details);
+      const handles = (body.authorization_details as { grant: PackageGrant }[]).flatMap(({ grant }) =>
+        grant.streams.flatMap(({ instance_ids, name }) => instance_ids.map((id) => [grant.grant_id, grant.source.id, name, id]))
+      );
+      const bindings = answer.pdpp_instance_bindings as Record<string, string>[];
+      assert.deepEqual(bindings.map((b) => [b.grant_id, b.source_id, b.stream, b.instance_id]), handles);
+      for (const { grant, grant_id: id } of access.members.filter((member) => grantIds.includes(member.grant_id))) {
+        const { streams } = grant as unknown as PackageGrant;
+        assert.deepEqual(
+          bindings.filter((b) => b.grant_id === id).map((b) => [b.stream, b.rs_instance]),
+          streams.flatMap(({ instance_ids, name }) => instance_ids.map((stored) => [name, stored]))
+        );
+      }
+    };
+
     assert.deepEqual(listed(reply).sort(), covered);
+    await assertResolved(reply, covered);
     assert.deepEqual(findStoredIdLeaks(reply.authorization_details, stored), []);
 
     const renewed = await renew(client.client_id, mustExist(refreshToken, "a refresh token"));
     assert.equal(renewed.status, 200, JSON.stringify(renewed.body));
     assert.deepEqual(listed(renewed.body).sort(), covered);
+    await assertResolved(renewed.body, covered);
     assert.deepEqual(findStoredIdLeaks(renewed.body.authorization_details, stored), []);
 
     // One grant ends: the token still covers the other, and the reply says so.
@@ -521,6 +550,7 @@ test("a token that covers several grants lists each one as its own element, at s
     const after = await renew(client.client_id, renewed.body.refresh_token as string);
     assert.equal(after.status, 200, JSON.stringify(after.body));
     assert.deepEqual(listed(after.body), [kept]);
+    await assertResolved(after.body, [kept]);
   } finally {
     await closeServer(server);
   }

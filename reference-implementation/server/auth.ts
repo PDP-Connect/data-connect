@@ -379,10 +379,18 @@ interface GrantPackageNormalized {
   trace_id: string | null;
 }
 
-/** What a token reply reads of `getGrantPackageAccess`. */
+/** The live grants behind one shared key. `token_id` is the stored id of the grant's own token, never a usable token. */
 interface GrantPackageLiveMembers {
   damaged_live_member_count: number;
-  members: readonly { grant: Record<string, unknown>; grant_id: string }[];
+  members: readonly {
+    connection_id: string | null;
+    grant: Record<string, unknown>;
+    grant_id: string;
+    grant_storage_binding: unknown;
+    package_id: string;
+    source: unknown;
+    token_id: string;
+  }[];
   package: GrantPackageNormalized;
 }
 
@@ -12259,6 +12267,35 @@ export async function createHostedMcpGrantPackage({
  * package with all members revoked returns `{ package, members: [] }`.
  */
 export async function getGrantPackageAccess(packageId: unknown): Promise<Record<string, unknown> | null> {
+  const access = await loadGrantPackageLiveMembers(packageId);
+  if (!access) {
+    return null;
+  }
+  const members: Record<string, unknown>[] = [];
+  await forEachSequential(access.members, async ({ token_id: tokenId, ...member }) => {
+    members.push({ ...member, token: await accessTokenFor(tokenId) });
+  });
+  return { ...access, members };
+}
+
+/**
+ * For an active shared key, one answer per live grant it covers, each in the form the introspection of a key for that
+ * grant alone has. Empty when the package ended in the meantime.
+ */
+export async function introspectPackageMembers(info: TokenIntrospectionResult): Promise<TokenIntrospectionResult[]> {
+  const access = await loadGrantPackageLiveMembers(info.grant_package_id);
+  return (access?.members ?? []).map((member) => ({
+    active: true,
+    client_id: info.client_id ?? null,
+    grant: member.grant,
+    grant_id: member.grant_id,
+    pdpp_token_kind: "client",
+    subject_id: info.subject_id as string,
+  }));
+}
+
+/** `getGrantPackageAccess` without a usable token for each member, for callers that only need the grants. */
+async function loadGrantPackageLiveMembers(packageId: unknown): Promise<GrantPackageLiveMembers | null> {
   if (!isNonEmptyString(packageId)) {
     return null;
   }
@@ -12271,7 +12308,7 @@ export async function getGrantPackageAccess(packageId: unknown): Promise<Record<
 
   const memberRows = await store.listActiveMembers(packageId);
 
-  const activeMembers: Record<string, unknown>[] = [];
+  const activeMembers: GrantPackageLiveMembers["members"][number][] = [];
   let damagedLiveMemberCount = 0;
   await forEachSequential(memberRows, async (row) => {
     if (!isGrantLive(row.grant_status, row.grant_expires_at, Date.now()) || row.token_revoked) {
@@ -12309,13 +12346,13 @@ export async function getGrantPackageAccess(packageId: unknown): Promise<Record<
       { ownerSubjectId: grantPackage.subject_id }
     );
     activeMembers.push({
-      connection_id: persistedSource?.connection_id || null,
+      connection_id: isNonEmptyString(persistedSource?.connection_id) ? persistedSource.connection_id : null,
       grant: grantState.grant,
       grant_id: row.grant_id,
       grant_storage_binding: grantState.storageBinding,
       package_id: packageId,
       source: persistedSource,
-      token: await accessTokenFor(requireStoredTokenId(row.token_id)),
+      token_id: requireStoredTokenId(row.token_id),
     });
   });
 
@@ -14317,7 +14354,7 @@ async function buildPackageAuthorizationDetails(
   if (!projectClientGrant) {
     return null;
   }
-  const access = (await getGrantPackageAccess(packageId)) as GrantPackageLiveMembers | null;
+  const access = await loadGrantPackageLiveMembers(packageId);
   if (!access) {
     throw buildOAuthRefreshTokenError("invalid_grant", "The access behind this token is no longer active");
   }
@@ -14497,7 +14534,7 @@ export async function exchangeOAuthRefreshToken({
   let element = preInfo ? await buildClientAuthorizationDetail(preInfo, projectClientGrant) : null;
   // Null when the access already ended: rotation gives that refusal in its own words.
   const packageElements =
-    currentRow?.package_id && (await getGrantPackageAccess(currentRow.package_id))
+    currentRow?.package_id && (await loadGrantPackageLiveMembers(currentRow.package_id))
       ? await buildPackageAuthorizationDetails(currentRow.package_id, projectClientGrant)
       : null;
   const successorToken = generateOAuthRefreshToken();
