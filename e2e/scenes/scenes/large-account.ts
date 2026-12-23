@@ -231,6 +231,7 @@ const largeAccountSteps: readonly SceneStep[] = [
       record("owned_games", "cedar-recent-game", {
         id: "cedar-recent-game", appid: 71024, name: "Maple Signal", steamid: "76561190000000001",
         playtime_forever: 73, rtime_last_played: Math.floor(Date.now() / 1000) - 60 * 60,
+        last_played_at: new Date((Math.floor(Date.now() / 1000) - 60 * 60) * 1000).toISOString(),
       }),
       done(1),
     ] } },

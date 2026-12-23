@@ -726,7 +726,7 @@ function minutesToSceneAfternoon(): string {
 const OWN_DATE_FIELD: Readonly<Record<string, string>> = {
   "amazon/order_items": "order_date", "amazon/orders": "order_date", "chatgpt/conversations": "update_time", "chatgpt/messages": "create_time",
   "gmail/messages": "received_at", "groupme/group_messages": "created_at", "jellyfin/items": "last_played_date", "reddit/saved": "created_utc",
-  "steam/owned_games": "rtime_last_played", "ynab/budgets": "last_modified_on", "ynab/transactions": "date",
+  "steam/owned_games": "last_played_at", "ynab/budgets": "last_modified_on", "ynab/transactions": "date",
 }
 
 /** When a record happened, by its own date field: the day in Sam's zone, and the instant when the field carries a time. Null when it has none (a game never played). */
@@ -735,7 +735,7 @@ export function ownTime(connector: string, streamName: string, data: Record<stri
   const value = field ? data[field] : null
   if (value === null || value === undefined) return null
   if (typeof value === "string" && value.length === 10) return { day: value, instant: null }
-  const instant = typeof value === "number" ? value * 1000 : Date.parse(String(value))
+  const instant = Date.parse(String(value))
   return { day: localDay(instant), instant }
 }
 

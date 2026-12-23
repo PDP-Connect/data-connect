@@ -31,7 +31,7 @@ const NOW = Date.UTC(2026, 10, 20, 12)
 const MONEY = new Set(["amazon/orders", "ynab/transactions"])
 /** Streams that carry no date of their own: profiles, friend lists, account lists, playlists. */
 const UNDATED = new Set([
-  "amazon/profile", "apple_contacts/address_books", "apple_contacts/contacts", "jellyfin/libraries", "steam/owned_games", "steam/profile", "ynab/accounts",
+  "amazon/profile", "apple_contacts/address_books", "apple_contacts/contacts", "jellyfin/libraries", "steam/profile", "ynab/accounts",
 ])
 /** What the console falls back to when a record has no name: "<Kind> from <date>". The console puts a no-break space (U+00A0) inside the date, so the date part matches any whitespace. */
 const FALLBACK_TITLE = /^(Untitled record|.+ from (?:[A-Z][a-z]{2}\s\d{1,2}|.+ago|Today|Yesterday))$/
@@ -69,7 +69,9 @@ test("every Sam record, run through the console's row code, has a readable title
       const row = exploreRecordRow({ ...entry, connectionDisplayName: source.displayName }, NOW, "America/Los_Angeles" as never, "en-US")
       titles[`${id}/${entry.recordId}`] = row.title
       if (!row.title.trim() || FALLBACK_TITLE.test(row.title)) found("no readable title")
-      if (!UNDATED.has(id) && entry.displayAt === EMITTED_AT) found("no date of its own")
+      // A game that was never played has no last play, so it has no date.
+      const neverPlayed = id === "steam/owned_games" && records.find(r => r.record_key === entry.recordId)?.data.last_played_at === null
+      if (!UNDATED.has(id) && !neverPlayed && entry.displayAt === EMITTED_AT) found("no date of its own")
       if (MONEY.has(id)) {
         if (!entry.preview?.amount) found("no amount")
         else if (!CURRENCY_MARK.test(entry.preview.amount)) found("amount has no currency mark")
