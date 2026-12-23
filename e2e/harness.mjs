@@ -318,6 +318,10 @@ async function startStack({ root, launch, signal, ownCleanup }, args, reuseBuild
   // only look.spec.ts uses it, and only to photograph those routes.
   const consoleDev = args.includes("--console-dev")
   args = args.filter(arg => arg !== "--console-dev")
+  // `--registry` starts the reference server as the scenes do: the product's own install service,
+  // with only its three calls to ghcr.io answered locally (e2e/scenes/world/registry.ts).
+  const registry = args.includes("--registry")
+  args = args.filter(arg => arg !== "--registry")
   const data = join(root, "data")
   await mkdir(data, { mode: 0o700 })
   const nonce = randomBytes(24).toString("hex")
@@ -346,11 +350,22 @@ async function startStack({ root, launch, signal, ownCleanup }, args, reuseBuild
     AS_PORT: String(asPort),
     RS_PORT: String(rsPort),
   }
-  const reference = launch(["--import", "tsx", ...(reachabilityMode ? [join(repo, "scripts/reachability/reference-fixture.mjs"), reachabilityMode] : ["server/index.ts"])], {
+  const worldDir = join(data, "world")
+  const registryEnvironment = registry
+    ? {
+        PDPP_SCENE_WORLD: "1",
+        SCENE_WORLD_DIR: worldDir,
+        PDPP_CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString("hex"),
+        // A test turns the registry off and must see the server notice within seconds.
+        PDPP_CONNECTOR_CATALOG_TTL_MS: "1000",
+      }
+    : {}
+  const entry = registry ? join(here, "scenes/scene-server.ts") : "server/index.ts"
+  const reference = launch(["--import", "tsx", ...(reachabilityMode ? [join(repo, "scripts/reachability/reference-fixture.mjs"), reachabilityMode] : [entry])], {
     cwd: join(repo, "reference-implementation"),
     // cleanEnvironment drops the local disk waiver; the fixture applies the same
     // floor check, so hand it the waiver the harness already honoured.
-    extraEnv: { ...shared, ...diskWaiverEnvironment() },
+    extraEnv: { ...shared, ...diskWaiverEnvironment(), ...registryEnvironment },
   })
   console.log(
     `Reference startup: ${await waitReady(`${shared.PDPP_AS_URL}/.well-known/oauth-authorization-server`, reference, signal)}s`
@@ -414,6 +429,7 @@ async function startStack({ root, launch, signal, ownCleanup }, args, reuseBuild
         E2E_DESKTOP_PROOF: desktopProof,
         E2E_HARNESS_ROOT: root,
         E2E_HARNESS_NONCE: nonce,
+        ...(registry ? { E2E_WORLD_DIR: worldDir } : {}),
         E2E_CONSOLE_MODE: consoleDev ? "dev" : "production",
       },
     }
