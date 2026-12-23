@@ -23,9 +23,9 @@ import { verifyDashboardSession } from "./verify-session.ts";
 export { readEarlyFeatures, saveEarlyFeature } from "./app-config-client.ts";
 import { viewerOwnsRun } from "./viewer-owns-run.ts";
 import type { SameWifiPauseReason } from "./same-wifi-paused.ts";
-import type { AppAccess, RemoveAppAccessInput, RemoveAppAccessResult } from "pdpp-reference-implementation/app-access";
+import type { AppAccess } from "pdpp-reference-implementation/app-access";
 export type {
-  AppAccess, AppAccessSource, AppAccessSourceIdentity, RemoveAppAccessInput, RemoveAppAccessResult,
+  AppAccess, AppAccessSource, AppAccessSourceIdentity,
 } from "pdpp-reference-implementation/app-access";
 
 export interface SourceObject {
@@ -1878,15 +1878,7 @@ export async function listAppAccess(
 }
 
 /** Whether the app may keep the data it has or must delete it. The server refuses an ending without one. */
-export type EndingDisposition = RemoveAppAccessInput["pdpp_disposition"];
-
-export async function removeAppAccess(input: RemoveAppAccessInput): Promise<RemoveAppAccessResult> {
-  return (await refFetch("/_ref/app-access/remove", undefined, {
-    body: JSON.stringify(input),
-    headers: { "content-type": "application/json" },
-    method: "POST",
-  })) as RemoveAppAccessResult;
-}
+export type EndingDisposition = "keep" | "delete";
 
 export interface AccessEndingGrant {
   grant_id: string;
@@ -3863,53 +3855,6 @@ export interface CumulativeClientAccess {
   subject_id: string;
 }
 
-export interface GrantPackageRevokeResult {
-  not_revoked_child_count: number;
-  not_revoked_child_grants: {
-    error: {
-      code: string;
-      message: string;
-    };
-    grant_id: string;
-  }[];
-  object: "grant_package_revoke_result";
-  package_id: string;
-  revoked_at: string | null;
-  revoked_child_count: number;
-  revoked_child_grants: string[];
-  status: string;
-}
-
-export class GrantPackageRevokePartialFailureError extends Error {
-  readonly result: GrantPackageRevokeResult;
-
-  constructor(result: GrantPackageRevokeResult, cause?: unknown) {
-    super(formatGrantPackageRevokePartialFailure(result), { cause });
-    this.name = "GrantPackageRevokePartialFailureError";
-    this.result = result;
-  }
-}
-
-function parseGrantPackageRevokeResult(bodyText: string): GrantPackageRevokeResult | null {
-  try {
-    const parsed = JSON.parse(bodyText) as Partial<GrantPackageRevokeResult>;
-    if (parsed.object !== "grant_package_revoke_result" || parsed.status !== "partial_failure") {
-      return null;
-    }
-    return parsed as GrantPackageRevokeResult;
-  } catch {
-    return null;
-  }
-}
-
-function formatGrantPackageRevokePartialFailure(result: GrantPackageRevokeResult): string {
-  const failed = joinList(result.not_revoked_child_grants.map((entry) => `${entry.grant_id} (${entry.error.code})`), DEFAULT_LANGUAGE);
-  const failedSummary = failed || "unknown source authorization";
-  const revoked = countWords(result.revoked_child_count, { one: "source authorization", other: "source authorizations" }, DEFAULT_LANGUAGE);
-  const remaining = formatCount(result.not_revoked_child_count, DEFAULT_LANGUAGE);
-  return `Partial revoke: ${revoked} revoked; ${remaining} not revoked: ${failedSummary}. Access remains active.`;
-}
-
 export async function listGrantPackages(): Promise<ListResponse<GrantPackageSummary>> {
   return (await refFetch("/_ref/grant-packages")) as ListResponse<GrantPackageSummary>;
 }
@@ -3976,31 +3921,6 @@ export async function getCumulativeClientAccess(packageId: string): Promise<Cumu
   } catch (err) {
     if (err instanceof RefNotFoundError) {
       return null;
-    }
-    throw err;
-  }
-}
-
-export async function revokeGrantPackage(
-  packageId: string,
-  disposition: EndingDisposition,
-): Promise<GrantPackageRevokeResult> {
-  try {
-    return (await refFetch(`/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, undefined, {
-      body: JSON.stringify({ pdpp_disposition: disposition }),
-      headers: { "content-type": "application/json" },
-      method: "POST",
-    })) as GrantPackageRevokeResult;
-  } catch (err) {
-    if (err instanceof RefRequestError) {
-      const result = parseGrantPackageRevokeResult(err.bodyText);
-      if (result) {
-        // GrantPackageRevokePartialFailureError threads `err` through to
-        // Error's native `cause` (see its constructor above); Biome's
-        // syntactic check doesn't look inside a custom class to see that.
-        // biome-ignore lint/style/useErrorCause: see comment above.
-        throw new GrantPackageRevokePartialFailureError(result, err);
-      }
     }
     throw err;
   }

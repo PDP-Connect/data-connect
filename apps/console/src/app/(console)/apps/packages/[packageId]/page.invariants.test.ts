@@ -44,14 +44,7 @@ const PACKAGE_SOURCE_NAMES = /appSourceName\(child\.source, sourceNames\)/g;
 const SERVER_DIRECTIVE_RE = /^"use server"/;
 const REQUIRE_ACCESS_RE = /requireDashboardAccess\(/;
 const CONFIRM_GUARD_RE = /confirm\s*!==\s*"yes"|confirm\s*===\s*"yes"/;
-const REVOKE_CALL_RE = /revokeGrantPackage\(\s*packageId, disposition\s*\)/;
-const PARTIAL_FAILURE_IMPORT_RE = /GrantPackageRevokePartialFailureError/;
-const PARTIAL_FAILURE_BRANCH_RE = /err\s+instanceof\s+GrantPackageRevokePartialFailureError/;
-const REF_REQUEST_BODY_RE = /class RefRequestError[\s\S]*readonly bodyText: string/;
-const PARTIAL_FAILURE_PARSE_RE =
-  /parsed\.object\s*!==\s*"grant_package_revoke_result"[\s\S]*parsed\.status\s*!==\s*"partial_failure"/;
-const PARTIAL_FAILURE_THROW_RE = /throw new GrantPackageRevokePartialFailureError\(result(?:, err)?\)/;
-const PARTIAL_FAILURE_COPY_RE = /Access remains active/;
+const REVOKE_CALL_RE = /endAccess\(\{ action: "revoke", grant_ids: ids/;
 const CUMULATIVE_FETCH_RE = /getCumulativeClientAccess\(packageId\)/;
 const CUMULATIVE_SECTION_RE = /title="Cumulative client access"/;
 const CUMULATIVE_EXPERIMENTAL_RE = /Reference-experimental/;
@@ -121,7 +114,7 @@ test("revoke server action declares 'use server' and re-verifies the owner sessi
   assert.match(src, REQUIRE_ACCESS_RE);
 });
 
-test("revoke server action enforces confirm_revoke=yes before calling revokeGrantPackage", async () => {
+test("revoke server action enforces confirm_revoke=yes before ending access", async () => {
   const src = await readFile(ACTION_FILE, "utf8");
   assert.match(src, CONFIRM_GUARD_RE);
   assert.match(src, REVOKE_CALL_RE);
@@ -130,7 +123,7 @@ test("revoke server action enforces confirm_revoke=yes before calling revokeGran
   const confirmIdx = src.search(CONFIRM_GUARD_RE);
   const revokeIdx = src.search(REVOKE_CALL_RE);
   assert.ok(confirmIdx >= 0 && revokeIdx >= 0);
-  assert.ok(confirmIdx < revokeIdx, "confirm_revoke guard must precede the revokeGrantPackage call in source order");
+  assert.ok(confirmIdx < revokeIdx, "confirm_revoke guard must precede the endAccess call in source order");
 });
 
 test("package detail page renders the reference-experimental cumulative per-client lineage view", async () => {
@@ -147,18 +140,6 @@ test("ref-client exposes a typed cumulative client access surface", async () => 
   assert.match(refClientSrc, CUMULATIVE_IFACE_RE);
   assert.match(refClientSrc, CUMULATIVE_FN_RE);
   assert.match(refClientSrc, PARENT_FIELD_RE);
-});
-
-test("revoke flow preserves package partial-failure details for the operator", async () => {
-  const actionSrc = await readFile(ACTION_FILE, "utf8");
-  assert.match(actionSrc, PARTIAL_FAILURE_IMPORT_RE);
-  assert.match(actionSrc, PARTIAL_FAILURE_BRANCH_RE);
-
-  const refClientSrc = await readFile(REF_CLIENT_FILE, "utf8");
-  assert.match(refClientSrc, REF_REQUEST_BODY_RE);
-  assert.match(refClientSrc, PARTIAL_FAILURE_PARSE_RE);
-  assert.match(refClientSrc, PARTIAL_FAILURE_THROW_RE);
-  assert.match(refClientSrc, PARTIAL_FAILURE_COPY_RE);
 });
 
 // Round 3 regression. `pkg.status` is a DERIVED lifecycle that reads

@@ -81,18 +81,11 @@ test("a single-group legacy label survives another entry carrying an id", async 
   assert.equal(review?.model.sources[0]?.accountLabel, "Personal");
 });
 
-class Redirect extends Error {
-  constructor(readonly target: string) {
-    super(`redirect ${target}`);
-  }
-}
-
-const revalidated: string[] = [];
-mock.module("next/cache", { namedExports: { revalidatePath: (path: string) => revalidated.push(path) } });
+mock.module("next/cache", { namedExports: { revalidatePath: () => {} } });
 mock.module("next/navigation", {
   namedExports: {
     redirect: (target: string) => {
-      throw new Redirect(target);
+      throw new Error(`redirect ${target}`);
     },
     usePathname: () => "/apps/approvals/apr_review_safe",
     useRouter: () => ({ refresh: () => {}, push: () => {}, replace: () => {} }),
@@ -114,39 +107,7 @@ mock.module("./(console)/lib/ref-client.ts", {
     getGrantPackage: async (id: string) => ({ grant_package_id: id }),
     getGrantTimeline: async (id: string) => ({ id }),
     listAppAccess: async () => ({ data: [] }),
-    revokeGrantPackage: async (packageId: string) => {
-      if (packageId === "pkg-bad") throw new Error("revoke failed");
-    },
   },
-});
-
-async function revoke(packageIds: string[]): Promise<string> {
-  revalidated.length = 0;
-  const { revokeGrantAccessAction } = await import("./(console)/apps/[grantId]/revoke-action.ts");
-  const form = new FormData();
-  for (const id of packageIds) form.append("package_id", id);
-  form.append("confirm_revoke", "yes");
-  form.append("pdpp_disposition", "keep");
-  form.append("return_to", "/apps/pkg");
-  try {
-    await revokeGrantAccessAction(form);
-  } catch (err) {
-    if (err instanceof Redirect) return err.target;
-    throw err;
-  }
-  assert.fail("the action always ends in a redirect");
-}
-
-test("a partial removal failure revalidates the lists before returning", async () => {
-  const target = await revoke(["pkg-ok", "pkg-bad"]);
-  assert.match(target, /remove_error=/);
-  assert.deepEqual(revalidated, ["/apps", "/connect-an-app"]);
-});
-
-test("a total removal failure revalidates the lists before returning", async () => {
-  const target = await revoke(["pkg-bad"]);
-  assert.match(target, /remove_error=/);
-  assert.deepEqual(revalidated, ["/apps", "/connect-an-app"]);
 });
 
 const BATCH_DETAIL: ConsentApprovalReview = {

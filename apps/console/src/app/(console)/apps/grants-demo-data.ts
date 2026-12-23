@@ -8,42 +8,6 @@ export function createAppAccessDemoDataSource(state?: string): AppAccessDataSour
   const list = buildAppAccessDemoData(state);
   return {
     listAppAccess: async () => structuredClone(list),
-    removeAppAccess: async (input) => {
-      const ended = new Set<string>();
-      for (const app of list.data) {
-        if (!input.client_ids.includes(app.client_id)) {
-          continue;
-        }
-        for (const source of app.sources) {
-          if (
-            input.source &&
-            (source.source.kind !== input.source.kind ||
-              source.source.id !== input.source.id ||
-              source.source.connector_id !== input.source.connector_id ||
-              source.source.connection_id !== input.source.connection_id)
-          ) {
-            continue;
-          }
-          if (!source.in_force) {
-            continue;
-          }
-          for (const id of source.active_grant_ids) {
-            ended.add(id);
-          }
-          source.in_force = false;
-          source.active_grant_ids = [];
-          source.stopped_at = new Date().toISOString();
-          source.stopped_reason = "removed";
-        }
-      }
-      return {
-        object: "app_access_remove_result",
-        ended_count: ended.size,
-        failed_count: 0,
-        ended_grant_ids: [...ended],
-        failed_grant_ids: [],
-      };
-    },
   };
 }
 

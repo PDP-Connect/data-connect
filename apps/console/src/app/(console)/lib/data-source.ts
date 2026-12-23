@@ -45,9 +45,6 @@ import {
   type PendingApproval,
   type RefConnectorIdentitySummariesResponse,
   type RefConnectorSummariesResponse,
-  removeAppAccess,
-  type RemoveAppAccessInput,
-  type RemoveAppAccessResult,
   type RunSummary,
   refSearch,
   type TimelineEnvelope,
@@ -81,10 +78,9 @@ import {
 
 export interface AppAccessDataSource {
   listAppAccess: () => Promise<ListResponse<AppAccess>>;
-  removeAppAccess: (input: RemoveAppAccessInput) => Promise<RemoveAppAccessResult>;
 }
 
-export const liveAppAccessDataSource: AppAccessDataSource = { listAppAccess, removeAppAccess };
+export const liveAppAccessDataSource: AppAccessDataSource = { listAppAccess };
 
 export interface DashboardDataSource {
   /**

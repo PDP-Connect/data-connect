@@ -4,10 +4,6 @@
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { isThisDeviceHost } from "../server/this-device-host.ts";
 
-export type {
-  RemoveAppAccessInput,
-  RemoveAppAccessResult,
-} from "./remove-app-access.ts";
 
 export interface AppAccessSourceIdentity {
   kind: "connector" | "provider_native";
@@ -536,4 +532,28 @@ export function mergeAppAccessSources(
     }
   }
   return [...merged.values()];
+}
+
+/**
+ * The grants an owner's removal of these apps covers now: all their access in force, or what they hold through one
+ * source. A grant that also reads through another source cannot be ended through one of them.
+ */
+export function appAccessRemovalTargets(
+  apps: readonly AppAccess[],
+  clientIds: readonly string[],
+  source?: AppAccessSourceIdentity,
+): { grantIds: string[] } | { refused: "unknown_app" | "covers_other_sources" } {
+  const targets = new Set<string>();
+  for (const clientId of new Set(clientIds)) {
+    const app = apps.find((entry) => entry.client_id === clientId);
+    if (!app) return { refused: "unknown_app" };
+    const covered = (entry: AppAccess["sources"][number]) => !source || sameAppAccessSource(entry.source, source);
+    for (const entry of app.sources.filter(covered)) {
+      for (const id of entry.active_grant_ids) targets.add(id);
+    }
+    if (app.sources.some((entry) => !covered(entry) && entry.active_grant_ids.some((id) => targets.has(id)))) {
+      return { refused: "covers_other_sources" };
+    }
+  }
+  return { grantIds: [...targets] };
 }

@@ -7,6 +7,7 @@ import { Caption } from "@pdpp/brand-react";
 import { PendingButton } from "../components/pending-button.tsx";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Button } from "../components/button.tsx";
+import { NEW_ACCESS_ARRIVED } from "./app-action-words.ts";
 import type { AccessEndingGrant, EndAccessInput, EndAccessResult, EndingDisposition } from "../lib/ref-client.ts";
 import { EndingChoice } from "./ending-choice.tsx";
 
@@ -220,7 +221,6 @@ export function TechnicalRemovePackage({ action, app, retention, packageId, chil
 
 type EndingReview = { clientId: string; grants: readonly AccessEndingGrant[] };
 type EndingSelections = ReadonlyMap<string, EndingDisposition>;
-const REVIEW_CHANGED = "New access was given while you were deciding. Check the list again.";
 const REVIEW_FAILED = "The access list could not be read. Try again.";
 
 export function ReviewAppRemoval({
@@ -301,7 +301,7 @@ export function ReviewAppRemoval({
         const ids = grants.map(grant => grant.grant_id);
         const result = await end({ action: "revoke", grant_ids: ids, dispositions: Object.fromEntries(ids.map(id => [id, "delete" as const])) });
         if (!result.complete) {
-          readAgain(REVIEW_CHANGED);
+          readAgain(NEW_ACCESS_ARRIVED);
           return;
         }
         onComplete();
@@ -315,7 +315,7 @@ export function ReviewAppRemoval({
         }));
         const result = await end({ action: "disconnect_client", client_id: entry.clientId, dispositions });
         if (!result.complete) {
-          readAgain(REVIEW_CHANGED);
+          readAgain(NEW_ACCESS_ARRIVED);
           return;
         }
       }

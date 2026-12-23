@@ -29,7 +29,6 @@
 //   operations/as-grant-revoke/index.ts  → owns envelope, trace_id surface
 //   operations/as-client-event-subscriptions/index.ts → owns side-effect
 
-import { ENDING_DISPOSITION_REQUIRED } from "../../lib/remove-app-access.ts";
 import { executeApplyGrantRevoke } from "../../operations/as-client-event-subscriptions/index.ts";
 import type { AsGrantRevokeOutput } from "../../operations/as-grant-revoke/index.ts";
 import { executeAsGrantRevoke } from "../../operations/as-grant-revoke/index.ts";
@@ -84,6 +83,8 @@ export interface MountAsGrantRevokeContext {
   ) => Promise<{ trace_id?: string | null; [extra: string]: unknown }>;
   setReferenceTraceId: (res: unknown, traceId: string) => void;
 }
+
+const ENDING_DISPOSITION_REQUIRED = "Say whether the app may keep the data or must delete it: pdpp_disposition is keep or delete.";
 
 // Token-level inactive reasons: the bearer string itself is bad (not just the
 // grant state). These always yield 401 regardless of grant_id match.
