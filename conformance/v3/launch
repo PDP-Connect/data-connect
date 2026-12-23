@@ -375,7 +375,7 @@ start_server() {
   local offset set_back moved=() sign=""
   offset="$(cat -- "$PDPP_STATE_DIR/clock-offset" 2> /dev/null || echo 0)"
   set_back="$(cat -- "$PDPP_STATE_DIR/wall-clock-offset" 2> /dev/null || echo 0)"
-  offset=$((offset + set_back))
+  offset=$((offset + set_back - ${FIRST_BOOT_SET_BACK:-0}))
   if [ "$offset" != 0 ]; then
     if [ "$offset" -gt 0 ]; then sign=+; fi
     moved=(env "LD_PRELOAD=$(faketime_library)" "FAKETIME=$sign${offset}s" FAKETIME_DONT_FAKE_MONOTONIC=1)
@@ -409,6 +409,10 @@ start_server() {
   done
   [ "$ready" = true ] || die "both discovery documents did not answer before the startup deadline; private log withheld"
 }
+# The first boot of a state runs two hours back, so the sync made then has ended in an hour that is over. The server
+# starts again at the real time before the suite sees it.
+FIRST_BOOT_SET_BACK=0
+if [ ! -s "$STATE/connections.json" ] && faketime_library > /dev/null; then FIRST_BOOT_SET_BACK=7200; fi
 start_server
 
 csrf_of() { python3 -I -c 'import re,sys; m=re.search(r"name=\"_csrf\" value=\"([^\"]+)\"", sys.stdin.read()); print(m.group(1) if m else "")'; }
@@ -471,6 +475,17 @@ OWNER_TOKEN="$(owner_bearer "$JAR")" || die "no bearer for the owner"
 if [ ! -s "$STATE/connections.json" ]; then
   AS="$AS" RS="$RS" OWNER_SESSION="$OWNER_SESSION" OWNER_TOKEN="$OWNER_TOKEN" node "$HERE/hooks/connections.mjs" > "$STATE/connections.tmp" ||
     die "the suite's connections could not be added"
+  if [ "$FIRST_BOOT_SET_BACK" != 0 ]; then
+    AS="$AS" RS="$RS" OWNER_SESSION="$OWNER_SESSION" node "$HERE/hooks/first-sync.mjs" "$STATE/first-sync" \
+      "$(json_of FIXTURE_CONNECTION < "$STATE/connections.tmp")" || die "the first sync could not be made"
+    stop_instance "$pid" "$child_stamp" "$STATE" "$$"
+    wait "$pid" 2> /dev/null || true
+    FIRST_BOOT_SET_BACK=0
+    start_server
+    sign_in_owner
+    OWNER_SESSION="$(session_of "$JAR")"
+    OWNER_TOKEN="$(owner_bearer "$JAR")" || die "no bearer for the owner"
+  fi
   mv -- "$STATE/connections.tmp" "$STATE/connections.json"
 fi
 
