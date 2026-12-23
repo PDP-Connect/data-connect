@@ -10389,6 +10389,12 @@ export async function choosePendingConsentAccount(
   // One account is not a question, except to replace a chosen account that is gone.
   const asked = offered.length > 1 || ownerAccountChoiceFor(request, { subjectId: personId }) !== undefined;
   if (!(asked && offered.includes(instanceId))) {
+    // An account that is not this person's is answered like a request that does not exist, so that holding someone
+    // else's link and account id tells nothing apart.
+    const named = await activeAccountStore().get(instanceId);
+    if (named?.ownerSubjectId !== personId) {
+      throw bindingError("not_found", "That account is not one you can choose for this request");
+    }
     throw bindingError("invalid_request", "Choose one of the accounts listed for this request");
   }
   const choice = JSON.stringify({ connector_instance_id: instanceId, subject_id: personId });

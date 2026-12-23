@@ -261,6 +261,9 @@ onEachBackend("only an account the server offered can be chosen", TWO, async (wo
     await assert.rejects(() => choose(deviceCode, outside), /choose|account/i, `'${outside}' is refused`);
   }
   assert.ok((await view(deviceCode)).accountChoice, "a refused choice stores nothing");
+  await addAccount("cin_choice_gone", "Removed");
+  await removeAccount("cin_choice_gone");
+  await assert.rejects(() => choose(deviceCode, "cin_choice_gone"), /listed/, "one's own removed account");
 });
 
 onEachBackend("a choice stored for one person does not apply to another", TWO, async (world) => {
@@ -350,8 +353,8 @@ onEachBackend("the page asks, takes the choice with CSRF only, and then shows th
     });
   assert.equal((await post({ account: HOME })).status, 403, "no CSRF token");
   assert.notEqual((await post({ _csrf: csrf, account: HOME }, "")).status, 303, "not signed in");
-  assert.equal((await post({ _csrf: csrf, account: "cin_choice_unknown" })).status, 400);
-  assert.equal((await post({ _csrf: csrf })).status, 400, "no account picked");
+  assert.equal((await post({ _csrf: csrf, account: "cin_choice_unknown" })).status, 404, "as an unknown request");
+  assert.equal((await post({ _csrf: csrf })).status, 404, "no account picked");
   const accepted = await post({ _csrf: csrf, account: HOME });
   assert.equal(accepted.status, 303, await accepted.text());
 

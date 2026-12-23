@@ -1129,6 +1129,11 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
         }
         res.redirect(303, `/consent?request_uri=${encodeURIComponent(requestUri)}`);
       } catch (err) {
+        // The same page an unknown request gets (see choosePendingConsentAccount).
+        if (err instanceof Error && "code" in err && err.code === "not_found") {
+          res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
+          return;
+        }
         ctx.handleError(res, err);
       }
     }
