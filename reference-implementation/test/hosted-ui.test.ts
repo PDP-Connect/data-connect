@@ -369,6 +369,37 @@ test("hosted-ui: /consent/approve result page uses the shared hosted-UI layer", 
   });
 });
 
+test("hosted-ui: an answer to an approval that fails is a page for a browser and JSON for a script", async () => {
+  await withServer({}, async ({ asUrl }) => {
+    const pending = await startPendingConsent(asUrl);
+    const post = (path: string, body: Record<string, string>, accept?: string) =>
+      fetch(`${asUrl}/consent/${path}`, {
+        body: new URLSearchParams(body).toString(),
+        headers: { ...(accept ? { Accept: accept } : {}), "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+      });
+    const failures: [string, Record<string, string>][] = [
+      ["approve", { confirm_reviewed_decision: "1", request_uri: "urn:pdpp:pending-consent:gone" }],
+      ["approve", { confirm_reviewed_decision: "1", request_uri: pending }],
+      ["approve", { request_uri: pending }],
+      ["deny", { request_uri: "urn:pdpp:pending-consent:gone" }],
+    ];
+    for (const [path, body] of failures) {
+      const script = await post(path, body);
+      assert.ok(script.status >= 400, `${path} is refused`);
+      const { error } = (await script.json()) as { error: { message: string } };
+      const page = await post(path, body, "text/html,application/xhtml+xml,*/*;q=0.8");
+      assert.equal(page.status, script.status, "the page keeps the status");
+      assert.match(page.headers.get("content-type") ?? "", /^text\/html/);
+      const html = await page.text();
+      assertHostedShell(html);
+      assert.match(html, /<h1[^>]*>Nothing was shared<\/h1>/);
+      assert.match(html, /Go back to the app and (start|try) again\./);
+      assert.ok(!html.includes(error.message), "the protocol wording stays in the JSON");
+    }
+  });
+});
+
 test("hosted-ui: missing consent request uses one clear next step", async () => {
   await withServer({}, async ({ asUrl }) => {
     const resp = await fetch(`${asUrl}/consent?request_uri=missing-request`);

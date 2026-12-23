@@ -45,6 +45,8 @@ import type { ConsentSourceName, ConsentSourceNameLookup, ConsentUiRenderer, Pen
 import {
   consentDisplayAccounts,
   HOSTED_DENIAL_COPY,
+  prefersHtmlErrorPage,
+  renderHostedErrorPage,
   renderPendingConsentNotFoundHtml,
   renderLifecycleRecoveryHtml,
   renderUnmetRequestHtml,
@@ -58,6 +60,7 @@ interface RouteRequest {
   readonly readAuthority?: ReadAuthority;
   accepts: (types: string[]) => string | false;
   readonly body?: Readonly<Record<string, unknown>>;
+  readonly headers?: Readonly<Record<string, unknown>>;
   is: (mimeType: string) => boolean | null;
   readonly ownerAuth?: { subjectId?: string } | null;
   readonly query: Readonly<Record<string, unknown>>;
@@ -70,6 +73,7 @@ export function isClientCall(req: Pick<RouteRequest, "is" | "accepts">): boolean
 }
 
 interface RouteResponse {
+  readonly statusCode?: number;
   json: (body: unknown) => unknown;
   redirect: (status: number, url: string) => unknown;
   send: (body: unknown) => unknown;
@@ -196,6 +200,29 @@ export interface MountAsConsentContext {
 
 /** The same words whether the named account is another person's or nobody's. */
 const ACCOUNT_NOT_YOURS_REASON = "It asks for data from an account you don't have here.";
+
+/**
+ * A failed answer to the approval form is read by the person who pressed the button, so a browser gets the hosted error
+ * page in place of the JSON error. A caller that does not name `text/html` keeps the JSON (`prefersHtmlErrorPage`).
+ */
+function showFormErrorsAsPage(ctx: MountAsConsentContext, req: RouteRequest, res: RouteResponse): void {
+  if (!prefersHtmlErrorPage(req.headers?.accept) || isClientCall(req)) {
+    return;
+  }
+  const json = res.json.bind(res);
+  res.json = (body) => {
+    const status = res.statusCode ?? 200;
+    if (status < 400) {
+      return json(body);
+    }
+    // After a server failure the answer may already be saved, so only that page does not say that nothing was shared.
+    const code = status >= 500 ? "interrupted" : (FORM_ERROR_PAGES[status] ?? "server_error");
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    return res.send(renderHostedErrorPage({ code, providerName: ctx.providerName, ui: ctx.consentUi }));
+  };
+}
+
+const FORM_ERROR_PAGES: Readonly<Record<number, string>> = { 404: "expired_link", 409: "stale_review", 410: "expired_link" };
 
 /** Said for every request that names a permission this owner did not give this app; never says which one. */
 const RECOVERY_UNMET_REASON =
@@ -1071,6 +1098,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     ctx.requireReadAuthority,
     ctx.ownerAuth.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     async (req: RouteRequest, res: RouteResponse): Promise<void> => {
+      showFormErrorsAsPage(ctx, req, res);
       try {
         // One request or a batch: nothing is approved without the person's confirmation.
         if (!isApprovalConfirmed(req.body)) {
@@ -1154,6 +1182,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     ctx.requireReadAuthority,
     ctx.ownerAuth.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     async (req: RouteRequest, res: RouteResponse): Promise<void> => {
+      showFormErrorsAsPage(ctx, req, res);
       try {
         const deps = buildConsentDecisionDeps(req);
         const committed: { deviceCode: string | null } = { deviceCode: null };
