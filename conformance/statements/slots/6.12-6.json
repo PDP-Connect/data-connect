@@ -15,7 +15,7 @@
     "6.12-6"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "When initiation hits an owner-only refusal, the server stages an unmet request carrying the refusal code and message for the owner and returns the staged result (reference-implementation/server/auth.ts:8477-8550). The reason is shown only on the owner-session consent page as an unmet-request page (reference-implementation/server/routes/as-consent.ts:938-959). Eligibility for a single-source review is resolved with the owner's subject id inside that review (reference-implementation/server/auth.ts:10317-10338), and for a several-source batch likewise per entry (reference-implementation/server/auth.ts:9712-9729).",
+  "statement": "When a request cannot be met for a reason only the owner may know, the server keeps it with the reason (reference-implementation/server/auth.ts:8502-8550). The reason is shown on the review page, which needs the owner's signed-in session (reference-implementation/server/routes/as-consent.ts:940-956). The accounts that fit are looked up with that person's ID, for one source (reference-implementation/server/auth.ts:10322-10332) and for each of several sources (reference-implementation/server/auth.ts:9719-9726).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

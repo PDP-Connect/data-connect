@@ -15,7 +15,7 @@
     "6.12-5"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "Source resolution runs inside an owner-only wrapper that marks access_denied, invalid_request and source.authorization_details_invalid refusals as owner-only (reference-implementation/server/auth.ts:1233-1253). An unknown or unaccepted source therefore stages an unmet request through the same staging path as a met request instead of returning a malformed-details error to the app (reference-implementation/server/auth.ts:2129-2146). Instance eligibility is not resolved at initiation; it is resolved only with the reviewing owner's subject id (reference-implementation/server/auth.ts:10317-10338).",
+  "statement": "When a request names a source that this server has not registered, the refusal is marked as for the owner only (reference-implementation/server/auth.ts:2129-2147). The request is then kept like any other, and the app gets the same kind of answer (reference-implementation/server/auth.ts:8502-8550). The accounts that fit are not looked up at that point; that needs the ID of the person who reviews the request (reference-implementation/server/auth.ts:10322-10332).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

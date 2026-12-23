@@ -15,7 +15,7 @@
     "7.23-32"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The durability text says: \"A one-time permission, a sign-in code, or an old renewal key that was already used can work again.\" (reference-implementation/server/access-history-durability.ts:6-27).",
+  "statement": "The durability text says: \"A one-time permission, a sign-in code, or an old renewal key that was already used can work again.\" (reference-implementation/server/access-history-durability.ts:6-25).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

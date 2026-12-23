@@ -15,7 +15,7 @@
     "8.L2498c"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The server defines one Core contract identifier, CORE_API_VERSION = \"0.1\", and no second identifier is selected in the negotiation code (reference-implementation/server/index.ts:2787-2805). A different valid token receives unsupported_version rather than being served as 0.1 (reference-implementation/server/index.ts:2807-2831). This covers the present single-contract product only; it does not show a future incompatible contract, which would need its own identifier before being served (reference-implementation/server/index.ts:2787-2788).",
+  "statement": "The server knows one version of this interface, 0.1 (reference-implementation/server/index.ts:2788). A request that names another one gets 400 `unsupported_version` and is not answered as 0.1 (reference-implementation/server/index.ts:2797-2831). One case is open: an app whose grant has version 0.2.0 can filter records, and those replies still say 0.1.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

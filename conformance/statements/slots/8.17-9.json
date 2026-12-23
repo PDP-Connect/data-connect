@@ -15,7 +15,7 @@
     "8.17-9"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "Absent or exactly 0.1 selects 0.1 and tags the response, while any other valid token is parked with code unsupported_version and no contract selected (reference-implementation/server/index.ts:2797-2820). After authentication that parked refusal returns HTTP 400 with that code, so the request is not served under a substituted identifier (reference-implementation/server/index.ts:2825-2831). The test 'PDPP-Version negotiation and the unsupported_version 400 envelope' checks mismatched, omitted, exact, 0.1.0 and v0.1 values (reference-implementation/test/error-code-unsupported-version.test.ts:78-115).",
+  "statement": "A request without `PDPP-Version`, or with exactly 0.1, is answered under 0.1. Any other value selects nothing (reference-implementation/server/index.ts:2797-2821). Once the token has been checked, the request is refused with 400: `unsupported_version` for another valid name and `invalid_request` for a value that is not one name (reference-implementation/server/index.ts:2825-2831). The server does not try the request again under another version.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

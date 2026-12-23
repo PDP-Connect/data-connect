@@ -15,7 +15,7 @@
     "D4-10"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "DataConnect declares no restore path as detected (reference-implementation/server/access-history-durability.ts:6-27). After such a restore an old grant can be active again. That result is allowed only because the path is not declared as detected.",
+  "statement": "DataConnect declares no restore path as detected (reference-implementation/server/access-history-durability.ts:6-25). After such a restore an old grant can be active again. That result is allowed only because the path is not declared as detected.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

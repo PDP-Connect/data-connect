@@ -15,7 +15,7 @@
     "AS-30e"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "A malformed `minimum` is refused in request validation when empty, carrying other members, naming duplicate or wildcard fields, or lacking both valid ordered time bounds (reference-implementation/server/core-source-authorization.ts:318-341). That refusal uses `source.authorization_details_invalid`, returned as `invalid_authorization_details` by the OAuth bindings (reference-implementation/server/routes/as-authorize.ts:200-202). At approval an unmet minimum drops an optional stream but throws `access_denied` for a required stream (reference-implementation/server/auth.ts:3048-3071).",
+  "statement": "A `minimum` that is empty, has other members, names a field twice or with a wildcard, or has no valid dates in order is refused (reference-implementation/server/core-source-authorization.ts:321-341). The app gets `invalid_authorization_details` (reference-implementation/server/routes/as-authorize.ts:200-202). When the owner approves and a minimum is not met, an optional stream is left out; for a required stream, or when no stream is left, the app gets `access_denied` (reference-implementation/server/auth.ts:3048-3072).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

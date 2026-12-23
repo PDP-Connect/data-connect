@@ -15,7 +15,7 @@
     "8.L2362a"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "DataConnect issues one kind of owner token, for everything one person has on this server; it issues no owner token for a single source, connection or operation. Each owner read takes only the connections of the person the token was issued to (reference-implementation/server/records.ts:8992-9010). A file is sent only when a record that this person can read refers to it.",
+  "statement": "DataConnect issues one kind of owner token, for everything one person has on this server: the function that issues it takes the person and no source, connection or operation (reference-implementation/server/auth.ts:15965-15969). Each owner read takes only the active connections of the person the token was issued to (reference-implementation/server/records.ts:8983-9013). A file is sent only when a record that this person can read refers to it.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

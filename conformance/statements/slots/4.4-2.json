@@ -15,7 +15,7 @@
     "4.4-2"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "Each sync token is 24 new random bytes, also when a session returned nothing (reference-implementation/server/rs-opaque-cursors.ts:177-200). Two tokens are never equal and their order means nothing, so neither can show that something changed.",
+  "statement": "Each sync token is 24 new random bytes, also when a session returned nothing (reference-implementation/server/rs-opaque-cursors.ts:177-200). Two tokens are equal only by a chance too small to matter, and their order means nothing, so neither can show that something changed.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

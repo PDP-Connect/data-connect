@@ -15,7 +15,7 @@
     "AS-2c"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The request is compared with the source's retained declaration after it has been staged (reference-implementation/server/auth.ts:3003). When the selection has a valid form but does not fit that declaration, the app gets the same reply as for a request that fits, and the owner sees the problem on the review page (reference-implementation/server/auth.ts:8502).",
+  "statement": "The selection is compared with the source's retained declaration while the request is taken in (reference-implementation/server/auth.ts:8700-8701). When it has a valid form but does not fit that declaration, the request is kept and the app gets the same kind of reply as for a request that fits; the owner sees the problem on the review page (reference-implementation/server/auth.ts:8494-8496; reference-implementation/server/routes/as-consent.ts:940-956).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

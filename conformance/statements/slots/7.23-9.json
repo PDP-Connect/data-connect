@@ -15,7 +15,7 @@
     "7.23-9"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The data routes do not decide a grant's status themselves. They ask the authorization server about the token on each request (reference-implementation/server/index.ts:8172-8181), and that answer is computed from the saved grant.",
+  "statement": "The data routes do not decide a grant's status themselves. They ask the authorization server about the token on each request (reference-implementation/server/index.ts:8171-8180), and that answer is computed from the saved grant. Only the steps of one assistant request share one answer, for at most 60 seconds (reference-implementation/server/request-introspection-scope.ts:46).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

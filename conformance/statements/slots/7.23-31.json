@@ -15,7 +15,7 @@
     "7.23-31"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The durability text says: \"After such a restore, an app you removed can get access again, and a deletion you asked for can be forgotten.\" The restore it names is \"an older backup or older copy of the computer\" (reference-implementation/server/access-history-durability.ts:6-27).",
+  "statement": "The durability text says: \"After such a restore, an app you removed can get access again, and a deletion you asked for can be forgotten.\" The restore it names is \"an older backup or older copy of the computer\" (reference-implementation/server/access-history-durability.ts:6-25).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

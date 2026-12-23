@@ -15,7 +15,7 @@
     "D4-2"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The durability text names each loss that the test tries: loss of the disk or computer, and a restore of an older backup or older copy of the computer. It says that the server does not notice the restore (reference-implementation/server/access-history-durability.ts:6-27).",
+  "statement": "The durability text names each loss that the test tries: loss of the disk or computer, and a restore of an older backup or older copy of the computer. It says that the server does not notice the restore (reference-implementation/server/access-history-durability.ts:6-25).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

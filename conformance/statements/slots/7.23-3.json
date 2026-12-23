@@ -15,7 +15,7 @@
     "7.23-3"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "An ended access and a deletion request are saved in one database transaction before the server confirms them (reference-implementation/server/auth.ts:16341-16364). With SQLite, a request that changes something is answered only after the saved change has been flushed to the disk (reference-implementation/server/index.ts:5098). With PostgreSQL, the answer is sent after the transaction has been committed. If saving fails, the request gets an error and no confirmation.",
+  "statement": "An ended access and a deletion request are saved in one database transaction before the server confirms them (reference-implementation/server/auth.ts:16341-16364). With SQLite, a request that changes something is answered only after the saved change has been flushed to the disk (reference-implementation/server/index.ts:5097). With PostgreSQL, the answer is sent after the transaction has been committed. If saving fails, the request gets an error and no confirmation.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

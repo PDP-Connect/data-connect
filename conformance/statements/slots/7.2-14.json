@@ -15,7 +15,7 @@
     "7.2-14"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The approval-review artifact, including its client claims and display-value bindings, is persisted with its revision and digest in both PostgreSQL and SQLite (reference-implementation/server/auth.ts:5523-5556). Retained-evidence projection preserves the exact commitments with attribution to the displayed client name or, failing that, the client id (reference-implementation/server/grant-consent-evidence.ts:60-68). It also preserves display_values and earlier_display_values as id, language, and exact value rows, for single-source and approved several-source reviews alike (reference-implementation/server/grant-consent-evidence.ts:39-47) (reference-implementation/server/grant-consent-evidence.ts:93-103).",
+  "statement": "The approval record is saved with its revision and digest (reference-implementation/server/auth.ts:5510-5544). The evidence kept after approval repeats the commitments word for word, with the name the app gave or, without a name, its ID (reference-implementation/server/grant-consent-evidence.ts:60-69). It also keeps each shown text with its ID, language and exact words (reference-implementation/server/grant-consent-evidence.ts:95). When the app made no commitments, there are none to keep.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",
