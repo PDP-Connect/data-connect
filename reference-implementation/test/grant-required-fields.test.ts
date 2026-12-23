@@ -220,8 +220,8 @@ test("persisted grant version, HTTP contract version and declaration revision ar
     });
     for (const [version, status, code] of [
       ["9.1.0", 400, "unsupported_version"],
-      ["9.invalid", 403, "grant_invalid"],
-      [undefined, 403, "grant_invalid"],
+      ["9.invalid", 401, "authorization_state.unsupported_legacy_shape"],
+      [undefined, 401, "authorization_state.unsupported_legacy_shape"],
     ] as const) {
       await updateSyntheticGrant(fx.grantId, (grant) => {
         if (version === undefined) delete grant.version;
@@ -230,7 +230,7 @@ test("persisted grant version, HTTP contract version and declaration revision ar
       const response = await fetch(url, fx.client);
       const body = (await response.json()) as JsonObject;
       assert.equal(response.status, status);
-      assert.equal(response.headers.get("WWW-Authenticate"), null);
+      assert.equal(response.headers.has("WWW-Authenticate"), status === 401);
       assert.equal(body.data, undefined);
       const error = body.error as JsonObject;
       assert.equal(error.code, code);
@@ -238,7 +238,7 @@ test("persisted grant version, HTTP contract version and declaration revision ar
       const remote = await inspect();
       assert.equal(remote.status, 200);
       assert.equal(remote.body.active, false);
-      assert.equal(remote.body.inactive_reason, status === 400 ? "unsupported_grant_version" : "grant_invalid");
+      assert.equal(remote.body.inactive_reason, status === 400 ? "unsupported_grant_version" : code);
       assert.equal(remote.body.authorization_details, undefined);
     }
     await updateSyntheticGrant(fx.grantId, (grant) => { grant.version = fx.grant.version; });

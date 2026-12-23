@@ -67,7 +67,7 @@ test("persisted grant and token binding columns fail independently", () => {
       () => requirePersistedGrantState(row),
       (error: unknown) => {
         assert.ok(error instanceof Error, label);
-        assert.equal((error as Error & { code?: string }).code, "grant_invalid", label);
+        assert.equal((error as Error & { code?: string }).code, "authorization_state.unsupported_legacy_shape", label);
         return true;
       },
     );
@@ -82,7 +82,7 @@ test("a stored grant that no longer matches its check value is refused, and one 
     row.grant_json = JSON.stringify(grant);
     return row;
   };
-  const invalid = (error: unknown) => (error as { code?: string }).code === "grant_invalid";
+  const invalid = (error: unknown) => (error as { code?: string }).code === "authorization_state.unsupported_legacy_shape";
   assert.throws(() => requirePersistedGrantState(widened()), invalid);
   assert.ok(requirePersistedGrantState({ ...persistedRow(), grant_digest: null }).grant);
   const { grant_digest: _unread, ...without } = persistedRow();

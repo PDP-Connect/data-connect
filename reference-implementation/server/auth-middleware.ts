@@ -145,6 +145,9 @@ function inactiveTokenMessage(reason: string | undefined): string {
   if (reason === "grant_expired") {
     return "Grant has expired";
   }
+  if (reason === "authorization_state.unsupported_legacy_shape") {
+    return "Fresh consent is required";
+  }
   if (reason === "grant_invalid") {
     return "Grant is malformed or no longer valid";
   }
