@@ -110,7 +110,8 @@
     }
   ],
   "ownerReadScope": {
-    "connector_id": "{sourceAlias}"
+    "connector_id": "{sourceAlias}",
+    "connection_id": "{instance}"
   },
   "approvalArtifactFormat": "reference-approval-review-v1",
   "authorizationEntry": {
