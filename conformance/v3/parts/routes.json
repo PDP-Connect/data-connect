@@ -352,7 +352,7 @@
         }
       },
       "returns": {
-        "instanceId": "$.connection_id"
+        "connectionId": "$.connection_id"
       }
     }
   },
