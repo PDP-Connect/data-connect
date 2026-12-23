@@ -1776,7 +1776,11 @@ function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRender
       : "";
     return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source" data-approval-reviewed-source${evidence ?? ""}><span data-approval-reviewed-mark>${mark}</span><div><bdi data-approval-reviewed-source-name${sourceNameAttributes}>${ui.escapeHtml(name)}</bdi>${sourceFact}${line ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(line)}</bdi></span>` : ""}</div></div>${breadth}${types}</div>`;
   }).join("");
-  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-approval-read data-surface="human"><h2 class="pdpp-title">${approvalLabels.read}</h2>${note ? `<p class="pdpp-caption" data-approval-note>${ui.escapeHtml(note)}</p>` : ""}<div data-approval-reviewed-sources>${groups}</div>${live ? '<p data-hosted-consent-summary hidden>Nothing selected yet.</p>' : ""}</section>`;
+  // Where fields can be chosen, the sentence stands beside the choice; everywhere else it closes this list.
+  const identifiers = live || note === approvalNarrowNote
+    ? ""
+    : `<p class="pdpp-caption" data-approval-record-identifiers>${recordIdentifierDisclosure}</p>`;
+  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-approval-read data-surface="human"><h2 class="pdpp-title">${approvalLabels.read}</h2>${note ? `<p class="pdpp-caption" data-approval-note>${ui.escapeHtml(note)}</p>` : ""}<div data-approval-reviewed-sources>${groups}</div>${identifiers}${live ? '<p data-hosted-consent-summary hidden>Nothing selected yet.</p>' : ""}</section>`;
 }
 
 function renderSingleConsentTechnical(children: string, requestUri: string, ui: ConsentUiRenderer, technical: boolean): string {

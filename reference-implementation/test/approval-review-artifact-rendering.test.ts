@@ -571,7 +571,9 @@ test("default initial and final approval show duration and the app’s promise a
       const { document } = parseHTML(html);
       const narrow = document.querySelector("details.hosted-ui-narrow");
       assert.equal(Boolean(narrow), !final, "only the page drawn before the review offers choices");
-      assert.doesNotMatch(html.replace(/<details class="hosted-ui-narrow">[\s\S]*?<\/details>/u, ""), /Each record also shows its ID/);
+      assert.equal(html.match(/Each record also shows its ID/gu)?.length, 1, "said once: beside the choice of fields, else under what the app can read");
+      const stated = document.querySelector(final ? "[data-approval-read] [data-approval-record-identifiers]" : "details.hosted-ui-narrow");
+      assert.match(stated?.textContent ?? "", /Each record also shows its ID, its type and which data source it came from, even when you hide fields\./);
       const facts = [
         ">Who is asking</h2>",
         ">For how long</h2>",
