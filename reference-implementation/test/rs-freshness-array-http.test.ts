@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { emitSpineEvent } from "../lib/spine.ts";
-import { CLOSED_INTERVAL_MAX_PAGES, getLatestConnectorRunSummaryBefore } from "../server/connector-run-evidence.ts";
+import { CLOSED_INTERVAL_MAX_PAGES, getLatestConnectorRunSummaryBefore, runCouldTouch } from "../server/connector-run-evidence.ts";
 import {
 	CLIENT_A,
 	CLIENT_B,
@@ -38,18 +38,40 @@ async function addFixtureOwner() {
 	await createPeopleStore().createPerson({ isAdmin: false, name: "Fixture owner", signInName: "fixture-owner", subjectId: OWNER_SUBJECT, verifier: null });
 }
 
-async function runEnded(id: string, instance: string, at: string, status: "succeeded" | "failed" | "cancelled" | "abandoned") {
-	await emitSpineEvent({
-		data: { connector_instance_id: instance },
-		event_type: { abandoned: "run.abandoned", cancelled: "run.cancelled", failed: "run.failed", succeeded: "run.completed" }[status],
+interface RunShape {
+	/** The streams the run was started for; the fixture's own stream when absent, and nothing recorded when null. */
+	readonly streams?: readonly Record<string, unknown>[] | null;
+	/** A run that only filled gaps, with the streams it filled. */
+	readonly filled?: readonly string[];
+}
+
+async function runEnded(id: string, instance: string, at: string, status: "succeeded" | "failed" | "cancelled" | "abandoned", shape: RunShape = {}) {
+	const base = {
 		object_id: id,
 		object_type: "run",
-		occurred_at: at,
 		run_id: id,
 		source_id: CONNECTOR_ID,
 		source_kind: "connector",
-		status,
 		subject_id: OWNER_SUBJECT,
+	};
+	const { filled, streams = [{ name: "top_artists" }, { name: "saved_tracks" }] } = shape;
+	await emitSpineEvent({
+		...base,
+		data: { boot_epoch: "11111111-1111-4111-8111-111111111111", connector_instance_id: instance, seq: 1, ...(streams && { scope: { streams } }) },
+		event_type: "run.started",
+		occurred_at: new Date(Date.parse(at) - 1).toISOString(),
+		status: "started",
+	});
+	await emitSpineEvent({
+		...base,
+		data: {
+			connector_instance_id: instance,
+			...(filled && { recovery_only: true }),
+			...(filled?.length && { recovery_gap_closure_facts: { streams: filled.map((stream) => ({ recovered_count: 1, stream })) } }),
+		},
+		event_type: { abandoned: "run.abandoned", cancelled: "run.cancelled", failed: "run.failed", succeeded: "run.completed" }[status],
+		occurred_at: at,
+		status,
 	});
 }
 
@@ -245,9 +267,60 @@ test("a cursor that does not advance ends the read with unknown instead of loopi
 			nextCursor: "same",
 			summaries: [{ last_at: new Date().toISOString(), status: "succeeded" }],
 		};
-	}) as unknown as Parameters<typeof getLatestConnectorRunSummaryBefore>[5];
+	}) as unknown as Parameters<typeof getLatestConnectorRunSummaryBefore>[6];
 	const person = { personId: OWNER_SUBJECT } as Parameters<typeof getLatestConnectorRunSummaryBefore>[1];
-	const found = await getLatestConnectorRunSummaryBefore(CONNECTOR_ID, person, "succeeded", INTERNAL_A, Date.now() - 3_600_000, stuck);
+	const found = await getLatestConnectorRunSummaryBefore(CONNECTOR_ID, person, "succeeded", INTERNAL_A, Date.now() - 3_600_000, { name: "top_artists" }, stuck);
 	assert.equal(found, null);
 	assert.equal(calls, 2, "the first page, then the page whose cursor repeated: no third read");
+});
+
+const LATER = "2026-03-01T12:20:00.000Z";
+const LATER_SHOWN = "2026-03-01T12:00:00.000Z";
+
+for (const [what, shape, app, owner] of [
+	["a later collection of another stream changes nothing", { streams: [{ name: "saved_tracks" }] }, OLD_SUCCESS_SHOWN, OLD_SUCCESS],
+	["a later collection of this stream counts", { streams: [{ name: "top_artists" }] }, LATER_SHOWN, LATER],
+	["a later run that only filled gaps in another stream changes nothing", { filled: ["saved_tracks"] }, OLD_SUCCESS_SHOWN, OLD_SUCCESS],
+	["a later run that filled gaps in this stream counts", { filled: ["top_artists"] }, LATER_SHOWN, LATER],
+	["a later run that looked for gaps and filled none changes nothing", { filled: [] }, OLD_SUCCESS_SHOWN, OLD_SUCCESS],
+	["a later run that does not say which streams it had leaves the time unknown", { streams: null }, null, null],
+] as const satisfies readonly (readonly [string, RunShape, string | null, string | null])[]) {
+	test(`${what}, for an app and for the owner`, async (t) => {
+		const fx = await makeFixture(t);
+		await addFixtureOwner();
+		await runEnded("run_whole", INTERNAL_A, OLD_SUCCESS, "succeeded");
+		await runEnded("run_later", INTERNAL_A, LATER, "succeeded", shape);
+		const seen = byHandle(entriesOf((await fx.client("/v1/streams/top_artists")).body));
+		assert.equal(seen.get(CLIENT_A)?.last_success_at, app);
+		const own = byHandle(entriesOf((await fx.owner(`/v1/streams/top_artists?${OWNER_SCOPE}`)).body));
+		assert.equal(own.get(OWNER_A)?.last_success_at, owner);
+	});
+}
+
+test("the owner's failure time follows the stream too", async (t) => {
+	const fx = await makeFixture(t);
+	await addFixtureOwner();
+	await runEnded("run_failed", INTERNAL_A, OLD_SUCCESS, "failed");
+	await runEnded("run_failed_other", INTERNAL_A, LATER, "failed", { streams: [{ name: "saved_tracks" }] });
+	const own = byHandle(entriesOf((await fx.owner(`/v1/streams/top_artists?${OWNER_SCOPE}`)).body));
+	assert.equal(own.get(OWNER_A)?.last_failure_at, OLD_SUCCESS);
+});
+
+test("a run counts for a reader only when its records and time window meet the reader's", () => {
+	const run = (scope: Record<string, unknown>) => ({ run_scope: [{ name: "s", ...scope }] });
+	const cases: readonly (readonly [Record<string, unknown>, Record<string, unknown>, boolean])[] = [
+		[{}, { resources: ["r1"], since: "2026-01-01" }, true],
+		[{ resources: ["r2"] }, { resources: ["r1"] }, false],
+		[{ resources: ["r1", "r2"] }, { resources: ["r1"] }, true],
+		[{ resources: ["r2"] }, { resources: null }, true],
+		[{ since: "2026-02-01" }, { until: "2026-02-01" }, false],
+		[{ since: "2026-02-01" }, { until: "2026-02-02" }, true],
+		[{ until: "2026-02-01T00:00:00Z" }, { since: "2026-02-01T00:00:00Z" }, false],
+		[{ since: "2026-02-01" }, { since: null, until: null }, true],
+	];
+	for (const [scope, read, expected] of cases) {
+		assert.equal(runCouldTouch(run(scope), { name: "s", ...read }), expected, JSON.stringify([scope, read]));
+	}
+	assert.equal(runCouldTouch(run({}), { name: "other" }), false);
+	assert.equal(runCouldTouch({}, { name: "s" }), undefined);
 });

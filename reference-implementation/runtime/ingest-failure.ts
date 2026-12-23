@@ -28,6 +28,8 @@ export interface IngestRejectionReceipt {
 export interface IngestResult {
   records_accepted: number;
   records_attempted: number;
+  /** Accepted records an append-only stream kept as they were although different data was sent. Older servers leave it out. */
+  records_conflicted?: number;
   records_rejected: number;
   rejections: IngestRejectionReceipt[];
 }

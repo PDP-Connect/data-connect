@@ -162,22 +162,29 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
     );
     // Older than the current hour: an app is shown a success only once its hour has ended.
     const runAt = new Date(Date.now() - 3 * 3_600_000).toISOString();
-    await emitSpineEvent({
+    const run = {
       actor_id: connectorKey,
       actor_type: "runtime",
-      data: {
-        connector_instance_id: connectorInstanceId,
-        source: { id: connectorKey, kind: "connector" },
-      },
-      event_type: "run.completed",
       object_id: `run_${suffix}`,
       object_type: "run",
-      occurred_at: runAt,
       run_id: `run_${suffix}`,
       source_id: connectorKey,
       source_kind: "connector",
-      status: "succeeded",
+    };
+    const runData = { connector_instance_id: connectorInstanceId, source: { id: connectorKey, kind: "connector" } };
+    await emitSpineEvent({
+      ...run,
+      data: {
+        ...runData,
+        boot_epoch: "11111111-1111-4111-8111-111111111111",
+        scope: { streams: runtimeManifest(connectorKey).streams.map(({ name }: JsonObject) => ({ name })) },
+        seq: 1,
+      },
+      event_type: "run.started",
+      occurred_at: runAt,
+      status: "started",
     });
+    await emitSpineEvent({ ...run, data: runData, event_type: "run.completed", occurred_at: runAt, status: "succeeded" });
     const schemaBuilderEvidence = await getSchemaBuilderFreshnessEvidence({
       ownerSubjectId: OWNER_ID,
       manifest: runtimeManifest(connectorKey),

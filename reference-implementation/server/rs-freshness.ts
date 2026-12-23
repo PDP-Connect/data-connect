@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { getLatestConnectorRunSummary, getLatestConnectorRunSummaryBefore } from "./connector-run-evidence.ts";
+import { getLatestConnectorRunSummaryBefore, type ReadStreamScope } from "./connector-run-evidence.ts";
 import { RS_FRESHNESS_GRANULARITY_SECONDS } from "./metadata.ts";
 import type { PersonScope } from "./person-scope.ts";
 
@@ -13,6 +13,9 @@ import type { PersonScope } from "./person-scope.ts";
  * An app's `last_success_at` is cut down to a multiple of the granularity the metadata document declares, and
  * a success is not shown until the interval holding it has ended (a success at 10:17 shows as 10:00 from 11:00
  * on; before then the entry shows the newest success of an interval that has ended, or null).
+ *
+ * Only a collection that could touch what the reader sees counts: its stream, and for an app the records and the time
+ * window of its grant. A collection of another stream changes nothing here.
  */
 
 export interface RsFreshnessEntry {
@@ -46,6 +49,17 @@ export interface ReadRsFreshnessInput {
   now?: number;
   /** Whose runs count. Null (no person resolved) shows no run evidence at all. */
   person: PersonScope | null;
+  /** The stream the entries are for, with the bounds of the app's grant on it. */
+  stream: ReadStreamScope;
+}
+
+/** The bounds an app's grant puts on a stream, from its stream entry. */
+export function grantReadScope(name: string, entry: unknown): ReadStreamScope {
+  const { resources, time_constraint: time } = (entry ?? {}) as {
+    resources?: readonly string[] | null;
+    time_constraint?: { since?: string | null; until?: string | null } | null;
+  };
+  return { name, resources: resources ?? null, since: time?.since ?? null, until: time?.until ?? null };
 }
 
 function newestRun(runs: readonly ({ last_at: string } | null)[]): { last_at: string } | null {
@@ -75,12 +89,14 @@ export async function readRsFreshness(input: ReadRsFreshnessInput): Promise<RsFr
           input.person,
           "succeeded",
           instanceId,
-          openIntervalStartMs(nowMs)
+          openIntervalStartMs(nowMs),
+          input.stream
         );
         return { instance_id: instanceId, last_success_at: success ? truncateToGranularity(success.last_at) : null };
       }
       const { connectorId, person } = input;
-      const latest = (status: string) => getLatestConnectorRunSummary(connectorId, person.personId, status, instanceId);
+      const latest = (status: string) =>
+        getLatestConnectorRunSummaryBefore(connectorId, person, status, instanceId, Number.POSITIVE_INFINITY, input.stream);
       // Core "Freshness metadata": "A failed operation is one that ended without success." A run that failed, was
       // cancelled, or was closed unfinished (abandoned) ended without success (the same three the sync timeline calls
       // unsuccessful, run-status.ts); a skipped run never started, so it is not a failure.

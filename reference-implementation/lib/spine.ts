@@ -46,6 +46,7 @@ import {
   postgresSearchSpine,
   type RunRecordOutcomesRow,
 } from "./postgres-spine.ts";
+import { findRunScope, type RunStreamScope } from "./run-scope.ts";
 import { findSavingResumeTry } from "./saving-resume-try.ts";
 import { type RunLeaseScope, runLeaseScopePredicate, spineOwnerPredicate } from "./spine-owner.ts";
 
@@ -290,6 +291,8 @@ export interface SpineSummary {
   first_at: string;
   /** Which automatic try this run was, when the scheduler started it to resume a saving stop (`findSavingResumeTry`). */
   saving_resume_try?: number;
+  /** The streams a run could write, when its records say (`findRunScope`). */
+  run_scope?: readonly RunStreamScope[];
   grant_id: string | null;
   /**
    * Parent grant-package id when the grant's binding token carries
@@ -1528,6 +1531,7 @@ function summarizeEvents(
   const browserSurface = findLatestBrowserSurfaceProjection(events);
   const connectionId = findFirstConnectionId(events) ?? connectionIdFromBrowserSurfaceProfileKey(browserSurface);
   const savingResumeTry = findSavingResumeTry(events);
+  const runScope = findRunScope(events);
 
   return {
     client_id: pickFirstNonNull(events, "client_id") as string | null,
@@ -1552,6 +1556,7 @@ function summarizeEvents(
     actor_type: first.actor_type,
     ...pickBrowserSurfaceFields(browserSurface),
     ...(savingResumeTry === undefined ? {} : { saving_resume_try: savingResumeTry }),
+    ...(runScope && { run_scope: runScope }),
     failure: terminalFailure
       ? {
           event_type: terminalFailure.event_type,

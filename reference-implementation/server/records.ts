@@ -7,6 +7,7 @@ import { type FilterField, parseFilterRecordJson } from "./client-request-filter
 /**
  * PDPP Resource Server — record storage and grant-enforced query
  */
+import { isAppendOnlyStream, sameRecordData } from "./append-only-records.ts";
 import { crashPoint } from "./crash-point.ts";
 import { assertSqliteConnectionOwnerMayWrite } from "./connector-instance-admission.ts";
 import { getDb } from "./db.ts";
@@ -259,6 +260,7 @@ interface RecordEnvelope {
   stream: string;
 }
 interface AttemptStreamFacts {
+  appendOnly?: boolean;
   consentTimeField?: string | null;
   cursorField?: string | null;
   eventTimeField?: string | null;
@@ -313,10 +315,13 @@ interface VersionAllocationRow {
 }
 type DurableIngestOutcome =
   | { kind: "noop" }
+  | { kind: "conflict" }
   | { kind: "changed"; op: "delete" | "upsert"; selfHeal: boolean; version: number };
 interface RecordIngestOutcome {
   accepted: boolean;
   changed: boolean;
+  /** An append-only stream kept the record it already had; the data sent differs from it. */
+  conflict?: true;
   retainedSizeDelta?: {
     connectorId: string;
     connectorInstanceId: string;
@@ -2166,10 +2171,17 @@ function toPostgresAttemptContext(context: AttemptContext | undefined) {
   }
   const streams: Record<
     string,
-    { consentTimeField?: string | null; cursorField?: string | null; eventTimeField?: string | null; primaryKey?: string[] }
+    {
+      appendOnly?: boolean;
+      consentTimeField?: string | null;
+      cursorField?: string | null;
+      eventTimeField?: string | null;
+      primaryKey?: string[];
+    }
   > = {};
   for (const [stream, facts] of Object.entries(context.streams)) {
     streams[stream] = {
+      ...(facts.appendOnly === undefined ? {} : { appendOnly: facts.appendOnly }),
       ...(facts.consentTimeField === undefined ? {} : { consentTimeField: facts.consentTimeField }),
       ...(facts.cursorField === undefined ? {} : { cursorField: facts.cursorField }),
       ...(facts.eventTimeField === undefined ? {} : { eventTimeField: facts.eventTimeField }),
@@ -2207,6 +2219,7 @@ function isRetainedSizeDelta(value: unknown): value is NonNullable<RecordIngestO
 function toRecordIngestOutcome(outcome: {
   accepted: boolean;
   changed: boolean;
+  conflict?: boolean;
   retainedSizeDelta?: RecordData;
   retainedSizeDeltaApplied?: boolean;
   self_healed?: boolean;
@@ -2215,6 +2228,7 @@ function toRecordIngestOutcome(outcome: {
   return {
     accepted: outcome.accepted,
     changed: outcome.changed,
+    ...(outcome.conflict ? { conflict: true } : {}),
     ...(isRetainedSizeDelta(outcome.retainedSizeDelta) ? { retainedSizeDelta: outcome.retainedSizeDelta } : {}),
     ...(outcome.retainedSizeDeltaApplied ? { retainedSizeDeltaApplied: true } : {}),
     ...(typeof outcome.self_healed === "boolean" ? { self_healed: outcome.self_healed } : {}),
@@ -2412,10 +2426,14 @@ async function ingestSqliteRecord(
   // unavailable we fall back to the legacy `data.id` check so identity is never
   // silently unvalidated for the common `["id"]` case.
   const attemptStreamFacts = options.attemptContext?.streams?.[stream] ?? null;
+  let appendOnly: boolean;
   if (options.attemptContext) {
     assertRecordIdentity(attemptStreamFacts?.primaryKey ?? [], key, data);
+    appendOnly = attemptStreamFacts?.appendOnly === true;
   } else {
-    validateRecordIdentity({ connectorId, data, key, stream });
+    const declared = getDeclaredStream(connectorId, stream);
+    assertRecordIdentity(normalizePrimaryKey(declared?.primary_key), key, data);
+    appendOnly = isAppendOnlyStream(declared);
   }
 
   const effectiveEmittedAt = emitted_at || nowIso();
@@ -2450,6 +2468,23 @@ async function ingestSqliteRecord(
     ]);
 
     if (op === "delete" && (!current || current.deleted)) {
+      return finishDurableOutcome({ kind: "noop" });
+    }
+
+    // The stored record of an append-only stream stays as it is: no version and no change-history row, so neither the
+    // changed-write path nor the re-anchoring below applies.
+    if (appendOnly && op !== "delete" && current && !current.deleted) {
+      if (!sameRecordData(current.record_json, recordJson)) {
+        return finishDurableOutcome({ kind: "conflict" });
+      }
+      if (options.attemptContext) {
+        exec(referenceQueries.recordsIngestRepairCurrentDerivedFacts, [
+          semanticTime,
+          connectorInstanceId,
+          stream,
+          recordKey,
+        ]);
+      }
       return finishDurableOutcome({ kind: "noop" });
     }
 
@@ -2556,6 +2591,9 @@ async function ingestSqliteRecord(
 
   if (outcome.kind === "noop") {
     return { accepted: true, changed: false };
+  }
+  if (outcome.kind === "conflict") {
+    return { accepted: true, changed: false, conflict: true };
   }
 
   // Derived index maintenance is scheduled after the durable commit but is
@@ -9578,44 +9616,23 @@ export async function backfillSqliteRecordSemanticTimesForManifest(
   return { streams: streamOutcomes, updated };
 }
 
-// Returns the manifest-declared primary_key field names for a stream, or null
-// when the manifest/stream is unavailable. Mirrors getManifestConsentTimeField's
-// load path so identity validation uses the same manifest source of truth.
-function getManifestPrimaryKeyFields(connectorId: string, streamName: string): string[] | null {
+// The stream as the connector's manifest declares it, or null when the manifest or the stream is unavailable. One read
+// gives a write its identity rule and its append-only rule. Without a declared primary key, assertRecordIdentity falls
+// back to `data.id`; both stores share that guard.
+function getDeclaredStream(
+  connectorId: string,
+  streamName: string
+): { primary_key?: unknown; semantics?: unknown } | null {
   const row = getOne<ConnectorManifestRow>(referenceQueries.authConnectorsGetManifestById, [connectorId]);
   if (!row?.manifest) {
     return null;
   }
-
-  let manifest: StoredManifest;
   try {
-    manifest = JSON.parse(row.manifest);
+    const manifest: StoredManifest = JSON.parse(row.manifest);
+    return manifest.streams?.find((candidate) => candidate?.name === streamName) ?? null;
   } catch {
     return null;
   }
-  const stream = Array.isArray(manifest?.streams)
-    ? manifest.streams.find((candidate) => candidate?.name === streamName)
-    : null;
-  const fields = normalizePrimaryKey(stream?.primary_key);
-  return fields.length > 0 ? fields : null;
-}
-
-// Validate the record `key` tuple against manifest-declared primary-key fields,
-// delegating to the shared assertRecordIdentity guard so SQLite and Postgres
-// stores enforce identical identity rules.
-function validateRecordIdentity({
-  connectorId,
-  stream,
-  key,
-  data,
-}: {
-  connectorId: string;
-  data: unknown;
-  key: unknown;
-  stream: string;
-}): void {
-  const fields = getManifestPrimaryKeyFields(connectorId, stream) ?? [];
-  assertRecordIdentity(fields, key, data);
 }
 
 // --- Cursor encoding ---

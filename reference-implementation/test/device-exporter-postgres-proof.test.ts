@@ -36,6 +36,9 @@ import { isSearchIndexScopeDirty } from "../server/stores/search-index-dirty-sto
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { serveMutableCodexMessages } from "./helpers/mutable-codex-messages.ts";
+
+serveMutableCodexMessages();
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(POSTGRES_URL);
