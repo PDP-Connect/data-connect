@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.23-4",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1817,
+    "coreText": "That record MUST be totally ordered against the AS's issuance of tokens, processing authority, and positive assessments.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.23-4"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The grant's status, its tokens and its deletion request are changed in one transaction (reference-implementation/server/auth.ts:16312-16335). SQLite runs one write transaction at a time. With PostgreSQL, ending a grant, exchanging a code and renewing a token each take the same lock on the grant first (reference-implementation/server/access-keys.ts:66; reference-implementation/server/auth.ts:10990). DataConnect issues no processing authority.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

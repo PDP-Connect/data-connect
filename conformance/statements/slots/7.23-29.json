@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.23-29",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1828,
+    "coreText": "The AS MUST show the owner whether each terminal event is pending or recorded.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.23-29"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "An ending or deletion request is never pending on this server: it is saved before the answer, or refused with an error. The owner then sees the access as ended, and a requested deletion as requested, sent to the app, or reported by the app.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

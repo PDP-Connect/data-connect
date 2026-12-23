@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "D4-10",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2689,
+    "coreText": "This outcome passes only because the AS does not declare the path as detected; the test requires no outside witness.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "D4-10"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "DataConnect declares no restore path as detected (reference-implementation/server/access-history-durability.ts:6-27). After such a restore an old grant can be active again. That result is allowed only because the path is not declared as detected.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

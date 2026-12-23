@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "D4-2",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2689,
+    "coreText": "Its durability statement matches the failure domains the test exercises.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "D4-2"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The durability text names each loss that the test tries: loss of the disk or computer, and a restore of an older backup or older copy of the computer. It says that the server does not notice the restore (reference-implementation/server/access-history-durability.ts:6-27).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

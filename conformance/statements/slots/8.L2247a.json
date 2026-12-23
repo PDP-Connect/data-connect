@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "8.L2247a",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "resource-server",
+    "level": "normative-statement",
+    "coreLine": 2247,
+    "coreText": "A page cursor is bound to the query context of the first page: the grant (for an owner token, the subject and effective owner scope), stream, `fields`, `view`, `expand[]`, `expand_limit[...]`, `order`, every `filter[...]`, and any `changes_since` token.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "8.L2247a"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "A page link is stored with the context of its first page and is refused with any other: the person, the connections read, the stream, the fields that were asked for or that the view stands for, expansions, order, filters and the `changes_since` token (reference-implementation/server/routes/rs-read.ts:273-311). The page size is not part of it.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

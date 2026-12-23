@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.23-33",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must-not",
+    "coreLine": 1828,
+    "coreText": "An AS that keeps its history on a single disk MUST NOT claim that the record survives loss of that disk.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.23-33"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "With SQLite the durability text says: \"If that disk or computer is lost, these records are lost unless you have a backup.\" It makes no claim that they survive the loss of the disk (reference-implementation/server/access-history-durability.ts:6-27).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

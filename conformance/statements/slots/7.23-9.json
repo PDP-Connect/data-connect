@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.23-9",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "isolated-control",
+    "role": "resource-server",
+    "level": "must",
+    "coreLine": 1819,
+    "coreText": "A read path that establishes status directly instead of using such a cached result MUST establish current ordered state.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.23-9"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The data routes do not decide a grant's status themselves. They ask the authorization server about the token on each request (reference-implementation/server/index.ts:8122-8131), and that answer is computed from the saved grant.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.23-20",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1825,
+    "coreText": "While the AS cannot establish a grant's history, it MUST fail closed for that grant: it issues and re-delivers no token, issues no processing authority, reports no active introspection result, and returns no positive assessment.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.23-20"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "When a stored permission is damaged or has a form the server cannot check, introspection answers that the token is not active, and data requests get 401 \"Fresh consent is required\" (reference-implementation/server/index.ts:2634-2654). When the grant's history row is missing, the lifecycle query gets 503 `temporarily_unavailable` with a time to retry (reference-implementation/server/stores/grant-lifecycle-operation.ts:375-377). DataConnect issues no processing authority. This does not cover a restored older backup, which the server does not notice.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}
