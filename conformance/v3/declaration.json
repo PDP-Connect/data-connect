@@ -17,7 +17,7 @@
   "items": {
     "separated-topology": {
       "answer": false,
-      "source": "repo:conformance/v3/launch#L361-L377"
+      "source": "repo:conformance/v3/launch#L366-L382"
     },
     "multi-instance": {
       "answer": true,
@@ -65,7 +65,7 @@
     },
     "live-passthrough": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/rs-read.ts#L2948"
+      "source": "repo:reference-implementation/server/routes/rs-read.ts#L2964"
     },
     "multiple-http-contracts": {
       "answer": false,
@@ -77,7 +77,7 @@
     },
     "multi-grant-credentials": {
       "answer": true,
-      "source": "repo:reference-implementation/server/auth.ts#L11097"
+      "source": "repo:reference-implementation/server/auth.ts#L11098"
     },
     "expansions": {
       "answer": true,
@@ -89,11 +89,11 @@
     },
     "signed-blob-redirect": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/rs-read.ts#L4084-L4184"
+      "source": "repo:reference-implementation/server/routes/rs-read.ts#L4086-L4186"
     },
     "owner-narrowing": {
       "answer": true,
-      "source": "repo:reference-implementation/server/routes/as-consent.ts#L386-L398"
+      "source": "repo:reference-implementation/server/routes/as-consent.ts#L388-L400"
     },
     "declaration-retrieval": {
       "answer": false,
