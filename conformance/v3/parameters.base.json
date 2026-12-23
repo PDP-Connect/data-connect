@@ -158,6 +158,7 @@
     "Until you remove it"
   ],
   "detectedRestorePaths": [],
+  "minimumRefusal": { "source": "pdpp-conformance-alternate", "record": "first" },
   "seed": {
     "foreign": {
       "stream": "placeholder",
