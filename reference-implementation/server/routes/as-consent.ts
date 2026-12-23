@@ -216,9 +216,11 @@ function showFormErrorsAsPage(ctx: MountAsConsentContext, req: RouteRequest, res
       return json(body);
     }
     // After a server failure the answer may already be saved, so only that page does not say that nothing was shared.
-    const code = status >= 500 ? "interrupted" : (FORM_ERROR_PAGES[status] ?? "server_error");
+    const mayBeSaved = status >= 500;
+    const refused = (body as { error?: { code?: unknown } } | null)?.error?.code === "access_denied" ? "sources_changed" : FORM_ERROR_PAGES[status];
+    const code = mayBeSaved ? "interrupted" : (refused ?? "server_error");
     res.setHeader("Content-Type", "text/html; charset=utf-8");
-    return res.send(renderHostedErrorPage({ code, providerName: ctx.providerName, ui: ctx.consentUi }));
+    return res.send(renderHostedErrorPage({ code, providerName: ctx.providerName, ui: ctx.consentUi, ...(mayBeSaved ? {} : { refusedStatus: status }) }));
   };
 }
 

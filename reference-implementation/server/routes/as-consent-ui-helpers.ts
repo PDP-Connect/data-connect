@@ -1481,7 +1481,7 @@ export async function listHostedMcpPickerRows(
 // Consent page renderers.
 
 // Stable public categories only; never pass the diagnostic or owner record into markup.
-function consentRefusalAttributes(kind: "unavailable" | "unmet", status: 404 | 200): string {
+function consentRefusalAttributes(kind: "failed" | "unavailable" | "unmet", status: number): string {
   return `data-consent-refusal="${escapeHtml(kind)}" data-http-status="${escapeHtml(String(status))}"`;
 }
 
@@ -5368,6 +5368,10 @@ const HOSTED_ERROR_PAGE_COPY: Record<string, { title: string; body: string }> = 
     body: approvalTryAgainFromApp,
     title: approvalSubmissionInterrupted,
   },
+  sources_changed: {
+    body: "Your data sources changed while this page was open. Go back to the app and start again.",
+    title: "Nothing was shared",
+  },
   stale_review: {
     body: "This request changed while you were reviewing it. Go back to the app and start again.",
     title: "Nothing was shared",
@@ -5432,23 +5436,25 @@ export function prefersHtmlErrorPage(accept: unknown): boolean {
 export function renderHostedErrorPage({
   code,
   providerName,
+  refusedStatus,
   ui,
 }: {
   code: unknown;
   /** Protocol-level detail. Accepted, never rendered — see above. */
   description?: unknown;
   providerName: string;
+  /** The HTTP status of an answer the server refused, so nothing was saved. Absent when the outcome is not known. */
+  refusedStatus?: number;
   ui: ConsentUiRenderer;
 }): string {
   const key = typeof code === "string" ? code : "";
   const copy = HOSTED_ERROR_PAGE_COPY[key] ?? HOSTED_ERROR_PAGE_FALLBACK;
-  const body = [
-    ui.renderPageIntro({
-      eyebrow: "Data access request",
-      lede: copy.body,
-      title: copy.title,
-    }),
-  ].join("\n");
+  const intro = ui.renderPageIntro({
+    eyebrow: "Data access request",
+    lede: copy.body,
+    title: copy.title,
+  });
+  const body = refusedStatus === undefined ? intro : `<div ${consentRefusalAttributes("failed", refusedStatus)}>${intro}</div>`;
   return ui.renderHostedDocument({
     body,
     consoleStyle: true,

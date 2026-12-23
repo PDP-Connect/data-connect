@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { introspectOncePerScope, runInIntrospectionScope } from "../server/request-introspection-scope.ts";
 
+/** Both clocks in step, as on a computer whose time nobody changes. */
+const at = (ms: number) => ({ elapsedMs: ms, wallMs: ms });
+
 type Info = { active: boolean; cache_expires_at?: number; exp?: number; inactive_reason?: string };
 
 function countingIntrospector() {
@@ -64,12 +67,12 @@ test("a remembered result past its exp or cache_expires_at is introspected again
     };
     let nowMs = 999_000;
     await runInIntrospectionScope(async () => {
-      assert.equal((await introspectOncePerScope("a", introspect, () => nowMs)).active, true);
+      assert.equal((await introspectOncePerScope("a", introspect, () => at(nowMs))).active, true);
       nowMs = 1_000_000;
-      const second = await introspectOncePerScope("a", introspect, () => nowMs);
+      const second = await introspectOncePerScope("a", introspect, () => at(nowMs));
       assert.deepEqual(second, { active: false, inactive_reason: "token_expired" });
       // The fresh answer replaced the stale entry, so a third check reuses it.
-      await introspectOncePerScope("a", introspect, () => nowMs);
+      await introspectOncePerScope("a", introspect, () => at(nowMs));
     });
     assert.deepEqual(calls, ["a", "a"], field);
   }
@@ -86,7 +89,7 @@ test("an answer that arrives after its lifetime is never used, inside a scope or
       nowMs += 61_000;
       return Promise.resolve({ active: true });
     };
-    const ask = (introspect: () => Promise<Info>) => () => introspectOncePerScope("a", introspect, () => nowMs);
+    const ask = (introspect: () => Promise<Info>) => () => introspectOncePerScope("a", introspect, () => at(nowMs));
     const run = (introspect: () => Promise<Info>) => (inScope ? runInIntrospectionScope(ask(introspect)) : ask(introspect)());
     assert.deepEqual(await run(slowThenRevoked), { active: false, inactive_reason: "token_revoked" });
     assert.equal(calls, 2);
@@ -103,16 +106,38 @@ test("a remembered result is reused for 59 seconds and introspected again at 60"
   const { calls, introspect } = countingIntrospector();
   let nowMs = 5_000_000;
   await runInIntrospectionScope(async () => {
-    await introspectOncePerScope("a", introspect, () => nowMs);
+    await introspectOncePerScope("a", introspect, () => at(nowMs));
     nowMs += 59_000;
-    await introspectOncePerScope("a", introspect, () => nowMs);
+    await introspectOncePerScope("a", introspect, () => at(nowMs));
     assert.deepEqual(calls, ["a"]);
     nowMs += 1000;
-    await introspectOncePerScope("a", introspect, () => nowMs);
+    await introspectOncePerScope("a", introspect, () => at(nowMs));
     assert.deepEqual(calls, ["a", "a"]);
     // The replacement is itself fresh for another 59 seconds.
     nowMs += 59_000;
-    await introspectOncePerScope("a", introspect, () => nowMs);
+    await introspectOncePerScope("a", introspect, () => at(nowMs));
     assert.deepEqual(calls, ["a", "a"]);
   });
+});
+
+test("setting the computer's clock back gives a remembered result no extra time", async () => {
+  for (const limit of [{}, { exp: 5030 }, { cache_expires_at: 5030 }]) {
+    let calls = 0;
+    const introspect = (): Promise<Info> => {
+      calls += 1;
+      return Promise.resolve({ active: true, ...limit });
+    };
+    const lifetimeMs = "exp" in limit || "cache_expires_at" in limit ? 30_000 : 60_000;
+    let now = { elapsedMs: 0, wallMs: 5_000_000 };
+    await runInIntrospectionScope(async () => {
+      await introspectOncePerScope("a", introspect, () => now);
+      // One hour back, while the real age reaches one millisecond less than the lifetime, then the lifetime.
+      now = { elapsedMs: lifetimeMs - 1, wallMs: 1_400_000 };
+      await introspectOncePerScope("a", introspect, () => now);
+      assert.equal(calls, 1);
+      now = { elapsedMs: lifetimeMs, wallMs: 1_400_001 };
+      await introspectOncePerScope("a", introspect, () => now);
+      assert.equal(calls, 2);
+    });
+  }
 });

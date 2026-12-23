@@ -103,6 +103,7 @@ export function recoveryAdmissionExtrasForWire(err: unknown): RecoveryAdmissionW
  * source of truth for the status an envelope advertises per error code.
  */
 export const codeToStatus: Readonly<Record<string, number>> = {
+  access_denied: 403,
   ambiguous_connection: 409,
   ambiguous_connector_instance: 400,
   ambiguous_schema_detail: 409,
