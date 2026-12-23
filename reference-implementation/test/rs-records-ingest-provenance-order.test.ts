@@ -128,8 +128,10 @@ test("rs.records.ingest preserves store/provenance order inside a batch", async 
   assert.deepEqual(events, ["store:r1", "provenance:r1", "store:r2", "provenance:r2"]);
   assert.deepEqual(response.body, {
     errors: [],
+    outcomes: ["applied", "applied"],
     records_accepted: 2,
     records_attempted: 2,
+    records_conflicted: 0,
     records_rejected: 0,
     rejections: [],
     stream: "messages",

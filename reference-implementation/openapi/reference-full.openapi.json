@@ -36031,6 +36031,10 @@
                     "body_hash": {
                       "type": "string"
                     },
+                    "conflicting_record_count": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
                     "connector_instance_id": {
                       "type": "string"
                     },
@@ -36088,6 +36092,10 @@
                     },
                     "body_hash": {
                       "type": "string"
+                    },
+                    "conflicting_record_count": {
+                      "minimum": 0,
+                      "type": "integer"
                     },
                     "connector_instance_id": {
                       "type": "string"

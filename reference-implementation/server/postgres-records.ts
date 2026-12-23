@@ -27,6 +27,7 @@ import {
 } from "./connection-id-request.ts";
 import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
 import { assertConnectorInstanceWritableStatus, assertPostgresConnectionOwnerMayWrite } from "./connector-instance-admission.ts";
+import { isAppendOnlyStream } from "./append-only-records.ts";
 import { crashPoint } from "./crash-point.ts";
 import {
   type ConnectorInstanceWriteOwnership,
@@ -145,6 +146,7 @@ interface ManifestStream {
   name?: string;
   primary_key?: string | string[];
   schema?: { required?: string[]; properties?: Record<string, FieldSchema> };
+  semantics?: string;
 }
 
 interface FieldSchema {
@@ -327,6 +329,8 @@ interface IngestOptions {
 interface IngestOutcome {
   accepted: boolean;
   changed: boolean;
+  /** An append-only stream kept the record it already had; the data sent differs from it. */
+  conflict?: true;
   retainedSizeDelta?: JsonObject;
   /** The size delta committed with the write; the caller must not add it again. */
   retainedSizeDeltaApplied?: boolean;
@@ -335,7 +339,7 @@ interface IngestOutcome {
 }
 
 interface DurableIngestOutcome {
-  kind: "noop" | "changed";
+  kind: "noop" | "changed" | "conflict";
   op?: "upsert" | "delete";
   retainedSizeDelta?: JsonObject;
   retainedSizeDeltaApplied?: boolean;
@@ -701,6 +705,7 @@ function semanticTimeValue(data: unknown, manifestStream: ManifestStream | null)
 const manifestStreamCache = new Map<string, ManifestStream | null>();
 
 function manifestStreamFromFacts(facts: {
+  appendOnly?: boolean;
   consentTimeField?: string | null;
   cursorField?: string | null;
   eventTimeField?: string | null;
@@ -711,6 +716,7 @@ function manifestStreamFromFacts(facts: {
     ...(facts.cursorField ? { cursor_field: facts.cursorField } : {}),
     ...(facts.eventTimeField ? { event_time_field: facts.eventTimeField } : {}),
     ...(facts.primaryKey ? { primary_key: facts.primaryKey } : {}),
+    ...(facts.appendOnly ? { semantics: "append_only" } : {}),
   };
 }
 
@@ -2244,6 +2250,7 @@ export async function postgresIngestRecord(
     attemptStreamFacts ? manifestStreamFromFacts(attemptStreamFacts) : null
   );
   assertRecordIdentity(normalizePrimaryKey(identityManifestStream?.primary_key), key, data ?? null);
+  const appendOnly = isAppendOnlyStream(identityManifestStream);
 
   const effectiveEmittedAt = emittedAt || nowIso();
   const changeHistoryLimit = getChangeHistoryLimit();
@@ -2316,6 +2323,11 @@ export async function postgresIngestRecord(
               storedSemanticTime,
               stream,
             });
+      // The stored record of an append-only stream stays as it is: no version and no change-history row, so neither
+      // the changed-write path nor re-anchoring applies.
+      if (appendOnly && op !== "delete" && current && !current.deleted) {
+        return finishDurableOutcome({ kind: current.is_identical ? "noop" : "conflict" });
+      }
       if (ingestDisposition === "noop") {
         return finishDurableOutcome({ kind: "noop" });
       }
@@ -2398,6 +2410,9 @@ export async function postgresIngestRecord(
 
   if (outcome.kind === "noop") {
     return { accepted: true, changed: false };
+  }
+  if (outcome.kind === "conflict") {
+    return { accepted: true, changed: false, conflict: true };
   }
   // Preserve the version allocated by the authoritative transaction until the
   // composition seam has emitted its after-commit notification.  HTTP callers

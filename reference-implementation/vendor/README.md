@@ -43,6 +43,12 @@ are local to this repository. `src` was edited, `dist/public/index.js` and
 `dist/public/source.{js,d.ts}` were rebuilt with `tsc`, and the same tree was repacked. The inferred schema
 literal types in `dist/public/index.d.ts` are not regenerated.
 
+**Update (2026-12-23): a device batch reply can report conflicts.** The reply of
+`refIngestDeviceExporterBatch` takes an optional `conflicting_record_count`: how many
+records an append-only stream kept as they were although the batch sent different data.
+That line was added to `src/reference/index.ts` and `dist/reference/index.js`, and the same
+tree was repacked. The inferred types in `dist/reference/index.d.ts` are not regenerated.
+
 `reference-implementation/package.json` depends on it via
 `"file:./vendor/pdpp-reference-contract-0.1.0.tgz"`.
 

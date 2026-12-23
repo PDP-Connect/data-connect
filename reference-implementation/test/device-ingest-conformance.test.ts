@@ -51,6 +51,9 @@ import {
 import { LocalDeviceClient } from "../../packages/collector-runtime/src/local-device-client.ts";
 import { buildLocalDeviceOutboxId, LocalDeviceOutbox } from "../../packages/collector-runtime/src/local-device-outbox.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { serveMutableCodexMessages } from "./helpers/mutable-codex-messages.ts";
+
+serveMutableCodexMessages();
 
 const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const RUN_CHECKPOINT_RESTORE_DRILL = process.env.PDPP_RUN_CHECKPOINT_RESTORE_DRILL === "1";

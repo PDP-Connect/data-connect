@@ -75,7 +75,9 @@ import {
 import {
   executeRecordsIngest,
   type IngestLineFailure,
+  type IngestLineResult,
   type InsertOrReplayRejectionInput,
+  lineOutcomeOf,
   parseLines as parseIngestLines,
   type RecordsIngestDependencies,
   RecordsIngestInvalidRequestError,
@@ -284,11 +286,15 @@ function batchOutcomeError(outcome: unknown): IngestLineFailure | null {
 function mapBatchIngestOutcomes(
   records: readonly Record<string, unknown>[],
   outcomes: readonly unknown[]
-): readonly (IngestLineFailure | null)[] {
+): readonly IngestLineResult[] {
   if (outcomes.length !== records.length) {
     throw new Error(`ingestRecords returned ${outcomes.length} results for ${records.length} records`);
   }
-  return outcomes.map(batchOutcomeError);
+  return outcomes.map((stored) => {
+    const failure = batchOutcomeError(stored);
+    const outcome = failure === null ? lineOutcomeOf(stored) : undefined;
+    return outcome ? { failure, outcome } : { failure };
+  });
 }
 
 interface TokenInfo {
@@ -1312,7 +1318,7 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
                 cid: string,
                 cin: string | null,
                 records: readonly Record<string, unknown>[]
-              ): Promise<readonly (IngestLineFailure | null)[]> {
+              ): Promise<readonly IngestLineResult[]> {
                 const namespace = storageNamespace ?? (await resolveAdmittedNamespace(cid, cin));
                 // biome-ignore lint/suspicious/noUnnecessaryConditions: Express route params are nullable at runtime even though the local adapter type narrows them.
                 const streamName = req.params.stream ?? "";

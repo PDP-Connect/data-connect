@@ -3842,6 +3842,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   let recordsAttempted = 0;
   let recordsAccepted = 0;
   let recordsPermanentlyRejected = 0;
+  let recordsConflicted = 0;
   let finalStatus: RuntimeRunConnectorResult["status"] = "failed";
   let pendingInteraction: ConnectorMessage | null = null;
   let terminalEventRecorded = false;
@@ -3928,6 +3929,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       records_accepted: recordsAccepted,
       records_attempted: recordsAttempted,
       records_flushed: recordsAccepted,
+      ...(recordsConflicted > 0 ? { records_conflicted: recordsConflicted } : {}),
       records_permanently_rejected: recordsPermanentlyRejected,
       records_unresolved_retryable: recordsUnresolvedRetryable(),
     };
@@ -5044,6 +5046,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     }
     recordsAccepted += result.records_accepted;
     recordsPermanentlyRejected += result.records_rejected;
+    const conflicted = result.records_conflicted ?? 0;
+    recordsConflicted += conflicted;
     // Record survivors (batch entries the RS did NOT reject, by validated,
     // index-exact `rejections`) as durably accepted for this stream. Must run
     // strictly after the envelope contract check above and read `result` as
@@ -5063,6 +5067,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         grant_id: grantId,
         records_accepted: result.records_accepted,
         records_attempted: result.records_attempted,
+        // The owner sees in the run's own events that the source sent a changed copy of a record that cannot change.
+        ...(conflicted > 0 ? { records_conflicted: conflicted } : {}),
         records_emitted: totalEmitted,
         records_flushed: result.records_accepted,
         records_permanently_rejected: result.records_rejected,

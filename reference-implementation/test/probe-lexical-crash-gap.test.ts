@@ -51,7 +51,7 @@ const baseManifest = withFixtureSourceDeclaration(
           type: "object",
         },
         selection: { fields: true, resources: true },
-        semantics: "append_only",
+        semantics: "mutable_state",
       },
     ],
     version: "0.1.0",

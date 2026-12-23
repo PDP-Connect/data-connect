@@ -15,6 +15,7 @@ import test, { mock } from "node:test";
 import { buildLocalDeviceRecordEnvelope } from "@pdpp/collector-runtime";
 import { buildLocalDeviceIngestBatchRequest } from "@pdpp/collector-runtime/local-device-envelope";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
+import { serveMutableCodexMessages } from "./helpers/mutable-codex-messages.ts";
 import { registerConnector } from "../server/auth.ts";
 import { COLLECTOR_PROTOCOL_VERSION } from "../server/collector-protocol.ts";
 import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
@@ -40,6 +41,8 @@ import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { isSearchIndexScopeDirty } from "../server/stores/search-index-dirty-store.ts";
 import { systemScope } from "../server/person-scope.ts";
+
+serveMutableCodexMessages();
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const PROTOCOL_HEADERS = { "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION };
