@@ -777,7 +777,7 @@ test("client schema and stream metadata remain a closed resolved-grant projectio
       changedSchema.properties = {
         ...(changedSchema.properties as Record<string, unknown>),
         id: { type: "integer" },
-        secret: { type: "string" },
+        secret: { format: "date-time", type: "string" },
       };
       changedSchema.$defs = {
         subject: { properties: { changed: { type: "boolean" } }, type: "object" },
