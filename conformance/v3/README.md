@@ -9,6 +9,7 @@ launcher that boots a throwaway server. The suite sends every request itself and
 | `declaration.json` | roles, topology, the 21 capability answers each with a source line, and what is not offered |
 | `parameters.base.json` plus `parts/*.json` | pins, listeners (`AS`, `RS`), addresses, identities, the client, routes, owner pages, build list |
 | `launch` | verbs `prepare`, `up`, `down`, `release`, `fault`, `clock`; one SQLite store per suite instance, reused on start-again |
+| `hooks/declaration-retrieval.mjs` | the retrieval traces for connector downloads, from the product's own installer and a registry it starts; the suite does not ask a kit for them yet |
 
 ## Run
 
