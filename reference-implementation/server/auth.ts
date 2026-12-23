@@ -374,6 +374,13 @@ interface GrantPackageNormalized {
   trace_id: string | null;
 }
 
+/** What a token reply reads of `getGrantPackageAccess`. */
+interface GrantPackageLiveMembers {
+  damaged_live_member_count: number;
+  members: readonly { grant: Record<string, unknown>; grant_id: string }[];
+  package: GrantPackageNormalized;
+}
+
 interface KnownDbFields {
   access_mode?: string;
   active_token_count?: number | string;
@@ -13590,6 +13597,11 @@ export async function exchangeOAuthAuthorizationCode({
     if (element) {
       response.authorization_details = [element];
     }
+  } else if (row.package_id) {
+    const elements = await buildPackageAuthorizationDetails(row.package_id, projectClientGrant);
+    if (elements) {
+      response.authorization_details = [...elements.values()];
+    }
   }
   const refresh =
     clientSupportsOAuthRefreshToken(registeredClient) && (await authorizationCodeBindingSupportsRefresh(row, tokenInfo))
@@ -14280,6 +14292,49 @@ async function buildClientAuthorizationDetail(
   return { ...buildGrantedAuthorizationDetail(clientGrant), grant: clientGrant as Record<string, unknown> };
 }
 
+/**
+ * The elements of a token that covers several grants, by grant id: one for each grant it covers now, never merged
+ * (Core: "the AS MUST return every covered grant as a separate element"). `prepared` holds elements built earlier in
+ * the same exchange, so a grant is projected once. A stored grant that cannot be read fails the reply, because a
+ * reply that left it out would tell the client less than the token gives.
+ */
+async function buildPackageAuthorizationDetails(
+  packageId: string,
+  projectClientGrant: ((info: TokenIntrospectionResult) => Promise<unknown | null>) | undefined,
+  prepared: ReadonlyMap<string, Record<string, unknown>> = new Map()
+): Promise<Map<string, Record<string, unknown>> | null> {
+  if (!projectClientGrant) {
+    return null;
+  }
+  const access = (await getGrantPackageAccess(packageId)) as GrantPackageLiveMembers | null;
+  if (!access) {
+    throw buildOAuthRefreshTokenError("invalid_grant", "The access behind this token is no longer active");
+  }
+  if (access.damaged_live_member_count > 0) {
+    throw buildOAuthRefreshTokenError("server_error", "The grant could not be prepared for this client");
+  }
+  const elements = new Map<string, Record<string, unknown>>();
+  await forEachSequential(access.members, async ({ grant, grant_id: grantId }) => {
+    const element =
+      prepared.get(grantId) ??
+      (await buildClientAuthorizationDetail(
+        {
+          active: true,
+          client_id: access.package.client_id,
+          grant,
+          grant_id: grantId,
+          pdpp_token_kind: "client",
+          subject_id: access.package.subject_id,
+        },
+        projectClientGrant
+      ));
+    if (element) {
+      elements.set(grantId, { ...element });
+    }
+  });
+  return elements;
+}
+
 async function loadGrantIssuanceRow(grantId: string): Promise<GrantIssuanceRow | null> {
   const row = isPostgresStorageBackend()
     ? await pgOne<GrantIssuanceRow>(
@@ -14334,28 +14389,8 @@ async function loadLiveGrantClientInfoAfterRotation(row: RefreshTokenRow): Promi
  * rotation would accept the row (it is a current, active, unexpired, grant-bound row of this client, on a live, unconsumed
  * grant), so every refused token, a replayed one included, is answered by rotation exactly as before.
  */
-async function loadRefreshClientInfo(refreshTokenHash: string, clientId: string): Promise<TokenIntrospectionResult | null> {
-  const refreshRow = isPostgresStorageBackend()
-    ? await pgOne<RefreshTokenRow>(
-        `SELECT refresh_token_hash, family_id, generation, parent_generation, client_id,
-                grant_id, package_id, subject_id, status, created_at, expires_at,
-                last_used_at, superseded_at, revoked_at
-           FROM oauth_refresh_tokens WHERE refresh_token_hash = $1`,
-        [refreshTokenHash]
-      )
-    : getOne<RefreshTokenRow>(referenceQueries.authOauthRefreshTokensGetByToken, [refreshTokenHash]);
-  // Rotation's own checks, from the same helpers (`rotate*OAuthRefreshToken`, `requireRefreshGrantRow`).
-  if (
-    !(
-      refreshRow &&
-      isCurrentRefreshFamilyRow(refreshRow) &&
-      refreshRowMatchesClientAndLifetime(refreshRow, clientId) &&
-      hasRefreshAuthorizationBinding(refreshRow) &&
-      isNonEmptyString(refreshRow.grant_id) &&
-      refreshRow.status === "active" &&
-      !refreshRow.revoked_at
-    )
-  ) {
+async function loadRefreshClientInfo(refreshRow: RefreshTokenRow): Promise<TokenIntrospectionResult | null> {
+  if (!isNonEmptyString(refreshRow.grant_id)) {
     return null;
   }
   const grantRow = await loadGrantIssuanceRow(refreshRow.grant_id);
@@ -14384,6 +14419,33 @@ async function loadRefreshClientInfo(refreshTokenHash: string, clientId: string)
     pdpp_token_kind: "client",
     subject_id: refreshRow.subject_id,
   };
+}
+
+/** The refresh row as rotation would accept it: current, active, unexpired and bound to this client. */
+async function loadCurrentRefreshRow(refreshTokenHash: string, clientId: string): Promise<RefreshTokenRow | null> {
+  const refreshRow = isPostgresStorageBackend()
+    ? await pgOne<RefreshTokenRow>(
+        `SELECT refresh_token_hash, family_id, generation, parent_generation, client_id,
+                grant_id, package_id, subject_id, status, created_at, expires_at,
+                last_used_at, superseded_at, revoked_at
+           FROM oauth_refresh_tokens WHERE refresh_token_hash = $1`,
+        [refreshTokenHash]
+      )
+    : getOne<RefreshTokenRow>(referenceQueries.authOauthRefreshTokensGetByToken, [refreshTokenHash]);
+  // Rotation's own checks, from the same helpers (`rotate*OAuthRefreshToken`, `requireRefreshGrantRow`).
+  if (
+    !(
+      refreshRow &&
+      isCurrentRefreshFamilyRow(refreshRow) &&
+      refreshRowMatchesClientAndLifetime(refreshRow, clientId) &&
+      hasRefreshAuthorizationBinding(refreshRow) &&
+      refreshRow.status === "active" &&
+      !refreshRow.revoked_at
+    )
+  ) {
+    return null;
+  }
+  return refreshRow;
 }
 
 export async function exchangeOAuthRefreshToken({
@@ -14419,8 +14481,14 @@ export async function exchangeOAuthRefreshToken({
   // Prepare the client's element before anything is saved: a fault here fails the refresh with the old refresh token
   // still valid, so the app retries and nobody has to approve it again. A grant is immutable, so this is the grant
   // the new token covers.
-  const preInfo = projectClientGrant ? await loadRefreshClientInfo(refreshTokenHash, clientId) : null;
+  const currentRow = projectClientGrant ? await loadCurrentRefreshRow(refreshTokenHash, clientId) : null;
+  const preInfo = currentRow ? await loadRefreshClientInfo(currentRow) : null;
   let element = preInfo ? await buildClientAuthorizationDetail(preInfo, projectClientGrant) : null;
+  // Null when the access already ended: rotation gives that refusal in its own words.
+  const packageElements =
+    currentRow?.package_id && (await getGrantPackageAccess(currentRow.package_id))
+      ? await buildPackageAuthorizationDetails(currentRow.package_id, projectClientGrant)
+      : null;
   const successorToken = generateOAuthRefreshToken();
   const rotatedAt = nowIso();
   const outcome = await rotateOAuthRefreshToken({
@@ -14445,9 +14513,17 @@ export async function exchangeOAuthRefreshToken({
     ...(outcome.row.package_id ? { grant_package_id: outcome.row.package_id } : { grant_id: outcome.row.grant_id }),
   };
   // Core "Client-visible authorization result": a refresh reply that issues a client access token carries the same
-  // one `{ type, grant }` element per covered grant as the code-exchange reply. A package token covers no single
-  // grant element and gets none.
-  if (!outcome.row.package_id) {
+  // one `{ type, grant }` element per covered grant as the code-exchange reply.
+  if (outcome.row.package_id) {
+    const elements = await buildPackageAuthorizationDetails(
+      outcome.row.package_id,
+      projectClientGrant,
+      packageElements ?? undefined
+    );
+    if (elements) {
+      response.authorization_details = [...elements.values()];
+    }
+  } else {
     // Rotation has committed. A reply must not hand out tokens whose grant ended in the meantime, so a grant that
     // is no longer live fails the exchange instead of returning tokens without an element.
     const tokenInfo = await loadLiveGrantClientInfoAfterRotation(outcome.row);

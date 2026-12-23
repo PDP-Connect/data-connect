@@ -12,17 +12,20 @@
 import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
 import test from "node:test";
-import { exchangeOAuthRefreshToken, introspect, revokeGrant } from "../server/auth.ts";
+import { exchangeOAuthRefreshToken, getGrantPackageAccess, introspect, revokeGrant } from "../server/auth.ts";
 import { __setCrashPointHookForTest } from "../server/crash-point.ts";
 import { getDb } from "../server/db.ts";
 import {
   closeServer,
+  completeMultiSourcePackageFlow,
   fetchJson,
   mustExist,
   prepareOauthCodeFlow,
   registerAuthCodeClient,
+  registerAuthorizedGithub,
   registerAuthorizedSpotify,
   startOpenTestServer,
+  type GrantPackageAccess,
 } from "./hosted-mcp-oauth.fixture.ts";
 
 /**
@@ -470,5 +473,55 @@ test("a renewal the rotation would refuse never runs the projection", async () =
     } finally {
       await app.close();
     }
+  }
+});
+
+test("a token that covers several grants lists each one as its own element, at sign-in and at renewal", async () => {
+  const server = await startOpenTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  const renew = (clientId: string, refreshToken: string) =>
+    fetchJson(`${asUrl}/oauth/token`, {
+      body: new URLSearchParams({ client_id: clientId, grant_type: "refresh_token", refresh_token: refreshToken }).toString(),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      method: "POST",
+    });
+  try {
+    const spotify = await registerAuthorizedSpotify(asUrl);
+    const github = await registerAuthorizedGithub(asUrl);
+    const client = await registerAuthCodeClient(asUrl);
+    const { packageId, refreshToken, reply } = await completeMultiSourcePackageFlow({
+      asUrl,
+      client,
+      connectorIds: [spotify.connector_id, github.connector_id],
+    });
+    const access = mustExist((await getGrantPackageAccess(packageId)) as GrantPackageAccess | null, "the live package");
+    const covered = access.members.map(({ grant_id }) => grant_id).sort();
+    assert.equal(covered.length, 2);
+    const stored = access.members.flatMap(({ grant }) => {
+      const { subject, streams } = grant as unknown as { subject: { id: string }; streams: { instance_ids?: string[] }[] };
+      return [subject.id, ...streams.flatMap((stream) => stream.instance_ids ?? [])];
+    });
+    const listed = (body: Record<string, unknown>) =>
+      (body.authorization_details as { grant: { grant_id: string }; type: string }[]).map(({ grant, type }) => {
+        assert.equal(type, "https://pdpp.dev/data-access");
+        return grant.grant_id;
+      });
+
+    assert.deepEqual(listed(reply).sort(), covered);
+    assert.deepEqual(findStoredIdLeaks(reply.authorization_details, stored), []);
+
+    const renewed = await renew(client.client_id, mustExist(refreshToken, "a refresh token"));
+    assert.equal(renewed.status, 200, JSON.stringify(renewed.body));
+    assert.deepEqual(listed(renewed.body).sort(), covered);
+    assert.deepEqual(findStoredIdLeaks(renewed.body.authorization_details, stored), []);
+
+    // One grant ends: the token still covers the other, and the reply says so.
+    const [ended, kept] = covered as [string, string];
+    await revokeGrant(ended);
+    const after = await renew(client.client_id, renewed.body.refresh_token as string);
+    assert.equal(after.status, 200, JSON.stringify(after.body));
+    assert.deepEqual(listed(after.body), [kept]);
+  } finally {
+    await closeServer(server);
   }
 });
