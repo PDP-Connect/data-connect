@@ -275,6 +275,7 @@ export function ReviewAppRemoval({
   const allGrants = reviews?.flatMap(({ grants }) => grants) ?? [];
   const grants = deleteKept ? allGrants.filter(grant => grant.effect === "record" && grant.disposition === "keep") : allGrants;
   const required = grants.filter((grant) => grant.disposition_required);
+  const several = required.length > 1;
   const ready = (grants.length > 0 || (removesWithoutAccess === true && reviews !== null)) && required.every(({ grant_id }) => choices.has(grant_id));
   function chooseAll(disposition: EndingDisposition) {
     setAll(disposition);
@@ -344,8 +345,8 @@ export function ReviewAppRemoval({
       {reviews && !grants.length ? <p>No access to remove.</p> : null}
       <fieldset disabled={busy} className="rr-g-stack">
         {required.length > 0 ? <>
-          <EndingChoice app={app} id={`${id}-all`} name={`${id}-all`} legend={required.length > 1 ? "Use one answer for all" : approvalEndingWords.question(app)} retention={[]} statements={terms} onChange={chooseAll} value={all} />
-          {required.length > 1 ? <Button type="button" tone="outlined" aria-expanded={each} onClick={() => setEach(!each)}>Choose for each one</Button> : null}
+          <EndingChoice app={app} id={`${id}-all`} name={`${id}-all`} legend={several ? "Use one answer for all" : approvalEndingWords.question(app)} retention={[]} statements={terms} onChange={chooseAll} value={all} />
+          {several ? <Button type="button" tone="outlined" aria-expanded={each} onClick={() => setEach(!each)}>Choose for each one</Button> : null}
         </> : null}
         {(["end", "record"] as const).map((effect) => {
           const rows = grants.filter((grant) => grant.effect === effect);
