@@ -1,0 +1,434 @@
+{
+ "5.3-7": {
+  "id": "5.3-7",
+  "status": "ready",
+  "statement": "A time_range on a stream without a consent_time_field fails with 'does not support time_range' (reference-implementation/server/core-source-authorization.ts:294-303). Field selection on a stream whose selection does not support fields fails, while fields ['*'] resolves to all declared properties without that check (reference-implementation/server/core-source-authorization.ts:212-224). Resource selection on a stream whose selection does not support resources likewise fails (reference-implementation/server/core-source-authorization.ts:236-244).",
+  "reason": "",
+  "src": "s01.txt"
+ },
+ "5.6-5": {
+  "id": "5.6-5",
+  "status": "ready",
+  "statement": "The final review shows, per stream, 'Counted by {field}: {meaning}.' followed when applicable by 'Some of these records can contain data from outside these dates.' (reference-implementation/vendor/display/src/identity/approval-words.ts:924-936). The applicable flag is set only from consent_time_content_may_exceed === true, with the field's meaning carried alongside (reference-implementation/server/auth.ts:5395-5405). Those rows render through renderConsentKinds on the reviewed single-source page, the narrowable single-source page, and the reviewed several-source page (reference-implementation/server/routes/as-consent-ui-helpers.ts:1738-1739), (reference-implementation/server/routes/as-consent-ui-helpers.ts:3492-3492), (reference-implementation/server/routes/as-consent-ui-helpers.ts:3657-3657), (reference-implementation/server/routes/as-consent-ui-helpers.ts:3145-3145).",
+  "reason": "",
+  "src": "s01.txt"
+ },
+ "5.6-6": {
+  "id": "5.6-6",
+  "status": "ready",
+  "statement": "For such a stream the final review pairs the exact bounds 'From {date} (included) up to {date} (not included).' with 'Some of these records can contain data from outside these dates.', so the grant is not presented as limited to data inside the bounds (reference-implementation/vendor/display/src/identity/approval-words.ts:924-936). That wording reaches the reviewed single-source, narrowable single-source, and reviewed several-source final pages through the same per-stream rows (reference-implementation/server/routes/as-consent-ui-helpers.ts:1738-1739), (reference-implementation/server/routes/as-consent-ui-helpers.ts:3492-3492), (reference-implementation/server/routes/as-consent-ui-helpers.ts:3657-3657), (reference-implementation/server/routes/as-consent-ui-helpers.ts:3145-3145).",
+  "reason": "",
+  "src": "s01.txt"
+ },
+ "5.6-8": {
+  "id": "5.6-8",
+  "status": "ready",
+  "statement": "The date-limit wording shows only the exact bounds and what they are counted by, with no relative history label such as 'last 90 days' (reference-implementation/vendor/display/src/identity/approval-words.ts:924-936). The '90 days' label in the same module is an access-duration choice, not a label for a stream's history bounds (reference-implementation/vendor/display/src/identity/approval-words.ts:494-500).",
+  "reason": "",
+  "src": "s01.txt"
+ },
+ "5.6-10": {
+  "id": "5.6-10",
+  "status": "ready",
+  "statement": "For a continuous stream with a start bound and no end bound, the final review says \u201cFrom <date> (included) onward, with new records as they arrive.\u201d (reference-implementation/vendor/display/src/identity/approval-words.ts:918-936). The single-source final review sets the continuous flag from the reviewed access mode and renders those date lines in its read section, whether or not the owner could narrow the request first (reference-implementation/server/routes/as-consent-ui-helpers.ts:3430-3448). The several-source final review does the same per source from each card's access mode (reference-implementation/server/routes/as-consent-ui-helpers.ts:2998-3010). Both reach the wording through the shared type rows, not only through narrowing controls (reference-implementation/server/routes/as-consent-ui-helpers.ts:1732-1756).",
+  "src": "s02.txt"
+ },
+ "5.6-11": {
+  "id": "5.6-11",
+  "status": "ready",
+  "statement": "The same final-review date line names a fixed start, \u201cFrom <date> (included) onward, with new records as they arrive.\u201d, and contains no rolling or relative-window label (reference-implementation/vendor/display/src/identity/approval-words.ts:918-936). That wording is what the single-source reviewed page renders in its read section (reference-implementation/server/routes/as-consent-ui-helpers.ts:3484-3492). The several-source reviewed page renders the same shared type rows per source (reference-implementation/server/routes/as-consent-ui-helpers.ts:3132-3145).",
+  "src": "s02.txt"
+ },
+ "5.6-12": {
+  "id": "5.6-12",
+  "status": "ready",
+  "statement": "For a continuous stream that has a date bound, the final review adds \u201cThe app can see when a record leaves these dates because its own date changed.\u201d (reference-implementation/vendor/display/src/identity/approval-words.ts:918-936). The single-source reviewed page passes its reviewed access mode as the continuous flag into those date lines (reference-implementation/server/routes/as-consent-ui-helpers.ts:3430-3448). The several-source reviewed page passes each card's access mode the same way (reference-implementation/server/routes/as-consent-ui-helpers.ts:2998-3010). No such sentence is produced for a stream with neither a start nor an end bound (reference-implementation/vendor/display/src/identity/approval-words.ts:918-924).",
+  "src": "s02.txt"
+ },
+ "6.R1030-2": {
+  "id": "6.R1030-2",
+  "status": "not-ready",
+  "reason": "Gap: with no display name (client_display.name absent or blank), buildConsentClientDisplay sets nameNotice \u201cThis app did not provide a name.\u201d (reference-implementation/server/routes/as-consent-ui-helpers.ts:2362-2374), consentTrustFacts then passes name:null to the identity section (reference-implementation/server/routes/as-consent-ui-helpers.ts:1631-1638), and approvalIdentity renders \u201cAn app that gave no name.\u201d instead of the client_id (reference-implementation/vendor/display/src/identity/approval-words.ts:381-385). This identity section is what both final reviews show, single (reference-implementation/server/routes/as-consent-ui-helpers.ts:3487-3492) and several-source (reference-implementation/server/routes/as-consent-ui-helpers.ts:3140-3145); the client_id itself appears on those pages only inside the collapsed \u201cExact approval facts\u201d details as \u201cClient ID: \u2026\u201d, not as the requester identity (reference-implementation/server/routes/as-consent-ui-helpers.ts:2511-2526). A provided name is shown (\u201cSays it is <name>.\u201d or with verified/set-up wording, reference-implementation/vendor/display/src/identity/approval-words.ts:415-421), so only the no-name fallback fails. Smallest change: when there is no display name, render the client_id in the identity section of both final reviews as the requester identity.",
+  "src": "s02.txt"
+ },
+ "6.L1032-1": {
+  "id": "6.L1032-1",
+  "status": "ready",
+  "statement": "A domain-verified client is shown distinctly on final review as \"<name> \u00b7 verified at <host>\", and a locally set-up client as \"<name> \u00b7 set up on this server\" (reference-implementation/vendor/display/src/identity/approval-words.ts:415-420). With no such signal the name is only claimed, as \"Says it is <name>.\", with the warning \"Approve only if you started this yourself a moment ago.\" and no literal unverified badge (reference-implementation/vendor/display/src/identity/approval-words.ts:58-59). That identity block serves single-source final, narrowable single, and several-source final review (reference-implementation/server/routes/as-consent-ui-helpers.ts:3486-3493). Test reference-implementation/test/consent-trust-copy.test.ts checks verified wording and one unverified warning (reference-implementation/test/consent-trust-copy.test.ts:42-63).",
+  "reason": "",
+  "src": "s03.txt"
+ },
+ "6.R1051-2": {
+  "id": "6.R1051-2",
+  "status": "ready",
+  "statement": "Commitments render in a block headed \"What this app says it will do\", under the eyebrow \"The app says\", ending \"These are the app's own claims, not enforced by your server.\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2450-2463). That eyebrow is distinct from \"Your server enforces\" and \"Your server describes\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2213-2237). Single-source final review, narrowable or not, puts it in the identity section (reference-implementation/server/routes/as-consent-ui-helpers.ts:3486-3493). Several-source final review keeps each block separate likewise, but inside collapsed Technical details (reference-implementation/server/routes/as-consent-ui-helpers.ts:3112-3128). Test security-consent-authorship-classes.test.ts pins this (reference-implementation/test/security-consent-authorship-classes.test.ts:4-15).",
+  "reason": "",
+  "src": "s03.txt"
+ },
+ "6.R1053-1": {
+  "id": "6.R1053-1",
+  "status": "ready",
+  "statement": "Commitments are normalized by keeping exactly the non-empty strings the page renders, with no rewriting (reference-implementation/server/auth.ts:5185-5193). They are bound as client_claims, beside the client identity, into the single-source approval artifact whose canonical JSON is digested into the review revision (reference-implementation/server/auth.ts:5315-5336). The several-source artifact binds each source's client_claims the same way before its digest and revision are computed (reference-implementation/server/auth.ts:5443-5465). Retained consent evidence preserves the commitments with attributed_to naming the client (reference-implementation/server/grant-consent-evidence.ts:60-68). Approval takes its enforceable streams from resolved_streams, a separate artifact member from client_claims (reference-implementation/server/auth.ts:5553-5561).",
+  "reason": "",
+  "src": "s03.txt"
+ },
+ "6.R1069-1": {
+  "id": "6.R1069-1",
+  "status": "not-ready",
+  "statement": "",
+  "reason": "Gap on the single-source final review page itself: its Technical details put client-authored display name and client/logo/policy/terms URIs (reference-implementation/server/routes/as-consent-ui-helpers.ts:2480-2488) inside a \"protocol\" / \"Your server enforces\" block (reference-implementation/server/routes/as-consent-ui-helpers.ts:3504-3513), put declaration version/digest/publisher facts in another protocol block (reference-implementation/server/routes/as-consent-ui-helpers.ts:3514-3519), and put protocol-enforced access mode, minimums and retention (reference-implementation/server/routes/as-consent-ui-helpers.ts:2558-2572) inside a \"client\" / \"The app says\" block (reference-implementation/server/routes/as-consent-ui-helpers.ts:3520-3525). The main surface does separate the categories, but these final-page blocks misattribute them. Smallest change: split those technical lists by authorship \u2014 client display facts to client, access/retention/minimums to protocol, declaration facts to manifest \u2014 reusing the existing authorship blocks.",
+  "src": "s03.txt"
+ },
+ "6.R1069-2": {
+  "id": "6.R1069-2",
+  "status": "not-ready",
+  "statement": "",
+  "reason": "The final review distinguishes client claims (\"What this app says it will do\" / \"These are the app's own claims, not enforced by your server.\", reference-implementation/server/routes/as-consent-ui-helpers.ts:2450-2463; single final :3489, batch final technical :3124) and declaration labels (data-authorship=\"manifest\", :1754) from protocol duration (data-authorship=\"protocol\", :1682-1686), for narrowable and non-narrowable requests alike because both end at the reviewed page (:3337-3346). But there are only three authorship classes - \"Your server enforces\", \"Your server describes\", \"The app says\" (:2213-2219) - so structured policy declarations have no class of their own: on the single final page purpose code/description, access mode, selection preset, minimums and retention are all rendered under \"client\" (:3520-3525, facts at :2554-2573), while on the batch final page the same selection facts are mixed untagged with source-declaration facts in one key-value list (:3118-3126). Smallest change: add a distinct structured-policy authorship class/eyebrow and render purpose/retention/access-mode/minimum facts under it, separate from protocol-enforced terms and free-text client claims, on both final pages, with a final-page test.",
+  "src": "s04.txt"
+ },
+ "6.11-14": {
+  "id": "6.11-14",
+  "status": "ready",
+  "statement": "When a selection names a time_range, resolution rejects the request if the stream declares no consent_time_field (reference-implementation/server/core-source-authorization.ts:294-304). A wildcard time_range is expanded onto every declared stream and validated per stream, so one stream without that field rejects the whole request rather than being silently broadened (reference-implementation/server/core-source-authorization.ts:414-441). The rejection carries code source.authorization_details_invalid (reference-implementation/server/core-source-authorization.ts:110-136), which the PAR route maps to invalid_authorization_details (reference-implementation/server/routes/as-par.ts:113-116). The test 'wildcard time_range rejects, naming a stream without consent_time_field' checks this rejection (reference-implementation/test/core-wildcard-selection-constraints.test.ts:165-185).",
+  "reason": "",
+  "src": "s04.txt"
+ },
+ "6.11-17": {
+  "id": "6.11-17",
+  "status": "not-ready",
+  "statement": "",
+  "reason": "Wrong-type/invalid bounds and since-not-before-until are rejected (reference-implementation/server/core-source-authorization.ts:280-308), but no readable line rejects a time_range with no bound: for a stream with a consent_time_field, time_range:{} passes requireBoundsOfFieldType (both bounds undefined, :280-291) and resolveTimeConstraint returns a constraint with neither since nor until (:294-315). The only earlier gates are the vendored contract schema/semantics calls (reference-implementation/server/core-source-authorization.ts:518-552), whose definitions are not in the readable source, so a no-bound rejection cannot be verified from the code. Smallest change: reject in resolveTimeConstraint when neither since nor until is present, and add a test that time_range:{} returns invalid_authorization_details.",
+  "src": "s04.txt"
+ },
+ "6.R1202-1": {
+  "id": "6.R1202-1",
+  "status": "ready",
+  "statement": "Each bound is held to the format declared for the stream's consent_time_field, and a missing or non-date/date-time field format fails closed (reference-implementation/server/core-source-authorization.ts:263-291). A date field accepts only a full-date and a date-time field only an RFC 3339 date-time with a zone, each naming a real calendar day (reference-implementation/server/record-filters.ts:333-348). Accepted bounds are stored exactly as sent, with no conversion or rounding of the wire spelling (reference-implementation/server/core-source-authorization.ts:309-315).",
+  "reason": "",
+  "src": "s04.txt"
+ },
+ "6.12-5": {
+  "id": "6.12-5",
+  "status": "ready",
+  "statement": "Source resolution runs inside an owner-only wrapper that marks access_denied, invalid_request and source.authorization_details_invalid refusals as owner-only (reference-implementation/server/auth.ts:1233-1253). An unknown or unaccepted source therefore stages an unmet request through the same staging path as a met request instead of returning a malformed-details error to the app (reference-implementation/server/auth.ts:2129-2146). Instance eligibility is not resolved at initiation; it is resolved only with the reviewing owner's subject id (reference-implementation/server/auth.ts:10255-10276).",
+  "reason": "",
+  "src": "s05.txt"
+ },
+ "6.12-6": {
+  "id": "6.12-6",
+  "status": "ready",
+  "statement": "When initiation hits an owner-only refusal, the server stages an unmet request carrying the refusal code and message for the owner and returns the staged result (reference-implementation/server/auth.ts:8415-8488). The reason is shown only on the owner-session consent page as an unmet-request page (reference-implementation/server/routes/as-consent.ts:936-957). Eligibility for a single-source review is resolved with the owner's subject id inside that review (reference-implementation/server/auth.ts:10255-10276), and for a several-source batch likewise per entry (reference-implementation/server/auth.ts:9650-9667).",
+  "reason": "",
+  "src": "s05.txt"
+ },
+ "6.12-23": {
+  "id": "6.12-23",
+  "status": "ready",
+  "statement": "At the pushed-request endpoint, client authentication and registration checks run first, then the request is staged through the same grant initiation and answered only with request_uri and expires_in (reference-implementation/server/routes/as-par.ts:134-181). The authorize entry point stages through the same initiation, sending even an unknown connector to review like any other request (reference-implementation/server/routes/as-authorize.ts:782-792). Owner-state refusals inside that shared initiation stage an unmet request rather than returning an owner-interaction error (reference-implementation/server/auth.ts:8415-8488).",
+  "reason": "",
+  "src": "s05.txt"
+ },
+ "6.12-32": {
+  "id": "6.12-32",
+  "status": "ready",
+  "statement": "Instance eligibility is resolved during final review with the owner's subject id, for single-source (reference-implementation/server/auth.ts:10255-10276) and several-source requests alike (reference-implementation/server/auth.ts:9650-9667). A refusal there is marked owner-only and rendered as the unmet-request page on the owner-session consent surface (reference-implementation/server/routes/as-consent.ts:936-957). The result returned to the app on denial is only access_denied with the generic description 'The owner denied the request', naming no instance or reason (reference-implementation/server/routes/as-consent.ts:1225-1240).",
+  "reason": "",
+  "src": "s05.txt"
+ },
+ "6.16-15": {
+  "id": "6.16-15",
+  "status": "ready",
+  "statement": "Final review states, name substituted: \u201cThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\u201d (reference-implementation/vendor/display/src/identity/approval-words.ts:734-735). It renders outside the fold on narrowable and reviewed single-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3656-3657; reference-implementation/server/routes/as-consent-ui-helpers.ts:3491) and selectable and reviewed several-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3285; reference-implementation/server/routes/as-consent-ui-helpers.ts:3144), via summary.slice(1) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3905-3910).",
+  "src": "s06.txt"
+ },
+ "6.16-16": {
+  "id": "6.16-16",
+  "status": "ready",
+  "statement": "That sentence distinguishes independent recipients from the client's own services: \u201cnot allowed to pass your data to anyone else, apart from services working on its behalf\u201d (reference-implementation/vendor/display/src/identity/approval-words.ts:734-735). It renders outside the fold on narrowable and reviewed single-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3656-3657; reference-implementation/server/routes/as-consent-ui-helpers.ts:3491) and selectable and reviewed several-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3285; reference-implementation/server/routes/as-consent-ui-helpers.ts:3144), via summary.slice(1) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3905-3910).",
+  "src": "s06.txt"
+ },
+ "6.16-17": {
+  "id": "6.16-17",
+  "status": "ready",
+  "statement": "Final review calls it an agreed duty, not prevention: \u201cThis is a rule it agrees to; DataConnect cannot prevent it.\u201d (reference-implementation/vendor/display/src/identity/approval-words.ts:734-735). It renders outside the fold on narrowable and reviewed single-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3656-3657; reference-implementation/server/routes/as-consent-ui-helpers.ts:3491) and selectable and reviewed several-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3285; reference-implementation/server/routes/as-consent-ui-helpers.ts:3144), via summary.slice(1) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3905-3910).",
+  "src": "s06.txt"
+ },
+ "6.R1286-1": {
+  "id": "6.R1286-1",
+  "status": "ready",
+  "statement": "Final review states \u201cThis app may keep what it has already read.\u201d plus retention/no-limit wording (reference-implementation/vendor/display/src/identity/approval-words.ts:713-714; reference-implementation/vendor/display/src/identity/approval-words.ts:860-868). Its collapsed fold \u201cWhat happens to data it has read\u201d lists post-access use, deletion/delivery limits, outage, erasure scope/exceptions, stated limits and app-side deletion (reference-implementation/vendor/display/src/identity/approval-words.ts:739-753; reference-implementation/server/routes/as-consent-ui-helpers.ts:3905-3910). It appears on narrowable/reviewed single-source and selectable/reviewed several-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3656-3657; reference-implementation/server/routes/as-consent-ui-helpers.ts:3491; reference-implementation/server/routes/as-consent-ui-helpers.ts:3285; reference-implementation/server/routes/as-consent-ui-helpers.ts:3144).",
+  "src": "s06.txt"
+ },
+ "6.R1288-1": {
+  "id": "6.R1288-1",
+  "status": "ready",
+  "statement": "The final review says, in its held-data details, \"<app> may keep using data it received for the approved purpose after access ends. You can ask it to delete that data at any time.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:738-739). The wording is for ordinary grants, which this server issues without processing permission (reference-implementation/vendor/display/src/identity/approval-words.ts:728-729). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3144-3144) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3285-3285) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3491-3491) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3656-3657), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:3905-3910).",
+  "reason": "",
+  "src": "s07.txt"
+ },
+ "6.R1290-1": {
+  "id": "6.R1290-1",
+  "status": "ready",
+  "statement": "With no stated limit the final review says \"<app> states no limit for keeping your data. It may keep the data until it receives a deletion request.\"; with a limit it states the duration and any delete/anonymize promise, noting DataConnect cannot enforce it (reference-implementation/vendor/display/src/identity/approval-words.ts:856-868). Single-source pages pass the request retention into that sentence (reference-implementation/server/routes/as-consent-ui-helpers.ts:3491-3491) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3656-3656), and several-source pages build it per source card (reference-implementation/server/routes/as-consent-ui-helpers.ts:3040-3051) for both batch final reviews (reference-implementation/server/routes/as-consent-ui-helpers.ts:3144-3144) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3285-3285).",
+  "reason": "",
+  "src": "s07.txt"
+ },
+ "6.R1291-1": {
+  "id": "6.R1291-1",
+  "status": "ready",
+  "statement": "The final review held-data details say \"<app> may keep using data it received for the approved purpose after access ends. You can ask it to delete that data at any time.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:738-739). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3144-3144) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3285-3285) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3491-3491) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3656-3657), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:3905-3910).",
+  "reason": "",
+  "src": "s07.txt"
+ },
+ "6.R1292-1": {
+  "id": "6.R1292-1",
+  "status": "ready",
+  "statement": "The final review held-data details say \"<app> learns of a deletion request made here only when it next gets an answer from this server. While running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:740-741). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3144-3144) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3285-3285) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3491-3491) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3656-3657), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:3905-3910).",
+  "reason": "",
+  "src": "s07.txt"
+ },
+ "6.R1293-1": {
+  "id": "6.R1293-1",
+  "status": "ready",
+  "statement": "The final review held-data details say \"<app> may fail to get an answer when it checks. There is no maximum delay before it learns of your request.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:742-743). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3144-3144) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3285-3285) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3491-3491) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3656-3657), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:3905-3910).",
+  "reason": "",
+  "src": "s08.txt"
+ },
+ "6.R1294-1": {
+  "id": "6.R1294-1",
+  "status": "ready",
+  "statement": "The final review held-data details say \"<app> does not check while it is not running. It learns of your request only when it next runs and gets an answer.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:744-745). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3144-3144) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3285-3285) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3491-3491) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3656-3657), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:3905-3910).",
+  "reason": "",
+  "src": "s08.txt"
+ },
+ "6.R1297-1": {
+  "id": "6.R1297-1",
+  "status": "ready",
+  "statement": "The final review held-data details say \"Deleting data from <app> covers everything it received, what it derives from it, processors\u2019 copies and backups. Exceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:748-749). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3144-3144) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3285-3285) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3491-3491) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3656-3657), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:3905-3910).",
+  "reason": "",
+  "src": "s08.txt"
+ },
+ "6.R1298-1": {
+  "id": "6.R1298-1",
+  "status": "ready",
+  "statement": "The final review held-data details say \"<app> must still follow any stated time limit for keeping data. You can decline access if no limit is stated.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:750-751). The stated limit or its absence is itself shown on single-source final reviews (reference-implementation/server/routes/as-consent-ui-helpers.ts:3491-3491) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3656-3656) and per source on several-source final reviews (reference-implementation/server/routes/as-consent-ui-helpers.ts:3040-3051) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3144-3144) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3285-3285), with the no-limit wording at (reference-implementation/vendor/display/src/identity/approval-words.ts:860-862).",
+  "reason": "",
+  "src": "s08.txt"
+ },
+ "6.R1299-1": {
+  "id": "6.R1299-1",
+  "status": "ready",
+  "statement": "The final review shows, in its held-data details, the exact wording \u201cIf <app> offers deletion, choosing it there binds it at once as an instruction. This is not instant physical deletion.\u201d, with the app name substituted (reference-implementation/vendor/display/src/identity/approval-words.ts:752-753). That disclosure is rendered on the reviewed single-source page and on the narrowable single-source page (reference-implementation/server/routes/as-consent-ui-helpers.ts:3491-3491) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3656-3656). It is likewise rendered on the reviewed several-source page and on the narrowable several-source page (reference-implementation/server/routes/as-consent-ui-helpers.ts:3144-3144) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3285-3285).",
+  "src": "s09.txt"
+ },
+ "7-1398-5": {
+  "id": "7-1398-5",
+  "status": "ready",
+  "statement": "An instance handle is an HMAC over the kind, issuer, client sector, subject id, and stored instance id, with no source or stream in the input, so one instance keeps one handle in every stream of its source and different stored instances get different handles across sources (reference-implementation/server/pairwise-identity.ts:706-735). The sector defaults to the individual client, as oauth-client:<clientId>, and is shared only for a verified OIDC sector host (reference-implementation/server/pairwise-as-context.ts:296-306). Lookup and storage are keyed by issuer, sector, kind, subject, and internal instance id in both PostgreSQL and SQLite, so the same scoped handle is returned rather than a new one minted (reference-implementation/server/pairwise-identity.ts:806-830) (reference-implementation/server/pairwise-identity.ts:890-905).",
+  "src": "s09.txt"
+ },
+ "7.2-10": {
+  "id": "7.2-10",
+  "status": "ready",
+  "statement": "Final review renders client claims from the reviewed artifact itself, for a single source and per source in a several-source review, as a client-authored block (reference-implementation/server/routes/as-consent-ui-helpers.ts:3489-3489) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3124-3124). Normalization keeps the exact commitment strings, dropping only non-strings and blank entries without trimming (reference-implementation/server/auth.ts:5185-5193). The single-source artifact binds those claims beside the client display, client id, and registration mode, and its revision is the digest of that canonical artifact (reference-implementation/server/auth.ts:5195-5198) (reference-implementation/server/auth.ts:5316-5335). The several-source artifact binds the same normalized claims per source under the same client identity and digest revision (reference-implementation/server/auth.ts:5438-5466).",
+  "src": "s09.txt"
+ },
+ "7.2-14": {
+  "id": "7.2-14",
+  "status": "ready",
+  "statement": "The approval-review artifact, including its client claims and display-value bindings, is persisted with its revision and digest in both PostgreSQL and SQLite (reference-implementation/server/auth.ts:5482-5515). Retained-evidence projection preserves the exact commitments with attribution to the displayed client name or, failing that, the client id (reference-implementation/server/grant-consent-evidence.ts:60-68). It also preserves display_values and earlier_display_values as id, language, and exact value rows, for single-source and approved several-source reviews alike (reference-implementation/server/grant-consent-evidence.ts:39-47) (reference-implementation/server/grant-consent-evidence.ts:93-103).",
+  "src": "s09.txt"
+ },
+ "7.4-2b": {
+  "id": "7.4-2b",
+  "status": "ready",
+  "statement": "Subject, grantor and instance are the only identity kinds accepted (reference-implementation/server/pairwise-identity.ts:135-148). Each handle is a deterministic HMAC-SHA256 over kind, issuer, client sector and internal identifier, plus the subject identifier for instances (reference-implementation/server/pairwise-identity.ts:697-735). On PostgreSQL an already-stored handle for that issuer, sector, kind, subject and internal identifier is returned as-is, and a new one is inserted with ON CONFLICT DO NOTHING then re-read (reference-implementation/server/pairwise-identity.ts:806-872). SQLite follows the same stored lookup, conflict-ignoring insert and re-read, so a client sector keeps the stored value (reference-implementation/server/pairwise-identity.ts:890-936).",
+  "reason": "",
+  "src": "s10.txt"
+ },
+ "7.12-2": {
+  "id": "7.12-2",
+  "status": "ready",
+  "statement": "The per-grant ending review attaches the delete statements to that grant's delete option (reference-implementation/operations/as-owner-endings/index.ts:155-163). The owner is told \"Your request covers all data [app] received under this access, what it derives from that data, and the copies its processors and backups hold\" and \"Some copies may remain: legally required copies, only for that obligation; parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and copies [app] acquired independently, under another permission that still allows them\" (reference-implementation/vendor/display/src/identity/approval-words.ts:786-797). It also says the app \"must stop using the data as soon as it can and delete it within 30 days\" once it receives the request (reference-implementation/vendor/display/src/identity/approval-words.ts:843-848).",
+  "reason": "",
+  "src": "s10.txt"
+ },
+ "7.12-3": {
+  "id": "7.12-3",
+  "status": "not-ready",
+  "statement": "",
+  "reason": "Gap: the keep terms say only \"[app] may keep the data it already has and use it only for the approved purpose. You can ask it to delete that data at any time\", plus the no-onward-sharing sentence and retention sentences (reference-implementation/vendor/display/src/identity/approval-words.ts:837-842), and these are what the per-grant ending review shows for keep (reference-implementation/operations/as-owner-endings/index.ts:155-162). They never state that the existing copy stays usable under the old grant's surviving-use terms, nor that this includes data the new grant does not cover; neither old grant nor new grant is named. Smallest change: add one sentence to the keep terms in approvalEndingTerms stating the copy from the old grant, including data the new grant does not cover, remains usable only under the old grant's surviving-use terms.",
+  "src": "s10.txt"
+ },
+ "7.22-7": {
+  "id": "7.22-7",
+  "status": "ready",
+  "statement": "The recovery review states exactly: \"This lets the app look up whether the permissions below have ended, report that it erased the data, and send in an erasure request for them. It gives no read or processing authority: the app can't see or use any of your data through it.\" (reference-implementation/server/stores/lifecycle-recovery-review.ts:57-58). That statement is rendered on the recovery disclosure surface above the listed grants (reference-implementation/server/stores/lifecycle-recovery-review.ts:89-94) and is also carried as the statement field in the JSON form of the same review (reference-implementation/server/stores/lifecycle-recovery-review.ts:61-76).",
+  "reason": "",
+  "src": "s10.txt"
+ },
+ "7.23-15": {
+  "id": "7.23-15",
+  "status": "not-ready",
+  "statement": "",
+  "reason": "Revoke/end access, then restore an older backup: the AS flushes only the same SQLite store before a non-GET reply (reference-implementation/server/index.ts:5040-5046), while its declared durability has detected_restore_paths=[] and says it does not notice an older restore and removed access can return (reference-implementation/server/access-history-durability.ts:6-21). No evidence outside that history is durably advanced before acknowledgement. Smallest change: declare a mechanism (external monotonic loss-detection evidence or restore-time invalidation of affected grants), durably advance/record it before acknowledging a terminal event, and fail closed until currency is established.",
+  "src": "s11.txt"
+ },
+ "8.3-11": {
+  "id": "8.3-11",
+  "status": "ready",
+  "statement": "At issuance the AS freezes each stream's schema-required set from the retained declaration into the issued stream grant, including an empty set (reference-implementation/server/core-source-authorization.ts:762-788). Introspection returns that grant's streams inside authorization_details (reference-implementation/server/source-introspection-context.ts:226-250), and the resource side rebuilds its grant from that detail's streams (reference-implementation/server/source-introspection-context.ts:105-124). Client projection adds only the grant's frozen required_fields and never derives them from the current declaration (reference-implementation/operations/read-projection.ts:17-42). The test 'introspection hands the resource server the same required_fields the client was issued' checks the introspection value (reference-implementation/test/grant-required-fields.test.ts:46-60).",
+  "reason": "",
+  "src": "s11.txt"
+ },
+ "8.10-8": {
+  "id": "8.10-8",
+  "status": "not-ready",
+  "statement": "",
+  "reason": "For a client grant limited to stream A (or narrower resources/time/fields), a succeeded connector run for the instance that covered only other data still sets last_success_at: readRsFreshness receives only audience, connector, instance ids, person and now, with no stream or grant scope (reference-implementation/server/rs-freshness.ts:41-49), and returns the latest succeeded run for that instance (reference-implementation/server/rs-freshness.ts:72-80); callers pass only the stream's instance ids (reference-implementation/server/routes/rs-read.ts:2464-2475). Relevance to the authorized scope therefore cannot be established, yet the value is not null. Smallest change: pass stream and grant scope and count only operations proven relevant to it, otherwise return null.",
+  "src": "s11.txt"
+ },
+ "8.L2234a": {
+  "id": "8.L2234a",
+  "status": "not-ready",
+  "statement": "",
+  "reason": "A client-token list/aggregate request with filter[field]=value under a 0.2.0 grant whose stream froze filter_fields is not rejected: validateClientListFilters passes that stream through (reference-implementation/server/routes/rs-read.ts:220-231) and rejectUnsupportedClientQuery omits the filter rejection when streamGrant.filter_fields exists (reference-implementation/server/record-filters.ts:92-117). This contradicts rejection of any exact/range filter[...] regardless of declaration. Smallest change: reject every client filter[...] with HTTP 400 invalid_request before consulting SourceDeclaration/serving metadata, removing the frozen filter_fields exception (or obtain a spec change).",
+  "src": "s11.txt"
+ },
+ "8.17-9": {
+  "id": "8.17-9",
+  "status": "ready",
+  "statement": "Absent or exactly 0.1 selects 0.1 and tags the response, while any other valid token is parked with code unsupported_version and no contract selected (reference-implementation/server/index.ts:2746-2767). After authentication that parked refusal returns HTTP 400 with that code, so the request is not served under a substituted identifier (reference-implementation/server/index.ts:2772-2778). The test 'PDPP-Version negotiation and the unsupported_version 400 envelope' checks mismatched, omitted, exact, 0.1.0 and v0.1 values (reference-implementation/test/error-code-unsupported-version.test.ts:78-115).",
+  "reason": "",
+  "src": "s12.txt"
+ },
+ "8.L2498c": {
+  "id": "8.L2498c",
+  "status": "ready",
+  "statement": "The server defines one Core contract identifier, CORE_API_VERSION = \"0.1\", and no second identifier is selected in the negotiation code (reference-implementation/server/index.ts:2736-2752). A different valid token receives unsupported_version rather than being served as 0.1 (reference-implementation/server/index.ts:2754-2778). This covers the present single-contract product only; it does not show a future incompatible contract, which would need its own identifier before being served (reference-implementation/server/index.ts:2736-2737).",
+  "reason": "",
+  "src": "s12.txt"
+ },
+ "AS-7a": {
+  "id": "AS-7a",
+  "status": "ready",
+  "statement": "Consent blocks carry data-authorship protocol, manifest or client with eyebrows \"Your server enforces\", \"Your server describes\" and \"The app says\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2213-2237). On the single final review the identity section contains purpose and the claims block headed \"What this app says it will do\" with \"These are the app's own claims, not enforced by your server.\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2450-2462). That final page also separates reviewed client, source declaration, client purpose and approval conditions into protocol/client authorship blocks, and the batch final review renders claims per source (reference-implementation/server/routes/as-consent-ui-helpers.ts:3486-3535). Structured retention is worded as the app promising deletion or anonymisation with \"DataConnect cannot enforce this promise.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:856-869). The test 'security: hosted consent renders the three authorship classes distinctly' checks these classes and the claims disclaimer (reference-implementation/test/security-consent-authorship-classes.test.ts:217-264).",
+  "reason": "",
+  "src": "s12.txt"
+ },
+ "AS-7c": {
+  "id": "AS-7c",
+  "status": "ready",
+  "statement": "Normalization keeps only non-empty string commitments, and single and batch approval artifacts embed that normalized client_claims value before canonical JSON digesting into the review revision (reference-implementation/server/auth.ts:5185-5193). The single artifact digests client_claims at build time and the batch artifact does the same per source (reference-implementation/server/auth.ts:5316-5335). Retained evidence projection returns review_digest plus client_claims commitments with attributed_to (reference-implementation/server/grant-consent-evidence.ts:49-68). Grant materialization inputs list scope, purpose, retention and streams but not client_claims, so claims stay out of the resolved grant shown there (reference-implementation/server/auth.ts:10527-10543).",
+  "reason": "",
+  "src": "s12.txt"
+ },
+ "AS-27b": {
+  "id": "AS-27b",
+  "status": "ready",
+  "statement": "The schema requires `time_range` to carry `since`, `until`, or both, each a date or date-time (reference-implementation/openapi/reference-full.openapi.json:2266-2313). Resolution holds each bound to the consent field's format, refuses an unreal value of that type, and never converts it (reference-implementation/server/core-source-authorization.ts:263-292). A `since` not before `until` is refused in validation and resolution (reference-implementation/server/core-source-authorization.ts:294-315). These failures carry `source.authorization_details_invalid`, returned as `invalid_authorization_details` (reference-implementation/server/routes/as-par.ts:114-116). The test `a bound that is not a real full-date, or not a zoned date-time, is refused when the grant is made` checks invalid bounds (reference-implementation/test/core-time-range-date-field.test.ts:140-165).",
+  "src": "s13.txt"
+ },
+ "AS-28b": {
+  "id": "AS-28b",
+  "status": "ready",
+  "statement": "The final review shows \"From Jan 5, 2026 (included) up to Feb 1, 2026 (not included).\" and \"Counted by Sent on: The day you sent it.\", with declared meaning and no relative label (reference-implementation/vendor/display/src/identity/approval-words.ts:918-941). It adds \"Some of these records can contain data from outside these dates.\" when declared, and for continuous grants \"The app can see when a record leaves these dates because its own date changed.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:935-940). These lines render in type rows on reviewed/narrowable single and several-source final pages, including narrowable source cards (reference-implementation/server/routes/as-consent-ui-helpers.ts:1732-1762). The test `a date range says which end counts and what the date means` checks it (reference-implementation/test/approval-time-limits.test.ts:10-16).",
+  "src": "s13.txt"
+ },
+ "AS-29a": {
+  "id": "AS-29a",
+  "status": "ready",
+  "statement": "Each client registers in its own sector, `oauth-client:` plus its client ID (reference-implementation/server/pairwise-as-context.ts:212-228). Handles are HMAC-SHA256 digests over issuer, sector, and internal ID, so one person or instance gets a different handle per client (reference-implementation/server/pairwise-identity.ts:706-735). The client-visible grant replaces `subject.id`, each `grantors[].id`, and stream instance IDs with those handles (reference-implementation/server/pairwise-identity.ts:1138-1186). No ID Token issuance was found in the server, so there is no ID Token `sub` to differ (reference-implementation/server/pairwise-as-bindings.ts:321-345).",
+  "src": "s13.txt"
+ },
+ "AS-30e": {
+  "id": "AS-30e",
+  "status": "ready",
+  "statement": "A malformed `minimum` is refused in request validation when empty, carrying other members, naming duplicate or wildcard fields, or lacking both valid ordered time bounds (reference-implementation/server/core-source-authorization.ts:318-341). That refusal uses `source.authorization_details_invalid`, returned as `invalid_authorization_details` by the OAuth bindings (reference-implementation/server/routes/as-authorize.ts:200-202). At approval an unmet minimum drops an optional stream but throws `access_denied` for a required stream (reference-implementation/server/auth.ts:3048-3071).",
+  "src": "s13.txt"
+ },
+ "AS-31a": {
+  "id": "AS-31a",
+  "status": "ready",
+  "statement": "The server keeps no standing terms for an app and names the request itself as the recipient terms (reference-implementation/server/grant-consent-evidence.ts:5-7). Single and batch approval artifacts take purpose_code, purpose_description and retention from the current request selection, with retention null when unstated (reference-implementation/server/auth.ts:5322-5325) (reference-implementation/server/auth.ts:5451-5454). Retained consent evidence records recipient_terms with that request-terms id, the declaration version, and the purpose and retention values (reference-implementation/server/grant-consent-evidence.ts:86-91).",
+  "reason": "",
+  "src": "s14.txt"
+ },
+ "AS-31c": {
+  "id": "AS-31c",
+  "status": "not-ready",
+  "statement": "",
+  "reason": "Envelope-identifier disclosure appears only beside field choices: in narrowing field controls at reference-implementation/server/routes/as-consent-ui-helpers.ts:2843-2858 and in picker scope field controls at reference-implementation/server/routes/as-consent-ui-helpers.ts:3758-3762. The final reviewed single page (reference-implementation/server/routes/as-consent-ui-helpers.ts:3470-3491) and reviewed batch page (reference-implementation/server/routes/as-consent-ui-helpers.ts:3144-3144) render held-data disclosure but no recordIdentifierDisclosure, so a non-narrowable request may never show it. Smallest change: render recordIdentifierDisclosure on both final review pages (single and batch, narrowable or not).",
+  "src": "s14.txt"
+ },
+ "AS-34c": {
+  "id": "AS-34c",
+  "status": "ready",
+  "statement": "Shown declaration values are collected as id, chosen language tag and exact trimmed string for the source name, stream labels and time-field meanings (reference-implementation/server/auth.ts:5256-5272). They enter the single approval artifact as display_values, with earlier-step values separately as earlier_display_values, and the artifact digest and revision are computed over that canonical artifact (reference-implementation/server/auth.ts:5290-5302) (reference-implementation/server/auth.ts:5329-5335); batch sources do the same (reference-implementation/server/auth.ts:5458-5466). Retained consent evidence copies each display_values and earlier_display_values row's id, language and value unchanged (reference-implementation/server/grant-consent-evidence.ts:93-103).",
+  "reason": "",
+  "src": "s14.txt"
+ },
+ "AS-45": {
+  "id": "AS-45",
+  "status": "ready",
+  "statement": "Final review shows, in exact words, \"Removing access stops new reads.\" and that the app \"may keep what it has already read\" (reference-implementation/vendor/display/src/identity/approval-words.ts:713-715), plus \"may keep using data it received for the approved purpose after access ends. You can ask it to delete that data at any time.\" with deletion-delivery limits and exceptions (reference-implementation/vendor/display/src/identity/approval-words.ts:728-756). This held-data disclosure is rendered on the reviewed single final page and the non-reviewed single page (reference-implementation/server/routes/as-consent-ui-helpers.ts:3491-3491) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3656-3656) and on reviewed and non-reviewed batch pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3144-3144) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3285-3285), through renderFinalHeldDataDisclosure (reference-implementation/server/routes/as-consent-ui-helpers.ts:3905-3910).",
+  "reason": "",
+  "src": "s14.txt"
+ },
+ "AS-53c": {
+  "id": "AS-53c",
+  "status": "ready",
+  "statement": "Approval resolves eligible streams first and only the retained eligible set is projected into the grant, so an optional stream with no eligible account or an unmet optional minimum is filtered out rather than approved (reference-implementation/server/auth.ts:3037-3044) (reference-implementation/server/auth.ts:3055-3068). A required stream missing from the eligible set, or a required stream whose minimum is unmet, throws access_denied (reference-implementation/server/auth.ts:3048-3065). Malformed or unsupported authorization details keep the OAuth error name invalid_authorization_details at the pushed-request boundary, preserving the original message and fields, as checked by test/as-par-error-mapping.test.ts (reference-implementation/server/routes/as-par.ts:218-231). The direct authorize route maps the same internal invalid-details code to invalid_authorization_details rather than a generic error (reference-implementation/server/routes/as-authorize.ts:202-205).",
+  "reason": "",
+  "src": "s15.txt"
+ },
+ "AS-56a": {
+  "id": "AS-56a",
+  "status": "ready",
+  "statement": "The final review page states exactly: \"<app> is not allowed to pass your data to anyone else, apart from services working on its behalf. This is a rule it agrees to; DataConnect cannot prevent it.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:728-736). That sentence is rendered unconditionally in the decision terms of the single-source final review and of the several-source batch final review, so it appears whether or not the owner could narrow the request earlier (reference-implementation/server/routes/as-consent-ui-helpers.ts:3488-3492) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3140-3145). The renderer takes the second summary sentence from the held-data disclosure for the final page (reference-implementation/server/routes/as-consent-ui-helpers.ts:3905-3911).",
+  "reason": "",
+  "src": "s15.txt"
+ },
+ "AS-56b": {
+  "id": "AS-56b",
+  "status": "ready",
+  "statement": "The final review wording distinguishes independent recipients from parties acting for the client by excepting only \"services working on its behalf\" from the ban on passing data to \"anyone else\" (reference-implementation/vendor/display/src/identity/approval-words.ts:733-736). The same wording is used on the single-source and several-source final review pages through the shared final held-data renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:3488-3492) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3140-3145).",
+  "reason": "",
+  "src": "s15.txt"
+ },
+ "AS-56c": {
+  "id": "AS-56c",
+  "status": "ready",
+  "statement": "The final review does not claim technical prevention: it says \"This is a rule it agrees to; DataConnect cannot prevent it.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:733-736). Ordinary grants are issued without processing permission, and any non-empty or non-array processing_permissions value is rejected outright with no substitution or fallback to ordinary access, while an empty set is treated as ordinary access (reference-implementation/server/core-source-authorization.ts:485-492). The test \"processing permissions fail closed before consent, while an empty set permits ordinary access\" in test/security-consent-risk-disclosure.test.ts checks this rejection.",
+  "reason": "",
+  "src": "s15.txt"
+ },
+ "RS-9a-lookup-order": {
+  "id": "RS-9a-lookup-order",
+  "status": "not-ready",
+  "statement": "",
+  "reason": "A client-token list/aggregate read whose grant stream has frozen filter_fields is not rejected: rejectUnsupportedClientQuery omits filter from unsupported keys when streamGrant.filter_fields exists (reference-implementation/server/record-filters.ts:97-117), and validateClientListFilters then parses/compiles client filters against that frozen stream (reference-implementation/server/routes/rs-read.ts:225-268). Exact input: client token, filter[name]=Ada or filter[received_at][gte]=2026-01-01T00:00:00Z, on a stream grant with filter_fields; it proceeds instead of 400 invalid_request before current declaration metadata. The named test client-filter-rejection.test.ts:16-28 covers only the no-frozen-stream rejection. Smallest change: reject client filter[...] unconditionally before metadata/frozen-stream compilation (owner-token path unchanged), and add a frozen-grant exact+range 400 test.",
+  "src": "s16.txt"
+ },
+ "P3-1": {
+  "id": "P3-1",
+  "status": "not-ready",
+  "statement": "",
+  "reason": "The narrowing sequence is not shown end-to-end: ending words exist (Let it keep the data / Ask it to delete the data, reference-implementation/vendor/display/src/identity/approval-words.ts:760-766) and owner-ending review builds keep/delete options (reference-implementation/operations/as-owner-endings/index.ts:135-162), but the revoke route forwards only a delete erasure subject and drops a conveyed keep disposition (reference-implementation/server/routes/as-grant-revoke.ts:192-210; reference-implementation/operations/as-grant-revoke/index.ts:57-80), so a delete-then-narrower-approval flow cannot be signed as stating/recording each disposition before the final step, answering erase for G, and preventing relabelled G data evading it. Exact steps: owner revokes G with disposition=keep then approves narrower G2; keep is validated then not passed to executeAsGrantRevoke/revokeGrant. Smallest change: carry and durably record the disposition in the revoke operation before/with revocation, render both disposition effects on the final narrowing review, and add a P3-1 test covering erase answer, G2-scoped reacquisition, and relabel resistance.",
+  "src": "s16.txt"
+ },
+ "S10-token-security-5": {
+  "id": "S10-token-security-5",
+  "status": "not-ready",
+  "statement": "",
+  "reason": "The per-request memo bounds reuse but not first use after a delayed introspection: fetchedAtMs is set before introspect(token), yet the caller returns structuredClone(await entry.info) with no post-await staleness/exp recheck (reference-implementation/server/request-introspection-scope.ts:49-69); isStale (60s or exp/cache_expires_at) is only consulted for an existing entry on a later call (reference-implementation/server/request-introspection-scope.ts:49-69). Exact steps: positive introspection started at t, response arrives after t+60s or after exp, first caller still uses it, extending lifetime contrary to delayed-response rule. Smallest change: after awaiting, recheck age from fetchedAtMs and exp/cache_expires_at and treat as inactive/re-introspect if past the bound; add a delayed-response test.",
+  "src": "s16.txt"
+ },
+ "S10-revocation-17": {
+  "id": "S10-revocation-17",
+  "status": "not-ready",
+  "statement": "",
+  "reason": "A conveyed keep disposition is not recorded before or atomically with revocation: the route validates disposition but sets ownerErasureSubjectId only for delete and passes only that to executeAsGrantRevoke (reference-implementation/server/routes/as-grant-revoke.ts:192-210), whose input/dependency types have no disposition field and which calls revokeGrant before reading any committed instruction (reference-implementation/operations/as-grant-revoke/index.ts:25-80). Exact input: POST /grants/:grantId/revoke with disposition=keep (refresh-family revocation follows) - keep never reaches revokeGrant, so it cannot be recorded before/atomically with that revocation. Smallest change: add disposition (with reported_at/credential binding) to the operation input and persist it in the same transaction as, or before, refresh-family revocation; add keep-disposition ordering/atomicity and retry tests.",
+  "src": "s16.txt"
+ }
+}
