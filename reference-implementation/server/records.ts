@@ -6281,6 +6281,11 @@ export function deleteRecord(
   );
 }
 
+/** Deletes each of the files that nothing binds any more and takes it off its holder's stored-by figure. */
+export async function reclaimUnboundBlobsPostgres(client: PostgresClient, blobIds: string[]): Promise<void> {
+  await applyStoredByDeltasPostgres(client, await deleteUnreferencedBlobsPostgres(client, blobIds));
+}
+
 /** Erases the content of an owner-deleted record inside the PostgreSQL delete's own transaction. */
 function postgresOwnerErasure(connectorInstanceId: string, stream: string, recordId: string): PostgresContentErasure {
   return async (client, facts) => {
@@ -6289,7 +6294,7 @@ function postgresOwnerErasure(connectorInstanceId: string, stream: string, recor
     const erased = await erasePostgresRecordContent(
       client,
       { ...facts, connectorInstanceId, recordKey: recordId, stream },
-      async (blobIds) => applyStoredByDeltasPostgres(client, await deleteUnreferencedBlobsPostgres(client, blobIds)),
+      (blobIds) => reclaimUnboundBlobsPostgres(client, blobIds),
       facts.primaryKeyText
     );
     maybeDeleteFault("after-content-erase", context);
