@@ -250,6 +250,12 @@
         ],
         [
           "capture",
+          "purposeDescription",
+          "[data-approval-identity] > [data-authorship='client'] > p.pdpp-caption bdi",
+          "text"
+        ],
+        [
+          "capture",
           "purposeDescription.sentence",
           "[data-approval-identity] > [data-authorship='client'] > p.pdpp-caption",
           "text"

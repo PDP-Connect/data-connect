@@ -213,6 +213,13 @@ fault)
       serving_instance
       exit 0
     fi
+    if [ "$fault" = wall-clock-offset ]; then
+      # A wall clock the fault sets stays set at every later start, until it is set to 0; `up` does not clear it.
+      faketime_library > /dev/null || not_offered "fault wall-clock-offset (no libfaketime on this host)"
+      [[ "${fault_args[0]:-}" =~ ^-?[0-9]+$ ]] || die "wall-clock-offset needs --arg <whole seconds>"
+      printf '%s' "${fault_args[0]}" > "$PDPP_STATE_DIR/wall-clock-offset"
+      exit 0
+    fi
     if [ "$fault" = child-write-arm ] || [ "$fault" = child-write-observe ]; then
       serving="$(serving_instance)"
       state_fault "$fault" "$PDPP_STATE_DIR/instance/data" "${fault_args[0]:-}" "$serving"
@@ -365,8 +372,10 @@ if [ -n "$TRACE_CONNECTS" ]; then
 fi
 rm -f -- "$PDPP_STATE_DIR/clock-offset"
 start_server() {
-  local offset moved=() sign=""
+  local offset set_back moved=() sign=""
   offset="$(cat -- "$PDPP_STATE_DIR/clock-offset" 2> /dev/null || echo 0)"
+  set_back="$(cat -- "$PDPP_STATE_DIR/wall-clock-offset" 2> /dev/null || echo 0)"
+  offset=$((offset + set_back))
   if [ "$offset" != 0 ]; then
     if [ "$offset" -gt 0 ]; then sign=+; fi
     moved=(env "LD_PRELOAD=$(faketime_library)" "FAKETIME=$sign${offset}s" FAKETIME_DONT_FAKE_MONOTONIC=1)
