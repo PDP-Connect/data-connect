@@ -138,7 +138,8 @@
     "urn:conformance:source:retrieved": "pdpp-conformance-retrieved",
     "urn:pdpp:conformance:evidence": "pdpp-conformance-evidence",
     "urn:pdpp:conformance:evidence-discovery": "pdpp-conformance-evidence-discovery",
-    "urn:pdpp:conformance:processing": "pdpp-conformance-processing"
+    "urn:pdpp:conformance:processing": "pdpp-conformance-processing",
+    "https://registry.pdpp.dev/connectors/conformance": "pdpp-conformance-declared"
   },
   "syncRetention": "unbounded",
   "refusalNotice": "[data-consent-refusal]",

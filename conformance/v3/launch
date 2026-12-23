@@ -136,19 +136,24 @@ faketime_library() {
   return 1
 }
 # Stops the running server, runs the given command while it is down, and waits until `up` has started it again.
-# `up` stays in the foreground and owns the server. While `hold` exists it waits for the change instead of ending, then
-# starts the server again, issues a new bearer for the owner and writes `resumed`.
+# `up` stays in the foreground and owns the server. While `hold` exists it waits for the change instead of ending (it
+# writes `held` when it does, so `hold` is not removed before `up` has seen it), then starts the server again, issues a
+# new bearer for the owner and writes `resumed`.
 while_stopped() {
   ACTIVE="$PDPP_STATE_DIR/active-server"
   { IFS= read -r pid && IFS= read -r stamp && IFS= read -r state; } < "$ACTIVE/identity" || die "no server is running"
-  rm -f -- "$ACTIVE/resumed"
+  rm -f -- "$ACTIVE/resumed" "$ACTIVE/held"
   : > "$ACTIVE/hold"
   trap 'rm -f -- "$ACTIVE/hold"' EXIT
   stop_instance "$pid" "$stamp" "$state"
   local status=0 said deadline
   said="$("$@")" || status=$?
-  rm -f -- "$ACTIVE/hold"
   deadline=$((SECONDS + 100))
+  until [ -f "$ACTIVE/held" ]; do
+    [ "$SECONDS" -lt "$deadline" ] || die "the launcher that owns the server did not see it stop"
+    sleep 0.1
+  done
+  rm -f -- "$ACTIVE/hold"
   until [ -f "$ACTIVE/resumed" ]; do
     [ "$SECONDS" -lt "$deadline" ] || die "the server did not come back after the change"
     sleep 0.2
@@ -307,7 +312,7 @@ STATE="$STATE_ROOT/instance"
 exec 9>"$STATE_ROOT/launcher.lock"
 flock -n 9 || die "another instance owns this state directory"
 mkdir -p -- "$ACTIVE" "$STATE/data"
-rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity" "$ACTIVE/hold" "$ACTIVE/resumed"
+rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity" "$ACTIVE/hold" "$ACTIVE/held" "$ACTIVE/resumed"
 JAR=""
 SECOND_JAR=""
 ENV_TMP=""
@@ -326,7 +331,7 @@ cleanup_instance() {
   [ -z "$JAR" ] || rm -f -- "$JAR"
   [ -z "$SECOND_JAR" ] || rm -f -- "$SECOND_JAR"
   [ -z "$ENV_TMP" ] || rm -f -- "$ENV_TMP"
-  rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity" "$ACTIVE/hold" "$ACTIVE/resumed"
+  rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity" "$ACTIVE/hold" "$ACTIVE/held" "$ACTIVE/resumed"
   rmdir -- "$ACTIVE"
   exit "$status"
 }
@@ -522,7 +527,9 @@ while true; do
   wait "$pid" || true
   [ -f "$ACTIVE/hold" ] || die "the server (PID $pid) stopped"
   # `launch fault --change` stopped it: the same server starts again once the stored grant is changed.
+  : > "$ACTIVE/held"
   while [ -f "$ACTIVE/hold" ]; do sleep 0.2; done
+  rm -f -- "$ACTIVE/held"
   start_server
   # Every start issues a new bearer for the owner (identities.owner.renewedAtStart); the session and the rest stay.
   sign_in_owner
