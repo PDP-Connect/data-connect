@@ -38,6 +38,8 @@ export const CONNECTIONS_SHOWN = 3;
 
 export const LAST_SOURCE_REMOVED = "The data sources this app could read were removed.";
 
+type Removal = (choice: EndingDisposition, shown: readonly string[]) => void;
+
 export function AppPage({
   app,
   demo,
@@ -96,13 +98,15 @@ export function AppPage({
     const row = document.getElementById(removalOpenerId)?.nextElementSibling;
     return row?.matches("button") ? row as HTMLElement : row?.querySelector<HTMLElement>("button");
   };
-  // Only one confirmation is open at a time. The answer belongs to the question it was given for.
-  const [ending, setEnding] = useState<{ key: string; choice: EndingDisposition } | null>(null);
+  // Only one confirmation is open at a time. The answer belongs to the question it was given for, and to the
+  // permissions the page showed when it was given: a second try sends those, never ones that arrived since.
+  const [ending, setEnding] = useState<{ key: string; choice: EndingDisposition; shown: readonly string[] } | null>(null);
   const confirmation = (
     key: string,
     title: string,
     sentence: string | null,
-    submit: ((choice: EndingDisposition) => void) | undefined,
+    submit: Removal | undefined,
+    shown: readonly string[],
     label: string,
     cancel: () => void,
     sources: typeof app.sourceAccess = app.sourceAccess,
@@ -115,7 +119,7 @@ export function AppPage({
       <EndingChoice
         app={app.name}
         id={`${endingId}-${key}`}
-        onChange={(next) => setEnding({ key, choice: next })}
+        onChange={(next) => setEnding({ key, choice: next, shown })}
         retention={endingRetention(app.name, sources)}
         value={choice}
       />
@@ -124,7 +128,7 @@ export function AppPage({
           data-ending-submit=""
           tone="danger"
           disabled={removal.busy || !submit || choice === null}
-          onClick={() => choice !== null && submit?.(choice)}
+          onClick={() => ending?.key === key && submit?.(ending.choice, ending.shown)}
         >
           {label}
         </Button>
@@ -135,18 +139,23 @@ export function AppPage({
     </div>
     );
   };
+  // A new permission arrived: nothing ended, and the person answers again for what the refreshed page shows.
+  const answerAgainIfChanged = async (removing: Promise<AppAccessRemovalFailure | null | undefined>) => {
+    if (await removing === "changed") setEnding(null);
+  };
   const question = (
     key: string,
     title: string,
     sentence: string | null,
-    submit: (choice: EndingDisposition) => void,
+    submit: Removal,
+    shown: readonly string[],
     label: string,
     sources?: typeof app.sourceAccess,
   ) =>
-    removal.question === key ? confirmation(key, title, sentence, submit, label, () => removal.setQuestion(null), sources) : null;
+    removal.question === key ? confirmation(key, title, sentence, submit, shown, label, () => removal.setQuestion(null), sources) : null;
   /** A second try repeats the answer already given; without one it opens the question again. */
-  const retryWith = (key: string, run: (choice: EndingDisposition) => void) => () => {
-    if (ending?.key === key) run(ending.choice);
+  const retryWith = (key: string, run: Removal) => () => {
+    if (ending?.key === key) run(ending.choice, ending.shown);
     else removal.setQuestion(key);
   };
   const removalFailure = (reason: AppAccessRemovalFailure, action?: { retry: () => void; technicalHref: string }) => (
@@ -171,7 +180,7 @@ export function AppPage({
     key: string,
     entry: EarlierRemoval | undefined,
     clientId: string | null | undefined,
-    action?: { retry: () => void; submit: (choice: EndingDisposition) => void; technicalHref: string },
+    action?: { retry: () => void; submit: Removal; shown: readonly string[]; technicalHref: string },
   ) => {
     const otherApproval = connections.some((connection) => connection.clientId !== clientId);
     const earlierRemovalEffect = otherApproval
@@ -184,6 +193,7 @@ export function AppPage({
           "Remove this earlier connection?",
           action ? earlierRemovalEffect : approvalOnly ? "This approval is no longer listed." : "No longer has access.",
           action?.submit,
+          action?.shown ?? [],
           "Remove connection",
           removal.cancelEarlier,
         ) : null}
@@ -225,6 +235,7 @@ export function AppPage({
   const dataUndecided = showEndedData && endings.some(entry => !entry.deletionAsked && !entry.disposition);
   const dataKept = showEndedData && !dataUndecided && endings.some(entry => entry.disposition === "keep");
   const removeAllLabel = approvalOnly ? "Remove approved access" : joined ? "Remove all" : "Remove access";
+  const removeAllPractice: Removal = (choice, shown) => void removal.remove("all", choice, shown);
   // The remove-access question and its failure are one pair, shown by whichever "Remove access" the page draws.
   const removeAllQuestion = (
     <>
@@ -234,7 +245,8 @@ export function AppPage({
         approvalOnly
           ? keepsFullAccess
           : `${app.name} will no longer be able to read your data.`,
-        (choice) => void removal.remove("all", choice),
+        removeAllPractice,
+        app.grantIds,
         removeAllLabel
       ) : removal.question === "all" ? (
         <ReviewAppRemoval
@@ -257,7 +269,7 @@ export function AppPage({
           onComplete={removal.completeReviewedRemoval}
         />
       ) : null}
-      {demo ? failure("all", retryWith("all", (choice) => void removal.remove("all", choice))) : null}
+      {demo ? failure("all", retryWith("all", removeAllPractice)) : null}
     </>
   );
   // A removal prompt in the identity sentence keeps the page-level action beside it.
@@ -330,6 +342,8 @@ export function AppPage({
             const removeSourceLabel = approvalOnly ? "Remove approval for this source" : "Stop reading this source";
             const label = joinList(source.accountNames ?? [], language) || name;
             const sourceLabel = label.includes(" · ") ? <SourceName value={label} /> : label;
+            const removeSource: Removal = (choice, shown) =>
+              void answerAgainIfChanged(removal.remove(key, choice, shown, source.source));
             return (
               <Row
                 action={canRead ? (
@@ -355,11 +369,12 @@ export function AppPage({
                   key,
                   approvalOnly ? `Remove approval for ${name}?` : `Stop ${app.name} reading ${name}?`,
                   approvalOnly ? keepsFullAccess : null,
-                  (choice) => void removal.remove(key, choice, source.source),
+                  removeSource,
+                  source.grant_ids,
                   approvalOnly ? "Remove approval" : "Stop",
                   [source]
                 )}
-                {failure(key, retryWith(key, (choice) => void removal.remove(key, choice, source.source)))}
+                {failure(key, retryWith(key, removeSource))}
               </Row>
             );
           })}
@@ -373,6 +388,9 @@ export function AppPage({
             const name = connection.since
               ? `Allowed ${date(connection.since)}`
               : "Approval";
+            const shown = connection.allGrantIds ?? connection.grantIds;
+            const removeApproval: Removal = (choice, seen) =>
+              void answerAgainIfChanged(removal.remove(key, choice, seen, undefined, [connection.clientId]));
             const removeApprovalLabel = approvalOnly ? `Remove ${app.name}’s approval` : `Remove ${app.name}`;
             return (
               <Row
@@ -392,10 +410,11 @@ export function AppPage({
                   key,
                   removeConnectionQuestion(app.name, name),
                   approvalOnly ? keepsFullAccess : "That connection will no longer be able to read your data.",
-                  (choice) => void removal.remove(key, choice, undefined, [connection.clientId]),
+                  removeApproval,
+                  shown,
                   "Remove approval"
                 )}
-                {failure(key, retryWith(key, (choice) => void removal.remove(key, choice, undefined, [connection.clientId])))}
+                {failure(key, retryWith(key, removeApproval))}
               </Row>
             );
           })}
@@ -452,11 +471,11 @@ export function AppPage({
             (activeGrantIds === null || activeGrantIds.every((id) => entry.grantIds.includes(id)));
           if (!row.earlier && !removed && (!entry || entry.status === "removed")) return [];
           const submit = clientId && activeGrantIds && !removed
-            ? (choice: EndingDisposition) => void removal.removeEarlier(clientId, choice, words, activeGrantIds)
+            ? (choice: EndingDisposition, seen: readonly string[]) => void answerAgainIfChanged(removal.removeEarlier(clientId, choice, words, activeGrantIds, seen))
             : undefined;
           const endingKey = `earlier:${clientId ?? href}`;
           const retry = submit && clientId
-            ? () => { if (ending?.key === endingKey) submit(ending.choice); else removal.confirmEarlier(clientId, words); }
+            ? () => { if (ending?.key === endingKey) submit(ending.choice, ending.shown); else removal.confirmEarlier(clientId, words); }
             : undefined;
           return [{
             key: clientId ?? href,
@@ -469,7 +488,7 @@ export function AppPage({
             ) : undefined,
             details: <>
               {(row.deletionLines ?? []).map(words => <p key={words} className="rr-g-second">{words}</p>)}
-              {earlierDetails(endingKey, entry, clientId, retry && submit ? { retry, submit, technicalHref } : undefined)}
+              {earlierDetails(endingKey, entry, clientId, retry && submit ? { retry, submit, shown: row.shownGrantIds, technicalHref } : undefined)}
             </>,
           }];
         }),

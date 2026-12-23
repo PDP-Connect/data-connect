@@ -23,12 +23,12 @@ Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true });
 // biome-ignore lint/correctness/noUndeclaredDependencies: The workspace root supplies the same React test tools used by the existing consent runtime tests.
 const { render, fireEvent, cleanup, waitFor, screen, within } = await import("@testing-library/react");
 mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() { return 0; } }), usePathname: () => "/apps" } });
-let calls: { client_ids: string[]; pdpp_disposition: string }[] = [];
+let calls: { client_ids: string[]; shown_grant_ids: readonly string[]; pdpp_disposition: string }[] = [];
 let reviewCalls: string[] = [];
 let endingCalls: { action: string; client_id?: string; dispositions: Record<string, string> }[] = [];
 let failRemoval = false;
 let failMessage = "No.";
-let failureReason: "partial" | "unknown" | undefined;
+let failureReason: "changed" | "unknown" | undefined;
 let removalGate: Promise<void> | undefined;
 mock.module("./remove-app-action.ts", {
   namedExports: {
@@ -42,10 +42,10 @@ mock.module("./remove-app-action.ts", {
     },
     endAppAccessAction: async (input: (typeof endingCalls)[number]) => {
       endingCalls.push(input);
-      if (failRemoval && failureReason !== "partial") throw new Error(failMessage);
+      if (failRemoval && failureReason !== "changed") throw new Error(failMessage);
       return { complete: !failRemoval, grants: [] };
     },
-    removeAppAction: (input: { client_ids: string[]; pdpp_disposition: string }) => {
+    removeAppAction: (input: (typeof calls)[number]) => {
       calls.push(input);
       const result = failRemoval ? { ok: false, message: failMessage, failureReason } : { ok: true, message: null };
       return removalGate ? removalGate.then(() => result) : Promise.resolve(result);
@@ -495,6 +495,8 @@ test("earlier removal says when a different approval still lets the app read", (
   assert.doesNotMatch(question.textContent ?? "", /It will no longer be able to read your data/);
 });
 
+const earlierCall = { client_ids: [earlierClient], shown_grant_ids: [urlGrant, otherGrant], pdpp_disposition: "keep" };
+
 type RemovalStatus = "pending" | "removing" | "failed" | "succeeded";
 const defaultStatuses = ["pending", "failed", "succeeded"] as const;
 const transitions: readonly {
@@ -552,7 +554,7 @@ for (const transition of transitions) {
           assert.ok(!screen.queryByRole("alertdialog", { name: questionName }));
           assert.equal(screen.queryAllByRole("button", { name: removeName }).length, Number(Boolean(transition.before)));
         });
-        assert.deepEqual(calls, [{ client_ids: [earlierClient], pdpp_disposition: "keep" }]);
+        assert.deepEqual(calls, [earlierCall]);
         assert.ok(screen.getByRole("link", { name: connectionName }));
         assert.ok(screen.getByRole("link", { name: /Nov[ \u00a0]10.*never used/ }));
       }
@@ -593,7 +595,7 @@ for (const transition of transitions) {
           failRemoval = false;
           fireEvent.click(retry);
           await waitFor(() => assert.ok(!screen.queryByText("Access could not be removed.")));
-          assert.deepEqual(calls, [{ client_ids: [earlierClient], pdpp_disposition: "keep" }, { client_ids: [earlierClient], pdpp_disposition: "keep" }]);
+          assert.deepEqual(calls, [earlierCall, earlierCall]);
           assert.equal(screen.queryByRole("button", { name: removeName }), null);
         } else {
           assert.equal(screen.queryByRole("button", { name: "Try again" }), null);
@@ -617,7 +619,7 @@ test("a new grant on the same details link brings back Remove connection", async
   assert.ok(screen.getByRole("button", { name: removeName }));
 });
 
-async function failRemovalOf(message: string, reason?: "partial" | "unknown") {
+async function failRemovalOf(message: string, reason?: "changed" | "unknown") {
   failRemoval = true;
   failMessage = message;
   failureReason = reason;
@@ -642,29 +644,34 @@ test("a failed removal hides raw failure text and can be retried after fresh cho
   assert.deepEqual(endingCalls, [...expectedEndings(group.clientIds.slice(0, 1)), ...expectedEndings(group.clientIds)]);
 });
 
-test("a partial removal receipt asks the owner to review the access still in place", async () => {
-  const question = await failRemovalOf("Some access could not be removed. Try again.", "partial");
+test("a permission that arrived asks the owner to review the access still in place", async () => {
+  const question = await failRemovalOf("Some access could not be removed. Try again.", "changed");
   assert.ok(within(question).getByText("New access was given while you were deciding. Check the list again."));
   assert.equal(within(question).queryByText("Access could not be removed completely. Check the list again."), null);
 });
 
-test("failure text alone does not count as a partial receipt", async () => {
+test("failure text alone does not count as a new permission", async () => {
   const question = await failRemovalOf("Some access could not be removed. Try again.", "unknown");
   assert.ok(within(question).getByText("Access could not be removed completely. Check the list again."));
   assert.equal(within(question).queryByText("New access was given while you were deciding. Check the list again."), null);
 });
 
-test("an earlier connection with a partial removal receipt keeps its scoped retry", async () => {
+test("an earlier connection with a new permission ends nothing and asks the answer again", async () => {
   failRemoval = true;
-  failureReason = "partial";
+  failureReason = "changed";
   render(detail());
   const confirmation = openConfirmation();
   await React.act(async () => { fireEvent.click(within(confirmation).getByRole("button", { name: removeName })); });
   assert.ok(screen.getByText("Access could not be removed."));
-  assert.ok(screen.getByText("Some of this access is still in place."));
-  assert.deepEqual(calls, [{ client_ids: [earlierClient], pdpp_disposition: "keep" }]);
+  assert.ok(screen.getByText("New access was given while you were deciding. Check the list again."));
+  assert.deepEqual(calls, [earlierCall]);
+  const question = screen.getByRole("alertdialog", { name: questionName });
+  assert.equal(question.querySelectorAll("input:checked").length, 0, "the old answer is not applied to the new list");
   failRemoval = false;
   await React.act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
-  assert.equal(screen.queryByText("Access could not be removed."), null);
-  assert.deepEqual(calls, [{ client_ids: [earlierClient], pdpp_disposition: "keep" }, { client_ids: [earlierClient], pdpp_disposition: "keep" }]);
+  assert.deepEqual(calls, [earlierCall], "a second try asks the question and sends nothing by itself");
+  const again = screen.getByRole("alertdialog", { name: questionName });
+  keepData(again);
+  await React.act(async () => { fireEvent.click(within(again).getByRole("button", { name: removeName })); });
+  assert.deepEqual(calls, [earlierCall, earlierCall]);
 });

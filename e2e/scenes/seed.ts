@@ -652,7 +652,10 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
   async function revokeGrant(name: string) {
     const clientId = clients[name]
     if (!clientId) throw new SceneError("scene", `Unknown grant "${name}"`, "Add it with a grant step first")
-    must(await call(request, "POST", `${stack.asUrl}/_ref/app-access/remove`, { client_ids: [clientId], pdpp_disposition: "keep" }), "Removing the app's access", "")
+    const action = "disconnect_client"
+    const review = must(await call(request, "GET", `${stack.asUrl}/_ref/access-endings/review?action=${action}&client_id=${encodeURIComponent(clientId)}`), "Reading the app's access", "")
+    const dispositions = Object.fromEntries((review.grants as { grant_id: string }[]).map((grant) => [grant.grant_id, "keep"]))
+    must(await call(request, "POST", `${stack.asUrl}/_ref/access-endings`, { action, client_id: clientId, dispositions }), "Removing the app's access", "")
   }
 
   const invites: Record<string, string> = {}

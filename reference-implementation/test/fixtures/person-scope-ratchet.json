@@ -520,7 +520,6 @@
     "server/routes/ref-grants.ts#mountRefGrantPackagesCumulative.app.get(callback)": 1,
     "server/routes/ref-grants.ts#mountRefGrantPackagesGet.app.get(callback)": 1,
     "server/routes/ref-grants.ts#mountRefGrantPackagesList.app.get(callback)": 1,
-    "server/routes/ref-grants.ts#mountRefGrantPackagesRevoke.app.post(callback)": 1,
     "server/routes/ref-lifecycle-token-disable.ts#mountRefLifecycleTokenDisable.app.post(callback)": 1,
     "server/routes/ref-manual-upload-draft-connection.ts#publishManualImportSet": 1,
     "server/routes/ref-manual-upload-draft-connection.ts#sendValidationPreviewResponse": 1,

@@ -190,6 +190,8 @@ export interface AppConnectionRow {
   readonly technicalHref: string;
   readonly words: string;
   readonly activeGrantIds: readonly string[] | null;
+  /** Every permission of this registration the page knows, so a removal can tell when a new one has arrived. */
+  readonly shownGrantIds: readonly string[];
   readonly deletionLines?: readonly string[];
 }
 
@@ -232,6 +234,7 @@ export function projectAppConnections(
       } : {}),
       activeGrantIds: connection?.inForce && (!isEarlier || connection.clientId === removableEarlierClient)
         ? connection.grantIds : null,
+      shownGrantIds: connection?.allGrantIds ?? [],
     }));
   });
 }

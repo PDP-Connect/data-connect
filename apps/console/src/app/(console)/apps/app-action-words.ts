@@ -3,11 +3,13 @@
 
 import { UNKNOWN_CAUSE } from "../lib/source-status-words.ts";
 
-export type AppAccessRemovalFailure = "partial" | "unknown";
+export type AppAccessRemovalFailure = "changed" | "unknown";
+
+export const NEW_ACCESS_ARRIVED = "New access was given while you were deciding. Check the list again.";
 
 /** Render only a reason from the removal result, never the failure's own text. */
 export function appAccessRemovalReason(reason: AppAccessRemovalFailure): string {
-  return reason === "partial" ? "Some of this access is still in place." : UNKNOWN_CAUSE;
+  return reason === "changed" ? NEW_ACCESS_ARRIVED : UNKNOWN_CAUSE;
 }
 
 export const APP_ACCESS_REMOVAL_FAILED = "Access could not be removed. Try again.";

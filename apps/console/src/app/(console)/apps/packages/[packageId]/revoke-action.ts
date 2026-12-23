@@ -8,10 +8,10 @@
  * `/apps/packages/[packageId]`.
  *
  * The action re-verifies the owner session (per CVE-2025-29927 / Next.js
- * 2026 guidance, every Server Action MUST re-check its own gate), POSTs
- * to `/_ref/grant-packages/:id/revoke` via the typed dashboard client,
- * and redirects back to the same detail page so the operator sees the
- * cascaded child grants flip to `revoked`. Confirmation is enforced
+ * 2026 guidance, every Server Action MUST re-check its own gate), ends the
+ * package's access grants through `/_ref/access-endings` with the owner's
+ * answer for each one, and redirects back to the same detail page so the
+ * operator sees them flip to `revoked`. Confirmation is enforced
  * server-side (`confirm_revoke=yes` in the form body); a scripted client
  * or curl request without the field round-trips back with a banner.
  *
@@ -22,7 +22,7 @@
 import { redirect } from "next/navigation";
 import { ENDING_CHOICE_NEEDED, endingDisposition } from "../../ending-disposition.ts";
 import { requireDashboardAccess } from "../../../lib/dashboard-access.ts";
-import { getGrantPackage, GrantPackageRevokePartialFailureError, revokeGrantPackage } from "../../../lib/ref-client.ts";
+import { endAccess, getGrantPackage } from "../../../lib/ref-client.ts";
 
 function detailHref(packageId: string, params: Record<string, string> = {}): string {
   const sp = new URLSearchParams(params);
@@ -32,13 +32,7 @@ function detailHref(packageId: string, params: Record<string, string> = {}): str
 }
 
 function errorMessage(err: unknown): string {
-  if (err instanceof GrantPackageRevokePartialFailureError) {
-    return err.message;
-  }
-  if (err instanceof Error && err.message) {
-    return err.message;
-  }
-  return "Unexpected revoke action failure";
+  return err instanceof Error && err.message ? err.message : "Unexpected revoke action failure";
 }
 
 export async function revokePackageAction(formData: FormData): Promise<void | { message: string }> {
@@ -59,8 +53,12 @@ export async function revokePackageAction(formData: FormData): Promise<void | { 
   if (disposition === null) return { message: ENDING_CHOICE_NEEDED };
 
   try {
-    if (!await getGrantPackage(packageId)) return { message: "That access was already removed." };
-    await revokeGrantPackage(packageId, disposition);
+    const pkg = await getGrantPackage(packageId);
+    if (!pkg || (pkg.persisted_status ?? pkg.status) !== "active") return { message: "That access was already removed." };
+    // A package's members are fixed when it is approved, so these are the accesses the page showed.
+    const active = pkg.children.filter((child) => child.grant_status === "active");
+    const ids = (active.length ? active : pkg.children).map((child) => child.grant_id);
+    await endAccess({ action: "revoke", grant_ids: ids, dispositions: Object.fromEntries(ids.map((id) => [id, disposition])) });
   } catch (err) {
     redirect(detailHref(packageId, { revoke_error: errorMessage(err) }));
   }

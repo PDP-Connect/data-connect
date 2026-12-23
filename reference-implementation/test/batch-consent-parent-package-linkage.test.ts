@@ -36,6 +36,7 @@ import { startServer } from "../server/index.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { endPackage } from "./helpers/end-package.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 
 const REGEXP_1 = /access_token|refresh_token|"token"|token_hash/;
@@ -529,11 +530,7 @@ test("parent linkage: an inactive (revoked) parent fails closed", async () => {
     const rootPackageId = unwrapBody(root).package_id;
 
     // Revoke the whole root package.
-    const revoke = await fetch(`${asUrl}/_ref/grant-packages/${rootPackageId}/revoke`, {
-      body: JSON.stringify({ pdpp_disposition: "keep" }),
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-    });
+    const revoke = await endPackage(asUrl, rootPackageId as string);
     assert.ok(revoke.status < 400, "package revoke should succeed");
 
     const linked = await par(

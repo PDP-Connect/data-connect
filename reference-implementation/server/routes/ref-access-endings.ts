@@ -64,7 +64,7 @@ export function mountRefAccessEndings(app: App, ctx: AccessEndingsRouteContext):
         return res.json(await run(req));
       } catch (error) {
         if (error instanceof OwnerEndingError) {
-          return ctx.pdppError(res, error.code === "not_found" ? 404 : 400, error.code, error.message);
+          return ctx.pdppError(res, error.code === "not_found" ? 404 : 400, error.code, error.message, error.param);
         }
         if (jsonObject(error).code === "not_found" && error instanceof Error) {
           return ctx.pdppError(res, 404, "not_found", error.message);

@@ -194,7 +194,7 @@ test("bulk removal starts empty and names exactly the chosen apps", async () => 
   assert.equal(submit.disabled,true,"no answer about the data, no removal");
   fireEvent.click(question.querySelector('[data-ending-choice="delete"]')!);
   await React.act(async()=>fireEvent.click(submit));
-  assert.deepEqual(calls,[{client_ids:chosen.flatMap(app=>app.clientIds),pdpp_disposition:"delete"}]);
+  assert.deepEqual(calls,[{client_ids:chosen.flatMap(app=>app.clientIds),shown_grant_ids:chosen.flatMap(app=>app.grantIds),pdpp_disposition:"delete"}]);
 });
 test("a keep-or-delete answer never carries over to a different set of apps", () => {
   const { apps } = buildAppPractice("forty-eight");
