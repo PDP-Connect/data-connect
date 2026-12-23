@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "8.14-3",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "resource-server",
+    "level": "normative-statement",
+    "coreLine": 2345,
+    "coreText": "Permanently removes a record from the stream.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "8.14-3"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "An owner's delete marks the record as deleted and adds a delete entry to the change history in one transaction (reference-implementation/server/records.ts:6262). From then on no read returns the record, and a sync reports it as deleted. Earlier versions stay in the server's internal change history until that history is trimmed. If the connector later collects the same item again, it is stored as a new version and is readable again.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

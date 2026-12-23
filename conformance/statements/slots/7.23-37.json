@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.23-37",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must-not",
+    "coreLine": 1829,
+    "coreText": "These records MUST NOT contain deleted source data.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.23-37"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "DataConnect does not compact resolved history into terminal records. A grant's history row holds its IDs, times, status and the owner's answer, and no record from a source.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

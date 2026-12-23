@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "4.4-6",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "isolated-control",
+    "role": "resource-server",
+    "level": "must",
+    "coreLine": 315,
+    "coreText": "The resource server MUST retain the state needed to determine visibility at every unexpired horizon.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "4.4-6"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The change history is kept so that every token at or after a noted version can be answered. When old history is removed, that version is raised in the same transaction (reference-implementation/server/records.ts:2356). A token or page link from before it gets 410 `cursor_expired` (reference-implementation/server/records.ts:5037).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

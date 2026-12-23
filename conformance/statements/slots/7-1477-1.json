@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7-1477-1",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must-not",
+    "coreLine": 1477,
+    "coreText": "The reader MUST NOT reconstruct missing authorization or binding facts from current configuration.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7-1477-1"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The function that reads a stored permission takes every fact from the stored row and refuses the row when one is missing (reference-implementation/server/auth.ts:3143-3215). It reads no current settings.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

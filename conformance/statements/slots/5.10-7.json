@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "5.10-7",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 946,
+    "coreText": "An authorization server MUST render declaration display values safely for the output context, by context-appropriate escaping, by sanitization, or by any construction that guarantees the value cannot be interpreted as markup, script, or a control sequence in that context.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "5.10-7"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The approval page is built as text on the server, and values from a declaration are put into it through one escape function that replaces `&`, `<`, `>` and both quote characters (reference-implementation/server/hosted-ui.ts:102-110). The console shows them as React text, never as raw HTML.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

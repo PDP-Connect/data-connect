@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "AS-11c",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2524,
+    "coreText": "Rejects `resources` entries that are not canonical under Section 4 and does not percent-decode JSON `resources` values.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-11c"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "For a stream with a compound key, each entry of `resources` must be the exact minified JSON array of non-empty strings with the declared number of parts (reference-implementation/server/record-key.ts:9-21). For a simple key the entry is taken as it is. No entry is percent-decoded (reference-implementation/server/core-source-authorization.ts:232-254).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

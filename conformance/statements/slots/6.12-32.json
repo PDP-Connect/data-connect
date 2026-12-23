@@ -15,7 +15,7 @@
     "6.12-32"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "Instance eligibility is resolved during final review with the owner's subject id, for single-source (reference-implementation/server/auth.ts:10288-10309) and several-source requests alike (reference-implementation/server/auth.ts:9683-9700). A refusal there is marked owner-only and rendered as the unmet-request page on the owner-session consent surface (reference-implementation/server/routes/as-consent.ts:936-957). The result returned to the app on denial is only access_denied with the generic description 'The owner denied the request', naming no instance or reason (reference-implementation/server/routes/as-consent.ts:1225-1240).",
+  "statement": "Instance eligibility is resolved during final review with the owner's subject id, for single-source (reference-implementation/server/auth.ts:10289-10310) and several-source requests alike (reference-implementation/server/auth.ts:9684-9701). A refusal there is marked owner-only and rendered as the unmet-request page on the owner-session consent surface (reference-implementation/server/routes/as-consent.ts:938-959). The result returned to the app on denial is only access_denied with the generic description 'The owner denied the request', naming no instance or reason (reference-implementation/server/routes/as-consent.ts:1227-1242).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",
