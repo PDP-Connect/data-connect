@@ -73,7 +73,6 @@ const LEGACY_CONNECTION_ID_RE = /additional properties|Unsupported stream select
 // ambiguous case (>1 eligible instance, MULTIPLE_ACTIVE_INSTANCES_RE below)
 // is unchanged.
 const NO_ACTIVE_INSTANCE_RE = /No eligible instance for any requested stream/;
-const MULTIPLE_ACTIVE_INSTANCES_RE = /exactly one eligible instance.*found 2/;
 const MULTIPLE_LOCAL_BINDINGS_RE = /multiple local fulfillment bindings/;
 const PURPOSE_CODE_RE = /purpose_code/;
 const INVALID_TIME_RANGE_RE = /source\.selection\.invalid_time_range/;
@@ -752,10 +751,14 @@ test("grant approval requires an existing unambiguous instance while staging clo
     const multipleInstancesStarted = await driver.startPendingConsent();
     const multipleInstancesDeviceCode = parsePendingConsentRequestUri(multipleInstancesStarted.request_uri);
     assert.ok(multipleInstancesDeviceCode);
-    await assert.rejects(
-      () => getPendingConsent(multipleInstancesDeviceCode, { subjectId: "owner_local" }),
-      MULTIPLE_ACTIVE_INSTANCES_RE
-    );
+    // Several accounts and none named: the owner is asked which one, and there is nothing to approve until then.
+    const asked = (await getPendingConsent(multipleInstancesDeviceCode, {
+      finalizeReview: true,
+      subjectId: "owner_local",
+    })) as { accountChoice?: { instanceIds: string[] }; reviewRevision?: string | null } | null;
+    assert.deepEqual([...(asked?.accountChoice?.instanceIds ?? [])].sort(), ["cin_spotify_a", "cin_spotify_b"]);
+    assert.equal(asked?.reviewRevision, null);
+    await assert.rejects(() => approveGrant(multipleInstancesDeviceCode, "owner_local", {}));
 
     const source = { id: driver.getRegisteredConnectorId(), kind: "connector" };
     const base = {

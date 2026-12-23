@@ -1452,6 +1452,13 @@
 			"status": 403,
 			"readAuthority": "pending:S3"
 		},
+		"AS POST /consent/account": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"AS POST /consent/approve": {
 			"class": "person",
 			"evidence": "replayed",

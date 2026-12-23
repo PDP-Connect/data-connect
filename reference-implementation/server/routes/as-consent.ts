@@ -9,12 +9,14 @@
 // Covers:
 //   GET  /consent              — render pending-grant consent page
 //   POST /consent/approve      — approve a pending grant (HTML or JSON branch)
+//   POST /consent/account      — record which account a request that names none is for
 //   POST /consent/deny         — deny a pending grant
 //   POST /consent/exchange     — redeem single-use consent exchange code
 //
 // Auth posture:
 //   GET  /consent              — ownerAuth.requireOwnerSession
 //   POST /consent/approve      — ownerAuth.requireOwnerSession + ownerAuth.requireCsrf
+//   POST /consent/account      — ownerAuth.requireOwnerSession + ownerAuth.requireCsrf
 //   POST /consent/deny         — ownerAuth.requireOwnerSession + ownerAuth.requireCsrf
 //   POST /consent/exchange     — none (public, code is the credential)
 //
@@ -112,6 +114,7 @@ interface ConsentStore {
     package?: boolean;
     package_id?: string;
   }>;
+  choosePendingConsentAccount: (deviceCode: string, choice: { instanceId: string; scope: PersonScope }) => Promise<void>;
   denyGrant: (deviceCode: string, opts: { scope: PersonScope }) => Promise<boolean>;
   getPendingConsentByDeviceCode: (
     deviceCode: string,
@@ -1015,6 +1018,15 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
           return;
         }
+        if (pending.accountChoice) {
+          // There is nothing to review until the owner says which account. A browser goes back to the question.
+          if (isClientCall(req)) {
+            ctx.pdppError(res, 409, "account_choice_required", "Choose which account to share on the approval page");
+            return;
+          }
+          res.redirect(303, `/consent?request_uri=${encodeURIComponent(requestUri)}`);
+          return;
+        }
         if (pending.batch !== true && hasBatchOnlyApproveSelection(batchSelection)) {
           ctx.pdppError(res, 400, "invalid_request", "Single approval review does not accept batch choices");
           return;
@@ -1079,6 +1091,47 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
             }
           }
           ctx.pdppError(res, 403, "access_denied", err.message);
+          return;
+        }
+        ctx.handleError(res, err);
+      }
+    }
+  );
+
+  // The owner's answer to "which account?". It approves nothing: the usual review of that account follows.
+  app.post(
+    "/consent/account",
+    ctx.ownerAuth.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireReadAuthority,
+    ctx.ownerAuth.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
+    async (req: RouteRequest, res: RouteResponse): Promise<void> => {
+      showFormErrorsAsPage(ctx, req, res);
+      try {
+        const requestUri = await resolveConsentReviewRequestUri(req);
+        const deviceCode = requestUri ? ctx.consentStore.parseRequestUri(requestUri) : null;
+        if (!(requestUri && deviceCode)) {
+          ctx.pdppError(res, 400, "invalid_request", "request_uri or approval_id is required");
+          return;
+        }
+        const scope = ownPersonScope(req);
+        if (!(await ctx.canReadPendingConsent(deviceCode, scope, { allowUnbound: true, surface: "link" }))) {
+          res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
+          return;
+        }
+        const account = req.body?.account;
+        await ctx.consentStore.choosePendingConsentAccount(deviceCode, {
+          instanceId: typeof account === "string" ? account : "",
+          scope,
+        });
+        if (isClientCall(req)) {
+          res.json({ request_uri: requestUri });
+          return;
+        }
+        res.redirect(303, `/consent?request_uri=${encodeURIComponent(requestUri)}`);
+      } catch (err) {
+        // The same page an unknown request gets (see choosePendingConsentAccount).
+        if (err instanceof Error && "code" in err && err.code === "not_found") {
+          res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
           return;
         }
         ctx.handleError(res, err);

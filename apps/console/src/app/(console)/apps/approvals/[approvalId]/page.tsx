@@ -26,6 +26,10 @@ export const dynamic = "force-dynamic";
 
 const currentTime = () => Date.now();
 
+/** The server has no review yet: the app named no account and the person has several. */
+const needsAccountChoice = (error: unknown) =>
+  (error as { bodyText?: string } | null)?.bodyText?.includes('"account_choice_required"') === true;
+
 type Settled<T> = { value: T } | { error: unknown };
 /** A lookup started early: its failure waits in the result until the page needs the answer, and is raised only then. */
 const settled = <T,>(lookup: Promise<T>): Promise<Settled<T>> => lookup.then((value) => ({ value }), (error: unknown) => ({ error }));
@@ -69,6 +73,8 @@ export default async function ApprovalReviewPage({
     detail = unsettled(await reviewRead);
     manifestRead = unsettled(await manifestsRead);
   } catch (err) {
+    // The server's approval page asks which account, then shows the review.
+    if (needsAccountChoice(err)) redirect(hostedApprovalHref(approvalId));
     if (!(err instanceof RefNotFoundError)) throw err;
     const outcome = await findApprovalOutcome(approvalId);
     if (!outcome || outcome.state === "waiting") notFound();

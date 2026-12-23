@@ -2053,6 +2053,8 @@ interface ConsentDeclarationDisplay {
 }
 
 export interface PendingGrant {
+  /** Set when the owner has to say which account to share before there is anything to review. */
+  accountChoice?: { instanceIds: string[]; chosenAccountGone: boolean } | undefined;
   omittedUnavailableStreams?: boolean;
   consentDisplay?: ConsentDeclarationDisplay | undefined;
   approveAllGate?: { approve_all_suppressed: boolean; suppression_reasons: string[] } | null;
@@ -2159,6 +2161,9 @@ export async function resolvePendingSourceNames(
   }
   if (pending.batch) {
     return Promise.all((pending.cards ?? []).map((card) => resolveSource(card.source, card.resolvedStreams, true, true, card.consentDisplay)));
+  }
+  if (pending.accountChoice) {
+    return Promise.all(pending.accountChoice.instanceIds.map(id => resolveSource(pending.request.source_binding, [{ instance_ids: [id] }], true, true, pending.consentDisplay)));
   }
   const streams = pending.resolvedStreams ?? pending.request.selection?.streams;
   const ids = [...new Set((streams ?? []).flatMap(stream => stream.instance_ids ?? []))];
@@ -3565,6 +3570,54 @@ function renderReviewedSingleConsentHtml(
   });
 }
 
+const ACCOUNT_CHOICE_FORM_ID = "hosted-ui-account-choice";
+
+/**
+ * The question asked before the review when the app named no account and there are several: which one to share. No
+ * account is preselected, and nothing is allowed here. The usual review of the chosen account follows.
+ */
+function renderAccountChoiceHtml(
+  pending: PendingGrant,
+  accountChoice: NonNullable<PendingGrant["accountChoice"]>,
+  requestUri: string,
+  csrfToken: string | null,
+  csrfFieldName: string,
+  providerName: string,
+  ui: ConsentUiRenderer,
+  sourceNames: ConsentSourceName[] | undefined
+): string {
+  const { request } = pending;
+  const clientDisplay = buildConsentClientDisplay(request.client || {}, ui);
+  const sourceId = request.source_binding?.id || "this source";
+  const service = pending.consentDisplay?.sourceName || (URL.canParse(sourceId) ? sourceId : humanizeStreamLabel(sourceId));
+  const title = approvalHeadline(headlineName(clientDisplay), [service]);
+  const hidden = [...(csrfToken ? [{ name: csrfFieldName, value: csrfToken }] : []), { name: "request_uri", value: requestUri }];
+  const options = accountChoice.instanceIds
+    .map((id, index) => `<label class="hosted-ui-option"><input type="radio" name="account" value="${ui.escapeHtml(id)}" required />
+<span class="hosted-ui-option-body"><span class="hosted-ui-option-title"><bdi>${ui.escapeHtml(reviewSourceName(sourceNames, index, `${service} account ${index + 1}`))}</bdi></span></span></label>`)
+    .join("\n");
+  const lost = accountChoice.chosenAccountGone
+    ? `<p class="hosted-ui-approval-attention" role="alert">The account you chose is no longer available.</p>`
+    : "";
+  const body = [
+    renderConsentIntro(clientDisplay, title, ui),
+    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...request.selection, declared: true }], ui), pending.returnHost),
+    renderConsentCode(pending, clientDisplay, ui),
+    `<form id="${ACCOUNT_CHOICE_FORM_ID}" class="hosted-ui-form" method="POST" action="/consent/account">
+${hiddenInputs(hidden, ui)}
+<section class="hosted-ui-surface">
+<h2 class="pdpp-title" id="${ACCOUNT_CHOICE_FORM_ID}-question">Which account do you want to share?</h2>
+${lost}<div class="hosted-ui-option-group" role="radiogroup" aria-labelledby="${ACCOUNT_CHOICE_FORM_ID}-question">
+${options}
+</div>
+</section>
+</form>`,
+    `<div class="hosted-ui-actions"><button type="submit" form="${ACCOUNT_CHOICE_FORM_ID}" class="hosted-ui-button" data-variant="primary">Continue</button>
+<form class="hosted-ui-form" method="POST" action="/consent/deny">${hiddenInputs(hidden, ui)}<button type="submit" class="hosted-ui-button" data-variant="ghost">${approvalLabels.deny}</button></form></div>`,
+  ].join("\n");
+  return ui.renderHostedDocument({ body, consoleStyle: true, providerName, title });
+}
+
 /**
  * Renders the active consent review page for GET /consent when a live
  * pending-consent row exists. The owner reviews streams, facts, and submits
@@ -3582,6 +3635,9 @@ export function renderPendingGrantConsentHtml(
 ): string {
   if (pending.batch) {
     return renderBatchConsentHtml(pending, requestUri, csrfToken, csrfFieldName, providerName, ui, sourceNames);
+  }
+  if (pending.accountChoice) {
+    return renderAccountChoiceHtml(pending, pending.accountChoice, requestUri, csrfToken, csrfFieldName, providerName, ui, sourceNames);
   }
   if (pending.review?.version === "reference.approval-review.v1") {
     return renderReviewedSingleConsentHtml(
