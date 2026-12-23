@@ -155,6 +155,7 @@ while_stopped() {
   done
   rm -f -- "$ACTIVE/hold"
   until [ -f "$ACTIVE/resumed" ]; do
+    [ -d "$ACTIVE" ] || die "the launcher that owns the server ended after the change"
     [ "$SECONDS" -lt "$deadline" ] || die "the server did not come back after the change"
     sleep 0.2
   done
@@ -364,10 +365,11 @@ if [ -n "$TRACE_CONNECTS" ]; then
 fi
 rm -f -- "$PDPP_STATE_DIR/clock-offset"
 start_server() {
-  local offset moved=()
+  local offset moved=() sign=""
   offset="$(cat -- "$PDPP_STATE_DIR/clock-offset" 2> /dev/null || echo 0)"
   if [ "$offset" != 0 ]; then
-    moved=(env "LD_PRELOAD=$(faketime_library)" "FAKETIME=$([ "$offset" -gt 0 ] && echo +)${offset}s" FAKETIME_DONT_FAKE_MONOTONIC=1)
+    if [ "$offset" -gt 0 ]; then sign=+; fi
+    moved=(env "LD_PRELOAD=$(faketime_library)" "FAKETIME=$sign${offset}s" FAKETIME_DONT_FAKE_MONOTONIC=1)
   fi
   env -i PATH="$PATH" HOME="$STATE" \
     PDPP_DATA_DIR="$STATE/data" PDPP_DB_PATH="$STATE/data/pdpp.sqlite" \

@@ -113,6 +113,29 @@
           "keep.retention": "options.keep.retention_limit"
         }
       }
+    },
+    {
+      "url": "{as}/_ref/access-endings",
+      "grants": {
+        "path": "grants",
+        "facts": {
+          "grantId": "grant_id",
+          "stage": "state",
+          "disposition": "disposition",
+          "instructionId": {
+            "path": "instruction.instruction_id",
+            "optional": true
+          },
+          "acceptedAt": {
+            "path": "instruction.accepted_at",
+            "optional": true
+          },
+          "effectiveAt": {
+            "path": "instruction.effective_at",
+            "optional": true
+          }
+        }
+      }
     }
   ],
   "routes": {

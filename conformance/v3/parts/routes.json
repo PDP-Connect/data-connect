@@ -73,7 +73,8 @@
         "clientId": "$.approval_review.client.client_id",
         "requesterLabel": "$.approval_review.client.client_display.name",
         "clientClaims": "$.approval_review.client_claims.commitments",
-        "displayValues": "$.approval_review.display_values"
+        "displayValues": "$.approval_review.display_values",
+        "claimAttribution": "$.approval_review.client.client_id"
       }
     },
     "reviewDecision": {
@@ -99,6 +100,14 @@
       },
       "returns": {
         "artifact": "$.declaration"
+      }
+    },
+    "sourceAcceptance": {
+      "method": "GET",
+      "url": "{as}/connectors/{source}",
+      "as": "none",
+      "headers": {
+        "accept": "application/json"
       }
     },
     "tokenExchange": {
@@ -272,7 +281,7 @@
     },
     "ingest": {
       "method": "POST",
-      "url": "{rs}/v1/ingest/{stream}?connector_id={sourceAlias}&connector_instance_id={instance}&collection_mode=full_refresh",
+      "url": "{rs}/v1/ingest/{stream}?connector_id={sourceAlias}&connector_instance_id={instance}",
       "as": "owner",
       "headers": {
         "content-type": "application/x-ndjson"
@@ -292,7 +301,7 @@
     },
     "ingestDelete": {
       "method": "POST",
-      "url": "{rs}/v1/ingest/{stream}?connector_id={sourceAlias}&connector_instance_id={instance}&collection_mode=full_refresh",
+      "url": "{rs}/v1/ingest/{stream}?connector_id={sourceAlias}&connector_instance_id={instance}",
       "as": "owner",
       "headers": {
         "content-type": "application/x-ndjson"
