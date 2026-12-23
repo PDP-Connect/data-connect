@@ -49,6 +49,7 @@
 import assert from "node:assert/strict";
 
 import { getDb } from "../../server/db.ts";
+import { OWNER_HELD_ROW_SQL } from "../../server/record-erasure.ts";
 
 interface ProjectionLatest {
   deleted: boolean;
@@ -253,6 +254,8 @@ export function detectCurrentProjectionDrift(scope: ProjectionScope = {}) {
   // false "consistent".
   const orphanWhere = [
     "NOT EXISTS (SELECT 1 FROM record_changes c WHERE c.connector_instance_id = r.connector_instance_id AND c.stream = r.stream AND c.record_key = r.record_key)",
+    // A record the owner deleted keeps its row, with no history, when its stream is cleared.
+    `NOT ${OWNER_HELD_ROW_SQL}`,
   ];
   // biome-ignore lint/suspicious/noEvolvingTypes: test fixture inference is intentionally widened
   const orphanParams = [];

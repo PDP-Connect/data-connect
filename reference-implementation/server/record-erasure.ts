@@ -44,6 +44,14 @@ export function ownerDeleteHoldsKey(
 	);
 }
 
+/**
+ * `ownerDeleteHoldsKey` as a SQL condition on `records`, for both databases. A statement that clears a stream or a
+ * connection's records while the connection stays leaves these rows, so only removing the connection forgets an owner's
+ * delete. `queries/records/delete/delete-records-by-stream.sql` states the same condition.
+ */
+export const OWNER_HELD_ROW_SQL =
+	"(deleted AND owner_erased_kept_fields IS NOT NULL)";
+
 interface GrantRow {
 	expires_at?: unknown;
 	grant_json: unknown;

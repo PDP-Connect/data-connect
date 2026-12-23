@@ -1550,6 +1550,17 @@ test("kept older kinds are disclosed only in the source’s technical details", 
   assert.doesNotMatch(main, /previous_messages|older records of kinds/);
 });
 
+test("the source’s page says which deleted records an update may bring back", async () => {
+  const model = buildRecoveryDemoModel(16, true);
+  assert.doesNotMatch((await sourcePage(model)).window.document.body.textContent ?? "", /names its records/);
+  for (const [count, words] of [[1, "1 record you deleted may come back."], [3, "3 records you deleted may come back."]] as const) {
+    model.source.records_renamed = { deleted_record_count: count };
+    const page = visibleOutsideDetails(await sourcePage(model));
+    assert.match(page, /An update changed how this source names its records, so everything is imported again\./);
+    assert.match(page, new RegExp(words.replace(".", "\\.")));
+  }
+});
+
 function reportEntry(stream: string, extra: Record<string, unknown> = {}) {
   return { collected: 5, considered: 5, coverage_condition: "terminal_gap", forward_disposition: "none", pending_detail_gaps: 0, skipped: null, stream, ...extra };
 }

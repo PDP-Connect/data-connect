@@ -810,6 +810,8 @@ export interface RefConnectorSummary {
   freshness: Record<string, unknown>;
   last_device_sync_at?: string | null;
   older_record_kinds?: readonly { readonly stream: string; readonly record_count: number }[];
+  /** An update changed how the source names its records, so records the person deleted may come back. */
+  records_renamed?: { readonly deleted_record_count: number };
   last_run: RefConnectorRunSummary | null;
   last_successful_run: RefConnectorRunSummary | null;
   scheduled_failure_streak?: number | null;

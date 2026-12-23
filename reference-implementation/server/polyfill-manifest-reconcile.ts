@@ -57,6 +57,7 @@ import {
   listRecordIdentityGenerationsByConnector,
   setRecordIdentityGeneration,
 } from "./records.ts";
+import { noticeRenamedRecords } from "./records-renamed-notice.ts";
 
 // Auth.js wires these as untyped JS functions; until that file
 // migrates, we re-declare the narrow shape this module relies on so
@@ -478,6 +479,8 @@ async function reconcileRecordIdentityGeneration(
   }
   for (const connectorInstanceId of behindInstanceIds) {
     try {
+      // Before the checkpoint, so a failure here is tried again at the next start-up.
+      await noticeRenamedRecords({ connectorId, connectorInstanceId, generation: shippedGeneration });
       // biome-ignore lint/performance/noAwaitInLoops: Sequential to keep each instance's checkpoint write clearly attributable if one fails.
       await setRecordIdentityGeneration(connectorInstanceId, shippedGeneration);
     } catch (err) {

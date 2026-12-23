@@ -18,10 +18,15 @@ import {
 import { getDb } from "../db.ts";
 import { postgresSemanticIndexDeleteWithClient } from "../postgres-search.ts";
 import {
+	isPostgresStorageBackend,
+	postgresQuery,
+} from "../postgres-storage.ts";
+import {
 	cursorHoldsRecord,
 	dateFieldsToKeep,
 	isRefusedCopyOf,
 	keepFields,
+	OWNER_HELD_ROW_SQL,
 	ownerDeleteHoldsKey,
 	type SavedPageCursor,
 	snapshotHoldsRecord,
@@ -404,4 +409,24 @@ export async function postgresOwnerDeleteHolds(
 		[connectorInstanceId, stream, recordKey],
 	);
 	return ownerDeleteHoldsKey(held.rows[0]);
+}
+
+/** How many records of one connection stay deleted because the owner deleted them. */
+export async function countOwnerDeletedRecords(
+	connectorInstanceId: string,
+): Promise<number> {
+	const sql = `SELECT COUNT(*) AS count FROM records WHERE connector_instance_id = ? AND ${OWNER_HELD_ROW_SQL}`;
+	if (isPostgresStorageBackend()) {
+		const { rows } = await postgresQuery<{ count: string }>(
+			sql.replace("?", "$1"),
+			[connectorInstanceId],
+		);
+		return Number(rows[0]?.count ?? 0);
+	}
+	const [row] = [
+		...iterateDynamicSqlAcknowledged<{ count: number }>(sql, [
+			connectorInstanceId,
+		]),
+	];
+	return Number(row?.count ?? 0);
 }

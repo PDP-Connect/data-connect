@@ -6562,16 +6562,15 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
     const deletedRecordCount = await postgresDeleteAllRecords(storageTarget, stream);
     const connectorId = connectorIdForStorageTarget(storageTarget);
     const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-    if (deletedRecordCount > 0) {
-      await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
-      // Colocated with the retained-size delta: a bulk stream delete moved this
-      // connection's count/stream evidence, so its maintained connector-summary
-      // read model is now stale. Scoped marker (instance id known); best-effort.
-      await markConnectorSummaryEvidenceDirty({
-        connectorInstanceId,
-        reason: "bulk stream record delete changed connection count/stream evidence",
-      });
-    }
+    // Not only when a live record was removed: history goes too, also for a stream left with none.
+    await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
+    // Colocated with the retained-size delta: a bulk stream delete moved this
+    // connection's count/stream evidence, so its maintained connector-summary
+    // read model is now stale. Scoped marker (instance id known); best-effort.
+    await markConnectorSummaryEvidenceDirty({
+      connectorInstanceId,
+      reason: "bulk stream record delete changed connection count/stream evidence",
+    });
     await lexicalIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
     await semanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
     return deletedRecordCount;
@@ -6579,15 +6578,18 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
 
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  const countRow = getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByStream, [connectorInstanceId, stream]);
-  const deletedRecordCount = countRow?.count || 0;
+  const rowCount = () =>
+    getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByStream, [connectorInstanceId, stream])?.count || 0;
+  const rowsBefore = rowCount();
   writeTransaction(() => {
     advanceSqliteRecordResetGenerationForStreams(connectorInstanceId, [stream]);
     exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
   });
-  if (deletedRecordCount > 0) {
+  // The rows of records the owner deleted stay.
+  const deletedRecordCount = rowsBefore - rowCount();
+  if (rowsBefore > 0) {
     await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
     // Colocated with the retained-size delta: a bulk stream delete moved this
     // connection's count/stream evidence, so its maintained connector-summary
@@ -6647,17 +6649,18 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
   const namespaceRows = instanceIdFilter
     ? namespaceRowsUnfiltered.filter((row) => instanceIdFilter.has(row.connector_instance_id))
     : namespaceRowsUnfiltered;
-  let deletedCount: number;
-  if (instanceIdFilter) {
+  const rowCount = (): number => {
+    if (!instanceIdFilter) {
+      const countRow = getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByConnector, [storageConnectorId]);
+      return countRow?.count || 0;
+    }
     const filteredInstanceIds = Array.from(new Set(namespaceRows.map((row) => row.connector_instance_id)));
-    deletedCount = filteredInstanceIds.reduce((sum, instanceId) => {
+    return filteredInstanceIds.reduce((sum, instanceId) => {
       const instanceCountRow = getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByInstance, [instanceId]);
       return sum + (instanceCountRow?.count || 0);
     }, 0);
-  } else {
-    const countRow = getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByConnector, [storageConnectorId]);
-    deletedCount = countRow?.count || 0;
-  }
+  };
+  const rowsBefore = rowCount();
   const streams = Array.from(new Set(namespaceRows.map((row) => row.stream)));
   const streamsByInstance = new Map<string, string[]>();
   for (const row of namespaceRows) {
@@ -6699,7 +6702,8 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
     }, undefined, { purpose: "other" })
   );
   crashPoint("connector-teardown:after-instances");
-  return { deletedCount, streams };
+  // The rows of records the owner deleted stay.
+  return { deletedCount: rowsBefore - rowCount(), streams };
 }
 
 // Postgres equivalent of `deleteAllRecordsForConnector`. The reconcile loop
