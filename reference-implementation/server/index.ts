@@ -2750,6 +2750,8 @@ const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 // parked on res.locals for rejectUnsupportedCoreVersion, because Core says
 // version validation does not override the authentication requirements.
 function negotiateCoreVersion(req: ReqLike, res: ResLike, next: () => void) {
+  // The answer is one person's data for one token and one version, so no cache may keep it for a later request.
+  res.setHeader("Cache-Control", "private, no-store");
   const requestedVersion = req.headers?.["pdpp-version"];
   // Core: `0.1.0`, `v0.1` and the earlier date `2026-04-06` are not aliases
   // for `0.1`, so they are refused like any other unsupported identifier.
