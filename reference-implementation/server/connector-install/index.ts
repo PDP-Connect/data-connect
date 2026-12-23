@@ -23,6 +23,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { declaredRecordIdentityGeneration } from "../record-identity-generation.ts";
 import { crashPoint } from "../crash-point.ts";
 import { currentConnectorInstallId } from "../connector-id-rename-migration.ts";
 import { assertCurrentStorageGeneration, currentStorageGeneration } from "../storage-generation.ts";
@@ -1591,7 +1592,7 @@ export function createConnectorInstallService(options: {
     installOptions: InstallEntryOptions,
     plan: UnattendedSwap | undefined
   ): Admission | undefined => {
-    if (!(plan || installOptions.reviewFirst || installOptions.mayChange)) return undefined;
+    if (!(plan || installOptions.reviewFirst || installOptions.mayChange || existing)) return undefined;
     return {
       activate: async (activate) => {
         if (!plan) return await activate();
@@ -1609,6 +1610,15 @@ export function createConnectorInstallService(options: {
           }
         }
         if (installOptions.mayChange && !(await installOptions.mayChange())) throw new ConnectorChangeNotAllowedError();
+        // A sync still running on the old package would save records under the old names after the change is dated.
+        // The fence is the one "Update all" uses: this runs under the lifecycle lock, which a launch also takes.
+        if (
+          existing &&
+          declaredRecordIdentityGeneration(existing.manifest) !== declaredRecordIdentityGeneration(staged.manifest) &&
+          (await options.hasActiveRun?.(connectorId))
+        ) {
+          throw new ConnectorSyncRunningError();
+        }
       },
     };
   };
