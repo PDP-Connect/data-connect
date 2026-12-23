@@ -2553,11 +2553,12 @@ function renderFinalReviewFacts(
   ui: ConsentUiRenderer,
   displays: readonly (ConsentDeclarationDisplay | undefined)[],
 ): string {
+  const several = selections.length > 1;
   return `<details class="hosted-ui-details" data-approval-final-facts>
     <summary>Exact approval facts</summary>
     <p>Client ID: <bdi data-approval-client-id>${ui.escapeHtml(client.client_id)}</bdi></p>
     ${selections.map((selection, index) => `<section>
-      ${selections.length > 1 ? `<h3 class="pdpp-heading">Data source ${index + 1}</h3>` : ""}
+      ${several ? `<h3 class="pdpp-heading">Data source ${index + 1}</h3>` : ""}
       <p>Purpose code: <bdi data-approval-purpose-code>${ui.escapeHtml(selection.purpose_code)}</bdi></p>
       ${selection.resolved_streams.map((stream) => renderReviewedScopeFacts(stream, ui, consentStreamLabel(stream.name, displays[index]))).join("")}
     </section>`).join("")}
