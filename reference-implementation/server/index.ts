@@ -847,6 +847,7 @@ interface ResLike {
     off?: (...args: unknown[]) => void;
     removeListener?: (...args: unknown[]) => void;
   };
+  readonly requestPath?: string;
   send?: (body?: unknown) => ResLike;
   setHeader: (name: string, value: unknown) => ResLike | undefined;
   status: (code: number) => ResLike;
@@ -2041,10 +2042,19 @@ const STACK_FRAME = /^\s+at .*:\d+:\d+\)?$/u;
 /** This server's own error codes, as opposed to a driver's (`42P01`, `SQLITE_ERROR`, `ECONNREFUSED`). */
 const OWN_ERROR_CODE = /^[a-z][a-z0-9_.]*$/u;
 
+/** The routes that answer only the owner and the console; no app's token opens them. */
+const OWNER_ROUTE = /^\/(?:_ref|v1\/owner)\//u;
+
+/** An error this server wrote in its own words: no code of a driver's, and not a fault the language raised. */
+function isOwnSentence(err: ApiError): boolean {
+  return err.code === undefined && Object.getPrototypeOf(err) === Error.prototype;
+}
+
 /**
  * What the caller is told about an error. An error this server did not raise as an answer (a storage driver's, a bug's)
  * can name tables or quote stored values, so the caller gets Core's `api_error` and the request id, and the operator's
- * log gets the error's class, its code and where it was thrown, under the same id.
+ * log gets the error's class, its code and where it was thrown, under the same id. The owner also gets the text of an
+ * error this server wrote itself ("Connector is not installed."), because it says what to do next.
  */
 function answerOf(res: ResLike, err: ApiError): { code: string; message: string; status: number } {
   const own = typeof err.code === "string" && OWN_ERROR_CODE.test(err.code) ? err.code : undefined;
@@ -2055,7 +2065,9 @@ function answerOf(res: ResLike, err: ApiError): { code: string; message: string;
       "request failed"
     );
   }
-  return own ? { code: own, message: err.message, status } : { code: "api_error", message: INTERNAL_ERROR_MESSAGE, status };
+  if (own) return { code: own, message: err.message, status };
+  const forOwner = OWNER_ROUTE.test(res.requestPath ?? "") && isOwnSentence(err);
+  return { code: "api_error", message: forOwner ? err.message : INTERNAL_ERROR_MESSAGE, status };
 }
 
 const INTERNAL_ERROR_MESSAGE = "The server could not complete the request.";

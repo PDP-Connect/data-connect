@@ -117,6 +117,8 @@ interface ExpressResponse {
   /** The request's own logger, whose lines carry the request's fields. */
   readonly log: FastifyReply["log"];
   readonly raw: FastifyReply["raw"];
+  /** The path of the request this answers, with no query string. */
+  readonly requestPath: string;
   redirect: (statusOrUrl: number | string, maybeUrl?: string) => ExpressResponse;
   removeHeader: (name: string) => ExpressResponse;
   send: (payload?: unknown) => ExpressResponse;
@@ -743,6 +745,7 @@ function expressShim(request: FastifyRequest, reply: FastifyReply): { req: Fasti
     },
     locals: reply.locals || {},
     log: reply.log,
+    requestPath: (request.raw?.url || request.url || "").split("?", 1)[0] ?? "",
     // Streaming/SSE escape hatch: handlers that need to write directly to the
     // raw socket call `res.hijack()` first, then write to `res.raw`. The
     // Fastify reply lifecycle is suspended so the handler is responsible for
