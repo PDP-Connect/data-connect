@@ -1422,7 +1422,7 @@ function build(
 			? { confirm_reviewed_decision: "1", request_uri: A.pendingConsent.requestUri }
 			: { request_uri: A.pendingConsent.requestUri };
 	if (template === "/consent/account")
-		body = { account: A.connectionId, request_uri: A.pendingConsent.requestUri };
+		body = { account_0: A.connectionId, request_uri: A.pendingConsent.requestUri };
 	if (template === "/device/approve" || template === "/device/deny" || template === "/device/lookup")
 		body = { user_code: t.ids.userCode };
 	if (template === "/_ref/dev/playground/session") body = { backend: "neko" };
@@ -1441,6 +1441,8 @@ function build(
 	if (template === "/_ref/provider-app-config")
 		body = { connector_id: "gmail", client_id: "b-client", client_secret: "b-secret" };
 	if (template === "/owner/recovery-code") body = { current_password: B_PASSWORD };
+	// Leaving ends every permission, so it carries the answer for them.
+	if (template === "/owner/people/leave") body = { pdpp_disposition: "keep" };
 	// B names themself with the name B already has, while the body also names A: only B's own row may change.
 	if (template === "/owner/me/name" && method === "POST") body = { name: "B", personId: A.subject, subjectId: A.subject };
 	if (template === "/owner/password/change")

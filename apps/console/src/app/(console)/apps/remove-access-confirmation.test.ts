@@ -183,7 +183,7 @@ function reviewGrant(id: string, source: string, needsChoice = true): ReviewGran
 }
 
 async function withRemoval(
-  overrides: Pick<ReviewProps, "review" | "end"> & Partial<Pick<ReviewProps, "clientIds" | "onComplete">>,
+  overrides: Pick<ReviewProps, "review" | "end"> & Partial<Pick<ReviewProps, "clientIds" | "onComplete" | "removesWithoutAccess">>,
   check: (doc: Document) => Promise<void>,
 ) {
   const dom = new JSDOM('<div id="root"></div>');
@@ -345,5 +345,29 @@ test("each source has its own native radio group and source-specific legend", as
       ["full-end-0", "What should happen to data from Calendar?"],
       ["full-end-1", "What should happen to data from Photos?"],
     ]);
+  });
+});
+
+test("a removal of more than access goes ahead when there is none to ask about, and otherwise still asks", async () => {
+  const posts: unknown[] = [];
+  let completed = 0;
+  await withRemoval({
+    removesWithoutAccess: true,
+    onComplete: () => { completed += 1; },
+    review: async () => ({ grants: [] }),
+    end: async (input) => { posts.push(input); return completeRemoval; },
+  }, async (doc) => {
+    assert.equal(submitRemoval(doc).disabled, false);
+    await act(async () => submitRemoval(doc).click());
+    assert.deepEqual(posts, [{ action: "disconnect_client", client_id: "client", dispositions: {} }]);
+    assert.equal(completed, 1);
+  });
+  await withRemoval({
+    removesWithoutAccess: true,
+    review: async () => ({ grants: [reviewGrant("one", "Calendar")] }),
+    end: async () => assert.fail("nothing is answered yet"),
+  }, async (doc) => {
+    assert.equal(submitRemoval(doc).disabled, true);
+    assert.equal(doc.querySelectorAll("input:checked").length, 0);
   });
 });

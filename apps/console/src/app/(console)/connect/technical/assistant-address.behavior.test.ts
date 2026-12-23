@@ -19,7 +19,7 @@ mock.module("@pdpp/operator-ui/components/copy-button", {
   },
 });
 mock.module("../actions.ts", {
-  namedExports: { createCimdClientIdentityAction() {}, deleteCimdClientIdentityAction() {} },
+  namedExports: { createCimdClientIdentityAction() {}, removeCimdIdentityAction() {}, reviewCimdRemovalAction() {} },
 });
 mock.module("../../components/recordroom-shell-with-palette.tsx", {
   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => children },

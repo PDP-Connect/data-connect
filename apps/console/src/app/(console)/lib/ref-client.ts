@@ -3648,13 +3648,24 @@ export async function createCimdClientDocument(input: CreateCimdClientDocumentIn
   })) as CimdClientDocument;
 }
 
-export async function deleteCimdClientDocument(documentId: string): Promise<{
+/** Every permission the removal of a hosted client document would end or has to ask about. */
+export async function reviewCimdClientDocumentRemoval(documentId: string): Promise<{ grants: readonly AccessEndingGrant[] }> {
+  return (await refFetch("/_ref/access-endings/review", {
+    action: "disconnect_client",
+    document_id: documentId,
+  })) as { grants: readonly AccessEndingGrant[] };
+}
+
+/** `dispositions` is keep or delete for each permission the review lists; the server refuses the delete without them. */
+export async function deleteCimdClientDocument(documentId: string, dispositions: Record<string, EndingDisposition>): Promise<{
   client_id: string;
   deleted: true;
   document_id: string;
   object: "cimd_client_metadata_document_deletion";
 }> {
   return (await refFetch(`/_ref/cimd-client-documents/${encodeURIComponent(documentId)}`, undefined, {
+    body: JSON.stringify({ dispositions }),
+    headers: { "content-type": "application/json" },
     method: "DELETE",
   })) as {
     client_id: string;

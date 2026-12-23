@@ -35,7 +35,7 @@ export function EndingChoice({
       <legend>{legend ?? approvalEndingWords.question(app)}</legend>
       {(["keep", "delete"] as const).map((choice) => (
         <div key={choice} className="rr-g-stack">
-          <label className="rr-g-line">
+          <label className="rr-g-check">
             <input
               aria-describedby={`${id}-${choice}`}
               checked={value === choice}

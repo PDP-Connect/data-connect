@@ -22,7 +22,7 @@ import {
   listAppAccess,
 } from "../../lib/ref-client.ts";
 import { AppAccessList } from "../../apps/app-access-list.tsx";
-import { groupGrantAccessByApp } from "../../apps/app-access.ts";
+import { appSourceName, groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { optionalServerData, readServerData } from "../../lib/server-read.ts";
 import { Row } from "../../components/row.tsx";
@@ -33,7 +33,8 @@ import { loadServerAddress } from "../../connect/load-server-address.ts";
 import { SameWifiPausedNotice } from "../../components/same-wifi-paused.tsx";
 import { mcpEndpoint, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "../../connect/remote-access.ts";
 import type { ServerAddress } from "../../connect/server-address.ts";
-import { createCimdClientIdentityAction, deleteCimdClientIdentityAction } from "../../connect/actions.ts";
+import { createCimdClientIdentityAction } from "../../connect/actions.ts";
+import { RemoveIdentity } from "./remove-identity.tsx";
 import { buttonClass } from "../../components/button.tsx";
 
 export const dynamic = "force-dynamic";
@@ -137,9 +138,11 @@ function ClientIdentityForm() {
 function ClientIdentityList({
   identities,
   selectedId,
+  sources,
 }: {
   identities: CimdClientDocument[];
   selectedId: string | null;
+  sources: Readonly<Record<string, string>>;
 }) {
   if (!identities.length) {
     return (
@@ -154,7 +157,7 @@ function ClientIdentityList({
         const selected = identity.document_id === selectedId;
         return (
           <li
-            className={`grid gap-3 p-4 lg:grid-cols-[minmax(0,1fr)_auto] ${selected ? "bg-muted/30" : ""}`}
+            className={`grid gap-3 p-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:has-[[data-removal-question]]:grid-cols-1 ${selected ? "bg-muted/30" : ""}`}
             key={identity.document_id}
           >
             <div className="min-w-0">
@@ -172,24 +175,11 @@ function ClientIdentityList({
               >
                 {selected ? "Selected" : "Use"}
               </Link>
-              <details className="min-w-0">
-                <summary className="rr-g-text-small flex min-h-11 cursor-pointer items-center rounded-control px-3 text-destructive underline-offset-2 hover:bg-muted hover:underline">
-                  Remove identity
-                </summary>
-                <div className="mt-2 rounded-md border border-border-strong p-3">
-                  <p className="pdpp-caption text-foreground">
-                    {identity.client_name ?? "This app"} will lose its saved setup and access issued through it will
-                    stop working.
-                  </p>
-                  <form action={deleteCimdClientIdentityAction} className="mt-3">
-                    <input name="document_id" type="hidden" value={identity.document_id} />
-                    <input name="confirm_delete" type="hidden" value="yes" />
-                    <PendingButton tone="danger" type="submit" pendingLabel="Removing…">
-                      Remove identity
-                    </PendingButton>
-                  </form>
-                </div>
-              </details>
+              <RemoveIdentity
+                documentId={identity.document_id}
+                name={identity.client_name ?? "This app"}
+                sources={sources}
+              />
             </div>
           </li>
         );
@@ -313,8 +303,15 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
     ? null
     : buildConnectTargets(serverAddress.address, serverAddress.mcpUrl);
   const reach = serverAddress.kind;
-  const connectedApps = groupGrantAccessByApp(registrations, now, [], sourceNames)
-    .filter((app) => app.state === "reading");
+  const apps = groupGrantAccessByApp(registrations, now, [], sourceNames);
+  const connectedApps = apps.filter((app) => app.state === "reading");
+  const sources = Object.fromEntries(
+    apps.flatMap((app) =>
+      app.sourceAccess.flatMap((row) =>
+        row.grant_ids.map((grantId) => [grantId, row.name || appSourceName(row.source) || "Data source"])
+      )
+    )
+  );
   const sameWifiPaused = serverAddress.kind === "unknown" ? serverAddress.sameWifiPaused : undefined;
   const selected =
     identities.find((identity) => identity.document_id === params.client_identity) ?? identities[0] ?? null;
@@ -448,7 +445,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
           </p>
           <div className="grid gap-4">
             <ClientIdentityForm />
-            <ClientIdentityList identities={identities} selectedId={selected?.document_id ?? null} />
+            <ClientIdentityList identities={identities} selectedId={selected?.document_id ?? null} sources={sources} />
           </div>
           {targets ? <SelectedIdentityCommands mcpUrl={targets.mcpUrl} selected={selected} targets={targets} /> : null}
         </Section>

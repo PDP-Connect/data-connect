@@ -5,7 +5,7 @@
  * Through the real server: a person who deletes an app registration they own never ends another person's access
  * through it. Person A registers an app and person B, a different person, approves it. While B's approval stands,
  * A's delete is refused (409) and nothing of A's or B's changes. When nobody else holds access, A's delete ends A's
- * own access and removes the registration. The client-wide security revocation, which pulls an app from every
+ * own access and removes the registration, and carries keep or delete for each of A's permissions. The client-wide security revocation, which pulls an app from every
  * person, is a separate path and is not exercised here.
  *
  * The backend follows PDPP_TEST_POSTGRES_URL (SQLite when unset); run the file both ways.
@@ -23,6 +23,8 @@ import {
 	registerDynamicClient,
 	resolveOAuthClient,
 } from "../server/auth.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { listOwnerGrantsForEnding } from "../server/stores/owner-ending-storage.ts";
 import { sqlAll } from "../server/stores/people-store.ts";
 import { gmailManifest, type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
@@ -73,11 +75,22 @@ async function statusOf(grantId: string): Promise<string | undefined> {
 	return (await sqlAll<{ status: string }>("SELECT status FROM grants WHERE grant_id = ?", [grantId]))[0]?.status;
 }
 
-async function deleteRegistration(clientId: string, cookie: string): Promise<number> {
-	const response = await fetch(`${world.asUrl}/oauth/register/${encodeURIComponent(clientId)}`, {
-		headers: { Cookie: cookie },
-		method: "DELETE",
-	});
+/** The JSON body of a removal that answers `choice` for each grant; no body when no grant is named. */
+function answering(headers: Record<string, string>, grantIds: readonly string[], choice = "keep") {
+	return grantIds.length === 0
+		? { headers, method: "DELETE" }
+		: {
+				body: JSON.stringify({ dispositions: Object.fromEntries(grantIds.map((id) => [id, choice])) }),
+				headers: { ...headers, "Content-Type": "application/json" },
+				method: "DELETE",
+			};
+}
+
+async function deleteRegistration(clientId: string, cookie: string, grantIds: readonly string[] = []): Promise<number> {
+	const response = await fetch(
+		`${world.asUrl}/oauth/register/${encodeURIComponent(clientId)}`,
+		answering({ Cookie: cookie }, grantIds)
+	);
 	await response.arrayBuffer();
 	return response.status;
 }
@@ -126,20 +139,53 @@ test("once nobody else holds access, the person who owns the registration delete
 	assert.equal(await deleteRegistration(clientId, A.sessionCookie), 409, "control: refused while B's approval stands");
 
 	assert.equal(await revokeAsOwner(grantB, B.ownerToken), 200, "B ends their own approval");
-	assert.equal(await deleteRegistration(clientId, A.sessionCookie), 204);
+	assert.equal(await deleteRegistration(clientId, A.sessionCookie, [grantA]), 204);
 
 	assert.equal(await statusOf(grantA), "revoked", "A's own approval ended with the registration");
 	assert.equal(await registrationExists(clientId), false);
 });
 
-test("a registration only its owner has approved is deleted as before", async () => {
+test("removing an app registration asks keep or delete for each permission, and changes nothing until all are answered", async () => {
 	const { A } = world.people;
 	const clientId = await registerAppFor("A");
-	const grantA = await approveAppFor("A", clientId);
-	assert.equal(await deleteRegistration(clientId, A.sessionCookie), 204);
-	assert.equal(await statusOf(grantA), "revoked");
+	const first = await approveAppFor("A", clientId);
+	const second = await approveAppFor("A", clientId);
+	for (const answered of [[], [first]]) {
+		const refused = await fetch(
+			`${world.asUrl}/oauth/register/${encodeURIComponent(clientId)}`,
+			answering({ Cookie: A.sessionCookie }, answered, "delete")
+		);
+		const body = (await refused.json()) as { error: { code: string; message: string } };
+		assert.equal(refused.status, 400, body.error.message);
+		assert.equal(body.error.code, "invalid_request");
+		assert.ok(body.error.message.includes(second), "the reply names what is unanswered");
+		assert.equal(await statusOf(first), "active");
+		assert.equal(await statusOf(second), "active");
+		assert.equal(await registrationExists(clientId), true);
+	}
+	const removed = await fetch(`${world.asUrl}/oauth/register/${encodeURIComponent(clientId)}`, {
+		body: JSON.stringify({ dispositions: { [first]: "delete", [second]: "keep" } }),
+		headers: { "Content-Type": "application/json", Cookie: A.sessionCookie },
+		method: "DELETE",
+	});
+	assert.equal(removed.status, 204, await removed.text());
+	assert.equal(await registrationExists(clientId), false);
+	assert.deepEqual(await savedAnswers([first, second]), ["delete", "keep"]);
+});
+
+test("an app nobody gave a permission is removed with no body", async () => {
+	const clientId = await registerAppFor("A");
+	assert.equal(await deleteRegistration(clientId, world.people.A.sessionCookie), 204);
 	assert.equal(await registrationExists(clientId), false);
 });
+
+async function savedAnswers(grantIds: readonly string[]): Promise<(string | undefined)[]> {
+	const grants = await listOwnerGrantsForEnding(personScopeFromCheckedSubject(world.people.A.subject, "owner_session"));
+	return grantIds.map((id) => {
+		const grant = grants.find((row) => row.grant_id === id);
+		return grant?.erasure ? "delete" : (grant?.disposition ?? undefined);
+	});
+}
 
 /**
  * A hosted client document as the install's public address knows it. The in-process grant calls resolve this
@@ -185,10 +231,10 @@ test("deleting a hosted client document leaves another person's approval of that
 
 	// A client document's id is an https address, so the requests arrive as if through the install's public address.
 	const remove = (headers: Record<string, string> = { "X-Forwarded-Host": "issuer.example", "X-Forwarded-Proto": "https" }) =>
-		fetch(`${world.asUrl}/_ref/cimd-client-documents/${encodeURIComponent(documentId)}`, {
-			headers: { Cookie: A.sessionCookie, ...headers },
-			method: "DELETE",
-		});
+		fetch(
+			`${world.asUrl}/_ref/cimd-client-documents/${encodeURIComponent(documentId)}`,
+			answering({ Cookie: A.sessionCookie, ...headers }, [grantA])
+		);
 	const refused = await remove();
 	const refusedText = await refused.text();
 	assert.equal(refused.status, 409, refusedText);
@@ -230,13 +276,47 @@ test("a hosted client document's delete is refused by what is stored, not by the
 
 	// With nobody else holding access, the same request through another name ends A's own approval too.
 	assert.equal(await revokeAsOwner(grantB, B.ownerToken), 200);
-	const removed = await fetch(`${world.asUrl}/_ref/cimd-client-documents/${encodeURIComponent(documentId)}`, {
-		headers: { Cookie: A.sessionCookie, "X-Forwarded-Host": "elsewhere.example", "X-Forwarded-Proto": "https" },
-		method: "DELETE",
-	});
+	const removed = await fetch(
+		`${world.asUrl}/_ref/cimd-client-documents/${encodeURIComponent(documentId)}`,
+		answering(
+			{ Cookie: A.sessionCookie, "X-Forwarded-Host": "elsewhere.example", "X-Forwarded-Proto": "https" },
+			[grantA]
+		)
+	);
 	await removed.arrayBuffer();
 	assert.equal(removed.status, 200);
 	assert.equal(await statusOf(grantA), "revoked", "A's own approval ended with the document");
+});
+
+test("removing a hosted client document asks about the permissions of every id it was approved under", async (t) => {
+	const { A, B } = world.people;
+	const { clientId, documentId } = await createHostedApp(t, "A");
+	const canonical = await approveAppFor("A", clientId);
+	const variant = await approveAppFor("A", `${clientId}?v=1`);
+	const review = async (cookie: string) => {
+		const response = await fetch(
+			`${world.asUrl}/_ref/access-endings/review?action=disconnect_client&document_id=${encodeURIComponent(documentId)}`,
+			{ headers: { Cookie: cookie } }
+		);
+		const body = (await response.json()) as { grants?: { grant_id: string }[] };
+		return { grants: body.grants?.map((grant) => grant.grant_id).sort(), status: response.status };
+	};
+	assert.deepEqual(await review(A.sessionCookie), { grants: [canonical, variant].sort(), status: 200 });
+	assert.equal((await review(B.sessionCookie)).status, 404, "the document is not B's");
+
+	const url = `${world.asUrl}/_ref/cimd-client-documents/${encodeURIComponent(documentId)}`;
+	const headers = { Cookie: A.sessionCookie, "X-Forwarded-Host": "issuer.example", "X-Forwarded-Proto": "https" };
+	const refused = await fetch(url, { headers, method: "DELETE" });
+	const message = ((await refused.json()) as { error: { message: string } }).error.message;
+	assert.equal(refused.status, 400, message);
+	assert.ok(message.includes(canonical) && message.includes(variant), message);
+	assert.equal(await statusOf(canonical), "active");
+	assert.equal(await statusOf(variant), "active");
+
+	const removed = await fetch(url, answering(headers, [canonical, variant], "delete"));
+	assert.equal(removed.status, 200, await removed.text());
+	assert.deepEqual(await savedAnswers([canonical, variant]), ["delete", "delete"]);
+	assert.equal((await sqlAll("SELECT 1 FROM cimd_client_documents WHERE document_id = ?", [documentId])).length, 0);
 });
 
 /** Ways a hosted document's client id can be written, beyond the canonical one the console shows. */
@@ -317,10 +397,13 @@ for (const [how, suffix] of [
 		assert.equal(await statusOf(grantB), "active", "control: B's approval under the variant is live");
 
 		const remove = () =>
-			fetch(`${world.asUrl}/_ref/cimd-client-documents/${encodeURIComponent(documentId)}`, {
-				headers: { Cookie: A.sessionCookie, "X-Forwarded-Host": "issuer.example", "X-Forwarded-Proto": "https" },
-				method: "DELETE",
-			});
+			fetch(
+				`${world.asUrl}/_ref/cimd-client-documents/${encodeURIComponent(documentId)}`,
+				answering(
+					{ Cookie: A.sessionCookie, "X-Forwarded-Host": "issuer.example", "X-Forwarded-Proto": "https" },
+					[grantA]
+				)
+			);
 		const refused = await remove();
 		const text = await refused.text();
 		assert.equal(refused.status, 409, text);

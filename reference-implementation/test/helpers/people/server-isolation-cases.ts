@@ -599,7 +599,7 @@ function request(
     body = { backend: "neko" };
   }
   if (template === "/consent/account") {
-    body = { account: select(p.connectionId), request_uri: select(ids.accountRequestUri ?? p.pendingConsent.requestUri) };
+    body = { account_0: select(p.connectionId), request_uri: select(ids.accountRequestUri ?? p.pendingConsent.requestUri) };
   }
   if (template === "/consent/review" || template === "/consent/approve" || template === "/consent/deny") {
     body = { request_uri: select(p.pendingConsent.requestUri) };

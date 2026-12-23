@@ -74,7 +74,7 @@ import {
 } from "./people-sign-in-help.ts";
 import { claimUnassigned, runFirstInviteCheck } from "./people-upgrade.ts";
 import { READS_THROUGH_READ_AUTHORITY, type ReadAuthority, type ReadAuthorityDeps, readAuthorityMiddleware } from "./read-authority.ts";
-import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
+import { type PersonScope, personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
 import { listPersonRetainedBytes, readPeopleStorageSnapshot } from "./retained-size-read-model.ts";
 import { listJoinedByRule, markJoinsNoticed } from "./stores/people-admission-store.ts";
 import { isPersonLinkedToActiveOidc, listActiveOidcSubjects, readLinkedServiceName, readOidcConfig, readServicePicture, useOwnServiceName } from "./stores/people-oidc-store.ts";
@@ -125,7 +125,27 @@ export interface PeopleRouteApp<R, S> {
 	post: Route<R, S>;
 }
 
+/** Why a person cannot leave yet: not every permission they gave is ended. */
+export interface LeaverRefusal {
+	readonly code: string;
+	readonly message: string;
+	readonly status: number;
+	/** The page body that asks a browser again; null when there is nothing to answer. */
+	readonly question: ((options: { csrfField: string; date: (issuedAt: string) => string; notice: string }) => string) | null;
+}
+
+/**
+ * Ends a leaver's permissions with the answers their request carries; null once all are ended. The server passes it in
+ * (people-leave-access.ts), so these routes do not load the grant machinery.
+ */
+export type EndLeaverAccess = (
+	scope: PersonScope,
+	body: Record<string, unknown> | undefined,
+	requestId: string | undefined,
+) => Promise<LeaverRefusal | null>;
+
 export interface PeopleRouteDeps<R extends Req, S extends Res> {
+	readonly endLeaverAccess: EndLeaverAccess;
 	readonly credentialSourceFor: (
 		person: PersonRecord,
 	) => "app" | "env" | "desktop" | "provider" | "disabled";
@@ -950,7 +970,15 @@ ${elsewhere}
 	): Promise<void> {
 		const result = await orBusy(res, PERSON_BUSY_MESSAGE, () =>
 			changePersonAccess({ ...input, passwordBackedInstallOwner: deps.passwordBackedInstallOwner() }));
-		if (!result) return;
+		if (result) await answerAccessChange(req, res, input, result);
+	}
+
+	async function answerAccessChange(
+		req: R,
+		res: S,
+		input: Parameters<typeof changePersonAccess>[0],
+		result: Awaited<ReturnType<typeof changePersonAccess>>,
+	): Promise<void> {
 		switch (result.kind) {
 			case "forbidden":
 				error(res, 403, "access_change_forbidden", "This sign-in cannot change the person's access.");
@@ -1003,8 +1031,40 @@ ${elsewhere}
 		if (!deps.csrfAuthorized(req, res)) return;
 		const current = await deps.requireSignedIn(req, res);
 		if (!current) return;
-		await updateAccess(req, res, { action: "remove", actorSubject: current.sub });
+		const input = { action: "remove" as const, actorSubject: current.sub };
+		// Every refusal is decided first: nothing ends for a person who cannot leave. Should the server stop between
+		// the endings and the removal, the person is still here and asking again finishes it.
+		const check = await orBusy(res, PERSON_BUSY_MESSAGE, () =>
+			changePersonAccess({ ...input, checkOnly: true, passwordBackedInstallOwner: deps.passwordBackedInstallOwner() }));
+		if (!check) return;
+		if (check.kind !== "changed") {
+			await answerAccessChange(req, res, input, check);
+			return;
+		}
+		if (!(await endAccessBeforeLeaving(req, res, ownScope(current)))) return;
+		await updateAccess(req, res, input);
 	});
+
+	/** Ends the leaver's permissions with their answers. False when the response is already written. */
+	async function endAccessBeforeLeaving(req: R, res: S, scope: PersonScope): Promise<boolean> {
+		const refusal = await deps.endLeaverAccess(scope, req.body, req.headers["x-request-id"]);
+		if (!refusal) return true;
+		if (refusal.status === 503) res.setHeader("Retry-After", "60");
+		if (!(refusal.question && wantsHtml(req))) {
+			error(res, refusal.status, refusal.code, refusal.message);
+			return false;
+		}
+		const csrf = deps.ensureCsrfToken(req, res);
+		const cookies = parseCookieHeader(req.headers.cookie);
+		const { language, zone } = personDateSettings(req.headers["accept-language"], cookies[DAY_COOKIE], cookies[TIME_ZONE_COOKIE]);
+		page(req, res, refusal.status, "Leave this server", "Choose what happens to the data each app already has, then leave.",
+			refusal.question({
+				csrfField: renderCsrfHiddenField(csrf),
+				date: (issuedAt) => personDate(Date.parse(issuedAt), zone, language, Date.now()),
+				notice: refusal.code === "access_changed" ? refusal.message : "",
+			}), null);
+		return false;
+	}
 
 	get("/owner/people/first-invite", pageAdmin, async (req, res: S) => {
 		const admin = await deps.people.findBySubject(adminSubject(req));
