@@ -168,7 +168,7 @@ function onEachBackend(
   run: (world: World, t: TestContext) => Promise<void>
 ): void {
   for (const backend of ["sqlite", "postgres"] as const) {
-    test(`${name} (${backend})`, { skip: backend === "postgres" && !POSTGRES_URL }, (t) =>
+    test(`${name} (${backend})`, { skip: backend === "postgres" && !POSTGRES_URL ? "PDPP_TEST_POSTGRES_URL unset" : false }, (t) =>
       inWorld(backend, accounts, (world) => run(world, t))
     );
   }
