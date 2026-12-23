@@ -15,7 +15,7 @@
     "5.3-7"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "A time_range on a stream without a consent_time_field fails with 'does not support time_range' (reference-implementation/server/core-source-authorization.ts:294-303). Field selection on a stream whose selection does not support fields fails, while fields ['*'] resolves to all declared properties without that check (reference-implementation/server/core-source-authorization.ts:212-224). Resource selection on a stream whose selection does not support resources likewise fails (reference-implementation/server/core-source-authorization.ts:236-244).",
+  "statement": "A time_range on a stream without a consent_time_field fails with 'does not support time_range' (reference-implementation/server/core-source-authorization.ts:307-316). Field selection on a stream whose selection does not support fields fails, while fields ['*'] resolves to all declared properties without that check (reference-implementation/server/core-source-authorization.ts:225-237). Resource selection on a stream whose selection does not support resources likewise fails (reference-implementation/server/core-source-authorization.ts:249-257).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

@@ -25,7 +25,7 @@
     },
     "views": {
       "answer": true,
-      "source": "repo:reference-implementation/server/core-source-authorization.ts#L205-L209"
+      "source": "repo:reference-implementation/server/core-source-authorization.ts#L218-L222"
     },
     "localized-review": {
       "answer": true,
@@ -33,7 +33,7 @@
     },
     "processing-permissions": {
       "answer": false,
-      "source": "repo:reference-implementation/server/core-source-authorization.ts#L487-L492"
+      "source": "repo:reference-implementation/server/core-source-authorization.ts#L500-L505"
     },
     "representative-approval": {
       "answer": false,
@@ -77,7 +77,7 @@
     },
     "multi-grant-credentials": {
       "answer": true,
-      "source": "repo:reference-implementation/server/auth.ts#L11126"
+      "source": "repo:reference-implementation/server/auth.ts#L11278"
     },
     "expansions": {
       "answer": true,
@@ -93,7 +93,7 @@
     },
     "owner-narrowing": {
       "answer": true,
-      "source": "repo:reference-implementation/server/routes/as-consent.ts#L388-L400"
+      "source": "repo:reference-implementation/server/routes/as-consent.ts#L391-L403"
     },
     "declaration-retrieval": {
       "answer": false,

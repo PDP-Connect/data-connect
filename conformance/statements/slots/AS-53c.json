@@ -15,7 +15,7 @@
     "AS-53c"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The accounts and streams that fit are looked up first, and only what fits goes into the grant (reference-implementation/server/auth.ts:3036-3045). An optional stream that has no account or does not meet its minimum is left out; a required one gives `access_denied`, and so does a request of which no stream is left (reference-implementation/server/auth.ts:3048-3072). Malformed details give `invalid_authorization_details`, from a pushed request (reference-implementation/server/routes/as-par.ts:220-231) and from the authorization page (reference-implementation/server/routes/as-authorize.ts:200-202).",
+  "statement": "The accounts and streams that fit are looked up first, and only what fits goes into the grant (reference-implementation/server/auth.ts:3052-3061). An optional stream that has no account or does not meet its minimum is left out; a required one gives `access_denied`, and so does a request of which no stream is left (reference-implementation/server/auth.ts:3064-3088). Malformed details give `invalid_authorization_details`, from a pushed request (reference-implementation/server/routes/as-par.ts:220-231) and from the authorization page (reference-implementation/server/routes/as-authorize.ts:200-202).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

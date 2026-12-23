@@ -15,7 +15,7 @@
     "AS-31c"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The final review says: \"Each record also shows its ID, its type and which data source it came from, even when you hide fields.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:251-252). Where the owner can choose fields, the sentence stands beside that choice (reference-implementation/server/routes/as-consent-ui-helpers.ts:3778-3779); everywhere else it closes the list under \"What it can read\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:1780-1783).",
+  "statement": "The final review says: \"Each record also shows its ID, its type and which data source it came from, even when you hide fields.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:251-252). Where the owner can choose fields, the sentence stands beside that choice (reference-implementation/server/routes/as-consent-ui-helpers.ts:3834-3835); everywhere else it closes the list under \"What it can read\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:1780-1783).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

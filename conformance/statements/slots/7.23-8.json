@@ -15,7 +15,7 @@
     "7.23-8"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The age of a token check is counted from the moment the question was sent. The server takes the longer of two clocks, one of which a change of the computer's time does not affect, so setting the time back gives no extra time (reference-implementation/server/request-introspection-scope.ts:96-103). An answer that arrives after its lifetime has ended is not used; the server asks once more, and if that answer is late too the token counts as inactive (reference-implementation/server/request-introspection-scope.ts:76-90). Checks are shared only between the steps of one assistant request and are not stored, so a restore or a restart cannot bring one back.",
+  "statement": "The age of a token check is counted from the moment the question was sent. The server takes the longer of two clocks, one of which a change of the computer's time does not affect, so setting the time back gives no extra time (reference-implementation/server/request-introspection-scope.ts:96-103). An answer that says a token is active and arrives after its lifetime has ended is not used; the server asks once more, and if that answer is late too the token counts as inactive (reference-implementation/server/request-introspection-scope.ts:76-90). Checks are shared only between the steps of one assistant request and are not stored, so a restore or a restart cannot bring one back.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

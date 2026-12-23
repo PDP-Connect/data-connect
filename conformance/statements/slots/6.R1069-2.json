@@ -15,7 +15,7 @@
     "6.R1069-2"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "Purpose code and description, preset, minimum and retention have their own heading, \"The app declares\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2577-2602). The app's free-text commitments stand in a separate block, \"What this app says it will do\", under \"The app says\", which ends \"These are the app's own claims, not enforced by your server.\" What the server enforces is under \"Your server enforces\". The review of one source and of several use the same blocks. The test 'the technical details of a final approval keep the app's own words apart from what the server enforces' checks it (reference-implementation/test/approval-review-artifact-rendering.test.ts:1431).",
+  "statement": "Purpose code and description, preset, minimum and retention have their own heading, \"The app declares\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2582-2607). The app's free-text commitments stand in a separate block, \"What this app says it will do\", under \"The app says\", which ends \"These are the app's own claims, not enforced by your server.\" What the server enforces is under \"Your server enforces\". The review of one source and of several use the same blocks. The test 'the technical details of a final approval keep the app's own words apart from what the server enforces' checks it (reference-implementation/test/approval-review-artifact-rendering.test.ts:1431).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

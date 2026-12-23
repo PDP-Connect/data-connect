@@ -15,7 +15,7 @@
     "6.12-6"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "When a request cannot be met for a reason only the owner may know, the server keeps it with the reason (reference-implementation/server/auth.ts:8502-8550). The reason is shown on the review page, which needs the owner's signed-in session (reference-implementation/server/routes/as-consent.ts:940-956). The accounts that fit are looked up with that person's ID, for one source (reference-implementation/server/auth.ts:10322-10332) and for each of several sources (reference-implementation/server/auth.ts:9719-9726).",
+  "statement": "When a request cannot be met for a reason only the owner may know, the server keeps it with the reason (reference-implementation/server/auth.ts:8518-8566). The reason is shown on the review page, which needs the owner's signed-in session (reference-implementation/server/routes/as-consent.ts:943-959). The accounts that fit are looked up with that person's ID, for one source (reference-implementation/server/auth.ts:10460-10470) and for each of several sources (reference-implementation/server/auth.ts:9735-9742).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

@@ -15,7 +15,7 @@
     "7.2-10"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The final review shows the commitments from the approval record itself, as words of the app (reference-implementation/server/routes/as-consent-ui-helpers.ts:2492-2516). The record holds them word for word beside the app's name, ID and registration kind (reference-implementation/server/auth.ts:5218-5226; reference-implementation/server/auth.ts:5353-5370; reference-implementation/server/auth.ts:5490-5508). The review revision is the name of the record's version followed by the digest of the record.",
+  "statement": "The final review shows the commitments from the approval record itself, as words of the app, for one source and for each of several (reference-implementation/server/routes/as-consent-ui-helpers.ts:2467-2481; reference-implementation/server/routes/as-consent-ui-helpers.ts:3522; reference-implementation/server/routes/as-consent-ui-helpers.ts:3158). The record holds them word for word, together with the app's name, ID and registration kind (reference-implementation/server/auth.ts:5234-5242; reference-implementation/server/auth.ts:5369-5386; reference-implementation/server/auth.ts:5506-5524). The review revision is the name of the record's version followed by the digest of the record.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

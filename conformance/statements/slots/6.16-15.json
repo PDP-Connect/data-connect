@@ -15,7 +15,7 @@
     "6.16-15"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "Final review states, name substituted: “This app is not allowed to pass your data to anyone else, apart from services working on its behalf.” (reference-implementation/vendor/display/src/identity/approval-words.ts:737-738). It renders outside the fold on narrowable and reviewed single-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3674-3675; reference-implementation/server/routes/as-consent-ui-helpers.ts:3519) and selectable and reviewed several-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3313; reference-implementation/server/routes/as-consent-ui-helpers.ts:3173), via summary.slice(1) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3923-3928).",
+  "statement": "Final review states, name substituted: “This app is not allowed to pass your data to anyone else, apart from services working on its behalf.” (reference-implementation/vendor/display/src/identity/approval-words.ts:737-738). It renders outside the fold on narrowable and reviewed single-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3730-3731; reference-implementation/server/routes/as-consent-ui-helpers.ts:3524) and selectable and reviewed several-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3318; reference-implementation/server/routes/as-consent-ui-helpers.ts:3178), via summary.slice(1) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3979-3984).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

@@ -15,7 +15,7 @@
     "AS-7c"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The app's commitments are taken word for word and stored in the approval record before its digest is made, for one source and for each of several sources (reference-implementation/server/auth.ts:5218-5226; reference-implementation/server/auth.ts:5353-5370; reference-implementation/server/auth.ts:5490-5508). The kept evidence repeats them and names the app (reference-implementation/server/grant-consent-evidence.ts:60-69). They are not part of the grant that is made (reference-implementation/server/auth.ts:9823-9840).",
+  "statement": "The app's commitments are taken word for word and stored in the approval record before its digest is made, for one source and for each of several sources (reference-implementation/server/auth.ts:5234-5242; reference-implementation/server/auth.ts:5369-5386; reference-implementation/server/auth.ts:5506-5524). The kept evidence repeats them and names the app (reference-implementation/server/grant-consent-evidence.ts:60-69). They are not part of the grant that is made (reference-implementation/server/auth.ts:9839-9856).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

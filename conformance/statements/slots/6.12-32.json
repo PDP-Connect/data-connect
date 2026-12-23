@@ -15,7 +15,7 @@
     "6.12-32"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The accounts that fit a request are looked up only with the ID of the person who reviews it: for one source during the review (reference-implementation/server/auth.ts:10322-10332), for several sources for each one (reference-implementation/server/auth.ts:9719-9726). A request that cannot be met is shown to the owner as such (reference-implementation/server/routes/as-consent.ts:940-956). When the owner then declines a request for data, the app gets only `access_denied` and \"The owner denied the request\", with no account and no reason (reference-implementation/server/routes/as-consent.ts:1235).",
+  "statement": "The accounts that fit a request are looked up only with the ID of the person who reviews it: for one source during the review (reference-implementation/server/auth.ts:10460-10470), for several sources for each one (reference-implementation/server/auth.ts:9735-9742). A request that cannot be met is shown to the owner as such (reference-implementation/server/routes/as-consent.ts:943-959). When the owner then declines a request for data, the app gets `access_denied` and \"The owner denied the request\", with its own `state` value if it sent one, but no account and no reason (reference-implementation/server/routes/as-consent.ts:1288).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

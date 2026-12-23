@@ -15,7 +15,7 @@
     "6.11-6"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "Before the final review the server takes the fields that the retained declaration requires and freezes them with the stream (reference-implementation/server/core-source-authorization.ts:768-789; reference-implementation/server/auth.ts:5253-5267). They are part of the stream's fields; a stream whose fields miss one is refused. The technical details list them as \"Always included fields\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2528). The same function writes them into the grant.",
+  "statement": "Before the final review the server takes the fields that the retained declaration requires and freezes them with the stream (reference-implementation/server/core-source-authorization.ts:782-803; reference-implementation/server/auth.ts:5269-5283). They are part of the stream's fields; a stream whose fields miss one is refused. The technical details list them as \"Always included fields\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2533). The same function writes them into the grant.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

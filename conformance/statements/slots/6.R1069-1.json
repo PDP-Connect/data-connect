@@ -15,7 +15,7 @@
     "6.R1069-1"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The technical details of the final review keep the parts apart by who stated them: what the app wrote about itself under \"The app says\", its purpose, minimum and retention under \"The app declares\", the source declaration under \"Your server describes\", and the access mode, expiry and exact types of data under \"Your server enforces\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2223-2226, reference-implementation/server/routes/as-consent-ui-helpers.ts:2577-2602, reference-implementation/server/routes/as-consent-ui-helpers.ts:3546).",
+  "statement": "The technical details of the final review keep the parts apart by who stated them: what the app wrote about itself under \"The app says\", its purpose, minimum and retention under \"The app declares\", the source declaration under \"Your server describes\", and the access mode and expiry under \"Your server enforces\". The exact types of data follow under their own heading (reference-implementation/server/routes/as-consent-ui-helpers.ts:2228-2231, reference-implementation/server/routes/as-consent-ui-helpers.ts:2582-2607, reference-implementation/server/routes/as-consent-ui-helpers.ts:3551).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

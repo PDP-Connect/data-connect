@@ -15,7 +15,7 @@
     "7.23-29"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "An ending or deletion request is never pending on this server: it is saved before the answer (reference-implementation/server/auth.ts:16341-16361), or refused with an error. The owner then sees the access as ended, and for a deletion one of these: requested, the app has been told, the app confirmed the request, or the app says it deleted the data (apps/console/src/app/(console)/apps/app-presentation.ts:56-77).",
+  "statement": "An ending or deletion request is never pending on this server: it is saved before the answer (reference-implementation/server/auth.ts:16493-16513), or refused with an error. The owner then sees the access as ended, and for a deletion one of these: requested, the app has been told, the app confirmed the request, the app says it deleted the data, or the app says it keeps some data (apps/console/src/app/(console)/apps/app-presentation.ts:56-77).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

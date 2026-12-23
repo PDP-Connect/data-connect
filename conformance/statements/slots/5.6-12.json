@@ -15,7 +15,7 @@
     "5.6-12"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "For a continuous stream that has a date bound, the final review adds “The app can see when a record leaves these dates because its own date changed.” (reference-implementation/vendor/display/src/identity/approval-words.ts:925-944). The single-source reviewed page passes its reviewed access mode as the continuous flag into those date lines (reference-implementation/server/routes/as-consent-ui-helpers.ts:3458-3476). The several-source reviewed page passes each card's access mode the same way (reference-implementation/server/routes/as-consent-ui-helpers.ts:3027-3039). No such sentence is produced for a stream with neither a start nor an end bound (reference-implementation/vendor/display/src/identity/approval-words.ts:925-931).",
+  "statement": "For a continuous stream that has a date bound, the final review adds “The app can see when a record leaves these dates because its own date changed.” (reference-implementation/vendor/display/src/identity/approval-words.ts:925-944). The single-source reviewed page passes its reviewed access mode as the continuous flag into those date lines (reference-implementation/server/routes/as-consent-ui-helpers.ts:3463-3481). The several-source reviewed page passes each card's access mode the same way (reference-implementation/server/routes/as-consent-ui-helpers.ts:3032-3044). No such sentence is produced for a stream with neither a start nor an end bound (reference-implementation/vendor/display/src/identity/approval-words.ts:925-931).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

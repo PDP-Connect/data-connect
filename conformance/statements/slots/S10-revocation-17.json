@@ -15,7 +15,7 @@
     "S10-revocation-17"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "A keep or delete answer is passed to the same operation that ends the grant (reference-implementation/server/routes/as-grant-revoke.ts:210-212; reference-implementation/operations/as-grant-revoke/index.ts:59-69) and is saved in the same transaction, not after it (reference-implementation/server/auth.ts:16361-16382).",
+  "statement": "A keep or delete answer is passed to the same operation that ends the grant (reference-implementation/server/routes/as-grant-revoke.ts:210-212; reference-implementation/operations/as-grant-revoke/index.ts:59-69) and is saved in the same transaction, not after it (reference-implementation/server/auth.ts:16513-16534).",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",
