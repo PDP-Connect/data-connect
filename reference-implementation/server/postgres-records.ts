@@ -2406,14 +2406,15 @@ export async function postgresIngestRecord(
       crashPoint("ingest:after-dirty-mark");
 
       // The delete is permanent: the content of the row and of every version goes in this same transaction.
-      await options.eraseContent?.(client, {
+      const erased = await options.eraseContent?.(client, {
         consentTimeField: identityManifestStream?.consent_time_field,
         deleteVersion: nextVersion,
         primaryKey: normalizePrimaryKey(identityManifestStream?.primary_key),
         primaryKeyText: current?.primary_key_text == null ? null : String(current.primary_key_text),
       });
 
-      const insertedChangeJsonBytes = op === "delete" ? currentRecordJsonBytes : nextRecordJsonBytes;
+      const insertedChangeJsonBytes =
+        erased?.historyBytesDelta ?? (op === "delete" ? currentRecordJsonBytes : nextRecordJsonBytes);
       const { bytes: prunedBytesForDelta, rows: prunedRowsForDelta } = await prunePostgresRecordChanges({
         changeHistoryLimit,
         client,
@@ -2438,6 +2439,14 @@ export async function postgresIngestRecord(
         })(),
         recordHistoryCountDelta: 1 - prunedRowsForDelta,
         recordHistoryJsonBytesDelta: insertedChangeJsonBytes - prunedBytesForDelta,
+        ...(erased
+          ? {
+              blobBytesDelta: -erased.blobBytes,
+              blobCountDelta: -erased.blobCount,
+              recordRejectionCountDelta: -erased.rejectionCount,
+              recordRejectionPayloadBytesDelta: -erased.rejectionBytes,
+            }
+          : {}),
         stream,
       };
       // The size delta commits with the record it describes. If it cannot be applied, the rows are marked for a

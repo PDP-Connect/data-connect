@@ -6375,7 +6375,7 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
     });
 
     // The delete is permanent: the content of the row and of every version goes in this same transaction.
-    eraseSqliteRecordContent({
+    const erased = eraseSqliteRecordContent({
       connectorInstanceId,
       consentTimeField: declared?.consent_time_field,
       deleteVersion: nextVersion,
@@ -6398,7 +6398,11 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
       currentRecordJsonBytesDelta: -byteLength(current.record_json),
       recordCountDelta: -1,
       recordHistoryCountDelta: 1 - prunedRowsForDelta,
-      recordHistoryJsonBytesDelta: byteLength(current.record_json) - prunedBytesForDelta,
+      recordHistoryJsonBytesDelta: erased.historyBytesDelta - prunedBytesForDelta,
+      blobBytesDelta: -erased.blobBytes,
+      blobCountDelta: -erased.blobCount,
+      recordRejectionCountDelta: -erased.rejectionCount,
+      recordRejectionPayloadBytesDelta: -erased.rejectionBytes,
       stream,
     });
     // Atomic with the delete, as on ingest: a failed index step is then repaired by the reconcile.
