@@ -43,6 +43,26 @@ test("LocalDeviceOutbox persists ready work and reopens from disk", async (t) =>
   }
 });
 
+test("record operation payload order survives a queue reopen", async (t) => {
+  const path = await tempOutboxPath(t);
+  const clock = fixedClock("2026-05-19T12:00:00.000Z");
+  const outbox = new LocalDeviceOutbox({ clock, path });
+  const payload = {
+    records: [
+      { record_key: "synthetic-1", data: {} },
+      { record_key: "synthetic-1", data: {}, op: "delete" },
+    ],
+  };
+  outbox.enqueue({ id: "synthetic-batch", kind: "record_batch", payload, sourceInstanceId: "source-1" });
+  outbox.close();
+  const reopened = new LocalDeviceOutbox({ clock, path });
+  try {
+    assert.deepEqual(reopened.list()[0]?.payload, payload);
+  } finally {
+    reopened.close();
+  }
+});
+
 test("acknowledged v2 terminal coverage survives outbox pruning and reopen", async (t) => {
   const path = await tempOutboxPath(t);
   const payload = {

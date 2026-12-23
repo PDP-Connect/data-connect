@@ -27,14 +27,12 @@
 import assert from "node:assert/strict";
 import { type ChildProcessByStdio, spawn } from "node:child_process";
 import http from "node:http";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import type { Readable } from "node:stream";
 import test, { after } from "node:test";
-import { fileURLToPath } from "node:url";
-import { cleanupOwnedConsoleBuildAfterExit, createOwnedConsoleBuild } from "../../scripts/test-scratch/console-build-output.mjs";
 import { registerEphemeralOrigin, unregisterEphemeralOrigin } from "../scripts/hermetic/guard.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
-import { requireConsoleBuild, waitForConsoleReady } from "./helpers/console-build.ts";
+import { ensureConsoleBuild, releaseConsoleBuild, waitForConsoleReady } from "./helpers/console-build.ts";
 
 /**
  * `server/index.js` (startServer) is untyped JS (allowJs, checkJs:false)
@@ -62,18 +60,12 @@ interface StartServerOptions {
 
 const startServer = startServerUntyped as unknown as (opts: StartServerOptions) => Promise<ClosableServer>;
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const REFERENCE_IMPL_DIR = join(__dirname, "..");
-const REPO_ROOT = join(REFERENCE_IMPL_DIR, "..");
-const CONSOLE_DIR = join(REPO_ROOT, "apps/console");
-let ownedConsoleBuild: Awaited<ReturnType<typeof createOwnedConsoleBuild>> | null = null;
 const OWNER_PASSWORD = "pdpp-owner-dev-password";
 
-let consoleBuildPromise: Promise<ReturnType<typeof requireConsoleBuild>> | null = null;
 let consoleConsumerExitObserved = true;
 
 after(async () => {
-  await cleanupOwnedConsoleBuildAfterExit(ownedConsoleBuild, consoleConsumerExitObserved);
+  await releaseConsoleBuild(consoleConsumerExitObserved);
 });
 
 async function closeServer(server: ClosableServer): Promise<void> {
@@ -102,41 +94,6 @@ async function closeServer(server: ClosableServer): Promise<void> {
     });
 
   await Promise.allSettled([closeWithTimeout(server.asServer), closeWithTimeout(server.rsServer)]);
-}
-
-function runCommand(
-  command: string,
-  args: readonly string[],
-  opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      ...opts,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let output = "";
-
-    child.stdout.on("data", (chunk) => {
-      output += chunk.toString();
-    });
-    child.stderr.on("data", (chunk) => {
-      output += chunk.toString();
-    });
-
-    child.on("error", reject);
-    child.on("exit", (code, signal) => {
-      if (code === 0) {
-        resolve(output);
-        return;
-      }
-      reject(
-        new Error(
-          `Command failed: ${command} ${args.join(" ")}\n` +
-            `exit=${code ?? "null"} signal=${signal ?? "none"}\n${output}`
-        )
-      );
-    });
-  });
 }
 
 async function allocatePort(): Promise<number> {
@@ -202,7 +159,7 @@ async function startWebServer({
   rsUrl: string;
   ownerPassword: string;
 }): Promise<{ child: ChildProcessByStdio<null, Readable, Readable>; getOutput: () => string }> {
-  const consoleBuildPaths = await ensureConsoleBuild();
+  const { distDir, paths: consoleBuildPaths } = await ensureConsoleBuild();
   const webUrl = new URL(webOrigin);
   const port = Number.parseInt(webUrl.port, 10);
   const host = webUrl.hostname;
@@ -212,7 +169,7 @@ async function startWebServer({
   // test honest even if the runner inherits secrets from a developer shell.
   const childEnv: NodeJS.ProcessEnv = {
     ...process.env,
-    ...(ownedConsoleBuild ? { PDPP_TEST_NEXT_DIST_DIR: ownedConsoleBuild.distDir } : {}),
+    ...(distDir ? { PDPP_TEST_NEXT_DIST_DIR: distDir } : {}),
     HOSTNAME: host,
     NEXT_TELEMETRY_DISABLED: "1",
     PDPP_AS_URL: asUrl,
@@ -288,35 +245,6 @@ async function stopChildProcess(child: ChildProcessByStdio<null, Readable, Reada
     child.once("exit", () => finish(true));
     child.kill("SIGTERM");
   });
-}
-
-async function ensureConsoleBuild(): Promise<ReturnType<typeof requireConsoleBuild>> {
-  if (!consoleBuildPromise) {
-    consoleBuildPromise = (async () => {
-      if (process.env.CI === "true") {
-        // CI's shard runner owns the shared build. Keep the helper's shard-specific error.
-        return requireConsoleBuild(REPO_ROOT);
-      }
-
-      try {
-        return requireConsoleBuild(REPO_ROOT);
-      } catch {
-        // Reuse a complete shared/developer build; otherwise build privately.
-      }
-
-      ownedConsoleBuild = await createOwnedConsoleBuild(CONSOLE_DIR);
-      await runCommand("pnpm", ["--dir", "apps/console", "run", "build"], {
-        cwd: REPO_ROOT,
-        env: {
-          ...process.env,
-          PDPP_TEST_NEXT_DIST_DIR: ownedConsoleBuild.distDir,
-          NEXT_TELEMETRY_DISABLED: "1",
-        },
-      });
-      return requireConsoleBuild(REPO_ROOT, ownedConsoleBuild.distDir);
-    })();
-  }
-  return consoleBuildPromise;
 }
 
 /**

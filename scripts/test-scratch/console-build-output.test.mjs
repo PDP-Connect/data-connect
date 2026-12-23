@@ -4,11 +4,18 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { cleanupOwnedConsoleBuildAfterExit, createOwnedConsoleBuild, withOwnedConsoleBuild } from "./console-build-output.mjs"
+import { fileURLToPath } from "node:url"
+import {
+  cleanupOwnedConsoleBuildAfterExit,
+  createOwnedConsoleBuild,
+  removeSharedConsoleBuild,
+  sharedConsoleBuild,
+  withOwnedConsoleBuild,
+} from "./console-build-output.mjs"
 import { runOwnedHarness, stopProcess } from "../../e2e/harness.mjs"
 
 async function fixture(t) {
@@ -217,4 +224,95 @@ test("late cleanup registration preserves and reports the output", async t => {
   assert.equal(await readFile(join(owned.outputDir, "BUILD_ID"), "utf8"), "late")
   assert.match(output, /registered after teardown began/)
   assert.match(output, /ownership receipt:/)
+})
+
+const moduleUrl = new URL("./console-build-output.mjs", import.meta.url).href
+const launcher = fileURLToPath(new URL("./run-command.ts", import.meta.url))
+
+/** A test file's process: builds or waits, prints the build it got, and leaves a line in `log` for each build it makes. */
+const consumerSource = ({ consoleDir, log, duringBuild = "" }) => `
+  import { appendFile, mkdir, writeFile } from "node:fs/promises";
+  import { join } from "node:path";
+  import { sharedConsoleBuild } from ${JSON.stringify(moduleUrl)};
+  const consoleDir = ${JSON.stringify(consoleDir)};
+  const distDir = await sharedConsoleBuild(consoleDir, process.env.PDPP_TEST_SCRATCH_ROOT, async distDir => {
+    await appendFile(${JSON.stringify(log)}, "build\\n");
+    await mkdir(join(consoleDir, distDir));
+    ${duringBuild}
+    await new Promise(resolve => setTimeout(resolve, 200));
+    await writeFile(join(consoleDir, distDir, "BUILD_ID"), "one");
+  }, { pollMs: 10 });
+  process.stdout.write(distDir + "\\n");
+`
+
+async function runNode(args, env = {}) {
+  const child = spawn(process.execPath, args, { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] })
+  let stdout = ""
+  let stderr = ""
+  child.stdout.on("data", chunk => { stdout += chunk })
+  child.stderr.on("data", chunk => { stderr += chunk })
+  const [code, signal] = await once(child, "close")
+  return { code, signal, stdout, stderr }
+}
+
+const buildsIn = async consoleDir => (await readdir(consoleDir)).filter(name => name.startsWith(".next-test-"))
+
+test("the test files of one run share one Console build", async t => {
+  const { consoleDir, root } = await fixture(t)
+  const log = join(root, "builds")
+  const source = consumerSource({ consoleDir, log })
+  const runs = await Promise.all(["a", "b", "c"].map(() =>
+    runNode(["--input-type=module", "-e", source], { PDPP_TEST_SCRATCH_ROOT: root })))
+  for (const run of runs) assert.equal(run.code, 0, run.stderr)
+  assert.equal(new Set(runs.map(run => run.stdout)).size, 1)
+  assert.equal(await readFile(log, "utf8"), "build\n")
+  assert.equal((await buildsIn(consoleDir)).length, 1)
+
+  assert.equal(await removeSharedConsoleBuild(root), true)
+  assert.deepEqual(await buildsIn(consoleDir), [])
+})
+
+test("a failed Console build fails every waiting file and is not started again", async t => {
+  const { consoleDir, root } = await fixture(t)
+  let builds = 0
+  const build = async () => {
+    builds += 1
+    throw new Error("out of memory")
+  }
+  const outcomes = await Promise.allSettled([1, 2].map(() => sharedConsoleBuild(consoleDir, root, build, { pollMs: 10 })))
+  for (const outcome of outcomes) assert.match(String(outcome.reason), /Console build of this run failed: out of memory/)
+  assert.equal(builds, 1)
+})
+
+test("a file whose builder was killed stops waiting", async t => {
+  const { consoleDir, root } = await fixture(t)
+  const source = consumerSource({ consoleDir, log: join(root, "builds"), duringBuild: 'process.kill(process.pid, "SIGKILL");' })
+  const killed = await runNode(["--input-type=module", "-e", source], { PDPP_TEST_SCRATCH_ROOT: root })
+  assert.equal(killed.signal, "SIGKILL")
+  await assert.rejects(sharedConsoleBuild(consoleDir, root, () => assert.fail("no second build"), { pollMs: 10 }), /ended before the build did/)
+})
+
+test("the launcher removes the build of a run that ended, failed or was killed", async t => {
+  const { consoleDir, root } = await fixture(t)
+  const log = join(root, "builds")
+  const endings = { ended: "", failed: 'throw new Error("no");', killed: 'process.kill(process.pid, "SIGKILL");' }
+  const inherited = Object.fromEntries(Object.keys(process.env).filter(name => name.startsWith("PDPP_TEST_SCRATCH_")).map(name => [name, undefined]))
+  for (const [ending, duringBuild] of Object.entries(endings)) {
+    const source = consumerSource({ consoleDir, log, duringBuild })
+    const run = await runNode(["--import", "tsx", launcher, "--", process.execPath, "--input-type=module", "-e", source], { ...inherited, TMPDIR: root })
+    assert.equal(run.code === 0, ending === "ended", `${ending}: ${run.stderr}`)
+    assert.deepEqual(await buildsIn(consoleDir), [], ending)
+  }
+  assert.equal(await readFile(log, "utf8"), "build\n".repeat(3))
+})
+
+test("the launcher keeps a build whose owner marker is not this run's", async t => {
+  const { consoleDir, root } = await fixture(t)
+  const distDir = await sharedConsoleBuild(consoleDir, root, async () => {})
+  const directory = join(consoleDir, distDir.split("/")[0])
+  await writeFile(join(directory, ".pdpp-console-build-owner"), JSON.stringify({ runId: "other" }))
+  let report = ""
+  assert.equal(await removeSharedConsoleBuild(root, message => { report = message }), false)
+  assert.equal((await buildsIn(consoleDir)).length, 1)
+  assert.ok(report.includes(directory))
 })
