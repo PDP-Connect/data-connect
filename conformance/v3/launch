@@ -251,8 +251,12 @@ PY
       python3 -I "$HERE/hooks/open-connections.py" "$pid"
       exit
     fi
+    if [ "$fault" = operator-receipt ]; then
+      node "$HERE/hooks/operator-receipt.mjs" "$PDPP_STATE_DIR/instance/server.log" "${fault_args[0]:-}"
+      exit
+    fi
     state_fault --offers "$fault" || not_offered "fault $fault"
-    if [ "$fault" = evidence-write-arm ] || [ "$fault" = evidence-write-release ]; then
+    if [[ "$fault" = evidence-write-* || "$fault" = record-store-* ]]; then
       serving_instance > /dev/null
       state_fault "$fault" "$PDPP_STATE_DIR/instance/data"
       exit

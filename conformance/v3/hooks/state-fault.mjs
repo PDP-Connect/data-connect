@@ -1,14 +1,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Changes to DataConnect's stored state, made while the server is stopped, except the child-write and evidence-write faults
+// Changes to DataConnect's stored state, made while the server is stopped, except the child-write, evidence-write and record-store faults
 // (adapter contract sections 4.12 and 6.4). The
 // launcher's `fault` verb runs this; the suite never learns a file name or the schema, and nothing here runs in the product.
 //
 //   node state-fault.mjs <name> DATA_DIR [argument]                    history-loss, database-copy, database-restore,
 //                                                                      store-binding-absent, history-devices,
 //                                                                      child-write-arm, child-write-observe,
-//                                                                      evidence-write-arm, evidence-write-release
+//                                                                      evidence-write-arm, evidence-write-release,
+//                                                                      record-store-fault, record-store-repair
 //   node state-fault.mjs --offers <name>                               ends 0 when the name is one of these, 3 when not
 //   node state-fault.mjs --change <change> DATA_DIR GRANT [SELECTOR]   one change of one stored grant; prints {before, after}
 //
@@ -235,6 +236,16 @@ function armEvidenceWrite(dataDir) {
   });
 }
 
+/** The records table out of the server's reach, and back: the next read of a record fails in the storage driver. */
+const RECORDS_AWAY = "conformance_records_away";
+function renameRecords(dataDir, from, to) {
+  whileServing(dataDir, (db) => {
+    // Indexes, triggers and views keep naming `records`, so putting the table back leaves the schema as it was.
+    db.exec("PRAGMA legacy_alter_table = ON");
+    db.exec(`ALTER TABLE ${from} RENAME TO ${to}`);
+  });
+}
+
 function releaseEvidenceWrite(dataDir) {
   whileServing(dataDir, (db) => {
     for (const act of ["INSERT", "UPDATE"]) db.exec(`DROP TRIGGER IF EXISTS ${EVIDENCE_WRITE}_${act}`);
@@ -293,6 +304,8 @@ const FAULTS = {
     inDatabase(dataDir, (db) => {
       for (const table of HISTORY) db.exec(`DELETE FROM ${table}`);
     }),
+  "record-store-fault": (dataDir) => renameRecords(dataDir, "records", RECORDS_AWAY),
+  "record-store-repair": (dataDir) => renameRecords(dataDir, RECORDS_AWAY, "records"),
   "store-binding-absent": (dataDir, grantId) => {
     inDatabase(dataDir, (db) => removeBinding(db, grantId));
   },
