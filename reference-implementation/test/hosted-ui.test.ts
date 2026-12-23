@@ -216,7 +216,7 @@ test("hosted-ui: /consent uses the shared hosted-UI layer", async () => {
     assert.match(html, /data-surface="human"/, "frames consent as a human surface");
     // server-consent.md #1 and #2: first-look copy follows the shared title and plain summary.
     assert.match(html, /<h1[^>]*>An app wants to read Spotify<\/h1>/, "an app that proved nothing is not named in the headline");
-    assert.match(html, /Says it is Longview\./);
+    assert.match(html, /Says it is <bdi data-approval-claimed-name>Longview<\/bdi>\./);
     // server-consent-r4 P1: a known connection is named on the consent screen.
     assert.match(html, /What it can read[\s\S]*?Spotify[\s\S]*?Top artists/);
     const { document } = parseHTML(html);

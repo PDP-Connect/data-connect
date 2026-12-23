@@ -2671,7 +2671,7 @@ test("PDPP reference implementation integration", async (t) => {
         assert.equal(consentResp.status, 200);
         const consentHtml = await consentResp.text();
         assert.match(consentHtml, REGISTERED_LONGVIEW_SPOTIFY_TITLE);
-        assert.match(consentHtml, /Says it is Registered Longview\./);
+        assert.match(consentHtml, /Says it is <bdi data-approval-claimed-name>Registered Longview<\/bdi>\./);
         assert.doesNotMatch(consentHtml, REGEXP_30);
 
         const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, TEST_OWNER);
