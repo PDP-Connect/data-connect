@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.12-32",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1238,
+    "coreText": "The AS MUST apply this boundary before it resolves owner-specific source or instance eligibility for final owner review (Section 7).",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.12-32"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "Instance eligibility is resolved during final review with the owner's subject id, for single-source (reference-implementation/server/auth.ts:10288-10309) and several-source requests alike (reference-implementation/server/auth.ts:9683-9700). A refusal there is marked owner-only and rendered as the unmet-request page on the owner-session consent surface (reference-implementation/server/routes/as-consent.ts:936-957). The result returned to the app on denial is only access_denied with the generic description 'The owner denied the request', naming no instance or reason (reference-implementation/server/routes/as-consent.ts:1225-1240).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

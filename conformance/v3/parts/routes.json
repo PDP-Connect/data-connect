@@ -173,6 +173,69 @@
         "declarationVersion": "$.accepted_declaration.version"
       }
     },
+    "viewChange": {
+      "method": "POST",
+      "url": "{as}/connectors",
+      "as": "owner",
+      "body": {
+        "protocol_version": "0.1.0",
+        "connector_id": "{sourceAlias}",
+        "source": {
+          "id": "{source}"
+        },
+        "connector_key": "{sourceAlias}",
+        "manifest_uri": "{source}",
+        "version": "{declaration.source.version}",
+        "display_name": "{declaration.source.name}",
+        "runtime_requirements": {
+          "bindings": {
+            "network": {
+              "required": false
+            }
+          }
+        },
+        "setup": {
+          "modality": "static_secret",
+          "credential_capture": {
+            "kind": "username_password",
+            "credential_kind": "username_password",
+            "label": "Account",
+            "fields": [
+              { "name": "account", "label": "Account", "identity": true, "required": true, "secret": false },
+              { "name": "password", "label": "Password", "required": true, "secret": true, "env": ["PDPP_CONFORMANCE_PASSWORD"] }
+            ]
+          }
+        },
+        "capabilities": {},
+        "profiles": "{declaration.presets?}",
+        "streams": {
+          "$each": "streams",
+          "as": "stream",
+          "body": {
+            "name": "{stream.name}",
+            "semantics": "mutable_state",
+            "schema": {
+              "type": "object",
+              "properties": "{stream.properties}",
+              "required": "{stream.required}"
+            },
+            "primary_key": "{stream.primaryKey}",
+            "cursor_field": "{stream.cursorField?}",
+            "consent_time_field": "{stream.consentTimeField?}",
+            "selection": "{stream.selection?}",
+            "coverage_strategy": "full_inventory",
+            "freshness_strategy": "manual_as_of",
+            "incremental": true,
+            "query": "{stream.query?}",
+            "relationships": "{stream.relationships?}",
+            "views": "{stream.views?}"
+          }
+        }
+      },
+      "returns": {
+        "declarationVersion": "$.accepted_declaration.version"
+      }
+    },
     "ingest": {
       "method": "POST",
       "url": "{rs}/v1/ingest/{stream}?connector_id={sourceAlias}&connector_instance_id={instance}&collection_mode=full_refresh",

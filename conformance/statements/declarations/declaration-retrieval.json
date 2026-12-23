@@ -1,0 +1,12 @@
+{
+  "feature": "declaration-retrieval",
+  "whatItIs": "The server fetches a source's declaration over the network from an address it is given, instead of being handed the document.",
+  "answer": "DataConnect does not offer declaration-retrieval on this deployment",
+  "evidence": "`reference-implementation/server/routes/as-polyfill-connectors.ts:99` takes the declaration from the request body, sent by the signed-in owner. No route or option takes an address to fetch a declaration from.",
+  "core": "934 lists the ways a server accepts a declaration; 942 and 944 begin \"When retrieving a declaration\", so they bind a server that retrieves one.",
+  "tests": [
+    "family:AS-48a/authorization-family-retrieval-policy-audit"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}

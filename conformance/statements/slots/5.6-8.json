@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "5.6-8",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "may",
+    "coreLine": 881,
+    "coreText": "The AS MAY show a relative label, such as \"last 90 days\", only if the AS has verified that the label is true for that stream's exact bounds.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "5.6-8"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The date-limit wording shows only the exact bounds and what they are counted by, with no relative history label such as 'last 90 days' (reference-implementation/vendor/display/src/identity/approval-words.ts:929-941). The '90 days' label in the same module is an access-duration choice, not a label for a stream's history bounds (reference-implementation/vendor/display/src/identity/approval-words.ts:497-503).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

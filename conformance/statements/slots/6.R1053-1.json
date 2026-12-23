@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.R1053-1",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "passive",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1053,
+    "coreText": "If rendered on the final owner review surface, `client_claims` MUST be normalized and bound exactly, with client attribution, into the immutable final approval artifact and review revision.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.R1053-1"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "Commitments are normalized by keeping exactly the non-empty strings the page renders, with no rewriting (reference-implementation/server/auth.ts:5218-5226). They are bound as client_claims, beside the client identity, into the single-source approval artifact whose canonical JSON is digested into the review revision (reference-implementation/server/auth.ts:5348-5369). The several-source artifact binds each source's client_claims the same way before its digest and revision are computed (reference-implementation/server/auth.ts:5476-5498). Retained consent evidence preserves the commitments with attributed_to naming the client (reference-implementation/server/grant-consent-evidence.ts:60-68). Approval takes its enforceable streams from resolved_streams, a separate artifact member from client_claims (reference-implementation/server/auth.ts:5586-5594).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

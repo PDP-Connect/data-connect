@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.23-15",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1823,
+    "coreText": "Before acknowledging a terminal event, the AS MUST durably advance whatever evidence its mechanism uses.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.23-15"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "DataConnect declares that its mechanism detects no restore path (reference-implementation/server/access-history-durability.ts:9). It keeps no loss-detection evidence, so there is none to advance before it acknowledges an ending. The ending itself is saved in the server's database before the answer is sent. After a restore of an older backup the server does not notice the loss, and its durability text tells the owner so.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

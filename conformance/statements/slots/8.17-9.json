@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "8.17-9",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "resource-server",
+    "level": "must-not",
+    "coreLine": 2482,
+    "coreText": "It MUST NOT substitute another identifier or retry the operation internally under another contract.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "8.17-9"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "Absent or exactly 0.1 selects 0.1 and tags the response, while any other valid token is parked with code unsupported_version and no contract selected (reference-implementation/server/index.ts:2749-2770). After authentication that parked refusal returns HTTP 400 with that code, so the request is not served under a substituted identifier (reference-implementation/server/index.ts:2775-2781). The test 'PDPP-Version negotiation and the unsupported_version 400 envelope' checks mismatched, omitted, exact, 0.1.0 and v0.1 values (reference-implementation/test/error-code-unsupported-version.test.ts:78-115).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

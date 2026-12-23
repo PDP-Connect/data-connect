@@ -4,6 +4,9 @@
     "secret": "${RS_CLIENT_SECRET}"
   },
   "absentCapabilities": {
+    "introspection-cache": {
+      "source": "repo:reference-implementation/server/request-introspection-scope.ts; the server asks for a token's status again on every request. An answer is shared only between the steps of one request and is never kept for the next one, so there is no cache lifetime to set."
+    },
     "lifecycle-replica": {
       "source": "repo:reference-implementation/server/stores/grant-lifecycle-storage.ts; the server keeps one authorization history, in its own store, and has no setting that serves lifecycle answers from a replica."
     },
@@ -162,9 +165,17 @@
         "pdpp_disposition": "keep"
       }
     },
+    "ownerSources": {
+      "method": "GET",
+      "url": "{rs}/v1/owner/connections",
+      "as": "owner",
+      "returns": {
+        "sourceIds": "$.data[*].connector_id"
+      }
+    },
     "instanceList": {
       "method": "GET",
-      "url": "{rs}/v1/owner/connections?connector_id={sourceAlias}",
+      "url": "{rs}/v1/owner/connections?connector_id={sourceAlias}&status=active",
       "as": "owner",
       "returns": {
         "instanceIds": "$.data[*].connection_id"

@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.R1069-1",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1069,
+    "coreText": "A conformant AS MUST preserve the distinction between protocol-enforced terms, structured policy declarations, declaration-authored data descriptions, and client-authored claims.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.R1069-1"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The technical details of the final review keep the parts apart by who stated them: the app's own facts and its purpose, minimum and retention under \"The app says\", the source declaration under \"Your server describes\", and the access mode, expiry and exact types of data under \"Your server enforces\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2221-2223, reference-implementation/server/routes/as-consent-ui-helpers.ts:2574-2604).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

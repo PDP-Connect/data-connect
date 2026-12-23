@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.2-10",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1411,
+    "coreText": "If `client_claims` are rendered during final review, the final approval artifact and review revision MUST also bind the normalized exact claims with client attribution.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.2-10"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "Final review renders client claims from the reviewed artifact itself, for a single source and per source in a several-source review, as a client-authored block (reference-implementation/server/routes/as-consent-ui-helpers.ts:3514) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3150). Normalization keeps the exact commitment strings, dropping only non-strings and blank entries without trimming (reference-implementation/server/auth.ts:5218-5226). The single-source artifact binds those claims beside the client display, client id, and registration mode, and its revision is the digest of that canonical artifact (reference-implementation/server/auth.ts:5228-5231) (reference-implementation/server/auth.ts:5349-5368). The several-source artifact binds the same normalized claims per source under the same client identity and digest revision (reference-implementation/server/auth.ts:5471-5499).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "P3-1",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2669,
+    "coreText": "Before the final step, the AS states the effect of each disposition.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "P3-1"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "To narrow an app's access, the owner first ends the old access and answers, for each access, whether the app may keep the data or must delete it; both answers show their effect before the owner confirms (reference-implementation/vendor/display/src/identity/approval-words.ts:762-768, reference-implementation/vendor/display/src/identity/approval-words.ts:827-855). The server saves the answer in the same change that ends the access (reference-implementation/operations/as-grant-revoke/index.ts:59-69). The app then asks again and the owner approves the narrower access. The new access does not change the answer that the old one gives.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

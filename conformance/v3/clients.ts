@@ -29,6 +29,11 @@ try {
         token_endpoint_auth_method: "none",
       },
     },
+    {
+      // The app whose access the owner ends a few seconds after approval (`clients` "expiry" in parameters.base.json).
+      client_id: "lifecycle_expiry",
+      metadata: { redirect_uris: [redirectUri], token_endpoint_auth_method: "none" },
+    },
   ]);
 } finally {
   closeDb();

@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.R1202-1",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "passive",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1202,
+    "coreText": "Time range bounds: Each bound MUST have the type of the stream's `consent_time_field`: a `full-date` for a `date` field, and a `date-time` for a `date-time` field.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.R1202-1"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "Each bound is held to the format declared for the stream's consent_time_field, and a missing or non-date/date-time field format fails closed (reference-implementation/server/core-source-authorization.ts:263-291). A date field accepts only a full-date and a date-time field only an RFC 3339 date-time with a zone, each naming a real calendar day (reference-implementation/server/record-filters.ts:330-345). Accepted bounds are stored exactly as sent, with no conversion or rounding of the wire spelling (reference-implementation/server/core-source-authorization.ts:309-315).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

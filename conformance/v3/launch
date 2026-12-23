@@ -112,6 +112,8 @@ fault=""
 fault_args=()
 change=""
 grant=""
+clock_mode=""
+clock_seconds=""
 if [ "$verb" = fault ] && [ $# -gt 0 ] && [ "$1" != --change ]; then fault="$1"; shift; fi
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -119,11 +121,58 @@ while [ $# -gt 0 ]; do
   --arg | --selector) fault_args+=("${2?$1 needs a value}"); shift 2 ;;
   --change) change="${2:?--change needs a value}"; shift 2 ;;
   --grant) grant="${2:?--grant needs a value}"; shift 2 ;;
+  --advance) clock_mode=advance; clock_seconds="${2:?--advance needs seconds}"; shift 2 ;;
+  --set-back) clock_mode=set-back; clock_seconds="${2:?--set-back needs seconds}"; shift 2 ;;
   *) die "unknown option $1" ;;
   esac
 done
 
+# The library that moves the wall clock of one process (Debian and Ubuntu package libfaketime).
+faketime_library() {
+  local file
+  for file in /usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1 /usr/lib/aarch64-linux-gnu/faketime/libfaketime.so.1 "${HOME:-/nonexistent}/.local/lib/faketime/libfaketime.so.1"; do
+    [ -f "$file" ] && { printf '%s' "$file"; return 0; }
+  done
+  return 1
+}
+# Stops the running server, runs the given command while it is down, and waits until `up` has started it again.
+# `up` stays in the foreground and owns the server. While `hold` exists it waits for the change instead of ending, then
+# starts the server again, issues a new bearer for the owner and writes `resumed`.
+while_stopped() {
+  ACTIVE="$PDPP_STATE_DIR/active-server"
+  { IFS= read -r pid && IFS= read -r stamp && IFS= read -r state; } < "$ACTIVE/identity" || die "no server is running"
+  rm -f -- "$ACTIVE/resumed"
+  : > "$ACTIVE/hold"
+  trap 'rm -f -- "$ACTIVE/hold"' EXIT
+  stop_instance "$pid" "$stamp" "$state"
+  local status=0 said deadline
+  said="$("$@")" || status=$?
+  rm -f -- "$ACTIVE/hold"
+  deadline=$((SECONDS + 100))
+  until [ -f "$ACTIVE/resumed" ]; do
+    [ "$SECONDS" -lt "$deadline" ] || die "the server did not come back after the change"
+    sleep 0.2
+  done
+  [ "$status" = 0 ] || exit "$status"
+  [ -z "$said" ] || printf '%s\n' "$said"
+}
+
 case "$verb" in
+clock)
+  : "${PDPP_STATE_DIR:?the suite sets PDPP_STATE_DIR}"
+  [ -n "$clock_mode" ] || die "clock needs --advance or --set-back"
+  { [[ "$clock_seconds" =~ ^[0-9]+$ ]] && [ "$clock_seconds" -gt 0 ]; } || die "clock takes a whole number of seconds above 0"
+  faketime_library > /dev/null || not_offered "verb clock (no libfaketime on this host)"
+  # Moves add up until `up` runs again; only the wall clock moves, never the clock that measures durations.
+  move_clock() {
+    local offset
+    offset="$(cat -- "$PDPP_STATE_DIR/clock-offset" 2> /dev/null || echo 0)"
+    if [ "$clock_mode" = advance ]; then offset=$((offset + clock_seconds)); else offset=$((offset - clock_seconds)); fi
+    printf '%s' "$offset" > "$PDPP_STATE_DIR/clock-offset"
+  }
+  while_stopped move_clock
+  exit 0
+  ;;
 prepare)
   [ -f "$RI/server/index.ts" ] || die "no reference-implementation/server/index.ts under $REPO"
   [ -d "$REPO/node_modules" ] || die "the repository is not installed; run: pnpm install --frozen-lockfile"
@@ -202,24 +251,8 @@ PY
     state_fault "$fault" "$PDPP_STATE_DIR/instance/data" ${fault_args[@]+"${fault_args[@]}"} 9>&-
     exit
   fi
-  # `up` stays in the foreground and owns the server. While `hold` exists it waits for the change instead of ending, then
-  # starts the server again, issues a new bearer for the owner and writes `resumed`.
-  ACTIVE="$PDPP_STATE_DIR/active-server"
-  { IFS= read -r pid && IFS= read -r stamp && IFS= read -r state; } < "$ACTIVE/identity" || die "no server is running"
-  rm -f -- "$ACTIVE/resumed"
-  : > "$ACTIVE/hold"
-  trap 'rm -f -- "$ACTIVE/hold"' EXIT
-  stop_instance "$pid" "$stamp" "$state"
-  status=0
-  said="$(state_fault --change "$change" "$state/data" "$grant" ${fault_args[@]+"${fault_args[@]}"})" || status=$?
-  rm -f -- "$ACTIVE/hold"
-  deadline=$((SECONDS + 100))
-  until [ -f "$ACTIVE/resumed" ]; do
-    [ "$SECONDS" -lt "$deadline" ] || die "the server did not come back after the change"
-    sleep 0.2
-  done
-  [ "$status" = 0 ] || exit "$status"
-  printf '%s\n' "$said"
+  state="$PDPP_STATE_DIR/instance"
+  while_stopped state_fault --change "$change" "$state/data" "$grant" ${fault_args[@]+"${fault_args[@]}"}
   exit 0
   ;;
 up) ;;
@@ -324,7 +357,13 @@ if [ -n "$TRACE_CONNECTS" ]; then
   # strace is the parent, so the kernel lets it trace the server; --kill-on-exit ends the server whenever strace ends.
   TRACE=(strace -f -qq --kill-on-exit -e trace=connect -o "$PDPP_STATE_DIR/outbound-connects.trace")
 fi
+rm -f -- "$PDPP_STATE_DIR/clock-offset"
 start_server() {
+  local offset moved=()
+  offset="$(cat -- "$PDPP_STATE_DIR/clock-offset" 2> /dev/null || echo 0)"
+  if [ "$offset" != 0 ]; then
+    moved=(env "LD_PRELOAD=$(faketime_library)" "FAKETIME=$([ "$offset" -gt 0 ] && echo +)${offset}s" FAKETIME_DONT_FAKE_MONOTONIC=1)
+  fi
   env -i PATH="$PATH" HOME="$STATE" \
     PDPP_DATA_DIR="$STATE/data" PDPP_DB_PATH="$STATE/data/pdpp.sqlite" \
     AS_PORT="$AS_PORT" RS_PORT="$RS_PORT" PDPP_BIND_HOST=127.0.0.1 \
@@ -335,7 +374,7 @@ start_server() {
     PDPP_ACCESS_TOKEN_LIFETIME_SECONDS="$ACCESS_TOKEN_SECONDS" \
     PDPP_ONE_TIME_ACCESS_SECONDS="$ACCESS_TOKEN_SECONDS" \
     PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 PDPP_SEMANTIC_EMBEDDING_BACKEND=local \
-    ${TRACE[@]+"${TRACE[@]}"} node --import tsx server/index.ts >> "$STATE/server.log" 2>&1 < /dev/null &
+    ${TRACE[@]+"${TRACE[@]}"} ${moved[@]+"${moved[@]}"} node --import tsx server/index.ts >> "$STATE/server.log" 2>&1 < /dev/null &
   pid=$!
   child_stamp="$(process_start "$pid")"
   printf '%s\n' "$pid" "$child_stamp" "$STATE" > "$ACTIVE/identity.tmp"

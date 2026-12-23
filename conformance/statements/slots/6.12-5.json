@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.12-5",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1220,
+    "coreText": "The AS MUST defer a validation or resolution step when its result depends on protected owner state.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.12-5"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "Source resolution runs inside an owner-only wrapper that marks access_denied, invalid_request and source.authorization_details_invalid refusals as owner-only (reference-implementation/server/auth.ts:1233-1253). An unknown or unaccepted source therefore stages an unmet request through the same staging path as a met request instead of returning a malformed-details error to the app (reference-implementation/server/auth.ts:2129-2146). Instance eligibility is not resolved at initiation; it is resolved only with the reviewing owner's subject id (reference-implementation/server/auth.ts:10288-10309).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

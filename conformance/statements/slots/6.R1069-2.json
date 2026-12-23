@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.R1069-2",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "passive",
+    "role": "authorization-server",
+    "level": "must-not",
+    "coreLine": 1069,
+    "coreText": "It MUST NOT flatten these categories into a single undifferentiated consent surface.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.R1069-2"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The app's free-text commitments have their own block, \"What this app says it will do\", which ends \"These are the app's own claims, not enforced by your server.\" The purpose code, minimum and retention are the app's stated terms and are listed under \"The app says\" in a separate block, \"Reviewed purpose\"; what the server enforces is listed under \"Your server enforces\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2574-2604). There is no fourth heading for structured policy.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

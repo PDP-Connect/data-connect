@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "AS-29a",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2545,
+    "coreText": "Gives each client pairwise identifiers: `subject.id`, `grantors[].id`, instance handles, and any ID Token `sub` differ between clients for the same subject, grantor, or instance.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-29a"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "Each client registers in its own sector, `oauth-client:` plus its client ID (reference-implementation/server/pairwise-as-context.ts:212-228). Handles are HMAC-SHA256 digests over issuer, sector, and internal ID, so one person or instance gets a different handle per client (reference-implementation/server/pairwise-identity.ts:706-735). The client-visible grant replaces `subject.id`, each `grantors[].id`, and stream instance IDs with those handles (reference-implementation/server/pairwise-identity.ts:1138-1186). No ID Token issuance was found in the server, so there is no ID Token `sub` to differ (reference-implementation/server/pairwise-as-bindings.ts:321-345).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

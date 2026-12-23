@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "5.3-7",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 792,
+    "coreText": "The AS MUST reject grants that request `time_range` on a stream without a `consent_time_field`, or that request an unsupported selection parameter.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "5.3-7"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "A time_range on a stream without a consent_time_field fails with 'does not support time_range' (reference-implementation/server/core-source-authorization.ts:294-303). Field selection on a stream whose selection does not support fields fails, while fields ['*'] resolves to all declared properties without that check (reference-implementation/server/core-source-authorization.ts:212-224). Resource selection on a stream whose selection does not support resources likewise fails (reference-implementation/server/core-source-authorization.ts:236-244).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

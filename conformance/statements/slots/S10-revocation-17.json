@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "S10-revocation-17",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 2783,
+    "coreText": "The AS MUST record a conveyed disposition before, or atomically with, the refresh-family revocation that carries it.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "S10-revocation-17"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "A keep or delete answer is passed to the same operation that ends the grant and is saved in that change, not after it (reference-implementation/server/routes/as-grant-revoke.ts:210-212, reference-implementation/operations/as-grant-revoke/index.ts:59-69).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

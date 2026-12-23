@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.L1032-1",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "passive",
+    "role": "authorization-server",
+    "level": "should",
+    "coreLine": 1032,
+    "coreText": "If it has no positive trust signal, it MUST treat the client as unverified and SHOULD display an \"unverified app\" indicator.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.L1032-1"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "A domain-verified client is shown distinctly on final review as \"<name> · verified at <host>\", and a locally set-up client as \"<name> · set up on this server\" (reference-implementation/vendor/display/src/identity/approval-words.ts:418-422). With no such signal the name is only claimed, as \"Says it is <name>.\", with the warning \"Approve only if you started this yourself a moment ago.\" and no literal unverified badge (reference-implementation/vendor/display/src/identity/approval-words.ts:58-59). That identity block serves single-source final, narrowable single, and several-source final review (reference-implementation/server/routes/as-consent-ui-helpers.ts:3511-3518). Test reference-implementation/test/consent-trust-copy.test.ts checks verified wording and one unverified warning (reference-implementation/test/consent-trust-copy.test.ts:42-63).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

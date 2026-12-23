@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "AS-53c",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2569,
+    "coreText": "Preserves `invalid_authorization_details` for malformed or unsupported details and any error defined for a specific authorization-details type.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-53c"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "Approval resolves eligible streams first and only the retained eligible set is projected into the grant, so an optional stream with no eligible account or an unmet optional minimum is filtered out rather than approved (reference-implementation/server/auth.ts:3037-3044) (reference-implementation/server/auth.ts:3055-3068). A required stream missing from the eligible set, or a required stream whose minimum is unmet, throws access_denied (reference-implementation/server/auth.ts:3048-3065). Malformed or unsupported authorization details keep the OAuth error name invalid_authorization_details at the pushed-request boundary, preserving the original message and fields, as checked by test/as-par-error-mapping.test.ts (reference-implementation/server/routes/as-par.ts:218-231). The direct authorize route maps the same internal invalid-details code to invalid_authorization_details rather than a generic error (reference-implementation/server/routes/as-authorize.ts:202-205).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

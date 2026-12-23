@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "AS-7c",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2520,
+    "coreText": "If `client_claims` are rendered during final review, binds the normalized exact claims into the immutable final approval artifact and review revision, and preserves that binding in retained consent evidence, without adding them to the resolved grant or RS enforcement.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-7c"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "Normalization keeps only non-empty string commitments, and single and batch approval artifacts embed that normalized client_claims value before canonical JSON digesting into the review revision (reference-implementation/server/auth.ts:5218-5226). The single artifact digests client_claims at build time and the batch artifact does the same per source (reference-implementation/server/auth.ts:5349-5368). Retained evidence projection returns review_digest plus client_claims commitments with attributed_to (reference-implementation/server/grant-consent-evidence.ts:49-68). Grant materialization inputs list scope, purpose, retention and streams but not client_claims, so claims stay out of the resolved grant shown there (reference-implementation/server/auth.ts:10560-10576).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

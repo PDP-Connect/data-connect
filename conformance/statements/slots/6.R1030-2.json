@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.R1030-2",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "passive",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1030,
+    "coreText": "If no display name is available, the AS MUST display `client_id` as the requester identity.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.R1030-2"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "When the app gives no name, the review says \"An app that gave no name\" and shows the ID the app signs in with in the same identity section (reference-implementation/vendor/display/src/identity/approval-words.ts:366, reference-implementation/server/routes/as-consent-ui-helpers.ts:2245). A name the app gives is shown as the app's own statement (\"Says it is …\"), or with the host it was verified at.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

@@ -21,6 +21,7 @@
       "up",
       "down",
       "release",
+      "clock",
       "fault"
     ],
     "envNames": [
@@ -107,6 +108,12 @@
       "name": "confidential",
       "type": "confidential",
       "registration": "metadata-document"
+    },
+    {
+      "name": "expiry",
+      "type": "public",
+      "registration": "preregistered",
+      "clientId": "lifecycle_expiry"
     }
   ],
   "ownerReadScope": {

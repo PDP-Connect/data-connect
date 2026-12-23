@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "AS-30e",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2546,
+    "coreText": "Reports an unmet minimum on a required stream as `access_denied` and a malformed `minimum` as `invalid_authorization_details`.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-30e"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "A malformed `minimum` is refused in request validation when empty, carrying other members, naming duplicate or wildcard fields, or lacking both valid ordered time bounds (reference-implementation/server/core-source-authorization.ts:318-341). That refusal uses `source.authorization_details_invalid`, returned as `invalid_authorization_details` by the OAuth bindings (reference-implementation/server/routes/as-authorize.ts:200-202). At approval an unmet minimum drops an optional stream but throws `access_denied` for a required stream (reference-implementation/server/auth.ts:3048-3071).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

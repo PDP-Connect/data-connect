@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.R1299-1",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "passive",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1299,
+    "coreText": "that, if the client offers deletion, choosing it inside the client binds the client at once as an instruction, but is not instant physical deletion.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.R1299-1"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The final review shows, in its held-data details, the exact wording “If <app> offers deletion, choosing it there binds it at once as an instruction. This is not instant physical deletion.”, with the app name substituted (reference-implementation/vendor/display/src/identity/approval-words.ts:755-756). That disclosure is rendered on the reviewed single-source page and on the narrowable single-source page (reference-implementation/server/routes/as-consent-ui-helpers.ts:3516) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3671). It is likewise rendered on the reviewed several-source page and on the narrowable several-source page (reference-implementation/server/routes/as-consent-ui-helpers.ts:3170) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3310).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

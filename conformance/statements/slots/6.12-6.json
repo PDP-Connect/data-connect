@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.12-6",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1220,
+    "coreText": "The AS MUST perform that step within the authenticated owner's review interaction.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.12-6"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "When initiation hits an owner-only refusal, the server stages an unmet request carrying the refusal code and message for the owner and returns the staged result (reference-implementation/server/auth.ts:8448-8521). The reason is shown only on the owner-session consent page as an unmet-request page (reference-implementation/server/routes/as-consent.ts:936-957). Eligibility for a single-source review is resolved with the owner's subject id inside that review (reference-implementation/server/auth.ts:10288-10309), and for a several-source batch likewise per entry (reference-implementation/server/auth.ts:9683-9700).",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

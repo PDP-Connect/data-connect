@@ -1,0 +1,15 @@
+{
+  "feature": "evidence-profiles",
+  "whatItIs": "Records can carry checkable evidence of where they came from.",
+  "answer": "DataConnect does not offer evidence-profiles on this deployment",
+  "evidence": "`reference-implementation/operations/rs-protected-resource-metadata/index.ts:188-267` builds the whole list of capabilities the resource server advertises; none is an evidence profile. No server code composes, checks or delivers a record evidence item.",
+  "core": "443-466: evidence is an optional binding; its rules bind a server that offers a profile.",
+  "tests": [
+    "family:4.7-29b/profile-evidence-items-have-no-verification-marker",
+    "family:4.7-8a/pinned-profile-evidence-conditions",
+    "legacy:4.7-3/proof-covers-refs",
+    "legacy:RS-28/evidence-disclosure-is-stable-across-hidden-only-change"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}

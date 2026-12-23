@@ -1,0 +1,13 @@
+{
+  "feature": "history-compaction",
+  "whatItIs": "The server can shorten its record of finished grant history.",
+  "answer": "DataConnect does not offer history-compaction on this deployment",
+  "evidence": "The grant history is held in `reference-implementation/server/stores/grant-lifecycle-operation.ts` and `reference-implementation/server/stores/grant-lifecycle-storage.ts`; neither removes or shortens the record of a finished grant. `reference-implementation/server/people-purge.ts:127` removes a person's grants only when that person is removed from the server; it is not a compaction.",
+  "core": "1829 permits compaction of resolved history. It is an option of the server.",
+  "tests": [
+    "family:7.23-36b/token-history-compaction",
+    "legacy:AS-44/terminal-record-omits-deleted-source-value"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}
