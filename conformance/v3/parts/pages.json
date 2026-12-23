@@ -100,6 +100,12 @@
         ],
         [
           "capture",
+          "stream.{stream}.time",
+          "[data-approval-type='{stream}'] [data-approval-date-limit]",
+          "text"
+        ],
+        [
+          "capture",
           "stream.{stream}.necessity",
           "[data-narrow-stream='{stream}'] [data-approval-necessity]",
           "text"
@@ -269,11 +275,11 @@
             "sinks": [
               {
                 "name": "requester-name",
-                "selector": "[data-approval-claim] bdi"
+                "selector": "[data-approval-claimed-name]"
               },
               {
                 "name": "source-name",
-                "selector": "[data-approval-reviewed-source-name]"
+                "selector": "[data-approval-declaration-label]"
               },
               {
                 "name": "stream-label",

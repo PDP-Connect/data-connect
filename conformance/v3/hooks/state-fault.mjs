@@ -12,8 +12,9 @@
 //   node state-fault.mjs --offers <name>                               ends 0 when the name is one of these, 3 when not
 //   node state-fault.mjs --change <change> DATA_DIR GRANT [SELECTOR]   one change of one stored grant; prints {before, after}
 //
-// Exit 0 done, 3 not offered, 1 failed. DataConnect keeps grants, tokens, history and records in one SQLite file and stores
-// neither a version of that file nor a digest of a grant, so the faults that damage those are not offered.
+// Exit 0 done, 3 not offered, 1 failed. DataConnect keeps grants, tokens, history and records in one SQLite file. It keeps
+// no version of that file, so a fault that damages one is not offered. It keeps a digest of each grant and refuses a grant that
+// no longer matches: `--change` shows that.
 
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
