@@ -87,7 +87,10 @@
                 "access_mode": "single_use",
                 "streams": [
                   {
-                    "name": "records"
+                    "name": "records",
+                "fields": [
+                  "id"
+                ]
                   }
                 ]
               }
