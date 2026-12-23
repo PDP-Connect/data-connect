@@ -15,7 +15,7 @@
 // Exit 0 done, 3 not offered, 1 failed. DataConnect keeps grants, tokens, history and records in one SQLite file. It keeps
 // no version of that file, so a fault that damages one is not offered. It keeps a digest of each grant and refuses a grant that
 // no longer matches. A change that stands for tampering or damage keeps the old digest, so that check answers it. A change
-// that stands for a grant written that way (`floor-absent` of every stream, `declaration-revision`, `grant-major`) clears the
+// that stands for a grant written that way (every `floor-*`, `declaration-revision`, `grant-major`) clears the
 // digest, as for a grant written before the server kept one (`fillSqliteGrantDigests`, server/db.ts): the reader under
 // test is then the one that answers.
 
@@ -85,6 +85,8 @@ const asWritten = (db, grantId, result) => {
   unrecorded(db, grantId);
   return result;
 };
+/** A stored floor of another shape, written as if the grant had always been stored so: the reader has to notice the shape. */
+const writtenFloor = (db, grantId, ...change) => asWritten(db, grantId, changeFloor(db, grantId, ...change));
 
 const without = (key) => (document) => Object.fromEntries(Object.entries(document).filter(([name]) => name !== key));
 const removeBinding = (db, grantId) =>
@@ -140,20 +142,17 @@ const CHANGES = {
     ),
   "family-link": (db, grantId) => changeTokens(db, grantId, "refresh_family_id", undefined),
   "family-unlinked": (db, grantId) => changeTokens(db, grantId, "refresh_family_id", null),
-  "floor-absent": (db, grantId, stream) => {
-    const result = changeFloor(db, grantId, stream, () => undefined, (floor) => floor === undefined);
-    return stream === undefined ? asWritten(db, grantId, result) : result;
-  },
+  "floor-absent": (db, grantId, stream) => writtenFloor(db, grantId, stream, () => undefined, (floor) => floor === undefined),
   "floor-duplicate": (db, grantId, stream) =>
-    changeFloor(db, grantId, stream, (floor, fields) => [...floor, floor[0] ?? fields[0] ?? "id", ...(floor.length ? [] : [fields[0] ?? "id"])],
+    writtenFloor(db, grantId, stream, (floor, fields) => [...floor, floor[0] ?? fields[0] ?? "id", ...(floor.length ? [] : [fields[0] ?? "id"])],
       (floor) => isList(floor) && new Set(floor).size < floor.length),
-  "floor-emptied": (db, grantId, stream) => changeFloor(db, grantId, stream, () => [], (floor) => isList(floor) && floor.length === 0),
+  "floor-emptied": (db, grantId, stream) => writtenFloor(db, grantId, stream, () => [], (floor) => isList(floor) && floor.length === 0),
   "floor-non-string": (db, grantId, stream) =>
-    changeFloor(db, grantId, stream, (floor) => [...floor, 1], (floor) => isList(floor) && floor.includes(1)),
+    writtenFloor(db, grantId, stream, (floor) => [...floor, 1], (floor) => isList(floor) && floor.includes(1)),
   "floor-not-array": (db, grantId, stream) =>
-    changeFloor(db, grantId, stream, (floor) => floor[0] ?? "id", (floor) => typeof floor === "string"),
+    writtenFloor(db, grantId, stream, (floor) => floor[0] ?? "id", (floor) => typeof floor === "string"),
   "floor-not-granted": (db, grantId, stream) =>
-    changeFloor(db, grantId, stream, (floor) => [...floor, UNGRANTED_FIELD], (floor) => isList(floor) && floor.includes(UNGRANTED_FIELD)),
+    writtenFloor(db, grantId, stream, (floor) => [...floor, UNGRANTED_FIELD], (floor) => isList(floor) && floor.includes(UNGRANTED_FIELD)),
   "grant-major": (db, grantId, version = "9000.1.0") =>
     asWritten(
       db,
