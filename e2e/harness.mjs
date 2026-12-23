@@ -377,7 +377,8 @@ async function startStack({ root, launch, signal, ownCleanup }, args, reuseBuild
   // stageConsoleStack is a follow-up. `next start` prints a warning because
   // next.config.ts sets `output: "standalone"`; it still serves the build.
   const next = join(repo, "apps/console/node_modules/next/dist/bin/next")
-  const consoleBuild = consoleDev
+  // A reused build is the one already in apps/console/.next; an owned, empty distDir would hide it.
+  const consoleBuild = consoleDev || reuseBuildId
     ? null
     : await createOwnedConsoleBuild(join(repo, "apps/console"))
   if (consoleBuild) {
