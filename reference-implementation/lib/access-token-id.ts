@@ -35,3 +35,11 @@ export function accessTokenFingerprint(tokenOrId: string): string {
   const digest = TOKEN_ID.test(tokenOrId) ? Buffer.from(digestOfAccessTokenId(tokenOrId), "hex") : sha256(tokenOrId);
   return digest.toString("base64url");
 }
+
+/**
+ * Shared by both spine append backends and auth event builders. Keep full
+ * SHA-256 entropy, and never hash an already-normalized audit id again. A token and its stored id give the same audit id.
+ */
+export function deriveTokenAuditId(tokenId: string): string {
+  return /^tokfp_[A-Za-z0-9_-]{43}$/.test(tokenId) ? tokenId : `tokfp_${accessTokenFingerprint(tokenId)}`;
+}

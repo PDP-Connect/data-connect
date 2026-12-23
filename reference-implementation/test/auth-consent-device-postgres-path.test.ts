@@ -34,7 +34,7 @@
  *     reference-implementation/test/auth-consent-device-postgres-path.test.js
  */
 
-import { accessTokenIdOf } from "../lib/access-token-id.ts";
+import { accessTokenIdOf, deriveTokenAuditId } from "../lib/access-token-id.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -42,7 +42,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { deriveDeviceAuditId, deriveTokenAuditId } from "../lib/postgres-spine.ts";
+import { deriveDeviceAuditId } from "../lib/postgres-spine.ts";
 import {
   type AuthorizationDecisionFaultHook,
   approveGrant,

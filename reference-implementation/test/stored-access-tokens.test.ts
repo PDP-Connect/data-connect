@@ -9,8 +9,7 @@
 
 import assert from "node:assert/strict";
 
-import { accessTokenIdOf, digestOfAccessTokenId } from "../lib/access-token-id.ts";
-import { deriveTokenAuditId } from "../lib/postgres-spine.ts";
+import { accessTokenIdOf, deriveTokenAuditId, digestOfAccessTokenId } from "../lib/access-token-id.ts";
 import {
   consumeConsentExchangeCode,
   createConsentExchangeCode,

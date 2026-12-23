@@ -12,8 +12,7 @@
  * That reads the whole history, so it runs only when a stored token shows that the database is older.
  */
 import type { PoolClient } from "pg";
-import { accessTokenIdOf } from "../lib/access-token-id.ts";
-import { deriveTokenAuditId } from "../lib/postgres-spine.ts";
+import { accessTokenIdOf, deriveTokenAuditId } from "../lib/access-token-id.ts";
 
 /** Every column that names an access token. */
 const TOKEN_ID_COLUMNS = [

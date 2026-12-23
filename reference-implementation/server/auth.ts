@@ -36,7 +36,7 @@ import {
   transaction,
   writeTransaction,
 } from "../lib/db.ts";
-import { deriveTokenAuditId, postgresEmitSpineEventInTransaction } from "../lib/postgres-spine.ts";
+import { postgresEmitSpineEventInTransaction } from "../lib/postgres-spine.ts";
 import { createTraceContext, emitSpineEvent as emitRawSpineEvent, type SpineEventInput } from "../lib/spine.ts";
 import type { CimdFetchDependencies, CimdTransportFailureEvent } from "./cimd.ts";
 import {
@@ -101,7 +101,7 @@ import {
   mintAccessTokenId,
   storedAccessTokenId,
 } from "./stores/access-token-store.ts";
-import { accessTokenFingerprint, accessTokenIdOf, digestOfAccessTokenId } from "../lib/access-token-id.ts";
+import { accessTokenFingerprint, accessTokenIdOf, deriveTokenAuditId, digestOfAccessTokenId } from "../lib/access-token-id.ts";
 import {
   base64UrlSha256,
   generateOAuthRefreshToken,
