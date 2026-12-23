@@ -4640,15 +4640,14 @@ function buildNextLink(
     return null;
   }
 
-  // Strip cursor/changes_since from the original request before re-stamping
-  // so a relayed link replaces the previous cursor instead of compounding.
+  // The link replaces the cursor of the original request. It keeps that request's `changes_since`: a page cursor
+  // is good only with the one its session began with (Core "List records").
   const reqUrl = (req as Record<string, unknown> | undefined)?.url;
   const rawUrl = typeof reqUrl === "string" && reqUrl ? reqUrl : path;
   const queryStart = rawUrl.indexOf("?");
   const queryPart = queryStart >= 0 ? rawUrl.slice(queryStart + 1) : "";
   const sanitized = new URLSearchParams(queryPart);
   sanitized.delete("cursor");
-  sanitized.delete("changes_since");
   if (nextCursor) {
     sanitized.set("cursor", nextCursor);
   }

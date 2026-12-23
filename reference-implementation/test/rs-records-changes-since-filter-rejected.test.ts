@@ -273,24 +273,25 @@ async function runScenario(backend: Backend): Promise<void> {
     // SQLite pages a changes session with `cursor`; a continued page must not smuggle filters in.
     // PostgreSQL returns the whole changes window in one page and issues no `next_cursor`.
     if (backend.name === "sqlite") {
+      const session = `${rsUrl}/v1/streams/notes/records?changes_since=${encodeURIComponent(ownerMark)}&limit=1`;
       const firstPage = await fetchJson(
-        `${rsUrl}/v1/streams/notes/records?changes_since=${encodeURIComponent(ownerMark)}&limit=1`,
+        session,
         bearer(ownerToken)
       );
       assert.equal(firstPage.status, 200, JSON.stringify(firstPage.body));
       assert.equal(firstPage.body.has_more, true, "two changes at limit=1 must page");
       const nextCursor = encodeURIComponent(String(firstPage.body.next_cursor));
       const continued = await fetchJson(
-        `${rsUrl}/v1/streams/notes/records?cursor=${nextCursor}&limit=1`,
+        `${session}&cursor=${nextCursor}`,
         bearer(ownerToken)
       );
       assert.equal(continued.status, 200, JSON.stringify(continued.body));
       const smuggled = await fetchJson(
-        `${rsUrl}/v1/streams/notes/records?cursor=${nextCursor}&limit=1&${filtered}`,
+        `${session}&cursor=${nextCursor}&${filtered}`,
         bearer(ownerToken)
       );
       assert.equal(smuggled.status, 400, JSON.stringify(smuggled.body));
-      assert.equal(smuggled.body.error?.code, "invalid_cursor");
+      assert.equal(smuggled.body.error?.code, "invalid_request");
     }
 
     // Filtered plain reads are unchanged.

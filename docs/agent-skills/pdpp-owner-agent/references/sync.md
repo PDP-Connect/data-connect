@@ -113,7 +113,8 @@ Records arrive in the canonical list envelope: rows under **`data`**, with `has_
 `next_cursor` (pagination position), and `next_changes_since` (the delta cursor to store).
 
 - Bootstrap a never-synced stream with `changes_since=beginning`.
-- Page with `next_cursor` while `has_more` is true; persist `next_changes_since` per
+- Page with `next_cursor` while `has_more` is true, and repeat the same `changes_since` with each
+  `cursor` (without it the server answers 400 `invalid_cursor`). Persist `next_changes_since` per
   `(stream, connection_id)` after each successful page.
 - Apply only schema-declared filters and request only needed fields.
 - Do not combine `filter[...]` with `changes_since`: the server rejects it with 400

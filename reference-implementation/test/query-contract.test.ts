@@ -1934,7 +1934,7 @@ test("changes_since=beginning paginates with next_cursor and returns next_change
     const second = await fetchJson(
       `${rsUrl}/v1/streams/top_artists/records` +
         `?connector_id=${encodeURIComponent(connectorId)}` +
-        `&cursor=${encodeURIComponent(first.body.next_cursor)}`,
+        `&changes_since=beginning&cursor=${encodeURIComponent(first.body.next_cursor)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.equal(second.status, 200);

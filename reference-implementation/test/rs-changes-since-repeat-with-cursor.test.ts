@@ -4,7 +4,8 @@
 /**
  * Core "List records": a page cursor is bound to the query context of the first page, including its `changes_since`
  * token. An app that repeats the same `changes_since` with each page's cursor keeps paging the one session; a
- * cursor issued for another bookmark, or one that is not a changes cursor, is `invalid_cursor`. Real route.
+ * cursor sent without it, one issued for another bookmark, or one that is not a changes cursor, is `invalid_cursor`.
+ * Real route.
  */
 
 import assert from "node:assert/strict";
@@ -293,10 +294,15 @@ async function runScenario(backend: Backend, section: Section): Promise<void> {
         assert.equal(Object.hasOwn(page, "next_changes_since"), terminal, `${backend.name} page ${index}`);
       }
       assert.equal(walked.pages.length, 3);
-      // The cursor-only continuation the server's own links.next uses is unchanged.
+      // The server's own link goes on with the session.
       const first = await list("notes/records?changes_since=beginning&limit=2");
+      const linked = await fetchJson(`${rsUrl}${first.body.links.next}`, bearer(token));
+      assert.equal(linked.status, 200, JSON.stringify(linked.body));
+      assert.deepEqual(linked.body.data, walked.pages[1]?.data);
+      // The cursor without the session's changes_since is another question.
       const cursorOnly = await list(`notes/records?limit=2&cursor=${encodeURIComponent(String(first.body.next_cursor))}`);
-      assert.equal(cursorOnly.status, 200, JSON.stringify(cursorOnly.body));
+      assert.equal(cursorOnly.status, 400, JSON.stringify(cursorOnly.body));
+      assert.equal(cursorOnly.body.error?.code, "invalid_cursor");
       // A cursor issued for the beginning bookmark is not valid for a later one.
       const finished = await list("notes/records?changes_since=beginning&limit=100");
       const later = encodeURIComponent(String(finished.body.next_changes_since));
