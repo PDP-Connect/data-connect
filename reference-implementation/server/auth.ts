@@ -5368,6 +5368,13 @@ function buildApprovalReviewArtifact(input: {
   return { artifactJson, digest, revision: `reference.approval-review.v1:${digest}` };
 }
 
+/** True when a record of this stream can come without a value in `field`: the schema leaves it out of `required` or allows null. */
+function canLackValue(schema: { properties?: Record<string, unknown>; required?: unknown } | undefined, field: string): boolean {
+  const property = schema?.properties?.[field];
+  const type = isRecord(property) ? property.type : undefined;
+  return !(Array.isArray(schema?.required) && schema.required.includes(field)) || type === "null" || (Array.isArray(type) && type.includes("null"));
+}
+
 function buildConsentDeclarationDisplay(
   request: Partial<PendingRequest>,
   streams: { name: string }[],
@@ -5390,7 +5397,7 @@ function buildConsentDeclarationDisplay(
       consent_time_field?: string;
       name: string;
       display?: { fields?: Record<string, { meaning?: unknown }>; label?: unknown };
-      schema?: { properties?: Record<string, unknown> };
+      schema?: { properties?: Record<string, unknown>; required?: unknown };
     }[];
     const defaultLanguage = displayDefaultLanguage(declaration);
     const languages = parseUiLocales(request.ui_locales);
@@ -5433,6 +5440,7 @@ function buildConsentDeclarationDisplay(
           contentMayExceed: stream.consent_time_content_may_exceed === true,
           meaning: meaning?.text.trim() ?? null,
           meaningLanguage: meaning?.languageTag ?? null,
+          undatedPossible: canLackValue(stream.schema, field),
         }]];
       })),
       allStreamsCount: declared.length > 0 && selected.size === declared.length && declared.every(stream => selected.has(stream.name)) ? declared.length : null,

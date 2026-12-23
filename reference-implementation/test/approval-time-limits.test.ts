@@ -31,6 +31,13 @@ test("one open end, and what the app can still see from outside the dates", () =
   assert.equal(plain(approvalTimeLimits({ until: "2026-02-01" }))[0], "Up to Feb 1, 2026 (not included).");
 });
 
+test("a limit on a date the source can leave empty says that records without one are not included", () => {
+  assert.equal(
+    plain(approvalTimeLimits({ field: "sent_on", since: "2026-01-05" }, { undatedPossible: true })).at(-1),
+    "Records without a date are not included.",
+  );
+});
+
 test("no dates, no lines", () => {
-  assert.deepEqual(approvalTimeLimits(null, { contentMayExceed: true, continuous: true }), []);
+  assert.deepEqual(approvalTimeLimits(null, { contentMayExceed: true, continuous: true, undatedPossible: true }), []);
 });
