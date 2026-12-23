@@ -256,7 +256,7 @@ PY
       exit
     fi
     state_fault --offers "$fault" || not_offered "fault $fault"
-    if [[ "$fault" = evidence-write-* || "$fault" = record-store-* ]]; then
+    if [[ "$fault" = evidence-write-* || "$fault" = record-store-* || "$fault" = history-store-* ]]; then
       serving_instance > /dev/null
       state_fault "$fault" "$PDPP_STATE_DIR/instance/data"
       exit

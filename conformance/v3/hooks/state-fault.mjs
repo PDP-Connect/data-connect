@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Changes to DataConnect's stored state, made while the server is stopped, except the child-write, evidence-write and record-store faults
+// Changes to DataConnect's stored state, made while the server is stopped, except the child-write, evidence-write, record-store and history-store faults
 // (adapter contract sections 4.12 and 6.4). The
 // launcher's `fault` verb runs this; the suite never learns a file name or the schema, and nothing here runs in the product.
 //
@@ -9,7 +9,8 @@
 //                                                                      store-binding-absent, history-devices,
 //                                                                      child-write-arm, child-write-observe,
 //                                                                      evidence-write-arm, evidence-write-release,
-//                                                                      record-store-fault, record-store-repair
+//                                                                      record-store-fault, record-store-repair,
+//                                                                      history-store-fault, history-store-repair
 //   node state-fault.mjs --offers <name>                               ends 0 when the name is one of these, 3 when not
 //   node state-fault.mjs --change <change> DATA_DIR GRANT [SELECTOR]   one change of one stored grant; prints {before, after}
 //
@@ -236,11 +237,18 @@ function armEvidenceWrite(dataDir) {
   });
 }
 
-/** The records table out of the server's reach, and back: the next read of a record fails in the storage driver. */
+/**
+ * One table out of the server's reach, and back: the next read of it fails in the storage driver. The records table holds
+ * the owner's records; the history table is what DataConnect answers a lifecycle question from.
+ */
 const RECORDS_AWAY = "conformance_records_away";
-function renameRecords(dataDir, from, to) {
+const HISTORY_TABLE = "pdpp_lifecycle_grants";
+const HISTORY_AWAY = "conformance_history_away";
+function renameTable(dataDir, from, to) {
   whileServing(dataDir, (db) => {
-    // Indexes, triggers and views keep naming `records`, so putting the table back leaves the schema as it was.
+    // Safe to repeat: a table that already has the name it should get is left alone.
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(from)) return;
+    // Indexes, triggers and views keep naming the table as it was, so putting the table back leaves the schema as it was.
     db.exec("PRAGMA legacy_alter_table = ON");
     db.exec(`ALTER TABLE ${from} RENAME TO ${to}`);
   });
@@ -300,12 +308,14 @@ const FAULTS = {
     const path = join(dataDir, DATABASE);
     return { files: [{ device: statSync(path, { bigint: true }).dev.toString(), name: "database", read: `st_dev of ${path}` }] };
   },
+  "history-store-fault": (dataDir) => renameTable(dataDir, HISTORY_TABLE, HISTORY_AWAY),
+  "history-store-repair": (dataDir) => renameTable(dataDir, HISTORY_AWAY, HISTORY_TABLE),
   "history-loss": (dataDir) =>
     inDatabase(dataDir, (db) => {
       for (const table of HISTORY) db.exec(`DELETE FROM ${table}`);
     }),
-  "record-store-fault": (dataDir) => renameRecords(dataDir, "records", RECORDS_AWAY),
-  "record-store-repair": (dataDir) => renameRecords(dataDir, RECORDS_AWAY, "records"),
+  "record-store-fault": (dataDir) => renameTable(dataDir, "records", RECORDS_AWAY),
+  "record-store-repair": (dataDir) => renameTable(dataDir, RECORDS_AWAY, "records"),
   "store-binding-absent": (dataDir, grantId) => {
     inDatabase(dataDir, (db) => removeBinding(db, grantId));
   },
