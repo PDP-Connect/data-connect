@@ -203,7 +203,14 @@ function loadManifest(name: string): Record<string, unknown> {
   if (!entry) {
     throw new Error(`no polyfill manifest found for ${name}.json`);
   }
-  return entry.manifest as Record<string, unknown>;
+  const manifest = entry.manifest as Record<string, unknown>;
+  // The pinned Steam package names raw epoch seconds as its time field, which a newly offered connector may not do.
+  for (const stream of manifest.streams as Record<string, unknown>[]) {
+    const { properties } = stream.schema as { properties?: Record<string, { format?: unknown }> };
+    const format = properties?.[String(stream.consent_time_field)]?.format;
+    if (format !== "date" && format !== "date-time") delete stream.consent_time_field;
+  }
+  return manifest;
 }
 
 function staticSecretManifest(connectorKey: string, tier: string, browserBound = false): Record<string, unknown> {

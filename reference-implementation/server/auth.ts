@@ -7340,6 +7340,11 @@ export async function registerConnector(
   if (!options.verifiedSourceDeclaration) {
     requireOfferedManifest(manifest);
   }
+  // A package that the installer or the server's own shipped set brings can be one from an earlier release, installed
+  // before or restored now. It stays usable, and a stream of it whose time field holds no date cannot be limited by date.
+  if (!options.replaceAcceptedDigest) {
+    requireDatedTimeFields(manifest);
+  }
   // The retained identity is read here and re-checked under the publication lock in
   // persistManifestAndAdvanceGenerations, which is what makes the choice atomic.
   const storageContext = await retainedStorageContextForConnector(storageConnectorIdOf(manifest));
@@ -7829,6 +7834,21 @@ export async function normalizeIncomingConnectorManifest(
     );
   }
   return manifest;
+}
+
+/** Core: a `consent_time_field` must have the `date` or `date-time` format, also in a manifest without its own declaration. */
+function requireDatedTimeFields(manifest: Record<string, unknown>): void {
+  for (const stream of manifest.streams as Record<string, unknown>[]) {
+    const field = stream.consent_time_field;
+    if (typeof field !== "string") continue;
+    const { properties } = stream.schema as { properties?: Record<string, { format?: unknown } | undefined> };
+    const format = properties?.[field]?.format;
+    if (format !== "date" && format !== "date-time") {
+      throw invalidConnectorManifest(
+        `Stream '${String(stream.name)}' consent_time_field '${field}' must have the format "date" or "date-time"`
+      );
+    }
+  }
 }
 
 /** What a manifest offered by a caller must also meet, checked before anything of it is retained. */
