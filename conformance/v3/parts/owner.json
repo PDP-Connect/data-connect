@@ -22,6 +22,9 @@
     "browser-cross-origin": {
       "source": "repo:reference-implementation/server/index.ts; the server registers no CORS handling and no route answers with access-control-allow-origin, so a web page on another origin cannot read it. Its web console is served from the same origin."
     },
+    "byte-ranges": {
+      "source": "repo:reference-implementation/server/routes/rs-read.ts; GET /v1/blobs/:blob_id sends the whole stored file (serveResolvedBlob ends in res.send of all bytes). It reads no Range header, sends no Accept-Ranges and answers no 206, and no other route serves a file."
+    },
     "partial-update": {
       "source": "repo:reference-implementation/server/routes/rs-mutation.ts; records are written whole through POST /v1/ingest/:stream and removed by DELETE. No route applies a partial change to a stored record (the only PATCH there updates an event subscription), and no profile the server implements defines one."
     },
