@@ -540,7 +540,9 @@ test("final default approval distinguishes two accounts of the same provider and
       assert.match(html, /Fields:.*Name.*Genres/);
       assert.match(html, /From Jan\u00a01,\u00a02026 at 00:00 UTC \(included\) up to Jul\u00a01,\u00a02026 at 00:00 UTC \(not included\)/);
       assert.match(html, /Reviewed artists[\s\S]*Only 1 specific record/);
-      assert.doesNotMatch(html, /artist-frozen-42/);
+      const [facts = ""] = html.match(/<details class="hosted-ui-details" data-approval-final-facts>[\s\S]*?<\/details>/u) ?? [];
+      assert.match(facts, /Only these records: (?:<bdi>)?artist-frozen-42/u);
+      assert.doesNotMatch(html.replace(facts, ""), /artist-frozen-42/);
       const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
       assert.match(await technical.text(), /artist-frozen-42/);
       const deviceCode = parsePendingConsentRequestUri(requestUri);
@@ -1158,6 +1160,9 @@ test("a legacy reviewed stream does not show an unstated schema floor", () => {
   const { document } = parseHTML(renderReviewedScopeFacts(legacy, { escapeHtml }));
   assert.equal(document.querySelector("[data-approval-exact-floor]"), null);
   assert.equal(document.querySelector("[data-approval-exact-fields] bdi")?.textContent, "id, title");
+  assert.equal(document.querySelector("[data-approval-exact-resources]"), null, "no record limit, so none is stated");
+  const limited = parseHTML(renderReviewedScopeFacts({ ...legacy, resources: ["rec_1", "rec_2"] }, { escapeHtml }));
+  assert.equal(limited.document.querySelector("[data-approval-exact-resources]")?.textContent, "Only these records: rec_1, rec_2");
 });
 
 test("owner reads the same declaration and required fields after restarting the same database", async () => {
