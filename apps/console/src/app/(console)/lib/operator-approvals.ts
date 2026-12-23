@@ -96,6 +96,9 @@ async function fetchConsentReview(requestUri: string) {
     method: "POST",
   });
   if (!reviewResponse.ok) {
+    if ((await reviewResponse.text()).includes('"account_choice_required"')) {
+      throw new Error("Choose which account to share on the approval page, then try again.");
+    }
     throw new Error(`Consent review failed (${reviewResponse.status}).`);
   }
   const reviewBody = await readStagedConsentBody(reviewResponse, "Consent review");

@@ -76,6 +76,7 @@ import {
   materializeCoreResolvedGrant,
   readRetainedCoreConsentSnapshot,
   resolveCoreEligibleInstanceIds,
+  CoreAccountChoiceRequiredError,
   validateCoreSelectionRequest,
   meetsCoreSelectionMinimum,
   readCoreSelectionMinimum,
@@ -258,6 +259,8 @@ interface PendingRequest {
   device_authorization?: "issued" | "consumed";
   client: PendingRequestClient;
   manifest_version?: string | undefined;
+  /** The account the owner chose for streams whose request names none. Set only by the signed-in owner. */
+  owner_account_choice?: { connector_instance_id: string; subject_id: string } | undefined;
   request_kind: string;
   request_version: string;
   selection: GrantSelection;
@@ -1170,6 +1173,7 @@ const SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS = new Set([
   "device_authorization",
   "client",
   "manifest_version",
+  "owner_account_choice",
   "request_kind",
   "request_version",
   "selection",
@@ -2656,7 +2660,7 @@ async function resolveEligibleInstanceIdsForApproval(
   sourceBinding: SourceBinding,
   storageBinding: StorageBinding,
   subjectId: string,
-  opts: { acceptedRevisionFulfillment?: boolean; requireAllStreams?: boolean } = {}
+  opts: { acceptedRevisionFulfillment?: boolean; ownerAccount?: string | undefined; requireAllStreams?: boolean } = {}
 ): Promise<StreamSelection[]> {
   const connectorInstanceStore = isPostgresStorageBackend()
     ? createPostgresConnectorInstanceStore()
@@ -2705,10 +2709,9 @@ async function resolveEligibleInstanceIdsForApproval(
   );
   const eligibleByRequestedId = new Map(explicitBindings.filter((entry) => entry !== null));
   const eligibleImplicitIds = new Set<string>();
-  if (streams.some((stream) => (stream.instance_ids ?? []).length === 0)) {
-    const activeBindings = await connectorInstanceStore.listActiveByConnector(subjectId, storageBinding.connector_id, {
-      limit: 2,
-    });
+  const omitting = streams.filter((stream) => (stream.instance_ids ?? []).length === 0);
+  if (omitting.length > 0) {
+    const activeBindings = await connectorInstanceStore.listActiveByConnector(subjectId, storageBinding.connector_id);
     if (activeBindings.length === 0 && configuredDefaultInstanceId) {
       eligibleImplicitIds.add(configuredDefaultInstanceId);
     } else {
@@ -2716,6 +2719,19 @@ async function resolveEligibleInstanceIdsForApproval(
         eligibleImplicitIds.add(binding.connectorInstanceId);
       }
     }
+  }
+  // The owner's choice only narrows the eligible accounts; it never adds one. A chosen account that is no longer
+  // among them is not replaced by another: the owner chooses again.
+  if (opts.ownerAccount && eligibleImplicitIds.size > 0) {
+    if (!eligibleImplicitIds.has(opts.ownerAccount)) {
+      throw new CoreAccountChoiceRequiredError(
+        "The chosen account is no longer available",
+        omitting.map((stream) => stream.name),
+        [...eligibleImplicitIds]
+      );
+    }
+    eligibleImplicitIds.clear();
+    eligibleImplicitIds.add(opts.ownerAccount);
   }
   return resolveCoreEligibleInstanceIds({
     eligibleInstanceIdsByStream: Object.fromEntries(streams.map((stream) => {
@@ -3031,7 +3047,7 @@ async function resolveSnapshotStreamsForApproval(
   storageBinding: StorageBinding,
   subjectId: string,
   clientId: string | null | undefined,
-  opts: { acceptedRevisionFulfillment?: boolean; requireAllStreams?: boolean } = {}
+  opts: { acceptedRevisionFulfillment?: boolean; ownerAccount?: string | undefined; requireAllStreams?: boolean } = {}
 ): Promise<ResolvedGrantStream[]> {
   const eligibleStreams = await resolveEligibleInstanceIdsForApproval(
     clientId
@@ -10300,6 +10316,128 @@ async function getReviewedPendingConsentProjection(
   };
 }
 
+function activeAccountStore() {
+  return isPostgresStorageBackend() ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
+}
+
+/** What the page needs to ask the owner which account to share. Nothing is reviewed or stored yet. */
+function accountChoiceView(
+  request: PendingRequest,
+  row: PendingConsentRow,
+  instanceIds: readonly string[],
+  chosenAccountGone: boolean
+): Record<string, unknown> {
+  const streams = resolvePendingRequestAgainstSnapshot(request);
+  return {
+    accountChoice: { chosenAccountGone, instanceIds: [...instanceIds] },
+    consentDisplay: buildConsentDeclarationDisplay(request, streams),
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    request,
+    resolvedStreams: null,
+    reviewRevision: null,
+    userCode: row.user_code,
+  };
+}
+
+/** The accounts to offer again when the one this person chose is no longer theirs to share; null when it still is. */
+async function accountsAfterLostChoice(
+  request: PendingRequest,
+  opts: PendingConsentDisplayOptions
+): Promise<string[] | null> {
+  const chosen = ownerAccountChoiceFor(request, opts);
+  const storageBinding = getRequestStorageBinding(request);
+  if (!(opts.subjectId && chosen && storageBinding)) {
+    return null;
+  }
+  const bindings = await activeAccountStore().listActiveByConnector(opts.subjectId, storageBinding.connector_id);
+  const accounts = bindings.map((binding) => binding.connectorInstanceId);
+  return accounts.length > 0 && !accounts.includes(chosen) ? accounts : null;
+}
+
+/** The account this person chose for a request that named none. Another person's choice says nothing. */
+function ownerAccountChoiceFor(request: PendingRequest, opts: PendingConsentDisplayOptions): string | undefined {
+  const choice = request.owner_account_choice;
+  return choice && choice.subject_id === opts.subjectId ? choice.connector_instance_id : undefined;
+}
+
+/**
+ * Records which account the signed-in owner shares for a request that names none. Only an account the server offers for
+ * this request is accepted. A review made before the choice is dropped, so approval needs the new review's revision.
+ */
+export async function choosePendingConsentAccount(
+  deviceCode: string,
+  { instanceId, scope }: { instanceId: string; scope: PersonScope }
+): Promise<void> {
+  const { personId } = requirePersonScope(scope);
+  // The same per-person read as the review: a request this person cannot review is not found.
+  const row = await getPersonalPendingConsent({ deviceCode }, scope, { allowUnbound: true, surface: "link" });
+  if (row?.status !== "pending" || isExpired(row)) {
+    throw bindingError("not_found", "Pending consent request not found");
+  }
+  const request = parsePendingConsentRequest(row.params_json);
+  if (isUnmetRequest(request) || isLifecycleRecoveryRequest(request) || isStagedBatchRequest(request)) {
+    throw bindingError("invalid_request", "This request has no account to choose");
+  }
+  requireStructuredPendingRequestShape(request);
+  const { storageBinding } = requireStructuredPendingRequestBindings(request);
+  const offered = resolvePendingRequestAgainstSnapshot(request).some((stream) => !stream.instance_ids?.length)
+    ? (await activeAccountStore().listActiveByConnector(personId, storageBinding.connector_id)).map(
+        (binding) => binding.connectorInstanceId
+      )
+    : [];
+  // One account is not a question, except to replace a chosen account that is gone.
+  const asked = offered.length > 1 || ownerAccountChoiceFor(request, { subjectId: personId }) !== undefined;
+  if (!(asked && offered.includes(instanceId))) {
+    // An account that is not this person's is answered like a request that does not exist, so that holding someone
+    // else's link and account id tells nothing apart.
+    const named = await activeAccountStore().get(instanceId);
+    if (named?.ownerSubjectId !== personId) {
+      throw bindingError("not_found", "That account is not one you can choose for this request");
+    }
+    throw bindingError("invalid_request", "Choose one of the accounts listed for this request");
+  }
+  const choice = JSON.stringify({ connector_instance_id: instanceId, subject_id: personId });
+  // A review bound to another person is theirs to keep, so their pending request is not changed.
+  const changed = isPostgresStorageBackend()
+    ? (
+        await postgresQuery(
+          `UPDATE pending_consents
+              SET approval_review_revision = NULL,
+                  approval_review_digest = NULL,
+                  approval_review_json = NULL,
+                  params_json = (params_json - 'approval_review_minima_digest' - 'approval_review_omissions_revision')
+                    || jsonb_build_object('owner_account_choice', $2::jsonb)
+            WHERE device_code = $1
+              AND status = 'pending'
+              AND (subject_id IS NULL OR subject_id = $3)
+              AND (approval_review_json IS NULL OR approval_review_json #>> '{subject,id}' = $3)`,
+          [deviceCode, choice, personId]
+        )
+      ).rowCount
+    : execDynamicSqlAcknowledged(
+        `UPDATE pending_consents
+            SET approval_review_revision = NULL,
+                approval_review_digest = NULL,
+                approval_review_json = NULL,
+                params_json = json_set(
+                  json_remove(params_json, '$.approval_review_minima_digest', '$.approval_review_omissions_revision'),
+                  '$.owner_account_choice',
+                  json(?)
+                )
+          WHERE device_code = ?
+            AND status = 'pending'
+            AND (subject_id IS NULL OR subject_id = ?)
+            AND (approval_review_json IS NULL OR json_extract(approval_review_json, '$.subject.id') = ?)`,
+        [choice, deviceCode, personId, personId]
+      ).changes;
+  if (changed !== 1) {
+    const err: AuthError = new Error("Pending consent approval conflict");
+    err.code = "approval_conflict";
+    throw err;
+  }
+}
+
 async function resolveSingleConsentReviewStreams(
   request: PendingRequest,
   sourceBinding: SourceBinding,
@@ -10325,7 +10463,8 @@ async function resolveSingleConsentReviewStreams(
       sourceBinding,
       storageBinding,
       opts.subjectId,
-      request.client?.client_id
+      request.client?.client_id,
+      { ownerAccount: ownerAccountChoiceFor(request, opts) }
     );
     if (resolved.length < narrowedStreams.length) onOmittedUnavailableStreams();
     return applyRetainedSelectionMinima(request.selection, resolved, narrowedStreams);
@@ -10416,6 +10555,13 @@ async function displayPendingConsent(
   if (isLifecycleRecoveryRequest(request)) {
     throw lifecycleRecoveryHasItsOwnPage();
   }
+  if (opts.subjectId && !isStagedBatchRequest(request) && "owner_account_choice" in request) {
+    requireStructuredPendingRequestShape(request);
+    const accounts = await accountsAfterLostChoice(request, opts);
+    if (accounts) {
+      return accountChoiceView(request, row, accounts, true);
+    }
+  }
   if (hasPersistedApprovalReview(row) && (isStagedBatchRequest(request) || !statesOwnerChoice(opts))) {
     return getReviewedPendingConsentProjection(deviceCode, row, request, opts);
   }
@@ -10459,6 +10605,12 @@ async function displayPendingConsent(
       row.approval_review_revision = persisted.revision;
     }
   } catch (err: unknown) {
+    // Several accounts and none named is a question for the owner, not a refusal of the request.
+    if (err instanceof CoreAccountChoiceRequiredError) {
+      // Only the resolver raises this, after the request passed its shape check above.
+      requireStructuredPendingRequestShape(request);
+      return accountChoiceView(request, row, err.eligibleInstanceIds, false);
+    }
     if (!isAuthError(err)) {
       throw err;
     }
