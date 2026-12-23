@@ -1,11 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Changes to DataConnect's stored state, made while the server is stopped (adapter contract sections 4.12 and 6.4). The
+// Changes to DataConnect's stored state, made while the server is stopped, except child-write-arm and child-write-observe
+// (adapter contract sections 4.12 and 6.4). The
 // launcher's `fault` verb runs this; the suite never learns a file name or the schema, and nothing here runs in the product.
 //
 //   node state-fault.mjs <name> DATA_DIR [argument]                    history-loss, database-copy, database-restore,
-//                                                                      store-binding-absent, history-devices
+//                                                                      store-binding-absent, history-devices,
+//                                                                      child-write-arm, child-write-observe
 //   node state-fault.mjs --change <change> DATA_DIR GRANT [SELECTOR]   one change of one stored grant; prints {before, after}
 //
 // Exit 0 done, 3 not offered, 1 failed. DataConnect keeps grants, tokens, history and records in one SQLite file and stores
@@ -166,7 +168,68 @@ function copyFolder(dataDir, id) {
   return join(`${dataDir}.copies`, id);
 }
 
+/**
+ * The server runs while these two act, so they add and drop one trigger and change no row. The trigger refuses to end the
+ * grant that would be the n-th one ended from now on.
+ */
+const CHILD_WRITE = "conformance_child_write";
+
+function whileServing(dataDir, work) {
+  const db = new DatabaseSync(join(dataDir, DATABASE));
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    return work(db);
+  } finally {
+    db.close();
+  }
+}
+
+function armChildWrite(dataDir, text) {
+  const n = Number(text);
+  if (!(Number.isInteger(n) && n > 0)) throw new Error("child-write-arm needs the number of a write");
+  whileServing(dataDir, (db) => {
+    const { ended } = db.prepare("SELECT count(*) AS ended FROM grants WHERE status = 'revoked'").get();
+    db.exec(`DROP TRIGGER IF EXISTS ${CHILD_WRITE};
+      CREATE TRIGGER ${CHILD_WRITE} BEFORE UPDATE OF status ON grants
+      WHEN NEW.status = 'revoked' AND OLD.status <> 'revoked' AND (SELECT count(*) FROM grants WHERE status = 'revoked') = ${ended + n - 1}
+      BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`);
+  });
+}
+
+/**
+ * What the failed write left. DataConnect ends the grants of one action in one transaction, so none of them is ended. Which
+ * write failed is read by ending the same grants in the same order in a transaction that is then undone. The case sends the
+ * same request again with the trigger gone, and only that one goes through: the trigger is what stopped the first.
+ */
+function observeChildWrite(dataDir, text, instanceId) {
+  const { grants } = JSON.parse(text);
+  return whileServing(dataDir, (db) => {
+    const statusOf = db.prepare("SELECT status FROM grants WHERE grant_id = ?");
+    const kept = grants.filter((id) => statusOf.get(id)?.status === "revoked");
+    let refused;
+    if (kept.length === 0 && db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(CHILD_WRITE)) {
+      const end = db.prepare("UPDATE grants SET status = 'revoked' WHERE grant_id = ?");
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        for (const id of grants) {
+          refused = id;
+          end.run(id);
+          refused = undefined;
+        }
+      } catch {
+        // The refused write is the one this reads.
+      } finally {
+        db.exec("ROLLBACK");
+      }
+    }
+    db.exec(`DROP TRIGGER IF EXISTS ${CHILD_WRITE}`);
+    return refused === undefined ? undefined : { grantId: refused, instanceId, precedingGrantId: null, together: true };
+  });
+}
+
 const FAULTS = {
+  "child-write-arm": armChildWrite,
+  "child-write-observe": observeChildWrite,
   "database-copy": (dataDir, id) => {
     mkdirSync(copyFolder(dataDir, id), { recursive: true });
     copyFiles(dataDir, copyFolder(dataDir, id));

@@ -147,13 +147,21 @@ down)
 fault)
   : "${PDPP_STATE_DIR:?the suite sets PDPP_STATE_DIR}"
   state_fault() { node "$HERE/hooks/state-fault.mjs" "$@"; }
+  serving_instance() {
+    { IFS= read -r pid && IFS= read -r stamp; } < "$PDPP_STATE_DIR/active-server/identity" || die "no server is running"
+    [ "$(process_start "$pid")" = "$stamp" ] || die "the server that is named does not run"
+    printf 'pid %s started %s\n' "$pid" "$stamp"
+  }
   if [ -z "$change" ]; then
     [ -n "$fault" ] || die "fault needs a name"
     if [ "$fault" = serving-instance ]; then
-      { IFS= read -r pid && IFS= read -r stamp; } < "$PDPP_STATE_DIR/active-server/identity" || die "no server is running"
-      [ "$(process_start "$pid")" = "$stamp" ] || die "the server that is named does not run"
-      printf 'pid %s started %s\n' "$pid" "$stamp"
+      serving_instance
       exit 0
+    fi
+    if [ "$fault" = child-write-arm ] || [ "$fault" = child-write-observe ]; then
+      serving="$(serving_instance)"
+      state_fault "$fault" "$PDPP_STATE_DIR/instance/data" "${fault_args[0]:-}" "$serving"
+      exit
     fi
     if [ "$fault" = outbound-mark ] || [ "$fault" = outbound-since ]; then
       [ -f "$PDPP_STATE_DIR/outbound-connects.trace" ] || not_offered "fault $fault (the instance was not started with traceConnects)"
