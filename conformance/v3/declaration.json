@@ -97,7 +97,7 @@
     },
     "declaration-retrieval": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/as-polyfill-connectors.ts#L129-L151"
+      "source": "repo:reference-implementation/server/routes/as-polyfill-connectors.ts#L95-L113"
     },
     "freshness-metadata": {
       "answer": true,
