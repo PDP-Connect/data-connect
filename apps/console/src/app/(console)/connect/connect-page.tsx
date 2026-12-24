@@ -350,10 +350,13 @@ export function ConnectView({
           {explainLoopback ? (
             <>
               <p className="rr-g-second">{assistant.name} runs on the internet. It cannot reach an address that works only on this computer.</p>
-              <p className="rr-g-second">To use {assistant.name}, give this server an address the internet can reach. The server setup guide shows how.{askSentence("admin") ? ` ${askSentence("admin")}` : ""}</p>
+              <p className="rr-g-second">To use {assistant.name}, give this server a public address that starts with https://. The server setup guide shows how.{askSentence("admin") ? ` ${askSentence("admin")}` : ""}</p>
             </>
           ) : null}
           {unknownServer ? <p className="rr-g-second">{SERVER_ADDRESS_UNCHECKED}</p> : null}
+          {unknownServer && assistant.runsOn === "internet" ? (
+            <p className="rr-g-second">{assistant.name} runs on the internet, so it needs a public address that starts with https://.</p>
+          ) : null}
           {!remoteAccess || explainLoopback ? (
             <RowGroup note={explainLoopback || unknownServer ? undefined : askSentence("admin") || undefined}>
               <Row external href={keyStorageSetupGuide} name="Server setup guide" />

@@ -95,6 +95,8 @@ test("an unknown server address leaves setup help with no address or local avail
     });
     assert.match(html, /DataConnect could not check how this server is reached\./);
     assert.match(html, /Server setup guide/);
+    // An http:// address on the internet lands here too, so an internet assistant's page says what it needs.
+    assert.equal(/runs on the internet, so it needs a public address that starts with https:\/\//.test(html), appId === "chatgpt");
     assert.doesNotMatch(html, /127\.0\.0\.1|Runs on this computer, so it needs no remote access.|works only on this computer|aria-label="(?:Server address|Command)"/);
   }
 });
@@ -619,7 +621,7 @@ test("an internet assistant keeps its address guidance and links to the local ch
   assert.match(named, /Connect ChatGPT/);
   assert.match(named, /Get an address ChatGPT can reach/);
   assert.match(named, /ChatGPT runs on the internet\. It cannot reach an address that works only on this computer\./);
-  assert.match(named, /To use ChatGPT, give this server an address the internet can reach\. The server setup guide shows how\./);
+  assert.match(named, /To use ChatGPT, give this server a public address that starts with https:\/\/\. The server setup guide shows how\./);
   assert.doesNotMatch(named, /If someone else runs this server, ask them\.|Ask an admin\./);
   assert.match(named, /An address does not open your data\./);
   assert.match(named, /Server setup guide<\//);
