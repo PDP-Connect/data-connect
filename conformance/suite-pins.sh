@@ -2,6 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Public fixture suite. Only the measurement pin is used to run product tests.
 PDPP_SUITE_REPO=PDP-Connect/pdpp
-PDPP_SUITE_COMMIT=14c1ff4c62eecbac672202bb3dee13fa403f69e9
+PDPP_SUITE_COMMIT=d3a0e2c556e4b600dd12e61b1eb8675a6fb7e259
 # Offline join implementation used by the Personal Server workflow on the same catalogue.
-PDPP_SUITE_JOIN_COMMIT=14c1ff4c62eecbac672202bb3dee13fa403f69e9
+PDPP_SUITE_JOIN_COMMIT=d3a0e2c556e4b600dd12e61b1eb8675a6fb7e259

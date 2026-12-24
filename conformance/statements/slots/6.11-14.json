@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.11-14",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1200,
+    "coreText": "The authorization server MUST reject selection requests that specify `time_range` on a stream without that field.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.11-14"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "When a selection names a time_range, resolution rejects the request if the stream declares no consent_time_field (reference-implementation/server/core-source-authorization.ts:307-317). A wildcard time_range is expanded onto every declared stream and validated per stream, so one stream without that field rejects the whole request rather than being silently broadened (reference-implementation/server/core-source-authorization.ts:427-454). The rejection carries code source.authorization_details_invalid (reference-implementation/server/core-source-authorization.ts:110-149), which the PAR route maps to invalid_authorization_details (reference-implementation/server/routes/as-par.ts:113-116). The test 'wildcard time_range rejects, naming a stream without consent_time_field' checks this rejection (reference-implementation/test/core-wildcard-selection-constraints.test.ts:165-185). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

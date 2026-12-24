@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "RS-9a-lookup-order",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "resource-server",
+    "level": "normative-statement",
+    "coreLine": 2587,
+    "coreText": "Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_request` before consulting current declaration metadata; owner-token current-capability reads MAY retain declared filter behavior.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "RS-9a-lookup-order"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "An app's `filter[...]` parameter under a grant that names no filter fields is refused from the grant alone, before the server reads the stream's current declaration (reference-implementation/server/routes/rs-read.ts:259-266, reference-implementation/server/record-filters.ts:97-122). A grant that names filter fields (version 0.2.0, open proposal PDP-Connect/pdpp#478) is checked against the fields frozen in the grant. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

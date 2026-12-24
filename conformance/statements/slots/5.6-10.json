@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "5.6-10",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 883,
+    "coreText": "A `continuous` grant with `since` and no `until` MUST be described as covering records since that bound, including new records as they arrive.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "5.6-10"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "For a continuous stream with a start bound and no end bound, the final review says “From <date> (included) onward, with new records as they arrive.” (reference-implementation/vendor/display/src/identity/approval-words.ts:935-954). The single-source final review sets the continuous flag from the reviewed access mode and renders those date lines in its read section, whether or not the owner could narrow the request first (reference-implementation/server/routes/as-consent-ui-helpers.ts:3476-3494). The several-source final review does the same per source from each card's access mode (reference-implementation/server/routes/as-consent-ui-helpers.ts:3045-3057). Both reach the wording through the shared type rows, not only through narrowing controls (reference-implementation/server/routes/as-consent-ui-helpers.ts:1733-1757). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

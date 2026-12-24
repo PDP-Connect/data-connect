@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "AS-27b",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2543,
+    "coreText": "Rejects a `time_range` with no bound, a bound whose type does not match the field's format, an invalid bound, or a `since` not before `until`; the OAuth/RAR binding returns `invalid_authorization_details`.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-27b"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The schema requires `time_range` to carry `since`, `until`, or both, each a date or date-time (reference-implementation/openapi/reference-full.openapi.json:2266-2313). Resolution holds each bound to the consent field's format, refuses an unreal value of that type, and never converts it (reference-implementation/server/core-source-authorization.ts:276-305). A `since` not before `until` is refused in validation and resolution (reference-implementation/server/core-source-authorization.ts:307-328). These failures carry `source.authorization_details_invalid`, returned as `invalid_authorization_details` (reference-implementation/server/routes/as-par.ts:114-116). The test `a bound that is not a real full-date, or not a zoned date-time, is refused when the grant is made` checks invalid bounds (reference-implementation/test/core-time-range-date-field.test.ts:150-175). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

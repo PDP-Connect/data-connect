@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "RS-21c",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "resource-server",
+    "level": "normative-statement",
+    "coreLine": 2600,
+    "coreText": "Issues tokens and page cursors that reveal no readable position, time, or field value, and whose equality or ordering signals no change outside the grant or owner scope.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "RS-21c"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "Page links and sync tokens are 24 random bytes that point at a row the server keeps (reference-implementation/server/rs-opaque-cursors.ts:200). A token sent in an event is encrypted with a new random value each time (reference-implementation/server/client-event-tokens.ts:40-48). Neither shows a position, a time or a field value. Two tokens are equal only by a chance too small to matter, so whether they are equal, or how they sort, tells nothing. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

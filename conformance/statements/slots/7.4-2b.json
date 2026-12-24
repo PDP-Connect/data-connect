@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.4-2b",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must-not",
+    "coreLine": 1429,
+    "coreText": "It MUST give one client the same identifier for that subject, grantor, or instance in every grant and response, and MUST NOT reassign the identifier to another subject, grantor, or instance.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.4-2b"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "Subject, grantor and instance are the only identity kinds accepted (reference-implementation/server/pairwise-identity.ts:135-148). Each handle is a deterministic HMAC-SHA256 over kind, issuer, client sector and internal identifier, plus the subject identifier for instances (reference-implementation/server/pairwise-identity.ts:697-735). On PostgreSQL an already-stored handle for that issuer, sector, kind, subject and internal identifier is returned as-is, and a new one is inserted with ON CONFLICT DO NOTHING then re-read (reference-implementation/server/pairwise-identity.ts:806-872). SQLite follows the same stored lookup, conflict-ignoring insert and re-read, so a client sector keeps the stored value (reference-implementation/server/pairwise-identity.ts:890-936). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

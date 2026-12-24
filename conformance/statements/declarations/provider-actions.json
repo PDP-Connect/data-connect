@@ -1,0 +1,15 @@
+{
+  "feature": "provider-actions",
+  "whatItIs": "Apps can ask the server to act at the original service, such as sending a message, and not only to read data.",
+  "answer": "DataConnect does not offer provider-actions on this deployment",
+  "evidence": "`reference-implementation/server/routes/rs-mutation.ts:613-1102` holds the write routes: blob upload, event subscriptions, record deletion and ingest. None passes an action to the original service. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "core": "1975-1985: permission for an action is separate, and an action receipt is optional.",
+  "tests": [
+    "family:8.2-1/a-data-grant-alone-does-not-authorize-a-provider-action",
+    "legacy:RS-27/action-only-receipt",
+    "legacy:RS-27/disclosure-failure-order",
+    "legacy:RS-27/independent-read-and-action-rights"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}

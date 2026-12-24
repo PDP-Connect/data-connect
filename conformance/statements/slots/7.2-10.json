@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.2-10",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1411,
+    "coreText": "If `client_claims` are rendered during final review, the final approval artifact and review revision MUST also bind the normalized exact claims with client attribution.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.2-10"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The final review shows the commitments from the approval record itself, as words of the app, for one source and for each of several (reference-implementation/server/routes/as-consent-ui-helpers.ts:2479-2493; reference-implementation/server/routes/as-consent-ui-helpers.ts:3535; reference-implementation/server/routes/as-consent-ui-helpers.ts:3171). The record holds them word for word, together with the app's ID and, when it gave them, its name and registration kind; entries that are blank or not text are left out (reference-implementation/server/auth.ts:5244-5252; reference-implementation/server/auth.ts:5379-5396; reference-implementation/server/auth.ts:5516-5534). The review revision is the name of the record's version followed by the digest of the record. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

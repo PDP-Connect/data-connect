@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.R1290-1",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "passive",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1290,
+    "coreText": "the retention limit, or, when the grant has no `retention`, that there is no stated limit and the client may keep the data until it receives a deletion request;",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.R1290-1"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "With no stated limit the final review says \"<app> states no limit for keeping your data. It may keep the data until it receives a deletion request.\"; with a limit it states the duration and any delete/anonymize promise, noting DataConnect cannot enforce it (reference-implementation/vendor/display/src/identity/approval-words.ts:871-883). Single-source pages pass the request retention into that sentence (reference-implementation/server/routes/as-consent-ui-helpers.ts:3537) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3755), and several-source pages build it per source card (reference-implementation/server/routes/as-consent-ui-helpers.ts:3087-3098) for both batch final reviews (reference-implementation/server/routes/as-consent-ui-helpers.ts:3191) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3331). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

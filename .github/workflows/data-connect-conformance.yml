@@ -12,6 +12,11 @@ on:
   schedule:
     - cron: "27 4 * * 1"
   workflow_dispatch:
+    inputs:
+      statements_ref:
+        description: "Commit that holds conformance/statements/signed for the measured commit; empty measures without signatures"
+        type: string
+        default: ""
 
 # As in client-tests.yml: a new push to a pull request cancels the run on its old head;
 # reruns, main-targeted runs, schedules and dispatches each run alone.
@@ -41,6 +46,18 @@ jobs:
         id: setup
         with:
           mode: measure
+      # The repository's own install path (pnpm version, store and installed-tree cache), as the test lanes use it. A kit test starts the product.
+      - name: Install DataConnect dependencies
+        id: dependencies
+        uses: ./.github/actions/reference-dependencies
+      # A restored tree skips the workspace prepare scripts; build them as client-tests.yml does.
+      - name: Build workspace packages
+        if: steps.dependencies.outputs.cache-hit == 'true'
+        run: |
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/read-core run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
       - id: plan
         name: Assemble, check and plan
         env:
@@ -109,6 +126,13 @@ jobs:
           pnpm --dir packages/collector-runtime run build
           pnpm --dir reference-implementation/vendor/read-core run build
           pnpm --dir reference-implementation/vendor/mcp-server run build
+      # The launcher moves the product's clock with this library; without it the rules about time are not measured.
+      - name: Install the clock library
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libfaketime
+          test -f /usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1
       - name: Install the public document tunnel
         run: |
           set -euo pipefail
@@ -124,6 +148,20 @@ jobs:
         run: |
           host="$(bash conformance/scripts/document-host.sh start "$RUNNER_TEMP/conformance-host")"
           printf 'PDPP_RUN_DOCUMENT_HOST=%s\n' "$host" >> "$GITHUB_ENV"
+      # What conformance/sign-statements.sh wrote: signatures and the public key, never the private one. The suite counts
+      # them only when they were made for exactly this build and configuration.
+      - name: Fetch the signed statements
+        if: inputs.statements_ref != ''
+        env:
+          REF: ${{ inputs.statements_ref }}
+        run: |
+          set -euo pipefail
+          [[ "$REF" =~ ^[a-f0-9]{40}$ ]]
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$REF"
+          mkdir -p "$RUNNER_TEMP/dc-signed"
+          git archive FETCH_HEAD conformance/statements/signed | tar -x --strip-components=3 -C "$RUNNER_TEMP/dc-signed"
+          test -s "$RUNNER_TEMP/dc-signed/statements.json"
+          printf 'DC_SIGNED=%s\n' "$RUNNER_TEMP/dc-signed" >> "$GITHUB_ENV"
       - name: Measure throwaway AS and RS
         env:
           SUITE: ${{ steps.setup.outputs.suite }}
@@ -134,13 +172,24 @@ jobs:
           . conformance/suite-pins.sh
           [[ "$PRODUCT" == "$(git rev-parse HEAD)" ]]
           plan="$RUNNER_TEMP/dc-plan/slice-$INDEX.txt"
-          part="$RUNNER_TEMP/dc-part"
-          rc=0
-          (cd "$SUITE" && node --import tsx src/cli.ts run \
-            --product "$GITHUB_WORKSPACE/conformance/v3" --pin "product=$PRODUCT" \
-            --executor suite --suite-arg=--assessment-public --suite-arg=--private-diagnostics --suite-arg="$RUNNER_TEMP/dc-diag.json" \
-            --group "$plan" --out "$part") \
-            >"$RUNNER_TEMP/dc-measure.log" 2>&1 || rc=$?
+          signed=()
+          if [[ -n "${DC_SIGNED:-}" ]]; then signed=(--statements-dir "$DC_SIGNED"); fi
+          # A test app needs the public document address. When the tunnel is down as the run starts, most tests cannot
+          # begin and the run still ends as complete, so such a slice is measured again and never published.
+          for attempt in 1 2 3; do
+            part="$RUNNER_TEMP/dc-part-$attempt"
+            bash conformance/scripts/document-host.sh start "$RUNNER_TEMP/conformance-host" >/dev/null
+            rc=0
+            (cd "$SUITE" && node --import tsx src/cli.ts run \
+              --product "$GITHUB_WORKSPACE/conformance/v3" --pin "product=$PRODUCT" \
+              --executor suite --suite-arg=--assessment-public --suite-arg=--private-diagnostics --suite-arg="$RUNNER_TEMP/dc-diag.json" \
+              "${signed[@]}" --group "$plan" --out "$part") \
+              >"$RUNNER_TEMP/dc-measure.log" 2>&1 || rc=$?
+            grep -qF '"control:clients.client"' "$part/records.json" 2>/dev/null || break
+            echo "Slice $INDEX, attempt $attempt: the public document address did not answer" >&2
+            (( attempt < 3 )) || exit 1
+            sleep 60
+          done
           printf 'Slice %s suite exit: %s\n' "$INDEX" "$rc" >> "$GITHUB_STEP_SUMMARY"
           if (( rc > 2 )); then
             # A throwaway local instance and a synthetic owner; long token-like strings are masked anyway.

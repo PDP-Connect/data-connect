@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.R1294-1",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1294,
+    "coreText": "that a client that is not running does not check, and learns of a deletion request only when it next runs and checks;",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.R1294-1"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The final review held-data details say \"<app> does not check while it is not running. It learns of your request only when it next runs and gets an answer.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:747-748). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3191) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3331) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3537) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3755-3756), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:4004-4009). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.12-23",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must-not",
+    "coreLine": 1232,
+    "coreText": "Client authentication at a pushed authorization endpoint MUST NOT substitute for owner authentication.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.12-23"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "For a pushed request in the standard form the server checks the app's own authentication and registration, keeps the request, and answers with only `request_uri` and `expires_in` (reference-implementation/server/routes/as-par.ts:125-186). The endpoint also takes an older form of its own, whose answer adds the address of the review page (reference-implementation/operations/as-par-create/index.ts:64-68). Neither form approves anything: every step of the review runs behind the owner's own sign-in check, whatever the app proved about itself (reference-implementation/server/routes/as-consent.ts:863). A request that the server cannot meet for a reason only the owner may know gets the same kind of answer (reference-implementation/server/auth.ts:8607-8609). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

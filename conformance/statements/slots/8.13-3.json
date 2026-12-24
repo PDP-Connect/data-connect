@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "8.13-3",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "resource-server",
+    "level": "must",
+    "coreLine": 2336,
+    "coreText": "The resource server MUST reject a missing required `instance_id` with 400 `invalid_request` before it looks up the record.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "8.13-3"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "For a single record the server picks the instance first. When the grant or the owner's connections cover more than one instance and the request names none, it answers 400 `invalid_request` (reference-implementation/server/pairwise-rs-identity.ts:273-313). The record is looked up only after that (reference-implementation/server/routes/rs-read.ts:1408-1466). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

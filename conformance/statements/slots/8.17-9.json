@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "8.17-9",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "resource-server",
+    "level": "must-not",
+    "coreLine": 2482,
+    "coreText": "It MUST NOT substitute another identifier or retry the operation internally under another contract.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "8.17-9"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "A request without `PDPP-Version`, or with exactly 0.1, is answered under 0.1. Any other value selects nothing (reference-implementation/server/index.ts:2800-2824). Once the token has been checked, the request is refused with 400: `unsupported_version` for another valid name and `invalid_request` for a value that is not one name (reference-implementation/server/index.ts:2828-2834). The server does not try the request again under another version. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "AS-11a",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2524,
+    "coreText": "Validates stream/field/view/resource-id shape at grant issuance.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-11a"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "Stream, field and view names, and the form of record IDs, are checked against the retained declaration before a grant is made (reference-implementation/server/core-source-authorization.ts:207-236; reference-implementation/server/core-source-authorization.ts:245-267; reference-implementation/server/core-source-authorization.ts:414). A selection that fails gives no grant. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

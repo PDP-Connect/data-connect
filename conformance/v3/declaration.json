@@ -17,27 +17,27 @@
   "items": {
     "separated-topology": {
       "answer": false,
-      "source": "repo:conformance/v3/launch#L188"
+      "source": "repo:conformance/v3/launch#L384-L400"
     },
     "multi-instance": {
-      "answer": false,
-      "source": "repo:reference-implementation/server/stores/connector-instance-store.ts#L944"
+      "answer": true,
+      "source": "repo:reference-implementation/server/stores/connector-instance-store.ts#L1650"
     },
     "views": {
       "answer": true,
-      "source": "repo:reference-implementation/server/polyfill-manifest-reconcile.ts#L716"
+      "source": "repo:reference-implementation/server/core-source-authorization.ts#L218-L222"
     },
     "localized-review": {
-      "answer": false,
+      "answer": true,
       "source": "discovery:authorization-server#/ui_locales_supported"
     },
     "processing-permissions": {
       "answer": false,
-      "source": "repo:reference-implementation/server/auth.ts#L1102"
+      "source": "repo:reference-implementation/server/core-source-authorization.ts#L500-L505"
     },
     "representative-approval": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/as-consent.ts#L16"
+      "source": "repo:reference-implementation/server/routes/as-consent.ts#L10-L11"
     },
     "confidential-clients": {
       "answer": true,
@@ -48,7 +48,7 @@
       "source": "discovery:authorization-server#/grant_types_supported"
     },
     "token-revocation": {
-      "answer": false,
+      "answer": true,
       "source": "discovery:authorization-server#/revocation_endpoint"
     },
     "extension-profiles": {
@@ -57,47 +57,47 @@
     },
     "evidence-profiles": {
       "answer": false,
-      "source": "repo:reference-implementation/server/pairwise-rs-list.ts#L65"
+      "source": "repo:reference-implementation/operations/rs-protected-resource-metadata/index.ts#L218-L243"
     },
     "provider-actions": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/rs-read.ts#L3710-L3722"
+      "source": "repo:reference-implementation/server/routes/rs-mutation.ts#L613-L687"
     },
     "live-passthrough": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/rs-read.ts#L1870"
+      "source": "repo:reference-implementation/server/routes/rs-read.ts#L2980"
     },
     "multiple-http-contracts": {
       "answer": false,
-      "source": "repo:reference-implementation/server/index.ts#L2711"
+      "source": "repo:reference-implementation/server/index.ts#L2816"
     },
     "non-expiring-tokens": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/as-oauth.ts#L307"
+      "source": "repo:reference-implementation/server/access-token-lifetime.ts#L21-L30"
     },
     "multi-grant-credentials": {
-      "answer": false,
-      "source": "repo:reference-implementation/server/routes/as-oauth.ts#L447"
+      "answer": true,
+      "source": "repo:reference-implementation/server/auth.ts#L11453"
     },
     "expansions": {
       "answer": true,
-      "source": "repo:reference-implementation/server/record-expand-helpers.ts#L7"
+      "source": "repo:reference-implementation/server/record-expand-helpers.ts#L8"
     },
     "multi-resource": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/root-and-discovery.ts#L325"
+      "source": "repo:reference-implementation/server/routes/root-and-discovery.ts#L326"
     },
     "signed-blob-redirect": {
       "answer": false,
-      "source": "repo:reference-implementation/server/pairwise-rs-list.ts#L66"
+      "source": "repo:reference-implementation/server/routes/rs-read.ts#L4192-L4208"
     },
     "owner-narrowing": {
       "answer": true,
-      "source": "repo:reference-implementation/server/routes/as-consent.ts#L353-L379"
+      "source": "repo:reference-implementation/server/routes/as-consent.ts#L391-L403"
     },
     "declaration-retrieval": {
-      "answer": false,
-      "source": "repo:reference-implementation/server/routes/as-polyfill-connectors.ts#L129-L151"
+      "answer": true,
+      "source": "repo:reference-implementation/server/connector-install/index.ts#L932-L943"
     },
     "freshness-metadata": {
       "answer": true,
@@ -105,10 +105,6 @@
     }
   },
   "notOffered": [
-    {
-      "action": "identities.secondOwner",
-      "reason": "One DataConnect instance has one owner."
-    },
     {
       "action": "owner-review.approve-as-grantor",
       "reason": "The consent review and approval use the signed-in data owner's scope, with no representative approval (reference-implementation/server/routes/as-consent.ts:815–829,919–923)."

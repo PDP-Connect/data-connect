@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.22-7",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1806,
+    "coreText": "It MUST state that recovery permits lifecycle queries, erasure reports, and client-conveyed erasure requests for those grants, but gives no read or processing authority.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.22-7"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The recovery review states exactly: \"This lets the app look up whether the permissions below have ended, report that it erased the data, and send in an erasure request for them. It gives no read or processing authority: the app can't see or use any of your data through it.\" (reference-implementation/server/stores/lifecycle-recovery-review.ts:57-58). That statement is rendered on the recovery disclosure surface above the listed grants (reference-implementation/server/stores/lifecycle-recovery-review.ts:89-94) and is also carried as the statement field in the JSON form of the same review (reference-implementation/server/stores/lifecycle-recovery-review.ts:61-76). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

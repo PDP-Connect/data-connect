@@ -1,0 +1,45 @@
+{
+  "routes": {
+    "grantConsent": {
+      "method": "GET",
+      "url": "{as}/_ref/grants/{grantId}/consent",
+      "as": "owner"
+    }
+  },
+  "privacyStatusChannels": {
+    "source": "repo:reference-implementation/server/routes/as-agent-connect.ts (POST /agent-connect, POST /agent-connect/:attemptId/token). The device-code grant at {as}/oauth/token answers only for requests started at /oauth/device_authorization (server/auth.ts exchangeGrantScopedDeviceCode), not for the pushed requests a review is opened from.",
+    "channels": [
+      {
+        "name": "agent-connect-poll",
+        "missingObservationOwner": "suite",
+        "register": {
+          "method": "POST",
+          "url": "{as}/agent-connect",
+          "as": "none",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "request_uri": "{requestUri}"
+          },
+          "returns": {
+            "attemptId": "$.id",
+            "pollingCode": "$.polling_code"
+          }
+        },
+        "poll": {
+          "method": "POST",
+          "url": "{as}/agent-connect/{attemptId}/token",
+          "as": "none",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "polling_code": "{pollingCode}"
+          }
+        },
+        "minimumIntervalMs": 2100
+      }
+    ]
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.2-14",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1411,
+    "coreText": "Retained consent evidence MUST preserve these bindings.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.2-14"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The approval record is saved with its revision and digest (reference-implementation/server/auth.ts:5536-5570). The evidence kept after approval repeats the commitments word for word, with the name the app gave or, without a name, its ID (reference-implementation/server/grant-consent-evidence.ts:60-69). It also keeps each shown text with its ID, language and exact words (reference-implementation/server/grant-consent-evidence.ts:95). When the app made no commitments, there are none to keep. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

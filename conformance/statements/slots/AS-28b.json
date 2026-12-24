@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "AS-28b",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2544,
+    "coreText": "Shows a relative label only when it has verified it for those bounds.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-28b"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The final review shows \"From Jan 5, 2026 (included) up to Feb 1, 2026 (not included).\" and \"Counted by Sent on: The day you sent it.\", with declared meaning and no relative label (reference-implementation/vendor/display/src/identity/approval-words.ts:935-955). It adds \"Some of these records can contain data from outside these dates.\" when declared, and for continuous grants \"The app can see when a record leaves these dates because its own date changed.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:953-955). These lines render in type rows on reviewed/narrowable single and several-source final pages, including narrowable source cards (reference-implementation/server/routes/as-consent-ui-helpers.ts:1733-1763). The test `a date range says which end counts and what the date means` checks it (reference-implementation/test/approval-time-limits.test.ts:10-16). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

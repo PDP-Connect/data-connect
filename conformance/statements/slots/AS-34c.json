@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "AS-34c",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2550,
+    "coreText": "Binds the identity, exact string, and any chosen language tag of each declaration display value shown on final review into the final approval artifact, the review revision or digest, and retained consent evidence.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-34c"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "Shown declaration values are collected as id, chosen language tag and exact trimmed string for the source name, stream labels and time-field meanings (reference-implementation/server/auth.ts:5315-5331). They enter the single approval artifact as display_values, with earlier-step values separately as earlier_display_values, and the artifact digest and revision are computed over that canonical artifact (reference-implementation/server/auth.ts:5349-5361) (reference-implementation/server/auth.ts:5388-5394); batch sources do the same (reference-implementation/server/auth.ts:5525-5533). Retained consent evidence copies each display_values and earlier_display_values row's id, language and value unchanged (reference-implementation/server/grant-consent-evidence.ts:93-103). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

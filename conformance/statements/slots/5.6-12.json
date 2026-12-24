@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "5.6-12",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 884,
+    "coreText": "For a `continuous` grant, the AS MUST tell the owner that the client can see records leave the window when their time values change (see [Time constraint semantics](#time-constraint-semantics)).",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "5.6-12"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "For a continuous stream that has a date bound, the final review adds “The app can see when a record leaves these dates because its own date changed.” (reference-implementation/vendor/display/src/identity/approval-words.ts:935-954). The single-source reviewed page passes its reviewed access mode as the continuous flag into those date lines (reference-implementation/server/routes/as-consent-ui-helpers.ts:3476-3494). The several-source reviewed page passes each card's access mode the same way (reference-implementation/server/routes/as-consent-ui-helpers.ts:3045-3057). No such sentence is produced for a stream with neither a start nor an end bound (reference-implementation/vendor/display/src/identity/approval-words.ts:935-941). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.23-21",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must-not",
+    "coreLine": 1825,
+    "coreText": "It MUST NOT rebuild an active grant from an older backup.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.23-21"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The server has no function that makes a grant active again from a backup. If the operator restores an older database, the server does not notice it, and a grant that ended after that backup is active again. The durability text tells the owner so (reference-implementation/server/access-history-durability.ts:6-25). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

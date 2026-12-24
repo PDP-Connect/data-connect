@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "AS-29a",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2545,
+    "coreText": "Gives each client pairwise identifiers: `subject.id`, `grantors[].id`, instance handles, and any ID Token `sub` differ between clients for the same subject, grantor, or instance.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-29a"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The server gives each app its own sector, made from its client ID, and records no other kind for an app (reference-implementation/server/pairwise-as-context.ts:212-223). A handle is an HMAC-SHA256 value over the server's address, the sector and the internal ID, so the same person or account has a different handle for each app (reference-implementation/server/pairwise-identity.ts:706-735). The grant that an app sees has these handles as `subject.id`, `grantors[].id` and instance IDs (reference-implementation/server/pairwise-identity.ts:1138-1183). DataConnect issues no ID Token. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

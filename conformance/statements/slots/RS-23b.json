@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "RS-23b",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "resource-server",
+    "level": "normative-statement",
+    "coreLine": 2602,
+    "coreText": "Serves each `resource_ref` in the resolved or redacted form according to the token-kind, source, and sync-horizon rules in Section 4.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "RS-23b"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "Every link in a reply is replaced by its resolved or its redacted form. It is redacted unless the link stays in the same source and the caller can read the linked record at that moment (reference-implementation/server/resource-ref-resolution.ts:125). An owner's read uses that person's connections as the scope. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

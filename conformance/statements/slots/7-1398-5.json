@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7-1398-5",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 1398,
+    "coreText": "A handle is scoped to issuer, subject, and client, is unique across sources, names the same instance in every stream of its source, and is pairwise (see [Pairwise identifiers](#pairwise-identifiers)).",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7-1398-5"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "An instance handle is an HMAC over the kind, issuer, client sector, subject id, and stored instance id, with no source or stream in the input, so one instance keeps one handle in every stream of its source and different stored instances get different handles across sources (reference-implementation/server/pairwise-identity.ts:706-735). The sector defaults to the individual client, as oauth-client:<clientId>, and is shared only for a verified OIDC sector host (reference-implementation/server/pairwise-as-context.ts:296-306). Lookup and storage are keyed by issuer, sector, kind, subject, and internal instance id in both PostgreSQL and SQLite, so the same scoped handle is returned rather than a new one minted (reference-implementation/server/pairwise-identity.ts:806-830) (reference-implementation/server/pairwise-identity.ts:890-905). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.12-32",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1238,
+    "coreText": "The AS MUST apply this boundary before it resolves owner-specific source or instance eligibility for final owner review (Section 7).",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.12-32"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The accounts that fit a request are looked up only with the ID of the person who reviews it: for one source during the review (reference-implementation/server/auth.ts:10634-10644), for several sources for each one (reference-implementation/server/auth.ts:9837-9844). A request that cannot be met for a reason only the owner may know is shown to the owner as such (reference-implementation/server/routes/as-consent.ts:943-959). When the owner then declines a request for data that came through the app's sign-in link, the app gets `access_denied` and \"The owner denied the request\", with its own `state` value if it sent one, but no account and no reason (reference-implementation/server/routes/as-consent.ts:1290). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

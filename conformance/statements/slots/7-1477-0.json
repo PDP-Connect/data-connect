@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7-1477-0",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1477,
+    "coreText": "The current persisted-authorization-state reader MUST reject any persisted authorization state whose version or shape it cannot validate against a supported contract before its caller continues introspection or route handling.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7-1477-0"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "One function reads a stored permission. It checks the version, the exact form, the check value and that it belongs to its token, and refuses what it cannot check (reference-implementation/server/auth.ts:3169-3241). A permission saved before check values existed has none until the server's next start, which adds it (reference-implementation/server/db.ts:6702-6708). Introspection answers that the token of a refused permission is not active (reference-implementation/server/auth.ts:16323-16336). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

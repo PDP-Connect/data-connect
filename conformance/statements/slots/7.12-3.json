@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.12-3",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1530,
+    "coreText": "It MUST state that `keep` leaves the client's existing copy usable under the old grant's surviving-use terms, including data that the new grant does not cover.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.12-3"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The keep choice says: \"<app> may keep the data it already has and use it only for the approved purpose. You can ask it to delete that data at any time.\" and \"This covers everything it received under this access, also data that a new, narrower access leaves out.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:837-857). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

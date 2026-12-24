@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.11-6",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1192,
+    "coreText": "The AS MUST resolve each retained stream's schema-required field set from the retained declaration snapshot before final owner review.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.11-6"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "Before the final review the server takes the fields that the retained declaration requires and freezes them with the stream (reference-implementation/server/core-source-authorization.ts:782-803; reference-implementation/server/auth.ts:5279-5293). They are part of the stream's fields; a stream whose fields miss one is refused. The technical details list them as \"Always included fields\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2545). The same function writes them into the grant. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

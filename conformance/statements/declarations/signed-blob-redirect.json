@@ -2,11 +2,16 @@
   "feature": "signed-blob-redirect",
   "whatItIs": "Files are handed out through short-lived signed links to another store, instead of directly.",
   "answer": "DataConnect does not offer signed-blob-redirect on this deployment",
-  "evidence": "`reference-implementation/server/routes/rs-read.ts:4023-4044` mounts the Core blob read route, and `reference-implementation/server/routes/rs-read.ts:4120-4136` directs the successful visible match to serveResolvedBlob. `reference-implementation/operations/rs-blobs-read/index.ts:108-136` returns the loaded blob row after the visibility decision, not a delegated retrieval URI. `reference-implementation/server/routes/rs-read.ts:3955-3969` sets response content headers and sends the stored bytes directly, without a redirect response.",
+  "evidence": "`reference-implementation/server/routes/rs-read.ts:4096-4216` is the one route that returns a file. It ends in `reference-implementation/server/routes/rs-read.ts:4201`, which sends the stored bytes and no redirect. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "core": "2364-2374: signed retrieval is an optional storage delegation, not required for direct byte serving.",
   "tests": [
     "family:8.L2373a/blob-location-verifies-with-storage-authority",
-    "family:RS-18e/captured-separated-signed-blob-deadline"
+    "family:RS-18e/captured-separated-signed-blob-deadline",
+    "legacy:RS-1/get-blob-bytes",
+    "legacy:RS-18/loopback-signed-url-expires-by-cache-deadline",
+    "legacy:RS-18/loopback-signed-url-expires-by-grant-deadline",
+    "legacy:RS-18/loopback-signed-url-expires-by-introspection-deadline",
+    "legacy:RS-18/loopback-signed-url-expires-by-token-deadline"
   ],
   "evidenceMethod": "declaration",
   "status": "ready"

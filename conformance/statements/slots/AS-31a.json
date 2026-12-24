@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "AS-31a",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2547,
+    "coreText": "Resolves purpose and retention only from the current request or recipient-authorized standing terms, and retains the evidence identifying those terms with the consent evidence.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-31a"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The server keeps no standing terms for an app and names the request itself as the recipient terms (reference-implementation/server/grant-consent-evidence.ts:5-7). Single and batch approval artifacts take purpose_code, purpose_description and retention from the current request selection, with retention null when unstated (reference-implementation/server/auth.ts:5381-5384) (reference-implementation/server/auth.ts:5518-5521). Retained consent evidence records recipient_terms with that request-terms id, the declaration version, and the purpose and retention values (reference-implementation/server/grant-consent-evidence.ts:86-91). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

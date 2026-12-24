@@ -3,31 +3,168 @@
     "clientId": "${RS_CLIENT_ID}",
     "secret": "${RS_CLIENT_SECRET}"
   },
+  "envelopeConsent": {
+    "controlStream": "fixture_optional",
+    "controlField": "id",
+    "restrictedStream": "fixture_items",
+    "restrictedField": "id",
+    "identifierPatterns": [
+      "its ID",
+      "its type",
+      "data source it came from"
+    ],
+    "statementPatterns": [
+      "each record also shows its ID",
+      "even when you hide fields"
+    ]
+  },
   "absentCapabilities": {
+    "lifecycle-query-limit": {"source": "The lifecycle route (server/routes/as-grant-lifecycle.ts) has no limiter. The limits in the server are on client registration and on the owner signing in."},
+    "browser-cross-origin": {
+      "source": "repo:reference-implementation/server/index.ts; the server registers no CORS handling and no route answers with access-control-allow-origin, so a web page on another origin cannot read it. Its web console is served from the same origin."
+    },
+    "lifecycle-compaction": {
+      "source": "repo:reference-implementation/server/people-purge.ts; no code compacts ended permissions or their history into smaller records, so each keeps its rows. The one deletion of them (DELETE FROM grants) removes everything of a person who was removed from the server."
+    },
+    "byte-ranges": {
+      "source": "repo:reference-implementation/server/routes/rs-read.ts; GET /v1/blobs/:blob_id sends the whole stored file (serveResolvedBlob ends in res.send of all bytes). It reads no Range header, sends no Accept-Ranges and answers no 206, and no other route serves a file."
+    },
+    "partial-update": {
+      "source": "repo:reference-implementation/server/routes/rs-mutation.ts; records are written whole through POST /v1/ingest/:stream and removed by DELETE. No route applies a partial change to a stored record (the only PATCH there updates an event subscription), and no profile the server implements defines one."
+    },
+    "introspection-cache": {
+      "source": "repo:reference-implementation/server/request-introspection-scope.ts; the server asks for a token's status again on every request. An answer is shared only between the steps of one request and is never kept for the next one, so there is no cache lifetime to set."
+    },
     "lifecycle-replica": {
       "source": "repo:reference-implementation/server/stores/grant-lifecycle-storage.ts; the server keeps one authorization history, in its own store, and has no setting that serves lifecycle answers from a replica."
+    },
+    "advance-erasure": {
+      "source": "repo:reference-implementation/server/routes/as-grant-revoke.ts; the owner's end-access request takes pdpp_disposition only (keep or delete), and a delete takes effect when it is accepted. No route or page takes a deletion to start when the permission ends."
+    },
+    "provider-native-source": {
+      "source": "repo:reference-implementation/server/index.ts; a provider-native source exists only when a program embeds the server and passes it a nativeManifest. The server as it is started here holds connector sources only."
     }
   },
   "ownerLifecycleView": [
+    { "url": "{as}/grants/*/revoke", "top": { "complete": "revoked" } },
     {
       "url": "{as}/_ref/grants",
       "grants": {
         "path": "data",
         "facts": {
           "grantId": "grant_id",
-          "readState": {
-            "path": "status",
+          "readState": "lifecycle.read_state",
+          "reason": {
+            "path": "lifecycle.ending_reason",
+            "optional": true
+          },
+          "stage": {
+            "path": "lifecycle.erasure.latest_stage",
+            "optional": true
+          },
+          "disposition": {
+            "path": "lifecycle.disposition",
+            "optional": true
+          },
+          "statements": {
+            "path": "lifecycle.statements",
+            "optional": true
+          },
+          "instructionId": {
+            "path": "lifecycle.erasure.instruction_id",
+            "optional": true
+          },
+          "acceptedAt": {
+            "path": "lifecycle.erasure.requested_at",
+            "optional": true
+          },
+          "effectiveAt": {
+            "path": "lifecycle.erasure.effective_at",
+            "optional": true
+          },
+          "firstReturnedAt": {
+            "path": "lifecycle.erasure.sent_at",
+            "optional": true
+          },
+          "receipt": {
+            "path": "lifecycle.erasure.receipt_reported_at",
+            "optional": true
+          },
+          "receiptRecordedAt": {
+            "path": "lifecycle.erasure.receipt_recorded_at",
+            "optional": true
+          },
+          "completionReportedAt": {
+            "path": "lifecycle.erasure.completion_reported_at",
+            "optional": true
+          },
+          "completionRecordedAt": {
+            "path": "lifecycle.erasure.completion_recorded_at",
+            "optional": true
+          },
+          "deletionDate": {
+            "path": "lifecycle.erasure.deletion_due_by",
+            "optional": true
+          },
+          "exceptions": {
+            "path": "lifecycle.erasure.exceptions",
+            "optional": true
+          }
+        }
+      }
+    },
+    {
+      "url": "{as}/_ref/access-endings/review",
+      "grants": {
+        "path": "grants",
+        "facts": {
+          "grantId": "grant_id",
+          "choices": "options",
+          "selected": "preselected",
+          "readState": "read_state",
+          "effect": {
+            "path": "effect",
             "map": {
-              "issued": "active",
-              "revoked": "revoked"
+              "end": "end-grant",
+              "record": "record-disposition"
             }
           },
-          "status": {
-            "path": "status",
-            "map": {
-              "issued": "active",
-              "revoked": "revoked"
-            }
+          "stage": "stage",
+          "deliveryWarning": {
+            "path": "warning",
+            "optional": true
+          },
+          "delete": "options.delete",
+          "keep.purpose": "purpose_code",
+          "keep.ordinarySurvivingUse": "options.keep.statements.0",
+          "keep.allowsNewUse": "options.keep.allows_new_use",
+          "keep.independentRecipientDisclosure": "options.keep.independent_recipient_disclosure",
+          "keep.retention": "options.keep.retention_limit"
+        }
+      }
+    },
+    {
+      "url": "{as}/_ref/access-endings",
+      "top": {
+        "complete": "complete"
+      },
+      "grants": {
+        "path": "grants",
+        "facts": {
+          "grantId": "grant_id",
+          "stage": "state",
+          "disposition": "disposition",
+          "instructionId": {
+            "path": "instruction.instruction_id",
+            "optional": true
+          },
+          "acceptedAt": {
+            "path": "instruction.accepted_at",
+            "optional": true
+          },
+          "effectiveAt": {
+            "path": "instruction.effective_at",
+            "optional": true
           }
         }
       }
@@ -49,6 +186,11 @@
         "grants": "$.data[*]"
       }
     },
+    "grantConsent": {
+      "method": "GET",
+      "url": "{as}/_ref/grants/{grantId}/consent",
+      "as": "owner"
+    },
     "grantErase": {
       "method": "POST",
       "url": "{as}/grants/{grantId}/revoke",
@@ -58,6 +200,10 @@
       },
       "body": {
         "pdpp_disposition": "delete"
+      },
+      "returns": {
+        "instructionId": "$.instruction.instruction_id",
+        "instructionAcceptedAt": "$.instruction.accepted_at"
       }
     },
     "ownerClientEnd": {
@@ -73,12 +219,59 @@
         "dispositions": "{dispositions}"
       }
     },
+    "decommissionConfirm": {
+      "method": "POST",
+      "url": "{as}/_ref/access-endings",
+      "as": "owner",
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "action": "decommission",
+        "dispositions": "{dispositions}"
+      }
+    },
+    "ownerSources": {
+      "method": "GET",
+      "url": "{rs}/v1/owner/connections",
+      "as": "owner",
+      "returns": {
+        "sourceIds": "$.data[*].connector_id"
+      }
+    },
     "instanceList": {
       "method": "GET",
-      "url": "{rs}/v1/owner/connections?connector_id={sourceAlias}",
+      "url": "{rs}/v1/owner/connections?connector_id={sourceAlias}&status=active",
       "as": "owner",
       "returns": {
         "instanceIds": "$.data[*].connection_id"
+      }
+    },
+    "ownerOffer": {
+      "method": "GET",
+      "url": "{as}/_ref/access-endings/review?action=revoke&grant_id={grantId}",
+      "as": "owner",
+      "returns": {
+        "grantIds": "$.grants[*].grant_id",
+        "grants": "$.grants[*]"
+      }
+    },
+    "ownerClientOffer": {
+      "method": "GET",
+      "url": "{as}/_ref/access-endings/review?action=disconnect_client&client_id={client.id}",
+      "as": "owner",
+      "returns": {
+        "grantIds": "$.grants[*].grant_id",
+        "grants": "$.grants[*]"
+      }
+    },
+    "ownerDecommission": {
+      "method": "GET",
+      "url": "{as}/_ref/access-endings/review?action=decommission",
+      "as": "owner",
+      "returns": {
+        "grantIds": "$.grants[*].grant_id",
+        "grants": "$.grants[*]"
       }
     }
   }
