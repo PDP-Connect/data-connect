@@ -121,6 +121,13 @@ jobs:
           pnpm --dir packages/collector-runtime run build
           pnpm --dir reference-implementation/vendor/read-core run build
           pnpm --dir reference-implementation/vendor/mcp-server run build
+      # The launcher moves the product's clock with this library; without it the rules about time are not measured.
+      - name: Install the clock library
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libfaketime
+          test -f /usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1
       - name: Install the public document tunnel
         run: |
           set -euo pipefail
