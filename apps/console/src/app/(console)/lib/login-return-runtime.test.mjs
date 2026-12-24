@@ -8,6 +8,9 @@ import express from "express";
 import { normalizeDashboardReturnTo } from "./return-to.ts";
 import { createOwnerAuthPlaceholder } from "../../../../../../reference-implementation/server/owner-auth.ts";
 import { closeDb, initDb } from "../../../../../../reference-implementation/server/db.ts";
+import { createEphemeralInstanceIdentity } from "../../../../../../reference-implementation/server/instance-identity.ts";
+
+const ephemeralIdentity = createEphemeralInstanceIdentity();
 
 // Bare Node does not provide the RSC bundler's empty server-only marker.
 // Keep the actual Next redirect implementation and return-path sanitizer.
@@ -31,7 +34,7 @@ test("consent challenge survives the real console redirect, login form, and auth
   const destination = await loginDestination(returnTo);
   assert.equal(new URL(destination, "http://localhost").searchParams.get("return_to"), returnTo);
   initDb(":memory:");
-  const auth = createOwnerAuthPlaceholder({ password: "test-password" });
+  const auth = createOwnerAuthPlaceholder({ instanceIdentity: () => ephemeralIdentity, password: "test-password" });
   const app = express();
   app.use(express.urlencoded({ extended: false }));
   auth.attachRoutes(app);

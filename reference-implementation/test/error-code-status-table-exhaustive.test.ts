@@ -48,6 +48,8 @@ const EXPECTED_CODE_TO_STATUS = {
   // both race windows in `server/postgres-records.ts` with `statusCode: 409`.
   blob_publication_conflict: 409,
   browser_enrollment_shell_required: 400,
+  // "Nothing to erase" was chosen for a source that has saved records by now: nothing was deleted.
+  connection_has_records: 409,
   connection_is_grouping_canonical: 409,
   connection_not_found: 404,
   connection_run_active: 409,

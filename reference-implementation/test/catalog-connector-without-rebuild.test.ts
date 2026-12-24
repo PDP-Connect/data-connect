@@ -144,6 +144,8 @@ function assertOnlyDeclaredKnob(seen: Record<string, string>): void {
     PDPP_CONNECTOR_ID: KEY,
     PDPP_CONNECTOR_INSTANCE_ID: "cin_catalog",
     PDPP_RS_URL: RS_URL,
+    // Only a connector that a test started has this one.
+    PDPP_TEST_PROCESS: "1",
     [OWN_KNOB]: "25",
   });
 }
