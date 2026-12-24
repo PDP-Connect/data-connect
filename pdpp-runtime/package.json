@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "p-queue": "^9.3.3",
+    "p-queue": "^9.3.5",
     "patchright": "1.63.0"
   },
   "packageManager": "pnpm@12.26.0"
