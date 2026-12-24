@@ -1058,8 +1058,9 @@ export interface ConnectorSummary {
   /** Counts of stored kinds hidden from the owner feed because the device profile retired them. */
   readonly older_record_kinds?: readonly { readonly stream: string; readonly record_count: number }[];
   /**
-   * Set after an update changed how the source names its records on a connection that has records the owner deleted:
-   * those may come back under their new names. Absent otherwise.
+   * Set after an update changed how the source names its records on a connection with records from before it: they keep
+   * their old names, so importing the same data again adds a second copy. `deleted_record_count` of them were deleted by
+   * the owner and may return.
    */
   readonly records_renamed?: { readonly deleted_record_count: number };
   readonly last_run: ConnectorRunSummary | null;

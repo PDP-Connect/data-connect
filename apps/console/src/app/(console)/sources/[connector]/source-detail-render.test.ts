@@ -1553,11 +1553,12 @@ test("kept older kinds are disclosed only in the source’s technical details", 
 test("the source’s page says which deleted records an update may bring back", async () => {
   const model = buildRecoveryDemoModel(16, true);
   assert.doesNotMatch((await sourcePage(model)).window.document.body.textContent ?? "", /names its records/);
-  for (const [count, words] of [[1, "1 record you deleted may come back."], [3, "3 records you deleted may come back."]] as const) {
+  const said = "An update changed how this source names its records. The records imported before it keep their old names, so importing the same data again adds a second copy.";
+  for (const [count, words] of [[0, said], [1, `${said} 1 record you deleted may come back.`], [3, `${said} 3 records you deleted may come back.`]] as const) {
     model.source.records_renamed = { deleted_record_count: count };
-    const page = visibleOutsideDetails(await sourcePage(model));
-    assert.match(page, /An update changed how this source names its records, so they get new IDs when they are imported again\./);
-    assert.match(page, new RegExp(words.replace(".", "\\.")));
+    const page = await sourcePage(model);
+    const paragraph = [...page.window.document.querySelectorAll("p")].find((node) => node.textContent?.includes("names its records"));
+    assert.equal(paragraph?.textContent, words);
   }
 });
 

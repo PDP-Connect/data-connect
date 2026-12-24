@@ -3,37 +3,30 @@
 
 /**
  * Only removing the connection forgets an owner's delete. Every other clearing keeps it: the owner's reset of a stream,
- * and the two that run by themselves when a manifest changes at start-up.
+ * and the one that runs by itself at start-up when a connector replaces a demo manifest.
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
 import { detectMismatches } from "../scripts/repair/record-current-projection-repair.ts";
-import { getConnectorManifest } from "../server/auth.ts";
-import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
-import { REGISTRY_CONNECTOR_PREFIX } from "../server/connector-key.ts";
 import { systemScope } from "../server/person-scope.ts";
-import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
 import { getPostgresPool } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
-import { getConnectorSummaryForRoute } from "../server/ref-control.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import {
 	rebuildRetainedSize,
 	reconcileDirtyRetainedSize,
 } from "../server/retained-size-read-model.ts";
-import { getDefaultConnectorAttentionStore } from "../server/stores/connector-attention-store.ts";
 import { detectCurrentProjectionDrift } from "./helpers/current-projection-invariant.ts";
 import {
 	BACKENDS,
 	type Harness,
 	ownerClient as owner,
+	persistedManifest,
 	placesHolding,
 	STREAM,
 	skipUnavailable,
+	startUp,
 	withOwnerDeleteHarness,
 } from "./helpers/owner-delete-harness.ts";
 
@@ -57,68 +50,6 @@ function line(id: string, body: string): string {
 	return JSON.stringify({ data: { id, ...record(body) }, key: id });
 }
 
-type Manifest = Record<string, unknown> & {
-	capabilities?: Record<string, unknown>;
-	version?: string;
-};
-
-/** Start-up reconciliation of the harness connector against `shipped`, with `fixture` as its reference fixture. */
-async function reconcile(
-	shipped: Manifest,
-	fixture: Manifest | null,
-): Promise<void> {
-	const root = mkdtempSync(join(tmpdir(), "pdpp-owner-delete-reset-"));
-	const directory = (name: string, manifest: Manifest | null): string => {
-		const path = mkdtempSync(join(root, name));
-		if (manifest) {
-			writeFileSync(join(path, "source.json"), JSON.stringify(manifest));
-		}
-		return path;
-	};
-	const logged: string[] = [];
-	try {
-		const summary = await reconcilePolyfillManifests({
-			log: (message) => logged.push(message),
-			manifestsDir: directory("shipped-", shipped),
-			referenceFixturesDir: directory("fixture-", fixture),
-		});
-		assert.equal(summary.errors, 0, logged.join("\n"));
-		assert.equal(summary.updated, 1, logged.join("\n"));
-	} finally {
-		rmSync(root, { force: true, recursive: true });
-	}
-}
-
-/** The persisted manifest as a shipped one would carry it, without the block the server generates. */
-async function persistedManifest(harness: Harness): Promise<Manifest> {
-	const manifest = (await getConnectorManifest(
-		harness.connectorId,
-	)) as Manifest;
-	Reflect.deleteProperty(manifest, "source_declaration");
-	return manifest;
-}
-
-/** A connector update that changes how the source names its records. */
-async function raiseIdentityGeneration(
-	harness: Harness,
-	generation = 1,
-): Promise<void> {
-	const persisted = await persistedManifest(harness);
-	await reconcile(
-		{
-			...persisted,
-			// Published manifests name themselves by the registry's URL; what is stored has the short key.
-			connector_id: `${REGISTRY_CONNECTOR_PREFIX}${harness.connectorId}`,
-			connector_key: harness.connectorId,
-			capabilities: {
-				...persisted.capabilities,
-				record_identity: { generation },
-			},
-		},
-		null,
-	);
-}
-
 async function resetStream(harness: Harness): Promise<void> {
 	const token = await harness.ownerToken();
 	const response = await fetch(
@@ -131,12 +62,11 @@ async function resetStream(harness: Harness): Promise<void> {
 /** Every way records are cleared while the connection stays. */
 const CLEARINGS: Array<[string, (harness: Harness) => Promise<void>]> = [
 	["the owner's reset of the stream", resetStream],
-	["an update that renames the records", raiseIdentityGeneration],
 	[
 		"an update that replaces a demo manifest",
 		async (harness) => {
 			const persisted = await persistedManifest(harness);
-			await reconcile({ ...persisted, version: "99.0.0" }, persisted);
+			await startUp({ ...persisted, version: "99.0.0" }, persisted);
 		},
 	],
 ];
@@ -288,103 +218,6 @@ for (const backend of BACKENDS) {
 		});
 	});
 
-	test(`an update that renames records tells the owner once, only if they deleted some (${backend})`, {
-		skip: skipUnavailable(backend),
-		timeout: 180_000,
-	}, async () => {
-		await withOwnerDeleteHarness(backend, async (harness) => {
-			const app = await owner(harness);
-			const notices = async () =>
-				(
-					await getDefaultConnectorAttentionStore().listOpenAttentionForConnection(
-						{
-							connectorId: harness.connectorId,
-							connectorInstanceId: harness.instanceId,
-						},
-					)
-				).map((entry) => entry?.metadata);
-			const summary = async () =>
-				(await getConnectorSummaryForRoute(harness.instanceId)) as {
-					connection_health: { state: string };
-					records_renamed?: { deleted_record_count: number };
-				};
-
-			await app.sync([line("r1", "one"), line("r2", "two")]);
-			await raiseIdentityGeneration(harness, 1);
-			await resetStream(harness);
-			assert.deepEqual(await notices(), []);
-			assert.equal((await summary()).records_renamed, undefined);
-
-			await app.sync([line("r1", "one"), line("r2", "two")]);
-			assert.equal(await app.delete("r1"), 204);
-			await resetStream(harness);
-			assert.deepEqual(await notices(), [], "a reset renames nothing");
-
-			await raiseIdentityGeneration(harness, 2);
-			assert.deepEqual(await notices(), [{ deleted_record_count: 1 }]);
-			assert.deepEqual((await summary()).records_renamed, {
-				deleted_record_count: 1,
-			});
-			// The notice asks nothing of the owner, so the connection's status does not change for it.
-			assert.notEqual(
-				(await summary()).connection_health.state,
-				"needs_attention",
-			);
-			await app.sync([line("n1", "one again")]);
-			assert.equal((await notices()).length, 1);
-
-			// A later start-up with the same manifest says nothing more.
-			await reconcilePolyfillManifestsUnchanged(harness);
-			assert.equal((await notices()).length, 1);
-		});
-	});
-
-	test(`a renaming update installed in the app clears nothing and tells the owner once (${backend})`, {
-		skip: skipUnavailable(backend),
-		timeout: 120_000,
-	}, async () => {
-		await withOwnerDeleteHarness(backend, async (harness) => {
-			const app = await owner(harness);
-			const renamed = async () =>
-				(
-					(await getConnectorSummaryForRoute(harness.instanceId)) as {
-						records_renamed?: { deleted_record_count: number };
-					}
-				).records_renamed;
-			const install = async (generation: number, version: string) => {
-				const persisted = await persistedManifest(harness);
-				await installedConnectorManifestRegistration.registerManifest({
-					...persisted,
-					connector_id: `${REGISTRY_CONNECTOR_PREFIX}${harness.connectorId}`,
-					connector_key: harness.connectorId,
-					capabilities: {
-						...persisted.capabilities,
-						record_identity: { generation },
-					},
-					version,
-				});
-			};
-			await app.sync([line("r1", "one"), line("r2", "two")]);
-			await install(1, "98.0.0");
-			assert.equal(await renamed(), undefined, "the owner deleted nothing");
-
-			assert.equal(await app.delete("r1"), 204);
-			await install(1, "98.0.1");
-			assert.equal(await renamed(), undefined, "this update renames nothing");
-
-			await install(2, "98.0.2");
-			assert.deepEqual(await renamed(), { deleted_record_count: 1 });
-			assert.deepEqual(
-				(await read(harness, await harness.ownerToken())).ids,
-				["r2"],
-				"records stay",
-			);
-			// The next start-up finds the same manifest and changes nothing.
-			await reconcilePolyfillManifestsUnchanged(harness);
-			assert.deepEqual(await renamed(), { deleted_record_count: 1 });
-		});
-	});
-
 	test(`removing the connection forgets the delete (${backend})`, {
 		skip: skipUnavailable(backend),
 		timeout: 120_000,
@@ -424,23 +257,4 @@ for (const backend of BACKENDS) {
 			assert.deepEqual((await read(harness, token, "", again)).ids, ["r1"]);
 		});
 	});
-}
-
-async function reconcilePolyfillManifestsUnchanged(
-	harness: Harness,
-): Promise<void> {
-	const root = mkdtempSync(join(tmpdir(), "pdpp-owner-delete-reset-"));
-	try {
-		writeFileSync(
-			join(root, "source.json"),
-			JSON.stringify(await persistedManifest(harness)),
-		);
-		const summary = await reconcilePolyfillManifests({
-			manifestsDir: root,
-			referenceFixturesDir: mkdtempSync(join(root, "fixture-")),
-		});
-		assert.equal(summary.updated, 0);
-	} finally {
-		rmSync(root, { force: true, recursive: true });
-	}
 }

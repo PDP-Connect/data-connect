@@ -1386,3 +1386,28 @@ test("a held or failed candidate is reclassified when the installed digest is di
     });
   }
 });
+
+// A sync still running on the old package would save records under the old names after the change is dated.
+const renames = (m: Manifest) => {
+  m.capabilities = { record_identity: { generation: 1 } };
+};
+
+test("the person's own Update that renames records is refused while a sync runs", () =>
+  withWorld(async (w) => {
+    const { service } = await installedV1ThenPublish(w, renames);
+    w.running = true;
+    const activations = w.activations.length;
+    await assert.rejects(service.update(ID, { expectDigest: digestOf(2) }), ConnectorSyncRunningError);
+    assert.equal(w.activations.length, activations, "nothing was activated under a running sync");
+    assert.equal((await service.status())[0]?.digest, digestOf(1));
+    w.running = false;
+    assert.equal((await service.update(ID, { expectDigest: digestOf(2) })).digest, digestOf(2));
+  }));
+
+// Every change of `capabilities` is held for the person, so no unattended path installs one of these.
+test("an automatic update never installs one that renames records; the person installs it", () =>
+  withWorld(async (w) => {
+    const { service, updater } = await installedV1ThenPublish(w, renames);
+    assert.deepEqual(whys(await updater.runOnce()), ["held"]);
+    assert.equal((await service.status())[0]?.digest, digestOf(1));
+  }));

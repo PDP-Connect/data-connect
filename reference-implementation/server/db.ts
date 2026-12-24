@@ -3462,21 +3462,13 @@ function ensureRecordResetGenerationColumn(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "connector_instances", "record_reset_generation", "INTEGER NOT NULL DEFAULT 0");
 }
 
-// Generic, connector-agnostic record-identity-generation checkpoint: the
-// value of a manifest's own declared `capabilities.record_identity.generation`
-// (an integer a connector author bumps when their record_key derivation
-// changes in a way that breaks idempotency against previously-emitted
-// records) that THIS instance's records were last reconciled against.
-// Defaults to 0, matching "no manifest has ever declared a generation" —
-// the same default an absent/legacy manifest field resolves to. The RI
-// reconcile loop (polyfill-manifest-reconcile.ts) compares this per-
-// INSTANCE value against the shipped manifest's declared generation and
-// invalidates ONLY instances still behind, using deleteAllRecordsForConnector's
-// instanceIdFilter -- never the whole connector type. RI holds no
-// knowledge of what a "record-identity-generation transition" means for
-// any specific connector; it only compares two integers.
-function ensureRecordIdentityGenerationColumn(raw: SqliteDatabase): void {
+// The value of a manifest's own `capabilities.record_identity.generation` (an integer a connector author raises when
+// records are named differently) that this connection is on, and when it was last raised for it. 0 and NULL mean no
+// update has renamed its records. Records first copied before `records_renamed_at` keep their old names; nothing is
+// cleared (records-renamed-notice.ts).
+function ensureRecordIdentityGenerationColumns(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "connector_instances", "record_identity_generation", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "connector_instances", "records_renamed_at", "TEXT");
 }
 
 // Per-connection collection revision (server/stores/collection-revision-store.ts):
@@ -7540,7 +7532,7 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
               BEGIN SELECT RAISE(ABORT, 'search_index_dirty.operator_parked must not be NULL'); END`);
   }).immediate();
   ensureRecordResetGenerationColumn(raw);
-  ensureRecordIdentityGenerationColumn(raw);
+  ensureRecordIdentityGenerationColumns(raw);
   // Incremental add-source linkage: a later same-client ceremony records the
   // prior package it extends via `parent_package_id`. Pre-existing reference
   // DBs predate the column; add it non-destructively (NULL = a root package
