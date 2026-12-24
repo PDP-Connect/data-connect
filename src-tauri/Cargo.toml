@@ -102,9 +102,8 @@ libc = "0.2"
 signal-hook = "0.4.4"
 
 # Job Object that kills the sidecar tree when the app dies (process_supervisor).
-# 0.61 is already in the tree through tauri, so this adds no new crate.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_System_JobObjects",
