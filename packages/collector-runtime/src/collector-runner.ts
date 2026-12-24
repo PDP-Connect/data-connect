@@ -1506,9 +1506,9 @@ interface StreamConnectorIntoOutboxInput {
   /** Send what is queued, within one drain budget. */
   drainOutbox: () => Promise<DrainCollectorOutboxResult>;
   observation?: CollectorObservation;
-  outbox: LocalDeviceOutbox;
   /** Called for each record the connector emits, so a run that then throws still knows it read something. */
   onRecordObserved?: () => void;
+  outbox: LocalDeviceOutbox;
   policy: CollectorOutboxPolicy;
   priorState: Readonly<Record<string, unknown>>;
   runId: string;

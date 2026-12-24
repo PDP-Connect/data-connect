@@ -245,7 +245,7 @@ interface ManualUploadArtifactStore {
       fileSizeBytes?: number | null;
       finalPath?: string | null;
       status?: "uploaded" | "validating" | "staged" | "duplicate" | "failed";
-      validation?: ManualUploadValidationResult | null;
+      validation?: ManualUploadValidationResult | UnreadableUpload | null;
     }
   ) => Promise<ManualUploadArtifact | null> | ManualUploadArtifact | null;
 }
