@@ -64,7 +64,7 @@ zip = "9.10"
 walkdir = "3"
 futures-util = "0.3"
 base64 = "0.23"
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 getrandom = "=0.4.4"
 keyring = "4.2.0"
 chrono = { version = "0.4", features = ["serde"] }
