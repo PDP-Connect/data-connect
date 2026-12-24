@@ -1,6 +1,6 @@
 {
   "connector_key": "claude-code",
-  "version": "0.3.24",
-  "digest": "sha256:543fed4139399accba142cc924ff206f2c2795891e3b7f78770fbdf0929b1253",
-  "profile_sha256": "sha256:b943ac8428442c3d0efc568ed2d7140c9cc1b5916e31c7ce564fd89503988884"
+  "version": "0.3.42",
+  "digest": "sha256:4aca9abe5d466125169e36d1d8bd1a2cd5c6d5192b572d7a8fdacaf870f9a0f2",
+  "profile_sha256": "sha256:10fbcfa7aa3017289c47c65caccec4b4124f4cd89d9d8e033bfe70352080abf5"
 }

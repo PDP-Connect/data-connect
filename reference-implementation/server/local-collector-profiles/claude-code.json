@@ -9,7 +9,7 @@
 	},
 	"connector_key": "claude-code",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/claude-code",
-	"version": "0.3.24",
+	"version": "0.3.42",
 	"display_name": "Claude Code",
 	"brand": {
 		"icon": "icon.svg",
@@ -176,7 +176,7 @@
 				"label": "Your Claude Code messages",
 				"detail": "Role (user/assistant), text content, timestamp, parent message (for threading), session reference, subagent id when the message came from a sidechain run."
 			},
-			"semantics": "append_only",
+			"semantics": "mutable_state",
 			"schema": {
 				"type": "object",
 				"properties": {
@@ -199,6 +199,10 @@
 					"content": {
 						"type": ["string", "null"],
 						"x_pdpp_role": "primary-title"
+					},
+					"prose": {
+						"type": ["string", "null"],
+						"description": "The text a person would search for: the user's typed prompt or the assistant's text reply. Null for tool calls, tool results, meta and system entries, and compaction summaries."
 					},
 					"timestamp": {
 						"type": ["string", "null"],
@@ -254,7 +258,7 @@
 						"user_type",
 						"agent_id"
 					],
-					"semantic_fields": ["content"]
+					"semantic_fields": ["prose"]
 				},
 				"range_filters": {
 					"timestamp": ["gte", "gt", "lte", "lt"]
@@ -279,7 +283,7 @@
 				"label": "Claude Code events",
 				"detail": "System events attached to sessions: tool calls, hook outputs, file-history snapshots, permission-mode changes, and persisted tool-result files."
 			},
-			"semantics": "append_only",
+			"semantics": "mutable_state",
 			"schema": {
 				"type": "object",
 				"properties": {
@@ -300,6 +304,10 @@
 					},
 					"tool_use_id": {
 						"type": ["string", "null"]
+					},
+					"tool_name": {
+						"type": ["string", "null"],
+						"description": "Tool name of a tool_use block extracted from an assistant message."
 					},
 					"content_preview": {
 						"type": ["string", "null"]
@@ -354,8 +362,7 @@
 			],
 			"query": {
 				"search": {
-					"lexical_fields": ["event_type", "hook_name", "content_preview"],
-					"semantic_fields": ["content_preview"]
+					"lexical_fields": ["event_type", "hook_name", "content_preview"]
 				},
 				"range_filters": {
 					"timestamp": ["gte", "gt", "lte", "lt"],
@@ -595,8 +602,7 @@
 					},
 					"first_session_date": {
 						"type": ["string", "null"],
-						"format": "date-time",
-						"x_pdpp_role": "event-time"
+						"format": "date-time"
 					},
 					"last_computed_date": {
 						"type": ["string", "null"],
@@ -731,8 +737,7 @@
 						"type": ["integer", "null"]
 					},
 					"mtime_epoch": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "event-time"
+						"type": ["integer", "null"]
 					},
 					"classification": {
 						"type": "string"
@@ -793,8 +798,7 @@
 						"type": ["integer", "null"]
 					},
 					"mtime_epoch": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "event-time"
+						"type": ["integer", "null"]
 					},
 					"classification": {
 						"type": "string"
@@ -855,8 +859,7 @@
 						"type": ["integer", "null"]
 					},
 					"mtime_epoch": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "event-time"
+						"type": ["integer", "null"]
 					},
 					"classification": {
 						"type": "string"
@@ -917,8 +920,7 @@
 						"type": ["integer", "null"]
 					},
 					"mtime_epoch": {
-						"type": ["integer", "null"],
-						"x_pdpp_role": "event-time"
+						"type": ["integer", "null"]
 					},
 					"classification": {
 						"type": "string"

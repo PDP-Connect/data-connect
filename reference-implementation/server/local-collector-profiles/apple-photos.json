@@ -9,7 +9,7 @@
 	},
 	"connector_key": "apple-photos",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/apple-photos",
-	"version": "0.1.22",
+	"version": "0.1.39",
 	"display_name": "Apple Photos",
 	"brand": {
 		"icon": "icon.svg",
@@ -48,7 +48,7 @@
 				"label": "Your exported photos and videos",
 				"detail": "Filename, size, content hash, MIME type, file-modified timestamp, and (within the size cap) hydrated bytes for each file found in the Photos.app export directory. hydration_status/hydration_error explain when bytes are absent (oversized or unreadable) without dropping the record. EXIF/XMP fields (taken date, GPS, camera) are present in the schema but not populated in this cut — a bounded, explicit omission, not silently missing coverage."
 			},
-			"semantics": "append_only",
+			"semantics": "mutable_state",
 			"schema": {
 				"type": "object",
 				"properties": {
@@ -143,9 +143,13 @@
 			},
 			"coverage_strategy": "snapshot_import_receipt",
 			"freshness_strategy": "manual_as_of"
-			}
-		],
+		}
+	],
 	"reason_display_messages": {
-		"export_not_found": "We couldn't find an export to import"
+		"photo_blob_upload_incomplete": "Some photos could not be uploaded. Retry to upload their bytes.",
+		"photo_blob_upload_needs_attention": "Some photos were rejected during upload and need attention before you retry.",
+		"photo_file_read_incomplete": "Some photo files could not be read. Retry to import them.",
+		"export_not_found": "We couldn't find an export to import",
+		"source_incomplete": "Some files weren't imported because their file type isn't supported"
 	}
 }
