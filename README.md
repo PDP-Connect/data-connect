@@ -51,30 +51,102 @@ following the logs. Your data stays in the `pdpp_data` volume.
 
 ### Update your server
 
-These steps are for the command above. First stop the server and save a backup.
-The backup contains the key that protects your saved sign-ins, so keep it private:
+These steps are for the command above. If you installed with Docker Compose, use
+[the Compose steps](#update-a-docker-compose-server).
 
-```sh
-docker stop pdpp
-(umask 077 && docker run --rm --entrypoint tar -v pdpp_data:/data:ro \
-  ghcr.io/pdp-connect/data-connect/core:latest -czf - -C /data . > pdpp-backup.tgz)
-```
+1. Note the version you have. You need it to go back:
 
-Then get the newest version, remove the old container and run the `docker run`
-command above again. Your data stays in the `pdpp_data` volume:
+   ```sh
+   docker inspect pdpp --format '{{index .Config.Labels "org.opencontainers.image.version"}}'
+   ```
 
-```sh
-docker pull ghcr.io/pdp-connect/data-connect/core:latest && docker rm pdpp
-```
+2. Stop the server and save a backup. It contains the key that protects your saved
+   sign-ins, so keep it private:
 
-Starting an older version on data that a newer one has opened is not supported. To go back,
-restore the backup into a new, empty volume, and start the version you had with
-that volume:
+   ```sh
+   docker volume inspect pdpp_data > /dev/null && docker stop pdpp &&
+     (umask 077 && docker run --rm --entrypoint tar -v pdpp_data:/data:ro \
+       ghcr.io/pdp-connect/data-connect/core:latest -czf - -C /data . > pdpp-backup.tgz) &&
+     echo "Backup saved"
+   ```
+
+   Continue only if you see "Backup saved".
+
+3. Get the newest version and remove the old container. Then run the `docker run`
+   command above again. Your data stays in the `pdpp_data` volume:
+
+   ```sh
+   docker pull ghcr.io/pdp-connect/data-connect/core:latest && docker rm pdpp
+   ```
+
+**To go back**, restore the backup into a new, empty volume and remove the updated
+container. An older version cannot safely use data that a newer one has opened:
 
 ```sh
 docker run --rm -i --user 0 --entrypoint tar -v pdpp_restored:/data \
-  ghcr.io/pdp-connect/data-connect/core:latest -xzf - -C /data < pdpp-backup.tgz
+  ghcr.io/pdp-connect/data-connect/core:latest -xzf - -C /data < pdpp-backup.tgz &&
+  docker rm -f pdpp
 ```
+
+Then run the `docker run` command above with two changes: the version you noted
+instead of `latest` (for example `core:0.10.0`), and `pdpp_restored` instead of
+`pdpp_data`.
+
+A restored backup also brings back app access and data that you removed after you
+made it. Remove them again.
+
+### Update a Docker Compose server
+
+These steps are for the PostgreSQL setup in the
+[Docker deployment guide](deploy/docker/README.md#production). Run them in the folder
+that contains `docker-compose.yml` and `.env`.
+
+1. Note the version you have. You need it to go back:
+
+   ```sh
+   docker inspect "$(docker compose ps -q core)" --format '{{index .Config.Labels "org.opencontainers.image.version"}}'
+   ```
+
+2. Stop the server and save a backup of the settings, the database and the files. It
+   contains your keys and passwords, so keep it private:
+
+   ```sh
+   docker compose stop core &&
+     (umask 077 && mkdir pdpp-backup && cp .env docker-compose.yml pdpp-backup/ &&
+       docker compose exec -T postgres pg_dump -U pdpp -Fc pdpp > pdpp-backup/database.dump &&
+       docker compose run --rm --no-deps -T --entrypoint tar core \
+         -czf - -C /var/lib/pdpp . > pdpp-backup/files.tgz) &&
+     echo "Backup saved"
+   ```
+
+   Continue only if you see "Backup saved". The command stops if a `pdpp-backup`
+   folder exists: rename the old one first.
+
+3. If `.env` names a version in `PDPP_CORE_IMAGE`, change it to the new one. Then
+   update:
+
+   ```sh
+   docker compose pull && docker compose up -d
+   ```
+
+**To go back**, restore the backup into new volumes. Change `0.10.0` to the version
+you noted:
+
+```sh
+docker compose down &&
+  cp pdpp-backup/.env pdpp-backup/docker-compose.yml . &&
+  printf '\n%s\n' COMPOSE_PROJECT_NAME=pdpp-restored \
+    PDPP_CORE_IMAGE=ghcr.io/pdp-connect/data-connect/core:0.10.0 >> .env &&
+  docker compose up -d --wait postgres &&
+  docker compose exec -T postgres pg_restore -U pdpp -d pdpp --exit-on-error < pdpp-backup/database.dump &&
+  docker compose run --rm --no-deps -T --user 0 --entrypoint tar core \
+    -xzf - -C /var/lib/pdpp < pdpp-backup/files.tgz &&
+  docker compose up -d
+```
+
+The new volumes start with `pdpp-restored`. The updated server's volumes stay until
+you delete them. Here too, app access and data that you removed after the backup come
+back: remove them again.
 
 For access over HTTPS or a PostgreSQL setup, see the
 [Docker deployment guide](deploy/docker/README.md#production).
