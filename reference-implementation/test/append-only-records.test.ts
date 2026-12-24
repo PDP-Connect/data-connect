@@ -11,11 +11,12 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 // biome-ignore lint/performance/noNamespaceImport: legacy JS boundary; the recast below keeps this test typed.
 import * as authModule from "../server/auth.ts";
-import { sameRecordData } from "../server/append-only-records.ts";
+import { isAppendOnlyStream, keepsFirstCopy, sameRecordData } from "../server/append-only-records.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { executeRecordsIngest, lineOutcomeOf } from "../operations/rs-records-ingest/index.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
+import { RELEASED_WITH_WRONG_SEMANTICS } from "../server/released-connector-corrections.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -43,27 +44,30 @@ const stream = (name: string, semantics: string) => ({
   semantics,
 });
 
-async function register(): Promise<void> {
+async function register(id = CONNECTOR_ID, uri = CONNECTOR_URI): Promise<void> {
   await registerConnector(
     withFixtureSourceDeclaration(
       {
         capabilities: { human_interaction: [] },
-        connector_id: CONNECTOR_ID,
-        connector_key: CONNECTOR_ID,
+        connector_id: id,
+        connector_key: id,
         display_name: "Append-only probe",
-        manifest_uri: CONNECTOR_URI,
+        manifest_uri: uri,
         protocol_version: "0.1.0",
-        streams: [stream("events", "append_only"), stream("profile", "mutable_state")],
+        streams: [stream("events", "append_only"), stream("messages", "append_only"), stream("profile", "mutable_state")],
         version: "1.0.0",
       },
-      { sourceId: CONNECTOR_URI }
+      { sourceId: uri }
     )
   );
 }
 
-function send(streamName: string, data: Record<string, unknown>, options: Attempt & { at?: string; op?: "delete" } = {}) {
-  const { at = LATER, op, ...rest } = options;
-  return ingestRecord(TARGET, { data, emitted_at: at, key: "e1", stream: streamName, ...(op ? { op } : {}) }, rest);
+function send(
+  streamName: string,
+  data: Record<string, unknown>,
+  { at = LATER, op, target = TARGET, ...rest }: Attempt & { at?: string; op?: "delete"; target?: typeof TARGET } = {}
+) {
+  return ingestRecord(target, { data, emitted_at: at, key: "e1", stream: streamName, ...(op ? { op } : {}) }, rest);
 }
 
 async function stored(rows: Rows, streamName: string) {
@@ -125,6 +129,19 @@ async function keepsTheFirstCopy(rows: Rows): Promise<void> {
   assert.equal(updated.changes, 2);
 }
 
+/** A released connector version wrongly says that its messages never change: an edited message must still be saved. */
+async function savesAnEditFromAWronglyLabelledStream(): Promise<void> {
+  const target = { connector_id: "chatgpt", connector_instance_id: TARGET.connector_instance_id };
+  await register("chatgpt", "https://registry.pdpp.dev/connectors/chatgpt");
+  const attempt = { attemptContext: { streams: { messages: { appendOnly: true, primaryKey: ["id"] } } } };
+  assert.equal(lineOutcomeOf(await send("messages", { id: "e1", amount: 1 }, { at: FIRST, target })), "applied");
+  assert.equal(lineOutcomeOf(await send("messages", { id: "e1", amount: 2 }, { target })), "applied");
+  assert.equal(lineOutcomeOf(await send("messages", { id: "e1", amount: 3 }, { ...attempt, target })), "applied");
+  // Its other streams, and the same stream of another connector, are taken at their word.
+  assert.equal(lineOutcomeOf(await send("events", { id: "e1", amount: 1 }, { target })), "conflict");
+  assert.equal(lineOutcomeOf(await send("messages", { id: "e1", amount: 4 })), "conflict");
+}
+
 /** A record whose change-history row was pruned is not given a new version by an equal copy. */
 async function doesNotReanchor(rows: Rows): Promise<void> {
   const before = await stored(rows, "events");
@@ -151,6 +168,7 @@ test("an append-only stream keeps its first copy on SQLite", async (t: TestConte
   };
   await keepsTheFirstCopy(rows);
   await doesNotReanchor(rows);
+  await savesAnEditFromAWronglyLabelledStream();
 });
 
 test(
@@ -163,7 +181,7 @@ test(
       for (const table of ["record_changes", "records", "version_counter"]) {
         await postgresQuery(`DELETE FROM ${table} WHERE connector_instance_id = $1`, [TARGET.connector_instance_id]);
       }
-      await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [CONNECTOR_ID]);
+      await postgresQuery("DELETE FROM connectors WHERE connector_id = ANY($1::text[])", [[CONNECTOR_ID, "chatgpt"]]);
     };
     t.after(async () => {
       await clear();
@@ -176,8 +194,33 @@ test(
       (await postgresQuery(postgres, params)).rows as Record<string, unknown>[];
     await keepsTheFirstCopy(rows);
     await doesNotReanchor(rows);
+    await savesAnEditFromAWronglyLabelledStream();
   }
 );
+
+test("only the listed streams of the listed connectors are exempt, under any spelling of the connector's name", () => {
+  for (const id of ["claude-code", "claude_code", "https://registry.pdpp.dev/connectors/claude-code"]) {
+    assert.equal(keepsFirstCopy(id, "messages", true), false, id);
+  }
+  assert.equal(keepsFirstCopy("signal", "reactions", true), true);
+  assert.equal(keepsFirstCopy("whatsapp", "messages", true), true);
+  assert.equal(keepsFirstCopy("constructor", "name", true), true);
+  assert.equal(keepsFirstCopy("signal", "reactions", false), false);
+});
+
+test("a corrected connector is judged by its own statement, not by the table of old versions", () => {
+  const listed = Object.entries(RELEASED_WITH_WRONG_SEMANTICS);
+  assert.ok(listed.length > 0);
+  for (const [connector, streams] of listed) {
+    for (const name of streams) {
+      const label = `${connector}/${name}`;
+      assert.equal(keepsFirstCopy(connector, name, isAppendOnlyStream(stream(name, "append_only"))), false, label);
+      assert.equal(keepsFirstCopy(connector, name, isAppendOnlyStream(stream(name, "mutable_state"))), false, label);
+      // The table names streams, not connectors: another stream of the same connector keeps its first copy.
+      assert.equal(keepsFirstCopy(connector, `${name}_other`, true), true, label);
+    }
+  }
+});
 
 test("record data is compared as JSON values", () => {
   assert.equal(sameRecordData('{"a":1,"b":{"x":[1,2]}}', '{ "b": {"x": [1.0, 2e0]}, "a": 1 }'), true);
