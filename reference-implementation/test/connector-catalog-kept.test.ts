@@ -192,10 +192,12 @@ test("a refused connection to the registry serves the kept catalog, and without 
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-catalog-refused-"));
   const refusal = new ConnectorDownloadRefused("ghcr.io resolves to 10.0.0.7", "connector_download_address_refused");
   let refuse = true;
+  let unsound = false;
   const service = createConnectorInstallService({
     catalogRetryQuietMs: 0,
     catalogTtlMs: 0,
     catalogLoader: async () => {
+      if (unsound) throw new Error("The catalog signature does not verify.");
       if (refuse) throw refusal;
       return [entry];
     },
@@ -207,6 +209,12 @@ test("a refused connection to the registry serves the kept catalog, and without 
     const good = await service.catalogView!();
     refuse = true;
     assert.deepEqual(await service.catalogView!(), { ...good, fresh: false, refused: "connector_download_address_refused" });
+    unsound = true;
+    await assert.rejects(service.catalogView!(), /does not verify/);
+    assert.equal((await service.displayCatalogView!()).refused, undefined, "a later failure of another kind is not called a refusal");
+    // The list shown to a person refreshes behind the page: let that read end before the registry changes.
+    await assert.rejects(service.catalogView!(), /does not verify/);
+    unsound = false;
     refuse = false;
     assert.deepEqual((await service.catalogView!({ retryToken: "again" })).refused, undefined, "a good refresh forgets the refusal");
   } finally {

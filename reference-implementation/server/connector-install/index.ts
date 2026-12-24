@@ -1464,6 +1464,7 @@ export function createConnectorInstallService(options: {
         if (isRegistryUnreachable(error) || error instanceof ConnectorDownloadRefused) {
           registryReachFailure = error;
         } else {
+          registryReachFailure = undefined;
           verifiedCatalog = undefined;
           quietUntil = 0;
         }
