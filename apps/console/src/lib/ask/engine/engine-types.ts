@@ -50,7 +50,7 @@ export interface ChatRequest {
 	max_tokens: number;
 	messages: ChatRequestMessage[];
 	model: string;
-	reasoning?: { effort: "none" };
+	reasoning_effort?: "none";
 	repetition_penalty: number;
 	stream: true;
 	stream_options: { include_usage: true };

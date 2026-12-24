@@ -48,7 +48,7 @@
     "server-only": "^0.0.1",
     "tailwind-merge": "^3.7.3",
     "tailwindcss": "^4.3.3",
-    "webgllm": "0.3.13",
+    "webgllm": "0.4.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -71,7 +71,7 @@ export function buildRequest(
 		messages: toChatMessages(input.messages),
 		model: entry.engineModel,
 		...(entry.thinking.switchable && !s.thinking
-			? { reasoning: { effort: "none" as const } }
+			? { reasoning_effort: "none" as const }
 			: {}),
 		repetition_penalty: s.repeatPenalty ?? entry.sampling.repeatPenalty,
 		stream: true,

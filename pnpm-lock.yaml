@@ -443,8 +443,8 @@ importers:
         specifier: ^4.3.3
         version: 4.3.5
       webgllm:
-        specifier: 0.3.13
-        version: 0.3.13
+        specifier: 0.4.3
+        version: 0.4.3
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -6899,8 +6899,8 @@ packages:
     engines: {node: '>= 16'}
     hasBin: true
 
-  webgllm@0.3.13:
-    resolution: {integrity: sha512-vSTgCavjuR9q7vNrIbOW/F8U6n4QxXHLc2ilmy/9z1NORYpPQME9ocsg/W0LgUrw/k7RS3RDuOAaYUQwxSG2ag==}
+  webgllm@0.4.3:
+    resolution: {integrity: sha512-e6drELmosEHA8KeLfgLWM4UzIenRov7jV2JqvIsiYYJYcT+NTQi1kXYHc3eMhj/8RebFgzFvY18H7eQR95phVg==}
 
   webidl-conversions@8.0.1:
     resolution: {integrity: sha512-BMhLD/Sw+GbJC21C/UgyaZX41nPt8bUTg+jWyDeg7e7YN4xOM05YPSIXceACnXVtqyEw/LMClUQMtMZ+PGGpqQ==}
@@ -13135,7 +13135,7 @@ snapshots:
       - kerberos
       - supports-color
 
-  webgllm@0.3.13:
+  webgllm@0.4.3:
     dependencies:
       '@huggingface/jinja': 0.5.13
       '@huggingface/tokenizers': 0.2.0
