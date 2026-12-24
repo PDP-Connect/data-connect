@@ -2,12 +2,11 @@
   "feature": "introspection-cache",
   "whatItIs": "The data server keeps the answer of a token check and uses it for later requests.",
   "answer": "DataConnect does not offer introspection-cache on this deployment",
-  "evidence": "`reference-implementation/server/index.ts:8171-8180` asks the authorization server on every data request. `reference-implementation/server/request-introspection-scope.ts:48-51` lets the steps of one assistant request share one answer; the answer is dropped when that request ends, and each use checks its age and the token's end.",
+  "evidence": "`reference-implementation/server/index.ts:8171-8180` asks the authorization server on every data request. `reference-implementation/server/request-introspection-scope.ts:48-51` lets the steps of one assistant request share one answer; the answer is dropped when that request ends, and each use checks its age and the token's end. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "core": "1819: a resource server MAY authorize a later read from a cached introspection result.",
   "tests": [
     "family:D1a-6/restore-keeps-cached-introspection-limits",
     "legacy:AS-44/D1-restored-history-cannot-compute-a-positive-introspection",
-    "legacy:RS-3/D1a-clock-rollback-keeps-original-cache-lifetime",
     "legacy:RS-3/D1a-late-introspection-past-token-expiry-records",
     "legacy:RS-3/D1a-late-introspection-past-token-expiry-signed-blob",
     "legacy:RS-3/D1a-late-positive-introspection-cannot-authorize-records",

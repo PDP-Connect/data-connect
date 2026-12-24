@@ -2,7 +2,7 @@
   "feature": "identifier-election",
   "whatItIs": "The person can choose to give an app a stable, shared identifier for them instead of a per-app one.",
   "answer": "DataConnect does not offer identifier-election on this deployment",
-  "evidence": "`reference-implementation/server/pairwise-identity.ts` and `reference-implementation/server/pairwise-as-bindings.ts:84` give every app its own identifiers for the person and the connections. The approval page has no choice that sends another identifier.",
+  "evidence": "`reference-implementation/server/pairwise-identity.ts` and `reference-implementation/server/pairwise-as-bindings.ts:84` give every app its own identifiers for the person and the connections. The approval page has no choice that sends another identifier. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "core": "1433 permits a shared identifier only when the owner chooses it for that client. The per-app rule of 1429 is measured separately.",
   "tests": [
     "family:7.4-4/authorization-family-chosen-identifier-binding",

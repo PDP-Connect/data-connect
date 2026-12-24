@@ -12,6 +12,11 @@ on:
   schedule:
     - cron: "27 4 * * 1"
   workflow_dispatch:
+    inputs:
+      statements_ref:
+        description: "Commit that holds conformance/statements/signed for the measured commit; empty measures without signatures"
+        type: string
+        default: ""
 
 # As in client-tests.yml: a new push to a pull request cancels the run on its old head;
 # reruns, main-targeted runs, schedules and dispatches each run alone.
@@ -143,6 +148,20 @@ jobs:
         run: |
           host="$(bash conformance/scripts/document-host.sh start "$RUNNER_TEMP/conformance-host")"
           printf 'PDPP_RUN_DOCUMENT_HOST=%s\n' "$host" >> "$GITHUB_ENV"
+      # What conformance/sign-statements.sh wrote: signatures and the public key, never the private one. The suite counts
+      # them only when they were made for exactly this build and configuration.
+      - name: Fetch the signed statements
+        if: inputs.statements_ref != ''
+        env:
+          REF: ${{ inputs.statements_ref }}
+        run: |
+          set -euo pipefail
+          [[ "$REF" =~ ^[a-f0-9]{40}$ ]]
+          git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$REF"
+          mkdir -p "$RUNNER_TEMP/dc-signed"
+          git archive FETCH_HEAD conformance/statements/signed | tar -x --strip-components=3 -C "$RUNNER_TEMP/dc-signed"
+          test -s "$RUNNER_TEMP/dc-signed/statements.json"
+          printf 'DC_SIGNED=%s\n' "$RUNNER_TEMP/dc-signed" >> "$GITHUB_ENV"
       - name: Measure throwaway AS and RS
         env:
           SUITE: ${{ steps.setup.outputs.suite }}
@@ -153,6 +172,8 @@ jobs:
           . conformance/suite-pins.sh
           [[ "$PRODUCT" == "$(git rev-parse HEAD)" ]]
           plan="$RUNNER_TEMP/dc-plan/slice-$INDEX.txt"
+          signed=()
+          if [[ -n "${DC_SIGNED:-}" ]]; then signed=(--statements-dir "$DC_SIGNED"); fi
           # A test app needs the public document address. When the tunnel is down as the run starts, most tests cannot
           # begin and the run still ends as complete, so such a slice is measured again and never published.
           for attempt in 1 2 3; do
@@ -162,7 +183,7 @@ jobs:
             (cd "$SUITE" && node --import tsx src/cli.ts run \
               --product "$GITHUB_WORKSPACE/conformance/v3" --pin "product=$PRODUCT" \
               --executor suite --suite-arg=--assessment-public --suite-arg=--private-diagnostics --suite-arg="$RUNNER_TEMP/dc-diag.json" \
-              --group "$plan" --out "$part") \
+              "${signed[@]}" --group "$plan" --out "$part") \
               >"$RUNNER_TEMP/dc-measure.log" 2>&1 || rc=$?
             grep -qF '"control:clients.client"' "$part/records.json" 2>/dev/null || break
             echo "Slice $INDEX, attempt $attempt: the public document address did not answer" >&2
