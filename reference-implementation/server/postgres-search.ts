@@ -711,6 +711,12 @@ export async function postgresLexicalRecordsPageAfterVersion({
   return result.rows;
 }
 
+/**
+ * One page in id order. The leading equality keys do not change that order; they
+ * make PostgreSQL use the index that starts with them. With `id` alone it walks
+ * the primary key past the records of every other connection when this one holds
+ * a large share of the table.
+ */
 export async function postgresLexicalRecordsPageNonDeleted({
   connectorInstanceId,
   stream,
@@ -724,7 +730,7 @@ export async function postgresLexicalRecordsPageNonDeleted({
        AND stream = $2
        AND deleted = FALSE
        AND id > $3
-     ORDER BY id ASC
+     ORDER BY connector_instance_id ASC, stream ASC, deleted ASC, id ASC
      LIMIT $4`,
     [connectorInstanceId, stream, afterId, limit]
   );
@@ -1428,6 +1434,8 @@ export async function postgresSemanticIndexDeleteWithClient(
  * pages 500 rows at a time and each page is its own statement, so no
  * transaction spans pages and the keyset cursor only advances past a page
  * that committed.
+ *
+ * See `postgresLexicalRecordsPageNonDeleted` for the ORDER BY.
  */
 export async function postgresSemanticRecordsPage({
   connectorInstanceId,
@@ -1442,7 +1450,7 @@ export async function postgresSemanticRecordsPage({
        AND stream = $2
        AND deleted = FALSE
        AND id > $3
-     ORDER BY id ASC
+     ORDER BY connector_instance_id ASC, stream ASC, deleted ASC, id ASC
      LIMIT $4`,
     [connectorInstanceId, stream, lastId, limit]
   );
