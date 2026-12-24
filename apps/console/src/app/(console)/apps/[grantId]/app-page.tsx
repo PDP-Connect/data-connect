@@ -1,7 +1,7 @@
 "use client";
 import { SourceName } from "../../../../components/source-name.tsx";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { appAccessEndLine, appAccessKindLine, appAccessLimitLines, CAN_READ_EVERYTHING, FULL_ACCESS_UNKNOWN, approvedOn, connectionName, knownAppPlace, removeConnectionEffect, removeConnectionQuestion } from "../app-access-words.ts";
+import { APPROVALS, appAccessEndLine, appAccessKindLine, appAccessLimitLines, CAN_READ_EVERYTHING, FULL_ACCESS_UNKNOWN, approvedOn, connectionName, knownAppPlace, removeConnectionEffect, removeConnectionQuestion } from "../app-access-words.ts";
 import { appAccessRemovalReason, type AppAccessRemovalFailure } from "../app-action-words.ts";
 import { ARCHIVED_SENTENCE } from "../../lib/source-status-words.ts";
 // Copyright The PDP-Connect Contributors
@@ -16,7 +16,7 @@ import { TryAgain } from "../../components/try-again.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { type AppAccess, appActiveConnections, appApprovals, appSourceName, deriveAppReadingView } from "../app-access.ts";
 import { appIdentityDescription, appNameSharedLine, approvalEnd, approvalEndingWords } from "@pdpp/display";
-import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { countForm, countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { personDate, personDateWithYear, personDay, personTime } from "../../history/day-cut.ts";
 import { usePersonDate } from "../../history/person-date-context.tsx";
@@ -406,7 +406,7 @@ export function AppPage({
             const shown = connection.allGrantIds ?? connection.grantIds;
             const removeApproval: Removal = (choice, seen) =>
               void answerAgainIfChanged(removal.remove(key, choice, seen, undefined, [connection.clientId]));
-            const removeApprovalLabel = approvalOnly ? `Remove ${app.name}’s ${days.length > 1 ? "approvals" : "approval"}` : `Remove ${app.name}`;
+            const removeApprovalLabel = approvalOnly ? `Remove ${app.name}’s ${countForm(days.length, APPROVALS)}` : `Remove ${app.name}`;
             return (
               <Row
                 action={
@@ -427,7 +427,7 @@ export function AppPage({
                   approvalOnly ? keepsFullAccess : removeConnectionEffect(days),
                   removeApproval,
                   shown,
-                  days.length > 1 ? "Remove approvals" : "Remove approval"
+                  `Remove ${countForm(days.length, APPROVALS)}`
                 )}
                 {failure(key, retryWith(key, removeApproval))}
               </Row>

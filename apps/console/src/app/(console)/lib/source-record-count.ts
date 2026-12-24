@@ -43,7 +43,9 @@ export function sourceRecordCount(source: Pick<RefConnectorSummary, "total_recor
  */
 export function sourceHoldsNoRecords(source: Parameters<typeof sourceRecordCount>[0]): boolean {
   const { count, countHint, state } = sourceRecordCount(source);
-  return (count ?? countHint ?? source.total_records) === 0 && state !== "stale" && state !== "unknown";
+  // A total that is being recounted proves nothing, whatever its last value was.
+  const reported = source.total_records_state === "stale" ? null : source.total_records;
+  return (count ?? countHint ?? reported) === 0 && state !== "stale" && state !== "unknown";
 }
 
 /**

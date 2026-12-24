@@ -24,7 +24,7 @@ export const NO_APP_CAN_READ_YET = "No app can read your data yet.";
 /** The same empty state for an archived entry, with no "yet" (the design lead's ruling on the archived page). */
 export const NO_APP_CAN_READ = "No app can read this.";
 
-const APPROVALS = { one: "approval", other: "approvals" };
+export const APPROVALS = { one: "approval", other: "approvals" };
 
 /** When an approval was given: the day, with the time when another one beside it was given that day, numbered when both say the same time. */
 export function approvedOn(at: string, beside: readonly string[], write: { date: (at: string) => string; time: (at: string) => string }): string {
@@ -33,29 +33,29 @@ export function approvedOn(at: string, beside: readonly string[], write: { date:
   const sameDay = [...new Set([at, ...beside])].filter((other) => write.date(other) === day);
   if (sameDay.length === 1) return day;
   const sameTime = sameDay.filter((other) => write.time(other) === time).sort((a, b) => Date.parse(a) - Date.parse(b));
-  const number = sameTime.length > 1 ? ` (${sameTime.indexOf(at) + 1} of ${sameTime.length})` : "";
-  return `${dayAtTime(day, time)}${number}`;
+  const when = dayAtTime(day, time);
+  if (sameTime.length === 1) return when;
+  return `${when} (${sameTime.indexOf(at) + 1} of ${sameTime.length})`;
 }
 
 /** One removable row: a single approval, or several that only end together. `days` are theirs, oldest first. */
 export function connectionName(days: readonly string[], language = "en-US"): string {
   if (!days.length) return "Approval";
-  return days.length === 1 ? `Allowed ${days[0]}` : `${countWords(days.length, APPROVALS, language)}, the latest on ${days.at(-1)}`;
+  if (days.length === 1) return `Allowed ${days[0]}`;
+  return `${countWords(days.length, APPROVALS, language)}, the latest on ${days.at(-1)}`;
 }
 
 /** The question that asks before ending what one row holds, with the day it was given when that is known. */
 export function removeConnectionQuestion(appName: string, days: readonly string[], language = "en-US"): string {
   if (!days.length) return `Remove ${appName}’s approval?`;
-  return days.length === 1
-    ? `Remove the approval you gave ${appName} on ${days[0]}?`
-    : `Remove the ${countWords(days.length, APPROVALS, language)} you gave ${appName}?`;
+  if (days.length === 1) return `Remove the approval you gave ${appName} on ${days[0]}?`;
+  return `Remove the ${countWords(days.length, APPROVALS, language)} you gave ${appName}?`;
 }
 
 /** What that removal does. */
 export function removeConnectionEffect(days: readonly string[]): string {
-  return days.length > 1
-    ? `You gave the first on ${days[0]} and the latest on ${days.at(-1)}. It will no longer be able to read your data through them.`
-    : "It will no longer be able to read your data through this approval.";
+  if (days.length <= 1) return "It will no longer be able to read your data through this approval.";
+  return `You gave the first on ${days[0]} and the latest on ${days.at(-1)}. It will no longer be able to read your data through them.`;
 }
 
 /** The kinds of record one source row lets the app read, as the app's own page lists them. */

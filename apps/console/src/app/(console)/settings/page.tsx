@@ -24,6 +24,7 @@ import { signedInDevices } from "./signed-in-model.ts"
 import { readPersonLanguage } from "../history/server-day.ts"
 import { isInvitedPerson } from "./invited-person.ts"
 import { TurnOnServerSignIn } from "./turn-on-server-sign-in.tsx"
+import { countWords } from "@pdpp/display/plain-words"
 import { SCRIPT_ACCESS_LABEL } from "../deployment/tokens/script-access-label.ts"
 
 export const metadata: Metadata = {
@@ -34,7 +35,7 @@ export const metadata: Metadata = {
 function dataSourceUpdateWords(updates: number | null): string {
   if (updates === null) return "Could not check data sources"
   if (updates === 0) return "data sources up to date"
-  return `${updates} data source ${updates === 1 ? "update" : "updates"} available`
+  return `${countWords(updates, { one: "data source update", other: "data source updates" }, "en-US")} available`
 }
 
 export default async function SettingsPage({ searchParams }: { searchParams?: Promise<{ demo?: string }> }) {
