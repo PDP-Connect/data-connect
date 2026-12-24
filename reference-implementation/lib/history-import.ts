@@ -38,7 +38,7 @@ export interface HistoryImportRun {
 }
 
 export interface HistoryImport {
-	/** The newest part, or a run for left-over details since, asked a person for something: the next part is not started early. */
+	/** The newest part, or a run for left-over details or one cut short since, asked a person for something: the next part is not started early. */
 	readonly askedPerson: boolean;
 	/** DataConnect went down under this source's last runs, so the part itself may be the cause: it is not started early. */
 	readonly cutShortAgain: boolean;
@@ -127,6 +127,10 @@ const CUT_SHORT_REASONS: ReadonlySet<string> = new Set([
 	"orphaned_started_run",
 ]);
 
+/** The reason written instead when that run was waiting for a person's answer: its own record of asking died with it. */
+const CUT_SHORT_WAITING_REASON =
+	"controller_terminated_while_awaiting_owner_interaction";
+
 function cutShort(run: HistoryImportRun): boolean {
 	return (
 		run.status === "abandoned" ||
@@ -208,12 +212,15 @@ export function historyImport(
 			HISTORY_NOTHING_NEW_RUNS,
 			(part) => part.moved && part.applied !== 0,
 		);
-	const sinceLatest = whole.slice(
+	const sinceLatest = finished.slice(
 		0,
-		whole.findIndex((run) => !run.recoveryOnly) + 1,
+		finished.findIndex((run) => !(run.recoveryOnly || cutShort(run))) + 1,
 	);
 	return {
-		askedPerson: sinceLatest.some((run) => run.askedPerson),
+		askedPerson: sinceLatest.some(
+			(run) =>
+				run.askedPerson || run.terminalReason === CUT_SHORT_WAITING_REASON,
+		),
 		cutShortAgain: heldBack,
 		endedAt,
 		lastWasRecovery: newest.recoveryOnly,

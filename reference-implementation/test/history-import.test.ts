@@ -426,6 +426,18 @@ test("a source that may ask a person goes on early until a run does ask, and aga
 		false,
 		"a run for left-over details can ask as well",
 	);
+	const cutWhileWaiting = run({
+		completedAt,
+		continuation: null,
+		status: "abandoned",
+		terminalReason: "controller_terminated_while_awaiting_owner_interaction",
+	});
+	assert.equal(
+		await eligible(2 * MINIMUM, cutWhileWaiting, quiet),
+		false,
+		"DataConnect closed while the run waited for the person",
+	);
+	assert.equal(await eligible(2 * MINIMUM, quiet, cutWhileWaiting), true);
 	assert.equal(await eligible(2 * MINIMUM, quiet, askedDetails, asked), true);
 	assert.equal(await eligible(DAY, asked), true, "the schedule goes on");
 });
