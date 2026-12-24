@@ -11,7 +11,7 @@
  */
 
 import { subscribe } from "node:diagnostics_channel";
-import type { IncomingMessage, Server } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { isUploadPath } from "./request-body.ts";
 
@@ -19,25 +19,26 @@ const REQUEST_MAX_MS = 5 * 60 * 1000;
 
 interface RequestStart {
   readonly request: IncomingMessage;
+  readonly response: ServerResponse;
   readonly server: Server;
   readonly socket: Socket;
 }
 
 export function allowLongUploads(maxMs: number = REQUEST_MAX_MS): void {
   subscribe("http.server.request.start", (message) => {
-    const { request, server, socket } = message as RequestStart;
+    const { request, response, server, socket } = message as RequestStart;
     server.requestTimeout = 0;
-    limitArrival(request, socket, maxMs);
+    limitArrival(request, response, socket, maxMs);
   });
 }
 
-function limitArrival(request: IncomingMessage, socket: Socket, maxMs: number): void {
-  const isUpload = isUploadPath(request.url?.split("?")[0] ?? "");
+function limitArrival(request: IncomingMessage, response: ServerResponse, socket: Socket, maxMs: number): void {
+  const isUpload = request.method === "POST" && isUploadPath(request.url?.split("?")[0] ?? "");
   let arrived = socket.bytesRead;
   const timer = setInterval(() => {
     if (request.complete || socket.destroyed) {
       clearInterval(timer);
-    } else if (isUpload && socket.bytesRead > arrived) {
+    } else if (isUpload && !response.writableEnded && socket.bytesRead > arrived) {
       arrived = socket.bytesRead;
     } else {
       clearInterval(timer);

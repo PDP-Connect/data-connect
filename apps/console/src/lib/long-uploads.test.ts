@@ -10,6 +10,11 @@ import { allowLongUploads } from "./long-uploads.ts";
 const MAX_MS = 200;
 const UPLOAD = "/_ref/connectors/files/manual-upload-staged-artifact?file_name=a.zip";
 const server = createServer((request, response) => {
+  if (request.url?.includes("refused")) {
+    request.resume();
+    response.end("refused");
+    return;
+  }
   if (request.method === "GET") {
     setTimeout(() => response.end("late"), 3 * MAX_MS);
     return;
@@ -22,6 +27,18 @@ before(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 });
 after(() => server.close());
+
+/** Whether the server hangs up on a body that keeps coming, a little at a time. */
+function hangsUp(path: string, method: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const request = httpRequest({ agent: false, headers: { "transfer-encoding": "chunked" }, host: "127.0.0.1", method, path, port: (server.address() as AddressInfo).port });
+    request.on("response", (response) => response.resume()).on("error", () => undefined);
+    request.on("close", () => { clearInterval(more); clearTimeout(end); resolve(true); });
+    request.write("first");
+    const more = setInterval(() => request.write("more"), MAX_MS / 10);
+    const end = setTimeout(() => { clearInterval(more); request.removeAllListeners("close").destroy(); resolve(false); }, 6 * MAX_MS);
+  });
+}
 
 /** Sends a piece every `everyMs` for longer than the limit. The answer, or "ended" when the server hangs up. */
 function slowly(path: string, everyMs: number, method = "POST"): Promise<string> {
@@ -55,4 +72,8 @@ test("an upload that makes progress may take longer than the limit, and no other
   assert.equal(answer, "late", "a slow answer is not a slow request");
   assert.equal(server.requestTimeout, 0);
   assert.equal(server.headersTimeout, 60_000);
+});
+
+test("only an upload that still waits for its answer may take longer", async () => {
+  assert.deepEqual(await Promise.all([hangsUp(UPLOAD, "DELETE"), hangsUp(`${UPLOAD}&refused`, "POST")]), [true, true]);
 });
