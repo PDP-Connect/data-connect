@@ -196,7 +196,7 @@ test("a last run dated in the future does not hold the source until the clock ca
   const tomorrow = NOW + 24 * 60 * 60 * 1000;
   const runtime = freshRuntime();
   runtime.lastRunTime.set(CONNECTOR_ID, tomorrow);
-  const governor = makeGovernor(runtime, { getLastSuccessfulRunAt: () => new Date(tomorrow).toISOString() });
+  const governor = makeGovernor(runtime, { getLastSuccessfulRunAt: () => tomorrow });
 
   assert.equal((await governor.evaluateBackoffDispatch(schedule(), NOW)).eligible, true);
 });

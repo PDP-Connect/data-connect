@@ -39,7 +39,11 @@ import {
   type OwnerSourcesDomEvidence,
   type StreamHealthAuthorityResult,
 } from "../scripts/stream-health-audit/authority.ts";
-import { emitControllerBootedAndStashEpoch, reconcileOrphanedRunsAtBoot } from "../lib/controller-boot.ts";
+import {
+  emitControllerBootedAndStashEpoch,
+  reconcileOrphanedRunsAtBoot,
+  recordControllerClosing,
+} from "../lib/controller-boot.ts";
 import { exec, getOne, referenceQueries, transaction } from "../lib/db.ts";
 import { historyImport } from "../lib/history-import.ts";
 import { checkOrphanedRecords } from "../lib/orphaned-record-check.ts";
@@ -12685,6 +12689,9 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     }
     shuttingDown = true;
     cliLogger.info({ signal }, "shutdown signal received");
+    // First, before anything that can hang: without this mark the next start counts a crash against every source that
+    // is syncing now.
+    await recordControllerClosing();
     // Close HTTP servers FIRST so in-flight handlers can finish their
     // SQLite writes (commit or rollback) before we release the DB
     // handle. Closing the DB underneath active handlers can leave a
