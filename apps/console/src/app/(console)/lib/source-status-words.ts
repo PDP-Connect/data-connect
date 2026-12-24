@@ -801,11 +801,11 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   if (!(failed && (any || cause.action !== null) || cause.needsPerson || cause.unavailable)) {
     return null;
   }
-  const askedForNewKey = cause.newSignInAsked === true && displayCredentialRecoveryHint((run.connector_error as { recovery_hint?: unknown } | null | undefined)?.recovery_hint) !== undefined && source.source_binding_kind === "static_secret" && options.credentialKind !== "username_password";
+  const askedForNewKey = cause.newSignInAsked === true && displayCredentialRecoveryHint((run.connector_error as { recovery_hint?: unknown } | null | undefined)?.recovery_hint) !== undefined && source.source_binding_kind === "static_secret" && savedSecretNoun(options.credentialKind) === "key";
   const savedKey = savedKeyRejected(source, options, cause) || askedForNewKey;
   // A connection that has never completed a run was never signed in, so a rejected
   // credential is wrong details to check, not a sign-in to redo.
-  const neverCompleted = neverSynced && (cause.credentialRejected === true || cause.newSignInAsked === true);
+  const neverCompleted = neverSynced && source.source_binding_kind === "static_secret" && (cause.credentialRejected === true || cause.newSignInAsked === true);
   const wrongDetails = neverCompleted ? rejectedCredentialWords(name, options.credentialKind, false, cause.credentialRejected === true) : null;
   const sentence = wrongDetails ? wrongDetails.sentence : askedForNewKey ? `${name} asked for a new key.` : savedKey ? `${name} no longer accepts the saved key.` : cause.sentence;
   // A slow-down has no authored action; its retry is offered but optional and never needs the person.
@@ -1288,7 +1288,7 @@ export function rejectedCredentialWords(
   if (rejected) {
     return { sentence: isKey ? firstSyncWords.rejectedKey(name) : firstSyncWords.rejectedSignIn(name), action: firstSyncWords.checkAndTryAgain };
   }
-  const details = isKey ? "the key" : "the username and password";
+  const details = !credentialKind ? "the saved sign-in details" : isKey ? "the key" : "the username and password";
   return { sentence: `${subject} couldn’t sign in with ${details}.`, action: firstSyncWords.checkAndTryAgain };
 }
 export function sourcesNeedsLabel(count: number | null): string {

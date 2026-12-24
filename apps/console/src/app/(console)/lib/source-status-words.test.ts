@@ -1499,6 +1499,21 @@ test("a previously synced saved key with only a refresh claim asks for a new key
   assert.equal(row.needsYou, true);
 });
 
+test("a refresh claim after a refusal that may be a block names no key and no new sign-in", () => {
+  const error = { code: null, message: "HTTP 403", origin: null, retryable: false, recovery_hint: "refresh_credentials" as const };
+  const words = "Example source didn’t let DataConnect in. Signing in again may help.";
+  // A browser sign-in, a saved username and password, and a page that does not know what is saved.
+  for (const [binding, credentialKind] of [["account", undefined], ["static_secret", "username_password"], ["static_secret", undefined]] as const) {
+    const source = failedAfterSource(error, { connector_display_name: "Example source", source_binding_kind: binding });
+    const row = sourceStatusWords(source, { now: NOW, credentialKind });
+    assert.equal(row.words, words);
+    assert.equal(row.action?.label, "Sign in again");
+    assert.equal(row.needsYou, true);
+  }
+  // Before the first good sync, a browser sign-in still has no key to name.
+  const first = failedAfterSource(error, { connector_display_name: "Example source", source_binding_kind: "account", last_successful_run: null });
+  assert.equal(sourceStatusWords(first, { now: NOW }).words, words);
+});
 
 test("an explicit recovery hint that is not a sign-in beats text that names one", () => {
   const signInWords = ["jellyfin_auth_failed", "amazon_empty_list_page_source_auth_or_challenge", "auth_failed", "session_expired", "auth_blocked"];

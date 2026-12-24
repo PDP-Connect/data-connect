@@ -7116,11 +7116,13 @@ interface ConnectorSummarySynthesisInput {
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
-export function sourceWorkForUnknownFailure(input: { run: ConnectorRunSummary | null; schedule: unknown; streak: number | null; nowIso: string; fallback: SourceWorkGroup }): SourceWorkGroup {
+export function sourceWorkForFailure(input: { run: ConnectorRunSummary | null; schedule: unknown; streak: number | null; nowIso: string; fallback: SourceWorkGroup }): SourceWorkGroup {
   const { run, fallback } = input;
-  // The separately carried display claim must not affect work classification.
-  const error = run?.connector_error ? { ...run.connector_error, recovery_hint: undefined } : run?.connector_error;
-  if (!run || run.status !== "failed" || !["system_issue", "none", "not_measured"].includes(fallback) || resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: error }, "Source").known) return fallback;
+  if (!run || run.status !== "failed" || !["system_issue", "none", "not_measured"].includes(fallback)) return fallback;
+  // The cause that words the source's row also decides its group. Only pages read this value; no retry, schedule or alert does.
+  const cause = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "Source");
+  if (cause.needsPerson) return "needs_owner";
+  if (cause.known) return fallback;
   const schedule = input.schedule as { enabled?: boolean; effective_mode?: string; human_attention_needed?: boolean; ineligibility_reason?: string | null } | null;
   // "Scheduled" means the row is armed for automatic runs. Whether the next
   // check is due or overdue does not change that; the scheduler still retries.
@@ -7665,7 +7667,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     source_binding_kind: connectionBindingKind(instance),
     source_kind: instance.sourceKind,
     source_visibility: sourceVisibility,
-    source_work: sourceWorkForUnknownFailure({ run: authoritativeLastRun, schedule: localDeviceBacked ? null : schedule, streak: input.scheduledFailureStreak, nowIso, fallback: sourceWorkGroupFromOwnerState(ownerState.resolver) }),
+    source_work: sourceWorkForFailure({ run: authoritativeLastRun, schedule: localDeviceBacked ? null : schedule, streak: input.scheduledFailureStreak, nowIso, fallback: sourceWorkGroupFromOwnerState(ownerState.resolver) }),
     status: instance.status,
     stream_count: liveCounts?.length ?? (evidence ? evidence.stream_count : streamRecords.length),
     stream_records: streamRecords,

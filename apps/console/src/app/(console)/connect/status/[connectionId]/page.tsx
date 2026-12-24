@@ -139,6 +139,7 @@ async function readFacts(
     gaps,
     gapsTruncated: summary?.truncated === true,
     failureReason: runStatus?.terminal_reason ?? runStatus?.failure?.reason,
+    // The timeline is read oldest first and stops at 2,000 events, so a long first sync has no terminal event here.
     connectorError: terminalConnectorError(terminal) ?? (runStatus?.failure?.connector_error_recovery_hint
       ? { message: runStatus.failure.connector_error_message, recovery_hint: runStatus.failure.connector_error_recovery_hint }
       : runStatus?.failure?.connector_error_message),

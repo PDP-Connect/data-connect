@@ -430,7 +430,9 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   if (typedStop) return stopCause(typedStop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : typedStop, name);
   // Connector hints are display claims; an explicit rejection code retains its existing result.
   const hints = recoveryActionsOf(evidence.connector_error).filter((hint) => hint !== "refresh_credentials" || !reasonGiven || !REJECTED_SIGN_IN_CODE.test(reasonGiven));
-  if (hints.includes("refresh_credentials")) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true, newSignInAsked: true };
+  // A connector's own ask can come from any refusal, a block or a rate limit included, so the words promise no more than a
+  // try. In a gap list the runtime has checked the hint.
+  if (hints.includes("refresh_credentials")) return { sentence: Array.isArray(evidence.connector_error) ? `${name} asked for a new sign-in.` : `${name} didn’t let DataConnect in. Signing in again may help.`, action: "Sign in again", known: true, needsPerson: true, newSignInAsked: true };
   // The action is the source's to name and the hint does not name it, so this is a step for the person, not a sign-in.
   if (hints.includes("manual_action_required")) return { sentence: `${name} is waiting for you to finish a step.`, action: "Try again", known: true, needsPerson: true };
   // The hints with their own words: the words are shared, never per source. A retry is promised only where the stop's entry allows it.
