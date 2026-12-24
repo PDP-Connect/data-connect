@@ -9308,6 +9308,8 @@ function applyFieldNarrowing(narrowed: StreamSelection, requestedFields: unknown
   }
 }
 
+/** `param` of a refused start date, whichever way the owner's choice was sent. */
+export const START_NARROWING_PARAM = "source_narrowing.since";
 const FULL_DATE_BOUND = /^\d{4}-\d{2}-\d{2}$/;
 
 export function applySinceNarrowing(narrowed: StreamSelection, requestedSince: unknown, sourceLabel: string): void {
@@ -9426,7 +9428,13 @@ function narrowResolvedStream(
     }
   }
   if (Object.hasOwn(sinceNarrowing, narrowed.name)) {
-    applySinceNarrowing(narrowed, sinceNarrowing[narrowed.name], sourceLabel);
+    try {
+      applySinceNarrowing(narrowed, sinceNarrowing[narrowed.name], sourceLabel);
+    } catch (err) {
+      // Names the choice that was refused, so the owner's page can say which one in its own words.
+      if (isAuthError(err)) err.param = START_NARROWING_PARAM;
+      throw err;
+    }
   }
   if (Object.hasOwn(windowNarrowing, narrowed.name)) {
     applyWindowNarrowing(narrowed, windowNarrowing[narrowed.name], sourceLabel);

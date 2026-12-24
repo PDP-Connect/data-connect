@@ -2853,6 +2853,12 @@ function encodeStreamKey(name: string): string {
   return Buffer.from(name, "utf8").toString("base64url");
 }
 
+/** The UTC day a stored time bound falls on, or null when it cannot be read. */
+export function utcDayOf(bound: string): string | null {
+  const at = Date.parse(bound);
+  return Number.isFinite(at) ? new Date(at).toISOString().slice(0, 10) : null;
+}
+
 // Per-source owner narrowing controls, rendered in each source's Details
 // disclosure and associated with that source's confirm form. The owner may
 // drop staged streams (uncheck), reduce a stream's fields
@@ -2906,11 +2912,15 @@ function buildSourceNarrowingControls(
             .join("")}<p class="pdpp-caption">${recordIdentifierDisclosure}</p></div>`
         : "";
 
-      const since = stream.time_constraint?.since;
-      const sinceControl = since
-        ? `<label class="hosted-ui-narrow-since">Start no earlier than <input type="text" name="narrow_since_${index}__${encoded}" value="${ui.escapeHtml(
-            since
-          )}" placeholder="${ui.escapeHtml(since)}"${formAttribute} /></label>`
+      const { since, until } = stream.time_constraint ?? {};
+      const firstDay = since ? utcDayOf(since) : null;
+      // The end is the first moment left out, so the last day to pick is the day of the moment before it.
+      const lastDay = until && utcDayOf(until) ? utcDayOf(new Date(Date.parse(until) - 1).toISOString()) : null;
+      // The staged start travels beside the picked day: the server keeps it exactly when the day is not changed, and
+      // takes its form (a day or an instant) when it is. See `pickedStart` in as-consent.ts.
+      // A refused day in a closed "Narrow this source" would show no message, so the control opens what hides it.
+      const sinceControl = since && firstDay
+        ? `<label class="hosted-ui-narrow-since">Start no earlier than <input type="date" name="narrow_since_day_${index}__${encoded}" value="${firstDay}" min="${firstDay}"${lastDay ? ` max="${lastDay}"` : ""} data-day-starts="${since.includes("T") ? " at 00:00 UTC" : ""}" oninvalid="for(let d=this.closest('details');d;d=d.parentElement.closest('details'))d.open=true"${formAttribute} /></label><input type="hidden" name="narrow_since_${index}__${encoded}" value="${ui.escapeHtml(since)}"${formAttribute} />${since.includes("T") ? '<p class="pdpp-caption">A day starts at 00:00 UTC.</p>' : ""}`
         : "";
 
       return `<div class="hosted-ui-narrow-stream-row" data-narrow-stream="${ui.escapeHtml(stream.name)}">${streamToggle}${sinceControl}${fieldControls}</div>`;
@@ -2980,7 +2990,7 @@ function buildBatchConsentSummaryScript(): string {
   const summaryBdi = summaryLine?.querySelector("bdi");
   const summaryRest = summaryBdi && summaryBdi.textContent.includes(${separator}) ? summaryBdi.textContent.slice(summaryBdi.textContent.indexOf(${separator})) : "";
   const formatDate = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
-  for (const limit of document.querySelectorAll("[data-approval-field-limit], [data-approval-date-limit]")) {
+  for (const limit of document.querySelectorAll("[data-approval-field-limit], [data-approval-date-limit] bdi")) {
     limit.dataset.initial = limit.textContent;
   }
   const update = () => {
@@ -3001,7 +3011,6 @@ function buildBatchConsentSummaryScript(): string {
         const key = Array.from(form.elements).find(input => input.name === "narrow_streams_" + index && input.value === name)?.dataset.narrowKey;
         if (!key) continue;
         const fields = Array.from(form.elements).filter(input => input.type === "checkbox" && input.name === "narrow_fields_" + index + "__" + key);
-        const since = posted.get("narrow_since_" + index + "__" + key);
         const fieldLimit = row.querySelector("[data-approval-field-limit]");
         if (fieldLimit) {
           const checked = fields.filter(field => field.checked);
@@ -3009,13 +3018,14 @@ function buildBatchConsentSummaryScript(): string {
           const changed = checked.length > 0 && checked.length < fields.length;
           fieldLimit.textContent = changed ? "Fields: " + selectedLabels.join(", ") + "." : fieldLimit.dataset.initial;
         }
-        const dateLimit = row.querySelector("[data-approval-date-limit]");
-        const sinceInput = form.elements.namedItem("narrow_since_" + index + "__" + key);
+        // The first line holds the bounds; the lines after it say what the date means and do not change.
+        const dateLimit = row.querySelector("[data-approval-date-limit] bdi");
+        const sinceInput = form.elements.namedItem("narrow_since_day_" + index + "__" + key);
         if (dateLimit && sinceInput) {
           const initial = dateLimit.dataset.initial;
-          const date = since ? new Date(since) : null;
-          dateLimit.textContent = date && Number.isFinite(date.getTime()) && since !== sinceInput.defaultValue
-            ? initial.replace(formatDate.format(new Date(sinceInput.defaultValue)), formatDate.format(date))
+          const day = sinceInput.value;
+          dateLimit.textContent = day && day !== sinceInput.defaultValue
+            ? initial.replace(/^From .*? \\(included\\)/, "From " + formatDate.format(new Date(day)) + sinceInput.dataset.dayStarts + " (included)")
             : initial;
         }
       }
@@ -5463,6 +5473,10 @@ const HOSTED_ERROR_PAGE_COPY: Record<string, { title: string; body: string }> = 
     body: "Your data sources changed while this page was open. Go back to the app and start again.",
     title: "Nothing was shared",
   },
+  start_date: {
+    body: "The start date must be on or after the start the app asked for, and before the end. Nothing was shared yet.",
+    title: "Choose another start date",
+  },
   stale_review: {
     body: "This request changed while you were reviewing it. Go back to the app and start again.",
     title: "Nothing was shared",
@@ -5525,11 +5539,14 @@ export function prefersHtmlErrorPage(accept: unknown): boolean {
  * log, and the audit record.
  */
 export function renderHostedErrorPage({
+  back,
   code,
   providerName,
   refusedStatus,
   ui,
 }: {
+  /** Where the person can answer again, when the request is still open. */
+  back?: { readonly href: string; readonly label: string };
   code: unknown;
   /** Protocol-level detail. Accepted, never rendered — see above. */
   description?: unknown;
@@ -5544,7 +5561,7 @@ export function renderHostedErrorPage({
     eyebrow: "Data access request",
     lede: copy.body,
     title: copy.title,
-  });
+  }) + (back ? `<p class="pdpp-body"><a href="${ui.escapeHtml(back.href)}">${ui.escapeHtml(back.label)}</a></p>` : "");
   const body = refusedStatus === undefined ? intro : `<div ${consentRefusalAttributes("failed", refusedStatus)}>${intro}</div>`;
   return ui.renderHostedDocument({
     body,

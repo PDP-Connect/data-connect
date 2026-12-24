@@ -100,6 +100,54 @@ test("the page for a request from one source lets the owner share less", async (
     assert.equal(inputs(after, "narrow_streams_0").length, 0, "a reviewed request offers no choices");
   });
 
+  await t.test("the start is picked as a day, and a day outside the request gets a page and not JSON", async () => {
+    const key = Buffer.from("saved_tracks", "utf8").toString("base64url");
+    const start = async (since: string, day: string) => {
+      const requestUri = await staged([{ name: "saved_tracks", time_range: { since, until: "2026-12-13T00:00:00Z" }, view: "full" }]);
+      const html = await page(requestUri);
+      const [picker] = inputs(html, `narrow_since_day_0__${key}`);
+      const [asked] = inputs(html, `narrow_since_0__${key}`);
+      assert.match(picker ?? "", /type="date".* value="2026-12-01" min="2026-12-01" max="2026-12-12"/);
+      assert.ok(asked?.includes(`type="hidden"`) && asked.includes(`value="${since}"`));
+      const send = (accept: string) => fetch(`${as}/consent/review`, {
+        body: new URLSearchParams({
+          confirm_reviewed_decision: "true",
+          narrow_choice_0: "1",
+          narrow_streams_0: "saved_tracks",
+          [`narrow_since_0__${key}`]: since,
+          [`narrow_since_day_0__${key}`]: day,
+          request_uri: requestUri,
+        }),
+        headers: { Accept: accept },
+        method: "POST",
+      });
+      return { requestUri, send };
+    };
+    for (const [since, day, stored] of [
+      ["2026-12-01T00:00:00Z", "2026-12-05", "2026-12-05T00:00:00Z"],
+      ["2026-12-01T14:30:00Z", "2026-12-05", "2026-12-05T00:00:00Z"],
+      ["2026-12-01T14:30:00Z", "2026-12-01", "2026-12-01T14:30:00Z"],
+    ] as const) {
+      const response = await (await start(since, day)).send("application/json");
+      const body = (await response.json()) as Json;
+      assert.equal(response.status, 200, JSON.stringify(body));
+      const [stream] = (body.approval_review as { resolved_streams: { time_constraint: { since: string } }[] }).resolved_streams;
+      assert.equal(stream?.time_constraint.since, stored, `${since} and ${day}`);
+    }
+    for (const day of ["2026-11-30", "2026-12-13", "December 2"]) {
+      const { requestUri, send } = await start("2026-12-01T00:00:00Z", day);
+      const response = await send("text/html");
+      const html = await response.text();
+      assert.equal(response.status, 400, day);
+      assert.match(response.headers.get("content-type") ?? "", /^text\/html/, day);
+      assert.match(html, /The start date must be on or after the start the app asked for, and before the end\./);
+      assert.ok(html.includes(`href="/consent?request_uri=${encodeURIComponent(requestUri)}"`), "the person can choose again");
+      assert.equal(inputs(await page(requestUri), `narrow_since_day_0__${key}`).length, 1, "the request is still open");
+      const api = await send("application/json");
+      assert.equal(((await api.json()) as { error: { code: string } }).error.code, "invalid_request", "a client keeps its JSON");
+    }
+  });
+
   await t.test("a later choice keeps what the owner chose earlier and does not mention", async () => {
     const requestUri = await staged([{ name: "top_artists", view: "full" }, { name: "saved_tracks", view: "full" }]);
     const end = new Date(Date.now() + 86_400_000).toISOString();
