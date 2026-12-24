@@ -1289,6 +1289,8 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
         return storageNamespace;
       };
       const { ingestRecords } = ctx;
+      // Each record is saved on its own, so a request that fails can still have saved some.
+      let savedCount = 0;
       const dependencies: RecordsIngestDependencies = {
         hasManifestStream: async (cid: string, streamName: string) => {
           const manifest = await ctx.resolveRegisteredConnectorManifest(cid);
@@ -1297,6 +1299,7 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
         ingestRecord: async (cid: string, _cin: string | null, record: Record<string, unknown>) => {
           const namespace = storageNamespace ?? (await resolveAdmittedNamespace(cid, _cin));
           const result = await ingestRecordClassified(ctx, namespace, record, runId);
+          savedCount += 1;
           if (ctx.getAcquisitionBatchForIngest && namespace.connectorInstanceId) {
             acquisitionBatchPromise ??= Promise.resolve(
               ctx.getAcquisitionBatchForIngest(namespace.connectorInstanceId, runId)
@@ -1375,6 +1378,7 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
                   afterRecord,
                   { requireConnectionAdmission: Boolean(namespace.connectorInstanceId), runId }
                 );
+                savedCount += outcomes.filter((outcome) => batchOutcomeError(outcome) === null).length;
                 return mapBatchIngestOutcomes(records, outcomes);
               },
             }
@@ -1428,6 +1432,13 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
               retryable_failure_count: opErr.retryableFailureCount,
             });
           }
+          // A source that holds records has left set-up, also when the request that saved them failed. Storage has
+          // just failed, so this write may fail too; the start-up repair then does it.
+          await maybeActivateDraftAfterIngest(ctx, storageNamespace, savedCount).catch((err: unknown) =>
+            console.warn("rs.records.ingest could not finish set-up after a partial save", {
+              code: (err as { code?: unknown } | null)?.code ?? null,
+            })
+          );
           return await ctx.rejectMutation(res, req, mutationContext, mapped);
         }
         throw opErr;

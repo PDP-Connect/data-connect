@@ -240,6 +240,8 @@ export interface DeploymentDiagnosticsInput {
   readonly lexicalBackfillProgress?: LexicalBackfillProgress | null;
   readonly manifests: readonly DiagnosticsManifestEntry[];
   readonly mcpResource?: string | null;
+  // Whether this server asks for a sign-in, however its password is kept.
+  readonly ownerSignInRequired?: boolean | null;
   // Disk headroom for the Postgres data mount. Only relevant when the backend
   // is Postgres and the data volume is a different mount from the data dir.
   // Absent/null = unmeasured or not applicable (SQLite, same FS as data dir).
@@ -396,6 +398,9 @@ export interface DeploymentDiagnosticsReport {
     readonly semantic_stream_count: number;
   }>;
   readonly mcp_resource: string | null;
+  // True when the server asks for a sign-in. PDPP_OWNER_PASSWORD in `environment` cannot answer that: a
+  // password chosen at /setup is kept in the database. Null when the caller did not say.
+  readonly owner_sign_in_required: boolean | null;
   // Null means this process has not completed a Postgres maintenance run.
   readonly postgres_derived_index_maintenance: PostgresDerivedIndexMaintenanceReceipt | null;
   // Null means this deployment is not PostgreSQL, or the catalog read failed.
@@ -1109,6 +1114,7 @@ export interface CollectDeploymentDiagnosticsOptions {
   readonly dbPath: string;
   readonly env?: DiagnosticsEnv;
   readonly mcpResource?: string | null;
+  readonly ownerSignInRequired?: boolean | null;
 }
 
 export interface DeploymentDiagnosticsRuntimeDeps {
@@ -1218,6 +1224,7 @@ export async function collectDeploymentDiagnostics(
     lexicalBackfillProgress: deps.getLexicalBackfillProgress ? deps.getLexicalBackfillProgress() : null,
     manifests,
     mcpResource: opts.mcpResource ?? null,
+    ownerSignInRequired: opts.ownerSignInRequired ?? null,
     pgDiskHeadroom,
     physicalFootprint,
     postgresDerivedIndexMaintenanceReceipt,
@@ -1283,6 +1290,7 @@ export function buildDeploymentDiagnostics(input: DeploymentDiagnosticsInput): D
     },
     manifests: summarizeManifests(input.manifests),
     mcp_resource: input.mcpResource ?? null,
+    owner_sign_in_required: input.ownerSignInRequired ?? null,
     postgres_derived_index_maintenance: input.postgresDerivedIndexMaintenanceReceipt ?? null,
     postgres_relation_key_indexes: input.postgresRelationKeyIndexReport ?? null,
     runtime_capabilities: buildRuntimeCapabilityReport(input.runtimeCapabilities ?? null),

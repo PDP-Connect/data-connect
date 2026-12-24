@@ -22,7 +22,7 @@ import type { PersonDateSettings } from "../../history/person-date-context.tsx";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { buttonClass } from "../../components/button.tsx";
 import { emptyKindsLine, kindPlacement, sourceHasNoRecords, sourceKindLine } from "../../lib/source-kind-line.ts";
-import { sourceRecordCount, sourceStaleRecordCountLabel } from "../../lib/source-record-count.ts";
+import { sourceHoldsNoRecords, sourceRecordCount, sourceStaleRecordCountLabel } from "../../lib/source-record-count.ts";
 import { sourceRecordLabel } from "../../lib/source-record-label.ts";
 import { presentSourceApps, readSourceApps, SourceAppRows, SourceApps, sourceRemovalAppNames } from "./source-apps.tsx";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
@@ -897,6 +897,8 @@ export function ConnectorPageView({
   // draft/revoked/already-paused row has nothing to pause, and the route would
   // answer `connector_instance_not_active` anyway.
   const neverConnected = sourceNeverConnected(source);
+  // A source that never finished setup and holds nothing can only be deleted. One that holds records offers to keep them.
+  const nothingToErase = (neverConnected || overview.connectionStatus === "draft") && sourceHoldsNoRecords(source);
   const hasSynced = sourceHasSynced(source);
   const pill = source.rendered_verdict?.pill;
   const oneTime = source.source_kind === "manual" ||
@@ -1132,8 +1134,9 @@ export function ConnectorPageView({
             error={dangerError}
             message={dangerMessage ? "Done." : undefined}
             setupFailed={setupFailed}
-            inactive={revoked || archived || oneTime}
-            neverConnected={neverConnected}
+            inactive={revoked || archived || oneTime || nothingToErase}
+            neverConnected={nothingToErase}
+            uploaded={source.source_kind === "manual"}
           />}
 
       {!archived && (originNote || (installedFilesInvalid && earlyNotice)) ? <RowGroup label="About">

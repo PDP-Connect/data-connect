@@ -206,6 +206,22 @@ test("falsifiability: the scanner detects a synthetic provider-endpoint violatio
   }
 });
 
+test("falsifiability (rule 3 counterweight): only this project's own repository may be linked on its host", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ri-zero-knowledge-falsifiability-"));
+  try {
+    const file = join(dir, "synthetic-repository-links.ts");
+    const flagged = (url: string) => {
+      writeFileSync(file, `export const LINK = "${url}";\n`);
+      return scanFile(file, "synthetic-repository-links.ts", new Set(), repoRoot).length > 0;
+    };
+    assert.equal(flagged("https://github.com/PDP-Connect/data-connect/blob/main/README.md"), false);
+    assert.equal(flagged("https://github.com/login/oauth/access_token"), true);
+    assert.equal(flagged("https://api.github.com/user"), true);
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
 test("falsifiability: the scanner detects a synthetic provider-credential env key", () => {
   const dir = mkdtempSync(join(tmpdir(), "ri-zero-knowledge-falsifiability-"));
   try {

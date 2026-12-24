@@ -79,3 +79,12 @@ test("consent allowlisting preserves segment boundaries and rejects unsafe login
     assert.equal(new URL(await loginDestination(unsafe), "http://localhost").searchParams.get("return_to"), "/");
   }
 });
+
+test("signing in returns to the Settings page the person asked for, and never to a page outside the console", () => {
+  for (const page of ["/settings", "/settings/remote-access", "/settings/troubleshooting", "/settings?from=menu", "/settings/sign-in"]) {
+    assert.equal(normalizeDashboardReturnTo(page), page);
+  }
+  for (const other of ["/settingsx", "/owner/login", "//settings", "/\\settings", "https://example.test/settings"]) {
+    assert.equal(normalizeDashboardReturnTo(other), "/", other);
+  }
+});

@@ -41,7 +41,16 @@ export const FORGOT_PASSWORD_WORDS = {
 	seeWaysBackIn: "See the ways back in",
 	/** On the sign-in page for several people: who to ask for an invitation. */
 	needInvite: `Need an invite? Ask ${adminName()}.`,
+	/** With one person, whose password DataConnect keeps on a server: that server can always set a new one. */
+	runThisServer: "If you run this server",
+	resetOnServer: "You can set a new password on the computer it runs on. Your records, connections and app approvals stay.",
+	resetOnServerGuide: "See how in the server setup guide",
+	resetOnServerGuideHref: "https://github.com/PDP-Connect/data-connect/blob/main/deploy/docker/README.md#lost-password",
 	cantGetBackIn: "If you can’t get back in",
+	/** With several people: the server's guide has a way back for an admin, so this comes before what is lost. */
+	askWhoRunsServer:
+		"Ask the person who runs this server first. If you are an admin, they can set a new password for you there. Your records, connections and app approvals stay.",
+	ifThatIsNotPossible: "If that is not possible:",
 	whatIsLost:
 		"Your records, connections and app approvals here can’t be reached again. Sources you connect again will bring back what those services still keep. Files you uploaded and history a service no longer keeps are gone.",
 } as const;

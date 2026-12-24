@@ -1150,6 +1150,7 @@ export type RefActionUrgency = "now" | "overdue" | "soon" | "verifying";
 
 export type RefActionRemediationCause =
   | "dead_letter_backlog"
+  | "run_ended_without_records"
   | "stale_heartbeat"
   | "stale_pending"
   | "state_read_failed"
@@ -2428,6 +2429,8 @@ export interface DeploymentDiagnostics {
     physical_bytes?: number | null;
     top_relations?: ReadonlyArray<{ name: string; bytes: number }> | null;
   };
+  // Whether the server asks for a sign-in, however its password is kept. Optional so a server that omits it still parses.
+  owner_sign_in_required?: boolean | null;
   // Ordered filesystem entries: data dir first, Postgres data mount second
   // (when a distinct volume). Empty array when all probes failed or no probes
   // ran. mount_label is set when more than one distinct FS is reported

@@ -882,6 +882,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
   // own honest "blocked") keeps its deliberate status instead of being
   // overwritten by an outbox-derived one.
   let startingHeartbeatSent = false;
+  let recordObserved = false;
   // A failed state read emits the definitive terminal heartbeat for this pass.
   // Never replace it with a generic corrective status in the outer catch.
   let definitiveBlockedHeartbeatSent = false;
@@ -1051,6 +1052,9 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       config: scopedConfig,
       drainOutbox,
       ...(observation ? { observation } : {}),
+      onRecordObserved: () => {
+        recordObserved = true;
+      },
       outbox,
       policy,
       priorState,
@@ -1242,6 +1246,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
         config,
         outbox,
         policy,
+        recordObserved,
       });
     }
     throw error;
@@ -1267,14 +1272,20 @@ async function emitCorrectiveHeartbeatFromOutbox(input: {
   config: CollectorRunConfig;
   outbox: LocalDeviceOutbox;
   policy: CollectorOutboxPolicy;
+  recordObserved: boolean;
 }): Promise<void> {
-  const summary = input.outbox.summary({
-    sourceInstanceId: input.config.sourceInstanceId,
-  });
-  const deadLetterError = buildHeartbeatDeadLetterError(input.outbox, input.config.sourceInstanceId);
+  const { sourceInstanceId } = input.config;
+  const summary = input.outbox.summary({ sourceInstanceId });
+  // `records_pending` below counts every waiting row, and this run's own failure
+  // note is one. Say when notes are all that waits, so the server does not read
+  // the note as a record that could not be sent.
+  const onlyNotesWait = !input.outbox.hasNonSucceededWork({ excludeKinds: ["gap"], sourceInstanceId });
+  const lastError: HeartbeatLastError | null =
+    buildHeartbeatDeadLetterError(input.outbox, sourceInstanceId) ??
+    (!input.recordObserved && onlyNotesWait ? { kind: "run_ended_without_records" } : null);
   await safeHeartbeat(input.client, {
     connector_id: input.config.connector.connector_id,
-    ...(deadLetterError ? { last_error: deadLetterError } : {}),
+    ...(lastError ? { last_error: lastError } : {}),
     outbox: buildHeartbeatOutboxDiagnostics(summary, {
       backlogOpen: countOpenBacklogGaps(input.outbox, input.config.sourceInstanceId),
     }),
@@ -1496,6 +1507,8 @@ interface StreamConnectorIntoOutboxInput {
   drainOutbox: () => Promise<DrainCollectorOutboxResult>;
   observation?: CollectorObservation;
   outbox: LocalDeviceOutbox;
+  /** Called for each record the connector emits, so a run that then throws still knows it read something. */
+  onRecordObserved?: () => void;
   policy: CollectorOutboxPolicy;
   priorState: Readonly<Record<string, unknown>>;
   runId: string;
@@ -1940,6 +1953,7 @@ async function streamConnectorIntoOutbox(
     }
     if (message.type === "RECORD") {
       recordsObserved += 1;
+      input.onRecordObserved?.();
       recordsObservedByStream.set(message.stream, (recordsObservedByStream.get(message.stream) ?? 0) + 1);
       queueRecord(message);
       return;

@@ -178,6 +178,29 @@ mock.module(new URL("./source-page-practice.ts", import.meta.url).href, {
   namedExports: {
     ...practice,
     buildSourcePracticeModel: (state: string) => {
+      const removal = /^remove-(active|paused|revoked|draft|never)-(none|some|uploaded)$/.exec(state);
+      if (removal) {
+        const [, status = "", holds] = removal;
+        // The practice source that never connected holds nothing; the other one holds records.
+        const model = practice.buildSourcePracticeModel(status === "never" ? "status-2" : "other-accounts");
+        assert.ok(model);
+        const count = holds === "some" ? 3 : 0;
+        const streams = model.streams.slice(0, 1).map((stream) => ({ ...stream, count_state: count ? "known" as const : "known_zero" as const, record_count: count, retained_record_count: count }));
+        const connectionStatus = status === "never" ? model.overview.connectionStatus : status;
+        return {
+          ...model,
+          overview: { ...model.overview, connectionStatus },
+          source: {
+            ...model.source,
+            ...(status === "never" ? {} : { status }),
+            ...(holds === "uploaded" ? { source_kind: "manual" } : {}),
+            stream_records: streams.map((stream) => ({ count_state: stream.count_state, last_updated: null, record_count: count, retained_record_count: count, stream: stream.name })),
+            total_records: count,
+            total_records_state: count ? "known" as const : "known_zero" as const,
+          },
+          streams,
+        };
+      }
       if (state !== "heading-account-wrap") return practice.buildSourcePracticeModel(state);
       const model = practice.buildSourcePracticeModel("other-accounts");
       const device = buildRecoveryDemoModel(1).sourceInstances[0];
@@ -624,6 +647,37 @@ test("file verification keeps the pending code and Stop for a sync already runni
   assert.ok(Array.from(status?.querySelectorAll("button") ?? []).some(button => button.textContent === "Stop"));
 });
 
+test("a running sync that waits for a sign-in names the step and opens the sync where it is done", async () => {
+  const base = buildRecoveryDemoModel(11, false);
+  const lastRun = base.source.last_run;
+  assert.ok(lastRun);
+  const action = {
+    affects: [], audience: "owner" as const, cta: "Complete the requested action", kind: "add_info" as const,
+    satisfied_when: { kind: "attention_resolved" as const }, surface: { kind: "provider_interaction" as const },
+    target: { kind: "sync" as const, run_id: "run-sign-in" }, terminal: false, urgency: "now" as const,
+  };
+  const { document } = await renderModelPage({
+    ...base,
+    connectionPrimaryAction: action,
+    source: {
+      ...base.source,
+      last_run: { ...lastRun, run_id: "run-sign-in" },
+      owner_state: { ...base.source.owner_state!, resolver: "needs_owner" as const },
+      rendered_verdict: { ...base.source.rendered_verdict!, required_actions: [action] },
+      connection_health: { ...base.source.connection_health, conditions: [{
+        expires_at: null, id: "AttentionClear:manual_action_required", message: "x", observed_at: null,
+        origin: "runtime", reason: "manual_action_required", remediation: null, sensitivity: "owner" as const,
+        severity: "blocked" as const, status: "false" as const, type: "AttentionClear",
+      }] },
+    },
+  });
+  const status = document.querySelector("header .rr-g-page__state");
+  assert.match(status?.textContent ?? "", /is waiting for you to finish a step\./);
+  assert.doesNotMatch(status?.textContent ?? "", /Syncing now/);
+  const step = Array.from(status?.querySelectorAll("a") ?? []).find(link => link.textContent === "Finish the step");
+  assert.equal(step?.getAttribute("href"), "/sync-history/run-sign-in");
+});
+
 test("unverified files withhold the controls that would start an import", async () => {
   const base = buildRecoveryDemoModel(23, false);
   const model = {
@@ -1048,6 +1102,38 @@ test("a source that never connected offers only retry and removal", async () => 
   assert.match(text, /Set up again/);
   assert.match(text, /Takes Claude Code off your list\. There is nothing to erase\./);
   assert.doesNotMatch(text, /What is here|Schedule|Add another|Rename|Delete and erase|Copy everything again|Manage|Apps that can read this|Also connected/);
+});
+
+// What the remove section offers, for every state of a source with and without records.
+for (const [state, offered] of [
+  ["remove-active-none", "keep or erase"],
+  ["remove-active-some", "keep or erase"],
+  ["remove-paused-none", "keep or erase"],
+  ["remove-paused-some", "keep or erase"],
+  ["remove-revoked-none", "erase, with the name typed"],
+  ["remove-revoked-some", "erase, with the name typed"],
+  ["remove-draft-none", "delete, nothing to erase"],
+  ["remove-draft-some", "keep or erase"],
+  ["remove-never-none", "delete, nothing to erase"],
+  ["remove-never-some", "erase, with the name typed"],
+] as const) {
+  test(`the page offers "${offered}" for ${state.slice(7).replace("-", " with ")} records`, async () => {
+    const section = (await renderDemo(state)).window.document.querySelector("#danger-zone");
+    assert.ok(section);
+    const text = section.textContent ?? "";
+    const says = /There is nothing to erase\./.test(text)
+      ? "delete, nothing to erase"
+      : /You choose whether to keep its saved records\./.test(text)
+        ? "keep or erase"
+        : "erase, with the name typed";
+    assert.equal(says, offered, text);
+  });
+}
+
+test("a source made from an upload says its file goes too", async () => {
+  const text = (await renderDemo("remove-draft-uploaded")).window.document.querySelector("#danger-zone")?.textContent ?? "";
+  assert.match(text, /deletes any file you uploaded for it\. No records are saved\./);
+  assert.doesNotMatch(text, /nothing to erase/);
 });
 
 test("management questions show their sentence once with compact confirmation controls", async () => {
@@ -1841,4 +1927,10 @@ test("a data source DataConnect has not checked says so on its own page, once, a
   assert.equal(adminNote?.closest("section")?.querySelector("h2")?.textContent, "About");
   assert.ok(!adminNote?.closest("header"));
   assert.equal(render(definitionOriginNote({ origin: "shipped" })).querySelector('[data-testid="definition-origin"]'), null);
+});
+
+test("a source whose first sync never finished can only be deleted", async () => {
+  const removal = (await renderDemo("status-9")).window.document.querySelector("#danger-zone")?.textContent ?? "";
+  assert.match(removal, /Delete it.*off your list\. There is nothing to erase\./);
+  assert.doesNotMatch(removal, /You choose whether to keep/);
 });

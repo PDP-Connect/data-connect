@@ -495,11 +495,23 @@ test("hosted first run stays locked until /setup claims the install once", async
         });
       assert.equal((await postClaim("wrong-token")).status, 403);
       assert.equal((await postClaim(setupToken)).status, 201);
-      assert.equal((await postClaim(setupToken)).status, 403, "claim token is one-time");
+      const secondClaim = await postClaim(setupToken);
+      assert.equal(secondClaim.status, 403, "claim token is one-time");
+      assert.match(await secondClaim.text(), /already set up\.[\s\S]*href="\/owner\/login"/, "a late claim leads to sign-in");
+      const setupAfterClaim = await fetch(`${asUrl}/setup`, { redirect: "manual" });
+      assert.equal(setupAfterClaim.status, 302, "the setup form is not offered again");
+      assert.equal(setupAfterClaim.headers.get("location"), "/owner/login");
 
       const signedIn = await login(asUrl, password);
       assert.equal(signedIn.status, 302, "new verifier activates owner login without a restart");
       assert.ok(signedIn.cookie);
+      const report = await fetch(`${asUrl}/_ref/deployment`, { headers: { cookie: signedIn.cookie } });
+      assert.equal(report.status, 200);
+      assert.equal(
+        ((await report.json()) as { owner_sign_in_required?: unknown }).owner_sign_in_required,
+        true,
+        "the server checks know about a password chosen at /setup"
+      );
     }
   );
 });
@@ -693,7 +705,15 @@ test("setup throttles wrong tokens and does not override an environment password
       ownerAuthPassword: TEST_PASSWORD,
     },
     async ({ asUrl }) => {
-      assert.equal((await fetch(`${asUrl}/setup`)).status, 404);
+      const setupPage = await fetch(`${asUrl}/setup`, { redirect: "manual" });
+      assert.equal(setupPage.status, 302, "a server with a password has no setup form");
+      assert.equal(setupPage.headers.get("location"), "/owner/login");
+      const claim = await fetch(`${asUrl}/setup`, {
+        body: new URLSearchParams({ token: "should-not-be-used", password: "a sufficiently long password" }).toString(),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+      });
+      assert.equal(claim.status, 404, "nothing takes a claim");
       assert.equal((await login(asUrl, TEST_PASSWORD)).status, 302);
     }
   );

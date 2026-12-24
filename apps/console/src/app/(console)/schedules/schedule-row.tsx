@@ -17,7 +17,7 @@ import { usePersonDate } from "../history/person-date-context.tsx";
 import { AUTOMATIC_SYNC_OFF, sourceStatusWords } from "../lib/source-status-words.ts";
 import { activeScheduleRunId, scheduleEnabled, scheduleIntervalSeconds } from "../lib/schedule-evidence.ts";
 import { formatTotalRecordsLabel } from "../lib/total-records-label.ts";
-import { pausedScheduleReason, scheduleChoices, scheduleSentence, scheduleStateSentence } from "./schedule-presentation.ts";
+import { pausedScheduleReason, scheduleChoices, scheduleRefusalReason, scheduleSentence, scheduleStateSentence } from "./schedule-presentation.ts";
 import { formatIntervalWords } from "./schedule-cadence-words.ts";
 import { deleteScheduleAction, pauseScheduleAction, resumeScheduleAction, upsertScheduleAction } from "./actions.ts";
 import { visibleTimeout } from "./visible-timeout.ts";
@@ -151,10 +151,10 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   const initialJitterSeconds = scheduleIntervalSeconds(summary.schedule?.jitter_seconds);
   const [every, setEvery] = useState(() => formatIntervalForInput(initialIntervalSeconds));
   const [jitter, setJitter] = useState(() => formatIntervalForInput(initialJitterSeconds));
-  const [toast, setToast] = useState<{ kind: "error" | "warning"; message: string } | null>(null);
+  const [toast, setToast] = useState<{ kind: "error" | "warning"; message: string; turnsOn?: boolean } | null>(null);
 
-  const showToast = useCallback((kind: "error" | "warning", message: string) => {
-    setToast({ kind, message });
+  const showToast = useCallback((kind: "error" | "warning", message: string, turnsOn = false) => {
+    setToast({ kind, message, turnsOn });
 
   }, []);
 
@@ -182,7 +182,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
         jitter: jitter || undefined,
       });
       if (!res.ok) {
-        showToast("error", res.message);
+        showToast("error", res.message, !preservePause);
         return;
       }
       if (res.policy_warning) {
@@ -218,7 +218,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
         summary.connection_id ?? summary.connector_instance_id ?? null
       );
       if (!res.ok) {
-        showToast("error", res.message);
+        showToast("error", res.message, true);
       }
       router.refresh();
     });
@@ -321,7 +321,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
             : pausedScheduleReason(summary, deviceName) ?? undefined}
       >
         {schedule?.enabled ? waitRecommendation : null}
-        {toast ? <div className="rr-g-stack" role="status"><p>{toast.kind === "warning" ? "The schedule changed with a warning." : "This change could not be saved. Try again."}</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(toast.message)}>Copy details for support</Button></div></div> : null}
+        {toast ? <div className="rr-g-stack" role="status"><p>{toast.kind === "warning" ? "The schedule changed with a warning." : scheduleRefusalReason(summary, displayName, toast.turnsOn === true) ?? "This change could not be saved. Try again."}</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(toast.message)}>Copy details for support</Button></div></div> : null}
       </Row>
     </li>
   );

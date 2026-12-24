@@ -38,6 +38,15 @@ export function sourceRecordCount(source: Pick<RefConnectorSummary, "total_recor
 }
 
 /**
+ * No record is known and none is being recounted. A total no stream has proven yet counts as none here, so a delete
+ * that relies on this must also ask the server to refuse when it finds records.
+ */
+export function sourceHoldsNoRecords(source: Parameters<typeof sourceRecordCount>[0]): boolean {
+  const { count, countHint, state } = sourceRecordCount(source);
+  return (count ?? countHint ?? source.total_records) === 0 && state !== "stale" && state !== "unknown";
+}
+
+/**
  * The total the server reported, kept with the state that says how far to trust it: the server's own state, or
  * "unknown" when a stream has not reported. Read the number only together with this state.
  */

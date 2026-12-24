@@ -266,6 +266,7 @@ export const coverage = {
     sync: notYet("open the row menu on sources-one (scenes act)"),
     open: notYet("open the row menu on sources-one (scenes act)"),
     revoke: notYet("open the row menu on sources-one (scenes act)"),
+    delete: notYet("open the row menu on a source that never finished its first sync (scenes act)"),
     reactivate: notYet("open the row menu on row-3-disconnected (scenes act)"),
     add_export: notYet("a file-import source on Data sources (a strava source; its upload step is not in the format)"),
     reprocess: notYet("a file-import source with exports"),

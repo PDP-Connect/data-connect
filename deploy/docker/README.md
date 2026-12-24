@@ -57,10 +57,8 @@ docker build --target core \
 
 ## Quickstart
 
-The commands below pin `core:0.7.62`, the newest published Core image.
-`core:latest` does not exist yet: so far only prerelease images are published,
-and `:latest` moves only on a stable release. After the first stable release
-this guide switches to `core:latest`.
+The commands below use `core:latest`, the newest stable release. To pin one
+release instead, name its version tag, for example `core:0.10.0`.
 
 ```sh
 docker run -d --name pdpp --restart unless-stopped \
@@ -70,7 +68,7 @@ docker run -d --name pdpp --restart unless-stopped \
   -e PDPP_REFERENCE_ORIGIN=http://localhost:7662 \
   -e PDPP_TRUSTED_HOSTS=localhost,127.0.0.1 \
   -v pdpp_data:/var/lib/pdpp \
-  ghcr.io/pdp-connect/data-connect/core:0.7.62 && docker logs -f pdpp
+  ghcr.io/pdp-connect/data-connect/core:latest && docker logs -f pdpp
 ```
 
 The command keeps the container running in the background and follows its logs
@@ -98,9 +96,17 @@ logs with `docker logs --tail=200 pdpp`.
 
 The quickstart serves plain HTTP on localhost. That is fine on your own
 machine; do not port-forward it to the internet as-is. For a public node, put
-an HTTPS reverse proxy in front and set
-`-e PDPP_REFERENCE_ORIGIN=https://your-domain` so the advertised OAuth
-metadata matches the real origin — or use the production path below.
+an HTTPS reverse proxy in front and recreate the container with both of these,
+or use the production path below:
+
+```sh
+-e PDPP_REFERENCE_ORIGIN=https://your-domain
+-e PDPP_TRUSTED_HOSTS=localhost,127.0.0.1,your-domain
+```
+
+The first makes the advertised OAuth metadata match the real origin. Without
+the second, every page answers "Host not allowed". See
+[Reverse proxy](#reverse-proxy) for what the proxy must send.
 
 ### Use a tunnel for remote MCP access
 
@@ -113,16 +119,21 @@ export TUNNEL_HOST=your-subdomain.example-tunnel.com
 docker run -d --name pdpp --restart unless-stopped \
   --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 \
   -p 127.0.0.1:7662:3000 \
-  -e PDPP_BIND_HOST=0.0.0.0 \
+  -e PDPP_BIND_HOST=127.0.0.1 \
   -e PDPP_REFERENCE_ORIGIN="https://${TUNNEL_HOST}" \
   -e PDPP_TRUSTED_HOSTS="localhost,127.0.0.1,${TUNNEL_HOST}" \
   -v pdpp_data:/var/lib/pdpp \
-  ghcr.io/pdp-connect/data-connect/core:0.7.62
+  ghcr.io/pdp-connect/data-connect/core:latest
 ```
 
 If the container already exists, recreate it with the same volume and updated
 environment. The tunnel needs to forward the public hostname to the local
 address above; do not publish the container port directly.
+
+Keep `PDPP_BIND_HOST=127.0.0.1` behind a tunnel or proxy too. It applies inside
+the container, where only the console is published. With `0.0.0.0` the server
+ignores the HTTPS address the console passes on, and its sign-in cookies are not
+marked `Secure`.
 
 ## Production
 
@@ -152,6 +163,10 @@ For a local port other than 7662, set `PDPP_WEB_PORT` and `PDPP_REFERENCE_ORIGIN
 For a public tunnel or reverse proxy, set `PDPP_REFERENCE_ORIGIN` to its HTTPS
 origin and add its hostname to `PDPP_TRUSTED_HOSTS`. Keep
 `localhost,127.0.0.1` in the list for the Core service's internal requests.
+
+Compose publishes the port on every network interface of the machine. When the
+proxy or tunnel runs on the same machine, set `PDPP_WEB_PORT=127.0.0.1:7662` so
+that nothing else can reach the plain-HTTP port.
 
 To enable the API-backed Google Maps Data Portability source, create a Google
 OAuth client for your PDPP origin and add the callback URL to Google exactly as
@@ -382,9 +397,20 @@ bundled Patchright expects, connectors use `/opt/patchright-browsers` instead
 and the server logs one warning. If neither path has it, the server logs an
 error at startup naming the path and revision.
 
+### Reverse proxy
+
 Serve a real domain through your HTTPS reverse proxy (Caddy, Traefik, nginx)
-pointed at the Core port, and set `PDPP_REFERENCE_ORIGIN` to that domain so
-owner-session cookies and OAuth metadata are correct.
+pointed at the Core port. Set `PDPP_REFERENCE_ORIGIN` to that domain and add its
+hostname to `PDPP_TRUSTED_HOSTS`, so that pages open and owner-session cookies
+and OAuth metadata are correct.
+
+The proxy must pass on the original `Host` header and set `X-Forwarded-Proto`.
+Caddy and Traefik do both by default. nginx does neither, so add:
+
+```nginx
+proxy_set_header Host $host;
+proxy_set_header X-Forwarded-Proto $scheme;
+```
 
 ## Logs
 
@@ -412,12 +438,35 @@ replacement container it starts.
 ## Verification
 
 ```sh
+ORIGIN=http://localhost:7662   # or your public address
 curl -fsS "$ORIGIN/.well-known/oauth-authorization-server" | head -c 200; echo
 curl -s -o /dev/null -w '%{http_code}\n' "$ORIGIN/"   # 307 -> /owner/login (gated)
 ```
 
-Sign in at `$ORIGIN/`, then check Deployment in the console for the
-runtime diagnostics surface (`GET /_ref/deployment`).
+Sign in at `$ORIGIN/`, then open Settings > Troubleshooting for the server's
+own checks (`GET /_ref/deployment`).
+
+## Lost password
+
+Set a new password from the machine that runs the container. Records,
+connections and app approvals stay. Every browser and owner token is signed
+out.
+
+```sh
+# quickstart
+docker exec -it pdpp node --import tsx \
+  reference-implementation/cli/index.ts reset-owner-password
+# or, compose:
+docker compose exec core node --import tsx \
+  reference-implementation/cli/index.ts reset-owner-password
+```
+
+The command asks for the new password twice. The container keeps running, and
+the new password works at once.
+
+When several people share the server, add the sign-in name of the admin who is
+locked out to the end of the command. If you set `PDPP_OWNER_PASSWORD`, change
+that value and recreate the container instead.
 
 ## Storage and upgrades
 
@@ -432,12 +481,12 @@ runtime diagnostics surface (`GET /_ref/deployment`).
   files and first-boot state live in `pdpp-data`, and secrets live in `.env`.
   Back up all three together.
 
-Upgrade by pulling a newer tag and recreating; volumes persist. Replace
-`<version>` with the newer release tag here and in your `docker run` command.
-For Compose, set `PDPP_CORE_IMAGE` in `.env` first:
+Upgrade by pulling the newer image and recreating; volumes persist. If you
+pinned a version, change it first: in your `docker run` command, or for Compose
+in `PDPP_CORE_IMAGE` in `.env`.
 
 ```sh
-docker pull ghcr.io/pdp-connect/data-connect/core:<version> && docker rm -f pdpp && <your docker run>
+docker pull ghcr.io/pdp-connect/data-connect/core:latest && docker rm -f pdpp && <your docker run>
 # or, compose:
 docker compose pull && docker compose up -d
 ```
@@ -454,15 +503,12 @@ starts the matched versions together.
 
 `:latest` is the released channel: it moves only when a stable release
 succeeds, and it always resolves to the same image as that release's own
-version tag. It does not exist until the first stable release; after that,
-prefer it for a node you want to keep current.
+version tag. Prefer it for a node you want to keep current.
 
 For a reproducible deployment — pinning a known-good build, or reproducing a
-bug against one exact image — name an immutable tag instead. Both the release
-version (`core:1.5.1`) and the commit build (`core:sha-<rev>`) are published
-and never move; browse GHCR for the available tags. `:main` also exists and
-tracks the default branch, ahead of any release; it is a development tag, not
-an onboarding target.
+bug against one exact image — name a release version (`core:0.10.0`) instead.
+Version tags never move. The default branch has no published image; build it
+as described in [Building from `main`](#building-from-main-or-any-commit-with-a-real-identity).
 
 ## Revision drift monitoring
 

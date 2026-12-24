@@ -454,7 +454,7 @@
     "server/connector-install/manifest-registration.ts#(module)": 1,
     "server/connector-maintenance-sweep.ts#(module)": 1,
     "server/db.ts#buildSqliteSchema": 1,
-    "server/index.ts#(module)": 1,
+    "server/index.ts#(module)": 2,
     "server/index.ts#buildAsApp": 1,
     "server/index.ts#buildAsApp.ownerPersonScope": 2,
     "server/index.ts#buildAsApp.readCurrentAuthority": 1,

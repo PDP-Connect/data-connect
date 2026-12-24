@@ -305,6 +305,19 @@ export interface LocalCollectorDeploymentPosture {
 }
 
 /**
+ * A collector command the person can paste, written the way they started this one. npx leaves nothing
+ * on the PATH, so the program's own name works only for an installed copy. npm marks a program it
+ * started through npx with `npm_command=exec`; npm 6 and older only ran it from an `_npx` folder.
+ */
+export function collectorCommand(
+  args: string,
+  start: { env: NodeJS.ProcessEnv; path: string } = { env: process.env, path: fileURLToPath(import.meta.url) }
+): string {
+  const startedWithNpx = start.env.npm_command === "exec" || /[\\/]_npx[\\/]/u.test(start.path);
+  return `${startedWithNpx ? "npx -y @pdpp/local-collector" : "pdpp-local-collector"} ${args}`;
+}
+
+/**
  * Classify the running collector's deployment posture from its own resolved
  * module location plus the package manifest the CLI already reads. This is the
  * mechanical replacement for the documented manual `command -v` + `readlink -f`
@@ -1034,12 +1047,13 @@ export async function runSetup(options: CliOptions, deps: RunSetupDeps = {}): Pr
     sample = await runSample(sampleOptions);
   }
 
+  const nextCommand = collectorCommand(`run --connection-id ${enrollment.source_instance_id}`);
   const output: SetupOutput = {
     connector: normalizedConnector,
     device_id: enrollment.device_id,
     note: sample
-      ? `Enrolled and wrote credentials to ${profilePath} (permissions restricted to your user). Ran a bounded proof pass: ${sample.note} Run \`pdpp-local-collector run --connection-id ${enrollment.source_instance_id}\` to collect the full source.`
-      : `Enrolled and wrote credentials to ${profilePath} (permissions restricted to your user). Run \`pdpp-local-collector run --connection-id ${enrollment.source_instance_id}\` to collect, or add --sample <n> next time to verify first with a bounded proof pass.`,
+      ? `Enrolled and wrote credentials to ${profilePath} (permissions restricted to your user). Ran a bounded proof pass: ${sample.note} Run \`${nextCommand}\` to collect the full source.`
+      : `Enrolled and wrote credentials to ${profilePath} (permissions restricted to your user). Run \`${nextCommand}\` to collect, or add --sample <n> next time to verify first with a bounded proof pass.`,
     object: "local_collector_setup",
     profile_path: profilePath,
     sample,
@@ -1056,7 +1070,7 @@ export async function runSetup(options: CliOptions, deps: RunSetupDeps = {}): Pr
     writeStdout(`✓ ${sample.note}\n`);
   }
   writeStdout(
-    `\nNext: pdpp-local-collector run --connection-id ${enrollment.source_instance_id}\n` +
+    `\nNext: ${nextCommand}\n` +
       "(the profile above is picked up automatically — no env vars to set by hand)\n"
   );
   return output;
@@ -1333,7 +1347,7 @@ export async function runConnect(options: CliOptions, deps: RunConnectDeps = {})
     sample = await runSample(sampleOptions);
   }
 
-  const nextCommand = `pdpp-local-collector run --connection-id ${enrollment.source_instance_id}`;
+  const nextCommand = collectorCommand(`run --connection-id ${enrollment.source_instance_id}`);
   const output: ConnectOutput = {
     connector: normalizedConnector,
     device_id: enrollment.device_id,
@@ -1727,6 +1741,13 @@ export interface LocalOutboxStatusOutput {
     path: string | null;
   };
   /**
+   * Present when a run ended before it finished and nothing but its failure note
+   * is left: no saved record waits, so there is nothing to recover. `reason` is
+   * the connector's own words as first noted at `first_seen_at`; it can name
+   * files on this computer.
+   */
+  failed_run?: { first_seen_at: string; reason: string | null };
+  /**
    * Redaction-safe published-vs-dev runtime posture for the running collector,
    * derived from the module's own resolved location plus the package manifest.
    * Lets an operator or agent tell published operator-host evidence from local
@@ -1887,7 +1908,7 @@ export function inspectLocalOutboxStatus(
   const exists = existsSync(dbPath);
   const inspection = exists
     ? readOutboxInspection(dbPath, options.sourceInstanceId)
-    : { openGaps: 0, summary: emptyOutboxSummary(), terminalCoverage: null };
+    : { failedRun: null, openGaps: 0, summary: emptyOutboxSummary(), terminalCoverage: null };
   const { summary } = inspection;
   const outboxLifecycleState = deriveLocalCollectorLifecycleState({ summary });
   const selectedRelease =
@@ -1931,6 +1952,7 @@ export function inspectLocalOutboxStatus(
       exists,
       path: dbPath,
     },
+    ...(inspection.failedRun ? { failed_run: inspection.failedRun } : {}),
     deployment_posture: deploymentPosture,
     lifecycle_state: lifecycleState,
     outbox: {
@@ -2113,8 +2135,8 @@ export function buildLocalOutboxDoctor(
     const recoveryNeeded = failedItems === 1 ? "1 saved item needs recovery." : `${failedItems} saved items need recovery.`;
     remediation.push(
       `${recoveryNeeded}${causeHint} ` +
-        "Preview with `pdpp-local-collector recover --source-instance-id <id>`, then apply with " +
-        "`pdpp-local-collector recover --source-instance-id <id> --apply`. Applying recovery backs up the saved state " +
+        `Preview with \`${collectorCommand("recover --source-instance-id <id>")}\`, then apply with ` +
+        `\`${collectorCommand("recover --source-instance-id <id> --apply")}\`. Applying recovery backs up the saved state ` +
         "and prepares uploads that can be sent again. It runs until the saved work is clear, progress stops, " +
         "or it reaches the recovery limit."
     );
@@ -2122,16 +2144,25 @@ export function buildLocalOutboxDoctor(
   if (checks.expired_leases === "warn") {
     remediation.push(
       `${status.outbox.expired_leases} lease(s) are past expiry — a previous run likely crashed mid-drain. ` +
-        "The next `pdpp-local-collector run …` recovers expired leases automatically before scanning; " +
+        `The next \`${collectorCommand("run …")}\` recovers expired leases automatically before scanning; ` +
         "no manual action is required."
     );
   }
-  if (checks.terminal_coverage === "warn") {
+  const failedRun = status.outbox.counts.dead_letter > 0 ? undefined : status.failed_run;
+  if (failedRun) {
+    const reason = failedRun.reason ? ` The reason given on ${failedRun.first_seen_at}: ${failedRun.reason}.` : "";
+    remediation.push(
+      `A run stopped before it finished, and no complete run has followed. No saved records are waiting to be sent, so there is nothing to recover.${reason} ` +
+        `Fix the cause, then run \`${collectorCommand("run --connection-id <id>")}\` again.`
+    );
+  }
+  // A failed run explains an unadmitted verdict on its own; the general text would name uploads that do not exist.
+  if (checks.terminal_coverage === "warn" && !(failedRun && status.terminal_coverage.verdict === "unadmitted" && !staleScope)) {
     remediation.push(
       staleScope
         ? "The latest acknowledged terminal verdict belongs to an older collection boundary. Re-run against the active scope before treating this lane's collection report as current."
         : status.terminal_coverage.verdict === "unadmitted"
-          ? "The latest run has not reached the server: its waiting, trying-again or failed uploads are still open, or a failure gap is not yet recovered, so the last acknowledged verdict does not stand for it. Let the next complete run drain the queue and recover the gap, or resolve failed uploads with `pdpp-local-collector recover`."
+          ? `The latest run has not reached the server: its waiting, trying-again or failed uploads are still open, or a failure gap is not yet recovered, so the last acknowledged verdict does not stand for it. Let the next complete run drain the queue and recover the gap, or resolve failed uploads with \`${collectorCommand("recover")}\`.`
           : status.terminal_coverage.verdict === "not_current"
             ? "The latest acknowledged terminal verdict was produced for a connector release other than the one this device selects, or for none. Re-run the collector on the selected release before treating this lane's collection report as current."
             : "The latest acknowledged terminal verdict is incomplete; inspect the connector run diagnostics and re-run after resolving the missing store coverage."
@@ -2259,22 +2290,22 @@ export function readLocalOutboxDeadLetterErrorSummary(
   }
 }
 
-const RETRY_DEAD_LETTERS_NO_MATCH_NOTE =
+const retryDeadLettersNoMatchNote = (): string =>
   "No failed uploads that can be sent again were found. Terminal-run-commit rows are " +
   "rebuild-only: recover runs a completed pass and retains the old evidence until " +
   "the replacement is accepted. If the dashboard shows this connection as " +
-  "blocked/stalled, use `pdpp-local-collector recover --source-instance-id <id> --apply` " +
+  `blocked/stalled, use \`${collectorCommand("recover --source-instance-id <id> --apply")}\` ` +
   "through the enrolled local profile.";
 
 function retryDeadLettersMatchNote(matched: number, dryRun: boolean): string {
   if (matched === 0) {
-    return RETRY_DEAD_LETTERS_NO_MATCH_NOTE;
+    return retryDeadLettersNoMatchNote();
   }
   const requeued = dryRun
     ? `${matched} failed upload(s) would be marked to send again (preview). `
     : `${matched} failed upload(s) were marked to send again. `;
   return (
-    `${requeued}Use \`pdpp-local-collector recover --source-instance-id <id> --apply\` for the dashboard recovery path. ` +
+    `${requeued}Use \`${collectorCommand("recover --source-instance-id <id> --apply")}\` for the dashboard recovery path. ` +
     "This low-level command only marks them to be sent again; it does not send them."
   );
 }
@@ -3510,7 +3541,7 @@ function pruneSentNote(
   return (
     `${result.pruned} sent row(s) pruned. ` +
     "Waiting, started, trying-again and failed uploads were not touched. " +
-    "Run `pdpp-local-collector status` to confirm the new outbox size."
+    `Run \`${collectorCommand("status")}\` to confirm the new outbox size.`
   );
 }
 
@@ -3622,7 +3653,7 @@ export function compactOutbox(options: CliOptions): CompactOutput {
         dry_run: false,
         note:
           `Refusing to compact: ${nonSucceeded} unsent (waiting/started/failed) upload(s) are still saved here. ` +
-          "Drain the lane first (`pdpp-local-collector recover --source-instance-id <id> --apply` for stalled work), " +
+          `Drain the lane first (\`${collectorCommand("recover --source-instance-id <id> --apply")}\` for stalled work), ` +
           "or pass --force to compact anyway. VACUUM is lossless — unsent rows are copied, never dropped — but compacting a " +
           "live lane is refused by default so the reclaim runs on a quiet outbox.",
         non_succeeded_rows: nonSucceeded,
@@ -3676,7 +3707,7 @@ function compactAppliedNote(result: LocalDeviceOutboxCompactResult, nonSucceeded
   return (
     `Compacted: ~${reclaimedMb} MiB returned to the filesystem ` +
     `(${result.before.pageCount} → ${result.after.pageCount} pages).${forcedNote} ` +
-    "Run `pdpp-local-collector status` to confirm the new outbox size."
+    `Run \`${collectorCommand("status")}\` to confirm the new outbox size.`
   );
 }
 
@@ -3952,7 +3983,7 @@ export function parseArgs(args: string[]): CliOptions {
     command !== "logout"
   ) {
     throw new CollectorUsageError(
-      "usage: pdpp-local-collector <setup|connect|run|status|doctor|logout|connectors|advertise|enroll|recover|retry-dead-letters|prune-sent|compact> --base-url <url> [options]"
+      `usage: ${collectorCommand("<setup|connect|run|status|doctor|logout|connectors|advertise|enroll|recover|retry-dead-letters|prune-sent|compact> --base-url <url> [options]")}`
     );
   }
   const configuredQueuePath = process.env.PDPP_COLLECTOR_QUEUE;
@@ -4188,6 +4219,8 @@ function hasExplicitQueuePath(options: CliOptions): boolean {
 }
 
 interface LocalOutboxInspection {
+  /** The lane's open failure note, when no other row still has to be sent. */
+  failedRun: NonNullable<LocalOutboxStatusOutput["failed_run"]> | null;
   /**
    * Gap rows still open for the lane: queued, leased, or delivered but not yet
    * recovered. Delivery is not recovery, so a delivered gap keeps the lane
@@ -4256,9 +4289,10 @@ function readOutboxInspection(path: string, sourceInstanceId: string | undefined
   try {
     const summary = outbox.summary(sourceInstanceId ? { sourceInstanceId } : {});
     if (!sourceInstanceId) {
-      return { openGaps: 0, summary, terminalCoverage: null };
+      return { failedRun: null, openGaps: 0, summary, terminalCoverage: null };
     }
     return {
+      failedRun: readFailedRun(outbox, sourceInstanceId),
       openGaps: outbox.countOpenGaps({ sourceInstanceId }),
       summary,
       terminalCoverage: outbox.latestTerminalCoverageReceipt({ sourceInstanceId }),
@@ -4266,6 +4300,24 @@ function readOutboxInspection(path: string, sourceInstanceId: string | undefined
   } finally {
     outbox.close();
   }
+}
+
+function readFailedRun(outbox: LocalDeviceOutbox, sourceInstanceId: string): LocalOutboxInspection["failedRun"] {
+  if (outbox.hasNonSucceededWork({ excludeKinds: ["gap"], sourceInstanceId })) {
+    return null;
+  }
+  const openNotes = outbox.listByKind({
+    kind: "gap",
+    sourceInstanceId,
+    statuses: ["ready", "leased", "succeeded"],
+  });
+  for (const { payload } of openNotes) {
+    const note = payload as { details?: unknown; firstSeenAt?: unknown; reason?: unknown } | null;
+    if (note?.reason === "connector_child_failure" && typeof note.firstSeenAt === "string") {
+      return { first_seen_at: note.firstSeenAt, reason: typeof note.details === "string" ? note.details : null };
+    }
+  }
+  return null;
 }
 
 /**

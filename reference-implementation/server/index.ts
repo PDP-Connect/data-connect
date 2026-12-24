@@ -223,6 +223,7 @@ import {
   SUPPORTED_COLLECTOR_PROTOCOL_VERSIONS,
 } from "./collector-protocol.ts";
 import { attachActivationScheduleIfAutomatic } from "./connection-activation-schedules.ts";
+import { type DraftHistoryRepairInput, repairDraftsWithHistory } from "./stores/draft-history-repair.ts";
 import { projectStorageDisplayName, resolveRequestConnectionId } from "./connection-id-request.ts";
 import {
   AmbiguousConnectionError,
@@ -345,7 +346,7 @@ import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isActivePerson, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
 import { resolvePushRecipients } from "./push-recipients.ts";
-import { mountOwnerSetupRoutes } from "./owner-setup.ts";
+import { mountClaimedSetupRedirect, mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
 import {
   createOwnerPasswordVerifier,
@@ -1339,7 +1340,8 @@ function resolveOwnerLive(opts: ServerOpts): LiveRevisions {
     const dataDir = process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data");
     processOwnerLive = createLiveRevisions();
     registerDefaultLiveTopics(processOwnerLive, {
-      appConfigPath: appConfigPath(),
+      // Asked for at each read, so that a test's server starts without a home of its own.
+      get appConfigPath(): string { return appConfigPath(); },
       autostartPath: autostartStatePath(dataDir),
       remoteAccessPath: remoteAccessConfigPath(dataDir),
     });
@@ -2924,6 +2926,17 @@ function createOwnerBrowserProfilePurger(opts: ServerOpts): BrowserProfilePurger
 
 function createRequestConnectorInstanceStore() {
   return isPostgresStorageBackend() ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
+}
+
+const DRAFT_HISTORY_SCOPE = systemScope("restore sources left in set-up with history");
+
+function restoreDraftsWithHistory(options: Pick<DraftHistoryRepairInput, "connectorInstanceId" | "logger">) {
+  return repairDraftsWithHistory(DRAFT_HISTORY_SCOPE, {
+    ...options,
+    promoteBinding: (binding, now) =>
+      (typeof binding.kind === "string" ? SETUP_BINDING_PROMOTIONS[binding.kind]?.(binding, now) : undefined) ??
+      binding,
+  });
 }
 
 type DeleteOwnedConnectionOptions = Omit<Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["deleteConnection"]>[1], "purge">;
@@ -5289,6 +5302,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
       rateLimit: ownerAuthConfig.loginRateLimit === false ? {} : ownerAuthConfig.loginRateLimit,
       token: opts.ownerSetupToken,
     });
+  } else if (ownerAuth.enabled) {
+    mountClaimedSetupRedirect(app as unknown as Parameters<typeof mountClaimedSetupRedirect>[0]);
   }
 
   // The one answer to "who is reading, and whose data": see `read-authority.ts`.
@@ -6301,6 +6316,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         {
           dbPath: opts.dbPath || DB_PATH,
           mcpResource: base ? trustedMcpResource(base) : null,
+          ownerSignInRequired: ownerAuth.enabled,
         }
       );
     },
@@ -6911,6 +6927,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         };
 
   const refConnectorsContext = {
+    restoreDraftWithHistory: (connectorInstanceId: string) => restoreDraftsWithHistory({ connectorInstanceId }),
     ownerGapReader: (req: ReqLike) => ownerGapReaderFor(ownerPersonScope(req)),
     requireReadAuthority,
     canonicalConnectorKey,
@@ -9883,6 +9900,16 @@ async function startServerOwned(
         selected: reconciled.selected,
       },
       "boot-time orphan reconciliation: terminalised prior-incarnation orphans and repaired run_history drift"
+    );
+  }
+
+  // Sources that hold history but were left in set-up by an older version. After the orphan reconciliation, which
+  // finishes the runs this reads, and before any route can show such a source as never set up.
+  const draftRepair = await restoreDraftsWithHistory({ logger });
+  if (draftRepair.repaired > 0) {
+    logger.info(
+      { examined: draftRepair.examined, repaired: draftRepair.repaired },
+      "boot-time source repair: restored sources that hold history from set-up"
     );
   }
 

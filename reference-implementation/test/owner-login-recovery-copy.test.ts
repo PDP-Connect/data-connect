@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createOwnerAuthPlaceholder, type OwnerAuthPlaceholder } from "../server/owner-auth.ts";
 import { createMemoryOwnerSessionStore } from "../server/owner-session.ts";
@@ -86,7 +87,16 @@ for (const variant of ["desktop", "env", "app", "app, no code"] as const) test(`
     assert.equal(status, 200);
     assert.match(html, /<h1[^>]*>Forgot password\?<\/h1>/u);
     assert.match(html, /A device that is still signed in keeps working\. It can’t set a new password without the old one\./u);
-    assert.match(html, /<summary>If you can’t get back in<\/summary>/u);
+    if (source === "app") {
+      // The server can always set a new password, so this page must not say that everything is lost.
+      assert.match(html, /If you run this server<\/h2>\s*<p[^>]*>You can set a new password on the computer it runs on\. Your records, connections and app approvals stay\. <a href=/u);
+      assert.match(html, /href="https:\/\/github\.com\/PDP-Connect\/data-connect\/blob\/main\/deploy\/docker\/README\.md#lost-password"/u);
+      assert.doesNotMatch(html, /can’t be reached again|If you can’t get back in/u);
+      const guide = readFileSync(new URL("../../deploy/docker/README.md", import.meta.url), "utf8");
+      assert.match(guide, /^## Lost password$/mu, "the link lands on a section that exists");
+    } else {
+      assert.match(html, /<summary>If you can’t get back in<\/summary>/u);
+    }
     if (variant === "app") {
       assert.match(html, /Use your recovery code/u);
       assert.match(html, /action="\/owner\/recover"/u);

@@ -446,7 +446,7 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string,
 /** Missing capabilities are not invented ids presented as real B fixtures. */
 function unavailable(template: string): string | undefined {
   if (template.startsWith("/setup")) {
-    return "setup is mounted only before any person can sign in; this world is already claimed";
+    return "this world is already claimed, so /setup only leads to sign-in and names nobody's data";
   }
   if (template.startsWith("/neko") || template.includes("run-interaction-streams")) {
     return "browser stream requires its maker's capability token/cookie; a person session alone cannot select a browser";

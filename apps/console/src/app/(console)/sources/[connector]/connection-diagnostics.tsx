@@ -1129,6 +1129,8 @@ function outboxCauseExplanation(cause: RefActionRemediation["cause"], hostPhrase
   switch (cause) {
     case "dead_letter_backlog":
       return `Some records were saved on ${hostPhrase}, but they did not upload to this server. This page cannot fix that from here. ${commandAdvice}`;
+    case "run_ended_without_records":
+      return `The last run of DataConnect on ${hostPhrase} stopped before it read anything new. No records are waiting to be sent. DataConnect shows the reason on that computer when you run it. ${commandAdvice}`;
     case "state_read_failed":
       return `The server cannot read what DataConnect on ${hostPhrase} last saved. ${commandAdvice} You do not need to retry the failed uploads.`;
     case "stale_pending":

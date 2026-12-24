@@ -34,6 +34,7 @@ import {
   findLocalCollectorProfiles,
   migrateLegacyProfileFiles,
   getBundledConnector,
+  collectorCommand,
   HELP_TEXT,
   inspectLocalOutboxStatus,
   inspectLocalReferenceRoute,
@@ -3712,7 +3713,7 @@ test("a pass that fails after its pre-scan drain delivered an earlier gap leaves
  * Enqueues the connector_child_failure gap a failed pass leaves for `src-1`,
  * under the id the runner derives for it. Returns that id.
  */
-function enqueueFailureGap(outbox: LocalDeviceOutbox, connectorId: string): string {
+function enqueueFailureGap(outbox: LocalDeviceOutbox, connectorId: string, details?: string): string {
   const id = buildLocalDeviceOutboxId({
     kind: "gap",
     parts: [connectorId, "src-1", "connector_child_failure", null, null],
@@ -3723,6 +3724,7 @@ function enqueueFailureGap(outbox: LocalDeviceOutbox, connectorId: string): stri
     kind: "gap",
     payload: {
       connectorId,
+      ...(details ? { details } : {}),
       firstSeenAt: "2026-10-22T11:00:00.000Z",
       nextAttemptBackoffMs: 60_000,
       reason: "connector_child_failure",
@@ -3733,6 +3735,49 @@ function enqueueFailureGap(outbox: LocalDeviceOutbox, connectorId: string): stri
   });
   return id;
 }
+
+test("doctor after a run that failed gives the saved reason and a run command, not recovery", async () => {
+  const reason = "requested source path(s) are missing or unreadable: NOTES_DIR=/home/example/notes";
+  for (const delivered of [false, true]) {
+    const path = await tempOutboxPath();
+    const outbox = new LocalDeviceOutbox({ path });
+    try {
+      acknowledgeTerminalCoverage(outbox, {
+        id: "terminal-run-a",
+        stores: [{ store: "local_files", status: "collected" }],
+      });
+      const id = enqueueFailureGap(outbox, "claude_code", reason);
+      if (delivered) {
+        const [claim] = outbox.claimReady({ holder: "drain", leaseMs: 60_000, sourceInstanceId: "src-1" });
+        assert.equal(claim?.id, id);
+        outbox.acknowledge({ holder: "drain", id, leaseEpoch: claim.lease_epoch });
+      }
+    } finally {
+      outbox.close();
+    }
+    const doctor = buildLocalOutboxDoctor(statusFor(path));
+    assert.deepEqual(doctor.failed_run, { first_seen_at: "2026-10-22T11:00:00.000Z", reason });
+    const text = (doctor.remediation ?? []).join("\n");
+    assert.match(text, /No saved records are waiting to be sent, so there is nothing to recover/);
+    assert.ok(text.includes(reason), text);
+    assert.match(text, /run --connection-id <id>/);
+    assert.doesNotMatch(text, /failed uploads|local-collector recover/);
+  }
+});
+
+test("doctor keeps its recovery advice when a record still waits beside the failure note", async () => {
+  const path = await tempOutboxPath();
+  const outbox = new LocalDeviceOutbox({ path });
+  try {
+    enqueueFailureGap(outbox, "claude_code");
+    outbox.enqueue({ id: "waiting", kind: "record_batch", payload: { waiting: true }, sourceInstanceId: "src-1" });
+  } finally {
+    outbox.close();
+  }
+  const doctor = buildLocalOutboxDoctor(statusFor(path));
+  assert.equal(doctor.failed_run, undefined);
+  assert.doesNotMatch((doctor.remediation ?? []).join("\n"), /nothing to recover/);
+});
 
 /** One independent drain of `src-1`'s ready rows, outside any collector run. */
 async function drainLaneOnce(path: string, baseUrl: string, connectorId: string): Promise<void> {
@@ -4922,6 +4967,55 @@ test("runSetup without --sample enrolls and writes the profile but never runs a 
     assert.equal(output.sample, null);
     assert.ok(existsSync(output.profile_path));
   });
+});
+
+/** Runs `work` as npm would start the program: `npm_command` is "exec" under npx and absent for an installed copy. */
+async function startedWith(npmCommand: string | undefined, work: () => Promise<void> | void) {
+  const before = process.env.npm_command;
+  if (npmCommand === undefined) delete process.env.npm_command;
+  else process.env.npm_command = npmCommand;
+  try {
+    await work();
+  } finally {
+    if (before === undefined) delete process.env.npm_command;
+    else process.env.npm_command = before;
+  }
+}
+
+test("every next step names a command that works for the way the person started the collector", async (t) => {
+  for (const [how, npmCommand, program] of [
+    ["npx", "exec", "npx -y @pdpp/local-collector"],
+    ["an installed copy", undefined, "pdpp-local-collector"],
+  ] as const) {
+    await startedWith(npmCommand, async () => {
+      const profileDir = tempDirSync();
+      const printed: string[] = [];
+      const stdout = t.mock.method(process.stdout, "write", (text: string | Uint8Array) => { printed.push(String(text)); return true; });
+      const shared = { baseUrl: "https://pdpp.example.com", code: "one-time-code", connector: "claude-code", json: false, queuePath: join(profileDir, "none.sqlite") };
+      const enroll = () => Promise.resolve({
+        connector_id: "claude-code", device_id: "device", device_token: "token", local_binding_name: "binding", source_instance_id: "dsrc_next",
+      });
+      try {
+        await withProfileDir(profileDir, async () => {
+          await runSetup({ ...shared, command: "setup", profile: "one" } as CliOptions, { enroll });
+          await runConnect({ ...shared, command: "connect", profile: "two" } as CliOptions, { enroll });
+        });
+      } finally {
+        stdout.mock.restore();
+      }
+      const next = printed.join("").match(/^Next: .*$/gmu);
+      assert.deepEqual(next, Array(2).fill(`Next: ${program} run --connection-id dsrc_next`), how);
+      const retry = retryLocalOutboxDeadLetters({ ...shared, command: "retry-dead-letters" } as CliOptions);
+      assert.ok(retry.note.includes(`\`${program} recover --source-instance-id <id> --apply\``), how);
+    });
+  }
+});
+
+test("an old npx is known by the folder it runs from", () => {
+  const command = (path: string) => collectorCommand("status", { env: {}, path });
+  assert.equal(command("/home/maya/.npm/_npx/4f2a/node_modules/@pdpp/local-collector/dist/bin.js"), "npx -y @pdpp/local-collector status");
+  assert.equal(command("C:\\Users\\maya\\npm-cache\\_npx\\4f2a\\bin.js"), "npx -y @pdpp/local-collector status");
+  assert.equal(command("/usr/lib/node_modules/@pdpp/local-collector/dist/bin.js"), "pdpp-local-collector status");
 });
 
 // --- connect: resolveConnectScopeChoice (parser/resolver unit tests) ---

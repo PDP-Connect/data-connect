@@ -358,6 +358,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		code: boolean;
 		service: { label: string; known: boolean } | null;
 		elsewhere: "desktop" | "env" | null;
+		onServer: boolean;
 	}> {
 		const several = await deps.signInNameRequired();
 		// With one person, the one who can sign in; none when that person is paused or removed. With several, every
@@ -388,6 +389,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			code: hasCodeWay,
 			service,
 			elsewhere: soleSource === "desktop" || soleSource === "env" ? soleSource : null,
+			// The `reset-owner-password` command replaces this password, so nothing is lost with it.
+			onServer: soleSource === "app",
 		};
 	}
 
@@ -430,6 +433,14 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 </form>`
 			: "";
 		const elsewhere = ways.elsewhere ? `<p class="pdpp-body">${words[ways.elsewhere === "desktop" ? "desktop" : "environment"]}</p>` : "";
+		const lastWay = ways.onServer
+			? `<section class="hosted-ui-intro hosted-ui-recovery-intro">
+<h2 class="pdpp-heading">${words.runThisServer}</h2>
+<p class="pdpp-body">${words.resetOnServer} <a href="${words.resetOnServerGuideHref}" rel="noreferrer" target="_blank">${words.resetOnServerGuide}</a>.</p>
+</section>`
+			: `<details class="hosted-ui-details"><summary>${words.cantGetBackIn}</summary>${
+				askName ? `<p class="pdpp-body">${words.askWhoRunsServer}</p><p class="pdpp-body">${words.ifThatIsNotPossible} ` : '<p class="pdpp-body">'
+			}${words.whatIsLost}</p></details>`;
 		page(
 			req,
 			res,
@@ -440,7 +451,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 ${serviceWay}
 ${askName ? RECOVER_ADMIN_HELP_WAY : ""}
 ${elsewhere}
-<details class="hosted-ui-details"><summary>${words.cantGetBackIn}</summary><p class="pdpp-body">${words.whatIsLost}</p></details>`,
+${lastWay}`,
 			null,
 		);
 	}

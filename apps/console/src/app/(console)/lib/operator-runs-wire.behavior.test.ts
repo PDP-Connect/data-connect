@@ -70,6 +70,10 @@ test("connection controls use encoded owner-session paths and classify bodies", 
   assert.equal(String(seen.at(-1)?.input), "http://reference.invalid/_ref/connections/cin-1");
   assert.equal(seen.at(-1)?.init?.method, "DELETE");
 
+  respond(t, 409, { error: { code: "connection_has_records", message: "holds records" } });
+  assert.deepEqual(await deleteConnection("cin-1", { onlyIfEmpty: true }), { status: "has_records" });
+  assert.equal(String(seen.at(-1)?.input), "http://reference.invalid/_ref/connections/cin-1?only_if_empty=true");
+
   respond(t, 200, { profile_purge: { status: "purged" } });
   assert.deepEqual(await purgeConnectionBrowserProfile("cin-1"), {
     profilePurge: { status: "purged" },

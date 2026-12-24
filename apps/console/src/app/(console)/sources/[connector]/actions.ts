@@ -376,7 +376,14 @@ async function revokeConfirmedConnection(formData: FormData, inPlace: boolean): 
     : "This data source";
   try {
     const result = await revokeConnection(connectionId);
-    message = `${name} is disconnected. ${recordsKept("en-US")} Apps that could read them still can.`;
+    if (result.status === "already_revoked" && summary?.status === "draft") {
+      throw new Error(`${name} was not removed. Its first sync never finished, so you can only delete it.`);
+    }
+    // The server refuses a source it cannot disconnect with the same answer, so only its own state proves it is.
+    if (result.status === "already_revoked" && summary && summary.status !== "revoked") {
+      throw new Error(`${name} was not disconnected. Nothing was changed. Try again.`);
+    }
+    message = `${name} is disconnected. ${recordsKept("en-US")}`;
     purgeFailed = result.profilePurge?.status === "failed";
     message = withPurgeSentence(message, profilePurgeSentence(result.profilePurge));
   } catch (err) {
@@ -556,8 +563,10 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
   const name = summary
     ? connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id)
     : null;
+  const nothingToErase = formData.get("nothing_to_erase") === "yes";
   const refusal = deleteRefusal({
     choice: asString(formData.get("remove_choice")),
+    nothingToErase,
     typedName: asString(formData.get("typed_name")),
     resolvedName: name,
   });
@@ -574,7 +583,10 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
   let purgeFailed = false;
   const language = await readPersonLanguage();
   try {
-    const result = await deleteConnectionWithRunCancel(connectionId, cancelRunId, { cancelRun, deleteConnection });
+    const result = await deleteConnectionWithRunCancel(connectionId, cancelRunId, {
+      cancelRun,
+      deleteConnection: (id) => deleteConnection(id, { onlyIfEmpty: nothingToErase }),
+    });
     if (result.status === "deleted") {
       deleted = true;
       const count = result.deletedRecordCount;
@@ -589,6 +601,8 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
       error = result.cancelledRunId
         ? "The run was asked to stop but is still finishing. Nothing was erased. Try the delete again in a moment."
         : "A run is in flight for this connection. Nothing was erased. Cancel the run, then delete.";
+    } else if (result.status === "has_records") {
+      error = `${name ?? "This data source"} has saved records now, so it was not removed. Nothing was erased. Choose below what to do with them.`;
     } else if (result.status === "default_account") {
       error = "This data source can’t be erased from here. Remove it and keep its records to stop syncing.";
     } else {

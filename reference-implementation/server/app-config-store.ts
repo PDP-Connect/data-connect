@@ -6,6 +6,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
+import { refuseRealHomeInTests } from "./real-home-guard.ts"
 
 export interface AppConfig {
   storageProvider: string | null
@@ -51,7 +52,7 @@ function defaultAppConfig(): AppConfig {
 }
 
 export function appConfigPath(): string {
-  return join(homedir(), ".dataconnect", "config.json")
+  return refuseRealHomeInTests(join(homedir(), ".dataconnect", "config.json"))
 }
 
 const FIELDS = ["storageProvider", "serverMode", "selfHostedUrl", "startMinimized", "closeToTray"] as const
@@ -126,9 +127,9 @@ function serialize<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 export function createAppConfigStore(onWrite: () => void = () => undefined): AppConfigStore {
-  const path = appConfigPath()
-
   async function loadEnvelope(): Promise<AppConfigEnvelope> {
+    // Chosen when it is used, not when the server starts: a test's server may start without a home of its own.
+    const path = appConfigPath()
     let content: string
     try {
       content = await readFile(path, "utf8")
@@ -145,6 +146,7 @@ export function createAppConfigStore(onWrite: () => void = () => undefined): App
 
   async function write(config: AppConfig): Promise<AppConfigEnvelope> {
     const parsed = parseAppConfig(config)
+    const path = appConfigPath()
     await mkdir(dirname(path), { recursive: true })
     const temporary = `${path}.${randomUUID()}.tmp`
     await writeFile(temporary, `${JSON.stringify(parsed, null, 2)}\n`, { flag: "wx" })

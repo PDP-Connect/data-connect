@@ -6868,6 +6868,51 @@ test("runCollectorConnector records a connector_child_failure gap when the child
     } finally {
       verify.close();
     }
+    // Records do wait here, so the check-in must not say that the run read nothing.
+    assert.equal(harness.heartbeats.at(-1)?.last_error, undefined);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a run that sent its records and then failed is not reported as having read nothing", async () => {
+  // Two starting check-ins, then the final one is refused: the records are already delivered.
+  const harness = await startCollectorHarness({ heartbeatStatuses: [200, 200, 503], priorState: {} });
+  try {
+    const fixture = await writeFixtureConnector({
+      script: `
+        process.stdout.write(JSON.stringify({
+          type: "RECORD",
+          stream: "messages",
+          key: "m-1",
+          data: { id: "m-1" },
+          emitted_at: new Date().toISOString(),
+        }) + "\\n");
+        process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 1 }) + "\\n");
+      `,
+    });
+    await assert.rejects(
+      runCollectorConnector({
+        baseUrl: harness.url,
+        connector: {
+          args: [fixture],
+          command: "node",
+          connector_id: "fixture-late-failure",
+          protocol_capabilities: [],
+          runtime_requirements: { bindings: {} },
+          streams: ["messages"],
+        },
+        deviceId: "device-1",
+        deviceToken: "device-token",
+        executionRoot: TEST_EXECUTION_ROOT,
+        queuePath: await tempQueuePath(),
+        sourceInstanceId: "src-1",
+      }),
+      /local device request failed: 503/u
+    );
+    assert.equal(harness.ingestedBatches.length, 1, "fixture: the record was delivered before the failure");
+    assert.equal(harness.heartbeats.length, 4, "fixture: a corrective check-in followed the refused one");
+    assert.equal(harness.heartbeats.at(-1)?.last_error, undefined);
   } finally {
     await harness.close();
   }
@@ -6970,6 +7015,13 @@ test("runCollectorConnector surfaces the connector's own terminal DONE error mes
     } finally {
       verify.close();
     }
+
+    // The one waiting row is that note, not a record. The check-in says so, and
+    // leaves the connector's own text, which can name the owner's files, here.
+    const lastHeartbeat = harness.heartbeats.at(-1);
+    assert.equal(lastHeartbeat?.status, "blocked");
+    assert.deepEqual(lastHeartbeat?.last_error, { kind: "run_ended_without_records" });
+    assert.doesNotMatch(JSON.stringify(harness.heartbeats), /CODEX_RULES_DIR|nonexistent/u);
   } finally {
     await harness.close();
   }

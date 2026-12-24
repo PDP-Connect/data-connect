@@ -30,6 +30,7 @@ import {
 import { cleanUnclaimedManualImportSets } from "../manual-import-set-deletion.ts";
 import { type PersonScope, personScopeFromCheckedSubject, type SystemScope } from "../person-scope.ts";
 import { MAX_MANUAL_IMPORT_FILES, manualUploadMaxBytes, manualUploadSingleFileMessage } from "../manual-upload-limits.ts";
+import { type UnreadableUpload, unreadableUpload } from "../upload-file-type-check.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 import {
@@ -808,6 +809,15 @@ async function createManualUploadDraftConnection(
  * the whole artifact even to compute its own hash a second time.
  */
 async function validateStagedArtifact(
+  ...args: Parameters<typeof connectorFileCheck>
+): Promise<ManualUploadValidationResult | UnreadableUpload | null> {
+  const [{ stagingPath }, , , fileName] = args;
+  // The connector's check says more, but a server may not have it. Null then
+  // means the contents were not checked, never that they are right.
+  return (await connectorFileCheck(...args)) ?? (await unreadableUpload(stagingPath, fileName));
+}
+
+async function connectorFileCheck(
   args: {
     fileSha256: string;
     fileSizeBytes: number | null;

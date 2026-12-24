@@ -41,7 +41,7 @@ mock.module("next/navigation", {
   },
 });
 
-async function mounted(run: (container: HTMLElement) => Promise<void>) {
+async function mounted(run: (container: HTMLElement) => Promise<void>, props: { inactive?: boolean; neverConnected?: boolean } = {}) {
   // react-dom reads `window` when it loads, so it is imported after the globals exist.
   const { createRoot } = await import("react-dom/client");
   const { ConnectionDangerZone } = await import("./connection-danger-zone.tsx");
@@ -56,6 +56,7 @@ async function mounted(run: (container: HTMLElement) => Promise<void>) {
           displayName: "Pocket Notes",
           initialDialog: "delete",
           section: "remove",
+          ...props,
         }),
       ),
     );
@@ -98,4 +99,23 @@ test("the reason is gone once the name is typed, and the button is live", async 
     assert.equal(button.getAttribute("aria-describedby"), null);
     assert.doesNotMatch(container.textContent ?? "", /to turn this on/);
   });
+});
+
+test("a source with nothing to erase is deleted without its name, and the form tells the server that", async () => {
+  await mounted(async (container) => {
+    const form = container.querySelector<HTMLFormElement>("form");
+    assert.ok(form);
+    const sent = Object.fromEntries(new dom.window.FormData(form).entries());
+    assert.equal(sent.nothing_to_erase, "yes");
+    assert.equal(sent.remove_choice, "erase");
+    assert.equal(sent.confirm_delete, "conn_1");
+    assert.equal("typed_name" in sent, false);
+  }, { inactive: true, neverConnected: true });
+});
+
+test("a source that may hold records never says there is nothing to erase", async () => {
+  await mounted(async (container) => {
+    assert.equal(container.querySelector('input[name="nothing_to_erase"]'), null);
+    assert.ok(container.querySelector("#confirm-delete-input"));
+  }, { inactive: true });
 });

@@ -52,6 +52,8 @@ interface Props {
 	setupFailed?: boolean;
   inactive?: boolean;
   neverConnected?: boolean;
+  /** The source was made from files the person uploaded. */
+  uploaded?: boolean;
   /** The connector is not installed: nothing that has to run it can start. */
   connectorNotInstalled?: boolean;
 	initialDialog?: "reset" | "disconnect" | "delete";
@@ -87,6 +89,7 @@ export function ConnectionDangerZone({
 	setupFailed = false,
   inactive = false,
   neverConnected = false,
+  uploaded = false,
   connectorNotInstalled = false,
 	initialDialog,
 }: Props) {
@@ -121,6 +124,7 @@ export function ConnectionDangerZone({
 				canKeep={!(setupFailed || inactive)}
 				dataHome={dataHome}
 				neverConnected={neverConnected}
+				uploaded={uploaded}
 				activeRunId={activeRunId}
 				connectionId={connectionId}
 				displayName={displayName}
@@ -292,6 +296,7 @@ function RemoveForm({
 	canKeep,
 	dataHome,
 	neverConnected,
+	uploaded,
 	activeRunId,
 	connectionId,
 	displayName,
@@ -304,6 +309,7 @@ function RemoveForm({
 	canKeep: boolean;
 	dataHome: DataHome;
 	neverConnected: boolean;
+	uploaded: boolean;
 	activeRunId: string | null;
 	connectionId: string;
 	displayName: string;
@@ -341,7 +347,9 @@ function RemoveForm({
 	const confirmed = !erasing || neverConnected || typed === displayName;
 	const label = neverConnected ? "Delete it" : keepOffered ? removeSourceLabel(removeName) : "Delete and erase the records";
 	const sentence = neverConnected
-		? `Takes ${serviceName} off your list. There is nothing to erase.`
+		? uploaded
+			? `Takes ${serviceName} off your list and deletes any file you uploaded for it. No records are saved.`
+			: `Takes ${serviceName} off your list. There is nothing to erase.`
 		: keepOffered
 			? removeSourceConsequence(serviceName)
 			: sourceRemovalCopy.delete(displayName, dataHome);
@@ -388,7 +396,7 @@ function RemoveForm({
 					{activeRunId ? <input name="cancel_run_id" type="hidden" value={activeRunId} /> : null}
 					<input name="confirm_delete" type="hidden" value={confirmed ? connectionId : ""} />
 					{choices ?? <input name="remove_choice" type="hidden" value="erase" />}
-					{neverConnected ? <input name="typed_name" type="hidden" value={displayName} /> : <Field id="confirm-delete-input" label={`Type ${displayName} to confirm.`}>
+					{neverConnected ? <input name="nothing_to_erase" type="hidden" value="yes" /> : <Field id="confirm-delete-input" label={`Type ${displayName} to confirm.`}>
 						<IcInput
 							aria-label="Type the data source name to confirm deletion"
 							autoComplete="off"

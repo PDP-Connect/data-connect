@@ -14,7 +14,7 @@ const inputs: ServerInputs = {
   embeddingBackendConfigured: true,
   embeddingDownloadAllowed: true,
   embeddingModelCachePresent: true,
-  ownerPasswordProvenance: "redacted",
+  ownerSignInRequired: true,
   referenceOriginConfigured: "https://example.com",
   vectorIndexKind: "sqlite-vec",
   vectorIndexState: "built",

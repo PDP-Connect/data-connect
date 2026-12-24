@@ -658,6 +658,7 @@ async function claimProbedStaticSecretIdentity(
     const existingCredential = await credentialStore.getMetadata(input.connectorInstanceId);
     assertStaticSecretActiveCredentialReplacementAllowed({
       existingCredentialFingerprint: existingCredential?.fingerprint ?? null,
+      existingCredentialStatus: existingCredential?.status ?? null,
       hasExistingCredential: existingCredential !== null,
       newSecretFingerprint: credentialStore.fingerprintCandidate(input.secret),
       probedIdentity: identity,
@@ -723,6 +724,7 @@ async function assertActiveReplacementAllowedWithoutProbe(
   const existingCredential = await credentialStore.getMetadata(input.connectorInstanceId);
   assertStaticSecretActiveCredentialReplacementAllowed({
     existingCredentialFingerprint: existingCredential?.fingerprint ?? null,
+    existingCredentialStatus: existingCredential?.status ?? null,
     hasExistingCredential: existingCredential !== null,
     newSecretFingerprint: credentialStore.fingerprintCandidate(input.secret),
     sourceBinding: current.sourceBinding,

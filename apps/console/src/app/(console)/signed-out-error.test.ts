@@ -88,7 +88,7 @@ test("the Settings boundary also shows Sign in again for an expired session", as
   await act(() => root.render(createElement(CommandPaletteProvider, { children: createElement(SettingsError, { error: signedOut(), retry: () => {} }) })));
   const signIn = [...window.document.querySelectorAll("a")].find((a) => a.textContent === "Sign in again");
   assert.ok(signIn);
-  assert.equal(signIn.getAttribute("href"), "/owner/login?return_to=%2F"); // /settings is not a return route, so it collapses to Home like every sign-in redirect
+  assert.equal(signIn.getAttribute("href"), "/owner/login?return_to=%2Fsettings");
 });
 
 test("Server checks is hidden when the desktop marker arrives after the first paint", async (t) => {

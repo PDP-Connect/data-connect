@@ -124,6 +124,11 @@ test("the Forgot password? page lists the recovery code, then what is lost, and 
     "This signs you out on every device and ends access for your scripts and tools. Apps you approved keep their access; you can end that under Apps.",
   );
   assert.match(html, /<details class="hosted-ui-details"><summary>If you can’t get back in<\/summary>/u);
+  // The server's own guide has a way back for an admin, so the page names that before it says what is lost.
+  assert.match(
+    html,
+    /<p class="pdpp-body">Ask the person who runs this server first\. If you are an admin, they can set a new password for you there\. Your records, connections and app approvals stay\.<\/p><p class="pdpp-body">If that is not possible: Your records, connections and app approvals here can’t be reached again\./u,
+  );
   assert.match(html, /Your records, connections and app approvals here can’t be reached again\. Sources you connect again will bring back what those services still keep\. Files you uploaded and history a service no longer keeps are gone\./u);
   // The recovery code is the only way this page can submit. Admin help requires an admin to send a link.
   assert.doesNotMatch(html, /Sign in with/u);

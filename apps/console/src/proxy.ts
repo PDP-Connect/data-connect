@@ -15,6 +15,9 @@ export { isAllowedConsoleHostFor };
 const referenceTopology = resolveReferenceTopology();
 const AS_PROXY_TARGET = referenceTopology.asInternalUrl;
 
+const HOST_NOT_ALLOWED =
+  "Host not allowed. If you run this server, add this address to PDPP_TRUSTED_HOSTS where it is installed, then restart it.";
+
 function isAllowedConsoleHost(request: NextRequest): boolean {
   return isAllowedConsoleRequestHost(request.headers.get("host") ?? request.nextUrl.host);
 }
@@ -105,7 +108,7 @@ function resolveReferenceProxyTarget(pathname: string): string | null {
 
 export default function proxy(request: NextRequest) {
   if (!isAllowedConsoleHost(request)) {
-    return new NextResponse("Host not allowed", { status: 403 });
+    return new NextResponse(HOST_NOT_ALLOWED, { status: 403 });
   }
 
   // PAR and pending approvals still use the AS consent shell. The console

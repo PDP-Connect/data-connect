@@ -222,6 +222,7 @@ test("public /setup route is matched by the console Host allowlist", async () =>
     assert.ok(publicProxy.config.matcher.includes("/setup"), "Next must run middleware for public setup requests")
     const denied = publicProxy.default.default(routeRequest("/setup", "attacker.example"))
     assert.equal(denied.status, 403, "the public setup route rejects an untrusted Host")
+    assert.match(await (denied as unknown as Response).text(), /^Host not allowed\. .*PDPP_TRUSTED_HOSTS/, "and names the setting that allows it")
   } finally {
     if (previousHostname) Object.defineProperty(process.env, "HOSTNAME", previousHostname)
     else Reflect.deleteProperty(process.env, "HOSTNAME")

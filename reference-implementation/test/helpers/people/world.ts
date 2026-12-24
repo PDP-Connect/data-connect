@@ -772,6 +772,10 @@ export async function startPeopleWorld(
 		dataDir = await mkdtemp(join(tmpdir(), "pdpp-people-world-data-"));
 		process.env.PDPP_DATA_DIR = dataDir;
 	}
+	// Some routes read or write settings in the home folder. The person running the tests has their own there.
+	const realHome = process.env.HOME;
+	const homeDir = await mkdtemp(join(tmpdir(), "pdpp-people-world-home-"));
+	process.env.HOME = homeDir;
 	let dbPath = ":memory:";
 	if (options.appManagedPassword) {
 		if (!postgresUrl) {
@@ -862,6 +866,9 @@ export async function startPeopleWorld(
 			delete process.env.PDPP_DATA_DIR;
 			await rm(dataDir, { force: true, recursive: true });
 		}
+		if (realHome === undefined) delete process.env.HOME;
+		else process.env.HOME = realHome;
+		await rm(homeDir, { force: true, recursive: true });
 	};
 	try {
 		assert.equal(

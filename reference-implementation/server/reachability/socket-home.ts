@@ -11,12 +11,13 @@
 // Gozar's home also holds the install's identity keys and setup, which must survive a reboot, so it
 // cannot go in a runtime or temporary folder.
 //
-// This file imports only Node built-ins, so a test can run it alone on any runner.
+// This file and the one it imports use only Node built-ins, so a test can run it alone on any runner.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmod, link, lstat, mkdir, open, readdir, readFile, readlink, realpath, rename, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { refuseRealHomeInTests } from "../real-home-guard.ts";
 
 /** `/attached/att_<16 hex>/control.sock`: the room the placement rule leaves under a home. */
 export const SOCKET_TAIL_BYTES = Buffer.byteLength("/attached/att_0123456789abcdef/control.sock");
@@ -175,7 +176,10 @@ async function homeCandidates(dataDir: string, where: HomeWhere): Promise<{ stat
   const dot = join(await resolved(join(account, ".dataconnect"), where.realpath), name);
   const configured = env.XDG_STATE_HOME?.trim();
   const state = await resolved(configured && isAbsolute(configured) ? configured : join(account, ".local", "state"), where.realpath);
-  return { state: join(state, "dataconnect", name), dot };
+  const places = { state: join(state, "dataconnect", name), dot };
+  // A caller that names the account's home has chosen it; only the default can be the real one by accident.
+  if (where.userHome === undefined) Object.values(places).forEach((place) => refuseRealHomeInTests(place));
+  return places;
 }
 
 const MARKER = ".moved-from.json";

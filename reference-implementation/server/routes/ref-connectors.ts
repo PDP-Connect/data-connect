@@ -195,7 +195,7 @@ export interface MountRefConnectorsContext {
   // cannot diverge from the agent path.
   deleteConnection: (
     connectorInstanceId: string,
-    options: { ownerSubjectId: string; now?: string | undefined }
+    options: { ownerSubjectId: string; now?: string | undefined; onlyIfEmpty?: boolean }
   ) => Promise<ConnectionDeleteSummary>;
   deleteSchedule: (connectorId: string, options: { connectorInstanceId?: string | null }) => Promise<boolean>;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
@@ -244,6 +244,8 @@ export interface MountRefConnectorsContext {
   // the response and the audit event.
   purgeBrowserProfile?: BrowserProfilePurger;
   rearmSearchIndexDirtyScope?: (key: { connectorInstanceId: string; stream: string }) => Promise<boolean>;
+  /** Gives one source that holds records but is still marked as in set-up its real state. Does nothing to any other. */
+  restoreDraftWithHistory?: (connectorInstanceId: string) => Promise<unknown>;
   requireOwnerSession: MiddlewareHandler;
   /** Owner-only gap reads for the person this request signed in as. */
   ownerGapReader?: (req: RouteRequest) => OwnerGapReader;
@@ -1547,7 +1549,16 @@ export function mountRefConnectionRevoke(app: AppLike, ctx: MountRefConnectorsCo
       try {
         const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
         connectionId = connectorInstanceId;
-        const namespace = await resolveRefConnectionNamespace(ctx, req, connectorInstanceId);
+        // A source that holds records but is still marked as in set-up gets its real state first. Disconnected as it
+        // is, it would be read as an attempt that never connected, and its records would be out of reach.
+        const target = await resolveRefConnectionNamespace(ctx, req, connectorInstanceId, {
+          allowStatuses: ["active", "paused", "draft"],
+        });
+        await ctx.restoreDraftWithHistory?.(target.connectorInstanceId);
+        // A paused source can be disconnected too: pausing is not a reason to keep a sign-in the owner wants gone.
+        const namespace = await resolveRefConnectionNamespace(ctx, req, connectorInstanceId, {
+          allowStatuses: ["active", "paused"],
+        });
         connectionId = namespace.connectorInstanceId;
         connectorKey = ctx.canonicalConnectorKey(namespace.connectorId) ?? namespace.connectorId;
         const stamp = ctx.now ? ctx.now() : new Date().toISOString();
@@ -1788,7 +1799,12 @@ export function mountRefConnectionDelete(app: AppLike, ctx: MountRefConnectorsCo
       let connectorKey: string | null = null;
       try {
         const now = ctx.now ? ctx.now() : undefined;
-        const summary = await ctx.deleteConnection(connectionId as string, { now, ownerSubjectId });
+        // `only_if_empty=true`: the owner was told there is nothing to erase, so refuse if that is no longer true.
+        const summary = await ctx.deleteConnection(connectionId as string, {
+          now,
+          onlyIfEmpty: req.query?.only_if_empty === "true",
+          ownerSubjectId,
+        });
         connectionId = summary.connection_id;
         connectorKey = ctx.canonicalConnectorKey(summary.connector_id) ?? summary.connector_id;
         ctx.invalidateConnectorSummariesCache?.();
@@ -1827,6 +1843,12 @@ export function mountRefConnectionDelete(app: AppLike, ctx: MountRefConnectorsCo
           schedule_deleted: summary.schedule_deleted,
         });
       } catch (err) {
+        // Refused because it holds records: a source still marked as in set-up gets its real state, so the owner is
+        // asked again with the choice to keep them.
+        if (connectionId && (err as { code?: unknown } | null)?.code === "connection_has_records") {
+          await ctx.restoreDraftWithHistory?.(connectionId);
+          ctx.invalidateConnectorSummariesCache?.();
+        }
         await emitConnectionControlAudit(ctx, res, {
           connectionId,
           connectorKey,
