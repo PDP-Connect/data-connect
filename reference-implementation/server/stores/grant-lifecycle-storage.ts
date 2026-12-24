@@ -161,12 +161,17 @@ const DELETION_BOUND_MS = 30 * 24 * 60 * 60 * 1000;
 /** Who ended a grant before its end date. */
 export type GrantEndedBy = "owner" | "client" | "server";
 
+/** Why this server itself ended a grant. */
+export type GrantEndedReason = "client_security_changed" | "person_access_ended" | "approval_not_completed";
+
 /** What the server has recorded about one grant's ending and the owner's delete instruction, for that owner to see. */
 export interface OwnerGrantLifecycle {
   readonly read_state: "active" | "expired" | "revoked" | "unknown";
   readonly ended_at: string | null;
   /** Who ended the access before its end date, or null when it did not end that way or nobody recorded it. */
   readonly ended_by: GrantEndedBy | null;
+  /** Why this server ended it, or null when another party did or nobody recorded why. */
+  readonly ended_reason: GrantEndedReason | null;
   /** The recorded answer, if any; a retained deletion instruction always supersedes Keep. */
   readonly disposition?: "keep" | "delete" | null;
   /** The owner's instruction to delete, or null when the owner has given none for this grant. */
@@ -226,7 +231,7 @@ export async function readOwnerGrantLifecycles(
 ): Promise<ReadonlyMap<string, OwnerGrantLifecycle>> {
   const { personId } = requirePersonScope(owner);
   if (grantIds.length === 0) return new Map();
-  const rows = await manyForOwner<GrantRow & { ended_by: GrantEndedBy | null; owner_kept_at: string | null; receipt_recorded_at: string | null; completed_recorded_at: string | null }>(referenceQueries.authGrantLifecycleListForOwner, personId, grantIds);
+  const rows = await manyForOwner<GrantRow & { ended_by: GrantEndedBy | null; ended_reason: GrantEndedReason | null; owner_kept_at: string | null; receipt_recorded_at: string | null; completed_recorded_at: string | null }>(referenceQueries.authGrantLifecycleListForOwner, personId, grantIds);
   const instructions = rows.flatMap((row) => row.instruction_id ?? []);
   const reports = instructions.length === 0 ? [] : await manyForOwner<RetainedReportRow>(
     referenceQueries.authGrantLifecycleListRetainedReportsForOwner, personId, instructions);
@@ -244,6 +249,7 @@ export async function readOwnerGrantLifecycles(
       read_state: readState,
       ended_at: endedAt,
       ended_by: readState === "revoked" ? row.ended_by : null,
+      ended_reason: readState === "revoked" ? row.ended_reason : null,
       disposition: instruction !== undefined ? "delete" : row.owner_kept_at ? "keep" : null,
       erasure: instruction === undefined ? null : {
         instruction_id: instruction.instructionId,

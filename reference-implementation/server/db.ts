@@ -3225,6 +3225,8 @@ function migrateGrantLifecycleReportTimes(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "pdpp_lifecycle_grants", "completed_recorded_at", "TEXT");
   // Who ended the grant. A grant that ended before this column has no recorded cause.
   addColumnIfMissing(raw, "pdpp_lifecycle_grants", "ended_by", "TEXT CHECK (ended_by IN ('owner', 'client', 'server'))");
+  // Why this server ended it. An earlier server ending has no recorded reason.
+  addColumnIfMissing(raw, "pdpp_lifecycle_grants", "ended_reason", "TEXT CHECK (ended_reason IN ('client_security_changed', 'person_access_ended', 'approval_not_completed'))");
   // When the owner answered that the app may keep the data. A deletion instruction, now or later, takes its place.
   addColumnIfMissing(raw, "pdpp_lifecycle_grants", "owner_kept_at", "TEXT");
 }

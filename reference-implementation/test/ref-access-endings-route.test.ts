@@ -165,7 +165,7 @@ test("receipt uses the committed owner row only, and an identical retry returns 
     assert.equal(scope, f.owner);
     assert.deepEqual(ids, ["one", "two"]);
     assert.equal(committed, true);
-    return new Map([["one", { read_state: "revoked", ended_at: requested_at, ended_by: "owner", erasure }]]);
+    return new Map([["one", { read_state: "revoked", ended_at: requested_at, ended_by: "owner", ended_reason: null, erasure }]]);
   };
   const request = { body: { action: "revoke", grant_ids: ["one", "two"], dispositions: { one: "delete", two: "keep" } } };
   for (let attempt = 0; attempt < 2; attempt += 1) {

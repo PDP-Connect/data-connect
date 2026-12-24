@@ -138,6 +138,7 @@ test("a failed mint can reopen the approval, but a code issuance failure leaves 
   let released = 0;
   let packageCreateCalls = 0;
   let revokedPackage: string | null = null;
+  let revokedReason: string | undefined;
   const sourceKey = hostedMcpSourceKey({ connectionId: null, connectorId: "connector_under_test" });
 
   mountAsAuthorize(app, {
@@ -229,8 +230,9 @@ test("a failed mint can reopen the approval, but a code issuance failure leaves 
     resolveOwnerSubjectId: async () => "owner_local",
     resolveIssuer: () => "http://as.example",
     resolvePublicUrl: () => "http://as.example",
-    revokeGrantPackage: async (id) => {
+    revokeGrantPackage: async (id, opts) => {
       revokedPackage = id;
+      revokedReason = opts?.endedReason;
     },
     selectionParsers: {
       parseHostedMcpSelections,
@@ -281,6 +283,7 @@ test("a failed mint can reopen the approval, but a code issuance failure leaves 
   assert.equal(packageCreateCalls, 2);
   assert.equal(released, 1, "the code issuance failure does not release the challenge");
   assert.equal(revokedPackage, "pkg_cleanup", "the created package is cleaned up after issue failure");
+  assert.equal(revokedReason, "approval_not_completed");
   assert.deepEqual(oauthErrors, [
     { code: "invalid_request", extras: { retryable: true }, message: "injected mint failure", status: 400 },
     { code: "server_error", extras: { retryable: false }, message: "Failed to issue authorization code for package", status: 500 },
