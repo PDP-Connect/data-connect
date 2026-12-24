@@ -36,15 +36,7 @@
  * Spec: `spec-collection-profile.md` — "Restart abandonment".
  */
 
-/** Terminal reasons that mean THE CONTROLLER died, not that the connector failed.
- *
- *  Keyed on terminal REASON, never on status: restart-killed runs are stored
- *  under two different statuses (`abandoned` and `failed`), so a status-based
- *  check silently misses a large share of them — 17 of 45 on this instance. */
-export const CONTROLLER_LIFECYCLE_TERMINAL_REASONS: ReadonlySet<string> = new Set([
-  "controller_terminated_before_run_finished",
-  "controller_restarted",
-]);
+import { RESTART_TERMINAL_REASONS } from "../lib/restart-reasons.ts";
 
 export interface RestartAbandonmentInput {
   /** Streams that are declared detail-coverage parents in the manifest. */
@@ -59,7 +51,7 @@ export interface RestartAbandonmentInput {
 
 /** True when the controller died rather than the connector reporting failure. */
 export function isControllerLifecycleAbandonment(terminalReason: string | null | undefined): boolean {
-  return typeof terminalReason === "string" && CONTROLLER_LIFECYCLE_TERMINAL_REASONS.has(terminalReason);
+  return typeof terminalReason === "string" && RESTART_TERMINAL_REASONS.has(terminalReason);
 }
 
 /**

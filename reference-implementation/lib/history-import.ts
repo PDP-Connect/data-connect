@@ -13,6 +13,11 @@
  * Pure: no I/O, no clock.
  */
 
+import {
+	CUT_WHILE_ASKING_REASON,
+	RESTART_TERMINAL_REASONS,
+} from "./restart-reasons.ts";
+
 /** The terminal fact of one succeeded forward run that left history to read. */
 export interface HistoryContinuationFact {
 	/** Records this run stored that were new or different; null when the server did not say what each save did. */
@@ -40,8 +45,6 @@ export interface HistoryImportRun {
 export interface HistoryImport {
 	/** The newest part, or a run for left-over details or one cut short since, asked a person for something: the next part is not started early. */
 	readonly askedPerson: boolean;
-	/** DataConnect went down under this source's last runs, so the part itself may be the cause: it is not started early. */
-	readonly cutShortAgain: boolean;
 	/** When the newest finished run of any kind ended (ms since the epoch). */
 	readonly endedAt: number;
 	/** The newest finished run only fetched left-over details. */
@@ -64,8 +67,6 @@ export const HISTORY_SAME_POSITION_RUNS = 3;
  * limit above because a real history can hold a long empty or already stored stretch.
  */
 export const HISTORY_NOTHING_NEW_RUNS = 10;
-/** Runs cut short by a restart before no part starts early: one is chance, a second may be the part's doing. */
-const HISTORY_CUT_SHORT_RUNS = 2;
 /** The tries one run may take, each its own row: the scheduler's default of two retries. */
 const TRIES_PER_RUN = 3;
 /**
@@ -120,34 +121,12 @@ export function readHistoryContinuation(
 	};
 }
 
-/** The reasons restart reconciliation writes on a run whose process died under it; none says anything about the source. */
-const CUT_SHORT_REASONS: ReadonlySet<string> = new Set([
-	"controller_restarted",
-	"controller_terminated_before_run_finished",
-	"orphaned_started_run",
-]);
-
-/** The reason written instead when that run was waiting for a person's answer: its own record of asking died with it. */
-const CUT_SHORT_WAITING_REASON =
-	"controller_terminated_while_awaiting_owner_interaction";
-
+/** DataConnect's process ended under this run. It says nothing about how far the history has come. */
 function cutShort(run: HistoryImportRun): boolean {
 	return (
 		run.status === "abandoned" ||
-		CUT_SHORT_REASONS.has(run.terminalReason ?? "")
+		RESTART_TERMINAL_REASONS.has(run.terminalReason ?? "")
 	);
-}
-
-/**
- * Whether restarts cut short two runs since the last forward run that succeeded. Only such a run shows that reading on
- * is safe, so a failed or cancelled run, or one for left-over details, changes nothing here.
- */
-export function cutShortAgain(runs: readonly HistoryImportRun[]): boolean {
-	const good = runs.findIndex(
-		(run) => run.status === "succeeded" && !run.recoveryOnly,
-	);
-	const since = good === -1 ? runs : runs.slice(0, good);
-	return since.filter(cutShort).length >= HISTORY_CUT_SHORT_RUNS;
 }
 
 /** Whether the newest `count` parts all fail `gotFurther`. Fewer than `count` parts is no evidence yet. */
@@ -163,13 +142,12 @@ function noneOfTheLast(
  * The import a source's newest runs describe, or null when none is under way: nothing is left, or the newest run
  * failed or was stopped by a person, and then its own words and the schedule's back-off apply.
  *
- * Runs DataConnect cut short by closing say nothing about how far the history has come and are passed over; they only
- * end the early starts (`cutShortAgain`).
+ * Runs DataConnect's own end cut short say nothing about how far the history has come and are passed over; when they
+ * hold the source back is `sourceHold`'s to say (lib/source-hold.ts).
  */
 export function historyImport(
 	runs: readonly HistoryImportRun[],
 ): HistoryImport | null {
-	const heldBack = cutShortAgain(runs);
 	const finished = runs.filter(
 		(run) => run.status !== "running" && run.status !== "skipped",
 	);
@@ -219,9 +197,8 @@ export function historyImport(
 	return {
 		askedPerson: sinceLatest.some(
 			(run) =>
-				run.askedPerson || run.terminalReason === CUT_SHORT_WAITING_REASON,
+				run.askedPerson || run.terminalReason === CUT_WHILE_ASKING_REASON,
 		),
-		cutShortAgain: heldBack,
 		endedAt,
 		lastWasRecovery: newest.recoveryOnly,
 		running: runs.some((run) => run.status === "running"),

@@ -189,3 +189,14 @@ test("an ordinary connector failure still anchors the schedule, so back-off is n
     "a genuine failure one second ago must still hold the schedule; only restart-ended runs are excluded"
   );
 });
+
+// ─── (4) a clock that was set back must not stop a source ───────────────────
+
+test("a last run dated in the future does not hold the source until the clock catches up", async () => {
+  const tomorrow = NOW + 24 * 60 * 60 * 1000;
+  const runtime = freshRuntime();
+  runtime.lastRunTime.set(CONNECTOR_ID, tomorrow);
+  const governor = makeGovernor(runtime, { getLastSuccessfulRunAt: () => new Date(tomorrow).toISOString() });
+
+  assert.equal((await governor.evaluateBackoffDispatch(schedule(), NOW)).eligible, true);
+});
