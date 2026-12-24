@@ -4490,14 +4490,13 @@ function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMo
   let scanned = 0;
 
   for (const pass of passes) {
+    const columns = pass.selectParts.join(", ");
+    const sortAt = paginated?.sortAtSql ? `, ${paginated.sortAtSql} AS sort_at` : "";
+    const visible = `SELECT ${columns}${sortAt} FROM records WHERE ${whereParts.join(" AND ")}`;
     // LIMIT -1 keeps the inner SELECT apart: SQLite would merge it into the outer one and compute `sort_at` at each use.
-    const visible = paginated?.sortAtSql
-      ? `(SELECT ${pass.selectParts.join(", ")}, ${paginated.sortAtSql} AS sort_at
-           FROM records WHERE ${whereParts.join(" AND ")} LIMIT -1) WHERE 1`
-      : `records WHERE ${whereParts.join(" AND ")}`;
     const sql = `
-      SELECT ${pass.selectParts.join(", ")}
-      FROM ${visible} ${pass.seekSql}
+      ${sortAt ? `SELECT ${columns} FROM (${visible} LIMIT -1) WHERE 1` : visible}
+      ${pass.seekSql}
       ORDER BY ${pass.orderByParts.join(", ")}
       LIMIT ?
     `;
