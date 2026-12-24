@@ -19,6 +19,7 @@
     ]
   },
   "absentCapabilities": {
+    "lifecycle-query-limit": {"source": "The lifecycle route (server/routes/as-grant-lifecycle.ts) has no limiter. The limits in the server are on client registration and on the owner signing in."},
     "browser-cross-origin": {
       "source": "repo:reference-implementation/server/index.ts; the server registers no CORS handling and no route answers with access-control-allow-origin, so a web page on another origin cannot read it. Its web console is served from the same origin."
     },

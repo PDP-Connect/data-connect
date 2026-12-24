@@ -1,6 +1,6 @@
 {
   "format": "pdpp-regression-baseline/1",
-  "suite": {"revision":"7c20c4c773318debdd04939d951a2e47a603be7b"},
+  "suite": {"revision":"d3a0e2c556e4b600dd12e61b1eb8675a6fb7e259"},
   "spec": {"sha256":"176e0a2c1fd6a0e8cd5d13185d11172bb2ed315de256b8bf06505ef9b8bd6297"},
   "records": [
     {"role":"authorization-server","id":"4.2-3","verdict":"pass"},

@@ -5,7 +5,7 @@
   "subject": {
     "id": "data-connect",
     "pins": {
-      "suite": "7c20c4c773318debdd04939d951a2e47a603be7b",
+      "suite": "d3a0e2c556e4b600dd12e61b1eb8675a6fb7e259",
       "product": "3bd3df8b3a76b3e83fe26a4240b705918c3ff652"
     }
   },
@@ -160,6 +160,9 @@
   "noExpiryWords": [
     "Until you remove it"
   ],
+  "singleStoreNoReplica": {
+    "source": "One database holds grants, endings, tokens and owner sessions: one PostgreSQL pool on one address (server/postgres-storage.ts) or one SQLite file. There is no read replica setting. Token checks (server/auth-middleware.ts) and owner sessions (server/stores/owner-session-store.ts) are read from it on each request. New tokens kept in memory for delivery and cached client descriptions decide neither."
+  },
   "detectedRestorePaths": [],
   "minimumRefusal": { "source": "pdpp-conformance-alternate", "record": "first" },
   "seed": {
