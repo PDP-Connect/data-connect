@@ -1457,6 +1457,76 @@ for (const effectType of ["DETAIL_GAP", "DETAIL_COVERAGE"] as const) {
   });
 }
 
+const COMPLETE_REPORT = {
+  considered: 2,
+  covered: 2,
+  hydrated_keys: [],
+  reference_only: true,
+  required_keys: [],
+  state_stream: "messages",
+  stream: "messages",
+  type: "DETAIL_COVERAGE",
+};
+
+async function runWithDetailCoverage(report: Record<string, unknown>) {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const fixture = await writeFixtureConnector({
+      script: `
+        process.stdout.write(JSON.stringify({ type: "RECORD", stream: "messages", key: "m-1",
+          data: { id: "m-1" }, emitted_at: "2026-12-24T00:00:00Z" }) + "\\n");
+        process.stdout.write(JSON.stringify(${JSON.stringify(report)}) + "\\n");
+        process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 1 }) + "\\n");
+      `,
+    });
+    const result = await runCollectorConnector({
+      baseUrl: harness.url,
+      connector: {
+        args: [fixture],
+        artifactDigest: `sha256:${"b".repeat(64)}`,
+        command: "node",
+        connector_id: "fixture-detail-report",
+        manifestFingerprint: "a".repeat(64),
+        ...RUN_COVERAGE_DECLARATION,
+        runCoverageVersion: 1,
+        runtime_requirements: { bindings: {} },
+        streams: ["messages"],
+      },
+      deviceId: "device-1",
+      deviceToken: "device-token",
+      executionRoot: TEST_EXECUTION_ROOT,
+      queuePath: await tempQueuePath(),
+      sourceInstanceId: "src-detail-report",
+    });
+    return { result, terminalFacts: harness.terminalCommits[0]?.terminal_facts };
+  } finally {
+    await harness.close();
+  }
+}
+
+// Claude Code and Codex send this report since December 2026, once for each stream they read completely.
+test("runCollectorConnector continues after a DETAIL_COVERAGE report with nothing missing", async () => {
+  const { result, terminalFacts } = await runWithDetailCoverage(COMPLETE_REPORT);
+  assert.equal(result.done?.status, "succeeded");
+  assert.equal(result.recordsQueued, 1);
+  assert.deepEqual(terminalFacts, [], "the connector's own report is not proof of complete coverage");
+});
+
+for (const [what, change] of [
+  ["a gap", { gap_keys: ["a"], required_keys: ["a"], hydrated_keys: ["a"] }],
+  ["an unaccounted key", { required_keys: ["a"] }],
+  ["fewer items covered than weighed", { covered: 1 }],
+  ["no covered count", { covered: undefined }],
+] as const) {
+  test(`runCollectorConnector stops on a DETAIL_COVERAGE report with ${what}`, async () => {
+    await assert.rejects(runWithDetailCoverage({ ...COMPLETE_REPORT, ...change }), /unsupported DETAIL_COVERAGE/u);
+  });
+}
+
+test("runCollectorConnector stops on a DETAIL_COVERAGE report for a stream it did not request", async () => {
+  await assert.rejects(runWithDetailCoverage({ ...COMPLETE_REPORT, stream: "files" }), /outside its requested streams/u);
+});
+
 for (const effectType of ["DETAIL_GAP", "DETAIL_COVERAGE"] as const) {
   test(`runCollectorConnector rejects a valid concrete ${effectType} before terminal coverage`, async () => {
     const harness = await startCollectorHarness({ priorState: {} });

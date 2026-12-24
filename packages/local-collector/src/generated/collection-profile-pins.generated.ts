@@ -22,10 +22,10 @@ export const COLLECTION_PROFILE_PINS: readonly CollectionProfilePin[] = Object.f
   {
     "connectorId": "codex",
     "connectorKey": "codex",
-    "version": "0.3.26",
-    "digest": "sha256:c8d64cb29c69ebaccb5508bb7ca04ee78a1e9cfd5aadbead0a20dc102e4ca5d4",
-    "profileSha256": "sha256:1b35e10ae848c1102cc78adcbbc4429b929085b2643cba3b98a128dc093cbb54",
-    "entrypointSha256": "sha256:cf3929e638ca920bb4edbab726356dce1ff55205de045d64b60945278856a2ac"
+    "version": "0.3.28",
+    "digest": "sha256:41e5317edef56698dc58795cee70fb1ae90d96ffbcac1ee049f8a284e8f5d2a9",
+    "profileSha256": "sha256:6f4499c1cd9aa860a5ead7fd06bfefbb563caba9c96c836cb15030136ad54ffa",
+    "entrypointSha256": "sha256:bd828677f83c8b3853b4bc7d4e39ab1cb7e7807b981cd34186e0accddd08f207"
   },
   {
     "connectorId": "google-takeout",

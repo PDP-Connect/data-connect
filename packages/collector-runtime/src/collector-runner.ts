@@ -1464,6 +1464,27 @@ function assertValidStreamEvidence(
   }
 }
 
+/**
+ * Whether a DETAIL_COVERAGE report says that every item it weighed is covered.
+ *
+ * Such a report asks nothing of the collector, so the run continues, and it
+ * adds no proof of its own. A report with a gap, an unaccounted key or a
+ * shortfall must hold back the cursor or store a gap. The collector can do
+ * neither, so that report still stops the run.
+ */
+function reportsNothingMissing(message: Extract<EmittedMessage, { type: "DETAIL_COVERAGE" }>): boolean {
+  if (!(Array.isArray(message.required_keys) && Array.isArray(message.hydrated_keys))) {
+    return false;
+  }
+  const hydrated = new Set(message.hydrated_keys.map(String));
+  return (
+    message.reference_only === true &&
+    (message.gap_keys ?? []).length === 0 &&
+    message.required_keys.every((key) => hydrated.has(String(key))) &&
+    message.considered === message.covered
+  );
+}
+
 function buildTypedTerminalCoverageFacts(input: {
   connector: CollectorRunConfig["connector"];
   done: Extract<EmittedMessage, { type: "DONE" }> | null;
@@ -1762,6 +1783,12 @@ async function streamConnectorIntoOutbox(
         throw new Error(`${input.config.connector.connector_id} emitted SKIP_RESULT outside its requested streams`);
       }
       skipCountByStream.set(message.stream, (skipCountByStream.get(message.stream) ?? 0) + 1);
+      return;
+    }
+    if (message.type === "DETAIL_COVERAGE" && reportsNothingMissing(message)) {
+      if (!inScopeStreams.has(message.stream)) {
+        throw new Error(`${input.config.connector.connector_id} emitted DETAIL_COVERAGE outside its requested streams`);
+      }
       return;
     }
     if (message.type === "DETAIL_GAP" || message.type === "DETAIL_COVERAGE") {

@@ -288,10 +288,11 @@ async function withJourney(run: (journey: Journey) => Promise<void>): Promise<vo
     rsPort: 0,
   });
   const asUrl = `http://localhost:${server.asPort}`;
-  __setLocalCollectorReleaseForTest(CONNECTOR_ID, SERVER_RELEASE);
   try {
     const cookie = await ownerSessionCookie(asUrl);
     const enrolled = await enrollLaptop(asUrl, cookie);
+    // Pairing stores the shipped manifest, so the fixture release takes effect after it.
+    __setLocalCollectorReleaseForTest(CONNECTOR_ID, SERVER_RELEASE);
     registerFixtureManifest(enrolled.connector_instance_id, PROFILE);
     await run({ asUrl, childPath, cookie, dir, enrolled, queuePath: join(dir, "outbox.sqlite") });
   } finally {

@@ -214,8 +214,8 @@ for (const declared of [true, false]) {
     const profile = (...args: Parameters<typeof manifest>) => {
       const value = manifest(...args) as Record<string, unknown>;
       if (declared) return value;
-      const { source_declaration: _declaration, ...legacy } = value;
-      return { ...legacy, source: { id: `https://fixtures.pdpp.test/sources/${KEY}` } };
+      delete value.source_declaration;
+      return { ...value, source: { id: `https://fixtures.pdpp.test/sources/${KEY}` } };
     };
     await registerConnector(profile(KEY, "append_only", ["retired"]));
     pin(KEY, profile(KEY, "mutable_state", ["added"]));
