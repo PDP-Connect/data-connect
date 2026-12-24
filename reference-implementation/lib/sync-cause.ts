@@ -53,7 +53,7 @@ export function isSignInPageUnexpected(code: unknown, message: unknown): boolean
     /waiting for locator\(\s*input\[name=["']memberId["']\]/i.test(message);
 }
 
-export interface SyncCause { /** The viewer, who owns the run, stopped it: pages say "You stopped it", never a neutral "was stopped". */ stoppedByYou?: true; /** A known sign-in entry field was never shown: not a rejected credential, and the saved sign-in was not tried. */ signInPageUnexpected?: true; /** The data source gave a reason and DataConnect has no words for it. */ unrecognised?: true; /** That reason as a bounded identifier, when the connector's `code` is one (a message is never shown, even one that looks like an identifier). The only form shown, in the folded details; free text is never shown. */ reasonGiven?: string; /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** It refused the credential and the source says a retry may do: `refusedDetails` decides whether the retry or the details come first. */ refusedButRetryable?: true; /** The service asked for a new sign-in and gave no more specific reason. */ newSignInAsked?: true; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
+export interface SyncCause { /** The viewer, who owns the run, stopped it: pages say "You stopped it", never a neutral "was stopped". */ stoppedByYou?: true; /** A known sign-in entry field was never shown: not a rejected credential, and the saved sign-in was not tried. */ signInPageUnexpected?: true; /** The data source gave a reason and DataConnect has no words for it. */ unrecognised?: true; /** That reason as a bounded identifier, when the connector's `code` is one (a message is never shown, even one that looks like an identifier). The only form shown, in the folded details; free text is never shown. */ reasonGiven?: string; /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Enter the key again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** It refused the credential and the source says a retry may do: `refusedDetails` decides whether the retry or the details come first. */ refusedButRetryable?: true; /** The service asked for a new sign-in and gave no more specific reason. */ newSignInAsked?: true; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
 /** Said after a failure when the next scheduled check will run the sync again. One wording for every page. */
 export const TRY_AGAIN_AT_NEXT_CHECK = "DataConnect will try again at the next check.";
 /** Said when a failed or paused sync retries by itself; `coming` is an optional " in 20 minutes". One wording for the backed-off row and the busy-sync words. */
@@ -289,8 +289,10 @@ const STOP_CODES: Record<string, WordedStop> = {
   connector_declaration_faulty: STOPS.faultyConnector,
 };
 
-/** Who is reading. Only the run's owner can stop a run, so a Stop is "yours" only when the viewer is known to be that owner. */
-export interface SyncCauseViewer {
+/** What the page knows about the source and its reader. Only the run's owner can stop a run, so a Stop is "yours" only when the viewer is known to be that owner. */
+export interface SyncCauseContext {
+  /** The kind of the secret the source saved (the row's `credential_kind`). Absent means a sign-in: no page names a key it does not know of. */
+  credentialKind?: string | null;
   /** True only when the caller knows the viewer owns the run. Absent means neutral words, as for an admin reading a member's history. */
   viewerIsRunOwner?: boolean;
 }
@@ -400,8 +402,29 @@ function reportsRetryable(connectorError: unknown): boolean {
   return Boolean(error) && typeof error === "object" && !Array.isArray(error) && (error as { retryable?: unknown }).retryable === true;
 }
 
+/** The one rule for what a source saved: a username and password is a sign-in, any other saved secret is a key. */
+export function isSavedKey(credentialKind: string | null | undefined): boolean {
+  return Boolean(credentialKind) && credentialKind !== "username_password";
+}
+
+/** The person's step is the source's saved key or sign-in, so the action goes to its repair and no sync can end the stop. */
+export function repairsSignIn(cause: Pick<SyncCause, "action">): boolean {
+  return cause.action === "Sign in again" || cause.action === "Enter the key again";
+}
+
+/**
+ * The cause of a stop, in the words and with the step every page shows. A saved key cannot be "signed in" with again, so
+ * however a source refuses one, the sentence and the step name the key.
+ */
+export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, context: SyncCauseContext = {}): SyncCause {
+  const cause = causeOf(evidence, name, context);
+  if (cause.action !== "Sign in again" || !isSavedKey(context.credentialKind)) return cause;
+  const refused = cause.credentialRejected === true || cause.newSignInAsked === true;
+  return { ...cause, action: "Enter the key again", ...(refused ? { credentialRejected: true, sentence: `${name} didn’t accept the key.` } : {}) };
+}
+
 /** Stored evidence only. Raw text selects an authored sentence; it is never displayed. */
-export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner = false }: SyncCauseViewer = {}): SyncCause {
+function causeOf(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner = false }: SyncCauseContext): SyncCause {
   const values: string[] = [evidence.reason ?? "", evidence.error ?? ""];
   function visit(value: unknown, depth: number) {
     if (depth > 4 || !value) return;

@@ -508,9 +508,10 @@ export function sourceWorkItemFromConnector(connector: RefConnectorSummary): Sou
 
   const run = connector.last_run;
   if (run?.status === "failed" && (connector.source_work === "needs_owner" || connector.source_work === "system_issue")) {
-    const cause = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, connectorLabel(connector));
-    // A cause that needs the person is said here too, unless the server already names the person's step.
-    const saysCause = !cause.known || (cause.needsPerson && !primaryOwnerSatisfiableAction(connector.rendered_verdict));
+    const cause = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, connectorLabel(connector), { credentialKind: connector.credential_kind });
+    // A cause that needs the person is said here too, unless the server already names the person's step. The server's step
+    // is always "reconnect", which a saved key has no way to do, so a refused key is said here in every case.
+    const saysCause = !cause.known || cause.action === "Enter the key again" || (cause.needsPerson && !primaryOwnerSatisfiableAction(connector.rendered_verdict));
     if (saysCause) return itemFromConnector(connector, connector.source_work === "needs_owner" ? "needsOwner" : "systemIssue", {
       actionLabel: cause.known ? cause.action : RETRY_AFTER_FAILURE_LABEL,
       statusLabel: connector.source_work === "needs_owner" ? needsYouInSentence : "has a sync issue",

@@ -956,7 +956,7 @@ export function ConnectorPageView({
   // The Schedule section reads this page's own schedule; do not promise cadence when that read failed.
   const answerSource = model.scheduleError ? source : { ...source, schedule: model.schedule };
   // One input for the status words and the sentence above the sections, so both read the same schedule fact.
-  const statusOptions = { language, now: renderedAt, offset, zone, serviceName, updateReady, viewerCanUpdateConnectors, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
+  const statusOptions = { language, now: renderedAt, offset, zone, serviceName, updateReady, viewerCanUpdateConnectors, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[] };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   // The status words decide whether any manual start is offered; this page adds none of its own against them.
   const scheduleSyncAvailable = !restoring && connectionPrimaryAction?.kind === "reattach_schedule" && primaryAction.kind === "sync" && !manualStartWithheld(source);
@@ -1331,7 +1331,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
                       <li className="text-sm" key={sync.run_id}>
                         <span>{sourceDateLabel(sync.first_at, zone, language, Date.parse(now)) ?? "Time unavailable"}: </span>
                         {typeof sync.event_count === "number" ? <span>{formatCount(sync.event_count, language)} events. </span> : null}
-                        {sync.failure_reason ? <>{resolveSyncCause({ reason: sync.failure_reason }, displayName).sentence} Code: <code className="break-words font-mono text-xs">{sync.failure_reason}</code></> : null}
+                        {sync.failure_reason ? <>{resolveSyncCause({ reason: sync.failure_reason }, displayName, { credentialKind: model.source.credential_kind }).sentence} Code: <code className="break-words font-mono text-xs">{sync.failure_reason}</code></> : null}
                       </li>
                     ))}
                   </ul> : null}

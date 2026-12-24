@@ -62,7 +62,7 @@ async function pagesSay(): Promise<{ row: Answer; work: Work; group: string | un
   const source = (await listConnectorSummaries(null, { scope: personScopeFromCheckedSubject("owner_local", "owner_session") })).find((entry) => entry.connection_id === CONNECTION);
   const { sourceAnswer } = await import(new URL("source-status-words.ts", consoleLib).href) as { sourceAnswer: (source: unknown, options: object) => Answer };
   const { sourceWorkFromConnectors } = await import(new URL("source-actionability.ts", consoleLib).href) as { sourceWorkFromConnectors: (sources: unknown[]) => Work };
-  return { row: sourceAnswer(source, { now: new Date("2026-12-24T19:05:00.000Z"), credentialKind: "personal_access_token" }), work: sourceWorkFromConnectors([source]), group: source?.source_work };
+  return { row: sourceAnswer(source, { now: new Date("2026-12-24T19:05:00.000Z") }), work: sourceWorkFromConnectors([source]), group: source?.source_work };
 }
 
 async function finishRun(runId: string, at: string, data: Record<string, unknown> | null) {
@@ -92,16 +92,16 @@ test("a YNAB source with a wrong key stands under Needs you on both pages, and l
   await finishRun("run_good", "2026-12-24T18:00:00.000Z", null);
 
   // From connector 0.3.43 the refusal is a sentence plus the hint; before it, the bare code and no hint.
-  for (const [index, [error, words, technical]] of ([
-    [{ connector_error_message: "YNAB did not accept the access token, so add a new one.", connector_error_recovery_hint: "refresh_credentials" }, "YNAB asked for a new key.", "YNAB didn’t let DataConnect in. Signing in again may help."],
-    [{ connector_error_message: "ynab_auth_failed" }, "YNAB no longer accepts the saved key.", "YNAB didn’t accept the sign-in."],
-  ] as const).entries()) {
+  for (const [index, error] of [
+    { connector_error_message: "YNAB did not accept the access token, so add a new one.", connector_error_recovery_hint: "refresh_credentials" },
+    { connector_error_message: "ynab_auth_failed" },
+  ].entries()) {
     await finishRun(`run_refused_${index}`, `2026-12-24T18:1${index}:00.000Z`, { ...error, connector_error_retryable: false, reason: "connector_reported_failed" });
     const refused = await pagesSay();
-    assert.equal(refused.row.words, words);
+    assert.equal(refused.row.words, "YNAB didn’t accept the key.");
     assert.equal(refused.row.needsYou, true);
     assert.equal(refused.group, "needs_owner");
-    assert.deepEqual(refused.work.needsOwner.map(({ what, actionLabel }) => [what, actionLabel]), [[technical, "Sign in again"]]);
+    assert.deepEqual(refused.work.needsOwner.map(({ what, actionLabel }) => [what, actionLabel]), [["YNAB didn’t accept the key.", "Enter the key again"]]);
     assert.equal(refused.work.systemIssues.length, 0);
   }
 

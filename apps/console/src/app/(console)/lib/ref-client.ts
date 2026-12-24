@@ -886,6 +886,8 @@ export interface RefConnectorSummary {
   revoked_at?: string | null;
   schedule: RefSchedule | null;
   source_binding_kind?: string | null;
+  /** What the connection saved to sign in with ("api_key", "username_password"). Null or absent: nothing saved, or an older server. */
+  credential_kind?: string | null;
   /**
    * The connection's source kind and non-secret source-binding kind. Owner
    * surfaces route repair BINDING-FIRST: a browser-session binding
