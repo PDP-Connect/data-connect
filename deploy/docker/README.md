@@ -371,7 +371,7 @@ To change a setting and keep the version, name the version you have, for example
 
 **The first start after an upgrade can take longer.** The app does not answer
 while the server prepares the database. A database of 120 GB needed between half a
-minute and a minute and a half; a slow disk needs more. Let it finish, and follow it
+minute and two minutes; a slow disk can need more. Let it finish, and follow it
 with `docker logs -f pdpp` (Compose: `docker compose logs -f`). After about three
 minutes Compose can show the container as "unhealthy" although the work goes on: do
 not stop it for that. If it is stopped, it continues at the next start.
