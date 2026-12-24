@@ -15,7 +15,7 @@
     "8.L2002b"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "For an owner's token the server lists each active connection of that person, with the source's ID, the owner's own handle and the stored ID (reference-implementation/server/pairwise-as-bindings.ts:347-393). A connection whose connector declares no source has no source ID, so it is left out, and the server writes that to its log (reference-implementation/server/pairwise-as-logging.ts:101-108). A connection whose source cannot be worked out because of an error is left out and logged as well.",
+  "statement": "For an owner's token the server lists each active connection of that person, with the source's ID, the owner's own handle and the stored ID (reference-implementation/server/pairwise-as-bindings.ts:347-393). A connection whose connector declares no source has no source ID, so it is left out, and the server writes that to its log (reference-implementation/server/pairwise-as-logging.ts:101-108). A connection whose source cannot be worked out because of an error is left out and logged as well. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

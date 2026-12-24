@@ -15,7 +15,7 @@
     "6.R1030-2"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "When the app gives no name, the review says \"An app that gave no name, with the ID\" and the app's `client_id` (reference-implementation/vendor/display/src/identity/approval-words.ts:407). A name the app gives is shown as the app's own statement (\"Says it is …\"), or with the domain it was verified at, or as set up on this server.",
+  "statement": "When the app gives no name, the review says \"An app that gave no name, with the ID\" and the app's `client_id` (reference-implementation/vendor/display/src/identity/approval-words.ts:407). A name the app gives is shown as the app's own statement (\"Says it is …\"), or with the domain it was verified at, or as set up on this server. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

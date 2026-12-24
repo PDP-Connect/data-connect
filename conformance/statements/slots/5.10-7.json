@@ -15,7 +15,7 @@
     "5.10-7"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The approval page is built as text on the server, and values from a declaration are put into it through one escape function that replaces `&`, `<`, `>` and both quote characters (reference-implementation/server/hosted-ui.ts:102-110). The console shows them as React text, never as raw HTML.",
+  "statement": "The approval page is built as text on the server, and values from a declaration are put into it through one escape function that replaces `&`, `<`, `>` and both quote characters (reference-implementation/server/hosted-ui.ts:102-110). The console shows them as React text, never as raw HTML. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

@@ -15,7 +15,7 @@
     "7.23-33"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "With SQLite the durability text says: \"If that disk or computer is lost, these records are lost unless you have a backup.\" It makes no claim that they survive the loss of the disk (reference-implementation/server/access-history-durability.ts:6-25).",
+  "statement": "With SQLite the durability text says: \"If that disk or computer is lost, these records are lost unless you have a backup.\" It makes no claim that they survive the loss of the disk (reference-implementation/server/access-history-durability.ts:6-25). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

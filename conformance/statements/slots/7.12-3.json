@@ -15,7 +15,7 @@
     "7.12-3"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The keep choice says: \"<app> may keep the data it already has and use it only for the approved purpose. You can ask it to delete that data at any time.\" and \"This covers everything it received under this access, also data that a new, narrower access leaves out.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:827-847).",
+  "statement": "The keep choice says: \"<app> may keep the data it already has and use it only for the approved purpose. You can ask it to delete that data at any time.\" and \"This covers everything it received under this access, also data that a new, narrower access leaves out.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:837-857). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

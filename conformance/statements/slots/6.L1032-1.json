@@ -15,7 +15,7 @@
     "6.L1032-1"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "An app is treated as verified only when the server checked its domain or the operator set it up or vouches for it. For any other app the review says \"Says it is <name>.\", or that the app gave no name, and shows the warning \"Approve only if you started this yourself a moment ago.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:399-435). It shows no badge with the words \"unverified app\"; the page marks such an app as `unverified` for programs only (reference-implementation/server/routes/as-consent-ui-helpers.ts:1677). The review of one source and of several use the same function.",
+  "statement": "An app is treated as verified only when the server checked its domain or the operator set it up or vouches for it. For any other app the review says \"Says it is <name>.\", or that the app gave no name, and shows the warning \"Approve only if you started this yourself a moment ago.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:399-435). It shows no badge with the words \"unverified app\"; the page marks such an app as `unverified` for programs only (reference-implementation/server/routes/as-consent-ui-helpers.ts:1677). The review of one source and of several use the same function. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

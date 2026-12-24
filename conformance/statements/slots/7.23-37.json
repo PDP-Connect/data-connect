@@ -15,7 +15,7 @@
     "7.23-37"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "DataConnect does not compact resolved history into terminal records. A grant's history row holds IDs, times, the status and the owner's answer (reference-implementation/server/grant-lifecycle-schema.ts:10-31). The grant itself holds the approved terms, which can list record IDs (reference-implementation/server/db.ts:1023-1038). When an app reports that it keeps some data, the server stores the reason and the extent in the app's own words (reference-implementation/server/grant-lifecycle-schema.ts:33-43). The server puts no content of a record in any of these.",
+  "statement": "DataConnect does not compact resolved history into terminal records. A grant's history row holds IDs, times, how the access ended, who ended it, and when the owner let the app keep the data (reference-implementation/server/grant-lifecycle-schema.ts:10-31). The grant itself holds the approved terms, which can list record IDs (reference-implementation/server/db.ts:1023-1038). When an app reports that it keeps some data, the server stores the reason and the extent in the app's own words and does not check them (reference-implementation/server/grant-lifecycle-schema.ts:34-44). The server itself puts no content of a record in any of these. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

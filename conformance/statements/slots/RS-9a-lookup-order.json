@@ -15,7 +15,7 @@
     "RS-9a-lookup-order"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "An app's `filter[...]` parameter under a grant that names no filter fields is refused from the grant alone, before the server reads the stream's current declaration (reference-implementation/server/routes/rs-read.ts:259-266, reference-implementation/server/record-filters.ts:97-122).",
+  "statement": "An app's `filter[...]` parameter under a grant that names no filter fields is refused from the grant alone, before the server reads the stream's current declaration (reference-implementation/server/routes/rs-read.ts:259-266, reference-implementation/server/record-filters.ts:97-122). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

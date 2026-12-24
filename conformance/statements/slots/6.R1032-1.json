@@ -15,7 +15,7 @@
     "6.R1032-1"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The review shows a positive trust signal in words beside the app's name: \"set up on this server\" for an app the operator set up or vouches for, otherwise \"verified at\" and the domain for an app whose domain was checked. An app with both shows the first. Any other app gets the warning for an app that is not verified (reference-implementation/vendor/display/src/identity/approval-words.ts:418-424; reference-implementation/server/routes/as-consent-ui-helpers.ts:1636).",
+  "statement": "The review shows a positive trust signal in words beside the app's name: \"set up on this server\" for an app the operator set up or vouches for, otherwise \"verified at\" and the domain for an app whose domain was checked. An app with both shows the first. Any other app gets the warning for an app that is not verified (reference-implementation/vendor/display/src/identity/approval-words.ts:418-424; reference-implementation/server/routes/as-consent-ui-helpers.ts:1636). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

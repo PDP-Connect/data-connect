@@ -15,7 +15,7 @@
     "6.R1034-1"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The server fetches a logo only for an app it trusts: one with a verified domain, or one the operator registered whose logo is on its own domain or on a list the operator set (reference-implementation/server/client-trust-registry.ts:270-304). The review then shows the server's own copy, never the app's address. Every other app gets a letter in place of a logo (reference-implementation/server/routes/as-consent-ui-helpers.ts:942-959).",
+  "statement": "The server fetches a logo only for an app it trusts: one with a verified domain, or one the operator registered whose logo is on its own domain or on a list the operator set (reference-implementation/server/client-trust-registry.ts:270-304). The review then shows the server's own copy, never the app's address. Every other app gets a letter in place of a logo (reference-implementation/server/routes/as-consent-ui-helpers.ts:942-959). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

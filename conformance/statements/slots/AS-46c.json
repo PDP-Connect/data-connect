@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "AS-46c",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2562,
+    "coreText": "In a narrowing flow, states the effect of each disposition as [Grant narrowing](#grant-narrowing) defines.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-46c"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "To narrow an app's access, the owner ends the old access and approves a new, narrower one: the server saves the answer in the same change that ends the old access (reference-implementation/operations/as-grant-revoke/index.ts:59-69). At that ending, the keep choice says that the app may keep what it already has for the approved purpose only, \"also data that a new, narrower access leaves out\", that the owner can ask it to delete that data at any time, that it may not pass the data on except to services that work for it, and what its retention limit is. The delete choice says that the request covers all data the app received under this access, names the copies that may remain, and states how the request reaches the app, the 30 days, what holds if this server never answers again, and that none of this proves a deletion (reference-implementation/vendor/display/src/identity/approval-words.ts:837-865, reference-implementation/vendor/display/src/identity/approval-words.ts:799-811). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

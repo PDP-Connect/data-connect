@@ -15,7 +15,7 @@
     "AS-11a"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "Stream, field and view names, and the form of record IDs, are checked against the retained declaration before a grant is made (reference-implementation/server/core-source-authorization.ts:207-236; reference-implementation/server/core-source-authorization.ts:245-267; reference-implementation/server/core-source-authorization.ts:414). A selection that fails gives no grant.",
+  "statement": "Stream, field and view names, and the form of record IDs, are checked against the retained declaration before a grant is made (reference-implementation/server/core-source-authorization.ts:207-236; reference-implementation/server/core-source-authorization.ts:245-267; reference-implementation/server/core-source-authorization.ts:414). A selection that fails gives no grant. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

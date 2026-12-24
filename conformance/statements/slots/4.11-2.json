@@ -15,7 +15,7 @@
     "4.11-2"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "DataConnect issues one kind of owner token, for everything one person has on this server: the function that issues it takes the person and no source, connection or operation (reference-implementation/server/auth.ts:16117-16121). Each owner read takes only the active connections of the person the token was issued to (reference-implementation/server/records.ts:8983-9013). A linked record is returned only from those connections, and no client grant is made for it.",
+  "statement": "DataConnect issues one kind of owner token, for everything one person has on this server: the function that issues it takes the person and no source, connection or operation (reference-implementation/server/auth.ts:16293-16297). Each owner read takes only the active connections of the person the token was issued to (reference-implementation/server/records.ts:8993-9023). A linked record is returned only from those connections, and no client grant is made for it. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

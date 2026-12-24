@@ -15,7 +15,7 @@
     "AS-11c"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "For a stream with a compound key, each entry of `resources` must be the exact minified JSON array of non-empty strings with the declared number of parts (reference-implementation/server/record-key.ts:9-21). For a simple key the entry is taken as it is. No entry is percent-decoded (reference-implementation/server/core-source-authorization.ts:245-267).",
+  "statement": "For a stream with a compound key, each entry of `resources` must be the exact minified JSON array of non-empty strings with the declared number of parts (reference-implementation/server/record-key.ts:9-21). For a simple key the entry is taken as it is. No entry is percent-decoded (reference-implementation/server/core-source-authorization.ts:245-267). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

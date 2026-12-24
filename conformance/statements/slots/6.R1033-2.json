@@ -15,7 +15,7 @@
     "6.R1033-2"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "For a verified domain the review says only \"verified at\" and the name of the site whose identity document the server fetched and checked; when the app sends the person back to another place, it names that place too (reference-implementation/vendor/display/src/identity/approval-words.ts:419-422). It says nothing about the app's conduct, its use of data or a review by the operator.",
+  "statement": "For a verified domain the review says only \"verified at\" and the name of the site whose identity document the server fetched and checked; when the app sends the person back to another place, it names that place too (reference-implementation/vendor/display/src/identity/approval-words.ts:419-422). It says nothing about the app's conduct, its use of data or a review by the operator. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

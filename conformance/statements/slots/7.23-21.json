@@ -15,7 +15,7 @@
     "7.23-21"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The server has no function that makes a grant active again from a backup. If the operator restores an older database, the server does not notice it, and a grant that ended after that backup is active again. The durability text tells the owner so (reference-implementation/server/access-history-durability.ts:6-25).",
+  "statement": "The server has no function that makes a grant active again from a backup. If the operator restores an older database, the server does not notice it, and a grant that ended after that backup is active again. The durability text tells the owner so (reference-implementation/server/access-history-durability.ts:6-25). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

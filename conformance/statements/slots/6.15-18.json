@@ -15,7 +15,7 @@
     "6.15-18"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The decision whether a minimum is met reads only the minimum and the fields and dates of the selection (reference-implementation/server/core-source-authorization.ts:356-372). It has no access to records, collection status or completeness.",
+  "statement": "The decision whether a minimum is met reads only the minimum and the fields and dates of the selection (reference-implementation/server/core-source-authorization.ts:356-372). It has no access to records, collection status or completeness. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",
