@@ -22,10 +22,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { registerConnector } from "../server/auth.ts";
-import { closeDb, initDb } from "../server/db.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { ingestRecord, queryRecords } from "../server/records.ts";
+import { sortInstant } from "../server/sort-instant.ts";
 import {
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
@@ -352,3 +353,32 @@ if (POSTGRES_URL) {
     // skipped: no PostgreSQL test database in this profile
   });
 }
+
+test("a page in date order computes each record's date key once on SQLite", async () => {
+  // Every page reads the whole stream, so a key computed at each use makes a large stream several times slower.
+  initDb(":memory:");
+  try {
+    const rows = Array.from({ length: 40 }, (_, index) => ({
+      id: `r${String(index).padStart(2, "0")}`,
+      updated_at: `2026-09-01T00:${String(index % 20).padStart(2, "0")}:00+0${index % 3}:00`,
+    }));
+    const read = await seedConnection(createSqliteConnectorInstanceStore() as unknown as InstanceStore, DATED, rows);
+    let computed = 0;
+    getDb().function("pdpp_sort_instant", { deterministic: true }, (at: unknown) => {
+      computed += 1;
+      return sortInstant(at) ?? null;
+    });
+    const first = await read({ limit: 10, order: "desc" });
+    assert.equal(computed, rows.length, "first page");
+    computed = 0;
+    const second = await read({ cursor: first.next_cursor, limit: 10, order: "desc" });
+    assert.equal(computed, rows.length, "page after a cursor");
+    const expected = [...rows].sort((left, right) => {
+      const byDate = Date.parse(right.updated_at) - Date.parse(left.updated_at);
+      return byDate || (left.id < right.id ? 1 : -1);
+    });
+    assert.deepEqual([...first.data, ...second.data].map(({ id }) => id), expected.slice(0, 20).map(({ id }) => id));
+  } finally {
+    closeDb();
+  }
+});
