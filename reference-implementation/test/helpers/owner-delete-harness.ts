@@ -7,11 +7,14 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { registerConnector } from "../../server/auth.ts";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { getConnectorManifest, registerConnector } from "../../server/auth.ts";
 import { closeDb, getDb } from "../../server/db.ts";
 import { startServer } from "../../server/index.ts";
+import { reconcilePolyfillManifests } from "../../server/polyfill-manifest-reconcile.ts";
 import {
 	closePostgresStorage,
 	postgresQuery,
@@ -20,6 +23,7 @@ import {
 	drainConnectorInstanceIndexWork,
 	ingestRecord,
 } from "../../server/records.ts";
+import { markAllRenamedRecords } from "../../server/records-renamed-notice.ts";
 import { createRequestConnectorInstanceStore } from "../../server/request-store-factories.ts";
 import { makeStubBackend } from "../../server/search-semantic.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "../fixtures/demo-clients.ts";
@@ -468,4 +472,42 @@ export async function sizeFigures(
 		}
 	}
 	return figures;
+}
+
+export type Manifest = Record<string, unknown> & {
+	capabilities?: Record<string, unknown>;
+	version?: string;
+};
+
+/** The persisted manifest as a shipped one would carry it, without the block the server generates. */
+export async function persistedManifest(harness: Harness): Promise<Manifest> {
+	const manifest = (await getConnectorManifest(harness.connectorId)) as Manifest;
+	Reflect.deleteProperty(manifest, "source_declaration");
+	return manifest;
+}
+
+/** Start-up reconciliation against `shipped`, with `fixture` as its reference fixture; how many manifests it updated. */
+export async function startUp(shipped: Manifest, fixture: Manifest | null = null): Promise<number> {
+	const root = mkdtempSync(join(tmpdir(), "pdpp-owner-delete-start-up-"));
+	const directory = (name: string, manifest: Manifest | null): string => {
+		const path = mkdtempSync(join(root, name));
+		if (manifest) {
+			writeFileSync(join(path, "source.json"), JSON.stringify(manifest));
+		}
+		return path;
+	};
+	const logged: string[] = [];
+	try {
+		const summary = await reconcilePolyfillManifests({
+			log: (message) => logged.push(message),
+			manifestsDir: directory("shipped-", shipped),
+			referenceFixturesDir: directory("fixture-", fixture),
+		});
+		assert.equal(summary.errors, 0, logged.join("\n"));
+		// What startServer does next.
+		await markAllRenamedRecords((message) => logged.push(message));
+		return summary.updated;
+	} finally {
+		rmSync(root, { force: true, recursive: true });
+	}
 }

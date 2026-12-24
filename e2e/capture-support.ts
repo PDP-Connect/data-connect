@@ -206,9 +206,13 @@ export async function resolveBaselineRoutes<T extends { path: string }>(
       )
     recordHref =
       recordLinks.find(href => href && !href.endsWith("/health")) ?? undefined
+    await page.goto(`${BASE_URL}/sync-history`, {
+      waitUntil: "domcontentloaded",
+    })
     runHref =
       (await page
         .locator('a[href^="/sync-history/run_"]')
+        .filter({ hasText: /spotify/i })
         .first()
         .getAttribute("href")) ?? undefined
   }

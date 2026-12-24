@@ -1,13 +1,17 @@
 {
   "id": "source-run-actions",
   "name": "Source run actions",
-  "seed": ["spotify"],
+  "seed": [
+    "spotify"
+  ],
   "steps": [
     {
       "id": "route",
       "open": "/sources/[seed-source:spotify]",
       "readyText": "Spotify",
-      "assertText": "Spotify"
+      "assertText": "Spotify",
+      "desktopReadyHeading": "Spotify",
+      "phoneReadyHeading": "Spotify"
     },
     {
       "id": "start-run",

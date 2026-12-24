@@ -90,6 +90,7 @@ import {
 import { canonicalConnectorKey } from "../connector-key.ts";
 import { HOSTED_INGEST_MAX_LINE_BYTES } from "../hosted-ingest-limits.ts";
 import { type PairwiseReadToken, pairwiseOwnerReadMap, parsePairwiseReadSelector } from "../pairwise-rs-identity.ts";
+import { noteOwnerDelete, noteRecordsCleared } from "../records-renamed-notice.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
@@ -1071,6 +1072,10 @@ export function mountRsRecordsDeleteStream(app: AppLike, ctx: MountRsMutationCon
         await ctx.emitMutationEvent(req, mutationContext, "mutation.completed", "succeeded", {
           deleted_record_count: output.deletedRecordCount,
         });
+        const clearedFrom = (storageNamespace as ConnectorNamespaceLike | null)?.connectorInstanceId;
+        if (clearedFrom) {
+          await noteRecordsCleared(clearedFrom);
+        }
         return res.status(204).end();
       } catch (err) {
         return await ctx.rejectMutation(
@@ -1087,6 +1092,10 @@ export function mountRsRecordsDeleteStream(app: AppLike, ctx: MountRsMutationCon
     }
   );
 }
+
+/** For a record from before an update renamed the source's records: its delete is kept by ID, so it can return. */
+const RECORD_MAY_RETURN_WARNING =
+  "record_may_return: an update renamed this source's records after this one was imported; importing the same data again may add it back";
 
 // DELETE /v1/streams/:stream/records/:id (polyfill mode only, owner-authenticated)
 //
@@ -1117,6 +1126,7 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
           throw refusal;
         }
         let storageNamespace: ConnectorNamespaceLike | null = null;
+        let connectorManifest: unknown = null;
         const dependencies: RecordsDeleteDependencies = {
           deleteRecord: async (cid: string, streamName: string, recordId: string) => {
             const namespace =
@@ -1135,6 +1145,7 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
           },
           hasManifestStream: async (cid: string, streamName: string) => {
             const manifest = await ctx.resolveRegisteredConnectorManifest(cid);
+            connectorManifest = manifest;
             const visible = Boolean((manifest.streams || []).find((stream) => stream.name === streamName));
             if (visible) {
               storageNamespace = await ctx.resolveOwnerConnectorNamespace(req, cid, {
@@ -1176,6 +1187,19 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
         await ctx.emitMutationEvent(req, mutationContext, "mutation.completed", "succeeded", {
           deleted_record_count: output.deletedRecordCount,
         });
+        const deletedFrom = (storageNamespace as ConnectorNamespaceLike | null)?.connectorInstanceId;
+        const mayReturn =
+          deletedFrom &&
+          (await noteOwnerDelete({
+            connectorInstanceId: deletedFrom,
+            manifest: connectorManifest,
+            stream: req.params.stream ?? "",
+            recordKey: requestedRecordId,
+          }));
+        // Core fixes the answer at 204 with no body, so the warning is a header.
+        if (mayReturn) {
+          res.setHeader("PDPP-Warning", RECORD_MAY_RETURN_WARNING);
+        }
         return res.status(204).end();
       } catch (err) {
         const error = err as Error & { code?: string; trace_id?: string; scenario_id?: string };

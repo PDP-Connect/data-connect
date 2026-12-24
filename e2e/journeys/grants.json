@@ -8,7 +8,10 @@
       "readyText": "Apps",
       "desktopReadyHeading": "Apps",
       "phoneReadyHeading": "Apps",
-      "assertText": "No app can read your data yet."
+      "assertText": "Full access"
     }
+  ],
+  "seed": [
+    "spotify"
   ]
 }

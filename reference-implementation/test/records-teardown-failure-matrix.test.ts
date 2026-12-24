@@ -198,18 +198,13 @@ async function restartPath(ids: FixtureIds): Promise<{ deletedCount: number }> {
 }
 
 /** Run the teardown with an exception thrown at the `nth` hit of `point`. Returns the error, if any. */
-async function throwingAttempt(
-  ids: FixtureIds,
-  point: string,
-  nth: number,
-  instanceIds?: ReadonlySet<string>
-): Promise<string | null> {
+async function throwingAttempt(ids: FixtureIds, point: string, nth: number): Promise<string | null> {
   let hits = 0;
   __setCrashPointHookForTest((name) => {
     if (name === `${PREFIX}${point}` && ++hits === nth) throw new Error(`injected failure at ${point}#${nth}`);
   });
   try {
-    await deleteAllRecordsForConnector(ids.connector, instanceIds);
+    await deleteAllRecordsForConnector(ids.connector);
     return null;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
@@ -510,14 +505,13 @@ if (POSTGRES_URL) {
 
 async function assertSharedBlobReclaimedAfterFailedTeardown(backend: Backend): Promise<void> {
   await withScenario(backend, 0, async ({ ids, seeded }) => {
-    const a = new Set([ids.instanceA]);
-    const b = new Set([ids.instanceB]);
     assert.equal(seeded.pairs["A/items"]?.bindings, 1, "A borrows a binding to the first upload");
     assert.equal(seeded.pairs["B/items"]?.bindings, 2, "B is the first uploader and has its own binding");
     // SQLite removes the records and bindings together. PostgreSQL commits the
     // items record tail before starting the separate blob-binding transaction.
     const failurePoint = backend.name === "postgres" ? "after-durable-delete" : "before-durable-delete";
-    assert.equal(await throwingAttempt(ids, failurePoint, 1, a), `injected failure at ${failurePoint}#1`);
+    // The failure is A's; the teardown goes on to B, the first uploader, and finishes it.
+    assert.equal(await throwingAttempt(ids, failurePoint, 1), `injected failure at ${failurePoint}#1`);
     if (backend.name === "postgres") {
       const original = seeded.pairs["A/items"];
       assert.ok(original && original.records > 0 && original.changes > 0 && original.counter > 0);
@@ -530,21 +524,20 @@ async function assertSharedBlobReclaimedAfterFailedTeardown(backend: Backend): P
         "the retry must rediscover A/items through the surviving blob binding alone"
       );
     }
-    await deleteAllRecordsForConnector(ids.connector, b);
     const beforeRetry = await readTeardownState(backend.sql, ids);
     assert.equal(beforeRetry.pairs["A/items"]?.bindings, 1);
     assert.equal(beforeRetry.pairs["B/items"]?.bindings, 0);
     assert.equal(beforeRetry.blobs.shared, true, "A still has its binding after B is gone");
     assert.equal(beforeRetry.blobs.onlyB, false);
 
-    await deleteAllRecordsForConnector(ids.connector, a);
+    await deleteAllRecordsForConnector(ids.connector);
     const afterRetry = await readTeardownState(backend.sql, ids);
     assert.equal(afterRetry.pairs["A/items"]?.bindings, 0);
     assert.equal(afterRetry.blobs.shared, false, "the last binding removed by retry must reclaim the shared blob");
     assert.equal(afterRetry.blobs.onlyA, false);
     assert.equal(afterRetry.blobs.sibling, true, "a sibling connector's blob must remain");
     assert.deepEqual(afterRetry.pairs["S/items"], seeded.pairs["S/items"], "the sibling must be unchanged");
-    const again = await deleteAllRecordsForConnector(ids.connector, a);
+    const again = await deleteAllRecordsForConnector(ids.connector);
     assert.equal(again.deletedCount, 0, "repeating the retry must delete nothing");
     assert.deepEqual(await readTeardownState(backend.sql, ids), afterRetry);
   });
@@ -645,10 +638,15 @@ for (const mode of ["connector-wide teardown", "owner connection deletion"] as c
           db.prepare("SELECT COUNT(*) AS n FROM blob_bindings WHERE connector_instance_id = ? AND stream = 'items'")
             .get<{ n: number }>(ids.instanceA)?.n;
         const blobExists = (id: string) => Boolean(db.prepare("SELECT 1 FROM blobs WHERE blob_id = ?").get(id));
-        const remove = (id: string, owner: string) =>
-          mode === "owner connection deletion"
-            ? deleteOwnedSqliteConnection(id, owner)
-            : deleteAllRecordsForConnector(ids.connector, new Set([id]));
+        // Connector-wide teardown takes A, then B, and goes on to B when A fails. To see what A alone leaves, stop B.
+        const remove = async (id: string, owner: string) => {
+          if (mode === "owner connection deletion") {
+            await deleteOwnedSqliteConnection(id, owner);
+            return;
+          }
+          const error = await throwingAttempt(ids, "before-durable-delete", 2);
+          if (error && !error.startsWith("injected failure at ")) throw new Error(error);
+        };
 
         assert.equal(countBulk(), BULK_DETACHED_BLOBS);
         assert.equal(streamBindings(), BULK_DETACHED_BLOBS + 1);

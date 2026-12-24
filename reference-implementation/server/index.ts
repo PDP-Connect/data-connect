@@ -368,6 +368,7 @@ import {
 } from "./reachability-contract.ts";
 import { createPackageRsClient, createRsClient } from "./package-rs-client.ts";
 import { reconcilePolyfillManifests } from "./polyfill-manifest-reconcile.ts";
+import { markAllRenamedRecords } from "./records-renamed-notice.ts";
 import { postgresPersistContentAddressedBlob } from "./postgres-records.ts";
 import { ownerDeleteHoldsKey } from "./record-erasure.ts";
 import {
@@ -4193,7 +4194,7 @@ async function resolveGrantManifest(tokenInfo: TokenInfo | null | undefined, opt
   return { manifest, source, storageBinding };
 }
 
-async function resolveRegisteredConnectorManifest(connectorId: string) {
+async function findRegisteredConnectorManifest(connectorId: string) {
   // The installed signed artifact is the production source of truth. Core may
   // skip manifest-table persistence, so OAuth and other routes must resolve
   // its active, integrity-checked manifest before falling back to the table.
@@ -4201,7 +4202,11 @@ async function resolveRegisteredConnectorManifest(connectorId: string) {
   if (activeInstall.status === "active") {
     return activeInstall.record.manifest;
   }
-  const manifest = await getConnectorManifest(connectorId);
+  return getConnectorManifest(connectorId);
+}
+
+async function resolveRegisteredConnectorManifest(connectorId: string) {
+  const manifest = await findRegisteredConnectorManifest(connectorId);
   if (!manifest) {
     throw Object.assign(new Error(`Unknown connector: ${connectorId}`), {
       code: "not_found",
@@ -10858,16 +10863,20 @@ async function startServerOwned(
   // Start it only after both protocol listeners bind. Retrieval backfill waits
   // for this step so a manifest correction cannot race an index rebuild using
   // the previous declaration.
-  const manifestReconciliationDone = nativeConfig?.nativeManifest
-    ? Promise.resolve()
-    : schedulePolyfillManifestReconciliation({
-        enabled: reconcilePolyfillManifestsEnabled,
-        logger,
-        ...(opts.polyfillManifestsDir === undefined ? {} : { manifestsDir: opts.polyfillManifestsDir }),
-        ...(opts.reconcilePolyfillManifestsImpl === undefined
-          ? {}
-          : { reconcile: opts.reconcilePolyfillManifestsImpl }),
-      });
+  // Then date the records an update renamed. This is the one start-up call, and it runs whether or not manifests are
+  // reconciled: the desktop app reconciles none, and an install there may have stopped before it marked.
+  const manifestReconciliationDone = (
+    nativeConfig?.nativeManifest
+      ? Promise.resolve()
+      : schedulePolyfillManifestReconciliation({
+          enabled: reconcilePolyfillManifestsEnabled,
+          logger,
+          ...(opts.polyfillManifestsDir === undefined ? {} : { manifestsDir: opts.polyfillManifestsDir }),
+          ...(opts.reconcilePolyfillManifestsImpl === undefined
+            ? {}
+            : { reconcile: opts.reconcilePolyfillManifestsImpl }),
+        })
+  ).then(() => markAllRenamedRecords((message) => logger.warn(message), findRegisteredConnectorManifest));
 
   // The first relationship-key index pass waits for manifest reconciliation, so the declared set is the installed one.
   const postgresRelationKeyIndexMaintenanceDone = manifestReconciliationDone

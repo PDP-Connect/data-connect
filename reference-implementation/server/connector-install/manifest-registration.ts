@@ -5,7 +5,7 @@ import { registerConnector } from "../auth.ts";
 import { canonicalConnectorKeyFromManifest } from "../connector-key.ts";
 import { pinnedLocalCollectorManifest } from "../local-collector-profiles.ts";
 import { systemScope } from "../person-scope.ts";
-import { noticeRecordsRenamedByInstall } from "../records-renamed-notice.ts";
+import { markRenamedRecords } from "../records-renamed-notice.ts";
 import { runRecordDerivedRepairRound, whenRecordDerivedRepairsSettled } from "../record-derived-repair.ts";
 import { reconcileConnectorSearchIndexScopes } from "../search-index-reconcile.ts";
 import type { InstalledManifestProvenance } from "./index.ts";
@@ -43,15 +43,16 @@ export const installedConnectorManifestRegistration = {
     options?: { skipIfAlreadyRegistered?: boolean }
   ): Promise<string> {
     const effective = effectiveManifest(manifest);
-    // Before the registration: a failure here stops the update, and the next try gives the notice.
-    await noticeRecordsRenamedByInstall(effective);
-    return registerConnector(effective, {
+    const connectorId = await registerConnector(effective, {
       queueDerivedRepair: true,
       replaceAcceptedDigest: true,
       skipDerivedRepair: true,
       skipIfAlreadyRegistered: options?.skipIfAlreadyRegistered === true,
       verifiedSourceDeclaration: effective === manifest && provenance?.sourceDeclarationVerified === true,
     });
+    // Only a registration that succeeded renames anything. If the process stops here, the next start-up does this.
+    await markRenamedRecords(connectorId);
+    return connectorId;
   },
   repairManifestDerivedState: async (
     manifest: Record<string, unknown>,
