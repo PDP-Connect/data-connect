@@ -3325,6 +3325,8 @@ export async function listSemanticScopeKeys(
 }
 
 const lastKnownScopeKeys = createLastKnownList<SemanticScopeKeyRow>({
+  // Of the eight interactive connections (POSTGRES_INTERACTIVE_POOL_MAX).
+  maxReads: 3,
   patienceMs: 1000,
   read: (connectorInstanceId) => listSemanticScopeKeys([connectorInstanceId]),
 });

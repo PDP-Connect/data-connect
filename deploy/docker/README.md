@@ -380,8 +380,9 @@ not stop it for that. If it is stopped, it continues at the next start.
 server still updates older history and rebuilds the search index in the background.
 You can use everything during that time. The work takes minutes on a small server and
 can take several hours for a database of 120 GB on a slow disk. Until it is finished,
-a single search can take half a minute or longer there. No setting pauses the work.
-The only way back is a backup from before the upgrade, so make one first.
+a single search can take half a minute or longer there, and the first search by
+meaning after a restart up to three minutes. No setting pauses the work. The only way
+back is a backup from before the upgrade, so make one first.
 
 Upgrade by pulling the newer image and recreating; volumes persist. If you
 pinned a version, change it first: in your `docker run` command, or for Compose
