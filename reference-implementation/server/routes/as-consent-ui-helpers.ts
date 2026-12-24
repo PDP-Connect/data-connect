@@ -5444,6 +5444,10 @@ const HOSTED_ERROR_PAGE_COPY: Record<string, { title: string; body: string }> = 
     body: "This link expired or was already used. Go back to the app and start again.",
     title: "Nothing was shared",
   },
+  invalid_link: {
+    body: "Your server can't accept the link this app sent. Go back to the app and start again. If this keeps happening, tell the people who make the app.",
+    title: "Nothing was shared",
+  },
   server_error: {
     body: "Your server could not finish this. Go back to the app and try again.",
     title: "Nothing was shared",
