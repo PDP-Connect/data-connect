@@ -145,8 +145,8 @@ export async function assertConnectorManifestStreamSubsetWithClient(
 
 /**
  * The same comparison without the publication lock, for a pass that asks whether
- * it is still worth going on. It never waits and holds nobody up. It fences no
- * write: writes and the end of a pass use `assertConnectorManifestStreamSubsetWithClient`.
+ * it is still worth going on. It never waits for a publication and holds none up.
+ * It fences no write: writes and the end of a pass use `assertConnectorManifestStreamSubsetWithClient`.
  */
 export async function assertConnectorManifestStreamSubsetNow(
   connectorId: string,
