@@ -1,13 +1,15 @@
 {
   "id": "live-browser",
-  "name": "Opening the browser companion route for a seeded run",
-  "seed": ["spotify"],
+  "name": "The browser page of a finished sync leads to what was copied",
+  "seed": [
+    "spotify"
+  ],
   "steps": [
     {
       "id": "browser-companion",
       "open": "/syncs/[seed-run:spotify]/stream",
-      "readyText": "Spotify is ready.",
-      "assertText": "Spotify is ready."
+      "readyText": "Spotify records were copied",
+      "assertText": "Open records"
     }
   ]
 }

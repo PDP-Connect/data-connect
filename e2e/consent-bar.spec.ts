@@ -10,6 +10,8 @@ const positions = [["top", 0], ["middle", 0.5], ["bottom", 1]] as const;
 for (const hosted of [false, true]) {
 	test.describe(hosted ? "server approval picker without scripts" : "console approval picker", () => {
 		test.use({ javaScriptEnabled: !hosted });
+		test.skip(!hosted && process.env.E2E_CONSOLE_MODE !== "dev",
+			"the console picker is a ?demo= page, which only `next dev` serves: run with --console-dev");
 
 		// Exercise the development-only picker at phone height and at the reduced
 		// viewport height a phone can have while the keyboard is open.
@@ -30,26 +32,34 @@ for (const hosted of [false, true]) {
 				await expect(allow).toBeVisible();
 				await expect(deny).toBeVisible();
 				if (!hosted) {
-					await page.getByRole("checkbox", { name: /^Share data from / }).first().check();
+					await page.getByRole("checkbox", { name: / · Account \d+$/ }).first().check();
 					await page.getByRole("checkbox", { name: "This is what I want to share." }).check();
 				}
 				await expect(allow).toBeEnabled();
+				// Without scripts the review page that follows asks for the tick, so this page must not show it.
+				if (hosted) await expect(page.locator("[data-hosted-mcp-picker-confirm]")).toBeHidden();
 
-				const scrollport = await inputs.last().evaluateHandle((field) => {
+				// The list's scroller is found from the last choice outside the bar: the bar has its own tick.
+				const scrollport = await bar.evaluateHandle((barElement, fieldsSelector) => {
+					const field = [...document.querySelectorAll(fieldsSelector)]
+						.filter((element) => element.checkVisibility() && !barElement.contains(element))
+						.at(-1)!;
 					for (let parent = field.parentElement; parent && parent !== document.scrollingElement; parent = parent.parentElement) {
 						if (/^(auto|scroll|overlay)$/.test(getComputedStyle(parent).overflowY) && parent.scrollHeight > parent.clientHeight) {
 							return parent;
 						}
 					}
 					return document.scrollingElement as HTMLElement;
-				});
+				}, fieldsSelector);
 				expect(await scrollport.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
 
 				const decisionButtons = [await allow.elementHandle(), await deny.elementHandle()];
 				const disclosureElement = await disclosure?.elementHandle();
 
-				async function check(label: string, focusedField?: Awaited<ReturnType<typeof inputs.elementHandle>>) {
-					const failures = await bar.evaluate((barElement, { scrollport, decisionButtons, disclosure, fieldsSelector, focusedField }) => {
+				// Without scripts the bar follows the end of the page (only the page script pins it), so
+				// both buttons must be whole and uncovered at the end, and need not be on screen before it.
+				async function check(label: string, focusedField?: Awaited<ReturnType<typeof inputs.elementHandle>>, atEnd = true) {
+					const failures = await bar.evaluate((barElement, { scrollport, decisionButtons, disclosure, fieldsSelector, focusedField, barOnScreen }) => {
 						type Bounds = Pick<DOMRectReadOnly, "top" | "right" | "bottom" | "left">;
 						const viewport = { top: 0, left: 0, right: document.documentElement.clientWidth, bottom: document.documentElement.clientHeight };
 						const intersection = (a: Bounds, b: Bounds) => ({
@@ -59,8 +69,9 @@ for (const hosted of [false, true]) {
 							left: Math.max(a.left, b.left),
 						});
 						const hasArea = (rect: Bounds) => rect.left < rect.right && rect.top < rect.bottom;
+						// Half a pixel of tolerance: layout in the page flow ends on fractions of a pixel.
 						const contains = (outer: Bounds, inner: Bounds) =>
-							outer.left <= inner.left && outer.right >= inner.right && outer.top <= inner.top && outer.bottom >= inner.bottom;
+							outer.left - 0.5 <= inner.left && outer.right + 0.5 >= inner.right && outer.top - 0.5 <= inner.top && outer.bottom + 0.5 >= inner.bottom;
 						const hit = (element: Element, rect: Bounds) =>
 							element.contains(document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2));
 
@@ -73,11 +84,11 @@ for (const hosted of [false, true]) {
 							: intersection(viewport, { top, left, bottom: top + scrollport.clientHeight, right: left + scrollport.clientWidth });
 						const barRect = barElement.getBoundingClientRect();
 						const failures: string[] = [];
-						if (!contains(viewport, barRect)) failures.push("decision bar is outside the viewport");
+						if (barOnScreen && !contains(viewport, barRect)) failures.push("decision bar is outside the viewport");
 						if (root.scrollWidth > root.clientWidth) failures.push("document overflows horizontally");
 						if (scrollport.scrollWidth > scrollport.clientWidth) failures.push("scrollport overflows horizontally");
 
-						for (const button of decisionButtons) {
+						for (const button of barOnScreen ? decisionButtons : []) {
 							const rect = button.getBoundingClientRect();
 							if (!contains(viewport, rect) || !hit(button, rect)) failures.push(`${button.textContent?.trim()} is clipped or covered`);
 						}
@@ -87,7 +98,8 @@ for (const hosted of [false, true]) {
 
 						const fields = [...document.querySelectorAll(fieldsSelector), ...(disclosure ? [disclosure] : [])];
 						for (const [index, field] of fields.entries()) {
-							if (!field.checkVisibility()) continue;
+							// The bar's own tick is part of the bar, not something under it.
+							if (!field.checkVisibility() || barElement.contains(field)) continue;
 							const rect = field.getBoundingClientRect();
 							const visible = intersection(rect, visibleScrollport);
 							const name = `field ${index + 1} (${field.getAttribute("aria-label") ?? field.getAttribute("type") ?? field.tagName})`;
@@ -97,7 +109,7 @@ for (const hosted of [false, true]) {
 							if (!hit(field, visible)) failures.push(`${name} cannot be reached at its visible center`);
 						}
 						return failures;
-					}, { scrollport, decisionButtons, disclosure: disclosureElement, fieldsSelector, focusedField });
+					}, { scrollport, decisionButtons, disclosure: disclosureElement, fieldsSelector, focusedField, barOnScreen: !hosted || atEnd });
 					expect.soft(failures, label).toEqual([]);
 				}
 
@@ -108,7 +120,7 @@ for (const hosted of [false, true]) {
 						return Math.abs(element.scrollTop - top);
 					}, fraction);
 					expect(scrollError, `scrollport reached ${name}`).toBeLessThanOrEqual(1);
-					await check(name);
+					await check(name, undefined, name === "bottom");
 					const screenshot = testInfo.outputPath(`${name}.png`);
 					await page.screenshot({ path: screenshot });
 					await testInfo.attach(name, { path: screenshot, contentType: "image/png" });
@@ -117,11 +129,15 @@ for (const hosted of [false, true]) {
 					if (!(await field.isEnabled())) continue;
 					await field.focus();
 					await field.scrollIntoViewIfNeeded();
-					await check(`after focusing and scrolling control ${index + 1} into view`, await field.elementHandle());
+					await check(`after focusing and scrolling control ${index + 1} into view`, await field.elementHandle(), false);
 				}
 				if (disclosure) {
 					const technical = page.locator("summary").filter({ hasText: /^Technical details$/ });
-					const landmarks = [await inputs.last().elementHandle(), ...decisionButtons, await technical.elementHandle()];
+					// The foot's one order (`approvalFoot`): Technical details end the list, then the bar's tick and buttons.
+					const lastChoice = await bar.evaluateHandle((barElement, fieldsSelector) => [...document.querySelectorAll(fieldsSelector)]
+						.filter((element) => element.checkVisibility() && !barElement.contains(element))
+						.at(-1)!, fieldsSelector);
+					const landmarks = [lastChoice, await technical.elementHandle(), await inputs.last().elementHandle(), ...decisionButtons];
 					const order: number[] = [];
 					const tabBudget = await page.locator("a,button,input,select,textarea,summary,[tabindex]").count();
 					await inputs.first().focus();
@@ -131,7 +147,7 @@ for (const hosted of [false, true]) {
 						if (landmark !== -1) order.push(landmark);
 						if (landmark === landmarks.length - 1) break;
 					}
-					expect.soft(order, "tab order: last choice, Allow, Don’t allow, Technical details").toEqual([0, 1, 2, 3]);
+					expect.soft(order, "tab order: last choice, Technical details, the tick, Allow, Don’t allow").toEqual([0, 1, 2, 3, 4]);
 				}
 			});
 		}

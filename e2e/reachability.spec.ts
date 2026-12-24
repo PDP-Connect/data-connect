@@ -37,7 +37,7 @@ test("declining the approval opens nothing and leaves remote access off", async 
   // The page says in its own words that it did not turn on, and offers Turn on again.
   await expect(
     surface.getByText(
-      "Remote access couldn't turn on. Try again, or copy the details for support.",
+      "Remote access couldn’t turn on. Try again, or copy the details for support.",
       { exact: true }
     )
   ).toBeVisible()
@@ -47,7 +47,7 @@ test("declining the approval opens nothing and leaves remote access off", async 
   ).toBeVisible()
 })
 
-test("an update that changes what the way states asks for approval again, and shows what changed", async ({
+test("an update that changes what the way states asks for approval again, and says what it states now", async ({
   page,
 }) => {
   const { plan } = await ownedReachabilityPlan()
@@ -61,9 +61,10 @@ test("an update that changes what the way states asks for approval again, and sh
   // DataConnect restarts after an update that changed what the way states: it is not turned on silently.
   await control(plan, "/change-facts")
   const approval = stepCard(surface)
-  await expect(
-    approval.getByText(plan.changedFact.value, { exact: false })
-  ).toBeVisible({ timeout: 60_000 })
+  // The page states what the way says now in fixed sentences (way-words.ts, changedWaySentences). The
+  // changed detail itself is not among them; it stays in "Copy details for support".
+  await expect(approval.getByText("It now costs nothing.", { exact: true })).toBeVisible({ timeout: 60_000 })
+  await expect(approval.getByText("Who can read what passes through: no one else.", { exact: true })).toBeVisible()
   await expect(onCard(surface)).toHaveCount(0)
   await expectNoRawCodes(surface)
   await approval.getByRole("button", { name: "Allow", exact: true }).click()
@@ -87,7 +88,7 @@ test("the provider failing to give an address says so in words and does not turn
     exact: true,
   })
   const notice = surface.getByText(
-    "The address isn't working from the internet yet. Try again.",
+    "The address isn’t working from the internet yet. Try again.",
     { exact: true }
   )
   await expect(allow.or(notice)).toBeVisible({ timeout: ROUTE_ROUND_TRIP_MS })
