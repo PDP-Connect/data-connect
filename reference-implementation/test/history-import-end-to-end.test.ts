@@ -121,7 +121,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     });
   }
   if (turn === "slow-down") {
-    send({ type: "SKIP_RESULT", stream: "extras", reason: "rate_limited", message: "The source asked for a slower pace.", recovery_hint: { action: "retry_by_runtime", retryable: true } });
+    send({ type: "SKIP_RESULT", stream: "extras", reason: "stand_in_rate_limited", message: "The source asked for a slower pace.", recovery_hint: { action: "retry_by_runtime", retryable: true } });
   }
   send({ type: "DONE", status: "succeeded", records_emitted: read.length });
   process.exit(0);
@@ -421,7 +421,7 @@ test("a run that was told to slow down starts no early part, though it says more
 	assert.deepEqual(source.reads(), [0, 1, 2].map(part), "then it goes on");
 });
 
-test("a part that takes DataConnect down with it is not started early again after the second time, and the daily check does not hurry either", async (t) => {
+test("a part that takes DataConnect down with it is not started early again after the second time, until one run is good", async (t) => {
 	const source = await install(t, "takes-it-down", {
 		2: "hang",
 		3: "hang",
@@ -443,9 +443,8 @@ test("a part that takes DataConnect down with it is not started early again afte
 
 	t.mock.timers.tick(DAY);
 	await goesDown(4);
-	await source.quietFor(6 * PAUSE);
-
-	await source.runsAfter(DAY);
+	// The daily check is still due, so it starts the next run at once.
+	await source.runsAfter(MIN);
 	await source.runsAfter(PAUSE, 3);
 	assert.deepEqual(
 		source.reads(),

@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-	HISTORY_CUT_SHORT_RUNS,
+	cutShortAgain,
 	HISTORY_DEFAULT_PAUSE_MS,
 	HISTORY_IMPORT_ROWS,
 	HISTORY_NOTHING_NEW_RUNS,
@@ -20,6 +20,7 @@ import {
 	historyPauseMs,
 	readHistoryContinuation,
 } from "../lib/history-import.ts";
+import { isSlowedDownReason } from "../runtime/recovery-reason-codes.ts";
 import {
 	createDispatchGovernor,
 	type DispatchGovernorDeps,
@@ -112,30 +113,22 @@ test("a run DataConnect cut short by closing is no sign of too little progress, 
 	);
 });
 
-test("a second run cut short in a row sets the schedule's pace, and a run that ends by itself clears it", () => {
-	const again = (...runs: HistoryImportRun[]) =>
-		historyImport(runs)?.cutShortAgain;
+test("two runs cut short since the last good part hold the next one back, whatever ran in between", () => {
 	const died = run({ continuation: null, status: "abandoned" });
-	assert.equal(again(run(cut), run()), false);
-	assert.equal(HISTORY_CUT_SHORT_RUNS, 2);
-	assert.equal(again(run(cut), died, run()), true);
-	assert.equal(again(run(), run(cut), died, run()), false);
-	assert.equal(again(run(cut), run(), run(cut), run()), false, "not in a row");
-	assert.equal(
-		again(details, run(cut), details, run(cut), run()),
-		true,
-		"a run for left-over details says nothing about the part",
-	);
-	const all = historyImport(times(HISTORY_IMPORT_ROWS, cut));
+	const failed = run({ continuation: null, status: "failed" });
+	const cancelled = run({ continuation: null, status: "cancelled" });
+	assert.equal(cutShortAgain([run(cut), run()]), false, "one is chance");
+	assert.equal(cutShortAgain([run(cut), died, run()]), true);
+	for (const between of [failed, cancelled, details]) {
+		assert.equal(cutShortAgain([run(cut), between, died, run()]), true);
+	}
+	assert.equal(cutShortAgain([run(), run(cut), died, run()]), false);
+	assert.equal(cutShortAgain([run(cut), run(), died, run()]), false);
+	const found = historyImport([run(cut), died, run()]);
 	assert.deepEqual(
-		[all?.cutShortAgain, all?.state],
-		[true, "stopped"],
-		"nothing else in sight",
-	);
-	assert.equal(
-		historyImport(times(2, cut)),
-		null,
-		"no history is known to be waiting",
+		[found?.cutShortAgain, found?.state],
+		[true, "continuing"],
+		"the import is still under way",
 	);
 });
 
@@ -378,26 +371,33 @@ test("a part that was told to slow down is followed at the next scheduled check,
 	assert.equal((await dispatch(DAY, {}, [slowed])).eligible, true);
 });
 
-test("after two runs cut short the schedule sets the pace, counted from the last of them", async () => {
-	const went = (ago: number, over: Partial<HistoryImportRun> = {}) =>
-		run({ completedAt: new Date(NOW - ago).toISOString(), ...over });
-	const good = went(3 * DAY);
-	// The last run that ended by itself is three days old, so the daily check is long due.
-	const eligible = async (...runs: HistoryImportRun[]) =>
-		(await dispatch(3 * DAY, {}, runs)).eligible;
-	assert.equal(await eligible(went(MIN, cut), good), true, "one is chance");
-	const twice = [went(DAY - MIN, cut), went(DAY, cut), good];
-	assert.equal(await eligible(...twice), false);
-	assert.equal(
-		await eligible(went(DAY, cut), went(DAY + MIN, cut), good),
-		true,
-		"a day after the last one",
-	);
-	assert.equal(
-		await eligible(...times(HISTORY_IMPORT_ROWS, { ...cut, completedAt: went(MIN).completedAt })),
-		false,
-		"nor when nothing but such runs is in sight",
-	);
+test("after two runs cut short the next part waits for the schedule's check, which goes on as ever", async () => {
+	const completedAt = new Date(NOW - 2 * MINIMUM).toISOString();
+	const down = run({ ...cut, completedAt });
+	const good = run({ completedAt });
+	const eligible = async (ago: number, ...runs: HistoryImportRun[]) =>
+		(await dispatch(ago, {}, runs)).eligible;
+	assert.equal(await eligible(2 * MINIMUM, down, good), true);
+	assert.equal(await eligible(2 * MINIMUM, down, down, good), false);
+	assert.equal(await eligible(2 * MINIMUM, good, down, down, good), true);
+	assert.equal(await eligible(DAY, down, down, good), true);
+});
+
+test("a slowed-down source is known by the ending of the reason, whatever a connector puts in front", () => {
+	for (const reason of [
+		"rate_limited",
+		"upstream_pressure",
+		"upstream_pressure_deferred",
+		"http_429",
+		"discord_rate_limited",
+		"export_rate_limited",
+		"source_rate_limited",
+	]) {
+		assert.equal(isSlowedDownReason(reason), true, reason);
+	}
+	for (const reason of ["older_items_deferred", "auth_failure", "", null]) {
+		assert.equal(isSlowedDownReason(reason), false, String(reason));
+	}
 });
 
 test("a source that is likely to need a person gets no early start, whatever else it says", async () => {

@@ -996,14 +996,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     // otherwise-immortal failure streak so automation resumes — the live wedge.
     const lastSuccessAtMs = await probeLastSuccessfulRunAt(connectorId, key, schedule.ownerSubjectId);
     const decision = computeNextRunWithBackoff(history, scheduleIntervalMs, lastRun, { lastSuccessAtMs });
-    // Runs a restart cut short are left out of `lastRun`, so that a restart does not delay the next sync. When it keeps
-    // happening while older history comes in, the part itself may take DataConnect down. The schedule then counts from
-    // the last such run, or a source that is due would start again after every restart, without a pause.
-    const olderHistory = await probeHistoryImport(key, schedule);
-    const scheduleAnchor = Math.max(
-      resolveScheduleAnchor(lastRun, lastSuccessAtMs, now),
-      olderHistory?.cutShortAgain ? olderHistory.endedAt : 0
-    );
+    const scheduleAnchor = resolveScheduleAnchor(lastRun, lastSuccessAtMs, now);
 
     // Cross-run source-pressure cooldown. Independent of failure back-off: a
     // connection that *succeeded* but deferred work under upstream pressure
@@ -1134,19 +1127,13 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     // source that slowed the last part down, is likely to need a person, or whose last runs were cut short waits for
     // the schedule's check as well.
     const pauseMs = historyPauseMs(refreshPolicyOf(schedule.manifest));
-    if (
-      !eligible &&
-      !cooldownDefers &&
-      pauseMs !== null &&
-      olderHistory?.state === "continuing" &&
-      !olderHistory.running &&
-      !olderHistory.slowedDown &&
-      !olderHistory.cutShortAgain &&
-      now - Math.max(olderHistory.endedAt, scheduleAnchor) >= pauseMs
-    ) {
-      eligible = true;
-      // Details an earlier part left waiting take every second run, so neither they nor the history starve.
-      recoveryOnly = !olderHistory.lastWasRecovery && (await probeNonPressureRecoverableCount(connectorId, key)) > 0;
+    if (!eligible && !cooldownDefers && pauseMs !== null) {
+      const history = await probeHistoryImport(key, schedule);
+      if (history?.state === "continuing" && !history.running && !history.slowedDown && !history.cutShortAgain && now - Math.max(history.endedAt, scheduleAnchor) >= pauseMs) {
+        eligible = true;
+        // Details an earlier part left waiting take every second run, so neither they nor the history starve.
+        recoveryOnly = !history.lastWasRecovery && (await probeNonPressureRecoverableCount(connectorId, key)) > 0;
+      }
     }
 
     const markerEvidence = await resolveSchedulerMarkers(

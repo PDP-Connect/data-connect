@@ -17,12 +17,14 @@
 /** Codes indicating source pressure rather than a connector defect. */
 export const PROVIDER_PRESSURE_REASONS: ReadonlySet<string> = new Set(["rate_limited", "upstream_pressure"]);
 
-/** Every code a connector reports when the source limited how fast it could read, on a skip as well as on a gap. */
-export const SLOWED_DOWN_REASONS: ReadonlySet<string> = new Set([
-  ...PROVIDER_PRESSURE_REASONS,
-  "http_429",
-  "upstream_pressure_deferred",
-]);
+/**
+ * Whether a reason on a skip or a gap says that the source limited how fast it could be read. Connectors put their own
+ * name in front (`discord_rate_limited`, `export_rate_limited`), so this goes by the ending and not by a list. A reason
+ * worded in another way is not recognised.
+ */
+export function isSlowedDownReason(reason: unknown): boolean {
+  return typeof reason === "string" && /(?:^|_)(?:rate_limited|http_429|upstream_pressure(?:_deferred)?)$/.test(reason);
+}
 
 /**
  * Codes requiring owner re-authentication (auth failure, credential expiry).

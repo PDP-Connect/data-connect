@@ -155,7 +155,7 @@ import {
 import { assertValidRecordEnvelope } from "./record-message-validator.ts";
 import { classifyRecoveryGap } from "./recovery-decision.ts";
 import { DEFAULT_QUARANTINE_POLICY } from "./recovery-quarantine.ts";
-import { SLOWED_DOWN_REASONS } from "./recovery-reason-codes.ts";
+import { isSlowedDownReason } from "./recovery-reason-codes.ts";
 import { redactStderrTail } from "./stderr-redact.ts";
 import type { StderrTail } from "./stderr-tail.ts";
 import { createStderrTailBuffer } from "./stderr-tail.ts";
@@ -4476,7 +4476,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     return {
       applied: recordsApplied,
       moved: watched.some((stream) => !isDeepStrictEqual(newState[stream] ?? null, startState?.[stream] ?? null)),
-      slowedDown: knownGaps.some((gap) => typeof gap.reason === "string" && SLOWED_DOWN_REASONS.has(gap.reason)),
+      slowedDown: knownGaps.some((gap) => isSlowedDownReason(gap.reason)),
       streams: left.filter((stream): stream is string => stream !== null),
     };
   }
