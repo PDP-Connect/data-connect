@@ -431,6 +431,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     getSourcePressureGaps = () => [],
     getNonPressureRecoverableCount = async () => 0,
     getSavingStop = async () => null,
+    getHistoryImport = async () => null,
     getForwardEvidenceDebt = async () => false,
     getLastSuccessfulRunAt = async () => null,
     isManagedConnector = () => false,
@@ -843,6 +844,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
 
   const dispatchGovernor = createDispatchGovernor({
     getSavingStop,
+    getHistoryImport,
     getForwardEvidenceDebt,
     getLastSuccessfulRunAt,
     getNonPressureRecoverableCount,

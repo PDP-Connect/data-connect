@@ -163,6 +163,9 @@ const FACTS_JSON_KEYS = [
   "browser_surface_status",
   "browser_surface_wait_reason",
   "known_gaps",
+  // What a succeeded run left of a long history (lib/history-import.ts).
+  "history_continuation",
+  "asked_person",
   "recovery_only",
   "collection_rate",
 ] as const;
