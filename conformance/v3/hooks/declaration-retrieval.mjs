@@ -1,3 +1,5 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
 // How DataConnect retrieves a source declaration, recorded from real downloads by the product's installer and its
 // guarded fetch, from a connector registry this run starts on loopback. The launcher's `fault declaration-fetch`
 // (adapter contract section 4.13) runs one scenario and prints its trace; the suite judges it.

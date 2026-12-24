@@ -1,3 +1,5 @@
+# Copyright The PDP-Connect Contributors
+# SPDX-License-Identifier: Apache-2.0
 """Internet connections that a process and its children hold open and did not accept on one of their own listeners.
 
 Usage: open-connections.py PID. Reads /proc only: the sockets each process holds, and the kernel's tables of them.
