@@ -77,6 +77,7 @@ import { getDb } from "./db.ts";
 import { classifySearchIndexHealth, type SearchIndexHealth } from "./search-index-health.ts";
 import { listSearchIndexBacklog, type SearchIndexBacklogRow } from "./stores/search-index-dirty-store.ts";
 import { intraOpNumThreadsForWorkLimit, resolveEmbeddingConcurrency } from "./embedding-concurrency.ts";
+import { createLastKnownList } from "./last-known-list.ts";
 import { LocalTransformerExecutor } from "./local-transformer-executor.ts";
 import { assertOwnerSearchFilterAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
@@ -3323,6 +3324,25 @@ export async function listSemanticScopeKeys(
     .all(JSON.stringify(ids)) as SemanticScopeKeyRow[];
 }
 
+const lastKnownScopeKeys = createLastKnownList<SemanticScopeKeyRow>({
+  patienceMs: 1000,
+  read: (connectorInstanceId) => listSemanticScopeKeys([connectorInstanceId]),
+});
+
+/**
+ * The scope keys for a search and for the answers that name searchable fields.
+ *
+ * PostgreSQL steps over every entry that was removed and not yet vacuumed, so
+ * this list can take minutes while a rebuild removes many. The last known list
+ * then decides: a removed field in it finds nothing, and the grant still limits
+ * what is searched. A rebuild itself reads `listSemanticScopeKeys`.
+ */
+export function listSearchableScopeKeys(
+  connectorInstanceIds: readonly string[]
+): Promise<readonly SemanticScopeKeyRow[]> {
+  return isPostgresStorageBackend() ? lastKnownScopeKeys(connectorInstanceIds) : listSemanticScopeKeys(connectorInstanceIds);
+}
+
 /** Fields of one stream that have an entry in one of these connections. */
 function semanticFieldsWithEntries(
   scopeKeys: readonly SemanticScopeKeyRow[],
@@ -5288,7 +5308,7 @@ export async function runSemanticSearch({
         connectorIds,
         ownerSubjectId,
       });
-      scopeKeys = await listSemanticScopeKeys(bindings.map((binding) => binding.connectorInstanceId));
+      scopeKeys = await listSearchableScopeKeys(bindings.map((binding) => binding.connectorInstanceId));
       return bindings;
     },
     listOwnerVisibleConnectorIds: () => resolveOwnerVisibleConnectorIds(),
@@ -5323,7 +5343,7 @@ export async function runSemanticSearch({
         ownerSubjectId: ownerSubjectIdForGrant,
         requestConnectionId: connectionId,
       });
-      scopeKeys = await listSemanticScopeKeys(bindings.map((binding) => binding.connectorInstanceId));
+      scopeKeys = await listSearchableScopeKeys(bindings.map((binding) => binding.connectorInstanceId));
       return bindings.map((b) => ({
         connectorInstanceId: b.connectorInstanceId,
         manifest: {

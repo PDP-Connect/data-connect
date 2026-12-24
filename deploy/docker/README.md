@@ -376,6 +376,13 @@ with `docker logs -f pdpp` (Compose: `docker compose logs -f`). After about thre
 minutes Compose can show the container as "unhealthy" although the work goes on: do
 not stop it for that. If it is stopped, it continues at the next start.
 
+**Searches are slower for a while after that.** When the app answers again, the
+server still updates older history and rebuilds the search index in the background.
+You can use everything during that time. The work takes minutes on a small server and
+can take several hours for a database of 120 GB on a slow disk. Until it is finished,
+a single search can take half a minute or longer there. No setting pauses the work.
+The only way back is a backup from before the upgrade, so make one first.
+
 Upgrade by pulling the newer image and recreating; volumes persist. If you
 pinned a version, change it first: in your `docker run` command, or for Compose
 in `PDPP_CORE_IMAGE` in `.env`.
@@ -386,15 +393,8 @@ docker pull ghcr.io/pdp-connect/data-connect/core:latest && docker rm -f pdpp &&
 docker compose pull && docker compose up -d
 ```
 
-When the app answers again, the server still updates older history and rebuilds
-the search index in the background. You can use everything during that time, but
-searches are slower until the background work is finished. This takes minutes on a
-small server and can take several hours for a database of 120 GB on a slow disk. Until
-then, a search by meaning after a pause can take much longer than the next ones:
-up to three minutes for that database on a slow disk.
-
-**Settings > Troubleshooting** shows the work. It is finished when all of this is
-true:
+**Settings > Troubleshooting** shows the background work. It is finished when all of
+this is true:
 
 - "Older history", if it is listed, says that it is updated.
 - "Text search" and "Semantic search" are not listed under "Measuring and rebuilding".
@@ -406,7 +406,7 @@ look again after a few minutes. Let the work finish before you restart the serve
 after a restart, the history continues where it was, but the index of a source that
 was not finished starts again.
 
-No setting pauses this work. If it disturbs you too much, go back: stop the server,
+If the background work disturbs you too much, go back: stop the server,
 restore the backup you made before the upgrade, and start the version you had. What
 was synced after that backup is not in it. Access you ended and data you deleted after that backup come back too: end or
 delete them again.
