@@ -172,6 +172,10 @@ interface AuthError extends Error {
   pending_request_damaged?: true;
   /** Set when a well-formed request cannot be met by what this server holds. Only the owner may learn that. */
   owner_only_refusal?: true;
+  /** The same refusal in words for the owner's page, where the message is written for a log. */
+  owner_reason?: string;
+  /** The data source the request names and this server does not have. */
+  missing_source_id?: string;
   fresh_authorization_required?: boolean;
   param?: string;
   request_id?: string;
@@ -280,7 +284,7 @@ interface UnmetRequest {
   request_kind: "pdpp_unmet_request";
   request_version: string;
   trace_context: TraceContext;
-  unmet: { code: string; message: string; source_ids: string[] };
+  unmet: { code: string; message: string; owner_reason?: string; source_ids: string[] };
 }
 
 /** An app's request to look up grants it already received. It never becomes a data grant. */
@@ -1266,6 +1270,11 @@ export function isOwnerOnlyRefusal(err: unknown): boolean {
   return err instanceof Error && (err as AuthError).owner_only_refusal === true;
 }
 
+/** Why the request cannot be met, as the owner's page says it. */
+export function ownerRefusalReason(err: Error): string {
+  return (err as AuthError).owner_reason ?? err.message;
+}
+
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
@@ -2153,11 +2162,34 @@ async function resolveAuthorizationDetailBindings(
   const resolvedConnectorId = rawSourceConnectorId;
   if (!resolvedConnectorId) {
     return await forOwnerOnly(() => {
-      throw bindingError("invalid_request", `Unknown source: { id: '${sourceId}' }`);
+      throw missingSourcesError([sourceId]);
     });
   }
 
   return { sourceBinding, storageBinding: { connector_id: resolvedConnectorId } };
+}
+
+function missingSourcesError(sourceIds: readonly string[]): AuthError {
+  const several = sourceIds.length > 1;
+  return Object.assign(bindingError("invalid_request", `Unknown source: ${sourceIds.map((id) => `{ id: '${id}' }`).join(", ")}`), {
+    missing_source_id: sourceIds[0],
+    owner_reason: `It asks for ${several ? "data sources" : "a data source"} this server doesn’t have: ${sourceIds.join(", ")}. If you can add ${several ? "them" : "it"} under Data sources, do that, then start again from the app.`,
+  });
+}
+
+/**
+ * Checks every entry before it answers, so the refusal does not depend on which check ends first. A malformed entry is
+ * the app's to correct and comes first; then the owner reads all the missing sources at once, in the request's order.
+ */
+async function normalizeAuthorizationDetails(details: readonly unknown[], opts: InitiateGrantOptions) {
+  const results = await Promise.allSettled(details.map((detail, index) => normalizeAuthorizationDetail(detail, index, opts)));
+  const refusals = results.flatMap((result) => (result.status === "rejected" ? [result.reason as AuthError] : []));
+  const malformed = refusals.find((refusal) => !isOwnerOnlyRefusal(refusal));
+  if (malformed) throw malformed;
+  const missing = [...new Set(refusals.flatMap((refusal) => refusal.missing_source_id ?? []))];
+  if (missing.length > 1) await forOwnerOnly(() => { throw missingSourcesError(missing); });
+  if (refusals[0]) throw refusals[0];
+  return results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
 }
 
 async function normalizeAuthorizationDetail(
@@ -2229,9 +2261,7 @@ async function normalizeStagedGrantRequestBatch(
 ): Promise<StagedBatchRequest> {
   const envelope = requireStagedRequestEnvelope(input);
   const clientId = envelope.client_id;
-  const entries = await Promise.all(
-    envelope.authorization_details.map((detail, index) => normalizeAuthorizationDetail(detail, index, opts))
-  );
+  const entries = await normalizeAuthorizationDetails(envelope.authorization_details, opts);
   if (opts.acceptedProviderNativeRevision) {
     const acceptedSourceId = opts.acceptedProviderNativeRevision.source.id;
     const acceptedSourceCount = entries.filter((entry) => entry.source_binding.id === acceptedSourceId).length;
@@ -2499,13 +2529,18 @@ function requirePendingSelectionSelector(selection: GrantSelection): void {
   }
 }
 
+function unmetRequestError({ unmet }: UnmetRequest): AuthError {
+  const err = bindingError(unmet.code, unmet.message);
+  return unmet.owner_reason ? Object.assign(err, { owner_reason: unmet.owner_reason }) : err;
+}
+
 function requireStructuredPendingRequestShape(request: unknown): asserts request is PendingRequest {
   if (!isRecord(request)) {
     throw bindingError("invalid_request", "pending request must be an object");
   }
   // A request this server can't meet can only be declined: approving it answers with the reason the review shows.
   if (isUnmetRequest(request)) {
-    throw bindingError(request.unmet.code, request.unmet.message);
+    throw unmetRequestError(request);
   }
   if (isLifecycleRecoveryRequest(request)) {
     throw lifecycleRecoveryHasItsOwnPage();
@@ -8655,6 +8690,7 @@ async function stageUnmetRequest(
     unmet: {
       code: refusal.code ?? "invalid_request",
       message: refusal.message,
+      ...(refusal.owner_reason ? { owner_reason: refusal.owner_reason } : {}),
       source_ids: envelope.authorization_details.flatMap((detail) =>
         isRecord(detail) && isRecord(detail.source) && isNonEmptyString(detail.source.id) ? [detail.source.id] : []
       ),
@@ -9314,6 +9350,8 @@ function applyFieldNarrowing(narrowed: StreamSelection, requestedFields: unknown
   }
 }
 
+/** `param` of a refused start date, whichever way the owner's choice was sent. */
+export const START_NARROWING_PARAM = "source_narrowing.since";
 const FULL_DATE_BOUND = /^\d{4}-\d{2}-\d{2}$/;
 
 export function applySinceNarrowing(narrowed: StreamSelection, requestedSince: unknown, sourceLabel: string): void {
@@ -9401,13 +9439,23 @@ export function applyUntilNarrowing(narrowed: StreamSelection, requestedUntil: u
   narrowed.time_constraint = { ...staged, until: requestedUntil };
 }
 
+/** The start the owner chose, alone or in a window. A refusal names that choice, so the page can say which one. */
+function applyStartChoice(narrowed: StreamSelection, requestedSince: unknown, sourceLabel: string): void {
+  try {
+    applySinceNarrowing(narrowed, requestedSince, sourceLabel);
+  } catch (err) {
+    if (isAuthError(err)) err.param = START_NARROWING_PARAM;
+    throw err;
+  }
+}
+
 /** Both ends of the owner's window. Each end is optional; `since` applies first, so `until` is checked against it. */
 function applyWindowNarrowing(narrowed: StreamSelection, window: unknown, sourceLabel: string): void {
   if (!isRecord(window)) {
     throw bindingError("invalid_request", `Narrowed time range for '${sourceLabel}' stream '${narrowed.name}' must be an object`);
   }
   if (window.since !== undefined) {
-    applySinceNarrowing(narrowed, window.since, sourceLabel);
+    applyStartChoice(narrowed, window.since, sourceLabel);
   }
   if (window.until !== undefined) {
     applyUntilNarrowing(narrowed, window.until, sourceLabel);
@@ -9432,7 +9480,7 @@ function narrowResolvedStream(
     }
   }
   if (Object.hasOwn(sinceNarrowing, narrowed.name)) {
-    applySinceNarrowing(narrowed, sinceNarrowing[narrowed.name], sourceLabel);
+    applyStartChoice(narrowed, sinceNarrowing[narrowed.name], sourceLabel);
   }
   if (Object.hasOwn(windowNarrowing, narrowed.name)) {
     applyWindowNarrowing(narrowed, windowNarrowing[narrowed.name], sourceLabel);
@@ -10745,7 +10793,7 @@ async function displayPendingConsent(
   const request = parsePendingConsentRequest(row.params_json);
   request.trace_context = requirePersistedPendingTraceContext(row);
   if (isUnmetRequest(request)) {
-    throw bindingError(request.unmet.code, request.unmet.message);
+    throw unmetRequestError(request);
   }
   if (isLifecycleRecoveryRequest(request)) {
     throw lifecycleRecoveryHasItsOwnPage();

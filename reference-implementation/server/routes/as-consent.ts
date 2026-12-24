@@ -35,7 +35,7 @@ import { executeAsConsentDecision } from "../../operations/as-consent-decision/i
 import { approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
 import type { AsConsentExchangeConsumeResult } from "../../operations/as-consent-exchange/index.ts";
 import { executeAsConsentExchange } from "../../operations/as-consent-exchange/index.ts";
-import { isDamagedPendingRequestError, isOwnerOnlyRefusal, type PendingConsentAccessOptions } from "../auth.ts";
+import { isDamagedPendingRequestError, isOwnerOnlyRefusal, ownerRefusalReason, START_NARROWING_PARAM, type PendingConsentAccessOptions } from "../auth.ts";
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
 import { resolveExactGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
@@ -49,6 +49,7 @@ import {
   HOSTED_DENIAL_COPY,
   prefersHtmlErrorPage,
   renderHostedErrorPage,
+  utcDayOf,
   renderPendingConsentNotFoundHtml,
   renderLifecycleRecoveryHtml,
   renderUnmetRequestHtml,
@@ -400,6 +401,7 @@ async function dispatchApproveResponse(
 //       narrow_streams_<index>            (repeated) - stream names to keep
 //       narrow_fields_<index>__<stream>   (repeated) - field names to keep
 //       narrow_since_<index>__<stream>    (single)   - tightened ISO since bound
+//       narrow_since_day_<index>__<stream> (single)  - the day picked in place of that bound (`pickedStart`)
 //     `<stream>` is base64url-encoded in the field name to stay key-safe.
 interface SourceNarrowing {
   /** The streams to leave out, for a caller that names those and not the kept ones. JSON branch only. */
@@ -504,8 +506,22 @@ const CANONICAL_NON_NEGATIVE_INTEGER_KEY_RE = /^(0|[1-9][0-9]*)$/;
 const NARROW_STREAMS_KEY = /^narrow_streams_(\d+)$/;
 const NARROW_FIELDS_KEY = /^narrow_fields_(\d+)__(.+)$/;
 const NARROW_SINCE_KEY = /^narrow_since_(\d+)__(.+)$/;
+const FULL_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-function applyFlatNarrowingKey(out: Record<number, SourceNarrowing>, key: string, raw: unknown): void {
+/**
+ * The start a person picked as a day, in the form of the start it replaces. A day is a UTC day, as in the hosted
+ * picker (`normalizeScopeBound`): it starts at 00:00 UTC. A day that was not changed keeps the staged start exactly,
+ * so a start inside a day does not move to its beginning, which would be earlier than the app asked for.
+ */
+function pickedStart(day: string, staged: string): string {
+  if (utcDayOf(staged) === day) {
+    return staged;
+  }
+  return FULL_DATE.test(day) && !FULL_DATE.test(staged) ? `${day}T00:00:00Z` : day;
+}
+
+function applyFlatNarrowingKey(out: Record<number, SourceNarrowing>, body: Readonly<Record<string, unknown>>, key: string): void {
+  const raw = body[key];
   const ensure = (index: number): SourceNarrowing => {
     out[index] = out[index] || {};
     return out[index];
@@ -534,10 +550,12 @@ function applyFlatNarrowingKey(out: Record<number, SourceNarrowing>, key: string
   if (sinceMatch) {
     const stream = decodeStreamKey(sinceMatch[2]);
     // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
-    const value = asStringArray(raw)[0];
-    if (!(stream && value)) {
+    const staged = asStringArray(raw)[0];
+    if (!(stream && staged)) {
       return;
     }
+    const day = asStringArray(body[key.replace("narrow_since_", "narrow_since_day_")])[0];
+    const value = day ? pickedStart(day, staged) : staged;
     const narrowing = ensure(Number(sinceMatch[1]));
     narrowing.since = narrowing.since || {};
     narrowing.since[stream] = value;
@@ -569,8 +587,8 @@ function pruneDroppedStreamDirectives(narrowing: SourceNarrowing): void {
 
 function parseFlatFormNarrowing(body: Readonly<Record<string, unknown>>): Record<number, SourceNarrowing> | undefined {
   const out: Record<number, SourceNarrowing> = {};
-  for (const [key, raw] of Object.entries(body)) {
-    applyFlatNarrowingKey(out, key, raw);
+  for (const key of Object.keys(body)) {
+    applyFlatNarrowingKey(out, body, key);
   }
   for (const narrowing of Object.values(out)) {
     pruneDroppedStreamDirectives(narrowing);
@@ -946,7 +964,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
         if (requestUri) {
           res.send(
             renderUnmetRequestHtml(
-              (err as Error).message,
+              ownerRefusalReason(err as Error),
               requestUri,
               ctx.ownerAuth.ensureCsrfToken(req, res),
               ctx.ownerAuth.csrfFieldName,
@@ -1075,22 +1093,37 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           )
         );
       } catch (err) {
-        if (err instanceof Error && "code" in err && err.code === "access_denied") {
-          if (isOwnerOnlyRefusal(err) && !isClientCall(req)) {
-            const requestUri = await resolveConsentReviewRequestUri(req).catch(() => null);
-            if (requestUri) {
-              res.send(renderUnmetRequestHtml(
-                err.message,
-                requestUri,
-                ctx.ownerAuth.ensureCsrfToken(req, res),
-                ctx.ownerAuth.csrfFieldName,
-                ctx.providerName,
-                ctx.consentUi
-              ));
-              return;
-            }
+        // The request itself cannot be met: the person reads why on the page that lets them send the app back. A choice
+        // of theirs that cannot be used is refused below, because they can choose again.
+        const accessDenied = err instanceof Error && "code" in err && err.code === "access_denied";
+        if (isOwnerOnlyRefusal(err) && (accessDenied || (err as { owner_reason?: string }).owner_reason) && !isClientCall(req) && req.accepts(["html", "json"]) !== "json") {
+          const requestUri = await resolveConsentReviewRequestUri(req).catch(() => null);
+          if (requestUri) {
+            res.send(renderUnmetRequestHtml(
+              ownerRefusalReason(err as Error),
+              requestUri,
+              ctx.ownerAuth.ensureCsrfToken(req, res),
+              ctx.ownerAuth.csrfFieldName,
+              ctx.providerName,
+              ctx.consentUi
+            ));
+            return;
           }
-          ctx.pdppError(res, 403, "access_denied", err.message);
+        }
+        if (accessDenied) {
+          ctx.pdppError(res, 403, "access_denied", (err as Error).message);
+          return;
+        }
+        const refusedStart = err instanceof Error && "param" in err && err.param === START_NARROWING_PARAM;
+        if (refusedStart && prefersHtmlErrorPage(req.headers?.accept) && !isClientCall(req)) {
+          const requestUri = await resolveConsentReviewRequestUri(req).catch(() => null);
+          res.status(400).send(renderHostedErrorPage({
+            ...(requestUri ? { back: { href: `/consent?request_uri=${encodeURIComponent(requestUri)}`, label: "Choose again" } } : {}),
+            code: "start_date",
+            providerName: ctx.providerName,
+            refusedStatus: 400,
+            ui: ctx.consentUi,
+          }));
           return;
         }
         ctx.handleError(res, err);

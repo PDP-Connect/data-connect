@@ -20,6 +20,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { escapeHtml, renderKeyValueList } from "../server/hosted-ui.ts";
+import { mountAsAuthorize } from "../server/routes/as-authorize.ts";
 import {
   type ConsentUiRenderer,
   HOSTED_DENIAL_COPY,
@@ -52,6 +53,62 @@ test("only a browser navigation asks for an error page", () => {
   assert.equal(prefersHtmlErrorPage("*/*"), false, "curl default must keep JSON");
   assert.equal(prefersHtmlErrorPage(undefined), false, "no Accept header keeps the JSON contract");
   assert.equal(prefersHtmlErrorPage(""), false, "empty Accept keeps the JSON contract");
+  assert.equal(prefersHtmlErrorPage("text/html;q=0, */*"), false, "a client that refuses HTML never gets a page");
+  assert.equal(prefersHtmlErrorPage("application/json, text/html; q=0.0"), false, "the same, beside JSON");
+  assert.equal(prefersHtmlErrorPage("application/json, text/html;q=0.5"), false, "JSON is preferred");
+  assert.equal(prefersHtmlErrorPage("text/html;q=0.5"), true, "HTML is the only type it takes");
+  assert.equal(prefersHtmlErrorPage("Text/HTML, */*; Q=0.8"), true, "types and parameter names have no case");
+  assert.equal(prefersHtmlErrorPage("text/*"), true, "a range that covers HTML and not JSON");
+  assert.equal(prefersHtmlErrorPage("text/html-sandboxed"), false, "another type that starts the same way");
+});
+
+const BROWSER_ACCEPT = "text/html,application/xhtml+xml,*/*;q=0.9";
+
+/** Opens an app's link on the mounted route. No request is on file, and `known-app` is the only registered app. */
+async function openAppLink(query: Record<string, string>, accept: string): Promise<{ html: string | null; json: string | null; status: number }> {
+  let open: ((req: unknown, res: unknown) => Promise<unknown>) | undefined;
+  const app = {
+    get: (path: string, ...handlers: unknown[]) => {
+      if (path === "/oauth/authorize") open = handlers.at(-1) as typeof open;
+      return app;
+    },
+    post: () => app,
+  };
+  mountAsAuthorize(app as never, {
+    claimPushedAuthorizationRequest: async () => null,
+    consentUi: ui,
+    ensureRequestId: () => "req_test",
+    getRegisteredClient: async (id: string) => (id === "known-app" ? { metadata: { redirect_uris: ["https://client.example/callback"] } } : null),
+    oauthError: (_res: unknown, status: number, code: string) => { answer.status = status; answer.json = code; },
+    providerName: "Alex's Data Server",
+    requireOwnerSession: () => undefined,
+    resolveIssuer: () => "http://as.example",
+    resolvePublicUrl: () => "http://as.example",
+  } as never);
+  const answer: { html: string | null; json: string | null; status: number } = { html: null, json: null, status: 0 };
+  const res = {
+    send: (html: string) => { answer.html = html; return res; },
+    status: (status: number) => { answer.status = status; return res; },
+  };
+  assert.ok(open, "the authorize route is mounted");
+  await open({ headers: { accept }, query }, res);
+  return answer;
+}
+
+test("an app's link that cannot be used shows the person a page, and an API client keeps the JSON", async () => {
+  const cases: Array<[string, Record<string, string>, RegExp, string]> = [
+    ["a link opened twice or too late", { client_id: "known-app", request_uri: "urn:pdpp:pending-consent:used" }, /This link expired or was already used\./, "invalid_request"],
+    ["an app this server does not know", { client_id: "gone-app", redirect_uri: "https://client.example/callback" }, /does not recognize this app/, "invalid_client"],
+    ["a return address the app did not register", { client_id: "known-app", redirect_uri: "https://other.example/callback" }, /can&#39;t accept the link this app sent/, "invalid_request"],
+  ];
+  for (const [name, query, words, code] of cases) {
+    const page = await openAppLink(query, BROWSER_ACCEPT);
+    assert.equal(page.status, 400, name);
+    assert.equal(page.json, null, `${name}: no JSON in a browser`);
+    assert.match(page.html ?? "", words, name);
+    const api = await openAppLink(query, "application/json");
+    assert.deepEqual([api.status, api.html, api.json], [400, null, code], `${name}: an API client keeps its JSON`);
+  }
 });
 
 // ── The page says something the owner can act on ─────────────────────────────
@@ -95,9 +152,18 @@ test("the page never leaks protocol identifiers to the owner", () => {
 test("the page states that nothing was shared", () => {
   // The single fact an owner most needs from a failed consent: their data did
   // not move. Every terminal failure says it.
-  for (const code of ["unknown_client", "server_error", "expired_link", "boom"]) {
-    assert.match(render(code), /[Nn]othing was shared|didn't get any of your data/, `${code} must reassure on data`);
+  for (const code of ["unknown_client", "invalid_link", "stale_review"]) {
+    assert.match(render(code), /[Nn]othing was shared/, `${code} must reassure on data`);
   }
+  // An unnamed failure says it only when the caller knows that the answer was refused.
+  for (const code of ["server_error", "boom"]) {
+    assert.match(renderHostedErrorPage({ code, providerName: "Data", refusedStatus: 400, ui }), /<h1>Nothing was shared<\/h1>/, code);
+    const unknown = render(code);
+    assert.match(unknown, /<h1>This request could not be completed\.<\/h1>/, code);
+    assert.doesNotMatch(unknown, /[Nn]othing was shared/, `${code}: the page does not claim what the caller did not say`);
+  }
+  // A used link may be one the person approved a minute ago, so that page must not deny it.
+  assert.doesNotMatch(render("expired_link"), /[Nn]othing was shared/);
 });
 
 test("the error page carries the instance brand, not the protocol's", () => {

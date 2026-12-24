@@ -9,7 +9,7 @@ import { isActiveSourceListRow, toSourceInstanceView } from "../../sources/sourc
 
 import { countsAsConnectedSource, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName } from "../../apps/app-access.ts";
-import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientHeadlineName, pendingClientIdentity } from "../../apps/app-access-words.ts";
+import { OWNER_DEVICE_READS, appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientHeadlineName, pendingClientIdentity } from "../../apps/app-access-words.ts";
 import { requestIdentityUnreadable } from "../../apps/request-identity.ts";
 import { appReadsPhrase } from "../../apps/app-rows.tsx";
 import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../apps/app-access.ts";
@@ -326,7 +326,6 @@ function approvalRow(
 ): HomeNeedItem {
   const name = pendingApprovalAppName(approval.client ? approval.client.display_name : knownNames.get(approval.client_id ?? ""));
   const when = relativeWhen(approval.created_at, now, person);
-  const asksFor = approvalReads(approval);
   const review = hrefs.approval(approval.approval_id);
   const damaged = approval.kind === "consent" && approval.damaged === true;
   const unreadable = requestIdentityUnreadable(approval);
@@ -338,7 +337,7 @@ function approvalRow(
     actionLabel: "Review",
     detail: damaged
       ? `${DAMAGED_REQUEST_LINE}${when ? ` · ${when}` : ""}`
-      : `Asks to read ${asksFor}${when ? ` · ${when}` : ""}`,
+      : `Asks to ${approval.kind === "owner_device" ? OWNER_DEVICE_READS : `read ${approvalReads(approval)}`}${when ? ` · ${when}` : ""}`,
     ...(unnamed ? { heading: UNCHECKED_ASKING_HEADING, reviewLabel: UNCHECKED_REVIEW_LABEL } : {}),
     href: review,
     iconId: approval.client_id || name,
