@@ -73,7 +73,8 @@ export async function loadApps(demo?: string, reads: LoadAppsReads = {}) {
     }
   }
   for (const app of apps) {
-    app.sources = appSourceNames(app);
+    // A waiting request has no access rows yet. Its source was named above, from the connector's own details.
+    if (app.state !== "waiting") app.sources = appSourceNames(app);
   }
   return { apps: apps.map(app => applyAppReading({...app, offset}, lastReads, now)), approvals: approvals.data, clock, connectorDetailsUnavailable, now, sourceNames };
 }
