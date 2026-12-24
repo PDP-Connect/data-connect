@@ -5,7 +5,7 @@
   "subject": {
     "id": "data-connect",
     "pins": {
-      "suite": "b23b24831613f153728360f9870ded81236c6d63",
+      "suite": "5db8a4f4c35a2210571ae79f611f0dfc11b599e9",
       "product": "3bd3df8b3a76b3e83fe26a4240b705918c3ff652"
     }
   },
@@ -156,6 +156,11 @@
       "Until ",
       "The end date will be shown when you review this request."
     ]
+  },
+  "clientDutyWords": ["these are duties"],
+  "retentionWords": {
+    "delete": ["promises to delete its copy after"],
+    "anonymize": ["promises to anonymize its copy after"]
   },
   "noExpiryWords": [
     "Until you remove it"

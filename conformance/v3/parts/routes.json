@@ -58,7 +58,7 @@
         "expires_at": "{ownerExpiresAt?}"
       },
       "returns": {
-        "artifact": "$.approval_review",
+        "artifact": "$",
         "streams": "$.approval_review.resolved_streams",
         "source": "$.approval_review.source.id",
         "reviewDigest": "$.approval_review_revision",

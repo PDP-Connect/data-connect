@@ -3,7 +3,8 @@
     "grantConsent": {
       "method": "GET",
       "url": "{as}/_ref/grants/{grantId}/consent",
-      "as": "owner"
+      "as": "owner",
+      "returns": { "earlierDisplayValues": "$.evidence.earlier_display_values" }
     }
   },
   "privacyStatusChannels": {
