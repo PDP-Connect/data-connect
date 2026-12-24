@@ -79,7 +79,7 @@ dotenvy = "0.15"
 mime_guess = "2.0.5"
 flate2 = "1.0"
 fs2 = "0.4"
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 tar = "0.4"
 tempfile = "3"
 tauri-plugin-clipboard-manager = "2.3.2"
