@@ -17,6 +17,7 @@ import test, { after, before, beforeEach } from "node:test";
 import { installPinnedArtifact, isRegistryUnreachable } from "../server/connector-install/index.ts";
 import { createRegistryFetch, environmentProxy, type RegistryFetchOptions } from "../server/connector-install/registry-fetch.ts";
 import { codeToStatus } from "../server/routes/ref-error-status.ts";
+import { closeHttpServer } from "./helpers/close-test-server.ts";
 import { LOOPBACK, startTlsOciRegistry, type TlsOciRegistry } from "./helpers/tls-oci-registry.ts";
 
 const directory = mkdtempSync(join(tmpdir(), "registry-fetch-"));
@@ -206,8 +207,7 @@ test("a configured forward proxy is asked for the checked address, not the host 
     for (const socket of sockets) {
       socket.destroy();
     }
-    proxy.closeAllConnections();
-    proxy.close();
+    await closeHttpServer(proxy);
   }
 });
 
