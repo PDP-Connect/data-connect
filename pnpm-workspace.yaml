@@ -41,4 +41,4 @@ permissions:
   ultracite:
     skills: false
 minimumReleaseAgeExclude:
-  - "@tnunamak/gozar@0.7.0"
+  - "@tnunamak/gozar@0.7.1"
