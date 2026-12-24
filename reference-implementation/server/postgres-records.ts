@@ -28,7 +28,7 @@ import {
 } from "./connection-id-request.ts";
 import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
 import { assertConnectorInstanceWritableStatus, assertPostgresConnectionOwnerMayWrite } from "./connector-instance-admission.ts";
-import { isAppendOnlyStream, keepsFirstCopy } from "./append-only-records.ts";
+import { isAppendOnlyStream } from "./append-only-records.ts";
 import { crashPoint } from "./crash-point.ts";
 import {
   type ConnectorInstanceWriteOwnership,
@@ -2291,7 +2291,7 @@ export async function postgresIngestRecord(
   const identityError = options.keyIsStored
     ? null
     : recordIdentityError(normalizePrimaryKey(identityManifestStream?.primary_key), key, data ?? null);
-  const appendOnly = keepsFirstCopy(resolvedConnectorId, stream, isAppendOnlyStream(identityManifestStream));
+  const appendOnly = isAppendOnlyStream(identityManifestStream);
 
   const effectiveEmittedAt = emittedAt || nowIso();
   const changeHistoryLimit = getChangeHistoryLimit();

@@ -7,7 +7,7 @@ import { type FilterField, parseFilterRecordJson } from "./client-request-filter
 /**
  * PDPP Resource Server — record storage and grant-enforced query
  */
-import { isAppendOnlyStream, keepsFirstCopy, sameRecordData } from "./append-only-records.ts";
+import { isAppendOnlyStream, sameRecordData } from "./append-only-records.ts";
 import { crashPoint } from "./crash-point.ts";
 import { assertSqliteConnectionOwnerMayWrite } from "./connector-instance-admission.ts";
 import { getDb } from "./db.ts";
@@ -2438,7 +2438,6 @@ async function ingestSqliteRecord(
     appendOnly = isAppendOnlyStream(declared);
     consentTimeField = declared?.consent_time_field;
   }
-  appendOnly = keepsFirstCopy(connectorId, stream, appendOnly);
   // Raised inside the write below, after it has seen whether the owner deleted this key: a copy of an owner-deleted
   // record is ignored, not refused.
   const identityError = recordIdentityError(primaryKey, key, data);
