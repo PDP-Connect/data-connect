@@ -23,7 +23,7 @@ import { usePersonDate } from "../../history/person-date-context.tsx";
 import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
 import { type EarlierRemoval, useAppRemoval } from "./use-app-removal.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
-import type { EndingDisposition } from "../../lib/ref-client.ts";
+import type { AccessEndingGrant, EndingDisposition } from "../../lib/ref-client.ts";
 import { EndingChoice } from "../ending-choice.tsx";
 import { ReviewAppRemoval } from "../remove-access-confirmation.tsx";
 import { endAppAccessAction, reviewAppEndingAction } from "../remove-app-action.ts";
@@ -37,6 +37,8 @@ import "../../sources/sources-view.css";
 export const CONNECTIONS_SHOWN = 3;
 
 export const LAST_SOURCE_REMOVED = "The data sources this app could read were removed.";
+
+const EARLIER_DATA = "earlier-data";
 
 type Removal = (choice: EndingDisposition, shown: readonly string[]) => void;
 
@@ -94,8 +96,9 @@ export function AppPage({
   const until = reading && ends.size === 1 ? approvalEnd(onlyEnd ?? null, { includeTime: true, language, offsetMinutes: offset, ...(recent?.timeZone ? { timeZone: recent.timeZone } : {}), ...(recent?.now === undefined ? {} : { now: recent.now }) }) : "";
   const endingId = useId();
   const removalOpenerId = `${endingId}-opener`;
-  const returnToRemovalOpener = () => {
-    const row = document.getElementById(removalOpenerId)?.nextElementSibling;
+  const earlierDataOpenerId = `${endingId}-earlier-data`;
+  const returnToOpener = (openerId: string) => () => {
+    const row = document.getElementById(openerId)?.nextElementSibling;
     return row?.matches("button") ? row as HTMLElement : row?.querySelector<HTMLElement>("button");
   };
   // Only one confirmation is open at a time. The answer belongs to the question it was given for, and to the
@@ -234,6 +237,17 @@ export function AppPage({
   const showEndedData = !demo && !reading && app.state !== "waiting";
   const dataUndecided = showEndedData && endings.some(entry => !entry.deletionAsked && !entry.disposition);
   const dataKept = showEndedData && !dataUndecided && endings.some(entry => entry.disposition === "keep");
+  // The same app can be approved again before the person answers, or after "keep". The new approval says nothing about
+  // the data from the access that ended, so that question stays here, beside what the app can read now.
+  const endedEarlier = !demo && reading ? endings.filter(entry => entry.at !== null && !entry.deletionAsked && entry.serverReason !== "approval_not_completed") : [];
+  const earlierUndecided = endedEarlier.some(entry => !entry.disposition);
+  const earlierKept = !earlierUndecided && endedEarlier.some(entry => entry.disposition === "keep");
+  const endedSourceName = (grant: AccessEndingGrant) => {
+    const source = app.sourceAccess.find((row) => row.grant_ids.includes(grant.grant_id))
+      ?? app.sourceAccess.find((row) => grant.source_id !== null && (row.source.id === grant.source_id || row.declaredSourceId === grant.source_id));
+    return (source ? source.name || appSourceName(source.source) : grant.source_id ? appSourceName({ kind: "connector", id: grant.source_id }) : null) || "Data source";
+  };
+  const allowedOn = (issuedAt: string) => Number.isFinite(Date.parse(issuedAt)) ? date(issuedAt) : "on an unknown date";
   const removeAllLabel = approvalOnly ? "Remove approved access" : joined ? "Remove all" : "Remove access";
   const removeAllPractice: Removal = (choice, shown) => void removal.remove("all", choice, shown);
   // The remove-access question and its failure are one pair, shown by whichever "Remove access" the page draws.
@@ -258,14 +272,10 @@ export function AppPage({
           deleteKept={dataKept}
           review={reviewAppEndingAction}
           end={endAppAccessAction}
-          sourceName={(grant) => {
-            const source = app.sourceAccess.find((row) => row.grant_ids.includes(grant.grant_id))
-              ?? app.sourceAccess.find((row) => grant.source_id !== null && (row.source.id === grant.source_id || row.declaredSourceId === grant.source_id));
-            return source ? source.name || appSourceName(source.source) || "Data source" : "Data source";
-          }}
-          date={(issuedAt) => Number.isFinite(Date.parse(issuedAt)) ? date(issuedAt) : "on an unknown date"}
+          sourceName={endedSourceName}
+          date={allowedOn}
           onCancel={() => removal.setQuestion(null)}
-          returnFocus={returnToRemovalOpener}
+          returnFocus={returnToOpener(removalOpenerId)}
           onComplete={removal.completeReviewedRemoval}
         />
       ) : null}
@@ -443,6 +453,33 @@ export function AppPage({
         </RowGroup>
       ) : null}
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
+      {earlierUndecided || earlierKept ? (
+        <RowGroup label="Data from earlier access">
+          {earlierKept ? <p className="rr-g-second">{approvalEndingWords.kept(app.name)}</p> : null}
+          <p className="rr-g-second">This is about access that already ended. What {app.name} can read now does not change.</p>
+          <span id={earlierDataOpenerId} hidden />
+          {removal.question === EARLIER_DATA ? (
+            <ReviewAppRemoval
+              app={app.name}
+              clientIds={app.clientIds}
+              id={`${endingId}-${EARLIER_DATA}`}
+              sentence={earlierUndecided ? approvalEndingWords.question(app.name) : `${approvalEndingWords.askToDelete(app.name)}?`}
+              submitLabel={earlierUndecided ? "Save answer" : approvalEndingWords.askToDelete(app.name)}
+              answerEnded={earlierUndecided}
+              deleteKept={earlierKept}
+              review={reviewAppEndingAction}
+              end={endAppAccessAction}
+              sourceName={endedSourceName}
+              date={allowedOn}
+              onCancel={() => removal.setQuestion(null)}
+              returnFocus={returnToOpener(earlierDataOpenerId)}
+              onComplete={removal.completeRecordedAnswer}
+            />
+          ) : (
+            <Row label="action" name={earlierKept ? approvalEndingWords.askToDelete(app.name) : "Choose what happens to it"} onClick={() => removal.setQuestion(EARLIER_DATA)} />
+          )}
+        </RowGroup>
+      ) : null}
       {dataUndecided || dataKept ? (
         <RowGroup label="Data it already has">
           {dataKept && !endings.some(entry => entry.at === null && entry.disposition === "keep" && !entry.deletionAsked) ? <p className="rr-g-second">{approvalEndingWords.kept(app.name)}</p> : null}

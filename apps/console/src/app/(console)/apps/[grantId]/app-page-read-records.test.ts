@@ -67,6 +67,23 @@ test("What it can read shows the limits the person chose under the source they b
   assert.doesNotMatch(text(await renderApp({ app })), / of 6 fields/);
 });
 
+test("a new approval keeps the question about data from access that ended before it", async () => {
+  const app = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(app);
+  const page = (ending: Partial<NonNullable<Parameters<typeof renderApp>[0]["endings"]>[number]>) =>
+    renderApp({ app, endings: [{ at: "2026-12-01T11:00:00Z", cause: "owner", deletionAsked: false, ...ending }] });
+  const unanswered = await page({});
+  assert.match(unanswered, /Choose what happens to it/);
+  assert.match(unanswered, /What .+ can read now does not change\./);
+  const kept = await page({ disposition: "keep" });
+  assert.match(kept, /You let .+ keep the data it already has\./);
+  assert.match(kept, /Ask .+ to delete it/);
+  assert.match(kept, /Remove access/, "the app's present access still has its own action");
+  for (const nothingToAsk of [{ disposition: "delete" as const, deletionAsked: true }, { cause: "server" as const, serverReason: "approval_not_completed" as const }]) {
+    assert.doesNotMatch(await page(nothingToAsk), /Data from earlier access/);
+  }
+});
+
 const dayReadLine = /<p>([^<]+) · 8\u00a0records<\/p>/;
 
 test("app detail uses the shared relative time for recently removed access", async () => {

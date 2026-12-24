@@ -225,7 +225,7 @@ type EndingSelections = ReadonlyMap<string, EndingDisposition>;
 const REVIEW_FAILED = "The access list could not be read. Try again.";
 
 export function ReviewAppRemoval({
-  app, id, sentence, submitLabel, clientIds, review, end, deleteKept, removesWithoutAccess, sourceName, date, onCancel, onComplete, returnFocus,
+  app, id, sentence, submitLabel, clientIds, review, end, deleteKept, answerEnded, removesWithoutAccess, sourceName, date, onCancel, onComplete, returnFocus,
 }: {
   app: string;
   id: string;
@@ -236,6 +236,8 @@ export function ReviewAppRemoval({
   end: (input: EndAccessInput) => Promise<EndAccessResult>;
   /** Ask only about data the owner let the app keep, and only for the permissions shown here. */
   deleteKept?: boolean;
+  /** Ask only about access that already ended without an answer. Access the app has now stays as it is. */
+  answerEnded?: boolean;
   /** The action removes more than access, so it goes ahead when there is no access to ask about. */
   removesWithoutAccess?: boolean;
   sourceName: (grant: AccessEndingGrant) => string;
@@ -273,7 +275,11 @@ export function ReviewAppRemoval({
   }, [clientKey, reload, review]);
 
   const allGrants = reviews?.flatMap(({ grants }) => grants) ?? [];
-  const grants = deleteKept ? allGrants.filter(grant => grant.effect === "record" && grant.disposition === "keep") : allGrants;
+  // Both record an answer about access that already ended, so neither may use the action that ends all of the app's access.
+  const recordOnly = deleteKept === true || answerEnded === true;
+  const grants = recordOnly
+    ? allGrants.filter(grant => grant.effect === "record" && (deleteKept ? grant.disposition === "keep" : grant.disposition_required))
+    : allGrants;
   const required = grants.filter((grant) => grant.disposition_required);
   const several = required.length > 1;
   const ready = (grants.length > 0 || (removesWithoutAccess === true && reviews !== null)) && required.every(({ grant_id }) => choices.has(grant_id));
@@ -299,9 +305,9 @@ export function ReviewAppRemoval({
     setBusy(true);
     setNotice(null);
     try {
-      if (deleteKept) {
+      if (recordOnly) {
         const ids = grants.map(grant => grant.grant_id);
-        const result = await end({ action: "revoke", grant_ids: ids, dispositions: Object.fromEntries(ids.map(id => [id, "delete" as const])) });
+        const result = await end({ action: "revoke", grant_ids: ids, dispositions: Object.fromEntries(ids.map(id => [id, deleteKept ? "delete" as const : choices.get(id)!])) });
         if (!result.complete) {
           readAgain(NEW_ACCESS_ARRIVED);
           return;
@@ -324,7 +330,7 @@ export function ReviewAppRemoval({
       onComplete();
     } catch {
       // Some earlier registrations may already be ended. Never replay the old map blindly.
-      readAgain("Access could not be removed completely. Check the list again.");
+      readAgain(recordOnly ? "The answer could not be saved. Check the list again." : "Access could not be removed completely. Check the list again.");
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -342,7 +348,7 @@ export function ReviewAppRemoval({
       {notice ? <p role="alert">{notice}</p> : null}
       {loadFailed ? <><p role="alert">{REVIEW_FAILED}</p><Button type="button" tone="outlined" onClick={() => readAgain(null)}>Try again</Button></> : null}
       {!reviews && !loadFailed ? <p role="status">Reading access…</p> : null}
-      {reviews && !grants.length ? <p>No access to remove.</p> : null}
+      {reviews && !grants.length ? <p>{recordOnly ? "Nothing is left to answer." : "No access to remove."}</p> : null}
       <fieldset disabled={busy} className="rr-g-stack">
         {required.length > 0 ? <>
           <EndingChoice app={app} id={`${id}-all`} name={`${id}-all`} legend={several ? "Use one answer for all" : approvalEndingWords.question(app)} retention={[]} statements={terms} onChange={chooseAll} value={all} />
