@@ -392,14 +392,23 @@ searches are slower until the background work is finished. This takes minutes on
 small server and can take several hours for a database of 120 GB on a slow disk. In
 about the first five minutes, search by meaning can take up to half a minute.
 
-**Settings > Troubleshooting** shows the work under "Measuring and rebuilding". It
-is finished when "Text search" and "Semantic search" are no longer listed there and
-"Older history" says that it is updated. Let it finish before you restart the
-server: after a restart, the history continues where it was, but the index of a
-source that was not finished starts again. No setting pauses this work. If it
-disturbs you too much, go back: stop the server, restore the backup you made before
-the upgrade, and start the version you had. What was synced after that backup is not
-in it.
+**Settings > Troubleshooting** shows the work. It is finished when all of this is
+true:
+
+- "Older history", if it is listed, says that it is updated.
+- "Text search" and "Semantic search" are not listed under "Measuring and rebuilding".
+- No line says that search is catching up. A line that says search is missing records
+  means that the work is stuck, not finished.
+
+The two search rows can disappear for a minute between two parts of the work, so
+look again after a few minutes. Let the work finish before you restart the server:
+after a restart, the history continues where it was, but the index of a source that
+was not finished starts again.
+
+No setting pauses this work. If it disturbs you too much, go back: stop the server,
+restore the backup you made before the upgrade, and start the version you had. What
+was synced after that backup is not in it. Access you ended and data you deleted after that backup come back too: end or
+delete them again.
 
 After an upgrade from a version before v0.11.0, an app that asks for only some of
 the fields you allowed also gets the fields that its approval lists as required.
