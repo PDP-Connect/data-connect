@@ -23,7 +23,6 @@
 
 import { SNAPSHOT_TTL_MS, snapshotQueryDigest, snapshotQueryMatches } from "./search-snapshot-digest.ts";
 import { randomBytes } from "node:crypto";
-import { setImmediate as yieldImmediate } from "node:timers/promises";
 import {
   allowUnboundedReadAcknowledged,
   getMany as dbGetMany,
@@ -104,6 +103,7 @@ import {
 } from "./postgres-storage.ts";
 import { compileRequestFilters, passesGrantRecordConstraints, passesRequestFilters } from "./record-filters.ts";
 import { mapSearchFanout } from "./search-fanout.ts";
+import { giveWayToSearches, runRebuildInTurn, searchStarted } from "./search-priority.ts";
 import { assertCurrentStorageGeneration, currentStorageGeneration } from "./storage-generation.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
 import { setSqliteLexicalSecureDelete } from "./stores/lexical-index-settings-store.ts";
@@ -1218,6 +1218,7 @@ async function pruneStaleSqliteLexicalRows(
       });
     }
     afterRowId = page.at(-1)?.rowid ?? afterRowId;
+    await giveWayToSearches();
   }
 }
 
@@ -1528,7 +1529,7 @@ function indexLexicalChangesForStream({
         recordsTotal: recordsToScan,
       });
     }
-    await yieldImmediate();
+    await giveWayToSearches(signal);
     if (rows.length < PAGE) {
       return { indexedRows: nextIndexed, throughVersion: nextVersion };
     }
@@ -1601,6 +1602,7 @@ async function sweepLexicalOrphans({
       );
     }
     after = { field: last.field, recordKey: last.record_key };
+    await giveWayToSearches();
   }
 }
 
@@ -1709,10 +1711,10 @@ async function lexicalCanonicalRowsMatchIndex(scope: {
   if (isPostgresStorageBackend()) {
     return await canonicalRowsMatchIndex(scope);
   }
-  return sqliteCanonicalRowsMatchIndex(scope);
+  return await sqliteCanonicalRowsMatchIndex(scope);
 }
 
-function sqliteCanonicalRowsMatchIndex({
+async function sqliteCanonicalRowsMatchIndex({
   connectorInstanceId,
   declaredFields,
   stream,
@@ -1720,7 +1722,7 @@ function sqliteCanonicalRowsMatchIndex({
   connectorInstanceId: string;
   declaredFields: readonly string[];
   stream: string;
-}): boolean {
+}): Promise<boolean> {
   let afterId = 0;
   for (;;) {
     const pageLimit = Math.max(1, Math.min(CONTENT_CHECK_PAGE, Math.floor(800 / Math.max(declaredFields.length, 1))));
@@ -1751,6 +1753,7 @@ function sqliteCanonicalRowsMatchIndex({
       return false;
     }
     afterId = lastId;
+    await giveWayToSearches();
   }
 }
 
@@ -1789,6 +1792,7 @@ async function canonicalRowsMatchIndex({
       return false;
     }
     afterId = lastId;
+    await giveWayToSearches();
   }
 }
 
@@ -1967,48 +1971,55 @@ async function backfillLexicalStream({
     await maybeLexicalBackfillPhaseForTest("before-meta-publication", { connectorInstanceId, stream });
   }
 
-  const { indexedRows, throughVersion } = await indexLexicalChangesForStream({
-    connectorId,
-    connectorInstanceId,
-    declaredFields,
-    fromVersion: fullPass ? 0 : (savedPosition ?? 0),
-    fullPassFingerprint: fullPass ? newFingerprint : null,
-    throughMaxVersion: newestVersion,
-    generation,
-    mStream,
-    progressJob,
-    recordsToScan: recordCount,
-    resetEpoch,
-    signal,
-    stream,
-  });
-  // A full pass trusts no earlier index state, so rows left for records removed
-  // without a tombstone (or for fields no longer declared) go now, in pieces. A
-  // catch-up needs no sweep: its deletes arrive as tombstones through the position.
-  // The fingerprint and position are published only after the sweep finished: a
-  // crash between the pages and the end of the sweep leaves the old pair, so the
-  // next pass runs the full pass and the sweep again.
-  if (fullPass) {
-    await sweepLexicalOrphans({
+  const indexChanges = async () => {
+    const { indexedRows, throughVersion } = await indexLexicalChangesForStream({
       connectorId,
       connectorInstanceId,
-      declaredFields: declaredUnique,
+      declaredFields,
+      fromVersion: fullPass ? 0 : (savedPosition ?? 0),
+      fullPassFingerprint: fullPass ? newFingerprint : null,
+      throughMaxVersion: newestVersion,
       generation,
       mStream,
+      progressJob,
+      recordsToScan: recordCount,
       resetEpoch,
+      signal,
       stream,
     });
-    await publishLexicalPass({
-      connectorId,
-      connectorInstanceId,
-      fieldsFingerprint: newFingerprint,
-      generation,
-      mStream,
-      resetEpoch,
-      stream,
-      throughVersion,
-    });
-  }
+    // A full pass trusts no earlier index state, so rows left for records removed
+    // without a tombstone (or for fields no longer declared) go now, in pieces. A
+    // catch-up needs no sweep: its deletes arrive as tombstones through the position.
+    // The fingerprint and position are published only after the sweep finished: a
+    // crash between the pages and the end of the sweep leaves the old pair, so the
+    // next pass runs the full pass and the sweep again.
+    if (fullPass) {
+      await sweepLexicalOrphans({
+        connectorId,
+        connectorInstanceId,
+        declaredFields: declaredUnique,
+        generation,
+        mStream,
+        resetEpoch,
+        stream,
+      });
+      await publishLexicalPass({
+        connectorId,
+        connectorInstanceId,
+        fieldsFingerprint: newFingerprint,
+        generation,
+        mStream,
+        resetEpoch,
+        stream,
+        throughVersion,
+      });
+    }
+    return indexedRows;
+  };
+  // A catch-up reads only what is new, so it does not wait for another rebuild.
+  const indexedRows = fullPass
+    ? await runRebuildInTurn(JSON.stringify(["lexical", connectorInstanceId, stream]), signal, indexChanges)
+    : await indexChanges();
   log(
     `[PDPP] Lexical index ${fullPass ? "rebuild" : "catch-up"} completed for ${connectorId} stream='${stream}' ` +
       `(indexed_rows=${indexedRows})`
@@ -2432,6 +2443,7 @@ export async function runLexicalSearch({
   });
 
   let result: Awaited<ReturnType<typeof executeSearchLexical>>;
+  const searchEnded = searchStarted();
   try {
     result = await executeSearchLexical({ actor, query: req.query }, dependencies);
   } catch (err) {
@@ -2447,6 +2459,8 @@ export async function runLexicalSearch({
       throw translated;
     }
     throw err;
+  } finally {
+    searchEnded();
   }
 
   return {

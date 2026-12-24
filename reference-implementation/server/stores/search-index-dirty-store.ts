@@ -482,8 +482,25 @@ export async function markStartupSearchIndexFailure({
           // Decode semantic keys here, not with a SQL jsonb cast: one malformed key
           // must not fail the whole mark. Untrusted keys name no stream and are left
           // for the repair that fails closed on them (same rule as the SQLite query).
+          // Loose index scan: one probe per scope key, not one read per entry.
           const blobKeys = await client.query<{ scope_key: string }>(
-            "SELECT DISTINCT scope_key FROM semantic_search_blob WHERE connector_instance_id = $1 AND connector_id = $2",
+            `WITH RECURSIVE scopes(scope_key) AS (
+               (SELECT scope_key FROM semantic_search_blob
+                 WHERE connector_instance_id = $1
+                 ORDER BY scope_key COLLATE "C" LIMIT 1)
+               UNION ALL
+               SELECT next_scope.scope_key FROM scopes prior
+               CROSS JOIN LATERAL (
+                 SELECT scope_key FROM semantic_search_blob
+                  WHERE connector_instance_id = $1
+                    AND scope_key COLLATE "C" > prior.scope_key COLLATE "C"
+                  ORDER BY scope_key COLLATE "C" LIMIT 1
+               ) next_scope
+             )
+             SELECT scope_key FROM scopes
+             WHERE EXISTS (SELECT 1 FROM semantic_search_blob entry
+                            WHERE entry.connector_instance_id = $1 AND entry.connector_id = $2
+                              AND entry.scope_key COLLATE "C" = scopes.scope_key COLLATE "C")`,
             [connectorInstanceId, connectorId]
           );
           const streams = new Set(extant.rows.map((row) => row.stream));

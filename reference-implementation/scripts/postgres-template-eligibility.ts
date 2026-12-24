@@ -305,6 +305,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/scheduler-owner-isolation.test.ts",
   "test/scheduler-store-reset-state-admission.test.ts",
   "test/scheduler-store-semantic-surface.test.ts",
+  // Records and index entries are seeded fixtures; no test depends on schema bootstrap.
+  "test/semantic-older-field-entries.test.ts",
   // Reads dirty scopes it seeds itself, not schema bootstrap.
   // Reads queue rows after version-only publications over seeded metadata, not schema bootstrap.
   "test/manifest-derived-repair-plan.postgres.test.ts",

@@ -322,9 +322,10 @@ test("direct ingest queued before semantic backfill is repaired by the later per
 // withConnectorInstanceWrite only around their own bounded write, never
 // across the scan/embed phase a "long rebuild" spends most of its time in.
 test("REQUIRED DISCRIMINATOR: all configured admission slots held by long startup-shaped rebuilds — unrelated live ingest still completes within its existing wait budget", async () => {
-  await withCoordinatorEnvironment({ PDPP_INGEST_ACTIVE_BATCH_LIMIT: 2, PDPP_INGEST_LOCK_WAIT_MS: 300 }, async () => {
+  // One process runs one rebuild at a time, so one slot is all that rebuilds can hold.
+  await withCoordinatorEnvironment({ PDPP_INGEST_ACTIVE_BATCH_LIMIT: 1, PDPP_INGEST_LOCK_WAIT_MS: 300 }, async () => {
     initDb(":memory:");
-    const holderCount = 2; // == PDPP_INGEST_ACTIVE_BATCH_LIMIT: saturate every slot.
+    const holderCount = 1; // == PDPP_INGEST_ACTIVE_BATCH_LIMIT: saturate every slot.
     const enteredEmbeds: Array<{ promise: Promise<void>; resolve: () => void }> = [];
     const releaseEmbeds: Array<{ promise: Promise<void>; resolve: () => void }> = [];
     for (let i = 0; i < holderCount; i += 1) {

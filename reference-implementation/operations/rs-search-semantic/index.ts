@@ -265,8 +265,8 @@ export interface SearchSemanticDependencies {
   /**
    * Compile one connector's grant + manifest + request filter shape into a
    * plan. Implementations MUST enforce field-grant intersection,
-   * stream-grant intersection, and (declared semantic_fields ∩ grant
-   * projection) intersection — the operation does not look inside the plan
+   * stream-grant intersection, and (declared semantic_fields and other schema
+   * fields ∩ grant projection) intersection — the operation does not look inside the plan
    * entries beyond `streamName` and `searchableFields`.
    *
    * `streamsFilter` is the normalized `streams[]` request value (null if
