@@ -63,7 +63,7 @@ import {
   type LocalConnectorSourceStore,
   readConfinedFile,
 } from "./local-source.ts";
-import { registryFetch } from "./registry-fetch.ts";
+import { registryFetch, throwDownloadRefusal } from "./registry-fetch.ts";
 import { nowIso } from "../utc-timestamp.ts";
 
 const CORE_MODULE = "@opendatalabs/data-connectors-tools/installer-core";
@@ -2356,7 +2356,7 @@ export function createConnectorInstallService(options: {
         fetchImpl: limitedTransport.fetchImpl,
         ociCertificateIdentityResolver: identityResolver,
       }
-    );
+    ).catch(throwDownloadRefusal);
     const manifest = isRecord(artifact) && isRecord(artifact.manifest) ? artifact.manifest : null;
     if (!manifest || canonicalManifestKey(manifest) !== entry.connector_key) {
       throw new Error("Signed connector manifest identity does not match the catalog entry.");
@@ -2716,7 +2716,7 @@ async function loadCatalogFromPinnedCore(
     ...(bounded ? { retryOptions: { attempts: 1 }, timeoutMs: waitMs ?? CATALOG_FALLBACK_WAIT_MS } : {}),
     fetchImpl: signal ? abortableBy(signal, registryFetch) : registryFetch,
     ...(lastAcceptedGeneratedAt ? { lastAcceptedGeneratedAt } : {}),
-  })) as { catalog?: { generated_at?: string; connectors?: unknown[] } };
+  }).catch(throwDownloadRefusal)) as { catalog?: { generated_at?: string; connectors?: unknown[] } };
   const connectors = value.catalog?.connectors;
   if (!Array.isArray(connectors)) {
     throw new Error("Verified connector catalog has an invalid shape.");
@@ -2933,7 +2933,7 @@ export async function installPinnedArtifact(
       fetchImpl: preflightTransport.fetchImpl,
       ociCertificateIdentityResolver: identityResolver,
     }
-  );
+  ).catch(throwDownloadRefusal);
   const verifiedSourceDeclaration =
     isRecord(preflight) && preflight.sourceDeclarationBuffer instanceof Uint8Array
       ? preflight.sourceDeclarationBuffer
@@ -2977,7 +2977,7 @@ export async function installPinnedArtifact(
     maxConfigBytes: MAX_CONFIG_BYTES,
     ociCertificateIdentityResolver: identityResolver,
     source: null,
-  });
+  }).catch(throwDownloadRefusal);
   const installedConfigDigest = limitedTransport.configDigest();
   if (!installedConfigDigest || installedConfigDigest !== configDigest) {
     throw new Error(
