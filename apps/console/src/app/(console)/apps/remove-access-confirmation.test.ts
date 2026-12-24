@@ -184,7 +184,7 @@ function reviewGrant(id: string, source: string, needsChoice = true): ReviewGran
 }
 
 async function withRemoval(
-  overrides: Pick<ReviewProps, "review" | "end"> & Partial<Pick<ReviewProps, "clientIds" | "onComplete" | "removesWithoutAccess">>,
+  overrides: Pick<ReviewProps, "review" | "end"> & Partial<Pick<ReviewProps, "answerEnded" | "deleteKept" | "clientIds" | "onComplete" | "removesWithoutAccess">>,
   check: (doc: Document) => Promise<void>,
 ) {
   const dom = new JSDOM('<div id="root"></div>');
@@ -384,3 +384,31 @@ test("a removal of more than access goes ahead when there is none to ask about, 
     assert.equal(doc.querySelectorAll("input:checked").length, 0);
   });
 });
+
+const ended = (id: string, source: string, disposition: "keep" | null): ReviewGrant =>
+  ({ ...reviewGrant(id, source), read_state: "revoked", effect: "record", disposition, disposition_required: disposition === null });
+
+for (const [name, props, sent] of [
+  ["an unanswered ending", { answerEnded: true }, { grant_ids: ["unanswered"], dispositions: { unanswered: "keep" } }],
+  ["data the app was let keep", { deleteKept: true }, { grant_ids: ["kept"], dispositions: { kept: "delete" } }],
+] as const) {
+  test(`${name} is answered while the app reads again, and its new access is neither listed nor ended`, async () => {
+    const posts: Parameters<ReviewProps["end"]>[0][] = [];
+    let completed = 0;
+    await withRemoval({
+      ...props,
+      review: async () => ({ grants: [reviewGrant("current", "Calendar"), ended("unanswered", "Letters", null), ended("kept", "Photos", "keep")] }),
+      end: async (input) => { posts.push(input); return completeRemoval; },
+      onComplete: () => { completed++; },
+    }, async (doc) => {
+      assert.doesNotMatch(doc.body.textContent!, /Calendar|Access that ends now/);
+      if ("answerEnded" in props) {
+        assert.equal(submitRemoval(doc).disabled, true, "nothing is chosen for the person");
+        await act(async () => allKeep(doc).click());
+      }
+      await act(async () => submitRemoval(doc).click());
+    });
+    assert.deepEqual(posts, [{ action: "revoke", ...sent }]);
+    assert.equal(completed, 1);
+  });
+}

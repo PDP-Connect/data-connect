@@ -95,6 +95,8 @@ test("an unknown server address leaves setup help with no address or local avail
     });
     assert.match(html, /DataConnect could not check how this server is reached\./);
     assert.match(html, /Server setup guide/);
+    // An http:// address on the internet lands here too, so an internet assistant's page says what it needs.
+    assert.equal(/runs on the internet, so it needs a public address that starts with https:\/\//.test(html), appId === "chatgpt");
     assert.doesNotMatch(html, /127\.0\.0\.1|Runs on this computer, so it needs no remote access.|works only on this computer|aria-label="(?:Server address|Command)"/);
   }
 });
@@ -159,7 +161,10 @@ test("the same-computer chooser identifies the assistant that can use the addres
   for (const assistant of assistants) {
     const row = html.match(new RegExp(`<a[^>]+href="/connect-an-app\\?app=${assistant.id}"[^>]*>[\\s\\S]+?</a>`))?.[0];
     assert.ok(row);
-    assert.equal(row.includes("Runs on this computer, so it needs no remote access."), !assistantNeedsAddress(assistant.id, "http://localhost:18700"));
+    // The page does not know what "Another app" is, so it does not say where that one runs.
+    const known = assistant.id !== "other" && !assistantNeedsAddress(assistant.id, "http://localhost:18700");
+    assert.equal(row.includes("Runs on this computer, so it needs no remote access."), known);
+    assert.equal(row.includes("If it runs on this computer, it needs no remote access."), assistant.id === "other");
   }
 });
 
@@ -362,6 +367,7 @@ test("remaining pending requests link to the Apps list", () => {
   const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt", moreApprovals: 3 });
   assert.match(html, /href="\/apps"/);
   assert.match(html, /3 more requests/);
+  assert.match(render({ origin: "https://data.example", apps: [app], appId: "chatgpt", moreApprovals: 1 }), />1 more request</);
 });
 
 
@@ -619,7 +625,7 @@ test("an internet assistant keeps its address guidance and links to the local ch
   assert.match(named, /Connect ChatGPT/);
   assert.match(named, /Get an address ChatGPT can reach/);
   assert.match(named, /ChatGPT runs on the internet\. It cannot reach an address that works only on this computer\./);
-  assert.match(named, /To use ChatGPT, give this server an address the internet can reach\. The server setup guide shows how\./);
+  assert.match(named, /To use ChatGPT, give this server a public address that starts with https:\/\/\. The server setup guide shows how\./);
   assert.doesNotMatch(named, /If someone else runs this server, ask them\.|Ask an admin\./);
   assert.match(named, /An address does not open your data\./);
   assert.match(named, /Server setup guide<\//);

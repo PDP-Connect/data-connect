@@ -90,8 +90,7 @@ import { StateMark } from "@/app/(console)/components/state-mark.tsx";
 import { Check } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, Fragment } from "react";
 import { formatCount } from "@pdpp/display/plain-words";
-import { personInstant, TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
-import { personDateWithYear } from "@/app/(console)/history/day-cut.ts";
+import { humanDate, limitSummary } from "./limit-summary.ts";
 import { usePersonDate } from "@/app/(console)/history/person-date-context.tsx";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
@@ -161,11 +160,7 @@ function initialFieldSelection(sources: readonly ConsentSourceModel[]): FieldSel
 // One human format ("Dec 1, 2026") everywhere a date renders as text, so it
 // never disagrees with the picker's own browser-native display next to it.
 // The <input type="date"> element's `value` stays ISO — that's the HTML
-// date-input contract, not a rendering choice.
-function humanDate(iso: string, language: string): string {
-  return personInstant(iso) === null ? TIME_NOT_AVAILABLE : personDateWithYear(iso, language, true);
-}
-
+// date-input contract, not a rendering choice. `humanDate` lives with the limit summary.
 function exactUtcCutoffSentence(end: string | number, language: string): string {
   const sentence = approvalEndSentence(end, { includeTime: true, language, timeZone: "UTC" });
   return sentence ? `${sentence.slice(0, -1)} UTC.` : "";
@@ -205,17 +200,12 @@ function dataRangeSummary(stream: ConsentStreamModel, range: { since: string; un
   return "All dates";
 }
 
-function limitSummary(stream: ConsentStreamModel, fields: Record<string, boolean>, language: string, range?: { since: string; until: string }): string {
-  const parts: string[] = [];
-  const selected = stream.fields.filter(field => fields[field.name]).length;
-  if (stream.fields.length && selected < stream.fields.length) parts.push(`${formatCount(selected, language)} of ${formatCount(stream.fields.length, language)} fields`);
-  if (range?.since) {
-    parts.push(`from ${humanDate(range.since, language)}`);
-  }
-  if (range?.until) {
-    parts.push(`through ${humanDate(range.until, language)}`);
-  }
-  return parts.join(" · ");
+function streamLimitSummary(stream: ConsentStreamModel, fields: Record<string, boolean>, language: string, range?: { since: string; until: string }): string {
+  return limitSummary({
+    selectedFields: stream.fields.filter(field => fields[field.name]).length,
+    totalFields: stream.fields.length,
+    ...range,
+  }, language);
 }
 
 /** The app's mark: its approved logo, or a monogram tile. */
@@ -308,7 +298,7 @@ function StreamRow({
   const untilInputId = `consent-${stream.id}-until`;
   const { language } = usePersonDate();
   const range = ranges[rangeKey] ?? { since: "", until: "" };
-  const limits = limitSummary(stream, selectedFields, language, range);
+  const limits = streamLimitSummary(stream, selectedFields, language, range);
   const hasFieldMatch = Boolean(searchQuery) && stream.fields.some(field => fieldDisplayLabel(field).toLowerCase().includes(searchQuery));
   const showNarrowing = hasFieldMatch || (limiting && (selected || Boolean(limits)));
 
@@ -535,7 +525,7 @@ function SourceRow({
   const { language } = usePersonDate();
   const selected = source.streams.filter((s) => selection[source.id]?.[s.name]);
   const total = source.streams.length;
-  const limited = source.streams.some(stream => limitSummary(stream, fieldSelection[stream.id] ?? {}, language, ranges[stream.id]));
+  const limited = source.streams.some(stream => streamLimitSummary(stream, fieldSelection[stream.id] ?? {}, language, ranges[stream.id]));
   const allSelected = ordinaryListsChosen(source, selection[source.id]);
   // Collapsed by default; open only for sources the request pre-selects. A
   // fixed initial state, not tied to live selection — checking a source
@@ -1006,7 +996,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
     setFieldSelection(previous => ({ ...previous, ...fields }));
     setRanges(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !ids.has(id))));
   }
-  const limitedAccounts = model.sources.filter(source => source.streams.some(stream => limitSummary(stream, fieldSelection[stream.id] ?? {}, language, ranges[stream.id])));
+  const limitedAccounts = model.sources.filter(source => source.streams.some(stream => streamLimitSummary(stream, fieldSelection[stream.id] ?? {}, language, ranges[stream.id])));
   const invalidRange = model.sources.some(source => source.streams.some(stream => {
     const range = ranges[stream.id];
     return selection[source.id]?.[stream.name] && range?.since && range.until && range.until < range.since;

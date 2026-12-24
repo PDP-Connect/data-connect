@@ -54,7 +54,7 @@ test("a known OAuth code with a terse server description returns plain owner-fac
   try {
     assert.deepEqual(await rejectConsentChallenge("challenge"), {
       ok: false,
-      message: "This request is no longer available. Nothing was shared.",
+      message: "This request expired or was already answered. Apps shows what can read your data.",
       terminal: true,
     });
   } finally {
