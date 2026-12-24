@@ -70,6 +70,7 @@ import { withConnectorInstanceWrite } from "./connector-instance-write-coordinat
 import {
   assertConnectorManifestStreamAbsentSync,
   assertConnectorManifestStreamAbsentWithClient,
+  assertConnectorManifestStreamSubsetNow,
   assertConnectorManifestStreamSubsetSync,
   assertConnectorManifestStreamSubsetWithClient,
 } from "./connector-manifest-write-fence.ts";
@@ -3098,7 +3099,7 @@ function pagesWhileManifestCurrent(
       if (performance.now() < nextCheckAt) {
         return;
       }
-      await assertSemanticBackfillManifestCurrent(connectorId, manifest);
+      await assertConnectorManifestStreamSubsetNow(connectorId, manifest);
       nextCheckAt = performance.now() + MANIFEST_CHECK_INTERVAL_MS;
     },
   };
