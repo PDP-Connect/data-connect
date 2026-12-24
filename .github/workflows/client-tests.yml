@@ -185,7 +185,7 @@ jobs:
           pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Test desktop release version rules
-        run: node --test scripts/desktop-release.test.mjs scripts/npm-release-tags.test.mjs scripts/startup-window.test.mjs
+        run: node --test scripts/desktop-release.test.mjs scripts/npm-release-tags.test.mjs scripts/publish-signed-macos.test.mjs scripts/startup-window.test.mjs
 
       - name: Test Linux packaging and remote browser config
         run: >-

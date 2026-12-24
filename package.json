@@ -40,6 +40,7 @@
     "demo:chatgpt-endpoint:once": "sh -c 'PORT=${DATACONNECT_DEMO_PORT:-8787}; lsof -ti tcp:$PORT -sTCP:LISTEN | xargs kill -9 2>/dev/null || true; DATACONNECT_DEMO_PORT=$PORT node scripts/demo-chatgpt-endpoint.mjs'",
     "tauri:build": "node scripts/build-prod.js",
     "release:github": "node scripts/release-github.mjs",
+    "release:sign-macos": "node scripts/publish-signed-macos.mjs",
     "release:versions": "node scripts/release-github.mjs --show-versions",
     "release:npm": "node release-tooling/node_modules/semantic-release/bin/semantic-release.js",
     "release:npm:dry-run": "node release-tooling/node_modules/semantic-release/bin/semantic-release.js --dry-run --no-ci",
