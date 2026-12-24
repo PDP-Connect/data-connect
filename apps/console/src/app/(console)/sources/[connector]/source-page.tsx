@@ -978,7 +978,7 @@ export function ConnectorPageView({
       : null;
   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;
   const deviceStepsAvailable = hasDeviceLocalRemediation;
-  const unfinishedHistory = archived || revoked ? null : unfinishedHistorySentence(sourceInstances, language) ?? historyImportSentence(source.history_import, scheduleArmed(answerSource, renderedAt));
+  const unfinishedHistory = archived || revoked ? null : unfinishedHistorySentence(sourceInstances, language) ?? historyImportSentence(source.history_import, scheduleArmed(answerSource, renderedAt), sourceCanStartSync(source));
   const recordTotal = sourceRecordCount(source);
   const hasBrowseableRecords = (recordTotal.count ?? recordTotal.countHint ?? 0) > 0 || Boolean(model.newestRecords?.length);
   const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;

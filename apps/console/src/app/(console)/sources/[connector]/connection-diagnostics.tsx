@@ -329,14 +329,18 @@ export function unfinishedHistorySentence(sourceInstances: readonly DeviceSource
 /**
  * The same for a source DataConnect syncs itself, or null when no older history is on its way. `automatic`: the
  * schedule is on, so DataConnect starts the next part itself (the scheduler reads the same `history_import`).
+ * `canStart`: the page offers "Sync now". `stopped` covers a saved position that did not move and one that moved while
+ * nothing new was saved, so its words claim neither.
  */
 export function historyImportSentence(
   history: { readonly state: "continuing" | "stopped" } | null | undefined,
-  automatic: boolean
+  automatic: boolean,
+  canStart: boolean
 ): string | null {
   if (!history) return null;
   if (history.state === "stopped") {
-    return `The last syncs said there is more, but got no further.${automatic ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : ""} The records copied so far are kept.`;
+    const next = automatic ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : canStart ? " To try again, choose Sync now." : "";
+    return `There may be more history to copy, but the last syncs made too little progress.${next} The records copied so far are kept.`;
   }
   return automatic
     ? "DataConnect is still importing your older history. It copies one part at a time and starts the next part on its own."

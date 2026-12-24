@@ -10,8 +10,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-	HISTORY_CUT_SHORT_RUNS,
 	HISTORY_DEFAULT_PAUSE_MS,
+	HISTORY_IMPORT_ROWS,
 	HISTORY_NOTHING_NEW_RUNS,
 	HISTORY_SAME_POSITION_RUNS,
 	type HistoryImportRun,
@@ -28,10 +28,17 @@ const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 const NOW = 100 * DAY;
 
+const PART = {
+	applied: 100,
+	moved: true,
+	slowedDown: false,
+	streams: ["items"],
+};
+
 function run(over: Partial<HistoryImportRun> = {}): HistoryImportRun {
 	return {
 		completedAt: new Date(NOW - 20 * MIN).toISOString(),
-		continuation: { applied: 100, moved: true, streams: ["items"] },
+		continuation: PART,
 		recoveryOnly: false,
 		status: "succeeded",
 		terminalReason: null,
@@ -79,7 +86,7 @@ test("a run going now is reported and does not hide the import", () => {
 	assert.deepEqual([found?.state, found?.running], ["continuing", true]);
 });
 
-test("a run DataConnect cut short by closing is tried again, but not for ever", () => {
+test("a run DataConnect cut short by closing counts for nothing, however often it happens", () => {
 	const cut = {
 		continuation: null,
 		status: "failed",
@@ -91,9 +98,9 @@ test("a run DataConnect cut short by closing is tried again, but not for ever", 
 		"continuing",
 	);
 	assert.equal(
-		state(...times(HISTORY_CUT_SHORT_RUNS, cut), run()),
-		"stopped",
-		"the part itself may be what ends DataConnect",
+		state(...times(8, cut), run()),
+		"continuing",
+		"restarts say nothing about the source",
 	);
 	assert.equal(
 		state(run(cut), complete),
@@ -104,7 +111,7 @@ test("a run DataConnect cut short by closing is tried again, but not for ever", 
 
 test("more to come from the same place stops the import, and one part that gets further continues it", () => {
 	const stuck = {
-		continuation: { applied: 5, moved: false, streams: ["items"] },
+		continuation: { ...PART, applied: 5, moved: false },
 	};
 	assert.equal(
 		state(...times(HISTORY_SAME_POSITION_RUNS - 1, stuck), run()),
@@ -117,9 +124,64 @@ test("more to come from the same place stops the import, and one part that gets 
 	);
 });
 
+test("a first attempt that crashes before each good retry does not hide an import that gets no further", () => {
+	const stuck = run({
+		continuation: { ...PART, applied: 0, moved: false },
+	});
+	const crashed = run({
+		continuation: null,
+		status: "failed",
+		terminalReason: "connector_exit_without_done",
+	});
+	const rounds = (count: number) =>
+		Array.from({ length: count }, () => [stuck, crashed]).flat();
+	assert.equal(
+		state(...rounds(HISTORY_SAME_POSITION_RUNS - 1), run()),
+		"continuing",
+	);
+	assert.equal(state(...rounds(8)), "stopped");
+	assert.equal(
+		state(crashed, ...rounds(8)),
+		null,
+		"while the newest run failed, the schedule's back-off holds",
+	);
+});
+
+test("the rows a reader supplies hold the longest streak, with every try and every detail run in between", () => {
+	const failed = run({ continuation: null, status: "failed" });
+	const failedDetails = run({
+		continuation: null,
+		recoveryOnly: true,
+		status: "failed",
+	});
+	const empty = run({ continuation: { ...PART, applied: 0 } });
+	// Three tries a run, the last one good, newest first.
+	const round = [empty, failed, failed, details, failedDetails, failedDetails];
+	const rows = Array.from({ length: 50 }, () => round).flat();
+	assert.equal(state(...rows.slice(0, HISTORY_IMPORT_ROWS)), "stopped");
+});
+
+test("a detail run that needed a second try leaves the import going, and one after a failed part does not revive it", () => {
+	const failed = { continuation: null, status: "failed" };
+	assert.equal(
+		state(details, run({ ...failed, recoveryOnly: true }), run()),
+		"continuing",
+	);
+	assert.equal(state(details, run(failed), run()), null);
+});
+
+test("a tick that started nothing does not move the end of the last run", () => {
+	const skipped = run({
+		completedAt: new Date(NOW).toISOString(),
+		continuation: null,
+		status: "skipped",
+	});
+	assert.equal(historyImport([skipped, run()])?.endedAt, NOW - 20 * MIN);
+});
+
 test("a place that moves while nothing new is saved stops later, because a long history can hold an empty stretch", () => {
 	const empty = (applied: number | null) => ({
-		continuation: { applied, moved: true, streams: ["items"] },
+		continuation: { ...PART, applied },
 	});
 	assert.equal(
 		state(...times(HISTORY_NOTHING_NEW_RUNS - 1, empty(0)), run()),
@@ -150,7 +212,12 @@ test("the pause is the source's own minimum interval, never under a minute, and 
 test("a stored fact in another shape is no fact", () => {
 	assert.deepEqual(
 		readHistoryContinuation({ applied: 3, moved: true, streams: ["a", 1] }),
-		{ applied: 3, moved: true, streams: ["a"] },
+		{ applied: 3, moved: true, slowedDown: false, streams: ["a"] },
+	);
+	assert.equal(
+		readHistoryContinuation({ moved: true, slowedDown: true, streams: [] })
+			?.slowedDown,
+		true,
 	);
 	assert.equal(
 		readHistoryContinuation({ applied: -1, moved: true, streams: [] })?.applied,
@@ -175,11 +242,6 @@ const schedule = {
 	connectorInstanceId: SOURCE,
 	connectorPath: "/unused",
 	intervalMs: DAY,
-	manifest: {
-		capabilities: {
-			refresh_policy: { minimum_interval_seconds: MINIMUM / 1000 },
-		},
-	},
 	ownerSubjectId: "owner_local",
 	ownerToken: "owner-token",
 };
@@ -188,6 +250,7 @@ function dispatch(
 	ago: number,
 	over: Partial<DispatchGovernorDeps> = {},
 	runs?: HistoryImportRun[],
+	refreshPolicy: Record<string, unknown> = {},
 ) {
 	const completedAt = new Date(NOW - ago).toISOString();
 	return createDispatchGovernor({
@@ -205,7 +268,20 @@ function dispatch(
 			notifiedCooldownIdentity: new Map(),
 		},
 		...over,
-	}).evaluateBackoffDispatch(schedule, NOW);
+	}).evaluateBackoffDispatch(
+		{
+			...schedule,
+			manifest: {
+				capabilities: {
+					refresh_policy: {
+						minimum_interval_seconds: MINIMUM / 1000,
+						...refreshPolicy,
+					},
+				},
+			},
+		},
+		NOW,
+	);
 }
 
 test("the next part starts after the source's minimum interval though the schedule is a day away, and not before", async () => {
@@ -230,7 +306,7 @@ test("nothing starts early while a run is going, after a failure, once the impor
 	const failed = run({ status: "failed", completedAt: at, continuation: null });
 	const stuck = times(HISTORY_SAME_POSITION_RUNS, {
 		completedAt: at,
-		continuation: { applied: 0, moved: false, streams: ["items"] },
+		continuation: { ...PART, applied: 0, moved: false },
 	});
 	for (const runs of [[running, part], [failed, part], stuck]) {
 		assert.equal((await dispatch(2 * MINIMUM, {}, runs)).eligible, false);
@@ -255,6 +331,37 @@ test("a source that asked DataConnect to slow down is left alone, whatever histo
 			.eligible,
 		false,
 	);
+});
+
+test("a part that was told to slow down is followed at the next scheduled check, not early", async () => {
+	const completedAt = new Date(NOW - 2 * MINIMUM).toISOString();
+	const slowed = run({
+		completedAt,
+		continuation: { ...PART, slowedDown: true },
+	});
+	assert.equal((await dispatch(2 * MINIMUM, {}, [slowed])).eligible, false);
+	assert.equal(
+		(await dispatch(2 * MINIMUM, {}, [run({ completedAt }), slowed])).eligible,
+		true,
+		"only the newest part decides",
+	);
+	assert.equal((await dispatch(DAY, {}, [slowed])).eligible, true);
+});
+
+test("a source that is likely to need a person gets no early start, whatever else it says", async () => {
+	for (const interaction_posture of ["otp_likely", "manual_action_likely"]) {
+		const policy = { background_safe: true, interaction_posture };
+		assert.equal(
+			(await dispatch(2 * MINIMUM, {}, undefined, policy)).eligible,
+			false,
+			interaction_posture,
+		);
+		assert.equal((await dispatch(DAY, {}, undefined, policy)).eligible, true);
+	}
+	const { eligible } = await dispatch(2 * MINIMUM, {}, undefined, {
+		interaction_posture: "credentials",
+	});
+	assert.equal(eligible, true, "a saved sign-in needs nobody");
 });
 
 test("left-over details take every second run, so neither they nor the history starve", async () => {

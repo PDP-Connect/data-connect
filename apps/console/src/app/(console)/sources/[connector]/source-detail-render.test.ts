@@ -991,11 +991,11 @@ test("a source DataConnect syncs itself says its older history is still coming, 
   const { ConnectorPageView } = await import("./source-page.tsx");
   const base = buildRecoveryDemoModel(24, true);
   const schedule = { effective_mode: "automatic", interval_seconds: 86_400, next_due_at: new Date(NOW.getTime() + 20 * 3_600_000).toISOString() };
-  const text = (state: "continuing" | "stopped" | null, enabled: boolean) => {
+  const text = (state: "continuing" | "stopped" | null, enabled: boolean, admitted = true) => {
     const model = {
       ...base,
       schedule: { ...schedule, enabled } as never,
-      source: { ...base.source, ...(state ? { history_import: { state } } : {}) },
+      source: { ...base.source, manual_start: { admitted } as never, ...(state ? { history_import: { state } } : {}) },
       sourceInstances: [],
     };
     const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
@@ -1009,9 +1009,12 @@ test("a source DataConnect syncs itself says its older history is still coming, 
   assert.match(manual, /Each sync copies the next part/);
   assert.doesNotMatch(manual, /on its own/);
   const stopped = text("stopped", true);
-  assert.match(stopped, /said there is more, but got no further\. .+ The records copied so far are kept\./);
-  assert.doesNotMatch(stopped, /still importing/);
-  assert.match(text("stopped", false), /got no further\. The records copied so far are kept\./, "a source that is off promises no next check");
+  // Both ways to stop are covered: the saved position stayed where it was, or it moved and nothing new was saved.
+  assert.match(stopped, /There may be more history to copy, but the last syncs made too little progress\. DataConnect will try again at the next check\. The records copied so far are kept\./);
+  assert.doesNotMatch(stopped, /still importing|got no further/);
+  const off = text("stopped", false);
+  assert.match(off, /made too little progress\. To try again, choose Sync now\. The records copied so far are kept\./, "a source that is off promises no next check, and names the step");
+  assert.doesNotMatch(text("stopped", false, false), /choose Sync now/, "a step the server refuses is not named");
   assert.doesNotMatch(text(null, true), /More history/);
 });
 

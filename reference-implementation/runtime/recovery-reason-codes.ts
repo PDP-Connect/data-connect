@@ -17,6 +17,13 @@
 /** Codes indicating source pressure rather than a connector defect. */
 export const PROVIDER_PRESSURE_REASONS: ReadonlySet<string> = new Set(["rate_limited", "upstream_pressure"]);
 
+/** Every code a connector reports when the source limited how fast it could read, on a skip as well as on a gap. */
+export const SLOWED_DOWN_REASONS: ReadonlySet<string> = new Set([
+  ...PROVIDER_PRESSURE_REASONS,
+  "http_429",
+  "upstream_pressure_deferred",
+]);
+
 /**
  * Codes requiring owner re-authentication (auth failure, credential expiry).
  */

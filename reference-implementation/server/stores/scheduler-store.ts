@@ -340,8 +340,9 @@ export interface SchedulerStore {
     connectorInstanceIds: readonly string[]
   ) => Promise<readonly ProductRunHistoryRecord[]> | readonly ProductRunHistoryRecord[];
   /**
-   * The newest `HISTORY_IMPORT_ROWS` runs of each connection, every run kind and running rows included, newest first
-   * within a connection, with only the facts that say whether an older history is still coming in. Only connections
+   * The newest `HISTORY_IMPORT_ROWS` runs of each connection, every run kind and running rows included but not ticks
+   * that started nothing (`skipped`), newest first within a connection, with only the facts that say whether an older
+   * history is still coming in. Only connections
    * `scope` may see answer.
    */
   listHistoryImportRuns?: (
@@ -583,6 +584,22 @@ function rowToProductRunHistoryRecord(row: SchedulerRunHistoryRow): ProductRunHi
     traceId: row.trace_id,
   };
   return row.error === null ? record : { ...record, error: row.error };
+}
+
+/**
+ * One connection's newest runs for `historyImport`, one probe of `idx_run_history_instance_latest`. Asked once per
+ * connection: ranking a page of connections in one statement would read every run they ever had.
+ */
+export function historyImportRunsSqliteQuery(scope: PersonScope, connectorInstanceId: string): { readonly binds: readonly (number | string)[]; readonly sql: string } {
+  const person = sqlitePersonConnectionFilter(scope);
+  const sql = `SELECT connector_instance_id, status, completed_at, COALESCE(terminal_reason, failure_reason) AS terminal_reason,
+                 json_extract(facts_json, '$.history_continuation') AS history_continuation,
+                 json_extract(facts_json, '$.recovery_only') AS recovery_only
+          FROM run_history
+          WHERE connector_instance_id = ? AND status <> 'skipped' AND ${person.sql}
+          ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
+          LIMIT ?`;
+  return { binds: [connectorInstanceId, ...person.binds, HISTORY_IMPORT_ROWS], sql };
 }
 
 interface HistoryImportRow extends Record<string, unknown> {
@@ -1097,28 +1114,13 @@ export function createSqliteSchedulerStore(): SchedulerStore {
     },
 
     listHistoryImportRuns(scope, connectorInstanceIds) {
-      const person = sqlitePersonConnectionFilter(scope);
       const rows: HistoryImportRunRecord[] = [];
-      for (const ids of connectionIdChunks(connectorInstanceIds)) {
-        // REVIEWED-DYNAMIC: SQLite has no bound array type; this ranks the newest rows of each bound connection id.
-        const result = iterateDynamicSqlAcknowledged<HistoryImportRow>(
-          `SELECT connector_instance_id, status, completed_at, terminal_reason,
-                  json_extract(facts_json, '$.history_continuation') AS history_continuation,
-                  json_extract(facts_json, '$.recovery_only') AS recovery_only
-           FROM (
-             SELECT connector_instance_id, status, completed_at, COALESCE(terminal_reason, failure_reason) AS terminal_reason, facts_json,
-               ROW_NUMBER() OVER (
-                 PARTITION BY connector_instance_id
-                 ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
-               ) AS row_rank
-             FROM run_history
-             WHERE connector_instance_id IN (${sqliteMembershipPlaceholders(ids)}) AND ${person.sql}
-           ) ranked
-           WHERE row_rank <= ?
-           ORDER BY connector_instance_id ASC, row_rank ASC`,
-          [...ids, ...person.binds, HISTORY_IMPORT_ROWS]
-        );
-        for (const row of result) rows.push(rowToHistoryImportRun(row));
+      for (const id of uniqueConnectionIds(connectorInstanceIds)) {
+        // REVIEWED-DYNAMIC: only the person filter's fixed text is put in; the ids and the limit are bound.
+        const { binds, sql } = historyImportRunsSqliteQuery(scope, id);
+        for (const row of iterateDynamicSqlAcknowledged<HistoryImportRow>(sql, binds)) {
+          rows.push(rowToHistoryImportRun(row));
+        }
       }
       return rows;
     },
@@ -1742,7 +1744,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
                     facts_json -> 'recovery_only' AS recovery_only,
                     COALESCE(completed_at, started_at) AS ordered_at, id
              FROM run_history
-             WHERE connector_instance_id = input.connector_instance_id
+             WHERE connector_instance_id = input.connector_instance_id AND status <> 'skipped'
              ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
              LIMIT $2
            ) AS history

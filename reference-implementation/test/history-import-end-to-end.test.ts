@@ -50,8 +50,8 @@ const manifestOf = (connector: string) =>
 			protocol_version: "0.1.0",
 			runtime_requirements: { bindings: { network: { required: true } } },
 			streams: [
-				{
-					name: "items",
+				...["items", "extras"].map((name) => ({
+					name,
 					primary_key: ["id"],
 					schema: {
 						properties: { id: { type: "string" } },
@@ -60,7 +60,7 @@ const manifestOf = (connector: string) =>
 					},
 					selection: { fields: true, resources: true },
 					semantics: "mutable_state",
-				},
+				})),
 			],
 			version: "1.0.0",
 		},
@@ -68,12 +68,13 @@ const manifestOf = (connector: string) =>
 	);
 
 /** What the stand-in does in its n-th run (from 1); it reads its next part when the run is not named. */
-type Turn = "hang" | "fail-stretch" | "stuck";
+type Turn = "crash" | "fail-stretch" | "hang" | "slow-down" | "stuck";
 
 /**
  * Reads PER_RUN items from its saved position, newest first, saves the position, and says so when more is left.
  * `hang`: sends its records and then nothing. `fail-stretch`: could not read the last item, and reports that.
- * `stuck`: says there is more without getting further.
+ * `stuck`: says there is more without getting further. `crash`: exits before it did anything.
+ * `slow-down`: reads its part, and says the source limited how fast it could read another stream.
  */
 function writeStandIn(
 	dir: string,
@@ -99,7 +100,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const to = Math.min(${TOTAL}, from + ${PER_RUN});
   const read = Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
   if (turn === "fail-stretch") read.pop();
+  if (turn === "crash") read.length = 0;
   appendFileSync(reads, JSON.stringify(read) + "\\n");
+  if (turn === "crash") process.exit(1);
   for (const n of read) {
     send({ type: "RECORD", stream: "items", key: "item-" + n, data: { id: "item-" + n }, emitted_at: "2026-01-01T00:00:00.000Z" });
   }
@@ -116,6 +119,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       recovery_hint: { action: "retry_by_runtime", retryable: true },
       continuation: { boundary: "items", considered: read.length, covered: read.length, slice_start: from, slice_end: to, owner: "runtime", remaining: true },
     });
+  }
+  if (turn === "slow-down") {
+    send({ type: "SKIP_RESULT", stream: "extras", reason: "rate_limited", message: "The source asked for a slower pace.", recovery_hint: { action: "retry_by_runtime", retryable: true } });
   }
   send({ type: "DONE", status: "succeeded", records_emitted: read.length });
   process.exit(0);
@@ -236,11 +242,11 @@ async function install(
 			});
 			await until("the first run", () => settledRuns() === 1);
 		},
-		/** Lets `ms` pass and then `times` runs start and end, one source interval apart, each by a scheduler tick. */
-		async runsAfter(ms: number, times = 1) {
+		/** Lets `ms` pass and then `times` runs start and end, one source interval apart, each by a scheduler tick and after `tries` tries. */
+		async runsAfter(ms: number, times = 1, tries = 1) {
 			for (let n = 0; n < times; n += 1) {
 				t.mock.timers.tick(n === 0 ? ms : PAUSE);
-				const target = settledRuns() + 1;
+				const target = settledRuns() + tries;
 				await until("the next run", () => settledRuns() >= target, tickAll);
 			}
 		},
@@ -370,7 +376,12 @@ test("a source that always says there is more without getting further stops afte
 	await source.connect();
 	// The first run saved the first place; three more got no further.
 	await source.runsAfter(PAUSE, 3);
-	const stuck = { applied: 0, moved: false, streams: ["items"] };
+	const stuck = {
+		applied: 0,
+		moved: false,
+		slowedDown: false,
+		streams: ["items"],
+	};
 	assert.deepEqual(
 		source.told(),
 		[{ ...stuck, applied: PER_RUN, moved: true }, stuck, stuck, stuck],
@@ -381,4 +392,28 @@ test("a source that always says there is more without getting further stops afte
 	assert.equal(source.saved(), PER_RUN, "what was copied is kept");
 	// The daily check still looks.
 	await source.runsAfter(DAY);
+});
+
+test("a first try that crashes before each good one does not keep an import going that gets no further", async (t) => {
+	const source = await install(
+		t,
+		"crash-then-stuck",
+		{ 2: "crash", 4: "crash", 6: "crash" },
+		"stuck",
+	);
+	await source.connect();
+	await source.runsAfter(PAUSE, 3, 2);
+	assert.equal(source.reads().length, 7, "three rounds of two tries");
+	assert.equal(await source.page(), "stopped");
+	await source.quietFor(6 * PAUSE);
+});
+
+test("a run that was told to slow down starts no early part, though it says more is waiting", async (t) => {
+	const source = await install(t, "slowed-down", { 1: "slow-down" });
+	await source.connect();
+	assert.equal(await source.page(), "continuing");
+	await source.quietFor(6 * PAUSE);
+	await source.runsAfter(DAY);
+	await source.runsAfter(PAUSE);
+	assert.deepEqual(source.reads(), [0, 1, 2].map(part), "then it goes on");
 });

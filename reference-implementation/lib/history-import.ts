@@ -19,11 +19,13 @@ export interface HistoryContinuationFact {
 	readonly applied: number | null;
 	/** The saved position of at least one unfinished stream differs from the one the run started at. */
 	readonly moved: boolean;
+	/** The source limited how fast this run could read, on any stream: the next part is not started early. */
+	readonly slowedDown: boolean;
 	/** The streams with more to read, as the connector named them; empty when it named none. */
 	readonly streams: readonly string[];
 }
 
-/** One run as this decision needs it. Rows come newest first, every trigger, running rows included. */
+/** One run as this decision needs it. Rows come newest first, every trigger and every try, running rows included. */
 export interface HistoryImportRun {
 	readonly completedAt: string | null;
 	readonly continuation: HistoryContinuationFact | null;
@@ -40,6 +42,8 @@ export interface HistoryImport {
 	readonly lastWasRecovery: boolean;
 	/** A run is going now. */
 	readonly running: boolean;
+	/** The newest part was told to slow down: the schedule's next check starts the next one. */
+	readonly slowedDown: boolean;
 	/**
 	 * `continuing`: the next part may start by itself. `stopped`: recent runs said there was more but got no further, so
 	 * only the ordinary schedule or a person starts the next one; the first run that gets further continues again.
@@ -54,24 +58,36 @@ export const HISTORY_SAME_POSITION_RUNS = 3;
  * limit above because a real history can hold a long empty or already stored stretch.
  */
 export const HISTORY_NOTHING_NEW_RUNS = 10;
-/** Runs in a row cut short by DataConnect closing before the ordinary schedule takes over: the part itself may be the cause. */
-export const HISTORY_CUT_SHORT_RUNS = 3;
-/** Rows a reader must supply: the longest streak above, with a detail run between every two parts, and the cut-short allowance. */
-export const HISTORY_IMPORT_ROWS =
-	2 * HISTORY_NOTHING_NEW_RUNS + HISTORY_CUT_SHORT_RUNS;
+/** The tries one run may take, each its own row: the scheduler's default of two retries. */
+const TRIES_PER_RUN = 3;
+/**
+ * Rows a reader must supply: the longest streak above with a detail run between every two parts, all with every try.
+ * Rows of ticks that started nothing (`skipped`) are not runs and must not be among them.
+ */
+export const HISTORY_IMPORT_ROWS = 2 * TRIES_PER_RUN * HISTORY_NOTHING_NEW_RUNS;
 
 /** The pause between two parts when the source's manifest names no minimum of its own. */
 export const HISTORY_DEFAULT_PAUSE_MS = 15 * 60_000;
 /** No part starts sooner than this after the last run ended, whatever a manifest says. */
 const HISTORY_MINIMUM_PAUSE_MS = 60_000;
 
-/** How long to wait after a run before the next part: the source's own minimum interval, or a cautious default. */
-export function historyPauseMs(refreshPolicy: unknown): number {
-	const seconds =
-		refreshPolicy && typeof refreshPolicy === "object"
-			? (refreshPolicy as { minimum_interval_seconds?: unknown })
-					.minimum_interval_seconds
-			: undefined;
+/** Sources whose sign-in is likely to ask a person for something: nobody expects that between two scheduled checks. */
+const NEEDS_PERSON_POSTURES: ReadonlySet<unknown> = new Set([
+	"manual_action_likely",
+	"otp_likely",
+]);
+
+/**
+ * How long to wait after a run before the next part: the source's own minimum interval, or a cautious default. Null
+ * when no part may start early, because the source is likely to need a person.
+ */
+export function historyPauseMs(refreshPolicy: unknown): number | null {
+	const { interaction_posture: posture, minimum_interval_seconds: seconds } = (
+		refreshPolicy && typeof refreshPolicy === "object" ? refreshPolicy : {}
+	) as { interaction_posture?: unknown; minimum_interval_seconds?: unknown };
+	if (NEEDS_PERSON_POSTURES.has(posture)) {
+		return null;
+	}
 	return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0
 		? Math.max(HISTORY_MINIMUM_PAUSE_MS, seconds * 1000)
 		: HISTORY_DEFAULT_PAUSE_MS;
@@ -84,9 +100,10 @@ export function readHistoryContinuation(
 	if (!value || typeof value !== "object" || Array.isArray(value)) {
 		return null;
 	}
-	const { applied, moved, streams } = value as {
+	const { applied, moved, slowedDown, streams } = value as {
 		applied?: unknown;
 		moved?: unknown;
+		slowedDown?: unknown;
 		streams?: unknown;
 	};
 	if (typeof moved !== "boolean" || !Array.isArray(streams)) {
@@ -100,6 +117,7 @@ export function readHistoryContinuation(
 				? applied
 				: null,
 		moved,
+		slowedDown: slowedDown === true,
 		streams: streams.filter(
 			(stream): stream is string => typeof stream === "string",
 		),
@@ -130,43 +148,50 @@ function noneOfTheLast(
 }
 
 /**
- * The import a source's newest runs describe, or null when none is under way: nothing is left, or the newest run that
- * says anything failed or was stopped by a person, and then its own words and the schedule's back-off apply.
+ * The import a source's newest runs describe, or null when none is under way: nothing is left, or the newest run
+ * failed or was stopped by a person, and then its own words and the schedule's back-off apply.
+ *
+ * Runs DataConnect cut short by closing say nothing about the source and are passed over.
  */
 export function historyImport(
 	runs: readonly HistoryImportRun[],
 ): HistoryImport | null {
-	const finished = runs.filter((run) => run.status !== "running");
+	const finished = runs.filter(
+		(run) => run.status !== "running" && run.status !== "skipped",
+	);
 	const newest = finished[0];
 	const endedAt = Date.parse(newest?.completedAt ?? "");
-	if (!newest || !Number.isFinite(endedAt)) {
-		return null;
-	}
-	// A skipped row is a tick that started nothing.
-	const telling = finished.filter(
-		(run) =>
-			run.status !== "skipped" &&
-			!(run.recoveryOnly && run.status === "succeeded"),
-	);
-	const firstWhole = telling.findIndex((run) => !cutShort(run));
-	if (firstWhole < 0) {
+	const whole = finished.filter((run) => !cutShort(run));
+	if (
+		!newest ||
+		!Number.isFinite(endedAt) ||
+		whole[0]?.status !== "succeeded"
+	) {
 		return null;
 	}
 	const parts: HistoryContinuationFact[] = [];
-	for (const run of telling) {
-		if (cutShort(run)) {
+	for (const run of whole) {
+		if (run.recoveryOnly) {
 			continue;
 		}
-		if (run.status !== "succeeded" || !run.continuation) {
+		if (run.status !== "succeeded") {
+			// A failure newer than every part is the schedule's to handle. An older one is a try that a later run made
+			// good; it must not hide the parts before it, or an import that gets no further would never be seen to stop.
+			if (parts.length === 0) {
+				return null;
+			}
+			continue;
+		}
+		if (!run.continuation) {
 			break;
 		}
 		parts.push(run.continuation);
 	}
-	if (parts.length === 0) {
+	const [latest] = parts;
+	if (!latest) {
 		return null;
 	}
 	const stopped =
-		firstWhole >= HISTORY_CUT_SHORT_RUNS ||
 		noneOfTheLast(parts, HISTORY_SAME_POSITION_RUNS, (part) => part.moved) ||
 		noneOfTheLast(
 			parts,
@@ -177,6 +202,7 @@ export function historyImport(
 		endedAt,
 		lastWasRecovery: newest.recoveryOnly,
 		running: runs.some((run) => run.status === "running"),
+		slowedDown: latest.slowedDown,
 		state: stopped ? "stopped" : "continuing",
 	};
 }

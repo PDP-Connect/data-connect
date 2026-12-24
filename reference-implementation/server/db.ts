@@ -2002,6 +2002,8 @@ CREATE TABLE IF NOT EXISTS run_history (
 
 CREATE INDEX IF NOT EXISTS idx_run_history_connector_completed
   ON run_history(connector_id, completed_at, id);
+CREATE INDEX IF NOT EXISTS idx_run_history_instance_latest
+  ON run_history(connector_instance_id, (COALESCE(completed_at, started_at)) DESC, id DESC);
 
 -- run_id alone is NOT globally unique: two different connections can
 -- independently mint the same run_id (Date.now()-based generators with no
@@ -5709,6 +5711,8 @@ function migrateRunHistoryRename(scope: SystemScope, raw: SqliteDatabase): void 
 DROP INDEX IF EXISTS idx_scheduler_run_history_connector_completed;
 CREATE INDEX IF NOT EXISTS idx_run_history_connector_completed
   ON run_history(connector_id, completed_at, id);
+CREATE INDEX IF NOT EXISTS idx_run_history_instance_latest
+  ON run_history(connector_instance_id, (COALESCE(completed_at, started_at)) DESC, id DESC);
 `);
   })();
 
@@ -5806,7 +5810,7 @@ ALTER TABLE run_history_new RENAME TO run_history;
 `);
     // The rebuild drops every index the source table carried (SQLite does
     // not preserve indexes across a table rename-in-place substitution
-    // here since run_history_new never had them) — recreate both indexes
+    // here since run_history_new never had them) — recreate the indexes
     // this table is known to carry so a repair on an already-migrated
     // database does not silently lose them. The unique index is
     // (run_id, connector_instance_id), not run_id alone — run_id is NOT
@@ -5819,6 +5823,8 @@ ALTER TABLE run_history_new RENAME TO run_history;
     raw.exec(`
 CREATE INDEX IF NOT EXISTS idx_run_history_connector_completed
   ON run_history(connector_id, completed_at, id);
+CREATE INDEX IF NOT EXISTS idx_run_history_instance_latest
+  ON run_history(connector_instance_id, (COALESCE(completed_at, started_at)) DESC, id DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_run_history_run_id_instance
   ON run_history(run_id, connector_instance_id) WHERE run_id IS NOT NULL;
 `);
