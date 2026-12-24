@@ -387,7 +387,9 @@ docker compose pull && docker compose up -d
 ```
 
 When the app answers again, the server still updates older history and the search
-index. You can use everything during that time, but searches can be slower.
+index. You can use everything during that time, but searches can be slower: for
+about five minutes after the first start, search by meaning can take up to half a
+minute.
 **Settings > Troubleshooting** shows when the older history is done.
 
 After an upgrade from a version before v0.11.0, an app that asks for only some of
