@@ -369,6 +369,13 @@ a recreated container can be a newer version than the one it replaces:
 To change a setting and keep the version, name the version you have, for example
 `core:0.10.0`.
 
+**The first start after an upgrade can take longer.** The app does not answer
+while the server prepares the database. A database of 120 GB needed between half a
+minute and a minute and a half; a slow disk needs more. Let it finish, and follow it
+with `docker logs -f pdpp` (Compose: `docker compose logs -f`). After about three
+minutes Compose can show the container as "unhealthy" although the work goes on: do
+not stop it for that. If it is stopped, it continues at the next start.
+
 Upgrade by pulling the newer image and recreating; volumes persist. If you
 pinned a version, change it first: in your `docker run` command, or for Compose
 in `PDPP_CORE_IMAGE` in `.env`.
@@ -378,12 +385,6 @@ docker pull ghcr.io/pdp-connect/data-connect/core:latest && docker rm -f pdpp &&
 # or, compose:
 docker compose pull && docker compose up -d
 ```
-
-**The first start after an upgrade can take longer.** The app does not answer
-while the server prepares the database. A database of 120 GB needed about half a
-minute; a slow disk needs more. Let it finish, and follow it with
-`docker logs -f pdpp` (Compose: `docker compose logs -f`). If it is stopped, it
-continues at the next start.
 
 When the app answers again, the server still updates older history and the search
 index. You can use everything during that time, but searches can be slower.

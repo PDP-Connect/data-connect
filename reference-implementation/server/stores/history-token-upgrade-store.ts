@@ -27,6 +27,7 @@ import {
   HISTORY_TOKEN_NAMES_MIGRATION_ID,
 } from "../postgres-migration-ledger.ts";
 import { getPostgresDatabaseUrl, isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
+import { assertTestDatabaseMarker, testDatabaseAdmissionRequired } from "../postgres-test-database-guard.ts";
 
 const EVERYONE = systemScope("access token names in the history of every person");
 
@@ -227,8 +228,13 @@ async function readRecord(): Promise<LedgerRecord | undefined> {
 
 async function convertPostgres(scope: SystemScope, options: HistoryUpgradeOptions): Promise<Outcome> {
   // Its own connection: the work can take minutes and must not hold a place in a pool that people's requests use.
+  const databaseUrl = getPostgresDatabaseUrl();
+  // The same refusal as every other connection: a test may only write to a database marked as a test database.
+  if (testDatabaseAdmissionRequired()) {
+    await assertTestDatabaseMarker(databaseUrl);
+  }
   const client = new Client({
-    connectionString: getPostgresDatabaseUrl(),
+    connectionString: databaseUrl,
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
     lock_timeout: LOCK_TIMEOUT_MS,
     statement_timeout: STATEMENT_TIMEOUT_MS,

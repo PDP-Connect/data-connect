@@ -97,8 +97,8 @@ export const ORPHAN_REPORT_LIMIT = 20;
 export interface OrphanCheckOptions {
   /** How many records one statement reads. */
   readonly pageRows?: number;
-  readonly pause?: (milliseconds: number) => Promise<unknown>;
-  /** Stops the check between two statements. */
+  readonly pause?: (milliseconds: number, value?: undefined, options?: { signal?: AbortSignal | undefined }) => Promise<unknown>;
+  /** Stops the check between two statements, and ends the pause after one. */
   readonly signal?: AbortSignal;
 }
 
@@ -121,7 +121,7 @@ export async function findOrphanedRecords(
     signal?.throwIfAborted();
     const started = performance.now();
     const rows = await read();
-    await pause(Math.max(MIN_PAUSE_MS, performance.now() - started));
+    await pause(Math.max(MIN_PAUSE_MS, performance.now() - started), undefined, { signal });
     return rows;
   };
 

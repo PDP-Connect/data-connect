@@ -17,6 +17,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { systemScope } from "../server/person-scope.ts";
 import { checkOrphanedRecords, findOrphanedRecords } from "../lib/orphaned-record-check.ts";
@@ -246,9 +247,11 @@ test("the count is the same however small the pages are, and stops when the serv
     const stop = new AbortController();
     const logger = capturingLogger();
     let statements = 0;
-    const pause = async () => {
+    // An hour-long pause, as after a slow statement: the stop ends it.
+    const pause = (_milliseconds: number, value?: undefined, options?: { signal?: AbortSignal | undefined }) => {
       statements += 1;
-      stop.abort();
+      queueMicrotask(() => stop.abort());
+      return delay(3_600_000, value, options);
     };
     assert.equal(await checkOrphanedRecords(systemScope("test"), logger, { pause, signal: stop.signal }), null);
     assert.equal(statements, 1, "no statement after the stop");
