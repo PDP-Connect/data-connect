@@ -35,7 +35,8 @@ import {
   referenceQueries,
   writeTransaction,
 } from "../../lib/db.ts";
-import { HISTORY_IMPORT_ROWS, type HistoryImportRun, readHistoryContinuation } from "../../lib/history-import.ts";
+import { HISTORY_IMPORT_ROWS, readHistoryContinuation } from "../../lib/history-import.ts";
+import type { SourceRun } from "../../lib/source-hold.ts";
 import {
   assertConnectorLifecycleAvailable,
   connectorLifecycleDataDir,
@@ -231,8 +232,8 @@ export interface ScheduledFailureStreak {
   readonly latestRunId: string | null;
 }
 
-/** One run of one connection, as `historyImport` (lib/history-import.ts) reads it. */
-export interface HistoryImportRunRecord extends HistoryImportRun {
+/** One run of one connection, as `historyImport` (lib/history-import.ts) and `sourceHold` (lib/source-hold.ts) read it. */
+export interface HistoryImportRunRecord extends SourceRun {
   readonly connectorInstanceId: string;
 }
 
@@ -342,8 +343,8 @@ export interface SchedulerStore {
   /**
    * The newest `HISTORY_IMPORT_ROWS` runs of each connection, every run kind and running rows included but not ticks
    * that started nothing (`skipped`), newest first within a connection, with only the facts that say whether an older
-   * history is still coming in. Only connections
-   * `scope` may see answer.
+   * history is still coming in and whether the source may start by itself. Of a run's known gaps only those a person
+   * can act on come back. Only connections `scope` may see answer.
    */
   listHistoryImportRuns?: (
     scope: PersonScope,
@@ -592,10 +593,19 @@ function rowToProductRunHistoryRecord(row: SchedulerRunHistoryRow): ProductRunHi
  */
 export function historyImportRunsSqliteQuery(scope: PersonScope, connectorInstanceId: string): { readonly binds: readonly (number | string)[]; readonly sql: string } {
   const person = sqlitePersonConnectionFilter(scope);
-  const sql = `SELECT connector_instance_id, status, completed_at, COALESCE(terminal_reason, failure_reason) AS terminal_reason,
+  const sql = `SELECT connector_instance_id, run_id, status, started_at, completed_at, failure_reason,
+                 COALESCE(terminal_reason, failure_reason) AS terminal_reason, connector_error_json,
                  json_extract(facts_json, '$.history_continuation') AS history_continuation,
                  json_extract(facts_json, '$.asked_person') AS asked_person,
-                 json_extract(facts_json, '$.recovery_only') AS recovery_only
+                 json_extract(facts_json, '$.asked_unanswered') AS asked_unanswered,
+                 json_extract(facts_json, '$.ended_by') AS ended_by,
+                 json_extract(facts_json, '$.recovery_only') AS recovery_only,
+                 (SELECT json_group_array(json(gap.value))
+                  FROM json_each(COALESCE(NULLIF(known_gaps_json, '[]'), json_extract(facts_json, '$.known_gaps'), '[]')) AS gap
+                  WHERE CASE WHEN gap.type = 'object' THEN
+                          json_extract(gap.value, '$.kind') = 'interaction_required'
+                          OR json_extract(gap.value, '$.recovery_hint.action') IN ('manual_action_required', 'refresh_credentials')
+                        END) AS known_gaps
           FROM run_history
           WHERE connector_instance_id = ? AND status <> 'skipped' AND ${person.sql}
           ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
@@ -605,10 +615,17 @@ export function historyImportRunsSqliteQuery(scope: PersonScope, connectorInstan
 
 interface HistoryImportRow extends Record<string, unknown> {
   readonly asked_person: unknown;
+  readonly asked_unanswered: unknown;
   readonly completed_at: string | null;
+  readonly connector_error_json: unknown;
   readonly connector_instance_id: string;
+  readonly ended_by: unknown;
+  readonly failure_reason: string | null;
   readonly history_continuation: unknown;
+  readonly known_gaps: unknown;
   readonly recovery_only: unknown;
+  readonly run_id: string | null;
+  readonly started_at: string | null;
   readonly status: string;
   readonly terminal_reason: string | null;
 }
@@ -618,10 +635,17 @@ function rowToHistoryImportRun(row: HistoryImportRow): HistoryImportRunRecord {
   const yes = (value: unknown) => value === true || value === 1;
   return {
     askedPerson: yes(row.asked_person),
+    askedUnanswered: yes(row.asked_unanswered),
     completedAt: row.completed_at,
+    connectorError: asObjectOrNull(parseJsonValue(row.connector_error_json, null)),
     connectorInstanceId: row.connector_instance_id,
     continuation: readHistoryContinuation(parseJsonValue(row.history_continuation, null)),
+    endedBy: row.ended_by === "close" || row.ended_by === "crash" ? row.ended_by : null,
+    failureReason: row.failure_reason,
+    knownGaps: asObjectArray(parseJsonValue(row.known_gaps, [])),
     recoveryOnly: yes(row.recovery_only),
+    runId: row.run_id,
+    startedAt: row.started_at,
     status: row.status,
     terminalReason: row.terminal_reason,
   };
@@ -1743,10 +1767,17 @@ export function createPostgresSchedulerStore(): SchedulerStore {
           `SELECT history.*
            FROM unnest($1::text[]) AS input(connector_instance_id)
            CROSS JOIN LATERAL (
-             SELECT connector_instance_id, status, completed_at, COALESCE(terminal_reason, failure_reason) AS terminal_reason,
+             SELECT connector_instance_id, run_id, status, started_at, completed_at, failure_reason,
+                    COALESCE(terminal_reason, failure_reason) AS terminal_reason, connector_error_json,
                     facts_json -> 'history_continuation' AS history_continuation,
                     facts_json -> 'asked_person' AS asked_person,
+                    facts_json -> 'asked_unanswered' AS asked_unanswered,
+                    facts_json ->> 'ended_by' AS ended_by,
                     facts_json -> 'recovery_only' AS recovery_only,
+                    jsonb_path_query_array(
+                      COALESCE(NULLIF(known_gaps_json, '[]'::jsonb), facts_json -> 'known_gaps', '[]'::jsonb),
+                      '$[*] ? (@.kind == "interaction_required" || @.recovery_hint.action == "manual_action_required" || @.recovery_hint.action == "refresh_credentials")'
+                    ) AS known_gaps,
                     COALESCE(completed_at, started_at) AS ordered_at, id
              FROM run_history
              WHERE connector_instance_id = input.connector_instance_id AND status <> 'skipped'
