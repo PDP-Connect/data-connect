@@ -41,7 +41,8 @@ export function unsignedInstallers(release) {
 
 // The signer publishes only after Apple accepted both files and its own
 // signature, ticket and Gatekeeper checks passed. This checks that its release
-// is about the same commit and the same two installers as ours.
+// was made from the same commit and from the exact unsigned files that are on
+// our release now.
 export function signedInstallers(signed, release, commit) {
   if (signed.draft) throw new Error(`${signed.tag_name} is an unfinished draft`)
   if (!signed.body.split(/\r?\n/).includes(`- Source commit: ${commit}`))
@@ -52,6 +53,11 @@ export function signedInstallers(signed, release, commit) {
     throw new Error(
       `${signed.tag_name} has ${names(signed.assets)}; expected ${names(unsigned)}`
     )
+  for (const { name, digest } of unsigned)
+    if (!signed.body.split(/\r?\n/).includes(`- Source file: ${name} ${digest}`))
+      throw new Error(
+        `${signed.tag_name} does not say that it was made from the public ${name} (${digest})`
+      )
   for (const asset of signed.assets) {
     if (!DIGEST.test(asset.digest)) throw new Error(`${asset.name} has no digest`)
     if (unsigned.some(a => a.digest === asset.digest))
@@ -60,10 +66,25 @@ export function signedInstallers(signed, release, commit) {
   return signed.assets
 }
 
+// GitHub keeps an interrupted upload as an unfinished file (state "starter")
+// that blocks its name. Removing it is left to a person: we never delete.
+function refuseUnfinishedUpload(release) {
+  const asset = release?.assets.find(
+    a => a.name.endsWith("_signed.dmg") && a.state !== "uploaded"
+  )
+  if (asset)
+    throw new Error(
+      `An interrupted upload left an unfinished ${asset.name} (state "${asset.state}") on ${release.tag_name}. ` +
+        `Remove only that file by hand, then run this again: ` +
+        `gh release delete-asset ${release.tag_name} ${asset.name} -R ${REPO}`
+    )
+  return release
+}
+
 // `io` holds every effect, so the tests run this without GitHub.
 export async function publishSignedMacos(tag, io, runId) {
   if (!TAG.test(tag)) throw new Error("Expected a tag like vX.Y.Z")
-  const publicRelease = () => io.release(REPO, tag)
+  const publicRelease = () => refuseUnfinishedUpload(io.release(REPO, tag))
   const signedTag = `dataconnect-signed-${tag}`
 
   const before = publicRelease()

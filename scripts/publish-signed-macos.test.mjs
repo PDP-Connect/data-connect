@@ -1,8 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { test } from "node:test"
-import { publishSignedMacos } from "./publish-signed-macos.mjs"
+import { githubIo, publishSignedMacos } from "./publish-signed-macos.mjs"
 
 const COMMIT = "a".repeat(40)
 const digest = n => `sha256:${String(n).repeat(64)}`
@@ -17,6 +21,7 @@ function world({ alreadySigned = false } = {}) {
   const asset = (name, d) => ({
     id: ++id,
     name,
+    state: "uploaded",
     digest: d,
     browser_download_url: `https://example.test/${name}`,
   })
@@ -36,7 +41,11 @@ function world({ alreadySigned = false } = {}) {
     signed: {
       tag_name: "dataconnect-signed-v1.2.3",
       draft: false,
-      body: `Notes\n- Source commit: ${COMMIT}\n  https://example.test`,
+      body: [
+        `Notes\n- Source commit: ${COMMIT}\n  https://example.test`,
+        `- Source file: ${ARM} ${digest(1)}`,
+        `- Source file: ${INTEL} ${digest(2)}`,
+      ].join("\n"),
       assets: [asset(ARM, digest(4)), asset(INTEL, digest(5))],
     },
     asset,
@@ -129,6 +138,11 @@ for (const [label, change, message, expectedCalls = []] of [
 
 for (const [label, change, message] of [
   ["was signed from another commit", w => (w.signed.body = "- Source commit: b"), /not signed from/],
+  [
+    "was made from another unsigned file",
+    w => (w.signed.body = w.signed.body.replace(digest(2), digest(6))),
+    /not say that it was made from the public DataConnect_1\.2\.3_x86_64\.dmg/,
+  ],
   ["is a draft", w => (w.signed.draft = true), /unfinished draft/],
   ["has an extra file", w => w.signed.assets.push(w.asset("x.dmg", digest(6))), /expected/],
   ["lacks a file", w => w.signed.assets.pop(), /expected/],
@@ -147,6 +161,55 @@ test("never replaces a different file with the same name", async () => {
   w.ours.assets.push(w.asset(ARM_SIGNED, digest(9)))
   await assert.rejects(publishSignedMacos("v1.2.3", w.io), /not replacing/)
   assert.deepEqual(w.calls, [])
+})
+
+for (const alreadySigned of [true, false])
+  test(`names an unfinished upload to remove by hand (${alreadySigned ? "signed" : "not signed yet"})`, async () => {
+    const w = world({ alreadySigned })
+    w.ours.assets.push({ ...w.asset(INTEL_SIGNED, null), state: "starter" })
+    const before = names(w)
+    await assert.rejects(publishSignedMacos("v1.2.3", w.io), {
+      message:
+        `An interrupted upload left an unfinished ${INTEL_SIGNED} (state "starter") on v1.2.3. ` +
+        "Remove only that file by hand, then run this again: " +
+        `gh release delete-asset v1.2.3 ${INTEL_SIGNED} -R PDP-Connect/data-connect`,
+    })
+    assert.deepEqual(w.calls, [])
+    assert.deepEqual(names(w), before)
+  })
+
+// The real copy step, with a `gh` that records its arguments.
+test("uploads without permission to replace a file", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fake-gh-"))
+  const log = join(dir, "calls.log")
+  writeFileSync(
+    join(dir, "gh"),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "${log}"
+if [ "$2" = download ]; then printf signed > "\${@: -1}/${ARM}"; fi
+`
+  )
+  chmodSync(join(dir, "gh"), 0o755)
+  const path = process.env.PATH
+  process.env.PATH = `${dir}:${path}`
+  try {
+    const signedDigest = `sha256:${createHash("sha256").update("signed").digest("hex")}`
+    await githubIo.copyAsset("signed-tag", { name: ARM, digest: signedDigest }, "v1.2.3", ARM_SIGNED)
+    const [download, upload, ...rest] = readFileSync(log, "utf8").trim().split("\n")
+    const temp = download.split(" ").at(-1)
+    assert.equal(
+      download,
+      `release download signed-tag -R vana-com/unity-surfaces -p ${ARM} -D ${temp}`
+    )
+    assert.equal(
+      upload,
+      `release upload v1.2.3 ${join(temp, ARM_SIGNED)} -R PDP-Connect/data-connect`
+    )
+    assert.deepEqual(rest, [])
+  } finally {
+    process.env.PATH = path
+    rmSync(dir, { recursive: true })
+  }
 })
 
 test("fails when a visitor would download other bytes", async () => {
