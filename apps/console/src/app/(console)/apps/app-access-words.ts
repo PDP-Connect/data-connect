@@ -21,12 +21,9 @@ export const NO_APP_CAN_READ_YET = "No app can read your data yet.";
 /** The same empty state for an archived entry, with no "yet" (the design lead's ruling on the archived page). */
 export const NO_APP_CAN_READ = "No app can read this.";
 
-/**
- * The question that asks before ending one connection. The connection's name ("Connected Dec 9") joins the
- * sentence with only its first word lowered; a date or a name inside it keeps its capital.
- */
-export function removeConnectionQuestion(appName: string, connectionName: string): string {
-  return `Remove ${appName}’s ${connectionName.charAt(0).toLowerCase()}${connectionName.slice(1)}?`;
+/** The question that asks before ending one approval, with the day it was given when that is known. */
+export function removeConnectionQuestion(appName: string, allowedOn: string | null): string {
+  return allowedOn ? `Remove the approval you gave ${appName} on ${allowedOn}?` : `Remove ${appName}’s approval?`;
 }
 
 /** The kinds of record one source row lets the app read, as the app's own page lists them. */

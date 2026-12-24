@@ -408,8 +408,8 @@ export function AppPage({
               >
                 {question(
                   key,
-                  removeConnectionQuestion(app.name, name),
-                  approvalOnly ? keepsFullAccess : "That connection will no longer be able to read your data.",
+                  removeConnectionQuestion(app.name, connection.since ? date(connection.since) : null),
+                  approvalOnly ? keepsFullAccess : "It will no longer be able to read your data through this approval.",
                   removeApproval,
                   shown,
                   "Remove approval"

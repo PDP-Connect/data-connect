@@ -131,12 +131,13 @@ test("near deadlines use the actual time zone at expiry and a seven-day cutoff",
   assert.equal(render("2026-03-08T15:00:00Z", false), "");
 });
 
-test("a connection's name joins the question with only its first word lowered, so the date keeps its capital", async () => {
+test("the question before removing one approval is a sentence, with the day it was given when that is known", async () => {
   const { removeConnectionQuestion } = await import("./app-access-words.ts");
-  assert.equal(removeConnectionQuestion("Concert Finder", "Connected Dec 9"), "Remove Concert Finder’s connected Dec 9?");
-  assert.equal(removeConnectionQuestion("Concert Finder", "Connected Dec 9, 2025"), "Remove Concert Finder’s connected Dec 9, 2025?");
-  assert.equal(removeConnectionQuestion("Concert Finder", "Connection"), "Remove Concert Finder’s connection?");
+  assert.equal(removeConnectionQuestion("Concert Finder", "Dec 9"), "Remove the approval you gave Concert Finder on Dec 9?");
+  assert.equal(removeConnectionQuestion("Concert Finder", "Dec 9, 2025"), "Remove the approval you gave Concert Finder on Dec 9, 2025?");
+  assert.equal(removeConnectionQuestion("Concert Finder", null), "Remove Concert Finder’s approval?");
   const page = await readFile(new URL("./[grantId]/app-page.tsx", import.meta.url), "utf8");
-  assert.match(page, /removeConnectionQuestion\(app\.name, name\)/);
+  assert.match(page, /removeConnectionQuestion\(app\.name, connection\.since \? date\(connection\.since\) : null\)/);
   assert.doesNotMatch(page, /name\.toLowerCase\(\)/);
+  assert.doesNotMatch(page, /That connection will/, "the page calls it an approval everywhere else");
 });
