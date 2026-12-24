@@ -391,6 +391,37 @@ test("a request for a source this server does not have says so in plain words an
   });
 });
 
+test("a request for several sources this server does not have names them all, on every page that refuses it", async () => {
+  await freshWorld(async (world) => {
+    const missing = ["https://registry.pdpp.dev/connectors/zebra", "https://registry.pdpp.dev/connectors/aardvark"];
+    const detail = (id: string) => ({
+      access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization",
+      source: { id, kind: "connector" },
+      streams: [{ fields: ["id"], name: "messages" }],
+      type: "https://pdpp.dev/data-access",
+    });
+    const { request_uri } = await initiateGrant({
+      authorization_details: [missing[0]!, gmailManifest().source.id, missing[1]!, missing[0]!].map(detail),
+      client_id: "longview-a",
+    } as Parameters<typeof initiateGrant>[0]);
+    const reason = `It asks for data sources this server doesn’t have: ${missing.join(", ")}. If you can add them under Data sources, do that, then start again from the app.`;
+    const actor = actAs(world, personActor(world, "A"));
+    const opened = await actor.as("/consent?request_uri=" + encodeURIComponent(String(request_uri)), { headers: { Accept: "text/html" } });
+    const { cookie, csrf } = formCookie(world.people.A.sessionCookie, opened);
+    const reviewed = await actor.as("/consent/review", {
+      method: "POST",
+      headers: { Accept: "text/html", Cookie: cookie },
+      body: new URLSearchParams({ [OWNER_CSRF_FIELD_NAME]: csrf, confirm_reviewed_decision: "1", request_uri: String(request_uri) }),
+    });
+    for (const page of [opened, reviewed]) {
+      assert.equal(page.status, 200);
+      assert.match(page.text, /data-consent-refusal="unmet"/u);
+      assert.ok(page.text.includes(reason), "every missing source once, in the order of the request");
+      assert.doesNotMatch(page.text, /Unknown source|\{ id/u, "no code on the page");
+    }
+  });
+});
+
 test("optional data from an account the person does not have is left out, and the rest can be allowed", async () => {
   await freshWorld(async (world) => {
     const stream = (name: string, necessity: string, connectionId?: string) => ({

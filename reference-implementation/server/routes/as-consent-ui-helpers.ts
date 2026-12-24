@@ -5463,7 +5463,7 @@ const HOSTED_ERROR_PAGE_COPY: Record<string, { title: string; body: string }> = 
   },
   server_error: {
     body: "Your server could not finish this. Go back to the app and try again.",
-    title: "Nothing was shared",
+    title: approvalSubmissionInterrupted,
   },
   interrupted: {
     body: approvalTryAgainFromApp,
@@ -5512,21 +5512,35 @@ export const HOSTED_DENIAL_COPY = {
   title: "You didn't share anything",
 } as const;
 
-/** The fallback every unmapped failure lands on. Safe, honest, and terminal. */
+/** The fallback every unmapped failure lands on. It says that nothing was shared only when the caller knows it (`refusedStatus`). */
 const HOSTED_ERROR_PAGE_FALLBACK = HOSTED_ERROR_PAGE_COPY.server_error as { title: string; body: string };
+
+/** How much an Accept header wants a media type, from 0 to 1. The most specific range that covers it decides (RFC 9110 12.5.1). */
+function acceptedQuality(accept: string, type: string): { quality: number; named: boolean } {
+  const ranges = new Map(accept.split(",").map((entry) => {
+    const [range = "", ...parameters] = entry.split(";").map((part) => part.trim().toLowerCase());
+    const weight = parameters.find((parameter) => /^q\s*=/.test(parameter));
+    return [range, weight ? Number.parseFloat(weight.slice(weight.indexOf("=") + 1)) || 0 : 1] as const;
+  }));
+  const named = ranges.get(type) ?? ranges.get(`${type.split("/")[0]}/*`);
+  return { named: named !== undefined, quality: named ?? ranges.get("*/*") ?? 0 };
+}
 
 /**
  * Whether this request is a browser navigation that should receive an HTML
  * page rather than the JSON error body.
  *
- * Deliberately narrow: only an explicit `text/html` flips the response. A
- * bare catch-all Accept (curl's default) and a missing Accept header both
- * keep the JSON contract every existing API client and conformance test
- * depends on, so this can only ever add a page where there was an unreadable
- * blob — it can never take JSON away from something that was getting it.
+ * Deliberately narrow: only a header that names HTML, and wants it at least as
+ * much as JSON, flips the response. A bare catch-all Accept (curl's default)
+ * and a missing Accept header both keep the JSON contract every existing API
+ * client and conformance test depends on, so this can only ever add a page
+ * where there was an unreadable blob — it can never take JSON away from
+ * something that was getting it.
  */
 export function prefersHtmlErrorPage(accept: unknown): boolean {
-  return typeof accept === "string" && accept.includes("text/html");
+  if (typeof accept !== "string") return false;
+  const html = acceptedQuality(accept, "text/html");
+  return html.named && html.quality > 0 && html.quality >= acceptedQuality(accept, "application/json").quality;
 }
 
 /**
@@ -5557,10 +5571,11 @@ export function renderHostedErrorPage({
 }): string {
   const key = typeof code === "string" ? code : "";
   const copy = HOSTED_ERROR_PAGE_COPY[key] ?? HOSTED_ERROR_PAGE_FALLBACK;
+  const title = copy === HOSTED_ERROR_PAGE_FALLBACK && refusedStatus !== undefined ? "Nothing was shared" : copy.title;
   const intro = ui.renderPageIntro({
     eyebrow: "Data access request",
     lede: copy.body,
-    title: copy.title,
+    title,
   }) + (back ? `<p class="pdpp-body"><a href="${ui.escapeHtml(back.href)}">${ui.escapeHtml(back.label)}</a></p>` : "");
   const body = refusedStatus === undefined ? intro : `<div ${consentRefusalAttributes("failed", refusedStatus)}>${intro}</div>`;
   return ui.renderHostedDocument({
@@ -5568,6 +5583,6 @@ export function renderHostedErrorPage({
     consoleStyle: true,
     approval: true,
     providerName,
-    title: copy.title,
+    title,
   });
 }

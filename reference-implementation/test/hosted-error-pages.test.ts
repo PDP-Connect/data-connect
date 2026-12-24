@@ -53,6 +53,13 @@ test("only a browser navigation asks for an error page", () => {
   assert.equal(prefersHtmlErrorPage("*/*"), false, "curl default must keep JSON");
   assert.equal(prefersHtmlErrorPage(undefined), false, "no Accept header keeps the JSON contract");
   assert.equal(prefersHtmlErrorPage(""), false, "empty Accept keeps the JSON contract");
+  assert.equal(prefersHtmlErrorPage("text/html;q=0, */*"), false, "a client that refuses HTML never gets a page");
+  assert.equal(prefersHtmlErrorPage("application/json, text/html; q=0.0"), false, "the same, beside JSON");
+  assert.equal(prefersHtmlErrorPage("application/json, text/html;q=0.5"), false, "JSON is preferred");
+  assert.equal(prefersHtmlErrorPage("text/html;q=0.5"), true, "HTML is the only type it takes");
+  assert.equal(prefersHtmlErrorPage("Text/HTML, */*; Q=0.8"), true, "types and parameter names have no case");
+  assert.equal(prefersHtmlErrorPage("text/*"), true, "a range that covers HTML and not JSON");
+  assert.equal(prefersHtmlErrorPage("text/html-sandboxed"), false, "another type that starts the same way");
 });
 
 const BROWSER_ACCEPT = "text/html,application/xhtml+xml,*/*;q=0.9";
@@ -145,8 +152,15 @@ test("the page never leaks protocol identifiers to the owner", () => {
 test("the page states that nothing was shared", () => {
   // The single fact an owner most needs from a failed consent: their data did
   // not move. Every terminal failure says it.
-  for (const code of ["unknown_client", "server_error", "invalid_link", "boom"]) {
-    assert.match(render(code), /[Nn]othing was shared|didn't get any of your data/, `${code} must reassure on data`);
+  for (const code of ["unknown_client", "invalid_link", "stale_review"]) {
+    assert.match(render(code), /[Nn]othing was shared/, `${code} must reassure on data`);
+  }
+  // An unnamed failure says it only when the caller knows that the answer was refused.
+  for (const code of ["server_error", "boom"]) {
+    assert.match(renderHostedErrorPage({ code, providerName: "Data", refusedStatus: 400, ui }), /<h1>Nothing was shared<\/h1>/, code);
+    const unknown = render(code);
+    assert.match(unknown, /<h1>This request could not be completed\.<\/h1>/, code);
+    assert.doesNotMatch(unknown, /[Nn]othing was shared/, `${code}: the page does not claim what the caller did not say`);
   }
   // A used link may be one the person approved a minute ago, so that page must not deny it.
   assert.doesNotMatch(render("expired_link"), /[Nn]othing was shared/);

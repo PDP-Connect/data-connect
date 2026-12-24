@@ -1093,22 +1093,25 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           )
         );
       } catch (err) {
-        if (err instanceof Error && "code" in err && err.code === "access_denied") {
-          if (isOwnerOnlyRefusal(err) && !isClientCall(req)) {
-            const requestUri = await resolveConsentReviewRequestUri(req).catch(() => null);
-            if (requestUri) {
-              res.send(renderUnmetRequestHtml(
-                ownerRefusalReason(err),
-                requestUri,
-                ctx.ownerAuth.ensureCsrfToken(req, res),
-                ctx.ownerAuth.csrfFieldName,
-                ctx.providerName,
-                ctx.consentUi
-              ));
-              return;
-            }
+        // The request itself cannot be met: the person reads why on the page that lets them send the app back. A choice
+        // of theirs that cannot be used is refused below, because they can choose again.
+        const accessDenied = err instanceof Error && "code" in err && err.code === "access_denied";
+        if (isOwnerOnlyRefusal(err) && (accessDenied || (err as { owner_reason?: string }).owner_reason) && !isClientCall(req)) {
+          const requestUri = await resolveConsentReviewRequestUri(req).catch(() => null);
+          if (requestUri) {
+            res.send(renderUnmetRequestHtml(
+              ownerRefusalReason(err as Error),
+              requestUri,
+              ctx.ownerAuth.ensureCsrfToken(req, res),
+              ctx.ownerAuth.csrfFieldName,
+              ctx.providerName,
+              ctx.consentUi
+            ));
+            return;
           }
-          ctx.pdppError(res, 403, "access_denied", err.message);
+        }
+        if (accessDenied) {
+          ctx.pdppError(res, 403, "access_denied", (err as Error).message);
           return;
         }
         const refusedStart = err instanceof Error && "param" in err && err.param === START_NARROWING_PARAM;

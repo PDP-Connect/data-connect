@@ -174,6 +174,8 @@ interface AuthError extends Error {
   owner_only_refusal?: true;
   /** The same refusal in words for the owner's page, where the message is written for a log. */
   owner_reason?: string;
+  /** The data source the request names and this server does not have. */
+  missing_source_id?: string;
   fresh_authorization_required?: boolean;
   param?: string;
   request_id?: string;
@@ -2160,13 +2162,34 @@ async function resolveAuthorizationDetailBindings(
   const resolvedConnectorId = rawSourceConnectorId;
   if (!resolvedConnectorId) {
     return await forOwnerOnly(() => {
-      throw Object.assign(bindingError("invalid_request", `Unknown source: { id: '${sourceId}' }`), {
-        owner_reason: `It asks for a data source this server doesn’t have: ${sourceId}. If you can add it under Data sources, do that, then start again from the app.`,
-      });
+      throw missingSourcesError([sourceId]);
     });
   }
 
   return { sourceBinding, storageBinding: { connector_id: resolvedConnectorId } };
+}
+
+function missingSourcesError(sourceIds: readonly string[]): AuthError {
+  const several = sourceIds.length > 1;
+  return Object.assign(bindingError("invalid_request", `Unknown source: ${sourceIds.map((id) => `{ id: '${id}' }`).join(", ")}`), {
+    missing_source_id: sourceIds[0],
+    owner_reason: `It asks for ${several ? "data sources" : "a data source"} this server doesn’t have: ${sourceIds.join(", ")}. If you can add ${several ? "them" : "it"} under Data sources, do that, then start again from the app.`,
+  });
+}
+
+/**
+ * Checks every entry before it answers, so the refusal does not depend on which check ends first. A malformed entry is
+ * the app's to correct and comes first; then the owner reads all the missing sources at once, in the request's order.
+ */
+async function normalizeAuthorizationDetails(details: readonly unknown[], opts: InitiateGrantOptions) {
+  const results = await Promise.allSettled(details.map((detail, index) => normalizeAuthorizationDetail(detail, index, opts)));
+  const refusals = results.flatMap((result) => (result.status === "rejected" ? [result.reason as AuthError] : []));
+  const malformed = refusals.find((refusal) => !isOwnerOnlyRefusal(refusal));
+  if (malformed) throw malformed;
+  const missing = [...new Set(refusals.flatMap((refusal) => refusal.missing_source_id ?? []))];
+  if (missing.length > 1) await forOwnerOnly(() => { throw missingSourcesError(missing); });
+  if (refusals[0]) throw refusals[0];
+  return results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
 }
 
 async function normalizeAuthorizationDetail(
@@ -2238,9 +2261,7 @@ async function normalizeStagedGrantRequestBatch(
 ): Promise<StagedBatchRequest> {
   const envelope = requireStagedRequestEnvelope(input);
   const clientId = envelope.client_id;
-  const entries = await Promise.all(
-    envelope.authorization_details.map((detail, index) => normalizeAuthorizationDetail(detail, index, opts))
-  );
+  const entries = await normalizeAuthorizationDetails(envelope.authorization_details, opts);
   if (opts.acceptedProviderNativeRevision) {
     const acceptedSourceId = opts.acceptedProviderNativeRevision.source.id;
     const acceptedSourceCount = entries.filter((entry) => entry.source_binding.id === acceptedSourceId).length;
