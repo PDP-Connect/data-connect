@@ -72,3 +72,17 @@ cp /path/to/extracted/assessment.md conformance/reports/assessment.md
 **First publication:** older artifacts had JSON only. Use the next complete run that uploads both files, not a hand-written Markdown summary, and remove the first-publication note from the repository README when committing the pair.
 
 The workflow uploads the joined assessment before running the gate, so a complete measurement can supply the artifact even when the old baseline is missing or incompatible. Do not refresh to suppress an unexplained regression. A targeted re-measurement of regressions is a follow-up; this workflow uses the joined verdict directly.
+
+## Statements and signing
+
+A rule that no test can observe has a statement in `conformance/statements/slots`; a feature that DataConnect does not have is stated in `conformance/statements/declarations`. The statements are about the code of one commit, so read them again when the cited code changes.
+
+1. Name the commit to measure: from the suite checkout, `cli.ts pins --product <this repo>/conformance/v3 --pin product=<commit> --out subject-pins.json`.
+2. Sign: `PDPP_SUITE_DIR=<suite checkout> conformance/sign-statements.sh`. It shows every statement before it signs. Hold back a statement that says the rule is not fully met, with `--hold ID,ID`.
+3. Commit the signed copies and dispatch the workflow on the measured commit with `statements_ref` set to the commit that holds them.
+
+A signature is valid only for the commit it names. Pull request and weekly runs measure without signatures, and the result then shows those rules as not run.
+
+## When the suite moves on
+
+`.github/workflows/follow-conformance-suite.yml` opens a pull request with the new suite commit each week that there is one. Its comparison lists what changed against the old baseline and stays red. Fix the gaps or explain them, then record the new baseline in that pull request.
