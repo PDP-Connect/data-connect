@@ -241,7 +241,8 @@ export function ReviewAppRemoval({
   /** The action removes more than access, so it goes ahead when there is no access to ask about. */
   removesWithoutAccess?: boolean;
   sourceName: (grant: AccessEndingGrant) => string;
-  date: (issuedAt: string) => string;
+  /** Writes when access was allowed; `beside` are the other moments listed, so two of one day can be told apart. */
+  date: (issuedAt: string, beside: readonly string[]) => string;
   onCancel: () => void;
   onComplete: () => void;
   returnFocus?: ReturnFocus;
@@ -363,7 +364,7 @@ export function ReviewAppRemoval({
                 const rowId = `${id}-${effect}-${index}`;
                 return <div className="rr-g-stack" key={grant.grant_id}>
                   <p><strong>{sourceName(grant)}</strong></p>
-                  <p className="rr-g-second">Allowed {date(grant.issued_at)} · {states[grant.read_state]}</p>
+                  <p className="rr-g-second">Allowed {date(grant.issued_at, grants.map((other) => other.issued_at))} · {states[grant.read_state]}</p>
                   {deleteKept ? grant.options.delete.statements.map(statement => <p key={statement}>{statement}</p>) : grant.disposition_required ? each ? (
                     <EndingChoice app={app} id={rowId} name={rowId} legend={`What should happen to data from ${sourceName(grant)}?`} retention={[]} statements={{ keep: grant.options.keep.statements, delete: grant.options.delete.statements }} onChange={(choice) => chooseOne(grant.grant_id, choice)} value={choices.get(grant.grant_id) ?? null} />
                   ) : null : <p className="rr-g-second">{grant.disposition === "keep" ? "Keep recorded" : stages[grant.stage]}</p>}

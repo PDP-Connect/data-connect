@@ -1,7 +1,7 @@
 "use client";
 import { SourceName } from "../../../../components/source-name.tsx";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { appAccessEndLine, appAccessKindLine, appAccessLimitLines, CAN_READ_EVERYTHING, FULL_ACCESS_UNKNOWN, knownAppPlace, removeConnectionQuestion } from "../app-access-words.ts";
+import { appAccessEndLine, appAccessKindLine, appAccessLimitLines, CAN_READ_EVERYTHING, FULL_ACCESS_UNKNOWN, approvedOn, connectionName, knownAppPlace, removeConnectionEffect, removeConnectionQuestion } from "../app-access-words.ts";
 import { appAccessRemovalReason, type AppAccessRemovalFailure } from "../app-action-words.ts";
 import { ARCHIVED_SENTENCE } from "../../lib/source-status-words.ts";
 // Copyright The PDP-Connect Contributors
@@ -18,7 +18,7 @@ import { type AppAccess, appActiveConnections, appApprovals, appSourceName, deri
 import { appIdentityDescription, appNameSharedLine, approvalEnd, approvalEndingWords } from "@pdpp/display";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { relativeTime } from "@pdpp/display/relative-time";
-import { personDate, personDateWithYear, personDay } from "../../history/day-cut.ts";
+import { personDate, personDateWithYear, personDay, personTime } from "../../history/day-cut.ts";
 import { usePersonDate } from "../../history/person-date-context.tsx";
 import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
 import { type EarlierRemoval, useAppRemoval } from "./use-app-removal.ts";
@@ -76,6 +76,7 @@ export function AppPage({
   const relativeOptions = { language, now, zone };
   // The loader's clock, not the render's: with no clock every date shows its year, so the server and the browser agree.
   const date = (value: string) => recent?.now === undefined ? personDateWithYear(personDay(value, zone), language, true) : personDate(value, zone, language, recent.now);
+  const approvedAt = (at: string, beside: readonly string[]) => approvedOn(at, beside, { date, time: (value) => personTime(value, zone, language) });
   const removal = useAppRemoval(
     app.clientIds,
     Boolean(demo),
@@ -247,7 +248,8 @@ export function AppPage({
       ?? app.sourceAccess.find((row) => grant.source_id !== null && (row.source.id === grant.source_id || row.declaredSourceId === grant.source_id));
     return (source ? source.name || appSourceName(source.source) : grant.source_id ? appSourceName({ kind: "connector", id: grant.source_id }) : null) || "Data source";
   };
-  const allowedOn = (issuedAt: string) => Number.isFinite(Date.parse(issuedAt)) ? date(issuedAt) : "on an unknown date";
+  const known = (at: string) => Number.isFinite(Date.parse(at));
+  const allowedOn = (issuedAt: string, beside: readonly string[] = []) => known(issuedAt) ? approvedAt(issuedAt, beside.filter(known)) : "on an unknown date";
   const removeAllLabel = approvalOnly ? "Remove approved access" : joined ? "Remove all" : "Remove access";
   const removeAllPractice: Removal = (choice, shown) => void removal.remove("all", choice, shown);
   // The remove-access question and its failure are one pair, shown by whichever "Remove access" the page draws.
@@ -303,8 +305,11 @@ export function AppPage({
     (connections.length === 1 ? visibleRows.length : connection.sourceKeys.length) > 0 ? countWords(connections.length === 1 ? visibleRows.length : connection.sourceKeys.length, { one: "data source", other: "data sources" }, language) : null,
     connection.lastRead ? `${local ? "last used" : "last read"} ${relativeTime(connection.lastRead, relativeOptions)}` : null,
   ].filter(Boolean).join(" · ");
-  const approvalLabel = (day: string, count: number) =>
-    `Allowed ${date(day)}, ${countWords(count, { one: "data source", other: "data sources" }, language)}`;
+  const momentsOf = (connection: (typeof connections)[number]) =>
+    connection.approvals?.length ? connection.approvals.map((approval) => approval.issued_at) : connection.since ? [connection.since] : [];
+  const connectionMoments = connections.flatMap(momentsOf);
+  const approvalLabel = (at: string, count: number) =>
+    `Allowed ${approvedAt(at, approvals.map((approval) => approval.at))}, ${countWords(count, { one: "data source", other: "data sources" }, language)}`;
   return (
     <ThingPage
       state={<>{state}{identity ? <span className="rr-g-second">{identity}</span> : null}{reading && app.sharesName ? <StateMark tone="attention">{appNameSharedLine(app.name)}</StateMark> : null}{unrecognized ? (
@@ -396,13 +401,12 @@ export function AppPage({
         <RowGroup label="Approvals">
           {(connectionsOpen ? connections : connections.slice(0, CONNECTIONS_SHOWN)).map((connection) => {
             const key = `connection:${connection.clientId}`;
-            const name = connection.since
-              ? `Allowed ${date(connection.since)}`
-              : "Approval";
+            const days = momentsOf(connection).map((at) => approvedAt(at, connectionMoments));
+            const name = connectionName(days, language);
             const shown = connection.allGrantIds ?? connection.grantIds;
             const removeApproval: Removal = (choice, seen) =>
               void answerAgainIfChanged(removal.remove(key, choice, seen, undefined, [connection.clientId]));
-            const removeApprovalLabel = approvalOnly ? `Remove ${app.name}’s approval` : `Remove ${app.name}`;
+            const removeApprovalLabel = approvalOnly ? `Remove ${app.name}’s ${days.length > 1 ? "approvals" : "approval"}` : `Remove ${app.name}`;
             return (
               <Row
                 action={
@@ -419,11 +423,11 @@ export function AppPage({
               >
                 {question(
                   key,
-                  removeConnectionQuestion(app.name, connection.since ? date(connection.since) : null),
-                  approvalOnly ? keepsFullAccess : "It will no longer be able to read your data through this approval.",
+                  removeConnectionQuestion(app.name, days, language),
+                  approvalOnly ? keepsFullAccess : removeConnectionEffect(days),
                   removeApproval,
                   shown,
-                  "Remove approval"
+                  days.length > 1 ? "Remove approvals" : "Remove approval"
                 )}
                 {failure(key, retryWith(key, removeApproval))}
               </Row>
@@ -441,7 +445,7 @@ export function AppPage({
       {approvals.length > 1 && !approvalsAreConnections ? (
         <RowGroup label="Approvals">
           {(approvalsOpen ? approvals : approvals.slice(0, 1)).map((approval) => (
-            <Row key={approval.day} label="approval" name={approvalLabel(approval.day, approval.sourceCount)} />
+            <Row key={approval.id} label="approval" name={approvalLabel(approval.at, approval.sourceCount)} />
           ))}
           {approvals.length > 1 ? (
             <Row

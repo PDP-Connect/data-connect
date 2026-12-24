@@ -871,6 +871,27 @@ test("an app's kinds carry the limits the person chose, and only while every app
   assert.deepEqual(limits(grant("1", "active", december), grant("2", "revoked", {})), { notes: [chosen] });
 });
 
+test("a source names the approvals in force, one for each package, and not the ones that ended", () => {
+  const grant = (id: string, issued_at: string, connection: string, expires_at: string | null = null) => ({
+    grant_id: id, client_id: "app", status: "active", issued_at, expires_at,
+    grant_json: { source: { kind: "connector", id: "notebook" }, streams: [{ name: "notes", instance_ids: [connection] }] },
+    storage_binding_json: { connector_id: "notebook" }, trust_signal_json: null, metadata_json: null,
+  });
+  const member = (grant_id: string) => ({ grant_id, package_id: "pkg_1" });
+  const sources = projectAppAccess([
+    grant("old", "2026-08-01T09:00:00.000Z", "cin_a", "2026-08-02T09:00:00.000Z"),
+    grant("one", "2026-11-04T10:00:00.000Z", "cin_a"),
+    grant("two", "2026-11-04T10:00:00.004Z", "cin_b"),
+    grant("three", "2026-11-04T15:00:00.000Z", "cin_a"),
+  ], [], [member("one"), member("two")], [], NOW)[0]?.sources ?? [];
+  const approvals = (connection: string) => sources.find((entry) => entry.source.connection_id === connection)?.active_approvals;
+  assert.deepEqual(approvals("cin_a"), [{ id: "pkg_1", issued_at: "2026-11-04T10:00:00.000Z" }, { id: "three", issued_at: "2026-11-04T15:00:00.000Z" }]);
+  assert.deepEqual(approvals("cin_b"), [{ id: "pkg_1", issued_at: "2026-11-04T10:00:00.004Z" }]);
+  assert.equal(sources.find((entry) => entry.source.connection_id === "cin_a")?.first_issued_at, "2026-08-01T09:00:00.000Z", "the first of all its grants is unchanged");
+  const [ended] = projectAppAccess([grant("old", "2026-08-01T09:00:00.000Z", "cin_a", "2026-08-02T09:00:00.000Z")], [], [], [], NOW)[0]?.sources ?? [];
+  assert.equal(ended?.active_approvals, undefined);
+});
+
 test("a source is marked only when all its active access is single use", () => {
   const grant = (id: string, mode: string, status = "active") => ({
     grant_id: id,

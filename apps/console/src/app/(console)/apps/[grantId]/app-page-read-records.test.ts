@@ -67,6 +67,26 @@ test("What it can read shows the limits the person chose under the source they b
   assert.doesNotMatch(text(await renderApp({ app })), / of 6 fields/);
 });
 
+test("each row of approvals says when it was given, and one row that holds several says so", async () => {
+  const app = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(app);
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  const recent = { language: "en-US", offset: 0, now, rows: [], sources: [] };
+  const connection = (clientId: string, ...issued: string[]) => ({
+    clientId, grantIds: [`grant_${clientId}`], inForce: true, lastRead: null, since: issued[0] ?? null, sources: ["Notes"], sourceKeys: ["connection:a"],
+    approvals: issued.map((issued_at, index) => ({ id: `${clientId}_${index}`, issued_at })),
+  });
+  const connections = [
+    connection("cli_a", "2026-12-04T10:00:00Z"),
+    connection("cli_b", "2026-12-04T15:00:00Z"),
+    connection("cli_c", "2026-11-20T09:00:00Z", "2026-12-09T09:00:00Z"),
+  ];
+  const html = (await renderApp({ app: { ...app, clientIds: connections.map((entry) => entry.clientId), connections }, recent })).replace(/\u00a0/g, " ");
+  assert.match(html, /Allowed Dec 4 at 10:00 AM ·/);
+  assert.match(html, /Allowed Dec 4 at 3:00 PM ·/);
+  assert.match(html, /2 approvals, the latest on Dec 9 ·/);
+});
+
 test("a new approval keeps the question about data from access that ended before it", async () => {
   const app = buildAppPractice("several").apps.find(item => item.state === "reading");
   assert.ok(app);

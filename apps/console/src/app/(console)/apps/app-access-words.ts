@@ -24,9 +24,34 @@ export const NO_APP_CAN_READ_YET = "No app can read your data yet.";
 /** The same empty state for an archived entry, with no "yet" (the design lead's ruling on the archived page). */
 export const NO_APP_CAN_READ = "No app can read this.";
 
-/** The question that asks before ending one approval, with the day it was given when that is known. */
-export function removeConnectionQuestion(appName: string, allowedOn: string | null): string {
-  return allowedOn ? `Remove the approval you gave ${appName} on ${allowedOn}?` : `Remove ${appName}’s approval?`;
+const APPROVALS = { one: "approval", other: "approvals" };
+
+/** When an approval was given: the day, with the time when another one beside it was given that day at another time. */
+export function approvedOn(at: string, beside: readonly string[], write: { date: (at: string) => string; time: (at: string) => string }): string {
+  const day = write.date(at);
+  const time = write.time(at);
+  return beside.some((other) => write.date(other) === day && write.time(other) !== time) ? dayAtTime(day, time) : day;
+}
+
+/** One removable row: a single approval, or several that only end together. `days` are theirs, oldest first. */
+export function connectionName(days: readonly string[], language = "en-US"): string {
+  if (!days.length) return "Approval";
+  return days.length === 1 ? `Allowed ${days[0]}` : `${countWords(days.length, APPROVALS, language)}, the latest on ${days.at(-1)}`;
+}
+
+/** The question that asks before ending what one row holds, with the day it was given when that is known. */
+export function removeConnectionQuestion(appName: string, days: readonly string[], language = "en-US"): string {
+  if (!days.length) return `Remove ${appName}’s approval?`;
+  return days.length === 1
+    ? `Remove the approval you gave ${appName} on ${days[0]}?`
+    : `Remove the ${countWords(days.length, APPROVALS, language)} you gave ${appName}?`;
+}
+
+/** What that removal does. */
+export function removeConnectionEffect(days: readonly string[]): string {
+  return days.length > 1
+    ? `You gave the first on ${days[0]} and the latest on ${days.at(-1)}. It will no longer be able to read your data through them.`
+    : "It will no longer be able to read your data through this approval.";
 }
 
 /** The kinds of record one source row lets the app read, as the app's own page lists them. */
