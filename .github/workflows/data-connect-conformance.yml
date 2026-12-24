@@ -153,13 +153,22 @@ jobs:
           . conformance/suite-pins.sh
           [[ "$PRODUCT" == "$(git rev-parse HEAD)" ]]
           plan="$RUNNER_TEMP/dc-plan/slice-$INDEX.txt"
-          part="$RUNNER_TEMP/dc-part"
-          rc=0
-          (cd "$SUITE" && node --import tsx src/cli.ts run \
-            --product "$GITHUB_WORKSPACE/conformance/v3" --pin "product=$PRODUCT" \
-            --executor suite --suite-arg=--assessment-public --suite-arg=--private-diagnostics --suite-arg="$RUNNER_TEMP/dc-diag.json" \
-            --group "$plan" --out "$part") \
-            >"$RUNNER_TEMP/dc-measure.log" 2>&1 || rc=$?
+          # A test app needs the public document address. When the tunnel is down as the run starts, most tests cannot
+          # begin and the run still ends as complete, so such a slice is measured again and never published.
+          for attempt in 1 2 3; do
+            part="$RUNNER_TEMP/dc-part-$attempt"
+            bash conformance/scripts/document-host.sh start "$RUNNER_TEMP/conformance-host" >/dev/null
+            rc=0
+            (cd "$SUITE" && node --import tsx src/cli.ts run \
+              --product "$GITHUB_WORKSPACE/conformance/v3" --pin "product=$PRODUCT" \
+              --executor suite --suite-arg=--assessment-public --suite-arg=--private-diagnostics --suite-arg="$RUNNER_TEMP/dc-diag.json" \
+              --group "$plan" --out "$part") \
+              >"$RUNNER_TEMP/dc-measure.log" 2>&1 || rc=$?
+            grep -qF '"control:clients.client"' "$part/records.json" 2>/dev/null || break
+            echo "Slice $INDEX, attempt $attempt: the public document address did not answer" >&2
+            (( attempt < 3 )) || exit 1
+            sleep 60
+          done
           printf 'Slice %s suite exit: %s\n' "$INDEX" "$rc" >> "$GITHUB_STEP_SUMMARY"
           if (( rc > 2 )); then
             # A throwaway local instance and a synthetic owner; long token-like strings are masked anyway.
