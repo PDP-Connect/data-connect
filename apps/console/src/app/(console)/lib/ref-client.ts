@@ -452,6 +452,11 @@ export interface RefSchedule {
   created_at: string;
   effective_mode: "automatic" | "manual" | "paused";
   enabled: boolean;
+  /**
+   * Why the source does not start by itself now; null when it does or while it syncs. `later`: it starts again by
+   * itself at `next_due_at`. `person`: only a sync the person starts. Absent from a server older than this field.
+   */
+  hold?: { crashes: number; reason: string; start: "later" | "person" } | null;
   human_attention_needed: boolean;
   /**
    * Non-null when the row is enabled but the connector's current manifest

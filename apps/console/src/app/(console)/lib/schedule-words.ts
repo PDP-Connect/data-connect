@@ -82,12 +82,12 @@ export function sourceHasSynced(source: RefConnectorSummary): boolean {
 
 /**
  * The honest Schedule line for a scheduled source whose last successful sync is long
- * past: more than two intervals ago and nothing running. Returns null otherwise, so the
+ * past: more than two intervals ago, nothing running and nothing that explains the wait. Returns null otherwise, so the
  * plain promise ("DataConnect checks X every hour.") stays for a source that keeps up.
  */
 export function overdueScheduleSentence(
   _name: string,
-  schedule: Pick<RefSchedule, "active_run_id" | "effective_mode" | "enabled" | "interval_seconds" | "last_successful_at"> | null | undefined,
+  schedule: Pick<RefSchedule, "active_run_id" | "effective_mode" | "enabled" | "hold" | "interval_seconds" | "last_successful_at"> | null | undefined,
   now: Date,
   /** The page's own "last synced" fact. The server fills `last_successful_at` from scheduler history only, so a source last synced by hand has it null. */
   lastSuccessfulAt: string | null | undefined,
@@ -95,7 +95,7 @@ export function overdueScheduleSentence(
   person: PersonDateSettings,
 ): string | null {
   const state = scheduleState(schedule);
-  if (state.kind !== "scheduled" || !schedule || schedule.active_run_id) return null;
+  if (state.kind !== "scheduled" || !schedule || schedule.active_run_id || schedule.hold) return null;
   const seconds = scheduleIntervalSeconds(schedule.interval_seconds);
   // The newer of the two: a sync started by hand counts, even though the scheduler's own record misses it.
   const times = [schedule.last_successful_at, lastSuccessfulAt].filter((at): at is string => typeof at === "string" && !Number.isNaN(Date.parse(at)));

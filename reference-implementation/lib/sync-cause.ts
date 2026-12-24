@@ -223,7 +223,7 @@ const STOPS = {
   /** The data source gave a reason and DataConnect has no words for it. Not the same as no reason at all. The scheduler does not retry a reason the connector reported itself, so no retry is promised. */
   unrecognised: { head: () => UNRECOGNISED_REASON_STOP, list: () => UNRECOGNISED_REASON_STOP, connectorTerminal: true, kept: false, retry: false, button: true, failure: true },
   /** DataConnect restarted while the sync waited for the person: the person starts it again. */
-  restartedWhileWaiting: { head: () => "DataConnect restarted while this sync was waiting for you. Start it again.", list: () => "Interrupted: DataConnect restarted.", label: () => "Interrupted", kept: false, retry: false, button: true, failure: false },
+  restartedWhileWaiting: { head: (name) => `DataConnect restarted while ${name} was waiting for you. Sync again to get a new request.`, list: () => "Interrupted: DataConnect restarted.", label: () => "Interrupted", kept: false, retry: false, button: true, failure: false },
   /** The data source says the site blocked the sync (recovery_hint upstream_unblock). A retry may work, so it says so only while one is armed. */
   blocked: { head: (name) => `${name} blocked this sync.`, list: () => "Blocked by the site.", kept: false, retry: true, retryWhenArmed: true, button: true, failure: true },
   /** The data source says the site changed and its selectors no longer read it (recovery_hint update_selector). */

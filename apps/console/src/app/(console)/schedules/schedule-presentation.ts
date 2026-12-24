@@ -8,11 +8,12 @@ import { formatIntervalWords } from "./schedule-cadence-words.ts";
 
 const MANUAL_SCHEDULE_LABEL = "Only when you choose Sync now";
 
-/** What the schedule is doing when it is not simply running on its cadence: paused, turned off, or waiting for a sign-in. */
+/** What the schedule is doing when it is not simply running on its cadence: paused, turned off, or waiting for the person. */
 export function scheduleStateSentence(source: RefConnectorSummary): string | null {
   if (source.status === "paused") return "Paused";
   if (source.owner_state?.resolver === "owner_paused") return AUTOMATIC_SYNC_OFF;
   if (source.owner_state?.resolver === "needs_owner" && source.rendered_verdict?.required_actions.find((action) => action.audience === "owner")?.surface?.kind === "browser_session") return "Needs you to sign in again";
+  if (source.schedule?.hold?.start === "person") return "Waiting for you";
   return null;
 }
 
