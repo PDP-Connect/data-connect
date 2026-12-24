@@ -26,6 +26,7 @@ import { deriveReferenceFreshness } from "./freshness.ts";
 import { type MoneyFields, readGrantedMoneyFields } from "./granted-money-fields.ts";
 import type { PersonScope } from "./person-scope.ts";
 import { declaredGrantedStreams } from "./manifest-read-authority.ts";
+import { declaresSemanticFields, listSemanticScopeKeys, withSearchableSemanticFields } from "./search-semantic.ts";
 import { listStreamsByResolvedBindings, resolveReadRequestBindings } from "./records.ts";
 import {
   buildExpandCapabilities,
@@ -49,6 +50,20 @@ type CapabilityStreamGrant = Parameters<typeof buildFieldCapabilities>[1];
 // Manifest streams reach these builders as validated but untyped JSON.
 function asCapabilityStream(stream: Record<string, unknown>): CapabilityManifestStream {
   return stream as unknown as CapabilityManifestStream;
+}
+
+function declaredSemanticFields(stream: Record<string, unknown>): string[] {
+  return asCapabilityStream(stream).query?.search?.semantic_fields ?? [];
+}
+
+/** The owner's stream declaration with the fields that a search by meaning covers in the owner's connections. */
+export async function withOwnerSemanticFields<S extends { name?: unknown }>(
+  stream: S,
+  { person, storageBinding }: { person: PersonScope; storageBinding: StorageBinding }
+): Promise<S> {
+  if (typeof stream.name !== "string" || !declaresSemanticFields(stream)) return stream;
+  const ids = await listOwnerStreamInstanceIds({ person, storageBinding, streamName: stream.name });
+  return withSearchableSemanticFields(stream, await listSemanticScopeKeys(ids), ids);
 }
 
 function normalizePrimaryKey(primaryKey: unknown): string[] {
@@ -288,6 +303,10 @@ export function buildStreamMetadataEntry({
   moneyFields?: MoneyFields | undefined;
 }) {
   const projectedManifestStream = streamGrant ? projectManifestStreamForGrant(streamGrant, moneyFields) : manifestStream;
+  // A grant freezes no search fields: a search by meaning runs over the stream's present list, within the grant.
+  const capabilityStream = streamGrant
+    ? { ...projectedManifestStream, query: { search: { semantic_fields: declaredSemanticFields(manifestStream) } } }
+    : manifestStream;
   const expandStreamGrant = streamGrant ? { ...streamGrant, grantStreams } : null;
   const entry: Record<string, unknown> = {
     consent_time_field: projectedManifestStream.consent_time_field,
@@ -299,7 +318,7 @@ export function buildStreamMetadataEntry({
     ),
     display: buildStreamDisplay(manifestStream),
     field_capabilities: buildFieldCapabilities(
-      asCapabilityStream(projectedManifestStream),
+      asCapabilityStream(capabilityStream),
       streamGrant as CapabilityStreamGrant
     ),
     freshness: freshness ?? buildFreshness(null),
@@ -535,13 +554,11 @@ export async function buildConnectorSchemaItem({
     storageBinding,
   });
 
-  const streams = await Promise.all(
+  const readable = await Promise.all(
     visibleStreams.map(async (manifestStream) => {
       const streamName = manifestStream.name as string;
-      const summary = summaryByName.get(streamName);
-      const lastUpdated = (summary?.last_updated as string | null | undefined) || null;
       const streamGrant = grantStreamByName ? grantStreamByName.get(streamName) || null : null;
-      let grantedConnections: unknown[] | null = null;
+      let grantedConnections: Awaited<ReturnType<typeof listGrantedConnectionsForStream>> | null = null;
       if (connectorId) {
         const granted = Array.isArray(streamGrant?.instance_ids) ? (streamGrant.instance_ids as string[]) : [];
         // A request that selects one connection needs that one only, also for a stream that is granted on others alone.
@@ -552,17 +569,32 @@ export async function buildConnectorSchemaItem({
           ownerSubjectId: person.personId,
         });
       }
-      return buildStreamMetadataEntry({
-        freshness: buildConnectorAwareFreshness(freshnessFor(streamName), lastUpdated),
+      const readableIds = (grantedConnections ?? []).map((connection) => connection.connection_id);
+      return {
         grantedConnections,
-        grantStreams,
+        // The owner's list names every connection; a request that selects one is about that one only.
+        instanceIds: connectionId ? readableIds.filter((id) => id === connectionId) : readableIds,
         manifestStream,
-        manifestStreamNames,
-        moneyFields: grantedMoney.get(streamName),
         streamGrant,
-      });
+        streamName,
+      };
     })
   );
+  const scopeKeys = await listSemanticScopeKeys(
+    readable.flatMap(({ instanceIds, manifestStream }) => (declaresSemanticFields(manifestStream) ? instanceIds : []))
+  );
+  const streams = readable.map(({ grantedConnections, instanceIds, manifestStream, streamGrant, streamName }) => {
+    const lastUpdated = (summaryByName.get(streamName)?.last_updated as string | null | undefined) || null;
+    return buildStreamMetadataEntry({
+      freshness: buildConnectorAwareFreshness(freshnessFor(streamName), lastUpdated),
+      grantedConnections,
+      grantStreams,
+      manifestStream: withSearchableSemanticFields(manifestStream, scopeKeys, instanceIds),
+      manifestStreamNames,
+      moneyFields: grantedMoney.get(streamName),
+      streamGrant,
+    });
+  });
 
   const item: Record<string, unknown> = {
     object: "connector",
