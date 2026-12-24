@@ -1484,9 +1484,10 @@ async function connectionScanScope(column: CorrelationColumn, filters: SpineCorr
  * here are the ones idx_pg_spine_events_terminal_instance_seq covers.
  */
 function endedOtherwisePredicate(instanceParam: string, statusParam: string): string {
-  return `run_id NOT IN (
-    SELECT ended.run_id FROM spine_events ended
-    WHERE ended.connector_instance_id = ${instanceParam} AND ended.run_id IS NOT NULL
+  // NOT EXISTS, not NOT IN: PostgreSQL reads a NOT IN list too long for its memory again for every event.
+  return `NOT EXISTS (
+    SELECT 1 FROM spine_events ended
+    WHERE ended.run_id = spine_events.run_id AND ended.connector_instance_id = ${instanceParam}
       AND ended.event_type = ANY (ARRAY['run.completed', 'run.failed', 'run.cancelled'])
       AND ended.status NOT IN ('', 'unknown', ${statusParam})
       AND NOT EXISTS (

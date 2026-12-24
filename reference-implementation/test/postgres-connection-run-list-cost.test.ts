@@ -12,6 +12,7 @@
  *   - an old run is found however many newer runs ended another way (it was given up as unknown after 2,020);
  *   - each status lists exactly the runs the unfiltered list shows with it, whatever their ends look like;
  *   - a page after a cursor decides the owner once, and another person still gets nothing from it;
+ *   - no read goes through the list of ended runs again for each event, however long that list is;
  *   - the newest-first scan is not compiled (PostgreSQL's JIT), which cost half a second per read.
  */
 
@@ -22,7 +23,7 @@ import { listSpineCorrelations, type SpineCorrelationPage } from "../lib/spine.t
 import { getLatestConnectorRunSummaryBefore } from "../server/connector-run-evidence.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { personScopeFromOwnerToken } from "../server/person-scope.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -34,8 +35,8 @@ const BUSY = "cin_run_list_busy";
 const MIXED = "cin_run_list_mixed";
 const STREAM = "messages";
 const NOW = "2026-10-01T00:00:00.000Z";
-/** More successes than the 2,020 runs the freshness read looks at before it gives up. */
-const NEWER_SUCCESSES = 2100;
+/** More successes than the 2,020 runs the freshness read looks at before it gives up, and too many to hash in 64 kB. */
+const NEWER_SUCCESSES = 6000;
 
 /** The runs of the mixed connection, newest first: the end events each one has, oldest first. */
 const MIXED_ENDS: readonly (readonly [type: string, status: string][])[] = [
@@ -204,6 +205,29 @@ test("one connection's runs are found by status without reading its whole histor
           assert.ok(!text.includes("connector_instances"), `the owner is not looked up for the rows\n${text}`);
           const other = await runs(BUSY, { cursor: first.nextCursor, limit: 5 }, OTHER_PERSON);
           assert.deepEqual(other.summaries, []);
+        });
+
+        await t.test("no read goes through the ended runs again for each event", async () => {
+          const first = await runs(BUSY, { limit: 5 });
+          const sent = await capture("FROM spine_events", async () => {
+            for (const status of ["succeeded", "failed", "abandoned", "cancelled"]) {
+              await runs(BUSY, { limit: 5, status });
+              await runs(BUSY, { cursor: first.nextCursor, limit: 5, status });
+            }
+          });
+          const reads = sent.filter((statement) => statement.text.includes("spine_events ended"));
+          assert.ok(reads.length >= 8, `each status is read with and without a cursor (${reads.length} reads)`);
+          for (const { params, text } of reads) {
+            // A list too long for this memory cannot be hashed: 6,000 runs here stand for the 150,000 of a real server.
+            const plan = await withPostgresTransaction(async (client) => {
+              await client.query("SET LOCAL work_mem = '64kB'");
+              await client.query("SET LOCAL hash_mem_multiplier = 1");
+              const explained = await client.query<{ "QUERY PLAN": string }>(`EXPLAIN ${text}`, params);
+              return explained.rows.map((row) => row["QUERY PLAN"]).join("\n");
+            });
+            // In an expression a subplan reads "(hashed SubPlan 1)" when it is built once, "(SubPlan 1)" when it is not.
+            assert.doesNotMatch(plan, /(?<!hashed )SubPlan \d+\)/u, `${text}\n${plan}`);
+          }
         });
 
         await t.test("the newest-first scan runs with JIT off, for one connection and for the whole list", async () => {
