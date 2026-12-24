@@ -15,7 +15,7 @@
     "8.L2234a"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "For a grant that names no filter fields, an app's `filter[...]` parameter is refused with 400 `invalid_request`, whatever the stream declares (reference-implementation/server/record-filters.ts:97-122). A grant of version 0.2.0 can name fields the app may filter by; for such a grant the parameter is accepted for those fields. Version 0.1.0 grants never accept it. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "For a grant that names no filter fields, an app's `filter[...]` parameter is refused with 400 `invalid_request`, whatever the stream declares (reference-implementation/server/record-filters.ts:97-122). A grant of version 0.2.0 can name fields the app may filter by; for such a grant the parameter is accepted for those fields. The server issues version 0.2.0 only when the request asks for it with `grant_version` (its own endpoint for assistants asks for its clients); without it the grant is 0.1.0 and never accepts the parameter. This follows the open proposal PDP-Connect/pdpp#478, which keeps the HTTP contract at 0.1; the adopted Core text does not have it yet. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",
