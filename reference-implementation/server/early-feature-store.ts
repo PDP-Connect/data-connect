@@ -23,7 +23,12 @@ export function parseEarlyFeatureChange(input: unknown): { feature: EarlyFeature
   return {feature, enabled: change.enabled};
 }
 
-export function createEarlyFeatureStore(path = join(dirname(appConfigPath()), "early-features.json")) {
+// A server's home folder goes with its container; its data directory is what an upgrade keeps.
+function earlyFeaturePath(): string {
+  return join(process.env.PDPP_DATA_DIR || dirname(appConfigPath()), "early-features.json");
+}
+
+export function createEarlyFeatureStore(path = earlyFeaturePath()) {
   let queue: Promise<unknown> = Promise.resolve();
 
   async function loadSaved(): Promise<SavedFlags> {
