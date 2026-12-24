@@ -94,7 +94,11 @@ function savedSince(run: SourceRun, credential: SourceCredential | null): boolea
   return Date.parse(credential?.savedAt ?? "") > Date.parse(run.startedAt ?? "");
 }
 
+/** A run that succeeded got what it needed, so a question nobody answered in it needs no answer now. */
 function askedWithoutAnswer(run: SourceRun): boolean {
+  if (run.status === "succeeded") {
+    return false;
+  }
   return (
     run.askedUnanswered ||
     run.terminalReason === "assistance_timed_out" ||

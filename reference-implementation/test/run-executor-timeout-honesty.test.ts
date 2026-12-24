@@ -45,6 +45,7 @@ import { getDb } from "../server/db.ts";
 import { __setRecordIngestedObserverForTest } from "../server/records.ts";
 import { startServer } from "../server/index.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
+import { recordedLaunch } from "./helpers/recorded-launch.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
@@ -430,7 +431,7 @@ function schedule(connectorPath: string, ownerToken: string): ConnectorSchedule 
   };
 }
 
-function makeHarness(
+function harnessDeps(
   runtime: RunExecutorRuntimeState,
   rsUrl: string,
   maxRunWallClockMs: number,
@@ -438,7 +439,7 @@ function makeHarness(
   overrides?: Partial<
     Pick<RunExecutorDeps, "onConnectorSpawnedForTest" | "onLocalOnlyPhaseLatchedForTest" | "schedulerStore" | "runConnectorImpl">
   >
-): ReturnType<typeof createRunExecutor>["launchRun"] {
+): RunExecutorDeps {
   const deps: RunExecutorDeps = {
     admitLaunch: bundledLaunchAdmission,
     admitRunConnection: async ({ connectorId, connectorInstanceId, ownerSubjectId }) => ({
@@ -448,9 +449,6 @@ function makeHarness(
     }),
     getState: async () => null,
     isManagedConnector: () => false,
-    markNeedsHuman: () => {
-      // Needs-human escalation is out of scope for this oracle.
-    },
     maxRunWallClockMs,
     onInteraction: async () => ({ status: "cancelled" }),
     onRunComplete: () => {
@@ -476,7 +474,11 @@ function makeHarness(
     ...(watchdogTimers ? { watchdogTimers } : {}),
     ...overrides,
   };
-  return createRunExecutor(deps).launchRun;
+  return deps;
+}
+
+function makeHarness(...args: Parameters<typeof harnessDeps>): ReturnType<typeof recordedLaunch> {
+  return recordedLaunch(harnessDeps(...args));
 }
 
 async function setupConnectorManifest(asUrl: string): Promise<void> {
@@ -588,7 +590,7 @@ test(
     for (const rejectWrite of [true, false]) {
       let starts = 0;
       let reservations = 0;
-      const launchRun = makeHarness(freshRuntime(), ctx.rsUrl, WALL_CLOCK_BUDGET_MS, undefined, {
+      const { launchRun } = createRunExecutor(harnessDeps(freshRuntime(), ctx.rsUrl, WALL_CLOCK_BUDGET_MS, undefined, {
         schedulerStore: {
           appendRunHistory: async () => {},
           deleteActiveRun: async () => {},
@@ -604,7 +606,7 @@ test(
           starts += 1;
           throw new Error("connector should not start without a reservation");
         },
-      });
+      }));
       const record = await launchRun(
         schedule(writeConnector(ctx.tmpDir, 0, false), ctx.ownerToken),
         false,
@@ -613,11 +615,10 @@ test(
       assert.equal(reservations, 1);
       assert.equal(starts, 0);
       if (rejectWrite) {
-        assert.equal(record.status, "failed");
-        assert.equal(record.failureReason, "store_unreadable");
+        assert.equal(record?.status, "failed");
+        assert.equal(record?.failureReason, "store_unreadable");
       } else {
-        assert.match(JSON.stringify(record), /run_already_active/);
-        assert.notEqual(record.failureReason, "store_unreadable");
+        assert.equal(record, null, "another run of the source is neither a failed nor a skipped sync");
       }
     }
   })

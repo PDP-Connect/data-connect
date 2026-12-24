@@ -511,9 +511,7 @@ test("managed controller recovery preserves two per-run owners across a stale cl
       awaitRun: controller.awaitRun,
       browserSurfaceLeaseManager: { isManagedConnector: () => true },
       getActiveRun: (connectorId, options) => controller.getActiveRun(connectorId, options),
-      isNeedsHuman: (connectorId, options) => controller.isNeedsHuman(connectorId, options),
       issueRuntimeOwnerToken: () => Promise.resolve("unused-owner-token"),
-      markNeedsHuman: (connectorId, options) => controller.markNeedsHuman(connectorId, options),
       runNow: async (connectorId, options) => {
         const result = await controller.runNow(connectorId, {
           ...options,

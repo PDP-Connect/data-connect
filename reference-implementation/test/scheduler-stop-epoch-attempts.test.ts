@@ -22,6 +22,7 @@
 import assert from "node:assert/strict";
 import test, { mock, type TestContext } from "node:test";
 
+import { BLOCKED_PROMOTION_THRESHOLD } from "../runtime/connection-health-policy.ts";
 import type {
   HumanRequiredStateEscalationHandler,
   RunManagedConnectorViaController,
@@ -38,6 +39,7 @@ import {
   HANG_GUARD,
   OWNER,
   type ScheduleRow,
+  storedFailures,
   writeConnector,
 } from "./helpers/scheduler-stop-harness.ts";
 
@@ -177,16 +179,14 @@ for (const route of ["direct", "managed"] as const) {
 
 // ── (c) abandoned credential lookup: no side effects ───────────────────────
 
-test("an abandoned credential lookup that rejects after stop() stamps no last-run time and marks no needs-human", HANG_GUARD, async (t) => {
+test("an abandoned credential lookup that rejects after stop() stamps no last-run time and records nothing", HANG_GUARD, async (t) => {
   const lookupEntered = deferred<void>();
   const lookupGate = deferred<void>();
   const stamps: number[] = [];
-  const needsHuman: string[] = [];
   const { completed, scheduler } = directScheduler(
     "/nonexistent/connector.mjs",
     buildStore(() => ({ enabled: true }), { upsertLastRunTime: () => stamps.push(1) }),
     {
-      markNeedsHuman: (id) => needsHuman.push(id),
       resolveStaticSecretRunEnv: async () => {
         lookupEntered.resolve();
         await lookupGate.promise;
@@ -203,7 +203,6 @@ test("an abandoned credential lookup that rejects after stop() stamps no last-ru
   await drain();
 
   assert.deepEqual(stamps, [], "an abandoned dispatch must not advance the cadence");
-  assert.deepEqual(needsHuman, [], "an abandoned dispatch must not mark the connection needs-human");
   assert.deepEqual(completed, []);
 });
 
@@ -275,9 +274,8 @@ for (const variant of ["stop", "disable"] as const) {
     let row: ScheduleRow = { enabled: true };
     const { scheduler } = directScheduler(
       "/nonexistent/connector.mjs",
-      buildStore(() => row),
+      buildStore(() => row, { listRunHistory: () => storedFailures(BLOCKED_PROMOTION_THRESHOLD) }),
       {
-        isNeedsHuman: () => true,
         onHumanRequiredStateEscalation: (info) => raised.resolve(info),
       }
     );
@@ -297,76 +295,49 @@ for (const variant of ["stop", "disable"] as const) {
   });
 }
 
-test("an escalation raised after stop() is never delivered", HANG_GUARD, async (t) => {
-  const preflightEntered = deferred<void>();
-  const preflightGate = deferred<void>();
-  const raised: unknown[] = [];
+test("a stopped dispatch raises no escalation after a restart, and the new dispatch raises its own once", HANG_GUARD, async (t) => {
+  const probeEntered = deferred<void>();
+  const probeGate = deferred<void>();
+  let probes = 0;
+  const raised = new Array<Parameters<HumanRequiredStateEscalationHandler>[0]>();
   const { scheduler } = directScheduler(
     "/nonexistent/connector.mjs",
-    buildStore(() => ({ enabled: true })),
+    buildStore(() => ({ enabled: true }), { listRunHistory: () => storedFailures(BLOCKED_PROMOTION_THRESHOLD) }),
     {
-      isNeedsHuman: () => true,
+      getSourcePressureGaps: async () => {
+        probes += 1;
+        if (probes === 1) {
+          probeEntered.resolve();
+          await probeGate.promise;
+        }
+        return [];
+      },
       onHumanRequiredStateEscalation: (info) => {
         raised.push(info);
-      },
-      readinessChecker: async () => {
-        preflightEntered.resolve();
-        await preflightGate.promise;
-        return { ready: true };
       },
     }
   );
   t.after(() => scheduler.stop());
 
   scheduler.start();
-  await preflightEntered.promise;
+  await probeEntered.promise;
   scheduler.stop();
-  preflightGate.resolve();
   await drain();
-
-  assert.deepEqual(raised, [], "a stopped scheduler must not raise an escalation");
-});
-
-test("an escalation raised by a stopped epoch after a restart is bound to the old epoch and not delivered", HANG_GUARD, async (t) => {
-  const preflightEntered = deferred<void>();
-  const preflightGate = deferred<void>();
-  const raised: Parameters<HumanRequiredStateEscalationHandler>[0][] = [];
-  const { scheduler } = directScheduler(
-    "/nonexistent/connector.mjs",
-    buildStore(() => ({ enabled: true })),
-    {
-      isNeedsHuman: () => true,
-      onHumanRequiredStateEscalation: (info) => {
-        raised.push(info);
-      },
-      readinessChecker: async () => {
-        preflightEntered.resolve();
-        await preflightGate.promise;
-        return { ready: true };
-      },
-    }
-  );
-  t.after(() => scheduler.stop());
+  assert.equal(raised.length, 0, "a stopped scheduler must not raise an escalation");
 
   scheduler.start();
-  await preflightEntered.promise;
-  scheduler.stop();
-  scheduler.start();
   await drain();
-  preflightGate.resolve();
+  probeGate.resolve();
   await drain();
 
-  for (const info of raised) {
-    assert.equal(await info.shouldDeliver?.(), false, "the old epoch's escalation must not adopt the new epoch");
-  }
-  assert.deepEqual(raised, [], "a stopped epoch must not raise an escalation, even after a restart");
+  assert.equal(raised.length, 1, "only the dispatch of the running scheduler raises it");
+  assert.equal(await raised[0]?.shouldDeliver?.(), true);
 });
 
 // ── (g) credential failure: decide before any side effect ──────────────────
 
-test("a credential failure never applies its cadence and needs-human effects without its record", HANG_GUARD, async (t) => {
+test("a credential failure never stamps the cadence without its record", HANG_GUARD, async (t) => {
   const stamps: number[] = [];
-  const needsHuman: string[] = [];
   let failed = false;
   let readsAfterFailure = 0;
   const { completed, scheduler } = directScheduler(
@@ -384,7 +355,6 @@ test("a credential failure never applies its cadence and needs-human effects wit
       upsertLastRunTime: () => stamps.push(1),
     }),
     {
-      markNeedsHuman: (id) => needsHuman.push(id),
       resolveStaticSecretRunEnv: () => {
         failed = true;
         return Promise.reject(Object.assign(new Error("credential revoked"), { code: "credential_revoked" }));
@@ -399,7 +369,6 @@ test("a credential failure never applies its cadence and needs-human effects wit
   assert.ok(readsAfterFailure >= 1, "the failure path consulted the schedule");
   // The failure's effects and its record are applied together or not at all.
   assert.equal(stamps.length, completed.length, "a cadence stamp needs the matching failure record");
-  assert.equal(needsHuman.length, completed.length, "a needs-human flag needs the matching failure record");
 });
 
 // ── (h) outer emissions follow the durable schedule ────────────────────────
@@ -495,9 +464,8 @@ for (const variant of ["stop", "disable", "none"] as const) {
     });
     const { scheduler } = directScheduler(
       "/nonexistent/connector.mjs",
-      buildStore(() => row),
+      buildStore(() => row, { listRunHistory: () => storedFailures(BLOCKED_PROMOTION_THRESHOLD) }),
       {
-        isNeedsHuman: () => true,
         onHumanRequiredStateEscalation: (info) => {
           handled.resolve(Promise.resolve(deliver(info)).then(() => undefined));
         },
@@ -531,8 +499,8 @@ for (const variant of ["stop", "disable", "none"] as const) {
 
 interface NoStartOutcome {
   readonly name: string;
-  /** The record a dispatch that is still valid writes for it. */
-  readonly recorded: RegExp;
+  /** The record a dispatch that is still valid writes for it; null when it writes none. */
+  readonly recorded: RegExp | null;
   /** Settles the pending controller call. */
   readonly settle: () => { run_id: string; status: string; trace_id: string };
   /** Whether recording it also advances the cadence. */
@@ -554,7 +522,8 @@ const NO_START_OUTCOMES: readonly NoStartOutcome[] = [
   },
   {
     name: "a run_already_active rejection",
-    recorded: /^browser_surface_unavailable: run_already_active$/,
+    // Another run of the source is not a skipped sync.
+    recorded: null,
     settle: () => {
       throw Object.assign(new Error("Connector already has an active run"), { code: "run_already_active" });
     },
@@ -574,7 +543,7 @@ for (const outcome of NO_START_OUTCOMES) {
   for (const how of ["stop", "disable", "none"] as const) {
     const title =
       how === "none"
-        ? `managed route: ${outcome.name} is recorded while the dispatch is valid`
+        ? `managed route: ${outcome.name} ${outcome.recorded ? "is recorded" : "records nothing"} while the dispatch is valid`
         : `managed route: ${outcome.name} after ${how === "stop" ? "stop()" : "a disable"} records nothing and does not advance the cadence`;
     test(title, HANG_GUARD, async (t) => {
       const viaEntered = deferred<void>();
@@ -608,7 +577,7 @@ for (const outcome of NO_START_OUTCOMES) {
       viaGate.resolve();
       await eventOrQuiet(recorded.promise);
 
-      if (how === "none") {
+      if (how === "none" && outcome.recorded) {
         assert.equal(completed.length, 1, "a valid dispatch records its no-start outcome");
         assert.match(completed[0]?.error ?? "", outcome.recorded);
         assert.equal(stamps.length, outcome.stamps ? 1 : 0);
@@ -616,7 +585,7 @@ for (const outcome of NO_START_OUTCOMES) {
         assert.deepEqual(
           { records: completed.map((record) => record.error), stamps: stamps.length },
           { records: [], stamps: 0 },
-          "no run started, so an invalidated dispatch records nothing and does not advance the cadence"
+          "no run started, so the dispatch records nothing and does not advance the cadence"
         );
       }
     });

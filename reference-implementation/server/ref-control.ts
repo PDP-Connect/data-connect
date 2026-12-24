@@ -27,6 +27,7 @@ import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
 import { historyImport, type HistoryImport, type HistoryImportRun } from "../lib/history-import.ts";
 import { displayCredentialRecoveryHint, recordCount, resolveSyncCause, SAVING_STOP_REASONS, savingStopStep } from "../lib/sync-cause.ts";
+import { CUT_WHILE_ASKING_REASON } from "../lib/restart-reasons.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
@@ -7886,8 +7887,6 @@ export interface SetupFailedReason {
   readonly interruptedByRestart: boolean;
 }
 
-const SELF_INFLICTED_RESTART_TERMINAL_REASON = "controller_terminated_while_awaiting_owner_interaction";
-
 /**
  * Reads the true revocation cause a `setup_failed` row's writer already
  * recorded (see `SetupFailedReason` above) rather than reverse-guessing it
@@ -7908,7 +7907,7 @@ export function deriveSetupFailedReason(
   return {
     cause,
     connectorFailureReason: namedConnectorFailureReason(lastRun),
-    interruptedByRestart: lastRun?.terminal_reason === SELF_INFLICTED_RESTART_TERMINAL_REASON,
+    interruptedByRestart: lastRun?.terminal_reason === CUT_WHILE_ASKING_REASON,
   };
 }
 

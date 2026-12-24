@@ -22,13 +22,13 @@ import test from "node:test";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts";
 import {
-  createRunExecutor,
   type RunExecutorDeps,
   type RunExecutorRuntimeState,
 } from "../runtime/scheduler/run-executor.ts";
 import type { ConnectorSchedule, RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { withConnectorLifecycleLock } from "../server/connector-lifecycle-lock.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { recordedLaunch } from "./helpers/recorded-launch.ts";
 
 const CONNECTOR_ID = "scheduler-direct-launch-authority";
 const CONNECTOR_INSTANCE_ID = "cin_scheduler_direct_launch_authority";
@@ -78,7 +78,7 @@ function withTmpDir(fn: (tmpDir: string) => Promise<void>): () => Promise<void> 
 interface Harness {
   completions: RunRecord[];
   installed: { path: string };
-  launchRun: ReturnType<typeof createRunExecutor>["launchRun"];
+  launchRun: ReturnType<typeof recordedLaunch>;
 }
 
 /**
@@ -125,7 +125,6 @@ function makeHarness(
     },
     getState: async () => null,
     isManagedConnector: () => false,
-    markNeedsHuman: () => undefined,
     maxRunWallClockMs: 0,
     onInteraction: async () => ({ status: "cancelled" }),
     onRunComplete: (record) => {
@@ -146,7 +145,7 @@ function makeHarness(
     schedulerStore: null,
     setState: async () => undefined,
   };
-  return { completions, installed, launchRun: createRunExecutor(deps).launchRun };
+  return { completions, installed, launchRun: recordedLaunch(deps) };
 }
 
 /** The schedule as built earlier: it captured `connectorPath`. */

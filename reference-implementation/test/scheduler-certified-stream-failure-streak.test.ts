@@ -524,9 +524,7 @@ test("managed run adapter carries the connector error code and commit status of 
     awaitRun: async () => "failed",
     browserSurfaceLeaseManager: { isManagedConnector: () => true },
     getActiveRun: () => null,
-    isNeedsHuman: () => false,
     issueRuntimeOwnerToken: async () => "owner-token",
-    markNeedsHuman: () => undefined,
     runNow: () =>
       Promise.resolve({ run_id: MANAGED_RUN_ID, status: "started", trace_id: "trace-managed-certified-streak" }),
   });

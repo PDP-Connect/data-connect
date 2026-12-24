@@ -82,9 +82,10 @@ function makeGate(summary: Awaited<ReturnType<typeof projectLatestWith>>) {
     notifiedNotReadySkips: new Map<string, string>(),
   };
   const gate = createPreRunGate({
+    getSourceHold: () => assert.fail("the attention gate must not read the source's runs"),
+    hasMarkedRunInProgress: () => assert.fail("the attention gate must not read other runs"),
     hasUnresolvedAttention: () => unresolvedOwnerActionEvidenceFromSummary(summary),
-    isNeedsHuman: () => false,
-    onHumanRequiredStateEscalation: () => assert.fail("the attention gate must not send an escalation"),
+    isRunActive: () => false,
     readinessChecker: () => ({ ready: true }),
     recordAndNotify: (record) => {
       recorded.push(record);

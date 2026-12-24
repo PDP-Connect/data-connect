@@ -40,10 +40,11 @@ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { systemScope } from "./person-scope.ts";
 import { getSyncState, putSyncState } from "./records.ts";
 import { getConnectorAttentionProjection, getConnectorSummaryForRoute } from "./ref-control.ts";
+import { createSourceHolds } from "./source-holds.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
 import { getDefaultConnectorDetailGapStore } from "./stores/connector-detail-gap-store.ts";
 import { admitOwnerRunConnection, isExpectedMissingConnectorInstance } from "./stores/connector-instance-store.ts";
-import { getDefaultSchedulerStore } from "./stores/scheduler-store.ts";
+import { getDefaultSchedulerStore, type SchedulerStore } from "./stores/scheduler-store.ts";
 import type { StaticSecretCredentialStore } from "./stores/static-secret-run-credentials.ts";
 import {
   buildSchedulerPushText,
@@ -76,9 +77,7 @@ interface Controller {
     isManagedConnector: (connectorId: string) => boolean;
   };
   getActiveRun: (connectorId: string, options: { connectorInstanceId: string }) => unknown;
-  isNeedsHuman: (connectorId: string, options: { connectorInstanceId: string }) => boolean;
   issueRuntimeOwnerToken: (ownerSubjectId?: string) => Promise<string>;
-  markNeedsHuman: (connectorId: string, options: { connectorInstanceId: string }) => void;
   runNow: (
     connectorId: string,
     options: {
@@ -204,7 +203,7 @@ interface SchedulerManagerOptions {
     selfCallRsUrl?: string | null;
     selfCallReferenceBaseUrl?: string | null;
   };
-  readonly schedulerStore: NonNullable<SchedulerOptions["schedulerStore"]> & {
+  readonly schedulerStore: NonNullable<SchedulerOptions["schedulerStore"]> & Pick<SchedulerStore, "listActiveRuns"> & {
     listSchedules: () => Promise<readonly ScheduleRow[]> | readonly ScheduleRow[];
   };
   readonly storageTargetForConnectorNamespace: (namespace: { connectorId: string; connectorInstanceId?: string }) => {
@@ -428,8 +427,10 @@ interface EscalationDeliveryDeps {
 }
 
 // §10-F: push escalation on transition into human-required state.
-// Fires ONCE per streak/flag (dedup lives in the scheduler runtime maps
-// announcedBlockedClass + notifiedNeedsHumanSkips). Errors are swallowed
+// Fires ONCE per failure streak (dedup lives in the scheduler's
+// announcedBlockedClass), once when a run ends and leaves its source waiting
+// for a person, and once when a start finds that a source's sync crashed the
+// server for the last time before it waits. Errors are swallowed
 // so a push delivery failure never crashes the scheduler loop.
 //
 // The one consumer of the scheduler's escalation callback: both scheduler
@@ -625,6 +626,7 @@ export function createReferenceSchedulerManager({
   getLatestConnectorRunSummary,
   getManifestRefreshPolicy,
 }: SchedulerManagerOptions) {
+  const sourceHolds = createSourceHolds(schedulerStore);
   let scheduler: Scheduler | null = null;
   let stopped = false;
   let refreshChain = Promise.resolve();
@@ -891,11 +893,9 @@ export function createReferenceSchedulerManager({
         return state;
       },
       hasUnresolvedAttention: async (connectorId, connectorInstanceId) => {
-        // Durable attention projection. The in-memory `isNeedsHuman` flag
-        // is process-local; this probe consults the structured
-        // attention_request store so a scheduled tick after process
-        // restart still recognizes unresolved owner action and does not
-        // launch a doomed run. The projection is read-bounded
+        // Durable attention projection: this probe consults the structured
+        // attention_request store, so a scheduled tick recognizes unresolved
+        // owner action and does not launch a doomed run. The projection is read-bounded
         // (`listOpenAttentionForConnection` clamps `limit` to 50) and
         // returns the most-recently-updated open record first.
         const projection = await getConnectorAttentionProjection(
@@ -922,14 +922,20 @@ export function createReferenceSchedulerManager({
       // controller.runNow uses to decide whether to acquire a managed surface.
       isManagedConnector: (connectorId) =>
         Boolean(controller.browserSurfaceLeaseManager?.isManagedConnector(connectorId)),
-      isNeedsHuman: (connectorId, connectorInstanceId) =>
-        controller.isNeedsHuman(connectorId, { connectorInstanceId: connectorInstanceId ?? connectorId }) ||
-        Boolean(controller.getActiveRun(connectorId, { connectorInstanceId: connectorInstanceId ?? connectorId })),
-      markNeedsHuman: (connectorId, connectorInstanceId) =>
-        controller.markNeedsHuman(connectorId, { connectorInstanceId: connectorInstanceId ?? connectorId }),
+      // Whether the source may start by itself: read before every automatic start and once after it, from the same rows
+      // as the page.
+      getSourceHold: async (connectorId, connectorInstanceId) =>
+        (await sourceHolds.read([{ connectorId, connectorInstanceId }])).get(connectorInstanceId) ?? {
+          marked: false,
+          start: "now",
+        },
+      hasMarkedRunInProgress: sourceHolds.markedRunInProgress,
+      isRunActive: (connectorId, connectorInstanceId) =>
+        Boolean(controller.getActiveRun(connectorId, { connectorInstanceId })),
       // §10-F: push escalation on transition into human-required state.
-      // Fires ONCE per streak/flag (dedup lives in the scheduler runtime maps
-      // announcedBlockedClass + notifiedNeedsHumanSkips). Errors are swallowed
+      // Fires ONCE per failure streak (dedup lives in the scheduler's
+      // announcedBlockedClass) and once when a run ends and leaves its source
+      // waiting for a person. Errors are swallowed
       // so a push delivery failure never crashes the scheduler loop.
       onHumanRequiredStateEscalation: createEscalationDelivery({
         controller: controller as unknown as EscalationController,
@@ -991,8 +997,8 @@ export function createReferenceSchedulerManager({
                   reason: reason || null,
                 });
               },
-              // Scheduled interactions are immediately marked needs-human and
-              // cancelled so the scheduler does not wait unattended. Notify the
+              // Scheduled interactions are cancelled at once, so the scheduler
+              // does not wait unattended. Notify the
               // owner, but route to the durable run context rather than a
               // transient stream that may already be closed.
               routeTo: "run",

@@ -109,6 +109,15 @@ function staticSecretProfile(connectorId: string, manifest: unknown): StaticSecr
   return { credentialKind, fields, required: capture.required !== false };
 }
 
+/** Whether this connector cannot run without a saved secret. A manifest this version cannot read asks for none here. */
+export function requiresSavedSecret(manifest: unknown): boolean {
+  try {
+    return staticSecretProfile("connector", manifest)?.required === true;
+  } catch {
+    return false;
+  }
+}
+
 export function isStaticSecretProfileManifest(manifest: unknown): boolean {
   try {
     return staticSecretProfile("manifest-check", manifest) !== null;

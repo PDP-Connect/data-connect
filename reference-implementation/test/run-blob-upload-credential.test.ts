@@ -295,20 +295,19 @@ test("a credential from an earlier run stays rejected after a later run starts f
 async function schedulerCredentialFixture(
   overrides: Partial<import("../runtime/scheduler/run-executor.ts").RunExecutorDeps> = {}
 ) {
-  const { createRunExecutor } = await import("../runtime/scheduler/run-executor.ts");
+  const { recordedLaunch } = await import("./helpers/recorded-launch.ts");
   const { projectRunAutomationPolicy } = await import("../runtime/run-automation-policy.ts");
   const history: import("../runtime/scheduler-domain-types.ts").RunRecord[] = [];
   const completed: typeof history = [];
   const persisted: import("../server/stores/scheduler-store.ts").SchedulerRunHistoryRecord[] = [];
   const removed: string[] = [];
-  const executor = createRunExecutor({
+  const launchRun = recordedLaunch({
     admitLaunch: bundledLaunchAdmission,
     admitRunConnection: async ({ connectorId, connectorInstanceId, ownerSubjectId }) => ({
       connectorId, connectorInstanceId: connectorInstanceId!, ownerSubjectId: ownerSubjectId!,
     }),
     getState: async () => null,
     isManagedConnector: () => false,
-    markNeedsHuman: () => undefined,
     maxRunWallClockMs: 0,
     onInteraction: async () => ({ status: "cancelled", type: "INTERACTION_RESPONSE" }),
     onRunComplete: (record) => { completed.push(record); },
@@ -331,7 +330,7 @@ async function schedulerCredentialFixture(
     setState: async () => undefined,
     ...overrides,
   });
-  const run = () => executor.launchRun({
+  const run = () => launchRun({
     connectorId: "amazon", connectorInstanceId: "cin_scheduler_blob", connectorPath: "/not-spawned.ts",
     intervalMs: 60_000, manifest: CONTROLLER_MANIFEST, ownerSubjectId: OWNER,
     ownerToken: "synthetic-parent-only", maxRetries: 2,

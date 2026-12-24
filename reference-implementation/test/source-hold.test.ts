@@ -118,6 +118,7 @@ test("a source that asked and got no answer waits for the person, also when a re
   assert.equal(waits([closed, run({ status: "skipped" }), asked]), "asked", "what came after ended nothing");
   assert.equal(waits([run({ askedPerson: true }), good]), "start", "an answered question holds nothing");
   assert.equal(waits([good, asked]), "start", "a finished sync ends the wait");
+  assert.equal(waits([run({ askedPerson: true, askedUnanswered: true })]), "start", "it got everything without the answer");
 });
 
 test("a connector that ends its own sync as cancelled is judged like any other run", () => {

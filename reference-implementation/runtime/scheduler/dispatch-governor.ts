@@ -171,7 +171,7 @@ function newestHistoryEpochMs(history: readonly RunRecord[]): number {
   return newest;
 }
 
-function resolveLastRunEpochMs(lastRunTimeMs: number | undefined, history: readonly RunRecord[]): number {
+export function resolveLastRunEpochMs(lastRunTimeMs: number | undefined, history: readonly RunRecord[]): number {
   const fromMap = normalizeSchedulerEpochMs(lastRunTimeMs);
   if (fromMap > 0) {
     return fromMap;
@@ -179,7 +179,7 @@ function resolveLastRunEpochMs(lastRunTimeMs: number | undefined, history: reado
   return newestHistoryEpochMs(history);
 }
 
-function resolveScheduleAnchor(lastRun: number, lastSuccessAtMs: number | null, now: number): number {
+export function resolveScheduleAnchor(lastRun: number, lastSuccessAtMs: number | null, now: number): number {
   // A time in the future means the clock was set back since. Waiting for it to catch up would never make the source due.
   const past = (at: number) => (at <= now ? at : 0);
   return Math.max(past(lastRun), past(lastSuccessAtMs ?? 0));

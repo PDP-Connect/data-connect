@@ -1,0 +1,183 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// Whether a source starts by itself after its sync ended, on the real server and through restarts that forget all memory:
+// the runs the scheduler starts, what the page says of them, and the notices sent to the person.
+
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { recordControllerClosing } from "../lib/controller-boot.ts";
+import { DAY, install, installSources, MIN, PAUSE, until } from "./helpers/installed-sources.ts";
+
+type Installed = Awaited<ReturnType<typeof installSources>>;
+type Source = ReturnType<Installed["source"]>;
+
+/** Waits until this source's `nth` run is going. */
+const runs = (installed: Pick<Installed, "tick">, source: Source, nth: number) =>
+  until(`run ${nth}`, () => source.reads().length === nth, installed.tick);
+
+const closing = async () => {
+  await recordControllerClosing();
+};
+
+test("a source whose sync crashes DataConnect is tried again later and more rarely, then waits, and the others go on", async (t) => {
+  const installed = await installSources(t, {
+    crasher: { turns: { 2: "hang", 3: "hang", 4: "hang" } },
+    healthy: { always: "tell" },
+  });
+  const crasher = installed.source("crasher");
+  const healthy = installed.source("healthy");
+  await crasher.connect();
+  await healthy.connect();
+  t.mock.timers.tick(DAY);
+
+  for (const [crashes, wait] of [
+    [1, 5 * MIN],
+    [2, 30 * MIN],
+  ] as const) {
+    await runs(installed, crasher, crashes + 1);
+    await until("the healthy sync", () => healthy.settledRuns() === 2, installed.tick);
+    const wentDown = Date.now();
+    await installed.restart();
+    const { hold, human_attention_needed, next_due_at } = await crasher.schedule();
+    assert.deepEqual(hold, { crashes, reason: "crashed", start: "later" });
+    assert.equal(human_attention_needed, false);
+    assert.equal(Date.parse(next_due_at ?? ""), wentDown + wait, "the page names the end of the wait");
+    await crasher.quietFor(wait - 1000, wait - 1000);
+    t.mock.timers.tick(1000);
+  }
+  assert.equal(installed.pushes(), 0);
+
+  await runs(installed, crasher, 4);
+  await installed.restart();
+  await until("the notice", () => installed.pushes() === 1);
+  const waiting = await crasher.schedule();
+  assert.deepEqual(waiting.hold, { crashes: 3, reason: "crashed", start: "person" });
+  assert.equal(waiting.human_attention_needed, true);
+  assert.equal(waiting.next_due_at, null, "the page names no time, because nothing starts by itself");
+
+  await crasher.quietFor(3 * DAY, DAY);
+  await until("the healthy syncs", () => healthy.settledRuns() >= 4, installed.tick);
+  await installed.restart({ closing });
+  await crasher.quietFor(3 * DAY, DAY);
+  assert.equal(installed.pushes(), 1, "one notice, also after another restart");
+
+  await crasher.sync();
+  await until("the person's sync", () => crasher.runs().at(-1) === "succeeded");
+  assert.equal((await crasher.schedule()).hold, null);
+  await crasher.runsAfter(DAY);
+});
+
+test("Sync again on a source that waits after crashes, and crashes DataConnect again, still waits", async (t) => {
+  const source = await install(t, "crashes-again", {}, "hang");
+  await source.resume();
+  for (const nth of [1, 2, 3]) {
+    await runs(source, source, nth);
+    await source.restart();
+    t.mock.timers.tick(PAUSE);
+  }
+  await source.sync();
+  await runs(source, source, 4);
+  assert.equal((await source.schedule()).hold, null, "a sync that is going waits for nobody");
+  await source.restart();
+  await source.quietFor(3 * DAY, DAY);
+  assert.deepEqual((await source.schedule()).hold, { crashes: 4, reason: "crashed", start: "person" });
+});
+
+test("closing DataConnect during a sync five times is no crash: the sync starts again at once", async (t) => {
+  const source = await install(t, "closed", { 1: "hang", 2: "hang", 3: "hang", 4: "hang", 5: "hang" });
+  await source.resume();
+  for (const nth of [1, 2, 3, 4, 5]) {
+    await runs(source, source, nth);
+    await source.restart({ closing });
+    assert.equal((await source.schedule()).hold, null);
+  }
+  await until("the sync after the last close", () => source.runs().at(-1) === "succeeded", source.tick);
+  assert.equal(source.pushes(), 0);
+});
+
+for (const [what, turn, managedBrowser] of [
+  ["a code", "ask-and-hang", true],
+  ["an approval in another app", "ask-elsewhere-and-hang", false],
+] as const) {
+  test(`a source that asked for ${what} when DataConnect restarted asks once and waits for the person`, async (t) => {
+    const source = await install(t, `asks-${turn}`, { 1: turn }, undefined, { managedBrowser, posture: "otp_likely" });
+    await source.resume();
+    await runs(source, source, 1);
+    await until("the open request", () => (managedBrowser ? source.asked.length === 1 : source.assistance() === 1));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const asked = source.pushes();
+    for (let restarts = 0; restarts < 2; restarts += 1) {
+      await source.restart({ closing });
+      await source.quietFor(2 * DAY, DAY);
+      const { hold, human_attention_needed } = await source.schedule();
+      assert.deepEqual(hold, { crashes: 0, reason: "asked_cut", start: "person" });
+      assert.equal(human_attention_needed, true);
+    }
+    assert.equal(source.pushes(), asked, "no second notice");
+
+    await source.sync();
+    await until("the person's sync", () => source.runs().at(-1) === "succeeded");
+    assert.equal((await source.schedule()).hold, null);
+    await source.runsAfter(DAY);
+  });
+}
+
+test("a source that only said what it was waiting for when DataConnect restarted starts again by itself", async (t) => {
+  const source = await install(t, "tells", { 1: "tell-and-hang" });
+  await source.resume();
+  await runs(source, source, 1);
+  await until("its word", () => source.assistance() === 1);
+  await source.restart({ closing });
+  await until("the next sync", () => source.runs().at(-1) === "succeeded", source.tick);
+});
+
+/** Two sources whose syncs were both going when DataConnect went down, five minutes later. */
+async function twoSuspects(t: TestContext, name: string) {
+  const installed = await installSources(t, {
+    [`${name}-first`]: { turns: { 1: "hang", 2: "hang" } },
+    [`${name}-long`]: { turns: { 1: "hang" } },
+    [`${name}-second`]: { turns: { 1: "hang", 2: "hang" } },
+  });
+  const first = installed.source(`${name}-first`);
+  const second = installed.source(`${name}-second`);
+  await first.resume();
+  await second.resume();
+  await runs(installed, first, 1);
+  await runs(installed, second, 1);
+  await installed.restart();
+  return { first, installed, long: installed.source(`${name}-long`), second };
+}
+
+test("two sources that were syncing when DataConnect went down are tried one after the other, beside a healthy long sync", async (t) => {
+  const { first, installed, long, second } = await twoSuspects(t, "turns");
+  await long.resume();
+  await runs(installed, long, 1);
+
+  t.mock.timers.tick(5 * MIN);
+  const again = () => first.reads().length + second.reads().length - 2;
+  await until("one of the two", () => again() === 1, installed.tick);
+  const [going, waits] = first.reads().length === 2 ? [first, second] : [second, first];
+  await waits.quietFor(2 * PAUSE);
+  assert.equal(again(), 1, "the other waits while the first one is syncing");
+
+  going.endHung();
+  await runs(installed, waits, 2);
+});
+
+test("a paused source that crashed DataConnect does not keep the other one waiting", async (t) => {
+  const { first, installed, second } = await twoSuspects(t, "paused");
+  await first.pause();
+  t.mock.timers.tick(5 * MIN);
+  await runs(installed, second, 2);
+  assert.equal(first.reads().length, 1);
+});
+
+test("a scheduled check that comes due during a sync a person started leaves no trace", async (t) => {
+  const source = await install(t, "busy", { 2: "hang" });
+  await source.connect();
+  await source.sync();
+  await runs(source, source, 2);
+  await source.quietFor(2 * DAY, DAY);
+  assert.deepEqual(source.runs(), ["succeeded", "running"]);
+});

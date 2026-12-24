@@ -17,6 +17,7 @@
  */
 
 import type { HistoryImport } from "../lib/history-import.ts";
+import type { SourceHold } from "../lib/source-hold.ts";
 import type { SchedulerStore } from "../server/stores/scheduler-store.ts";
 import type { DispatchTicket } from "./scheduler/admission.ts";
 import type { ConnectorEnvironmentBinding } from "./connector-child-environment.ts";
@@ -167,8 +168,12 @@ export type InteractionHandler = (...args: unknown[]) => unknown;
 export type RunCompleteHandler = (record: RunRecord) => void;
 export type GetStateHandler = (connectorId: string, connectorInstanceId?: string) => Promise<unknown>;
 export type SetStateHandler = (connectorId: string, state: unknown, connectorInstanceId?: string) => Promise<void>;
-export type NeedsHumanHandler = (connectorId: string, connectorInstanceId?: string) => void;
-export type IsNeedsHumanHandler = (connectorId: string, connectorInstanceId?: string) => boolean;
+/** Whether the source may start by itself, read from its stored runs and saved key (`lib/source-hold.ts`). */
+export type GetSourceHoldHandler = (connectorId: string, connectorInstanceId: string) => Promise<SourceHold>;
+/** Whether another source whose last run crashed DataConnect is running now, whoever started it. */
+export type HasMarkedRunInProgressHandler = (exceptConnectorInstanceId: string) => Promise<boolean>;
+/** Whether the source is running now, whoever started it. */
+export type IsRunActiveHandler = (connectorId: string, connectorInstanceId: string) => boolean;
 
 export interface RunCancellationRegistration {
   readonly cancel: () => void;
@@ -339,12 +344,12 @@ export type ResolveStaticSecretRunEnv = (args: {
  * Called ONCE per transition into a human-required state:
  *   - 'blocked':          the failure back-off ladder reached gave_up
  *                         (scheduler stops auto-dispatching; owner must act).
- *   - 'needs_attention':  the needs-human gate first fired for this connection
- *                         (automatic runs suppressed until the owner resolves).
+ *   - 'needs_attention':  an automatic run just ended and left the source waiting
+ *                         for a person (`SourceHold`), so no further run starts by itself.
  *
- * Dedup mirrors the existing announce-once maps (announcedBlockedClass and
- * notifiedNeedsHumanSkips) so the callback fires exactly once per streak/flag,
- * not on every tick. Defaults to a no-op so existing callers are unaffected.
+ * 'blocked' is announced once per streak (announcedBlockedClass). 'needs_attention' needs no
+ * announce-once state: no automatic run follows the one that raised it until the person acts.
+ * Defaults to a no-op so existing callers are unaffected.
  *
  * Ref: docs/research/slvp-ideal-whole-system-spec-2026-06-11.md §10-F
  */
@@ -369,8 +374,7 @@ export type HumanRequiredStateEscalationHandler = (info: {
 export type EscalationOutcome = void | "dropped";
 
 /**
- * How the dispatch governor and the pre-run gate raise an escalation: the
- * escalation plus the admission ticket of the automatic dispatch that raised it,
+ * How the dispatch governor raises an escalation: the escalation plus the admission ticket of the automatic dispatch that raised it,
  * passed explicitly by the caller. The scheduler binds the escalation to that
  * ticket and drops it when there is none (nothing to bind it to), so no
  * escalation is ever attributed to a dispatch that did not raise it.
@@ -535,8 +539,12 @@ export interface SchedulerOptions {
   getForwardEvidenceDebt?: GetForwardEvidenceDebtHandler;
   getLastSuccessfulRunAt?: GetLastSuccessfulRunAtHandler;
   getNonPressureRecoverableCount?: GetNonPressureRecoverableCountHandler;
+  /** Asked before every automatic start and once after it. Optional: defaults to "may start". */
+  getSourceHold?: GetSourceHoldHandler;
   getSourcePressureGaps?: GetSourcePressureGapsHandler;
   getState?: GetStateHandler;
+  /** Asked only for a source that is itself marked. Optional: defaults to "none". */
+  hasMarkedRunInProgress?: HasMarkedRunInProgressHandler;
   hasUnresolvedAttention?: HasUnresolvedAttentionHandler;
   /**
    * Predicate: is this connector managed (browser-surface-leased)? Used to DEFER
@@ -544,7 +552,8 @@ export interface SchedulerOptions {
    * wired, instead of cold-dispatching it. Optional: defaults to "not managed".
    */
   isManagedConnector?: IsManagedConnectorHandler;
-  isNeedsHuman?: IsNeedsHumanHandler;
+  /** Optional: defaults to "not running", which leaves the check to the run reservation. */
+  isRunActive?: IsRunActiveHandler;
   /**
    * Base structured logger (a real Pino instance in production; see
    * `server/transport.ts` `buildLogger`) to bind run identity onto via
@@ -555,7 +564,6 @@ export interface SchedulerOptions {
    * structured JSON log stream the rest of the server already writes to.
    */
   logger?: RunBaseLogger;
-  markNeedsHuman?: NeedsHumanHandler;
   /**
    * Maximum no-progress budget for a direct scheduler connector attempt.
    *
