@@ -16,14 +16,31 @@ export interface AppAccessRetention {
   on_expiry: string | null;
 }
 
-export interface AppAccessSource {
+/** One set of limits a grant puts on a kind of record. An absent part is not limited. */
+export interface AppAccessKindLimit {
+  /** The fields the grant allows. A grant that allows every field can still list them all. */
+  fields?: string[];
+  /** The first moment included, as the grant states it: a day or an instant. */
+  since?: string;
+  /** The first moment not included. */
+  until?: string;
+  /** How many specific records the grant names. */
+  records?: number;
+}
+
+interface AppAccessKinds {
+  kinds: string[];
+  /** By kind, for the kinds every contributing grant limits. A kind that is missing here has no limit. */
+  kind_limits?: Record<string, AppAccessKindLimit[]>;
+}
+
+export interface AppAccessSource extends AppAccessKinds {
   source: AppAccessSourceIdentity;
   connector_display_name?: string;
   all_accounts?: boolean;
   /** True when every active grant represented here uses the 24-hour access mode. */
   short_lived?: true;
   connection_ids?: string[];
-  kinds: string[];
   in_force: boolean;
   first_issued_at: string;
   expires_at: string | null;
@@ -83,6 +100,41 @@ function joinRetention(source: AppAccessSource, hadGrants: boolean, limits: read
   const known = [...(source.retention_limits ?? (hadGrants ? [null] : [])), ...limits];
   const distinct = [...new Map(known.map((limit) => [JSON.stringify(limit), limit])).values()];
   if (distinct.some((limit) => limit !== null)) source.retention_limits = distinct;
+}
+
+function streamLimit(stream: Record<string, unknown>): AppAccessKindLimit | null {
+  const time = jsonObject(stream.time_constraint);
+  const since = text(time.since);
+  const until = text(time.until);
+  const fields = Array.isArray(stream.fields) ? stream.fields.flatMap((field) => text(field) ?? []).sort() : [];
+  const records = Array.isArray(stream.resources) ? stream.resources.length : 0;
+  const limit = {
+    ...(fields.length ? { fields } : {}),
+    ...(since ? { since } : {}),
+    ...(until ? { until } : {}),
+    ...(records ? { records } : {}),
+  };
+  return Object.keys(limit).length ? limit : null;
+}
+
+/** What two permissions allow together: every kind of either, and a limit only where neither gives the kind without one. */
+export function joinAppAccessKinds(a: AppAccessKinds, b: AppAccessKinds): AppAccessKinds {
+  const kinds = [...new Set([...a.kinds, ...b.kinds])].sort();
+  const limits: Record<string, AppAccessKindLimit[]> = {};
+  for (const kind of kinds) {
+    const from = [a, b].filter((side) => side.kinds.includes(kind)).map((side) => side.kind_limits?.[kind]);
+    if (from.every((entry) => entry !== undefined)) {
+      limits[kind] = [...new Map(from.flat().map((limit) => [JSON.stringify(limit), limit])).values()];
+    }
+  }
+  return Object.keys(limits).length ? { kinds, kind_limits: limits } : { kinds };
+}
+
+/** Kinds and their limits are replaced together, so a limit never outlives the permission it came from. */
+export function setAppAccessKinds(row: AppAccessKinds, { kinds, kind_limits }: AppAccessKinds): void {
+  row.kinds = [...kinds].sort();
+  if (kind_limits) row.kind_limits = kind_limits;
+  else delete row.kind_limits;
 }
 
 /** Attach the grant-scoped timestamps from the shared read projection. */
@@ -365,23 +417,23 @@ export function projectAppAccess(
     const sourceId = text(rawSource.id) ?? connectorId ?? "";
     const sourceKind = rawSource.kind === "provider_native" ? "provider_native" : "connector";
     const streams = Array.isArray(grant.streams) ? grant.streams.map(jsonObject) : [];
-    const sourceKinds = new Map<string | null, Set<string>>();
+    const sourceKinds = new Map<string | null, AppAccessKinds>();
     for (const stream of streams) {
       const ids =
         Array.isArray(stream.instance_ids) && stream.instance_ids.length ? stream.instance_ids : [null];
       for (const id of ids) {
         const handle = text(id);
         const connection = handle ? (handles.get(`${row.client_id}\0${handle}`) ?? handle) : null;
-        const kinds = sourceKinds.get(connection) ?? new Set<string>();
+        const kinds = sourceKinds.get(connection) ?? { kinds: [] };
         const name = text(stream.name);
-        if (name) {
-          kinds.add(name);
-        }
-        sourceKinds.set(connection, kinds);
+        const limit = streamLimit(stream);
+        sourceKinds.set(connection, name
+          ? joinAppAccessKinds(kinds, { kinds: [name], ...(limit ? { kind_limits: { [name]: [limit] } } : {}) })
+          : kinds);
       }
     }
     if (!sourceKinds.size) {
-      sourceKinds.set(null, new Set());
+      sourceKinds.set(null, { kinds: [] });
     }
     const active =
       row.status === "active" && (!row.expires_at || Date.parse(row.expires_at) > Date.parse(now));
@@ -410,8 +462,7 @@ export function projectAppAccess(
         app.sources.push(source);
       }
       if (active || !source.in_force) {
-        const existingKinds = active && !source.in_force ? [] : source.kinds;
-        source.kinds = [...new Set([...existingKinds, ...kinds])].sort();
+        setAppAccessKinds(source, active && !source.in_force ? kinds : joinAppAccessKinds(source, kinds));
       }
       source.grant_ids.push(row.grant_id);
       source.package_ids = [
@@ -509,8 +560,7 @@ export function mergeAppAccessSources(
       continue;
     }
     if (row.in_force || !previous.in_force) {
-      const existingKinds = row.in_force && !previous.in_force ? [] : previous.kinds;
-      previous.kinds = [...new Set([...existingKinds, ...row.kinds])].sort();
+      setAppAccessKinds(previous, row.in_force && !previous.in_force ? row : joinAppAccessKinds(previous, row));
     }
     if (row.active_grant_ids.length) {
       joinRetention(previous, previous.active_grant_ids.length > 0, row.retention_limits ?? [null]);

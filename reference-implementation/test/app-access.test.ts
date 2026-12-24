@@ -853,6 +853,24 @@ test("grant access merges exact registry aliases and preserves unrelated identit
   assert.deepEqual(mail?.kinds, ["messages"]);
 });
 
+test("an app's kinds carry the limits the person chose, and only while every approval in force limits them", () => {
+  const grant = (id: string, status: string, stream: Record<string, unknown>) => ({
+    grant_id: id, client_id: "app", status, issued_at: ISSUED, expires_at: null,
+    grant_json: { source: { kind: "connector", id: "notebook" }, streams: [{ name: "notes", instance_ids: ["cin_a"], ...stream }, { name: "tags", instance_ids: ["cin_a"] }] },
+    storage_binding_json: { connector_id: "notebook" }, trust_signal_json: null, metadata_json: null,
+  });
+  const december = { fields: ["title", "id"], time_constraint: { field: "written_at", since: "2026-12-02T00:00:00.000Z", until: "2026-12-13T00:00:00.000Z" } };
+  const limits = (...grants: ReturnType<typeof grant>[]) => projectAppAccess(grants, [], [], [], NOW)[0]?.sources[0]?.kind_limits;
+  const chosen = { fields: ["id", "title"], since: "2026-12-02T00:00:00.000Z", until: "2026-12-13T00:00:00.000Z" };
+
+  assert.deepEqual(limits(grant("1", "active", december)), { notes: [chosen] }, "a kind with no limit is not listed");
+  assert.deepEqual(limits(grant("1", "active", december), grant("2", "active", december)), { notes: [chosen] });
+  assert.deepEqual(limits(grant("1", "active", december), grant("2", "active", { resources: ["r1", "r2"] })), { notes: [chosen, { records: 2 }] });
+  assert.equal(limits(grant("1", "active", december), grant("2", "active", {})), undefined, "one approval without a limit gives the whole kind");
+  assert.deepEqual(limits(grant("1", "revoked", {}), grant("2", "active", december)), { notes: [chosen] }, "ended access widens nothing");
+  assert.deepEqual(limits(grant("1", "active", december), grant("2", "revoked", {})), { notes: [chosen] });
+});
+
 test("a source is marked only when all its active access is single use", () => {
   const grant = (id: string, mode: string, status = "active") => ({
     grant_id: id,

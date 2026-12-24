@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { grantedKindLimits } from "../../../components/consent-screen/limit-summary.ts";
 import { isConnectRequestId } from "../lib/connect-request-id.ts";
 import { unstable_rethrow } from "next/navigation";
 import { applyAppReading } from "./app-reading.ts";
@@ -63,7 +64,12 @@ export async function loadApps(demo?: string, reads: LoadAppsReads = {}) {
         (item) => canonicalConnectorKey(item.connector_id) === canonicalConnectorKey(connector)
       );
       row.declaredSourceId = manifest?.source?.id;
-      row.kindNames = row.kinds.filter(kind=>isOwnerRecordKind(kind, manifest?.streams)).map((name) => sourceRecordLabel(name, manifest?.streams));
+      const kinds = row.kinds.filter(kind=>isOwnerRecordKind(kind, manifest?.streams));
+      row.kindNames = kinds.map((name) => sourceRecordLabel(name, manifest?.streams));
+      row.limitedKinds = kinds.flatMap((kind) => {
+        const limits = grantedKindLimits(row.kind_limits?.[kind], manifest?.streams?.find((stream) => stream.name === kind));
+        return limits.length ? [{ name: sourceRecordLabel(kind, manifest?.streams), limits }] : [];
+      });
     }
   }
   for (const app of apps) {

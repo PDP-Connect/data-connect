@@ -6,6 +6,7 @@ import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { dayAtTime, personDate, personDay, personOffsetAt, personTime, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
+import { limitSummary } from "../../../components/consent-screen/limit-summary.ts";
 import type { AppAccess } from "./app-access.ts";
 import { appActiveConnections, appSourceName } from "./app-access.ts";
 
@@ -35,6 +36,12 @@ export function appAccessKinds(row: AppAccess["sourceAccess"][number]): string[]
 export function appAccessKindLine(row: AppAccess["sourceAccess"][number], language = "en-US"): string {
   const kinds = appAccessKinds(row);
   return (kinds.length > 5 ? [...kinds.slice(0, 3), `${formatCount(kinds.length - 3, language)} more`] : kinds).join(" · ");
+}
+
+/** The limits the person chose, one line for each limited kind, in the words of the approval page. */
+export function appAccessLimitLines(row: AppAccess["sourceAccess"][number], language = "en-US"): string[] {
+  return [...new Set((row.limitedKinds ?? []).flatMap(({ name, limits }) =>
+    limits.map((limit) => `${name}: ${limitSummary(limit, language)}`)))];
 }
 
 /** What a reading app can read, in the same words on the list and on its page: "Steam: Your owned games". */

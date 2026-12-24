@@ -919,7 +919,7 @@ export interface ApprovalTimeTerms {
 }
 
 /** A bound as the server compares it: a whole day, or an instant to the minute (to the second or finer when it has them). */
-function approvalBound(value: string): string {
+export function approvalBound(value: string): string {
   const clock = /T(\d{2}:\d{2})(:\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/iu.exec(value);
   if (!clock) {
     return approvalDate(value);

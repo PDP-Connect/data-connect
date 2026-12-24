@@ -55,6 +55,18 @@ test("app detail shows latest records above the day rows under one heading", asy
   assert.ok(recordPosition >= 0 && recordPosition < withRecords.indexOf("read your data 2 times"));
 });
 
+test("What it can read shows the limits the person chose under the source they belong to", async () => {
+  const app = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(app);
+  const [first, ...rest] = app.sourceAccess;
+  assert.ok(first);
+  const limited = { ...first, limitedKinds: [{ name: "Your field notes", limits: [{ selectedFields: 5, totalFields: 6, since: "2026-12-02", until: "2026-12-12" }] }] };
+  const text = (html: string) => html.replace(/\u00a0/g, " ");
+  const html = text(await renderApp({ app: { ...app, sourceAccess: [limited, ...rest] } }));
+  assert.match(html, /Your field notes: 5 of 6 fields · from Dec 2, 2026 · through Dec 12, 2026/);
+  assert.doesNotMatch(text(await renderApp({ app })), / of 6 fields/);
+});
+
 const dayReadLine = /<p>([^<]+) · 8\u00a0records<\/p>/;
 
 test("app detail uses the shared relative time for recently removed access", async () => {

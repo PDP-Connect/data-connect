@@ -1,7 +1,7 @@
 "use client";
 import { SourceName } from "../../../../components/source-name.tsx";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { appAccessEndLine, appAccessKindLine, CAN_READ_EVERYTHING, FULL_ACCESS_UNKNOWN, knownAppPlace, removeConnectionQuestion } from "../app-access-words.ts";
+import { appAccessEndLine, appAccessKindLine, appAccessLimitLines, CAN_READ_EVERYTHING, FULL_ACCESS_UNKNOWN, knownAppPlace, removeConnectionQuestion } from "../app-access-words.ts";
 import { appAccessRemovalReason, type AppAccessRemovalFailure } from "../app-action-words.ts";
 import { ARCHIVED_SENTENCE } from "../../lib/source-status-words.ts";
 // Copyright The PDP-Connect Contributors
@@ -365,6 +365,7 @@ export function AppPage({
                   [appAccessKindLine(source, language), reading && source.in_force && (source.short_lived || ends.size > 1) ? appAccessEndLine(source.expires_at, { offset, timeZone: recent?.timeZone }, language, recent?.now) : ""].filter(Boolean).join(" · "),
                 ].filter(Boolean).join(" ")}
               >
+                {appAccessLimitLines(source, language).map((line) => <p className="rr-g-second" key={line}>{line}</p>)}
                 {question(
                   key,
                   approvalOnly ? `Remove approval for ${name}?` : `Stop ${app.name} reading ${name}?`,

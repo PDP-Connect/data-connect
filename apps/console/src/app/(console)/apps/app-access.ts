@@ -18,12 +18,15 @@ import {
   appAccessConnectorKey,
   canonicalAppAccessSource,
   connectorDisplayNamesFromManifests,
+  joinAppAccessKinds,
   mergeAppAccessSources,
+  setAppAccessKinds,
 } from "pdpp-reference-implementation/app-access";
 import { isInternalOwnerClient } from "pdpp-reference-implementation/reference-local-defaults";
 import type { GrantPackageChild, GrantSummary, OwnerIssuedClient } from "../lib/ref-client.ts";
 
 import { verifiedPresentationIdentity } from "./app-presentation.ts";
+import type { KindLimits } from "../../../components/consent-screen/limit-summary.ts";
 import { compareNames } from "@pdpp/display/plain-words";
 
 export interface AppAccess {
@@ -58,6 +61,8 @@ export interface AppAccess {
     name?: string;
     declaredSourceId?: string;
     kindNames?: string[];
+    /** The kinds the person limited, in the order of `kindNames`, each with the limits of every approval that allows it. */
+    limitedKinds?: { name: string; limits: KindLimits[] }[];
     accountNames?: string[];
     neverRead?: boolean;
     /** The row reads an archived entry: records saved from a data source that was removed. */
@@ -478,9 +483,7 @@ export function groupGrantAccessByApp(
         previous.in_force ||= inForce;
         previous.connector_display_name ??= row.connector_display_name;
         // Only grants in force say what the app can read now; a stopped one adds nothing to an active one.
-        previous.kinds = wasInForce && !inForce ? previous.kinds
-          : !wasInForce && inForce ? [...row.kinds]
-          : [...new Set([...previous.kinds, ...row.kinds])];
+        if (inForce || !wasInForce) setAppAccessKinds(previous, inForce && !wasInForce ? row : joinAppAccessKinds(previous, row));
         // The same rule decides the accounts: a record in force widens or narrows what the app can read now,
         // a stopped one adds nothing to an active one, and two of the same kind combine.
         if (!wasInForce && inForce) {
