@@ -9,7 +9,7 @@
 	},
 	"connector_key": "imessage",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/imessage",
-	"version": "0.1.21",
+	"version": "0.1.36",
 	"display_name": "iMessage (macOS)",
 	"brand": {
 		"icon": "icon.svg",
@@ -152,7 +152,7 @@
 				"label": "Your iMessage attachments",
 				"detail": "Filename, MIME type, size, linked message/chat when detectable, and a blob reference when the local file was hydrated."
 			},
-			"semantics": "append_only",
+			"semantics": "mutable_state",
 			"schema": {
 				"type": "object",
 				"properties": {
@@ -227,6 +227,7 @@
 	"reason_display_messages": {
 		"attachment_tables_missing": "Your Messages database is missing attachment data we need",
 		"chat_handle_join_table_missing": "Your Messages database is missing chat-participant data we need",
+		"chat_message_join_table_missing": "Your Messages database is missing conversation links we need",
 		"message_date_unusable": "We skipped a message with a date we couldn't read"
 	}
 }

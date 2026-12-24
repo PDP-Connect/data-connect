@@ -1405,8 +1405,8 @@ function validateAttemptRecords(records: unknown[], streams: DeviceAttemptContex
  * deliberately performed before `ensureProcessingBatch`; malformed new input
  * therefore cannot leave a resumable reservation behind.
  */
-async function compileDeviceAttemptContext(
-  ctx: MountRefDeviceExportersContext,
+export async function compileDeviceAttemptContext(
+  ctx: Pick<MountRefDeviceExportersContext, "getConnectorManifest" | "getSemanticCapabilityIdentity" | "isDeviceSemanticAttemptSupported">,
   connectorId: string,
   records: unknown[]
 ): Promise<DeviceAttemptContext> {

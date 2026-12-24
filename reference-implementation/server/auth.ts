@@ -4598,6 +4598,7 @@ async function persistManifestAndAdvanceGenerations(
   manifestJson: string,
   options: {
     queueDerivedRepair?: boolean;
+    requireExistingManifest?: boolean;
     replaceAcceptedDigest?: boolean;
     skipIfAlreadyRegistered?: boolean;
     verifiedSourceDeclaration?: boolean;
@@ -4621,6 +4622,10 @@ async function persistManifestAndAdvanceGenerations(
           connectorId,
         ])
       ).rows[0]?.manifest;
+      // A boot refresh of a device-only profile cannot recreate an owner-removed row.
+      if (options.requireExistingManifest && previous === undefined) {
+        throw new Error("Connector manifest no longer exists");
+      }
       const identityMove = retainedSourceIdentityChange(connectorId, previous, manifestJson, identityOptions);
       const persistedManifestJson = retainDeclaredSourceIdentity(manifestJson, previous);
       if (
@@ -4739,6 +4744,9 @@ async function persistManifestAndAdvanceGenerations(
     const existing = db
       .prepare("SELECT manifest FROM connectors WHERE connector_id = ?")
       .get<{ manifest?: string }>(connectorId);
+    if (options.requireExistingManifest && !existing) {
+      throw new Error("Connector manifest no longer exists");
+    }
     const identityMove = retainedSourceIdentityChange(connectorId, existing?.manifest, manifestJson, identityOptions);
     const persistedManifestJson = retainDeclaredSourceIdentity(manifestJson, existing?.manifest);
     if (
@@ -7434,6 +7442,8 @@ async function maybeRegisterConnectorPhaseForTest(point: string, context: Record
 export async function registerConnector(
   manifest: Record<string, unknown>,
   options: {
+    /** Internal existing-row refresh only; fail under the manifest publication fence if it disappeared. */
+    requireExistingManifest?: boolean;
     backfillRetrievalIndexes?: boolean;
     /** Queue the record-column and search-index repair durably with the manifest (see derivedRepairPlanner). */
     queueDerivedRepair?: boolean;
@@ -7472,6 +7482,7 @@ export async function registerConnector(
   if (!options.skipManifestPersistence) {
     await maybeRegisterConnectorPhaseForTest("before-manifest-persisted", { connectorId, manifest: storedManifest });
     await persistManifestAndAdvanceGenerations(connectorId, JSON.stringify(storedManifest), {
+      requireExistingManifest: options.requireExistingManifest === true,
       queueDerivedRepair: options.queueDerivedRepair === true,
       replaceAcceptedDigest: options.replaceAcceptedDigest === true,
       skipIfAlreadyRegistered: options.skipIfAlreadyRegistered === true,
@@ -8167,6 +8178,16 @@ export async function getConnectorManifest(connectorId: unknown): Promise<DbRow 
     return null;
   }
   return parseAndValidateConnectorManifestRow(row, connectorId);
+}
+
+/** The stored manifest, or null when there is none or when this server can no longer read it. */
+export async function getReadableConnectorManifest(connectorId: unknown): Promise<DbRow | null> {
+  try {
+    return await getConnectorManifest(connectorId);
+  } catch (error) {
+    if ((error as { code?: unknown })?.code === "connector_invalid") return null;
+    throw error;
+  }
 }
 
 async function getConnectorManifestRow(connectorId: string): Promise<DbRow | null> {

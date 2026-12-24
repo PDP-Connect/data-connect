@@ -384,6 +384,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/pairwise-grant-generation.test.ts",
   // Builds a prototype-shaped identity ledger before the real schema bootstrap.
   "test/pairwise-identity-foundation.test.ts",
+  // Deletes the connectors it registers from a dedicated database.
+  "test/polyfill-manifest-reconcile-device-profiles.test.ts",
   "test/polyfill-manifest-reconcile-invalidation-postgres.test.ts",
   "test/postgres-blob-publication-conflict.test.ts",
   "test/postgres-boot-migration-resume.test.ts",
