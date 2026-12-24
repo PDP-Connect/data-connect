@@ -13,6 +13,7 @@ import {
   type BrowserContext,
   expect,
   type Page,
+  type Request,
   test as base,
 } from "@playwright/test"
 
@@ -159,6 +160,19 @@ async function openSettings(
   return page
 }
 
+/** Going live makes the page read its settings again. Resolves once it has asked for nothing for a second. */
+async function readsSettled(page: Page): Promise<void> {
+  let last = Date.now()
+  const note = (request: Request) => {
+    if (request.method() === "POST") last = Date.now()
+  }
+  page.on("request", note)
+  page.on("requestfinished", note)
+  await expect.poll(() => Date.now() - last, { timeout: 15_000 }).toBeGreaterThan(1000)
+  page.off("request", note)
+  page.off("requestfinished", note)
+}
+
 function liveState(page: Page) {
   return page.locator("html")
 }
@@ -290,6 +304,9 @@ test.describe("live settings", () => {
     })
     await expect(tab.getByTestId("live-status-strip")).toHaveCount(0)
     await expect(tab.getByTestId("live-read-at")).toHaveCount(0)
+
+    // A read still under way when the line is cut could bring the change below.
+    await readsSettled(tab)
 
     // Cut the open stream, and make every reattach fail until unrouted.
     await tab.route("**/_ref/owner-live/**", route => route.abort())
