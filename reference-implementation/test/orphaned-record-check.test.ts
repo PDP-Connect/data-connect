@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Boot-time record-attribution consistency check.
+ * Record-attribution consistency check, run after each start.
  *
  * The condition under test is the one that stranded 172,781 of the owner's
  * records: `records` has no foreign key to `connector_instances`, so deleting
@@ -19,7 +19,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { systemScope } from "../server/person-scope.ts";
-import { checkOrphanedRecordsAtBoot, findOrphanedRecords } from "../lib/orphaned-record-check.ts";
+import { checkOrphanedRecords, findOrphanedRecords } from "../lib/orphaned-record-check.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
@@ -134,12 +134,12 @@ test("a deleted (tombstoned) record under a missing connection is not counted as
   });
 });
 
-test("boot check logs at error level and names the stranded instance", async () => {
+test("the check logs at error level and names the stranded instance", async () => {
   await withDb(async () => {
     insertRecord("cin_gone", "amazon", "orders", "k1");
     const logger = capturingLogger();
 
-    await checkOrphanedRecordsAtBoot(systemScope("test"), logger);
+    await checkOrphanedRecords(systemScope("test"), logger);
 
     const errors = logger.entries.filter((e) => e.level === "error");
     assert.equal(errors.length, 1, "a strand must be reported exactly once, at error level");
@@ -159,9 +159,9 @@ test("a clean database reports positively rather than silently", async () => {
     insertRecord("cin_live", "gmail", "messages", "k1");
     const logger = capturingLogger();
 
-    const result = await checkOrphanedRecordsAtBoot(systemScope("test"), logger);
+    const result = await checkOrphanedRecords(systemScope("test"), logger);
 
-    assert.equal(result.orphanedRecordCount, 0);
+    assert.equal(result?.orphanedRecordCount, 0);
     assert.equal(logger.entries.filter((e) => e.level === "error").length, 0, "no strand, no error");
     assert.equal(
       logger.entries.filter((e) => e.level === "info").length,
@@ -197,14 +197,14 @@ test("a group whose rows disagree on connector reports mixed rather than picking
   });
 });
 
-test("the boot log lists the affected connectors, deduped, alongside the capped group list", async () => {
+test("the log lists the affected connectors, deduped, alongside the capped group list", async () => {
   await withDb(async () => {
     insertRecord("cin_gone_a", "amazon", "orders", "k1");
     insertRecord("cin_gone_b", "amazon", "orders", "k2");
     insertRecord("cin_gone_c", "gmail", "messages", "k3");
     const logger = capturingLogger();
 
-    await checkOrphanedRecordsAtBoot(systemScope("test"), logger);
+    await checkOrphanedRecords(systemScope("test"), logger);
 
     const [entry] = logger.entries.filter((e) => e.level === "error");
     assert.deepEqual(
@@ -217,6 +217,52 @@ test("the boot log lists the affected connectors, deduped, alongside the capped 
       true,
       "each itemised group carries its connector too"
     );
+  });
+});
+
+test("the count is the same however small the pages are, and stops when the server does", async () => {
+  await withDb(async () => {
+    insertConnection("cin_live", "gmail");
+    insertRecord("cin_live", "gmail", "messages", "k1");
+    insertRecord("cin_gone_small", "gmail", "messages", "k1");
+    for (const [stream, key] of [["orders", "k1"], ["orders", "k2"], ["items", "k1"], ["items", "k2"], ["items", "k3"]] as const) {
+      insertRecord("cin_gone_large", "amazon", stream, key);
+    }
+    insertRecord("cin_gone_large", "amazon", "refunds", "k1", { deleted: true });
+    const expected = {
+      groups: [
+        { connectorId: "amazon", connectorInstanceId: "cin_gone_large", liveRecords: 5, streams: 2 },
+        { connectorId: "gmail", connectorInstanceId: "cin_gone_small", liveRecords: 1, streams: 1 },
+      ],
+      orphanedInstanceCount: 2,
+      orphanedRecordCount: 6,
+      truncated: false,
+    };
+    for (const pageRows of [1, 2, 3, 2000]) {
+      // biome-ignore lint/performance/noAwaitInLoops: one size after the other, on one database.
+      assert.deepEqual(await findOrphanedRecords(systemScope("test"), 20, { pageRows, pause: async () => {} }), expected);
+    }
+
+    const stop = new AbortController();
+    const logger = capturingLogger();
+    let statements = 0;
+    const pause = async () => {
+      statements += 1;
+      stop.abort();
+    };
+    assert.equal(await checkOrphanedRecords(systemScope("test"), logger, { pause, signal: stop.signal }), null);
+    assert.equal(statements, 1, "no statement after the stop");
+    assert.deepEqual(logger.entries, [], "a stop is not a finding");
+  });
+});
+
+test("a check that cannot read the database says so and does not throw", async () => {
+  await withDb(async () => {
+    const logger = capturingLogger();
+    getDb().exec("ALTER TABLE records RENAME TO records_away");
+    assert.equal(await checkOrphanedRecords(systemScope("test"), logger), null);
+    assert.deepEqual(logger.entries.map(({ level }) => level), ["error"]);
+    assert.match(logger.entries[0]?.msg ?? "", /did not finish/);
   });
 });
 
@@ -270,6 +316,8 @@ test("PostgreSQL reports the same, and nothing for a source whose records are al
         truncated: false,
       });
       assert.equal((await findOrphanedRecords(systemScope("test"), 1)).truncated, true);
+      const paged = await findOrphanedRecords(systemScope("test"), 20, { pageRows: 1, pause: async () => {} });
+      assert.equal(paged.orphanedRecordCount, 5, "the same count in pages of one record");
     }
   );
 });

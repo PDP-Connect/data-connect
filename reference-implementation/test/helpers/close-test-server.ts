@@ -65,6 +65,7 @@ async function closeOnce(server: TestServer): Promise<void> {
       () => server.postgresRelationKeyIndexMaintenanceDone,
       () => server.postgresRunHistoryIndexMaintenanceDone,
       () => server.historyUpgradeDone,
+      () => server.orphanedRecordCheckDone,
       () => server.startupBackfillDone,
       () => server.startupRunHistoryBackfillDone,
       () => server.startupSummaryEvidenceSweepDone,

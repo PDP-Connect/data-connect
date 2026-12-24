@@ -7729,6 +7729,13 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
   raw.exec(
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_spine_events_seq ON spine_events(event_seq) WHERE event_seq IS NOT NULL"
   );
+  // Each start looks through the run starts for runs the last one left open
+  // (lib/controller-boot.ts); without this it reads the whole history.
+  raw.exec(
+    `CREATE INDEX IF NOT EXISTS idx_spine_events_run_started
+      ON spine_events(event_seq)
+      WHERE event_type = 'run.started'`
+  );
   // Terminal-run events are the fold source for the connector-summary
   // per-stream evidence; this seq-leading partial index serves the fold's
   // max-seq and delta-range reads (idx_spine_events_run_terminal leads with

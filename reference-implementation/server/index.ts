@@ -41,7 +41,7 @@ import {
 } from "../scripts/stream-health-audit/authority.ts";
 import { emitControllerBootedAndStashEpoch, reconcileOrphanedRunsAtBoot } from "../lib/controller-boot.ts";
 import { exec, getOne, referenceQueries, transaction } from "../lib/db.ts";
-import { checkOrphanedRecordsAtBoot } from "../lib/orphaned-record-check.ts";
+import { checkOrphanedRecords } from "../lib/orphaned-record-check.ts";
 import {
   createTraceContext,
   emitSpineEvent,
@@ -9916,16 +9916,6 @@ async function startServerOwned(
     );
   }
 
-  // Record-attribution consistency check. Every owner surface enumerates
-  // connections from `connector_instances` and scopes record reads by
-  // `connector_instance_id`, so a live record whose instance row is gone is
-  // reachable from no surface at all. Read-only and non-fatal: it reports a
-  // pre-existing data condition the owner must adjudicate, and refusing to
-  // boot over it would take every VISIBLE record offline too. Runs here, with
-  // the other boot reconciliations and before HTTP routes mount, so a restart
-  // can never leave the system silently inconsistent (P1).
-  await checkOrphanedRecordsAtBoot(systemScope("boot check for records that belong to no connection"), logger);
-
   // Browser-image preflight: log, once, whether the Chromium the bundled
   // Patchright expects exists. Non-fatal and skipped outside browser images; a
   // missing browser fails browser connectors, not the server.
@@ -10918,6 +10908,18 @@ async function startServerOwned(
     })
   );
 
+  // Record-attribution consistency check. Every owner surface enumerates
+  // connections from `connector_instances` and scopes record reads by
+  // `connector_instance_id`, so a live record whose instance row is gone is
+  // reachable from no surface at all. Every start reports it, so a restart can
+  // never leave the system silently inconsistent (P1). It only writes a log
+  // line, so nothing waits for it.
+  const orphanedRecordCheckDone = pairwiseShutdown.track(
+    checkOrphanedRecords(systemScope("boot check for records that belong to no connection"), logger, {
+      signal: pairwiseShutdown.signal,
+    })
+  );
+
   // Manifest reconciliation is optional maintenance, not a listener gate.
   // Start it only after both protocol listeners bind. Retrieval backfill waits
   // for this step so a manifest correction cannot race an index rebuild using
@@ -11387,6 +11389,8 @@ async function startServerOwned(
     asServer,
     // Settles when the history of older versions is updated, or when shutdown stops that work.
     historyUpgradeDone,
+    // Settles when the check for records without a connection has reported, or when shutdown stops it.
+    orphanedRecordCheckDone,
     // Exposed for the CLI entrypoint and for callers that need to await
     // in-flight `runConnector` promises (`drainActiveRuns`, the watchdog,
     // `awaitRun`).

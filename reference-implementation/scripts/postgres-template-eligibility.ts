@@ -84,6 +84,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/grant-required-fields-upgrade.test.ts",
   "test/stored-access-tokens.test.ts",
   "test/history-token-upgrade.test.ts",
+  // Uses Postgres for the statements a start runs over history, not as the subject of schema bootstrap.
+  "test/start-reads-little-history.test.ts",
   // Uses Postgres as a fixture for process-kill recovery of revocation cascades, not as the subject of schema bootstrap.
   "test/auth-revocation-atomicity.test.ts",
   // Uses Postgres as a fixture for grant end-date enforcement over refresh and introspection, not as the subject of schema bootstrap.
