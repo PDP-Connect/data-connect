@@ -255,6 +255,11 @@ PY
       node "$HERE/hooks/operator-receipt.mjs" "$PDPP_STATE_DIR/instance/server.log" "${fault_args[0]:-}"
       exit
     fi
+    if [ "$fault" = declaration-fetch ]; then
+      # A separate download from a registry the hook starts; the running instance is not touched.
+      cd "$RI" && TMPDIR="$PDPP_STATE_DIR" node --import tsx "$HERE/hooks/declaration-retrieval.mjs" "${fault_args[0]:-}"
+      exit
+    fi
     state_fault --offers "$fault" || not_offered "fault $fault"
     if [[ "$fault" = evidence-write-* || "$fault" = record-store-* || "$fault" = history-store-* ]]; then
       serving_instance > /dev/null

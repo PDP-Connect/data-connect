@@ -1,18 +1,18 @@
 // How DataConnect retrieves a source declaration, recorded from real downloads by the product's installer and its
-// guarded fetch, from a connector registry this run starts on loopback.
+// guarded fetch, from a connector registry this run starts on loopback. The launcher's `fault declaration-fetch`
+// (adapter contract section 4.13) runs one scenario and prints its trace; the suite judges it.
 //
-//   cd reference-implementation && node --import tsx ../conformance/v3/hooks/declaration-retrieval.mjs
+//   cd reference-implementation && node --import tsx ../conformance/v3/hooks/declaration-retrieval.mjs <scenario>
 //
-// Prints one trace per scenario the suite names, in the suite's DeclarationFetchTrace shape: `attempts` is the request
-// for the declaration's bytes (hop 0) and its redirect (hop 1). `connections` lists every connection of the whole
-// download. The registry closes each connection, so each request shows its own address check.
-//
-// The suite does not ask a kit for these traces yet: its kit adapter has no control for them.
+// The declaration travels in the connector package, so the trace is every request of the package download. The
+// registry closes each connection, so each request shows its own address check. The hook lets one request go at a
+// time, so each check, connection and answer belongs to one request. Tokens are reported only as hashes.
 //
 // Run condition: the run's network policy accepts the loopback address in place of public addresses, and a redirect
 // target that resolves to a private address stands for "outside the policy". The registry's signature is accepted by
 // a verifier the run supplies; signatures are not what these rules are about.
 
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,18 +23,22 @@ import { LOOPBACK, startTlsOciRegistry } from "../../../reference-implementation
 const PRIVATE = "10.0.0.7";
 const REMOTE_SCHEMA_HOST = "schemas.example";
 
+const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+
 async function trace(scenario) {
   const directory = mkdtempSync(join(tmpdir(), "declaration-retrieval-"));
   let sequence = 0;
-  const connections = [];
+  const attempts = [];
   // The check made for the connection about to be opened.
   let pending = null;
   const registry = await startTlsOciRegistry(directory, {
     closeEachConnection: true,
     onRequest: (seen) => {
-      connections.push({
+      const sent = [seen.authorization && "Authorization", seen.cookie && "Cookie"].filter(Boolean);
+      attempts.push({
         connection: { address: seen.address, at: ++sequence },
-        credentialHeaders: [seen.authorization && "Authorization", seen.cookie && "Cookie"].filter(Boolean),
+        credentialHeaders: sent,
+        ...(seen.authorization && { credentialSha256: sha256(seen.authorization.replace(/^\S+\s+/u, "")) }),
         url: `https://${seen.host}${seen.path}`,
         validation: pending?.validation,
       });
@@ -70,6 +74,46 @@ async function trace(scenario) {
       },
       tls: { ca: registry.ca },
     });
+    // One call of the product's fetch is one request and the redirects it follows: that numbers the hops, and its
+    // answer says whether a credential was asked for or a token handed out.
+    const one = async (input, init) => {
+      const from = attempts.length;
+      let response;
+      try {
+        response = await fetchImpl(input, init);
+        return response;
+      } finally {
+        // A check that no request followed is a hop refused before connecting.
+        if (pending) {
+          attempts.push({
+            credentialHeaders: [],
+            url: `https://${pending.hostname}:${registry.port}/store/${artifact.declarationDigest}`,
+            validation: pending.validation,
+          });
+          pending = null;
+        }
+        for (const [hop, attempt] of attempts.slice(from).entries()) {
+          attempt.hop = hop;
+        }
+        const last = attempts.at(-1);
+        if (response?.status === 401 && response.headers.has("www-authenticate")) {
+          last.challenged = true;
+        }
+        if (response?.ok && response.headers.get("content-type")?.includes("json")) {
+          const body = await response.clone().json().catch(() => null);
+          const tokens = [body?.token, body?.access_token].filter((token) => typeof token === "string");
+          if (tokens.length > 0) {
+            last.issuedTokenSha256 = [...new Set(tokens)].map(sha256);
+          }
+        }
+      }
+    };
+    let turn = Promise.resolve();
+    const observed = (input, init) => {
+      const response = turn.then(() => one(input, init));
+      turn = response.catch(() => undefined);
+      return response;
+    };
     let outcome = "accepted";
     let refusal;
     try {
@@ -77,28 +121,14 @@ async function trace(scenario) {
         join(directory, "root"),
         artifact.entry,
         AbortSignal.timeout(30_000),
-        registry.source(fetchImpl)
+        registry.source(observed)
       );
     } catch (error) {
       outcome = "rejected";
       refusal = error.message;
     }
-    // A check that no request followed is a hop refused before connecting. Retries repeat it; one is enough.
-    if (pending) {
-      connections.push({
-        credentialHeaders: [],
-        url: `https://${pending.hostname}:${registry.port}/store/${artifact.declarationDigest}`,
-        validation: pending.validation,
-      });
-    }
-    // The declaration's own chain: the registry request made with the token, then where it was redirected.
-    const pointer = connections.findIndex(
-      ({ url, credentialHeaders }) => url.endsWith(`/blobs/${artifact.declarationDigest}`) && credentialHeaders.length > 0
-    );
-    const shaped = (list) => list.map((attempt, hop) => ({ ...attempt, hop, remoteSchemaRetrieved }));
     return {
-      attempts: shaped(pointer < 0 ? [] : connections.slice(pointer, pointer + 2)),
-      connections: shaped(connections),
+      attempts: attempts.map((attempt) => ({ ...attempt, remoteSchemaRetrieved })),
       outcome,
       ...(refusal ? { refusal } : {}),
     };
@@ -110,15 +140,15 @@ async function trace(scenario) {
 
 export const SCENARIOS = ["accepted-pointer", "redirect-outside-policy", "remote-schema-reference"];
 
-export async function declarationFetchTraces() {
-  const traces = {};
-  for (const scenario of SCENARIOS) {
-    traces[scenario] = await trace(scenario);
+export async function declarationFetchTrace(scenario) {
+  if (!SCENARIOS.includes(scenario)) {
+    throw new Error(`unknown scenario ${scenario}; one of ${SCENARIOS.join(", ")}`);
   }
-  return traces;
+  return await trace(scenario);
 }
 
 if (import.meta.main) {
-  process.stdout.write(`${JSON.stringify(await declarationFetchTraces(), null, 2)}\n`);
-  process.exit(0);
+  // Only the trace goes to stdout: the suite reads it as the verb's answer.
+  console.log = console.info = console.debug = console.error;
+  process.stdout.write(`${JSON.stringify(await declarationFetchTrace(process.argv[2]))}\n`, () => process.exit(0));
 }
