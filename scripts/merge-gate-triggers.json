@@ -246,6 +246,11 @@
     "mergeGroup": {}
   },
   {
+    "name": "shared branch sign-off",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
     "name": "site-follow",
     "pullRequest": null,
     "mergeGroup": null
