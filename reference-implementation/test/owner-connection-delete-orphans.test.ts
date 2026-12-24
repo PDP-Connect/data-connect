@@ -12,6 +12,11 @@
  * deleted connection and for a sibling, deletes, re-creates the same id, and
  * asserts the deleted connection's rows are gone while the sibling's survive.
  *
+ * The search rows are checked with the real `teardownConnectionSearchProjection`
+ * and a stream that has search rows but no records left, with no embedding
+ * backend configured: a delete that asks the records which streams to clean, or
+ * the backend whether to clean, leaves them behind.
+ *
  * Deliberately NOT covered (kept by design): spine_events and run_history
  * (audit / run history), grants, connector_instance_tombstones,
  * stream_evidence_run_registry (a run_id claim must never become reusable),
@@ -23,6 +28,7 @@ import test from "node:test";
 
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { enumerateConnectionStreams, teardownConnectionSearchProjection } from "../server/records.ts";
 import {
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
@@ -39,7 +45,7 @@ const DEVICE_ID = "dexp_delete_orphans";
 const TARGET_ID = makeDefaultAccountConnectorInstanceId(OWNER, CONNECTOR);
 const SIBLING_ID = makeDefaultAccountConnectorInstanceId(OWNER, SIBLING_CONNECTOR);
 
-type Row = Record<string, string | number>;
+type Row = Record<string, string | number | Buffer>;
 
 interface OrphanTable {
   readonly row: (connectionId: string, connectorId: string, tag: string) => Row;
@@ -149,15 +155,78 @@ const ORPHAN_TABLES: readonly OrphanTable[] = [
   },
 ];
 
-// Record phase stubbed: this suite covers the store's own cascade statements,
-// not the record-family purge `server/records.ts` owns.
+const EMBEDDING = Buffer.from(new Float32Array([1, 0, 0]).buffer);
+const SCOPE_KEY = JSON.stringify(["messages", "text"]);
+
+/** Search rows of a stream with no records. `text` is the only personal text. */
+function searchTables(backend: "postgres" | "sqlite"): OrphanTable[] {
+  const base = (id: string, connectorId: string): Row => ({ connector_id: connectorId, connector_instance_id: id });
+  const identity: Row = {
+    dimensions: 3,
+    distance_metric: "cosine",
+    fields_fingerprint: "fields",
+    model_id: "model",
+    stream: "messages",
+    updated_at: NOW,
+  };
+  const vector: Row = {
+    embedding: backend === "sqlite" ? EMBEDDING : "[1,0,0]",
+    record_key: "m1",
+    scope_key: SCOPE_KEY,
+  };
+  const tables: OrphanTable[] = [
+    {
+      row: (id, connectorId, tag) => ({
+        ...base(id, connectorId),
+        field: "text",
+        record_key: "m1",
+        stream: "messages",
+        [backend === "sqlite" ? "text" : "value"]: `private words ${tag}`,
+      }),
+      table: "lexical_search_index",
+    },
+    {
+      row: (id, connectorId) => ({
+        ...base(id, connectorId),
+        fields_fingerprint: "fields",
+        stream: "messages",
+        updated_at: NOW,
+      }),
+      table: "lexical_search_meta",
+    },
+    { row: (id, connectorId) => ({ ...base(id, connectorId), ...vector }), table: "semantic_search_blob" },
+    { row: (id, connectorId) => ({ ...base(id, connectorId), ...identity }), table: "semantic_search_meta" },
+    {
+      row: (id, connectorId) => ({ ...base(id, connectorId), ...identity }),
+      table: "semantic_search_backfill_progress",
+    },
+  ];
+  if (backend === "sqlite") {
+    tables.push(
+      { row: (id, connectorId) => ({ ...base(id, connectorId), ...vector }), table: "semantic_search_vec" },
+      {
+        row: (id, connectorId, tag) => ({
+          ...base(id, connectorId),
+          record_key: "m1",
+          rowid: tag === "target" ? 1 : 2,
+          scope_key: SCOPE_KEY,
+        }),
+        table: "semantic_search_rowid",
+      }
+    );
+  }
+  return tables;
+}
+
+// Record phase stubbed: this suite covers the store's own cascade statements
+// and the search rows, not the record-family purge `server/records.ts` owns.
 const stubPurge = {
   deleteRecordRejectionsPostgres: () => Promise.resolve(0),
   deleteRecordRejectionsSqlite: () => 0,
   deleteRecordRowsPostgres: () => Promise.resolve(0),
   deleteRecordRowsSqlite: () => 0,
-  enumerateStreams: () => Promise.resolve({ connectorId: "", connectorInstanceId: "", streams: [] }),
-  teardownProjection: () => Promise.resolve(),
+  enumerateStreams: enumerateConnectionStreams,
+  teardownProjection: teardownConnectionSearchProjection,
 };
 
 interface Backend {
@@ -213,8 +282,8 @@ interface StoreLike {
   }) => { connectorInstanceId: string } | Promise<{ connectorInstanceId: string }>;
 }
 
-async function seedOrphanRows(backend: Backend): Promise<void> {
-  for (const { table, row } of ORPHAN_TABLES) {
+async function seedOrphanRows(backend: Backend, tables: readonly OrphanTable[]): Promise<void> {
+  for (const { table, row } of tables) {
     // biome-ignore lint/performance/noAwaitInLoops: sequential fixture inserts.
     await backend.insert(table, row(TARGET_ID, CONNECTOR, "target"));
     await backend.insert(table, row(SIBLING_ID, SIBLING_CONNECTOR, "sibling"));
@@ -236,10 +305,10 @@ async function deleteAndRecreate(store: StoreLike): Promise<void> {
   assert.equal(recreated.connectorInstanceId, TARGET_ID, "re-connect reuses the deterministic connection id");
 }
 
-async function assertNoOrphans(backend: Backend): Promise<void> {
+async function assertNoOrphans(backend: Backend, tables: readonly OrphanTable[]): Promise<void> {
   const leftovers: string[] = [];
   const siblingLosses: string[] = [];
-  for (const { table } of ORPHAN_TABLES) {
+  for (const { table } of tables) {
     // biome-ignore lint/performance/noAwaitInLoops: sequential count reads.
     if ((await backend.count(table, TARGET_ID)) !== 0) {
       leftovers.push(table);
@@ -256,6 +325,12 @@ test("SQLite deleteConnection leaves no per-connection rows for a re-created def
   initDb();
   try {
     const db = getDb();
+    assert.equal(db.vectorIndexKind, "sqlite-vec", "the vector extension this repository installs must load");
+    // Created at run time by the first embedding backend; same columns as `makeSqliteVecIndex`.
+    db.exec(`CREATE VIRTUAL TABLE semantic_search_vec USING vec0(
+      connector_instance_id TEXT PARTITION KEY, connector_id TEXT, scope_key TEXT, +record_key TEXT,
+      embedding FLOAT[3] distance_metric=cosine)`);
+    const tables = [...ORPHAN_TABLES, ...searchTables("sqlite")];
     for (const connectorId of [CONNECTOR, SIBLING_CONNECTOR]) {
       db.prepare("INSERT OR IGNORE INTO connectors(connector_id, manifest, created_at) VALUES (?, ?, ?)").run(
         connectorId,
@@ -266,9 +341,9 @@ test("SQLite deleteConnection leaves no per-connection rows for a re-created def
     db.prepare(
       "INSERT INTO device_exporters(device_id, owner_subject_id, display_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)"
     ).run(DEVICE_ID, OWNER, "Orphans device", NOW, NOW);
-    await seedOrphanRows(sqliteBackend);
+    await seedOrphanRows(sqliteBackend, tables);
     await deleteAndRecreate(createSqliteConnectorInstanceStore() as unknown as StoreLike);
-    await assertNoOrphans(sqliteBackend);
+    await assertNoOrphans(sqliteBackend, tables);
   } finally {
     closeDb();
   }
@@ -280,8 +355,9 @@ test("Postgres deleteConnection leaves no per-connection rows for a re-created d
   const databaseUrl = configuredPostgresTestUrl;
   assert.ok(databaseUrl, "PDPP_TEST_POSTGRES_URL is required for this test");
   const ids = [TARGET_ID, SIBLING_ID];
+  const tables = [...ORPHAN_TABLES, ...searchTables("postgres")];
   const cleanup = async () => {
-    for (const { table } of ORPHAN_TABLES) {
+    for (const { table } of tables) {
       // biome-ignore lint/performance/noAwaitInLoops: sequential fixture cleanup.
       await postgresQuery(`DELETE FROM ${table} WHERE connector_instance_id = ANY($1::text[])`, [ids]);
     }
@@ -304,9 +380,9 @@ test("Postgres deleteConnection leaves no per-connection rows for a re-created d
       "INSERT INTO device_exporters(device_id, owner_subject_id, display_name, created_at, updated_at) VALUES ($1, $2, $3, $4, $5)",
       [DEVICE_ID, OWNER, "Orphans device", NOW, NOW]
     );
-    await seedOrphanRows(postgresBackend);
+    await seedOrphanRows(postgresBackend, tables);
     await deleteAndRecreate(createPostgresConnectorInstanceStore() as unknown as StoreLike);
-    await assertNoOrphans(postgresBackend);
+    await assertNoOrphans(postgresBackend, tables);
   } finally {
     await cleanup();
     await postgresQuery("DELETE FROM connectors WHERE connector_id = ANY($1::text[])", [
