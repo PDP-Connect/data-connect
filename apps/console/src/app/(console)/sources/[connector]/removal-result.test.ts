@@ -44,3 +44,18 @@ test("removing a source says what happened to the records and leaves apps to the
   assert.equal(result.searchParams.get("message"), "Northwind is disconnected. Your records are kept.");
   assert.equal(result.searchParams.get("error"), null);
 });
+
+test("a source whose first sync never finished is not called disconnected when the server refused", async () => {
+  status = "draft";
+  revokeResult = { status: "already_revoked" };
+  const result = await keepRecords();
+  assert.equal(result.searchParams.get("message"), null);
+  assert.equal(result.searchParams.get("error"), "Northwind was not removed. Its first sync never finished, so you can only delete it.");
+});
+
+test("a source that was already disconnected is still reported as disconnected", async () => {
+  status = "revoked";
+  revokeResult = { status: "already_revoked" };
+  const result = await keepRecords();
+  assert.equal(result.searchParams.get("message"), "Northwind is disconnected. Your records are kept.");
+});

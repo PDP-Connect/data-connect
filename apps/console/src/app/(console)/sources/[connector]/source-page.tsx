@@ -897,6 +897,8 @@ export function ConnectorPageView({
   // draft/revoked/already-paused row has nothing to pause, and the route would
   // answer `connector_instance_not_active` anyway.
   const neverConnected = sourceNeverConnected(source);
+  // The server disconnects only a source that finished setup, so this one can only be deleted.
+  const setupUnfinished = overview.connectionStatus === "draft";
   const hasSynced = sourceHasSynced(source);
   const pill = source.rendered_verdict?.pill;
   const oneTime = source.source_kind === "manual" ||
@@ -1130,8 +1132,8 @@ export function ConnectorPageView({
             error={dangerError}
             message={dangerMessage ? "Done." : undefined}
             setupFailed={setupFailed}
-            inactive={revoked || archived || oneTime}
-            neverConnected={neverConnected}
+            inactive={revoked || archived || oneTime || setupUnfinished}
+            neverConnected={neverConnected || (setupUnfinished && recordTotal.count === 0)}
           />}
 
       {!archived && (originNote || (installedFilesInvalid && earlyNotice)) ? <RowGroup label="About">

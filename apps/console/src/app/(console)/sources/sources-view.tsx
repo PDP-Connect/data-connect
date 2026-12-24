@@ -449,7 +449,7 @@ function SourceRowMenu({ instance, interactive, manualStartShown, rowActionShown
                 if (item.kind === "sync") {
                   return <Menu.Item className="rr-s-menu__item" disabled={!interactive || pending} key={item.kind} onClick={onSync}>{item.label}</Menu.Item>;
                 }
-                if (item.kind === "add_export") {
+                if (item.kind === "add_export" || item.kind === "delete") {
                   return <Menu.LinkItem className="rr-s-menu__item" closeOnClick href={item.href} key={item.kind}>{item.label}</Menu.LinkItem>;
                 }
                 if (item.kind === "reprocess") {

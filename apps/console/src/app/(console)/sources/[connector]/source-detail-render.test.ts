@@ -1813,3 +1813,9 @@ test("a data source DataConnect has not checked says so on its own page, once, a
   assert.ok(!adminNote?.closest("header"));
   assert.equal(render(definitionOriginNote({ origin: "shipped" })).querySelector('[data-testid="definition-origin"]'), null);
 });
+
+test("a source whose first sync never finished can only be deleted", async () => {
+  const removal = (await renderDemo("status-9")).window.document.querySelector("#danger-zone")?.textContent ?? "";
+  assert.match(removal, /Delete it.*off your list\. There is nothing to erase\./);
+  assert.doesNotMatch(removal, /You choose whether to keep/);
+});

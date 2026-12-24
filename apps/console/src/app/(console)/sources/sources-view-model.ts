@@ -385,6 +385,7 @@ export type SourceRowMenuItem =
   | { kind: "add_export"; href: string; label: "Add another export" }
   | { kind: "reprocess"; label: "Reprocess all exports" }
   | { kind: "revoke"; label: typeof REMOVE_KEEP_LABEL }
+  | { kind: "delete"; href: string; label: "Delete this data source" }
   | { kind: "reactivate"; label: "Reactivate" }
   | { kind: "open"; href: string; label: "Open this data source" };
 
@@ -418,7 +419,10 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
     items.push({ kind: "reprocess", label: "Reprocess all exports" });
   }
   if (interactive && instance.connectionId && !instance.revoked && !instance.setupFailed) {
-    items.push({ kind: "revoke", label: REMOVE_KEEP_LABEL });
+    // The server disconnects only a source that finished setup; one still in setup can only be deleted.
+    items.push(instance.sourceScope === "draft"
+      ? { kind: "delete", href: `/data-sources/${encodeURIComponent(instance.connectionId)}#danger-zone`, label: "Delete this data source" }
+      : { kind: "revoke", label: REMOVE_KEEP_LABEL });
   }
   if (interactive && instance.connectionId && instance.revoked && !instance.setupFailed) {
     items.push({ kind: "reactivate", label: "Reactivate" });

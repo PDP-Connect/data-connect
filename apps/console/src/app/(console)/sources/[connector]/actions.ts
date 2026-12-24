@@ -376,6 +376,9 @@ async function revokeConfirmedConnection(formData: FormData, inPlace: boolean): 
     : "This data source";
   try {
     const result = await revokeConnection(connectionId);
+    if (result.status === "already_revoked" && summary?.status === "draft") {
+      throw new Error(`${name} was not removed. Its first sync never finished, so you can only delete it.`);
+    }
     message = `${name} is disconnected. ${recordsKept("en-US")}`;
     purgeFailed = result.profilePurge?.status === "failed";
     message = withPurgeSentence(message, profilePurgeSentence(result.profilePurge));
