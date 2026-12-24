@@ -1385,7 +1385,8 @@ async function maybeSkipScanForBacklog(input: MaybeSkipScanInput): Promise<Colle
  * coverage.
  *
  * Returns the server's storage epoch, null when the server names none, or
- * `"unread"` when it could not be asked this time.
+ * `"unread"` when a passing fault kept it from answering this time. An answer
+ * that will not change by waiting must not hold a position back for ever.
  */
 async function registerRunStart(input: {
   client: Pick<LocalDeviceClient, "startRun">;
@@ -1408,7 +1409,7 @@ async function registerRunStart(input: {
     process.stderr.write(
       `${input.config.connector.connector_id} run start not registered; this run cannot prove coverage (${error instanceof Error ? error.message : String(error)})\n`
     );
-    return error instanceof LocalDeviceHttpError && error.status === 404 ? null : "unread";
+    return classifyLocalDeviceFailure(error) ? "unread" : null;
   }
 }
 
@@ -1436,7 +1437,7 @@ function hasWaitingPosition(outbox: LocalDeviceOutbox, sourceInstanceId: string)
   });
 }
 
-/** Drop a waiting position when the server changed. An unreachable server leaves it waiting. */
+/** A changed server drops the waiting position ({@link LocalDeviceOutbox.bindDeliveredRecords}). An unreachable one leaves it. */
 async function checkDestinationOfWaitingPosition(input: {
   client: Pick<LocalDeviceClient, "getSourceInstanceState" | "startRun">;
   config: CollectorRunConfig;
@@ -1450,11 +1451,7 @@ async function checkDestinationOfWaitingPosition(input: {
   } catch {
     return "unverified";
   }
-  const destination = await bindRunToDestination({ ...input, connectorInstanceId });
-  if (destination === "moved") {
-    input.outbox.dropWaitingPositions({ sourceInstanceId });
-  }
-  return destination;
+  return await bindRunToDestination({ ...input, connectorInstanceId });
 }
 
 async function readPriorStateOrBlock(input: {

@@ -573,8 +573,7 @@ export class LocalDeviceOutbox {
    * Name the server storage the delivered records are in. When it is not the
    * one they were delivered to, the server may no longer hold them, so they are
    * forgotten and sent again: another connection, or a later storage epoch,
-   * which a server starts when it is restored from a backup. Whichever of the
-   * two the server does not name changes nothing.
+   * which a server starts when it is restored from a backup.
    */
   bindDeliveredRecords(input: {
     connectorInstanceId: string | null;
@@ -596,7 +595,17 @@ export class LocalDeviceOutbox {
         destination = "unverified";
       } else if (!(sameConnection && sameStorage)) {
         this.clearDeliveredRecords(input);
-        destination = stored ? "moved" : "same";
+        if (stored) {
+          destination = "moved";
+          // A position that still waits says how far the earlier server had the
+          // source. This one needs the scan that leads up to it.
+          this.#db
+            .prepare(
+              `DELETE FROM local_device_outbox
+                WHERE source_instance_id = ? AND kind IN ('checkpoint', 'terminal_run_commit') AND status != 'succeeded'`
+            )
+            .run(input.sourceInstanceId);
+        }
         this.#db
           .prepare(
             `INSERT INTO local_device_delivery_destination (source_instance_id, connector_instance_id, storage_epoch)
@@ -617,19 +626,6 @@ export class LocalDeviceOutbox {
       this.#db.exec("ROLLBACK");
       throw error;
     }
-  }
-
-  /**
-   * Drop every position that was not acknowledged. It says how far an earlier
-   * server had the source; another one needs the scan that leads up to it.
-   */
-  dropWaitingPositions(input: { sourceInstanceId: string }): void {
-    this.#db
-      .prepare(
-        `DELETE FROM local_device_outbox
-          WHERE source_instance_id = ? AND kind IN ('checkpoint', 'terminal_run_commit') AND status != 'succeeded'`
-      )
-      .run(input.sourceInstanceId);
   }
 
   /**
