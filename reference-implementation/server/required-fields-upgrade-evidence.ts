@@ -108,7 +108,7 @@ export function upgradeGrantReplayResponse(text: string | null, grantId: string,
   let nextIsGrant = false;
   let start: number | undefined;
   let end: number | undefined;
-  for (const token of text.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}\[\]:,]/gu)) {
+  for (const token of text.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}[\]:,]/gu)) {
     const at = token.index;
     if (at === undefined) return undefined;
     const char = token[0];

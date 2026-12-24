@@ -32,7 +32,7 @@ export function upgradeGrantRequiredFields(
   let streamArrays = 0;
   let pendingStreams = false;
   let inStreams = false;
-  for (const token of text.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}\[\]:,]/gu)) {
+  for (const token of text.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}[\]:,]/gu)) {
     const at = token.index;
     if (at === undefined) return undefined;
     const char = token[0];

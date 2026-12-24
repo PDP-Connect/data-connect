@@ -10735,7 +10735,7 @@ async function displayPendingConsent(
   }
   let resolvedStreams: StreamSelection[] | null = null;
   let manifestStreamNames: string[] | null = null;
-  let omittedUnavailableStreams = false;
+  let omittedUnavailableStreams: boolean;
   let review: (Record<string, unknown> & { subject?: { id?: unknown } }) | null = null;
   try {
     requireStructuredPendingRequestShape(request);
