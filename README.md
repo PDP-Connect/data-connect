@@ -4,6 +4,10 @@ DataConnect copies data from supported services to your own computer or
 server and asks your approval before an assistant such as ChatGPT or Claude
 can read it.
 
+## PDPP conformance
+
+The suite measures this server's authorization and resource roles on a disposable deployment. Most Core requirements are not yet measured. See the [conformance assessment](conformance/reports/assessment.md) for the suite revision, Core text, date, verdicts, and evidence gaps, or read [how to reproduce the measurement](conformance/v3/README.md). The readable assessment will be added from the next complete CI run; until then, see the linked kit instructions.
+
 ## Download the desktop app
 
 Choose an installer from the [latest release](https://github.com/PDP-Connect/data-connect/releases/latest).

@@ -23,8 +23,9 @@ function validResponse(): Record<string, unknown> {
       {
         access_mode: "continuous",
         purpose_code: "https://pdpp.dev/purpose/personal-ai",
+        purpose_description: "Use this data for personal ai.",
         source: { id: "https://sources.example/spotify", kind: "connector" },
-        streams: [{ fields: ["id"], instance_ids: ["account-a"], name: "top_artists" }],
+        streams: [{ fields: ["id"], required_fields: ["id"], instance_ids: ["account-a"], name: "top_artists" }],
         type: "https://pdpp.dev/data-access",
       },
     ],

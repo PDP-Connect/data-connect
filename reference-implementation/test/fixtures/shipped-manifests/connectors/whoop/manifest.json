@@ -9,7 +9,7 @@
 	},
 	"connector_key": "whoop",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/whoop",
-	"version": "0.1.37",
+	"version": "0.1.39",
 	"display_name": "WHOOP",
 	"brand": {
 		"icon": "icon.svg",
@@ -39,6 +39,10 @@
 			"tier": "supported",
 			"rationale": "Live owner testing proved all six streams and checkpointed session reuse; first connection still requires the owner to sign in through the isolated WHOOP browser profile. Promoted to supported by the repository owner for stable parity with the WHOOP connector already shipped in the production desktop app."
 		}
+	},
+	"reason_display_messages": {
+		"workout_missing_activity_id": "WHOOP did not identify some workouts, so they were not saved. Sync again to retry.",
+		"whoop_history_unreadable": "WHOOP history could not be read completely. The next run will try again."
 	},
 	"streams": [
 		{

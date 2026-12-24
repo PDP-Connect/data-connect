@@ -580,10 +580,6 @@ export async function assertCompiledSlackUpgrade(
 				const mw = "channel_memberships grant WITHOUT fetched_at";
 				const w = "workspace grant WITH fetched_at";
 				const ww = "workspace grant WITHOUT fetched_at";
-				const expectedReadableFields = {
-					[m]: "id, channel_id, user_id",
-					[w]: "id, name",
-				} as const;
 				const NO = "no fields param";
 				const EXPLICIT = "fields=id,fetched_at";
 				const rowsOf = (read: GrantRead | undefined) =>
@@ -591,16 +587,15 @@ export async function assertCompiledSlackUpgrade(
 				const withFetchedAt = (read: GrantRead | undefined) =>
 					rowsOf(read).filter((row) => "fetched_at" in row).length;
 				const stages = [
-					// name, reads, registered 0.7.1?, expected [membership rows, with fetched_at, workspace rows with fetched_at]
-					["before registration", grantsBefore, false, [5, 5, 1]],
-					["registered, no 0.7.1 code run", grantsRegistered, true, [5, 5, 1]],
-					["after first 0.7.1 run", grantsRun1, true, [5, 5, 1]],
-					["after resume run", grantsRun2, true, [6, 5, 0]],
+					// name, reads, expected [membership rows, with fetched_at, workspace rows with fetched_at]
+					["before registration", grantsBefore, [5, 5, 1]],
+					["registered, no 0.7.1 code run", grantsRegistered, [5, 5, 1]],
+					["after first 0.7.1 run", grantsRun1, [5, 5, 1]],
+					["after resume run", grantsRun2, [6, 5, 0]],
 				] as const;
 				for (const [
 					stage,
 					reads,
-					isRegistered,
 					[membershipRows, membershipWith, workspaceWith],
 				] of stages) {
 					assert.equal(reads[m]?.[NO]?.status, 200, stage);
@@ -632,33 +627,22 @@ export async function assertCompiledSlackUpgrade(
 						);
 					}
 					for (const label of [m, w] as const) {
-						if (isRegistered) {
-							assert.equal(
-								reads[label]?.[EXPLICIT]?.status,
-								400,
-								`${stage} ${label}: explicit fetched_at`,
-							);
-							assert.deepEqual(reads[label]?.[EXPLICIT]?.body, {
-								code: "unknown_field",
-								message: `Unknown field: fetched_at. This stream's readable fields: ${expectedReadableFields[label]}. Use only these names, spelled exactly as printed after "fields=" in the schema result; parameter names such as sort, expand or limit are not fields.`,
-							});
-						} else {
-							assert.equal(
-								reads[label]?.[EXPLICIT]?.status,
-								200,
-								`${stage} ${label}: explicit fetched_at`,
-							);
-						}
+						// The grant holds fetched_at, so an app that asks for it by name still reads it after 0.7.1 drops it.
+						assert.equal(
+							reads[label]?.[EXPLICIT]?.status,
+							200,
+							`${stage} ${label}: explicit fetched_at`,
+						);
 					}
 					for (const label of [mw, ww]) {
 						assert.equal(
 							reads[label]?.[EXPLICIT]?.status,
-							isRegistered ? 400 : 403,
+							403,
 							`${stage} ${label}: explicit fetched_at`,
 						);
 						assert.equal(
 							(reads[label]?.[EXPLICIT]?.body as Row | undefined)?.code,
-							isRegistered ? "unknown_field" : "field_not_granted",
+							"field_not_granted",
 						);
 					}
 				}

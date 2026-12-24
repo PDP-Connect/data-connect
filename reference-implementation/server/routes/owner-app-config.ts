@@ -25,6 +25,7 @@
 
 import { AppConfigConflict, type AppConfigPatch, type AppConfigStore } from "../app-config-store.ts"
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts"
+import { createEarlyFeatureStore, parseEarlyFeatureChange } from "../early-feature-store.ts"
 
 interface RouteRequest {
   readonly body?: unknown
@@ -56,6 +57,27 @@ export interface MountOwnerAppConfigContext {
 
 export function mountOwnerAppConfig(app: AppLike, ctx: MountOwnerAppConfigContext): void {
   const guarded = [ctx.requireToken, ctx.requireOwner, ctx.requireAdminBearer] as const
+  const features = createEarlyFeatureStore()
+
+  // A member can read only these flags, never the private desktop envelope.
+  app.get("/v1/owner/early-features", ctx.requireToken, ctx.requireOwner, async (_req: RouteRequest, res: RouteResponse) => {
+    try {
+      res.json({ object: "early_features", data: await features.read() })
+    } catch (error) {
+      ctx.handleError(res, error)
+    }
+  })
+
+  // Same authenticated admin and CSRF middleware as the desktop writes below.
+  app.post("/v1/owner/early-features", ctx.requireAdmin, async (req: RouteRequest, res: RouteResponse) => {
+    try {
+      const change = parseEarlyFeatureChange(req.body)
+      if (!change) return ctx.pdppError(res, 400, "invalid_request", "An early feature and a boolean are required", null)
+      return res.json({ object: "early_features", data: await features.save(change) })
+    } catch (error) {
+      return ctx.handleError(res, error)
+    }
+  })
 
   app.get(
     "/v1/owner/app-config",

@@ -114,9 +114,11 @@ export async function runPostgresTransaction<C extends TransactionClient, T>(
     prepare?: (client: C) => Promise<void>;
     bounds?: PostgresTransactionBounds | undefined;
     liveness?: PostgresTransactionLiveness | undefined;
+    commitInDoubt?: ((cause: unknown) => Error) | undefined;
   } = {}
 ): Promise<T> {
   const { bounds, liveness } = options;
+  const commitInDoubt = options.commitInDoubt ?? liveness?.commitInDoubt;
   const client = bounds ? await acquireWithin(pool, bounds) : await pool.connect();
   let destroy = false;
   // `released` is set when the connection has been handed back or ended; it is released exactly once.
@@ -212,11 +214,11 @@ export async function runPostgresTransaction<C extends TransactionClient, T>(
     await step("commit", () => client.query("COMMIT"));
     return value;
   } catch (err) {
-    if (liveness && commitSent && !commitCertainlyRolledBack(err)) {
+    if (commitInDoubt && commitSent && !commitCertainlyRolledBack(err)) {
       // Whatever our own flags say: the failure of a COMMIT is classified by the evidence in the error alone. The
       // connection is destroyed, never returned to the pool, and the caller is told the outcome is not known.
       destroy = true;
-      throw liveness.commitInDoubt(err);
+      throw commitInDoubt(err);
     }
     // A connection that already timed out, or was ended by the cancel, is not asked again.
     if (!destroy && !released) {

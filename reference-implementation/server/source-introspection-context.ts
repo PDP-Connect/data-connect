@@ -41,6 +41,7 @@ const SUPPLEMENTARY_RIGHT_KEYS = [
   "fields",
   "instance_ids",
   "resources",
+  "sort_field",
   "streams",
   "time_constraint",
 ] as const;
@@ -115,6 +116,7 @@ function resolvedGrantInput(info: JsonObject, pdpp: JsonObject, detail: JsonObje
     ...(detail.selection_preset ? { selection_preset: detail.selection_preset } : {}),
     source,
     source_declaration: pdpp.source_declaration,
+    // detail.streams carry the frozen sort_field through unchanged.
     streams: detail.streams,
     subject: { id: pdpp.subject_id },
     version: pdpp.grant_version ?? "0.1.0",
@@ -135,23 +137,58 @@ function parseGrantedContext(info: JsonObject, pdpp: JsonObject, detail: JsonObj
   }
 }
 
+function bindingKey(stream: unknown, handle: unknown): string {
+  return JSON.stringify([stream, handle]);
+}
+
+/**
+ * The approved streams with each instance named by its stored id. The wire names instances by the app's own handles
+ * (Core 2001), and `pdpp_instance_bindings` is the only map from a handle to a stored instance. A name without a
+ * binding stays as it is: `pairwiseClientReadMap` then refuses the grant, because the bindings do not cover it.
+ */
+function streamsByStoredInstance(info: JsonObject, streams: unknown): unknown {
+  const bindings = info.pdpp_instance_bindings;
+  if (!(Array.isArray(bindings) && Array.isArray(streams))) {
+    return streams;
+  }
+  const storedIds = new Map<string, unknown>();
+  for (const binding of bindings as (JsonObject | null)[]) {
+    storedIds.set(bindingKey(binding?.stream, binding?.instance_id), binding?.rs_instance);
+  }
+  return (streams as (JsonObject | null)[]).map((stream) =>
+    Array.isArray(stream?.instance_ids)
+      ? {
+          ...stream,
+          instance_ids: stream.instance_ids.map((id: unknown) => storedIds.get(bindingKey(stream.name, id)) ?? id),
+        }
+      : stream
+  );
+}
+
 /** Resolve complete client context from one authenticated introspection response. */
 export function resolveSourceIntrospectionContext(value: unknown): JsonObject {
   const info = requireObject(value, "context.rights_missing", "Introspection response");
   const pdpp = requireBindingContext(info);
-  const detail = requireSingleDetail(info);
+  const wireDetail = requireSingleDetail(info);
+  const detail = { ...wireDetail, streams: streamsByStoredInstance(info, wireDetail.streams) };
   const source = requireMatchingSource(detail, pdpp);
   const grant = parseGrantedContext(info, pdpp, detail, source);
   return { ...info, grant };
 }
 
-function requireApprovedStream(value: unknown, streamName: string): ResolvedGrantStream {
+function requireApprovedStream(
+  value: unknown,
+  streamName: string
+): ResolvedGrantStream & { sort_field?: string } {
   const info = requireObject(value, "context.rights_missing", "Resolved authorization context");
   const stream = parseCoreResolvedGrant(info.grant).streams.find((candidate) => candidate.name === streamName);
   return stream ?? fail("context.stream_not_allowed", `Stream '${streamName}' is not approved`);
 }
 
-function enforceSelectors(stream: ResolvedGrantStream, request: SourceReadRequest): void {
+function enforceSelectors(
+  stream: ResolvedGrantStream & { sort_field?: string },
+  request: SourceReadRequest
+): void {
   if (request.instance_id && !stream.instance_ids.includes(request.instance_id)) {
     fail("context.instance_mismatch", "The requested source instance is not approved");
   }
@@ -166,6 +203,26 @@ export function enforceSourceReadRequest(value: unknown, request: SourceReadRequ
   enforceSelectors(stream, request);
 }
 
+/**
+ * The wire answer for a key that covers several grants. Core "Token introspection": one answer carries all the context
+ * the resource side needs, so each grant appears in full as its own element, and each instance binding names the grant
+ * it belongs to (Access extension 5.2). `members` are the grants' own answers, already carrying their bindings.
+ */
+export function projectPackageIntrospectionWireContext(value: unknown, members: readonly unknown[]): JsonObject {
+  const info = requireObject(value, "context.rights_missing", "Introspection response");
+  const answers = members.map(projectSourceIntrospectionWireContext);
+  return {
+    ...info,
+    authorization_details: answers.flatMap((answer) => answer.authorization_details as readonly unknown[]),
+    pdpp_instance_bindings: answers.flatMap((answer) =>
+      ((answer.pdpp_instance_bindings ?? []) as readonly JsonObject[]).map((binding) => ({
+        grant_id: answer.grant_id,
+        ...binding,
+      }))
+    ),
+  };
+}
+
 /** Project the AS-internal grant into the single-rights RFC 7662 wire carrier. */
 export function projectSourceIntrospectionWireContext(value: unknown): JsonObject {
   const info = requireObject(value, "context.rights_missing", "Introspection response");
@@ -174,13 +231,23 @@ export function projectSourceIntrospectionWireContext(value: unknown): JsonObjec
   }
   const grant = parseCoreResolvedGrant(info.grant);
   const {
+    client_visible_grant: clientVisibleGrant,
     grant: _internalGrant,
     grant_trust_signal: relianceRecord,
     ...bindingAndLifecycle
   } = info;
   return {
     ...bindingAndLifecycle,
-    authorization_details: [buildGrantedAuthorizationDetail(grant)],
+    // Core 2001: the same element the app got with its token. This server's own resource side turns the handles
+    // back into stored instances through `pdpp_instance_bindings` (`resolveSourceIntrospectionContext`).
+    authorization_details: [
+      clientVisibleGrant
+        ? {
+            ...buildGrantedAuthorizationDetail(clientVisibleGrant as Parameters<typeof buildGrantedAuthorizationDetail>[0]),
+            grant: clientVisibleGrant,
+          }
+        : buildGrantedAuthorizationDetail(grant),
+    ],
     pdpp: {
       client_id: info.client_id,
       context_kind: "oauth_rar_0_1",

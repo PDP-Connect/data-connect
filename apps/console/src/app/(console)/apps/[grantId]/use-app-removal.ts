@@ -4,8 +4,8 @@ import { useRouter } from "next/navigation";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { useState } from "react";
-import type { AppAccessSourceIdentity } from "../../lib/ref-client.ts";
-import { removeAppAction } from "../remove-app-action.ts";
+import type { AppAccessSourceIdentity, EndingDisposition } from "../../lib/ref-client.ts";
+import { removeAppAction, type RemoveAppInput } from "../remove-app-action.ts";
 
 export type EarlierRemoval =
   | { status: "confirming" | "removing"; words: string; confirmationOpen: boolean }
@@ -43,7 +43,7 @@ export function useAppRemoval(
   }
 
   async function performRemoval(
-    input: Parameters<typeof removeAppAction>[0],
+    input: RemoveAppInput,
     onResult: (result: { ok: boolean; failureReason?: AppAccessRemovalFailure | null }) => void,
   ) {
     setBusy(true);
@@ -56,13 +56,14 @@ export function useAppRemoval(
     onResult(result);
     setBusy(false);
     if (!practice) router.refresh();
+    return "failureReason" in result ? result.failureReason : null;
   }
 
   /** `only` narrows the removal to some of this app's registrations. */
-  async function remove(key: string, source?: AppAccessSourceIdentity, only?: string[]) {
+  async function remove(key: string, disposition: EndingDisposition, shown: readonly string[], source?: AppAccessSourceIdentity, only?: string[]) {
     if (busy) return;
     setError(null);
-    await performRemoval({ client_ids: only ?? clientIds, ...(source ? { source } : {}) }, (result) => {
+    return await performRemoval({ client_ids: only ?? clientIds, shown_grant_ids: shown, pdpp_disposition: disposition, ...(source ? { source } : {}) }, (result) => {
       if (!result.ok) {
         setError({ source: key, reason: result.failureReason ?? "unknown" });
         return;
@@ -83,7 +84,7 @@ export function useAppRemoval(
     });
   }
 
-  async function removeEarlier(clientId: string, words: string, grantIds: readonly string[]) {
+  async function removeEarlier(clientId: string, disposition: EndingDisposition, words: string, grantIds: readonly string[], shown: readonly string[]) {
     if (busy) return;
     const update = (outcome: { status: "removing" } | { status: "removed" } | { status: "failed"; reason: AppAccessRemovalFailure }) => {
       setEarlierRemovals((previous) => {
@@ -95,12 +96,20 @@ export function useAppRemoval(
       });
     };
     update({ status: "removing" });
-    await performRemoval({ client_ids: [clientId] }, (result) => update(result.ok
+    return await performRemoval({ client_ids: [clientId], shown_grant_ids: shown, pdpp_disposition: disposition }, (result) => update(result.ok
       ? { status: "removed" }
       : { status: "failed", reason: result.failureReason ?? "unknown" }));
   }
 
+  function completeReviewedRemoval() {
+    setError(null);
+    setAppQuestion(null);
+    setRemoved((previous) => [...previous, "all"]);
+    router.refresh();
+  }
+
   return {
+    completeReviewedRemoval,
     question, setQuestion, error, removed, busy, remove,
     earlierRemovals, confirmEarlier, cancelEarlier: () => setEarlierRemovals(closeEarlierConfirmations), removeEarlier,
   };

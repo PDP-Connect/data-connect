@@ -173,21 +173,21 @@ test("client live list, client detail read and owner read all carry the grant in
       canonicalConnectorKey(CONNECTOR_ID) ?? CONNECTOR_ID
     );
 
-    // Client live list: every served record carries instance_id.
+    // Client live list: every served record carries the token's handle for the instance, never the stored id.
+    const clientHandle = await instanceHandle(asUrl, clientToken, expectedInstanceId);
+    assert.notEqual(clientHandle, expectedInstanceId);
     const clientList = await fetchJson(`${listPath}?limit=10`, clientAuth);
     assert.equal(clientList.status, 200, JSON.stringify(clientList.body));
     assert.equal(recordsOf(clientList.body).length, 2);
     for (const record of recordsOf(clientList.body)) {
       assert.equal(
         record.instance_id,
-        expectedInstanceId,
-        `client list record ${record.id} carries the grant instance_id: ${JSON.stringify(record)}`
+        clientHandle,
+        `client list record ${record.id} carries the token's instance handle: ${JSON.stringify(record)}`
       );
     }
 
-    // Client detail read: the single record carries the token's handle for that instance, never the stored id.
-    const clientHandle = await instanceHandle(asUrl, clientToken, expectedInstanceId);
-    assert.notEqual(clientHandle, expectedInstanceId);
+    // Client detail read: the single record carries the same handle.
     const clientOne = await fetchJson(`${listPath}/repo-1`, clientAuth);
     assert.equal(clientOne.status, 200, JSON.stringify(clientOne.body));
     assert.equal(
@@ -196,15 +196,17 @@ test("client live list, client detail read and owner read all carry the grant in
       `client detail record carries the token's instance handle: ${JSON.stringify(clientOne.body)}`
     );
 
-    // Owner read: owner responses get the same value.
+    // Owner read: rows carry the handle that introspection gives this owner, never the stored id.
+    const ownerHandle = await instanceHandle(asUrl, ownerToken, expectedInstanceId);
+    assert.notEqual(ownerHandle, expectedInstanceId);
     const ownerList = await fetchJson(`${listPath}?limit=10&${ownerScope}`, ownerAuth);
     assert.equal(ownerList.status, 200, JSON.stringify(ownerList.body));
     assert.equal(recordsOf(ownerList.body).length, 2);
     for (const record of recordsOf(ownerList.body)) {
       assert.equal(
         record.instance_id,
-        expectedInstanceId,
-        `owner list record ${record.id} carries the grant instance_id: ${JSON.stringify(record)}`
+        ownerHandle,
+        `owner list record ${record.id} carries the owner's handle: ${JSON.stringify(record)}`
       );
     }
   } finally {

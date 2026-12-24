@@ -33,6 +33,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/accepted-provider-native-consent.test.ts",
   "test/acknowledged-loss-store-postgres.test.ts",
   "test/connector-auto-update-state-postgres.test.ts",
+  // Evaluates the grant time-range SQL expression on a seeded row; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/grant-time-range-values.test.ts",
   // Seeds connections and records as a fixture for the person filter on explore reads, not schema bootstrap.
   "test/person-scope.test.ts",
   // Reads the finished schema to check the person-scope table classification; the template is that same schema.
@@ -44,6 +46,9 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/agent-connect-absent-only-expiry.test.ts",
   // Application queries use seeded storage; none of these tests exercise schema bootstrap.
   "test/app-access.test.ts",
+  "test/app-ending-disposition-postgres.test.ts",
+  "test/consent-account-choice.test.ts",
+  "test/package-ending-by-grant-ids.test.ts",
   "test/app-history.test.ts",
   "test/app-looked-at.test.ts",
   // The dry-run store is read against a fixture database to show it cannot write; not schema bootstrap.
@@ -53,7 +58,10 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/home-reads-combination-index.test.ts",
   // Lists seeded records before and after the background index build; the build is not part of schema bootstrap.
   "test/records-list-order-index.test.ts",
+  // Sends changed copies of seeded records; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/append-only-records.test.ts",
   "test/ref-app-history.test.ts",
+  "test/grant-consent-storage.test.ts",
   // Run-list pagination over seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
   "test/ref-spine-correlations-status-pagination.test.ts",
   "test/sync-history.test.ts",
@@ -70,6 +78,9 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/auth-consent-device-postgres-path.test.ts",
   // Uses Postgres as a fixture for process-kill recovery of auth rows, not as the subject of schema bootstrap.
   "test/auth-kill-boundaries.test.ts",
+  // Puts older rows into a finished schema and opens it again; the row upgrades are the subject, not schema bootstrap.
+  "test/grant-required-fields-upgrade.test.ts",
+  "test/stored-access-tokens.test.ts",
   // Uses Postgres as a fixture for process-kill recovery of revocation cascades, not as the subject of schema bootstrap.
   "test/auth-revocation-atomicity.test.ts",
   // Uses Postgres as a fixture for grant end-date enforcement over refresh and introspection, not as the subject of schema bootstrap.
@@ -95,6 +106,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/connector-attention-store.test.ts",
   // Exercises install, lock and post-install repair behavior over seeded data, not schema bootstrap.
   "test/connector-install-postgres.test.ts",
+  "test/connector-lifecycle-lock-pool-bound.test.ts",
   // Install-to-registry journey over a fresh database: Postgres is a fixture for registration and reuse, not schema bootstrap.
   "test/connector-install-registry-integration.test.ts",
   "test/connector-install-sql-persistence.test.ts",
@@ -170,10 +182,12 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/owner-device-approval-atomicity.test.ts",
   // Exercises the per-owner code-guess budget on a seeded database, not schema bootstrap.
   "test/owner-device-code-guess-budget.test.ts",
+  "test/owner-ending-storage-postgres.test.ts",
   "test/owner-password-verifier.test.ts",
   "test/owner-session.test.ts",
   "test/owner-token-malformed-expiry.test.ts",
   "test/pairwise-as-context.test.ts",
+  "test/pairwise-renamed-source-authority.test.ts",
   "test/physical-footprint-helper.test.ts",
   "test/polyfill-manifest-reconcile-bounded-work-postgres.test.ts",
   "test/postgres-bulk-lane-isolation.test.ts",
@@ -225,6 +239,12 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/record-reset-generation-checkpoint.test.ts",
   "test/record-version-stats.test.ts",
   "test/record-window-count-parity.test.ts",
+  // Reads seeded records under different session time zones; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/records-time-constraint-session-zone.test.ts",
+  // Reads seeded records under different session time zones and DateStyles; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/records-time-constraint-type-and-leap.test.ts",
+  // Uses PostgreSQL as a fixture for the pushed request_uri claim, not for schema bootstrap.
+  "test/par-standard-request.test.ts",
   // Reads approval rows and registered clients from seeded storage, not schema bootstrap.
   "test/ref-approvals-list-client-identity.test.ts",
   "test/records-delete-postgres-routing.test.ts",
@@ -322,6 +342,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
  * inventory test for the fail-closed check.
  */
 export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
+  // Exercises the real bootstrap trigger and online-index DDL on a fresh schema: the bootstrap is the subject.
+  "test/postgres-bootstrap-online-ddl-live-postgres.test.ts",
   // Lock-order and family-lock authority: the deadlock cannot be shown on a schema cloned from a template.
   "test/access-family-lock.test.ts",
   "test/access-lock-order.test.ts",
@@ -344,6 +366,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/owner-show-on-today-app-read.test.ts",
   // Fences issuance writers while the cutover migration snapshots source tables.
   "test/issuance-cutover.test.ts",
+  // Closes and bootstraps the database again to prove that lifecycle history and credentials survive a restart.
+  "test/grant-lifecycle-storage-postgres.test.ts",
   // Two migration cases need cold schemas: legacy-column rebootstrap and the collection-revision upgrade.
   "test/local-device-coverage-revision-atomicity.test.ts",
   // Drops the wrong_attempts column and re-bootstraps to prove a database from before the column gains it.
@@ -352,6 +376,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/manual-import-set-lifecycle.test.ts",
   // Runs source removal and receipt reuse through a complete server on a fresh database.
   "test/manual-upload-draft-connection-route.test.ts",
+  // Moves a SQLite database into an empty PostgreSQL one; the move builds the schema.
+  "test/migrate-storage-records-renamed.test.ts",
   // Reopens a managed desktop's database after People enrollment; startup and restart are under test.
   "test/desktop-startup-identity.test.ts",
   // Reopens old identity schemas and exercises migration rollback and recovery.
@@ -365,12 +391,15 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/postgres-derived-index-maintenance.test.ts",
   "test/postgres-hnsw-postlisten.test.ts",
   "test/postgres-run-history-index-maintenance.test.ts",
+  "test/postgres-semantic-startup-proof.test.ts",
   // Boots the real server entry point and the storage bootstrap on an unmarked, empty database.
   "test/postgres-process-role-guard.test.ts",
   "test/postgres-orphan-blob-reclaim.test.ts",
   "test/postgres-record-index-bootstrap.test.ts",
   "test/postgres-record-index-idempotency-oracle.test.ts",
   "test/postgres-record-index-repair-oracle.test.ts",
+  // Rebuilds the semantic table into its legacy key layout, then reruns the cutover and bootstrap.
+  "test/postgres-semantic-c-key-cutover.test.ts",
   "test/postgres-semantic-pgvector.test.ts",
   // Verifies scope-index bootstrap identity and replacement of a bad definition.
   "test/postgres-semantic-scope-index-idempotence.test.ts",
@@ -412,7 +441,6 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
 ];
 
 const ELIGIBLE_SET = new Set(POSTGRES_TEMPLATE_ELIGIBLE_FILES);
-const COLD_REQUIRED_SET = new Set(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES);
 
 /** Normalize an absolute or relative filesystem path to its `test/...`-rooted repository-relative form. */
 function toTestRelativePath(rawPath: string): string {
@@ -441,8 +469,4 @@ export function isPostgresTemplateEligibleFilePath(filePath: string): boolean {
  */
 export function currentTestFileIsPostgresTemplateEligible(argv1: string | undefined = process.argv[1]): boolean {
   return argv1 !== undefined && isPostgresTemplateEligibleFilePath(argv1);
-}
-
-export function isPostgresTemplateColdRequired(relativePath: string): boolean {
-  return COLD_REQUIRED_SET.has(relativePath);
 }

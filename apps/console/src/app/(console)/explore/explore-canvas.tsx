@@ -23,7 +23,7 @@
  * `data.descriptor` (the typed set-descriptor). The presentation layer reads the
  * descriptor; it never invents a completeness claim the descriptor does not
  * permit. The count line uses the exact total only for the current scope
- * (`exactCountIsCurrent`); the search header label comes straight
+ * (`scopeCount`); the search header label comes straight
  * from `feedHeaderLabel(descriptor)`; the exhaustive "Browse all matching
  * records" door appears only for descriptors that can page to the end.
  *
@@ -51,7 +51,7 @@ import { FilterPill } from "../components/filter-pill.tsx";
 import { RecordRow, RecordRunRow } from "../components/record-row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { newRecordsBadge } from "../components/views/home-copy.ts";
-import { Search } from "lucide-react";
+import { ChevronDown, ChevronRight, Search } from "lucide-react";
 import {
   IcDialog,
   IcDialogBackdrop,
@@ -170,7 +170,6 @@ import {
 import { useOwnerPreferencesScope } from "../components/owner-account-context.ts";
 import { OverTimeChart } from "./over-time-chart.tsx";
 import {
-  exploreAccountLabel,
   exploreSourceName,
   exploreCountLine,
   exploreDataSourceRows,
@@ -534,7 +533,7 @@ function passesClientFilter(
   serverFilterableFields: ReadonlySet<string>
 ): boolean {
   if (parsed.role) {
-    const author = entry.preview?.author?.toLowerCase() ?? "";
+    const author = (entry.preview?.actorFilterValue ?? entry.preview?.author)?.toLowerCase() ?? "";
     if (!author.includes(parsed.role)) {
       return false;
     }
@@ -1624,9 +1623,9 @@ function StreamSeeAllLink({
  * The number beside the chosen kind: the heading's own exact total once it has arrived (one read,
  * so the two can never differ), a dot-dot-dot while it is on its way, and "N so far" when it is not known.
  */
-export function KindFacetCount({ loaded, total }: { loaded: number; total: Promise<number | null> }) {
+export function KindFacetCount({ loaded = 0, total }: { loaded?: number; total: number | Promise<number | null> }) {
   const { language } = usePersonDate();
-  const text = exploreKindFacetCount({ loaded, total: use(total), language });
+  const text = exploreKindFacetCount({ loaded, total: typeof total === "number" ? total : use(total), language });
   return text === null ? null : <span className="rr-x-facet__n">{text}</span>;
 }
 
@@ -1634,6 +1633,8 @@ export function FacetRow({
   countNode,
   leading,
   label,
+  sourceAccount,
+  disclosure,
   mono,
   on,
   excluded,
@@ -1645,6 +1646,8 @@ export function FacetRow({
   countNode?: ReactNode;
   leading?: ReactNode;
   label: string;
+  sourceAccount?: { name: string; account: string };
+  disclosure?: ReactNode;
   mono?: boolean;
   on: boolean;
   excluded: boolean;
@@ -1652,6 +1655,7 @@ export function FacetRow({
   onToggle: () => void;
   onToggleExclude: () => void;
 }) {
+  const exclusion = excluded ? "Excluded" : "Exclude";
   return (
     <div className={["rr-x-facet-row", excluded ? "is-excluded" : ""].filter(Boolean).join(" ")}>
       <button
@@ -1665,7 +1669,12 @@ export function FacetRow({
           title={label}
         >
           {leading}
-          <span className="rr-x-facet__label">{label}</span>
+          {sourceAccount ? (
+            <span className="rr-x-facet__identity">
+              <span className="rr-x-facet__title">{sourceAccount.name}</span>
+              <span className="rr-x-facet__account">{sourceAccount.account}</span>
+            </span>
+          ) : <span className="rr-x-facet__label">{label}</span>}
         </span>
         {/* The selected row carries a check as well as a background, so a row
             reads plainly as an on/off toggle (explore brief decision 3). */}
@@ -1675,15 +1684,16 @@ export function FacetRow({
           <span className="rr-x-facet__n">{count.toLocaleString()}</span>
         ) : null)}
       </button>
+      {disclosure}
       <button
-        aria-label={excluded ? `Stop excluding ${label}` : `Exclude ${label} (is not)`}
+        aria-label={`${exclusion} ${label}`}
         aria-pressed={excluded}
         className={["rr-x-facet-not", excluded ? "is-on" : ""].filter(Boolean).join(" ")}
         onClick={onToggleExclude}
-        title={excluded ? "Excluding — click to stop" : "Exclude (is not)"}
+        title={excluded ? `Stop excluding ${label}` : `Exclude ${label}`}
         type="button"
       >
-        ⊘
+        {exclusion}
       </button>
     </div>
   );
@@ -1723,13 +1733,21 @@ function connectionsFacetRestartHref(explorePath: string): string {
   return qs ? `${explorePath}?${qs}` : explorePath;
 }
 
+function exploreSourceAccount(label: string) {
+  // The shared name joins the service and account with a middle dot. Older labels used a dash.
+  const [name, ...account] = label.split(" · ");
+  if (name && account.length) return { name, account: account.join(" · ") };
+  const match = /^(.+?) — (.+)$|^(.+?) - (\S+@\S+)$/.exec(label);
+  return match ? { name: match[1] ?? match[3] ?? label, account: match[2] ?? match[4] ?? "" } : undefined;
+}
+
 export function ConnectionFacets({
   connectorIcons,
   connections,
   groups,
   selected,
   excluded,
-  countFor,
+  sourceTotal,
   onToggle,
   onToggleExclude,
   onToggleStream,
@@ -1743,13 +1761,14 @@ export function ConnectionFacets({
   groups: readonly SourceStreamGroup[];
   selected: readonly string[];
   excluded: readonly string[];
-  countFor: (connectionId: string) => number;
+  sourceTotal?: { connectionId: string; total: number | Promise<number | null> } | undefined;
   onToggle: (connectionId: string) => void;
   onToggleExclude: (connectionId: string) => void;
   onToggleStream: (stream: string) => void;
   onToggleExcludeStream: (stream: string) => void;
 }) {
   const [filter, setFilter] = useState("");
+  const [openConnectionId, setOpenConnectionId] = useState<string | null>(null);
   const query = filter.trim().toLowerCase();
   const rows = exploreDataSourceRows(connections, groups);
   const visibleRows = rows.filter(({ connection, kinds }) => {
@@ -1764,7 +1783,7 @@ export function ConnectionFacets({
     <div className="rr-x-facets" id="explore-data-sources">
       <span className="rr-x-facets__label">Data sources</span>
       {connections.length > 10 || kindCount > 8 ? (
-        <input
+        <IcInput
           aria-label="Filter data sources and types of data"
           className="rr-x-facets__search"
           onChange={(event) => setFilter(event.target.value)}
@@ -1774,18 +1793,39 @@ export function ConnectionFacets({
         />
       ) : null}
       <div className="rr-x-facets__scroll">
-        {visibleRows.map(({ connection, kinds }) => (
+        {visibleRows.map(({ connection, kinds }) => {
+          const expanded = openConnectionId === connection.connectionId;
+          return (
             <div className="rr-x-source-entry" key={connection.connectionId}>
               <FacetRow
-                count={countFor(connection.connectionId)}
+                count={null}
+                countNode={sourceTotal?.connectionId === connection.connectionId ? (
+                  <Suspense fallback={null}><KindFacetCount total={sourceTotal.total} /></Suspense>
+                ) : undefined}
+                disclosure={kinds.length > 0 ? (
+                  <button
+                    aria-expanded={expanded}
+                    aria-label={`${expanded ? "Hide" : "Show"} types of data for ${connection.displayName}`}
+                    className="rr-x-source-disclosure"
+                    onClick={() => setOpenConnectionId(expanded ? null : connection.connectionId)}
+                    title={`${expanded ? "Hide" : "Show"} types of data for ${connection.displayName}`}
+                    type="button"
+                  >
+                    {expanded ? <ChevronDown aria-hidden="true" className="rr-x-source-disclosure__chevron" /> : <ChevronRight aria-hidden="true" className="rr-x-source-disclosure__chevron" />}
+                  </button>
+                ) : undefined}
                 excluded={excluded.includes(connection.connectionId)}
                 label={connection.displayName}
                 leading={<ConnectorMark connectorId={connection.connectorId} icon={connectorIcons[connection.connectorId]} name={connection.displayName} />}
                 on={selected.includes(connection.connectionId)}
-                onToggle={() => onToggle(connection.connectionId)}
+                onToggle={() => {
+                  setOpenConnectionId(kinds.length > 0 ? connection.connectionId : null);
+                  onToggle(connection.connectionId);
+                }}
                 onToggleExclude={() => onToggleExclude(connection.connectionId)}
+                sourceAccount={connection.sourceAccount ?? exploreSourceAccount(connection.displayName)}
               />
-              {kinds.length ? (
+              {expanded && kinds.length > 0 ? (
                 <div className="rr-x-source-group">
                   <span className="rr-g-second">{kinds.length === 1 ? "1 type of data" : `${kinds.length} types of data`}</span>
                   <div className="rr-x-source-group__body">
@@ -1811,7 +1851,8 @@ export function ConnectionFacets({
                 </div>
               ) : null}
             </div>
-        ))}
+          );
+        })}
         {connections.length > 0 && visibleRows.length === 0 ? <span className="rr-x-facets__note">No matching data sources or types of data. Try a different search.</span> : null}
         {connections.length === 0 ? <span className="rr-x-facets__note">{NO_DATA_SOURCES_YET}</span> : null}
       </div>
@@ -1821,13 +1862,12 @@ export function ConnectionFacets({
 
 // ─── Feed row ─────────────────────────────────────────────────────
 
-/** What every row's second line needs to know about the page: a kind is chosen; which sources have several accounts. */
-const ExploreRowContext = createContext<{ kindChosen: boolean; kindOf: KindLabeler; language: string; multiAccountConnectors: ReadonlySet<string>; singleSource: boolean; zone: ViewerTimeZone }>({
+/** The visible filters and time settings shared by the feed's rows. */
+const ExploreRowContext = createContext<{ kindChosen: boolean; kindOf: KindLabeler; language: string; singleSource: boolean; zone: ViewerTimeZone }>({
   kindChosen: false,
   kindOf: (stream) => exploreKindLabel(stream),
   language: DEFAULT_LANGUAGE,
   singleSource: false,
-  multiAccountConnectors: new Set(),
   zone: 0,
 });
 
@@ -1840,6 +1880,7 @@ function FeedRow({
   onOpenFull,
   onClearSelection,
   onArrow,
+  underDayHeading = true,
 }: {
   connectorIcons: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
   entry: ExplorerFeedEntry;
@@ -1849,13 +1890,11 @@ function FeedRow({
   onOpenFull: () => void;
   onClearSelection: () => void;
   onArrow: (direction: -1 | 1) => void;
+  underDayHeading?: boolean;
 }) {
-  const { kindChosen, multiAccountConnectors, singleSource, zone } = useContext(ExploreRowContext);
+  const { kindChosen, singleSource, zone } = useContext(ExploreRowContext);
   const { language } = usePersonDate();
-  const account = multiAccountConnectors.has(entry.connectorId)
-    ? ([entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · ") || null)
-    : null;
-  return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideSource={singleSource} language={language} now={useExploreNow()} zone={zone} />;
+  return <RecordRow account={exploreSourceName(entry)} entry={entry} hideKind={kindChosen} hideSource={singleSource} language={language} now={useExploreNow()} underDayHeading={underDayHeading} zone={zone} />;
 }
 
 /** A run of records that would all read the same date fallback, drawn as one row. */
@@ -1866,7 +1905,7 @@ function FeedRunRow({ run, label, selectedPeekParam, children }: { run: readonly
   const [first] = run;
   if (!first) return null;
   return (
-    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={singleSource ? dateFallbackRunLabel(run, language, null, kindOf) : label} language={language} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={exploreSourceName(first)}>
+    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={singleSource ? dateFallbackRunLabel(run, language, null, kindOf) : label} language={language} now={now} zone={zone} underDayHeading open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={exploreSourceName(first)}>
       {children}
     </RecordRunRow>
   );
@@ -2148,6 +2187,7 @@ function FeedDays({
   onClearSelection,
   recordsBasePath,
   selectedPeekParam,
+  rankedEntries,
   zeroResultsProps,
 }: {
   connectorIcons: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
@@ -2163,6 +2203,7 @@ function FeedDays({
   onClearSelection: () => void;
   recordsBasePath: string;
   selectedPeekParam: string | null;
+  rankedEntries?: readonly ExplorerFeedEntry[] | undefined;
   zeroResultsProps?: {
     loadedCount: number;
     explorePath: string;
@@ -2181,6 +2222,24 @@ function FeedDays({
   };
 }) {
   const { kindChosen, kindOf, language } = useContext(ExploreRowContext);
+  const renderEntry = (entry: ExplorerFeedEntry) => {
+    const param = explorerPeekParam(entry);
+    return (
+      <FeedRow
+        connectorIcons={connectorIcons}
+        entry={entry}
+        key={param}
+        onArrow={(direction) => onMoveSelection(param, direction)}
+        onClearSelection={onClearSelection}
+        onOpenFull={() => onOpenRecord(entry)}
+        onSelect={() => onSelectRecord(entry)}
+        recordsBasePath={recordsBasePath}
+        selected={param === selectedPeekParam}
+        underDayHeading={rankedEntries === undefined}
+      />
+    );
+  };
+  if (rankedEntries?.length) return <>{rankedEntries.map(renderEntry)}</>;
   if (dayGroups.length === 0) {
     const state = zeroResultsProps?.exploreState;
     const hasFilters = Boolean(
@@ -2218,22 +2277,6 @@ function FeedDays({
       </div>
     );
   }
-  const renderEntry = (entry: ExplorerFeedEntry) => {
-    const param = explorerPeekParam(entry);
-    return (
-      <FeedRow
-        connectorIcons={connectorIcons}
-        entry={entry}
-        key={param}
-        onArrow={(direction) => onMoveSelection(param, direction)}
-        onClearSelection={onClearSelection}
-        onOpenFull={() => onOpenRecord(entry)}
-        onSelect={() => onSelectRecord(entry)}
-        recordsBasePath={recordsBasePath}
-        selected={param === selectedPeekParam}
-      />
-    );
-  };
   return (
     <>
       {dayGroups.map((g) => {
@@ -2292,6 +2335,20 @@ function FeedDays({
 // art: docs/research/explore-future-dated-records-prior-art-2026-06-21.md
 // (YNAB "Pending", Stripe/Gmail "Scheduled", Things/Todoist "Upcoming").
 
+function useSlowLoadMore(active: boolean): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    const timer = setTimeout(() => setSlow(true), 5_000);
+    // Each new load starts fresh: the old one's slow flag clears when it ends.
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [active]);
+  return active && slow;
+}
+
 function UpcomingSection({
   connectorIcons,
   upcoming,
@@ -2346,6 +2403,7 @@ function UpcomingSection({
   // window remains, the expanded body offers a load-more that walks to exhaustion —
   // so every one of the N records is reachable, never a capped head.
   const loadMorePending = isPending && pendingKind === "loadmore";
+  const slow = useSlowLoadMore(loadMorePending);
   const visibleDays = showAllDays ? upcoming : upcoming.slice(0, UPCOMING_PREVIEW_DAYS);
   const hiddenDayCount = upcoming.length - visibleDays.length;
   return (
@@ -2356,9 +2414,7 @@ function UpcomingSection({
         onClick={() => setExpanded((v) => !v)}
         type="button"
       >
-        <span aria-hidden className="rr-x-upcoming__chevron">
-          {expanded ? "▾" : "▸"}
-        </span>
+        {expanded ? <ChevronDown aria-hidden="true" className="rr-x-upcoming__chevron" /> : <ChevronRight aria-hidden="true" className="rr-x-upcoming__chevron" />}
         <span className="rr-x-upcoming__count">{label}</span>
       </button>
       {expanded ? (
@@ -2408,7 +2464,7 @@ function UpcomingSection({
                 onClick={onLoadMore}
                 type="button"
               >
-                {loadMorePending ? "Loading…" : "Load more upcoming ↓"}
+                {loadMoreLabel("Load more upcoming ↓", isPending, pendingKind, slow)}
               </button>
             </div>
           ) : null}
@@ -2476,6 +2532,7 @@ function FeedBody({
   /** Walk the Upcoming (future) projection one page further (count==reachability). */
   onLoadMoreUpcoming: (cursor: string | null) => void;
 }) {
+  const slowLoadMore = useSlowLoadMore(isLoadMorePending(isPending, pendingKind));
   // The SERVER owns the past/future split: it excludes future-dated records from
   // the main feed (visibleFeed) and returns them as a separate Upcoming projection
   // (data.upcoming) with a true total (data.upcomingTotal). The client renders what
@@ -2489,27 +2546,23 @@ function FeedBody({
   const now = useExploreNow();
   const zone = useViewerTimeZone(dayZone);
   const { language } = usePersonDate();
-  const past = useMemo(
-    () => (kindChosen ? groupFeedDaysNoBursts([...visibleFeed], now, zone, language) : groupFeedWithBursts([...visibleFeed], now, zone, language)),
-    [kindChosen, now, visibleFeed, zone, language]
-  );
-  const rowContext = useMemo(() => {
-    const perConnector = new Map<string, number>();
-    for (const connection of data.connections) {
-      perConnector.set(connection.connectorId, (perConnector.get(connection.connectorId) ?? 0) + 1);
-    }
-    return {
-      kindChosen,
-      kindOf: kindLabeler(data.connections),
-      language,
-      multiAccountConnectors: new Set([...perConnector].filter(([, count]) => count > 1).map(([connectorId]) => connectorId)),
-      singleSource: oneChosenSourceShown(data.selectedConnectionIds, [...data.feed, ...data.upcoming]),
-      zone,
-    };
-  }, [data.connections, data.feed, data.selectedConnectionIds, data.upcoming, kindChosen, language, zone]);
+  // Grouping by date would move a lower-ranked result ahead of a better match.
+  const rankedResults = data.fromSearch && data.searchSort !== "recent";
+  const past = useMemo(() => {
+    if (rankedResults) return [];
+    const group = kindChosen ? groupFeedDaysNoBursts : groupFeedWithBursts;
+    return group(visibleFeed, now, zone, language);
+  }, [kindChosen, now, visibleFeed, zone, language, rankedResults]);
+  const rowContext = useMemo(() => ({
+    kindChosen,
+    kindOf: kindLabeler(data.connections),
+    language,
+    singleSource: oneChosenSourceShown(data.selectedConnectionIds, [...data.feed, ...data.upcoming]),
+    zone,
+  }), [data.connections, data.feed, data.selectedConnectionIds, data.upcoming, kindChosen, language, zone]);
   // Upcoming is ALREADY a collapsed disclosure — render its loaded records as a flat
   // day-bucketed list, NOT a second burst-collapse layer (the double-"expand" clunk).
-  const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone, language), [data.upcoming, now, zone, language]);
+  const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone, language, "soonest"), [data.upcoming, now, zone, language]);
   const upcomingCount = data.upcomingTotal;
   const loadMoreCursor =
     descriptorHasMore(data.descriptor) && descriptorNextCursor(data.descriptor)
@@ -2560,6 +2613,7 @@ function FeedBody({
         chipsPresent={chipsPresent}
         connectorIcons={connectorIcons}
         dayGroups={past}
+        rankedEntries={rankedResults ? visibleFeed : undefined}
         expandedBursts={expandedBursts}
         onClearAll={onClearAll}
         onClearSelection={onClearSelection}
@@ -2630,7 +2684,7 @@ function FeedBody({
               so hidden from assistive tech — the button's busy label carries the
               accessible signal. Shown only for a Load-more push specifically. */}
           {isLoadMorePending(isPending, pendingKind) ? <span aria-hidden className="rr-x-loadmore__spinner" /> : null}
-          {loadMoreLabel(loadMoreRestingLabel(data.descriptor.kind), isPending, pendingKind)}
+          {loadMoreLabel(loadMoreRestingLabel(data.descriptor.kind), isPending, pendingKind, slowLoadMore)}
         </button>
       ) : null}
     </div>
@@ -2969,24 +3023,6 @@ export function ExploreCanvas({
 
   const showTimeSort = canShowTimeSort(data);
 
-  // Facet counts: reactive over the CURRENTLY VISIBLE feed, ignoring the
-  // facet's own axis. These are row counts for the currently loaded window.
-  const countForConnection = useCallback(
-    (connectionId: string) => {
-      const streamSel = new Set(selectedStreams);
-      return data.feed.filter((e) => {
-        if (!passesClientFilter(e, parsed, serverFilterableFields)) {
-          return false;
-        }
-        if (streamSel.size > 0 && !streamSel.has(e.stream)) {
-          return false;
-        }
-        return e.connectionId === connectionId;
-      }).length;
-    },
-    [data.feed, selectedStreams, parsed, serverFilterableFields]
-  );
-
   // Stream facet: instance-true when exactly one connection is selected. Still
   // used by the record-id jump (open directly when scoped to one connection).
   const scopedConnection = useMemo(() => {
@@ -3030,17 +3066,6 @@ export function ExploreCanvas({
       }
     }
     return [...seen];
-  }, [streamGroups]);
-
-  // Per-connection and per-stream record counts derived from the loaded window —
-  // threaded into typeahead suggestions as honest count badges. Only present when
-  // the server provided the data (derived from streamGroups); never fabricated.
-  const connectionCounts = useMemo<ReadonlyMap<string, number>>(() => {
-    const m = new Map<string, number>();
-    for (const g of streamGroups) {
-      m.set(g.connectionId, g.loadedTotal);
-    }
-    return m;
   }, [streamGroups]);
 
   const streamCountsMap = useMemo<ReadonlyMap<string, number>>(() => {
@@ -3408,13 +3433,17 @@ export function ExploreCanvas({
     data.activitySummary?.source === "exact_window" && typeof data.activitySummary.total === "number"
       ? data.activitySummary.total
       : null;
-  // THE LOCAL-SLICE HONESTY GATE: "Showing N of M complete" may render only when
-  // there is a server-true total AND no Explore-only local filter (text / date /
-  // local operator) is narrowing the view. An Explore-only slice has no
-  // server-true total, so it can never claim completeness — the descriptor that
-  // backs `exactTotal` (filtered_exact / exact whole-window) is structurally
-  // unreachable for the local-slice case.
-  const exactCountIsCurrent = exactTotal !== null && !unsupportedFullStreamState;
+  // A server count covers the committed date window. Client-only predicates can narrow
+  // the rows as the person types, so neither exact source of counts covers that slice.
+  const scopeCount = clientSide ? null : exactTotal;
+  const scopeKindTotal = clientSide || data.query.trim() ? null : kindTotal;
+  const committedSource = data.selectedConnectionIds.length === 1 ? data.selectedConnectionIds[0] : undefined;
+  const sourceTotal = !isPending && committedSource && selectedConnectionIds.length === 1 &&
+    selectedConnectionIds[0] === committedSource
+    ? scopeCount ?? scopeKindTotal : null;
+  const connectionCounts = useMemo<ReadonlyMap<string, number>>(() =>
+    committedSource && typeof sourceTotal === "number" ? new Map([[committedSource, sourceTotal]]) : new Map(),
+  [committedSource, sourceTotal]);
   const serverExactFilters = useMemo(
     () => committedParsed.fields.filter((field) => serverFilterableFields.has(field.key.toLowerCase())),
     [committedParsed.fields, serverFilterableFields]
@@ -3503,8 +3532,8 @@ export function ExploreCanvas({
             connectorIcons={connectorIcons}
             connections={data.connections}
             groups={streamGroups}
-            kindTotal={data.query.trim() === "" ? kindTotal : null}
-            countFor={countForConnection}
+            kindTotal={scopeKindTotal}
+            sourceTotal={committedSource && sourceTotal !== null ? { connectionId: committedSource, total: sourceTotal } : undefined}
             excluded={excludeConnectionIds}
             onToggle={toggleConnection}
             onToggleExclude={toggleExcludeConnection}
@@ -3590,8 +3619,8 @@ export function ExploreCanvas({
             title (the single h1) is the ListPage head around this canvas (page.tsx). */}
         {feedStateOnly ? null : (
           <ExploreScopeLine
-            countLine={exactCountIsCurrent && exactTotal !== null ? exploreCountLine({ exactTotal, pageCount: visibleFeed.length }) : null}
-            kindTotal={data.query.trim() === "" ? kindTotal : null}
+            countLine={scopeCount !== null ? exploreCountLine({ exactTotal: scopeCount, pageCount: visibleFeed.length, language }) : null}
+            kindTotal={scopeKindTotal}
             onClear={clearScope}
             scopeWords={exploreScopeWords({
               connections: data.connections,

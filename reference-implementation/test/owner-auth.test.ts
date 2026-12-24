@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
+import { accessTokenFor } from "../server/stores/access-token-store.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { NEW_PASSWORD_MIN_LENGTH, NEW_PASSWORD_TOO_SHORT } from "@pdpp/display/new-password";
@@ -173,7 +175,7 @@ async function startPendingConsent(
           purpose_code: "https://pdpp.dev/purpose/test",
           purpose_description: "test",
           source: { id: SPOTIFY_MANIFEST.connector_id, kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
           type: "https://pdpp.dev/data-access",
         },
       ],
@@ -1484,7 +1486,7 @@ test("owner-auth: session inventory lists revocable devices and owner device-flo
       .prepare(
         "INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at) VALUES(?, NULL, ?, ?, 'owner', ?)"
       )
-      .run(tokenValue, OWNER_SUBJECT_ID, "inventory-test-client", new Date(Date.now() + 60_000).toISOString());
+      .run(accessTokenIdOf(tokenValue), OWNER_SUBJECT_ID, "inventory-test-client", new Date(Date.now() + 60_000).toISOString());
 
     const list = await fetchJson(`${asUrl}/owner/sessions`, {
       headers: { Accept: "application/json", Cookie: first.cookie },
@@ -1529,7 +1531,7 @@ test("owner-auth: session inventory lists revocable devices and owner device-flo
     });
     assert.equal(revokedBearer.status, 204);
     assert.equal(
-      getDb().prepare("SELECT revoked FROM tokens WHERE token_id = ?").get<{ revoked: number }>(tokenValue)?.revoked,
+      getDb().prepare("SELECT revoked FROM tokens WHERE token_id = ?").get<{ revoked: number }>(accessTokenIdOf(tokenValue))?.revoked,
       1
     );
 
@@ -1784,8 +1786,8 @@ test("owner-device approval is fenced against app-password rotation", async () =
         const approved = getDb()
           .prepare("SELECT token_id FROM owner_device_auth WHERE device_code = ?")
           .get<{ token_id: string | null }>(deviceCode);
-        const tokenId = approved?.token_id;
-        assert.ok(tokenId);
+        assert.ok(approved?.token_id);
+        const tokenId = await accessTokenFor(approved.token_id);
         assert.equal((await introspect(tokenId)).active, true);
 
         const nextVerifier = await createOwnerPasswordVerifier("final owner device password");

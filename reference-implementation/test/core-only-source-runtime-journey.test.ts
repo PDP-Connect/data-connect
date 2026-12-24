@@ -96,7 +96,7 @@ test("Core-only connector validates, renders retained consent, issues a grant, a
       instance_ids: [INSTANCE_A],
       name: "issues",
       resources: ["issue-1"],
-      time_constraint: { field: "updated_at", since: "2026-01-01T00:00:00Z" },
+      time_constraint: { field: "updated_at", since: "2026-01-01T00:00:00Z", type: "date-time" },
     },
   ]);
 
@@ -110,8 +110,7 @@ test("Core-only connector validates, renders retained consent, issues a grant, a
         eligibleInstanceIdsByStream: { issues: [INSTANCE_B] },
         streams: consent.resolvedStreams,
       }),
-    (error: unknown) =>
-      error instanceof CoreSourceAuthorizationError && error.code === "source.authorization_details_invalid"
+    (error: unknown) => error instanceof CoreSourceAuthorizationError && error.code === "access_denied"
   );
 
   const grant = materializeCoreResolvedGrant({
@@ -219,7 +218,7 @@ test("Core retained consent survives declaration object-key reordering but not r
   const requestSelection = validateCoreSelectionRequest({
     ...selection(),
     source: SOURCE,
-    streams: [{ instance_ids: [INSTANCE_A], name: "issues" }],
+    streams: [{ fields: ["private_note", "title"], instance_ids: [INSTANCE_A], name: "issues" }],
   });
   const snapshot = createRetainedCoreConsentSnapshot({
     declaration: declaration(),
@@ -245,4 +244,70 @@ test("Core retained consent survives declaration object-key reordering but not r
     () => readRetainedCoreConsentSnapshot({ selection: requestSelection, snapshot: changedArray, source: SOURCE }),
     NOT_DERIVABLE_RE
   );
+});
+
+test("a consent staged before the time constraint carried a type can still be read at approval", () => {
+  const requestSelection = validateCoreSelectionRequest({ ...selection(), source: SOURCE });
+  const snapshot = createRetainedCoreConsentSnapshot({
+    declaration: declaration(),
+    selection: requestSelection,
+    source: SOURCE,
+    sourceSensitivity: "sensitive",
+  });
+  // The old shape: the retained resolved stream has no `type` on its time constraint.
+  const oldShape = structuredClone(snapshot);
+  for (const stream of oldShape.resolved_streams) {
+    if (stream.time_constraint) {
+      delete stream.time_constraint.type;
+    }
+  }
+  assert.equal(oldShape.resolved_streams[0]?.time_constraint?.type, undefined);
+  const read = readRetainedCoreConsentSnapshot({ selection: requestSelection, snapshot: oldShape, source: SOURCE });
+  assert.equal(read.resolved_streams[0]?.time_constraint?.type, "date-time");
+
+  // A retained type that disagrees with the declaration is still refused.
+  const wrongType = structuredClone(snapshot);
+  const [wrongStream] = wrongType.resolved_streams;
+  assert.ok(wrongStream?.time_constraint);
+  wrongStream.time_constraint.type = "date";
+  assert.throws(
+    () => readRetainedCoreConsentSnapshot({ selection: requestSelection, snapshot: wrongType, source: SOURCE }),
+    NOT_DERIVABLE_RE
+  );
+});
+
+test("retention max_duration must be PnD positive whole days", () => {
+  for (const max_duration of ["P3M", "P1Y", "P2W", "PT24H", "P1DT12H", "P0D", "P-1D", "P1.5D", ""]) {
+    assert.throws(
+      () => validateCoreSelectionRequest({ ...selection(), retention: { max_duration, on_expiry: "delete" }, source: SOURCE }),
+      (error: unknown) => error instanceof CoreSourceAuthorizationError && error.code === "source.authorization_details_invalid",
+      max_duration
+    );
+  }
+  assert.ok(validateCoreSelectionRequest({ ...selection(), retention: { max_duration: "P90D", on_expiry: "delete" }, source: SOURCE }));
+});
+
+test("purpose outside Appendix A requires a non-empty purpose_description", () => {
+  const purpose_code = "https://example.com/purpose/custom";
+  for (const purpose_description of [undefined, "", "   "]) {
+    assert.throws(
+      () => validateCoreSelectionRequest({ ...selection(), purpose_code, purpose_description, source: SOURCE }),
+      (error: unknown) => error instanceof CoreSourceAuthorizationError && error.code === "source.authorization_details_invalid"
+    );
+  }
+  const described = validateCoreSelectionRequest({ ...selection(), purpose_code, purpose_description: "Custom use explained.", source: SOURCE });
+  assert.equal(described.purpose_description, "Custom use explained.");
+  assert.ok(validateCoreSelectionRequest({ ...selection(), source: SOURCE }));
+});
+
+test("record names are refused with more than one account, before anyone signs in", () => {
+  const asking = (instance_ids?: string[]) => () => validateCoreSelectionRequest({
+    ...selection(),
+    source: SOURCE,
+    streams: [{ fields: ["title"], name: "issues", resources: ["issue-1"], ...(instance_ids && { instance_ids }) }],
+  });
+  assert.throws(asking([INSTANCE_A, INSTANCE_B]), (error: unknown) =>
+    error instanceof CoreSourceAuthorizationError && error.code === "source.authorization_details_invalid");
+  assert.doesNotThrow(asking([INSTANCE_A]));
+  assert.doesNotThrow(asking());
 });

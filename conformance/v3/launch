@@ -1,0 +1,285 @@
+#!/usr/bin/env bash
+# Copyright The PDP-Connect Contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# The launcher of DataConnect's version 3 conformance kit (adapter contract, section 6.4): a throwaway DataConnect
+# server (reference-implementation/server/index.ts) with its authorization server and resource server on two loopback
+# ports and a fresh SQLite store under $PDPP_STATE_DIR.
+#
+#   launch prepare                check that the repository is installed; exits 0
+#   launch up [--config <json>]   boot the server, write $PDPP_ENV_FILE once ready, stay in the foreground
+#   launch down                   stop the server of $PDPP_STATE_DIR
+#   launch release                nothing left to remove after down; exits 0
+#
+# The suite sets PDPP_STATE_DIR, PDPP_ENV_FILE and one port per listener (PDPP_LISTEN_AS, PDPP_LISTEN_RS).
+# `up` loads no records: the suite seeds its own through the declaration and ingest routes. The server runs in the
+# deployed posture: an owner password is set, public client registration needs no initial access token. The owner's
+# bearer comes through the deployed owner-agent entry (sign in, approve a device code), as the product's own pages do.
+# The server is a child of this process and shares its process group, so a SIGKILL of the group stops it too.
+# Exit 3 means "not offered" (contract section 3.2).
+set -euo pipefail
+umask 077
+
+HERE="$(cd -- "$(dirname -- "$0")" && pwd)"
+REPO="$(cd -- "$HERE/../.." && pwd)"
+RI="$REPO/reference-implementation"
+
+die() { printf '[launch] %s\n' "$*" >&2; exit 1; }
+not_offered() { printf '[launch] not offered: %s\n' "$*" >&2; exit 3; }
+port() {
+  local name="PDPP_LISTEN_$1"
+  if [ -n "${!name:-}" ]; then printf '%s' "${!name}"; else die "no port for listener $1"; fi
+}
+
+product_commit() {
+  git -C "$REPO" diff --quiet HEAD -- . ':(exclude)conformance/v3/**' ||
+    die "product files differ from the checkout commit"
+  [ -z "$(git -C "$REPO" ls-files --others --exclude-standard -- . ':(exclude)conformance/v3/**')" ] ||
+    die "untracked product files are present"
+  git -C "$REPO" rev-parse --verify HEAD
+}
+
+process_start() {
+  python3 -I - "$1" <<'PY'
+from pathlib import Path
+import sys
+raw = Path(f"/proc/{int(sys.argv[1])}/stat").read_text()
+print(raw.rsplit(")", 1)[1].split()[19])
+PY
+}
+
+# Binding the signal to a pidfd protects against PID reuse even after the
+# identity check. Never fall back to signalling a numeric PID from disk.
+stop_instance() {
+  python3 -I - "$1" "$2" "$3" "${4:-}" <<'PY'
+from pathlib import Path
+import os
+import select
+import signal
+import sys
+
+pid_text, expected_start, state, launcher_pid = sys.argv[1:]
+if not pid_text.isdecimal() or int(pid_text) <= 1 or not expected_start.isdecimal():
+    raise SystemExit("invalid server identity; no process signalled")
+pid = int(pid_text)
+try:
+    descriptor = os.pidfd_open(pid)
+except ProcessLookupError:
+    sys.exit(0)
+try:
+    proc = Path(f"/proc/{pid}")
+    try:
+        raw = (proc / "stat").read_text()
+        fields = raw.rsplit(")", 1)[1].split()
+        if fields[19] != expected_start or fields[0] == "Z":
+            sys.exit(0)
+    except FileNotFoundError:
+        sys.exit(0)
+    owned_child = launcher_pid.isdecimal() and fields[1] == launcher_pid
+    if not owned_child:
+        # Only a server this launcher did not start needs its data directory checked.
+        try:
+            environment = (proc / "environ").read_bytes().split(b"\0")
+        except FileNotFoundError:
+            sys.exit(0)
+        except PermissionError:
+            raise SystemExit("server state identity cannot be read; no process signalled")
+        if os.fsencode("PDPP_DATA_DIR=" + state + "/data") not in environment:
+            raise SystemExit("server state identity does not match; no process signalled")
+    poll = select.poll()
+    poll.register(descriptor, select.POLLIN)
+    if not poll.poll(0):
+        try:
+            signal.pidfd_send_signal(descriptor, signal.SIGTERM)
+            if not poll.poll(10000):
+                signal.pidfd_send_signal(descriptor, signal.SIGKILL)
+                if not poll.poll(5000):
+                    raise SystemExit("server stop could not be confirmed")
+        except ProcessLookupError:
+            pass
+finally:
+    os.close(descriptor)
+PY
+}
+
+verb="${1:-}"
+[ $# -gt 0 ] && shift
+config='{}'
+while [ $# -gt 0 ]; do
+  case "$1" in
+  --config) config="${2:?--config needs a value}"; shift 2 ;;
+  *) die "unknown option $1" ;;
+  esac
+done
+
+case "$verb" in
+prepare)
+  [ -f "$RI/server/index.ts" ] || die "no reference-implementation/server/index.ts under $REPO"
+  [ -d "$REPO/node_modules" ] || die "the repository is not installed; run: pnpm install --frozen-lockfile"
+  built_commit="$(product_commit)"
+  printf '{"built":{"product":"%s"}}\n' "$built_commit"
+  exit 0
+  ;;
+release) exit 0 ;;
+down)
+  : "${PDPP_STATE_DIR:?the suite sets PDPP_STATE_DIR}"
+  [ -d "$PDPP_STATE_DIR/active-server" ] || exit 0
+  [ -f "$PDPP_STATE_DIR/active-server/identity" ] || die "server identity is not ready; no process signalled"
+  {
+    IFS= read -r pid &&
+      IFS= read -r stamp &&
+      IFS= read -r state
+  } < "$PDPP_STATE_DIR/active-server/identity" || die "cannot read the complete server identity"
+  stop_instance "$pid" "$stamp" "$state"
+  exit 0
+  ;;
+up) ;;
+*) not_offered "verb ${verb:-<none>}" ;;
+esac
+
+: "${PDPP_STATE_DIR:?the suite sets PDPP_STATE_DIR}"
+: "${PDPP_ENV_FILE:?the suite sets PDPP_ENV_FILE}"
+unknown="$(CONFIG="$config" python3 -I -c '
+import json, os
+c = json.loads(os.environ["CONFIG"] or "{}")
+if not isinstance(c, dict):
+    raise SystemExit("configuration must be an object")
+unsupported = [k for k, v in c.items() if k != "durable" and v]
+if "durable" in c and not isinstance(c["durable"], bool):
+    unsupported.append("durable")
+print(",".join(sorted(unsupported)))')"
+[ -z "$unknown" ] || not_offered "configuration $unknown (the server has no setting for it)"
+
+
+product_commit > /dev/null
+python3 -I -c 'import os, signal; assert hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal")' || die "a Linux pidfd-capable Python is required"
+
+STATE_ROOT="$(cd -- "$PDPP_STATE_DIR" && pwd -P)"
+ACTIVE="$STATE_ROOT/active-server"
+STATE="$STATE_ROOT/instance"
+# The state directory is already unique per suite instance. Keep the same store
+# when the suite stops or kills this boot and starts again on the same state.
+# The server inherits fd 9, so neither a live launcher nor an orphaned server
+# can share the database with a new boot. Only a lock holder clears old receipts.
+[ ! -L "$STATE_ROOT/launcher.lock" ] && [ ! -L "$ACTIVE" ] && [ ! -L "$STATE" ] ||
+  die "unsafe instance state path"
+exec 9>"$STATE_ROOT/launcher.lock"
+flock -n 9 || die "another instance owns this state directory"
+mkdir -p -- "$ACTIVE" "$STATE/data"
+rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity"
+JAR=""
+ENV_TMP=""
+child_stamp=""
+pid=""
+cleanup_instance() {
+  local status=$?
+  trap - EXIT
+  if [ -n "$pid" ] && [ -n "$child_stamp" ]; then
+    if ! stop_instance "$pid" "$child_stamp" "$STATE" "$$"; then
+      printf '[launch] server stop was not confirmed; keeping its identity receipt\n' >&2
+      exit 1
+    fi
+    wait "$pid" 2>/dev/null || true
+  fi
+  [ -z "$JAR" ] || rm -f -- "$JAR"
+  [ -z "$ENV_TMP" ] || rm -f -- "$ENV_TMP"
+  rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity"
+  rmdir -- "$ACTIVE"
+  exit "$status"
+}
+trap cleanup_instance EXIT
+trap 'exit 0' TERM INT
+AS_PORT="$(port AS)"
+RS_PORT="$(port RS)"
+OWNER_PASSWORD="$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))')"
+# The credential a resource server presents to POST /introspect. Both halves are new on every start.
+RS_CLIENT_ID="conformance-rs-$(python3 -I -c 'import secrets; print(secrets.token_hex(8))')"
+RS_CLIENT_SECRET="$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))')"
+AS="http://127.0.0.1:$AS_PORT"
+RS="http://127.0.0.1:$RS_PORT"
+JAR="$STATE/owner.cookies"
+
+cd -- "$RI"
+# The pre-registered client must exist before the server opens the store: this boot's callback listener is its redirect.
+PDPP_DATA_DIR="$STATE/data" node --import tsx "$HERE/clients.ts" "$STATE/data/pdpp.sqlite" \
+  "http://127.0.0.1:$(port CALLBACK)/callback" >> "$STATE/server.log" 2>&1 < /dev/null ||
+  die "the pre-registered client could not be stored; private log withheld"
+env -i PATH="$PATH" HOME="$STATE" \
+  PDPP_DATA_DIR="$STATE/data" PDPP_DB_PATH="$STATE/data/pdpp.sqlite" \
+  AS_PORT="$AS_PORT" RS_PORT="$RS_PORT" PDPP_BIND_HOST=127.0.0.1 \
+  AS_PUBLIC_URL="$AS" RS_PUBLIC_URL="$RS" \
+  PDPP_OWNER_PASSWORD="$OWNER_PASSWORD" \
+  PDPP_RS_INTROSPECTION_CLIENT_ID="$RS_CLIENT_ID" PDPP_RS_INTROSPECTION_CLIENT_SECRET="$RS_CLIENT_SECRET" \
+  PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 PDPP_SEMANTIC_EMBEDDING_BACKEND=local \
+  node --import tsx server/index.ts >> "$STATE/server.log" 2>&1 < /dev/null &
+pid=$!
+child_stamp="$(process_start "$pid")"
+printf '%s\n' "$pid" "$child_stamp" "$STATE" > "$ACTIVE/identity.tmp"
+mv -- "$ACTIVE/identity.tmp" "$ACTIVE/identity"
+
+ready=false
+deadline=$((SECONDS + 120))
+while [ "$SECONDS" -lt "$deadline" ]; do
+  kill -0 "$pid" 2>/dev/null || die "the server exited during start; private log withheld"
+  if curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$AS/.well-known/oauth-authorization-server" &&
+     curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$RS/.well-known/oauth-protected-resource"; then
+    ready=true
+    break
+  fi
+  sleep 0.5
+done
+[ "$ready" = true ] || die "both discovery documents did not answer before the startup deadline; private log withheld"
+
+csrf_of() { python3 -I -c 'import re,sys; m=re.search(r"name=\"_csrf\" value=\"([^\"]+)\"", sys.stdin.read()); print(m.group(1) if m else "")'; }
+json_of() { python3 -I -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+curl_() { curl --disable --noproxy '*' -fsS "$@"; }
+
+# These metadata identities must use the literal suite listener origins, not merely resolve to the same host.
+as_issuer="$(curl_ --max-time 2 "$AS/.well-known/oauth-authorization-server" | json_of issuer)" || die "authorization server metadata did not carry an issuer"
+[ "$as_issuer" = "$AS" ] || die "the authorization server advertised an issuer other than its suite listener"
+rs_metadata="$(curl_ --max-time 2 "$RS/.well-known/oauth-protected-resource")" || die "resource server metadata could not be read"
+rs_mismatch="$(printf '%s' "$rs_metadata" | python3 -I -c '
+import json, sys
+metadata = json.load(sys.stdin)
+if not (metadata.get("resource") == sys.argv[1] and sys.argv[2] in metadata.get("authorization_servers", [])):
+    print("expected resource %s and authorization server %s; advertised resource %r, authorization_servers %r"
+          % (sys.argv[1], sys.argv[2], metadata.get("resource"), metadata.get("authorization_servers")))
+' "$RS" "$AS")" || die "resource server metadata was not JSON"
+[ -z "$rs_mismatch" ] || die "the resource server advertised identities other than its suite listeners: $rs_mismatch"
+
+# The owner's bearer, through the deployed owner-agent entry: sign in with the password, register a public client,
+# ask for a device code, approve it as the signed-in owner, redeem it.
+page="$(curl_ -c "$JAR" -b "$JAR" "$AS/owner/login?method=password")" || die "GET /owner/login failed"
+csrf="$(printf '%s' "$page" | csrf_of)"
+[ -n "$csrf" ] || die "the sign-in page carried no _csrf field"
+code="$(curl --disable --noproxy '*' -sS -o /dev/null -w '%{http_code}' -c "$JAR" -b "$JAR" -X POST "$AS/owner/login" \
+  --data-urlencode "password=$OWNER_PASSWORD" --data-urlencode "_csrf=$csrf" --data-urlencode "return_to=/device")"
+case "$code" in 2* | 30*) ;; *) die "POST /owner/login answered $code" ;; esac
+grep -q pdpp_owner_session "$JAR" || die "the sign-in set no owner session cookie"
+client="$(curl_ -X POST "$AS/oauth/register" -H 'Content-Type: application/json' \
+  --data '{"client_name":"pdpp-conformance-owner-agent","redirect_uris":["http://127.0.0.1/pdpp-conformance-owner-agent"],"token_endpoint_auth_method":"none"}' | json_of client_id)" ||
+  die "public client registration failed"
+device="$(curl_ -X POST "$AS/oauth/device_authorization" --data-urlencode "client_id=$client")" || die "device authorization failed"
+user_code="$(printf '%s' "$device" | json_of user_code)"
+device_code="$(printf '%s' "$device" | json_of device_code)"
+page="$(curl_ -c "$JAR" -b "$JAR" "$AS/device?user_code=$user_code")" || die "GET /device failed"
+csrf="$(printf '%s' "$page" | csrf_of)"
+[ -n "$csrf" ] || die "the device page carried no _csrf field"
+code="$(curl --disable --noproxy '*' -sS -o /dev/null -w '%{http_code}' -c "$JAR" -b "$JAR" -X POST "$AS/device/approve" \
+  --data-urlencode "user_code=$user_code" --data-urlencode "_csrf=$csrf")"
+case "$code" in 2* | 30*) ;; *) die "POST /device/approve answered $code" ;; esac
+OWNER_TOKEN="$(curl_ -X POST "$AS/oauth/token" --data-urlencode "client_id=$client" --data-urlencode "device_code=$device_code" \
+  --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:device_code' | json_of access_token)" || die "owner token redemption failed"
+rm -f -- "$JAR"
+
+# The env file holds only launcher.envNames in the assembled parameters (contract section 6.4).
+ENV_TMP="$(mktemp -- "$PDPP_ENV_FILE.XXXXXXXX")"
+OWNER_TOKEN="$OWNER_TOKEN" OWNER_PASSWORD="$OWNER_PASSWORD" \
+  RS_CLIENT_ID="$RS_CLIENT_ID" RS_CLIENT_SECRET="$RS_CLIENT_SECRET" python3 -I -c '
+import json, os
+print(json.dumps({n: os.environ[n] for n in ("OWNER_TOKEN", "OWNER_PASSWORD", "RS_CLIENT_ID", "RS_CLIENT_SECRET")}))' > "$ENV_TMP"
+chmod 600 -- "$ENV_TMP"
+mv -- "$ENV_TMP" "$PDPP_ENV_FILE"
+
+wait "$pid" || true
+die "the server (PID $pid) stopped"

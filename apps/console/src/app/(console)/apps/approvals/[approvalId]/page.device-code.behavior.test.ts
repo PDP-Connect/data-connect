@@ -44,12 +44,13 @@ let review: Record<string, unknown> = {
 };
 type Listed = { data: Record<string, unknown>[] } | "fails";
 let listed: Listed = "fails";
+let reviewRefusal: Error | null = null;
 class RefNotFoundError extends Error {}
 mock.module(new URL("../../../lib/ref-client.ts", import.meta.url).href, {
   namedExports: {
     RefNotFoundError,
     findApprovalOutcome: async () => null,
-    getPendingApprovalReview: async () => { started.push("review"); return review; },
+    getPendingApprovalReview: async () => { started.push("review"); if (reviewRefusal) throw reviewRefusal; return review; },
     listPendingApprovals: async () => {
       started.push("list");
       if (listGate) await listGate;
@@ -242,4 +243,13 @@ test("a lookup the page does not need, and that fails, is not raised: a damaged 
   } finally {
     review = before;
   }
+});
+
+test("a request with several accounts and none named goes to the server's page, which asks which one", async () => {
+  listed = { data: [] };
+  reviewRefusal = Object.assign(new Error("Choose which account to share on the approval page"), {
+    bodyText: JSON.stringify({ error: { code: "account_choice_required" } }),
+  });
+  await assert.rejects(render(), (error: { digest?: string }) => error.digest?.includes("/consent?approval_id=apr_dev") === true);
+  reviewRefusal = null;
 });

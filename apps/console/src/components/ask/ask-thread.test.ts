@@ -416,7 +416,7 @@ test("a question shows the steps, the records, the answer and the details", asyn
 	];
 	assert.equal(rows.length, 2);
 	assert.match(rows[0]?.textContent ?? "", /Melitta filters/);
-	assert.match(rows[0]?.textContent ?? "", /Amazon · Orders$/, "source and kind, no date");
+	assert.match(rows[0]?.textContent ?? "", /Orders · Amazon$/, "kind and source, no date");
 	assert.equal(ui.container.querySelectorAll("a").length, 0);
 	const details =
 		ui.container.querySelector("[data-ask-details]")?.textContent ?? "";
@@ -660,6 +660,25 @@ test("a question that ended for lack of the download says so and offers Download
 	assert.equal(downloads, 1);
 	assert.match(ui.text(), /Here you go\./);
 	await ui.unmount();
+});
+
+test("an empty Chat composer uses the shared disabled Send button in either theme", async () => {
+	const ui = await mount([]);
+	const root = document.documentElement;
+	const wasDark = root.classList.contains("dark");
+	try {
+		for (const dark of [false, true]) {
+			root.classList.toggle("dark", dark);
+			const send = [...ui.container.querySelectorAll("button")].find((button) => button.textContent === "Send");
+			assert.ok(send?.disabled);
+			assert.equal(send.dataset.slot, "button");
+			assert.equal(send.dataset.tone, "filled");
+			assert.ok(send.classList.contains("pdpp-btn"));
+		}
+	} finally {
+		root.classList.toggle("dark", wasDark);
+		await ui.unmount();
+	}
 });
 
 test("Stop replaces Send while answering and keeps what was shown", async () => {

@@ -52,9 +52,6 @@ export interface CatalogManifestLike {
       required?: readonly string[] | null;
       type?: string | null;
     } | null;
-    refresh_policy?: {
-      rationale?: string | null;
-    } | null;
     public_listing?: {
       /**
        * Owner-facing reason this connector is not offered as a runnable
@@ -130,7 +127,14 @@ function catalogManifestFromInstallEntry(entry: ConnectorInstallCatalogEntry): C
     connector_key: entry.connector_key,
     ...(entry.display_name ? { display_name: entry.display_name } : {}),
     runtime_requirements: { bindings: entry.bindings },
-    setup: entry.setup_modality ? { modality: entry.setup_modality } : null,
+    // The declared credential kind travels with the package, so a service that is
+    // not installed yet is named by the same rule as a registered one.
+    setup: entry.setup_modality || entry.credential_kind
+      ? {
+        ...(entry.setup_modality ? { modality: entry.setup_modality } : {}),
+        ...(entry.credential_kind ? { credential_capture: { kind: entry.credential_kind, fields: [] } } : {}),
+      }
+      : null,
   };
 }
 
@@ -208,6 +212,8 @@ export interface OwnerConnectorTemplateLike {
   definition_revision?: string | null;
   setup_plan?: {
     catalog_disposition?: string | null;
+    /** The connector's declared credential kind, when it declares credential capture. */
+    credential_kind?: string | null;
     deployment_readiness?: ConnectorSetupDeploymentReadiness | null;
     enrollment_key?: string | null;
     next_step_kind?: string | null;
@@ -341,8 +347,6 @@ export interface ConnectorCatalogEntry {
   proofGate: string | null;
   /** Server-owned public-listing state. */
   publicTier: CatalogPublicTier;
-  /** Existing capability rationale used for owner context where no setup copy exists. */
-  refreshPolicyRationale: string | null;
   /** Server-owned registration state. */
   registrationStatus?: string | null;
   definition?: ConnectorDefinition | undefined;
@@ -352,6 +356,8 @@ export interface ConnectorCatalogEntry {
   singlePastedKey?: true;
   /** The declared kind of the sign-in details is a key or token (it may ask for more than that one value). */
   declaresKey?: true;
+  /** The connector's declared credential kind, the one fact the setup words are decided from. */
+  credentialKind?: string;
   /** Optional runbook path surfaced in advanced/details copy. */
   runbookPath: string | null;
   /** Manifest-authored setup description, when the setup modality provides one. */
@@ -408,16 +414,23 @@ function setupCopyFromManifest(manifest: CatalogManifestLike): {
   requiresCredentialStorage: boolean;
   singlePastedKey: boolean;
   declaresKey: boolean;
+  credentialKind: string | null;
 } {
   const uploadSetup = manualUploadSetupFromManifest(manifest);
   const credentialSetup = staticSecretCredentialCaptureFromManifest(manifest);
+  // A package that is not installed yet declares its credential kind with no
+  // fields yet; the declared kind alone still names how it connects.
+  const declaredKind = cleanManifestText(manifest.setup?.credential_capture?.kind)
+    ?? cleanManifestText(manifest.setup?.credential_capture?.credential_kind);
   return {
     description: uploadSetup?.description ?? credentialSetup?.description ?? null,
     helpText: uploadSetup?.helpText ?? null,
     helpUrl: uploadSetup?.helpUrl ?? null,
     requiresCredentialStorage: credentialSetup?.required === true,
     singlePastedKey: credentialSetup !== null && isSinglePastedKey(credentialSetup),
-    declaresKey: credentialSetup !== null && declaresKey(credentialSetup.kind),
+    declaresKey: credentialSetup !== null ? declaresKey(credentialSetup.kind)
+      : declaredKind !== null && declaresKey(declaredKind),
+    credentialKind: credentialSetup?.kind ?? declaredKind,
   };
 }
 
@@ -500,13 +513,13 @@ export function buildConnectorCatalog(
       proofGate: plan.proofGate,
       publicTier: manifest.capabilities?.public_listing?.tier ?? "development",
       readiness: null,
-      refreshPolicyRationale: cleanManifestText(manifest.capabilities?.refresh_policy?.rationale),
       ...(plan.connectorModality === "browser_bound" && setupCopy.requiresCredentialStorage
         ? { requiresCredentialStorage: true }
         : {}),
       runbookPath: plan.runbookPath,
       ...(setupCopy.singlePastedKey ? { singlePastedKey: true } : {}),
       ...(setupCopy.declaresKey ? { declaresKey: true } : {}),
+      ...(setupCopy.credentialKind ? { credentialKind: setupCopy.credentialKind } : {}),
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,
       setupHelpUrl: setupCopy.helpUrl,
@@ -771,7 +784,6 @@ export function buildOwnerConnectorCatalog(
       proofGate,
       publicTier: template.public_listing?.tier ?? "development",
       readiness: parseConnectorReadiness(template.connector_readiness),
-      refreshPolicyRationale: cleanManifestText(localManifest?.capabilities?.refresh_policy?.rationale),
       registrationStatus: template.registration_status,
       definition: definition && connectorDefinitionKey(definition.connectorId) === exactKey
         ? definition : { connectorId: exactKey, origin: "unknown" },
@@ -781,6 +793,11 @@ export function buildOwnerConnectorCatalog(
       runbookPath: cleanManifestText(setupPlan.runbook_path),
       ...(setupCopy.singlePastedKey ? { singlePastedKey: true } : {}),
       ...(setupCopy.declaresKey ? { declaresKey: true } : {}),
+      // A registered template whose manifest is not at hand still carries its
+      // declared kind in the server projection; the words follow the declaration.
+      ...((setupCopy.credentialKind ?? cleanManifestText(setupPlan.credential_kind))
+        ? { credentialKind: setupCopy.credentialKind ?? cleanManifestText(setupPlan.credential_kind)! }
+        : {}),
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,
       setupHelpUrl: setupCopy.helpUrl,

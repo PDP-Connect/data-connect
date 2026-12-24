@@ -21,8 +21,11 @@
  * call sites to hoist statements to module scope.
  */
 
+import { grantDigestOrNull, UNRECORDED_GRANTS_SQL } from "../lib/grant-digest.ts";
+import { parseRecordInstantKeyBigInt, subMillisecondDigits } from "./record-filters.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { type FileHandle, open } from "node:fs/promises";
 import { dirname } from "node:path";
 import { personDayWindow } from "@pdpp/display/date-words";
 import { load as loadSqliteVec } from "sqlite-vec";
@@ -36,11 +39,24 @@ import {
   makeConnectorInstanceSourceBindingKey as canonicalSourceBindingKey,
 } from "./connector-instance-utils.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
+import { upgradeSqliteStoredAccessTokens } from "./access-token-upgrade.ts";
+import { GRANT_LIFECYCLE_SCHEMA, SQLITE_GRANT_FIRST_ENDING_SCHEMA } from "./grant-lifecycle-schema.ts";
 import { RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID } from "./postgres-migration-ledger.ts";
+import {
+  GRANT_REQUIRED_FIELDS_EVIDENCE_SQL,
+  GRANT_REQUIRED_FIELDS_ISSUANCE_SQL,
+  GRANT_REQUIRED_FIELDS_MIGRATION_ID,
+  type GrantRequiredFieldsEvidence,
+  retainedFieldsFor,
+  upgradeGrantReplayCopy,
+  upgradeGrantReplayResponse,
+} from "./required-fields-upgrade-evidence.ts";
+import { upgradeGrantRequiredFields } from "./required-fields-upgrade.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { installSqliteRecordLiveCounts } from "./record-live-counts.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
+import { sortInstant } from "./sort-instant.ts";
 import { SqliteDriver } from "./sqlite-driver.ts";
 import {
   openSqliteDatabase,
@@ -67,6 +83,7 @@ interface SqliteStatement {
 }
 
 interface SqliteDatabase {
+  readonly name: string;
   close: () => SqliteDatabase;
   exec: (source: string) => SqliteDatabase;
   function: (name: string, options: { deterministic?: boolean }, fn: (...args: unknown[]) => unknown) => SqliteDatabase;
@@ -311,6 +328,32 @@ export function getDb(): DatabaseHandle {
 
 export function getSqliteStoreCacheIdentity(): string {
   return sqliteStoreCacheIdentity;
+}
+
+/**
+ * Puts every committed SQLite change on the disk. With `synchronous = NORMAL` a commit is in the write-ahead log but
+ * not yet flushed, so a power cut can lose it. Flushing the log covers each earlier commit, as `synchronous = FULL`
+ * does, without making each commit of a sync pay for it. PostgreSQL and in-memory databases have nothing to flush here.
+ */
+export async function flushSqliteCommits(): Promise<void> {
+  const path = db?.name;
+  if (!path || path === ":memory:") {
+    return;
+  }
+  let log: FileHandle;
+  try {
+    log = await open(`${path}-wal`, "r+");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return;
+    }
+    throw error;
+  }
+  try {
+    await log.datasync();
+  } finally {
+    await log.close();
+  }
 }
 
 /**
@@ -990,8 +1033,12 @@ CREATE TABLE IF NOT EXISTS grants (
   issued_at      TEXT NOT NULL,
   expires_at     TEXT,
   trace_id       TEXT,
-  scenario_id    TEXT
+  scenario_id    TEXT,
+  grant_digest   TEXT
 );
+
+${GRANT_LIFECYCLE_SCHEMA}
+${SQLITE_GRANT_FIRST_ENDING_SCHEMA}
 
 CREATE TABLE IF NOT EXISTS pairwise_identity_handles (
   issuer TEXT NOT NULL,
@@ -1054,6 +1101,7 @@ CREATE TABLE IF NOT EXISTS tokens (
   package_id    TEXT,
   refresh_family_id TEXT,
   owner_session_id_hash TEXT,
+  internal_owner_bearer INTEGER NOT NULL DEFAULT 0,
   subject_id    TEXT NOT NULL,
   client_id     TEXT,
   token_kind    TEXT NOT NULL,
@@ -1061,6 +1109,16 @@ CREATE TABLE IF NOT EXISTS tokens (
   revoked       INTEGER NOT NULL DEFAULT 0,
   created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+
+CREATE TABLE IF NOT EXISTS access_token_aliases (
+  -- A later delivery of a token that was already delivered; see server/stores/access-token-store.ts.
+  token_digest  TEXT PRIMARY KEY,
+  token_id      TEXT NOT NULL,
+  created_at    TEXT NOT NULL,
+  FOREIGN KEY(token_id) REFERENCES tokens(token_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_access_token_aliases_token ON access_token_aliases(token_id);
 
 CREATE TABLE IF NOT EXISTS consent_exchange_codes (
   code_hash      TEXT PRIMARY KEY,
@@ -1287,6 +1345,14 @@ CREATE TABLE IF NOT EXISTS people_oidc_identities (
   client_id TEXT,
   -- The service's email for this person, else its username. Shown under their name in People.
   contact TEXT,
+  -- The person's picture from the service: the claim URL it came from, its image type, and the bytes (base64,
+  -- so the same column serves both storage backends). Kept when the claim disappears or a fetch fails.
+  picture_url TEXT,
+  picture_content_type TEXT,
+  picture_base64 TEXT,
+  -- The service's latest name for this person, kept even while their own typed name is shown, so they can
+  -- go back to it. Null until a sign-in through the service gives one.
+  name TEXT,
   PRIMARY KEY (issuer, oidc_subject),
   UNIQUE (issuer, person_id)
 );
@@ -1950,6 +2016,13 @@ CREATE TABLE IF NOT EXISTS scheduler_last_run_times (
   updated_at         TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS pdpp_lifecycle_client_assertions (
+  client_id TEXT NOT NULL,
+  jti_digest TEXT NOT NULL,
+  valid_until_seconds INTEGER NOT NULL,
+  PRIMARY KEY (client_id, jti_digest)
+);
+
 CREATE TABLE IF NOT EXISTS oauth_clients (
   client_id                  TEXT PRIMARY KEY,
   registration_mode          TEXT NOT NULL,
@@ -1993,7 +2066,8 @@ CREATE TABLE IF NOT EXISTS oauth_authorization_codes (
   expires_at            TEXT NOT NULL,
   issued_at             TEXT,
   consumed_at           TEXT,
-  issuer                TEXT
+  issuer                TEXT,
+  pushed_request_claimed_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_oauth_authorization_codes_code
@@ -2077,6 +2151,8 @@ CREATE TABLE IF NOT EXISTS records (
   version       INTEGER NOT NULL DEFAULT 1,
   deleted       INTEGER NOT NULL DEFAULT 0,
   deleted_at    TEXT,
+  -- Set only by an owner's delete of one record: the JSON array of fields record_json kept (record-erasure.ts).
+  erased_kept_fields TEXT,
   UNIQUE(connector_instance_id, stream, record_key)
 );
 
@@ -2106,6 +2182,7 @@ CREATE TABLE IF NOT EXISTS record_changes (
   emitted_at    TEXT NOT NULL,
   deleted       INTEGER NOT NULL DEFAULT 0,
   deleted_at    TEXT,
+  erased_kept_fields TEXT,
   PRIMARY KEY(connector_instance_id, stream, version)
 );
 
@@ -2211,7 +2288,10 @@ CREATE TABLE IF NOT EXISTS rs_opaque_cursors (
   context_digest  TEXT NOT NULL,
   internal_cursor TEXT NOT NULL,
   created_at      INTEGER NOT NULL,
-  expires_at      INTEGER NOT NULL
+  expires_at      INTEGER NOT NULL,
+  -- The connections (JSON array, in the order the read visits them) and stream a page cursor holds positions in.
+  connector_instance_ids TEXT,
+  stream          TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_rs_opaque_cursors_expiry ON rs_opaque_cursors(expires_at);
 CREATE INDEX IF NOT EXISTS idx_rs_opaque_cursors_scope ON rs_opaque_cursors(scope_digest, kind, created_at);
@@ -3135,6 +3215,20 @@ function migratePeopleOidcIdentityClient(raw: SqliteDatabase): void {
  */
 function migrateOAuthAuthorizationCodeIssuer(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "oauth_authorization_codes", "issuer", "TEXT");
+  // A pushed authorization request's request_uri is usable once at the authorization endpoint; this marks the use.
+  addColumnIfMissing(raw, "oauth_authorization_codes", "pushed_request_claimed_at", "TEXT");
+}
+
+/** When this server got each deletion report; a report stored before these columns has no such time. */
+function migrateGrantLifecycleReportTimes(raw: SqliteDatabase): void {
+  addColumnIfMissing(raw, "pdpp_lifecycle_grants", "receipt_recorded_at", "TEXT");
+  addColumnIfMissing(raw, "pdpp_lifecycle_grants", "completed_recorded_at", "TEXT");
+  // Who ended the grant. A grant that ended before this column has no recorded cause.
+  addColumnIfMissing(raw, "pdpp_lifecycle_grants", "ended_by", "TEXT CHECK (ended_by IN ('owner', 'client', 'server'))");
+  // Why this server ended it. An earlier server ending has no recorded reason.
+  addColumnIfMissing(raw, "pdpp_lifecycle_grants", "ended_reason", "TEXT CHECK (ended_reason IN ('client_security_changed', 'person_access_ended', 'approval_not_completed'))");
+  // When the owner answered that the app may keep the data. A deletion instruction, now or later, takes its place.
+  addColumnIfMissing(raw, "pdpp_lifecycle_grants", "owner_kept_at", "TEXT");
 }
 
 function migrateRecordRejectionBytePayload(scope: SystemScope, raw: SqliteDatabase): void {
@@ -3370,21 +3464,13 @@ function ensureRecordResetGenerationColumn(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "connector_instances", "record_reset_generation", "INTEGER NOT NULL DEFAULT 0");
 }
 
-// Generic, connector-agnostic record-identity-generation checkpoint: the
-// value of a manifest's own declared `capabilities.record_identity.generation`
-// (an integer a connector author bumps when their record_key derivation
-// changes in a way that breaks idempotency against previously-emitted
-// records) that THIS instance's records were last reconciled against.
-// Defaults to 0, matching "no manifest has ever declared a generation" —
-// the same default an absent/legacy manifest field resolves to. The RI
-// reconcile loop (polyfill-manifest-reconcile.ts) compares this per-
-// INSTANCE value against the shipped manifest's declared generation and
-// invalidates ONLY instances still behind, using deleteAllRecordsForConnector's
-// instanceIdFilter -- never the whole connector type. RI holds no
-// knowledge of what a "record-identity-generation transition" means for
-// any specific connector; it only compares two integers.
-function ensureRecordIdentityGenerationColumn(raw: SqliteDatabase): void {
+// The value of a manifest's own `capabilities.record_identity.generation` (an integer a connector author raises when
+// records are named differently) that this connection is on, and when it was last raised for it. 0 and NULL mean no
+// update has renamed its records. Records first copied before `records_renamed_at` keep their old names; nothing is
+// cleared (records-renamed-notice.ts).
+function ensureRecordIdentityGenerationColumns(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "connector_instances", "record_identity_generation", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "connector_instances", "records_renamed_at", "TEXT");
 }
 
 // Per-connection collection revision (server/stores/collection-revision-store.ts):
@@ -6612,6 +6698,61 @@ function migrateSpineEventsConnectorInstanceIdBackfill(
   return result;
 }
 
+/** Records the check value of each grant that has none (see `lib/grant-digest.ts`). */
+export function fillSqliteGrantDigests(db: Pick<SqliteDatabase, "prepare">): void {
+  const record = db.prepare("UPDATE grants SET grant_digest = ? WHERE grant_id = ?");
+  for (const row of db.prepare(UNRECORDED_GRANTS_SQL).all<{ grant_id: string; grant_json: string }>()) {
+    const digest = grantDigestOrNull(row.grant_json);
+    if (digest !== null) record.run(digest, row.grant_id);
+  }
+}
+
+/**
+ * Permissions stored before `required_fields` existed get it once, from the source description the person approved.
+ * A row that loses the member later is damaged, not old, so the COMPLETE receipt keeps this from hiding it.
+ */
+function migrateGrantRequiredFields(raw: SqliteDatabase): void {
+  raw.transaction(() => {
+    if (raw.prepare("SELECT 1 FROM storage_migration_ledger WHERE migration_id=? AND status='complete'")
+      .get(GRANT_REQUIRED_FIELDS_MIGRATION_ID)) return;
+    const evidence = raw.prepare(GRANT_REQUIRED_FIELDS_EVIDENCE_SQL);
+    const issuance = raw.prepare(GRANT_REQUIRED_FIELDS_ISSUANCE_SQL);
+    const updateGrant = raw.prepare("UPDATE grants SET grant_json=?, grant_digest=NULL WHERE grant_id=?");
+    const attempts = raw.prepare("SELECT id, grant_id, grant_json, response_json FROM agent_connect_attempts WHERE grant_id IS NOT NULL");
+    const updateAttempt = raw.prepare("UPDATE agent_connect_attempts SET grant_json=COALESCE(?,grant_json), response_json=COALESCE(?,response_json) WHERE id=?");
+    type Attempt = { id: string; grant_id: string; grant_json: string | null; response_json: string | null };
+    const copies = new Map<string, Attempt[]>();
+    for (const row of attempts.all<Attempt>()) {
+      const list = copies.get(row.grant_id) ?? [];
+      list.push(row);
+      copies.set(row.grant_id, list);
+    }
+    let changedRows = 0;
+    for (const row of raw.prepare("SELECT grant_id, grant_json FROM grants").all<{ grant_id: string; grant_json: string }>()) {
+      const empty = upgradeGrantRequiredFields(row.grant_json, () => undefined);
+      if (empty === undefined) continue;
+      const rows = evidence.all<GrantRequiredFieldsEvidence>(row.grant_id);
+      const issueData = issuance.get<{ data_json: unknown }>(row.grant_id)?.data_json;
+      const requiredFor = retainedFieldsFor(row.grant_json, rows, issueData);
+      const upgraded = rows.length === 0 && issueData === undefined ? empty : upgradeGrantRequiredFields(row.grant_json, requiredFor);
+      if (upgraded === undefined) continue;
+      updateGrant.run(upgraded, row.grant_id);
+      for (const copy of copies.get(row.grant_id) ?? []) {
+        const grant = upgradeGrantReplayCopy(copy.grant_json, row.grant_id, requiredFor);
+        const response = upgradeGrantReplayResponse(copy.response_json, row.grant_id, requiredFor);
+        if (grant !== undefined || response !== undefined) updateAttempt.run(grant ?? null, response ?? null, copy.id);
+      }
+      changedRows += 1;
+    }
+    const now = new Date().toISOString();
+    raw.prepare(`INSERT INTO storage_migration_ledger(migration_id,status,attempt_count,changed_rows,started_at,updated_at,completed_at)
+      VALUES(?,'complete',1,?,?,?,?) ON CONFLICT(migration_id) DO UPDATE SET
+        status='complete',attempt_count=attempt_count+1,changed_rows=excluded.changed_rows,
+        updated_at=excluded.updated_at,completed_at=excluded.completed_at`)
+      .run(GRANT_REQUIRED_FIELDS_MIGRATION_ID, changedRows, now, now, now);
+  }).immediate();
+}
+
 /**
  * Set `run_history.scheduler_managed = 0` on the rows a device wrote. The
  * Postgres twin (`migratePostgresRunHistoryDeviceRunProvenance`) explains the
@@ -7186,6 +7327,8 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   // Preserve unbound Console bearers for local-open mode; authenticated
   // introspection rejects this credential family without a session.
   addColumnIfMissing(raw, "tokens", "owner_session_id_hash", "TEXT");
+  addColumnIfMissing(raw, "tokens", "internal_owner_bearer", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "grants", "grant_digest", "TEXT");
   raw.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_live_owner_session
     ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = 0`);
   raw.exec(
@@ -7219,7 +7362,7 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   }
   raw.exec(`
     UPDATE grants
-       SET grant_json = json_remove(grant_json, '$.expires_at')
+       SET grant_json = json_remove(grant_json, '$.expires_at'), grant_digest = NULL
      WHERE json_valid(grant_json)
        AND json_type(grant_json, '$.expires_at') = 'null';
   `);
@@ -7339,6 +7482,10 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   addColumnIfMissing(raw, "people_oidc_config", "tested_contact", "TEXT");
   addColumnIfMissing(raw, "people_oidc_config", "tested_groups_json", "TEXT");
   addColumnIfMissing(raw, "people_oidc_identities", "contact", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "picture_url", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "picture_content_type", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "picture_base64", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "name", "TEXT");
   ensureConnectorMaintenanceCursorColumns(raw);
   migrateManifestWriteViolations(scope, raw);
   // Starvation-avoidance backoff columns for search_index_dirty (see the
@@ -7387,7 +7534,7 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
               BEGIN SELECT RAISE(ABORT, 'search_index_dirty.operator_parked must not be NULL'); END`);
   }).immediate();
   ensureRecordResetGenerationColumn(raw);
-  ensureRecordIdentityGenerationColumn(raw);
+  ensureRecordIdentityGenerationColumns(raw);
   // Incremental add-source linkage: a later same-client ceremony records the
   // prior package it extends via `parent_package_id`. Pre-existing reference
   // DBs predate the column; add it non-destructively (NULL = a root package
@@ -7488,6 +7635,12 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   migrateRecordSemanticTimeColumn(raw);
   // Deliberately nullable: existing writes do not prove when a record was first copied.
   addColumnIfMissing(raw, "records", "first_copied_at", "TEXT");
+  // NULL for every row an owner's delete has not erased, so existing rows need no value.
+  addColumnIfMissing(raw, "records", "erased_kept_fields", "TEXT");
+  addColumnIfMissing(raw, "record_changes", "erased_kept_fields", "TEXT");
+  // NULL on a cursor issued before this: a delete then drops it on its record key alone.
+  addColumnIfMissing(raw, "rs_opaque_cursors", "connector_instance_ids", "TEXT");
+  addColumnIfMissing(raw, "rs_opaque_cursors", "stream", "TEXT");
   // SQLite stores the CREATE statement without IF NOT EXISTS. Keep the
   // already-current definitions rather than rebuilding their index trees on every boot.
   const existingIndex = raw.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?");
@@ -7538,6 +7691,7 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
   migrateRecordRejectionBytePayload(scope, raw);
   migratePeopleOidcIdentityClient(raw);
   migrateOAuthAuthorizationCodeIssuer(raw);
+  migrateGrantLifecycleReportTimes(raw);
   migrateConnectorCredentialKindCheck(raw, opts);
   migrateConnectorCredentialStatusRejected(raw, opts);
   migrateConnectorCredentialKindCheckAccessTokenApiKey(raw, opts);
@@ -7667,6 +7821,9 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
   // connector-summary-read-model.ts exactly: `data.connector_instance_id`
   // first, then `data.connection_id`.
   migrateSpineEventsConnectorInstanceIdBackfill(scope, raw, opts);
+  migrateGrantRequiredFields(raw);
+  fillSqliteGrantDigests(raw);
+  upgradeSqliteStoredAccessTokens(raw);
   migrateRetiredCollectionSourceField(raw);
   migrateRunHistoryDeviceRunProvenance(scope, raw);
   // Index gives us a fast lookup-by-approval-id and approximates the
@@ -7743,6 +7900,9 @@ CREATE TABLE IF NOT EXISTS cimd_client_documents (
       installSqliteRecordLiveCounts(scope, raw);
     })
     .immediate();
+  // A deleted record's words must leave the full-text index's segments too, not only its results. Set after the
+  // migrations above, one of which rebuilds that table; the setting is stored in the database.
+  raw.exec("INSERT INTO lexical_search_index(lexical_search_index, rank) VALUES('secure-delete', 1)");
 }
 
 /**
@@ -7840,6 +8000,8 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
     sqliteStoreCacheGeneration += 1;
     sqliteStoreCacheIdentity = `sqlite:${String(path)}:${sqliteStoreCacheGeneration}`;
     raw.pragma(`busy_timeout = ${busyTimeoutMs}`);
+    // Deleted content is overwritten with zeros, so it does not stay readable in free pages of the file. Per connection.
+    raw.pragma("secure_delete = ON");
 
     // Performance PRAGMAs — see openspec/changes/add-polyfill-connector-system/
     // design-notes/sqlite-performance-recommendations.md for rationale. WAL is
@@ -7852,6 +8014,27 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       raw.pragma("cache_size = -65536");
     }
 
+    // A grant's time value is decided by the one reader every backend shares, not by SQLite's own
+    // ISO text or a numeric epoch (seconds or milliseconds). A type that is not NULL, `date` or `date-time` reads
+    // nothing. The key is clamped to SQLite's int64 range: a nanosecond-scale epoch's key exceeds it and
+    // better-sqlite3 throws on an out-of-range BigInt, failing the whole query; clamping preserves every
+    // comparison against a four-digit-year bound.
+    raw.function("pdpp_instant_key", { deterministic: true }, (at, type) => {
+      if (!((typeof at === "string" || typeof at === "number") && (type === null || type === "date" || type === "date-time"))) {
+        return null;
+      }
+      const key = parseRecordInstantKeyBigInt(at, type ?? undefined);
+      if (key === null) {
+        return null;
+      }
+      const int64Max = BigInt("9223372036854775807");
+      const int64Min = BigInt("-9223372036854775808");
+      return key > int64Max ? int64Max : key < int64Min ? int64Min : key;
+    });
+    // What decides between two values with one key: the digits of a second below the millisecond.
+    raw.function("pdpp_instant_digits", { deterministic: true }, (at) => subMillisecondDigits(at));
+    // The order of a stream sorted by a date or date-time: the instant the value names, not its text.
+    raw.function("pdpp_sort_instant", { deterministic: true }, (at) => sortInstant(at) ?? null);
     raw.function("pdpp_history_day", { deterministic: true }, (at, zone) =>
       typeof at === "string" && typeof zone === "string" ? personDayWindow(at, zone)?.day ?? null : null);
     const vectorIndexKind = loadVectorExtension(raw);

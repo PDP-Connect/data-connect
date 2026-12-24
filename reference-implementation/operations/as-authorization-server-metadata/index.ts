@@ -42,6 +42,7 @@ export interface AsAuthorizationServerMetadataBuilderInput {
   readonly codeChallengeMethodsSupported: readonly string[];
   readonly deviceAuthorizationEndpoint: string;
   readonly deviceAuthorizationProfilesSupported: readonly Record<string, unknown>[];
+  readonly grantLifecycleEndpoint: string;
   readonly grantTypesSupported: readonly string[];
   readonly introspectionEndpoint: string;
   readonly issuer: string;
@@ -51,6 +52,7 @@ export interface AsAuthorizationServerMetadataBuilderInput {
   readonly registrationEndpoint: string | null;
   readonly registrationModesSupported: readonly string[];
   readonly responseTypesSupported: readonly string[];
+  readonly revocationEndpoint: string;
   readonly tokenEndpoint: string;
   readonly tokenEndpointAuthMethodsSupported: readonly string[];
   readonly tokenEndpointAuthSigningAlgValuesSupported: readonly string[];
@@ -73,7 +75,7 @@ export function executeAsAuthorizationServerMetadata(
     : registrationModesBase;
   return deps.buildAuthorizationServerMetadata({
     agentConnectEndpoint: `${issuer}/agent-connect`,
-    authorizationDetailsTypesSupported: ["https://pdpp.dev/data-access"],
+    authorizationDetailsTypesSupported: ["https://pdpp.dev/data-access", "https://pdpp.dev/grant-lifecycle"],
     authorizationEndpoint: `${issuer}/oauth/authorize`,
     cimdEnabled,
     codeChallengeMethodsSupported: ["S256"],
@@ -94,6 +96,7 @@ export function executeAsAuthorizationServerMetadata(
         profile: "trusted_owner_agent",
       },
     ],
+    grantLifecycleEndpoint: `${issuer}/oauth/grant-lifecycle`,
     grantTypesSupported: ["urn:ietf:params:oauth:grant-type:device_code", "authorization_code", "refresh_token"],
     introspectionEndpoint: `${issuer}/introspect`,
     issuer,
@@ -103,6 +106,7 @@ export function executeAsAuthorizationServerMetadata(
     registrationEndpoint: dynamicClientRegistrationEnabled ? `${issuer}/oauth/register` : null,
     registrationModesSupported,
     responseTypesSupported: ["code"],
+    revocationEndpoint: `${issuer}/oauth/revoke`,
     tokenEndpoint: `${issuer}/oauth/token`,
     tokenEndpointAuthMethodsSupported: ["none", "private_key_jwt"],
     tokenEndpointAuthSigningAlgValuesSupported: ["RS256"],

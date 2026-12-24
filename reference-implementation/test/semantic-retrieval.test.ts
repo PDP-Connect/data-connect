@@ -190,7 +190,7 @@ const MANIFEST_A = {
         type: "object",
       },
       selection: { fields: true, resources: false },
-      semantics: "append_only",
+      semantics: "mutable_state",
     },
     {
       consent_time_field: "source_created_at",
@@ -216,7 +216,7 @@ const MANIFEST_A = {
         type: "object",
       },
       selection: { fields: true, resources: false },
-      semantics: "append_only",
+      semantics: "mutable_state",
     },
     {
       consent_time_field: "source_created_at",
@@ -234,7 +234,7 @@ const MANIFEST_A = {
         type: "object",
       },
       selection: { fields: true, resources: false },
-      semantics: "append_only",
+      semantics: "mutable_state",
     },
   ],
   version: "1.0.0",
@@ -278,7 +278,7 @@ const MANIFEST_B = {
         type: "object",
       },
       selection: { fields: true, resources: false },
-      semantics: "append_only",
+      semantics: "mutable_state",
     },
   ],
   version: "1.0.0",
@@ -1699,8 +1699,10 @@ test("semantic index metadata isolates instances and client search fans in acros
     assert.equal(status, 200);
     const hits = asArray(asRecord(body).data);
     assert.equal(hits.length, 2, "fan-in returns one hit per granted active binding");
-    const cids = hits.map((h) => asRecord(h).connection_id).sort(compareStrings);
-    assert.deepEqual(cids, ["cin_semantic_personal", "cin_semantic_work"]);
+    const handles = hits.map((h) => asRecord(h).instance_id);
+    assert.equal(new Set(handles).size, 2, "each granted instance is named by its own handle");
+    assert.ok(handles.every((handle) => typeof handle === "string" && handle.startsWith("inst_v1_")));
+    assert.ok(hits.every((h) => asRecord(h).connection_id === undefined), "the stored instance id is not sent to the app");
     const keys = hits.map((h) => asRecord(h).record_key).sort(compareStrings);
     assert.deepEqual(keys, ["personal-record-key", "work-record-key"]);
   });

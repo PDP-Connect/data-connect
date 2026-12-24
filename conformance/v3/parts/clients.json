@@ -1,0 +1,18 @@
+{
+  "listeners": ["CALLBACK"],
+  "identityClients": [
+    {
+      "clientId": "conformance-identity-named",
+      "sources": ["registration"],
+      "trusted": false,
+      "names": { "registration": "Registered Requester" },
+      "logoUri": "https://logo.example.com/registered-requester.png"
+    }
+  ],
+  "hostedClients": {
+    "offer": {
+      "purposeCode": "https://pdpp.dev/purpose/personalization",
+      "stream": { "name": "fixture_items", "fields": ["id"] }
+    }
+  }
+}

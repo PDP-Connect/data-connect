@@ -17,6 +17,38 @@ existing tarball and its recorded SHA-256 remain valid. It replaces the earlier 
 `0d3deca19186a2185a6a15ab76c71352d10e627e` (`main`, 2026-09-02). SHA-256 is recorded in
 `SHA256SUMS` in this directory.
 
+**Update (2026-12-21): one-line patch for has_one relationships.** The vendored
+`dist/public/source.js` and `src/public/source.ts` check a `has_one` relationship's
+`foreign_key` against the related stream, as Core requires and as `has_many` already did
+(PDP-Connect/pdpp commit `4c607370b5e645a043f6a47325b67e7ad7fcf496`, branch
+`conf/contract-has-one-1221`). No other bytes changed: the tarball was unpacked, that line
+was edited in both files, and the same `package/` tree was repacked. Re-vendor from a
+pdpp release that contains that commit once one exists.
+
+**Update (2026-12-21, later): has_one accepts the key on either side.** Published
+connectors declare most `has_one` links with the key on their own stream (a reference to
+the related record), not on the related stream as Core states. The strict check above
+refused those connectors. `dist/public/source.js` and `src/public/source.ts` now accept a
+`has_one` key found on either stream; `has_many` keeps the related-stream rule. Unpacked,
+those two files edited, repacked with the same file order, owner and dates.
+
+**Update (2026-12-22): Core v0.1.0 display languages and review display text.** The source
+declaration schema takes a string or a language map for every display value, plus
+`display.default_language`, `streams[].display.fields` and
+`streams[].consent_time_content_may_exceed`, with Core's semantic checks on language keys,
+time fields, and required and displayed field names (PDP-Connect/pdpp commit
+`2de5ce9256`, branch `conf/suite-after-1222`). The approval review artifact in
+`src/public/index.ts` takes optional `display_values` and `earlier_display_values`, which
+are local to this repository. `src` was edited, `dist/public/index.js` and
+`dist/public/source.{js,d.ts}` were rebuilt with `tsc`, and the same tree was repacked. The inferred schema
+literal types in `dist/public/index.d.ts` are not regenerated.
+
+**Update (2026-12-23): a device batch reply can report conflicts.** The reply of
+`refIngestDeviceExporterBatch` takes an optional `conflicting_record_count`: how many
+records an append-only stream kept as they were although the batch sent different data.
+That line was added to `src/reference/index.ts` and `dist/reference/index.js`, and the same
+tree was repacked. The inferred types in `dist/reference/index.d.ts` are not regenerated.
+
 `reference-implementation/package.json` depends on it via
 `"file:./vendor/pdpp-reference-contract-0.1.0.tgz"`.
 
@@ -93,6 +125,36 @@ re-vendor drops it:
 +    },
      client_id: { type: ["string", "null"] },
 ```
+
+**Update (2026-12-14): time bounds may be a full-date.** `TimeRangeSchema` and
+`TimeConstraintSchema` in `src/public/source.ts` and `dist/public/source.js` took only a
+`date-time` for `since` and `until`. They now take a `date-time` or a `date`
+(`TimeBoundSchema`); the server holds each bound to its stream's `consent_time_field`
+type (`server/core-source-authorization.ts`). Nothing else changed. Repacked from the
+previous snapshot. The same change is needed upstream in `PDP-Connect/pdpp`
+`packages/reference-contract/src/public/source.ts`, or the next re-vendor drops it.
+
+**Update (2026-12-14, second repack): the grant time constraint carries a `type`.**
+`TimeConstraintSchema` in `src/public/source.ts` and `dist/public/source.js` gains an optional
+`type` (`date` or `date-time`), and the `time_constraint` interface in `src/public/source.ts`
+and `dist/public/source.d.ts` gains the same member. Core sets it at issuance from the
+field's format; it stays optional so grants stored before this change still validate. The
+inferred schema literal types in `dist` are not regenerated. Repacked from the previous
+snapshot (`npm pack`); `pnpm-lock.yaml` and `SHA256SUMS` carry the new digests. The same
+change is needed upstream in `PDP-Connect/pdpp` `packages/reference-contract/src/public/source.ts`.
+
+**Update (2026-12-15, third repack): a grant stream carries `required_fields`.**
+`ResolvedGrantStreamSchema` in `src/public/source.ts` and `dist/public/source.js` gains an
+optional `required_fields` (array of unique non-empty strings, empty allowed, because Core
+makes an empty array the value for an empty floor), and the `ResolvedGrantStream` interface in
+`src/public/source.ts` and `dist/public/source.d.ts` gains the same member. Core requires
+the AS to freeze it at issuance; it stays optional in the schema so grants stored before
+this change still validate (`server/` decides what a grant without it reads as). The inferred
+schema literal types in `dist` are not regenerated. Repacked from the previous snapshot
+(`npm pack`); `pnpm-lock.yaml` and `SHA256SUMS` carry the new digests. Check an install with
+`grep -c required_fields node_modules/@pdpp/reference-contract/dist/public/source.js`
+(prints 1 on this tarball, 0 on an older one). The same change is needed upstream in
+`PDP-Connect/pdpp` `packages/reference-contract/src/public/source.ts`.
 
 ## `@pdpp/polyfill-connectors` — pinned tarball, canonical `data-connectors` package (Move B seam closure)
 

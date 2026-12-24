@@ -9,7 +9,7 @@
 	},
 	"connector_key": "slack-browser",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/slack-browser",
-	"version": "0.1.18",
+	"version": "0.1.21",
 	"display_name": "Slack (Browser Sign-In)",
 	"brand": {
 		"icon": "icon.svg",

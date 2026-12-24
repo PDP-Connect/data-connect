@@ -10,8 +10,10 @@ A successful hosted ingest response reports every non-empty NDJSON input as acce
 
 ```json
 {
+  "outcomes": ["applied", "rejected"],
   "records_attempted": 2,
   "records_accepted": 1,
+  "records_conflicted": 0,
   "records_rejected": 1,
   "rejections": [
     {
@@ -24,6 +26,17 @@ A successful hosted ingest response reports every non-empty NDJSON input as acce
 ```
 
 `input_index` is zero-based over non-empty NDJSON lines. Blank lines do not consume an index. The response contains metadata only. It does not contain the rejected payload or an internal parser or storage error.
+
+`outcomes` has one word for each non-empty line, in line order:
+
+| Word | Meaning |
+| --- | --- |
+| `applied` | The write changed what is stored: a new record, a changed record or a deletion. |
+| `unchanged` | The same data is already stored. |
+| `conflict` | The stream is `append_only` and holds this record with different data. The stored record stays as it is. |
+| `rejected` | The line was refused. Its receipt is in `rejections`. |
+
+A conflict counts as accepted, because the record is stored and sending it again never helps. It does not hold back the connector's saved position. `records_conflicted` counts these lines, and the run's `run.batch_ingested` event shows the count to the owner. A connector that sees conflicts declares the stream `append_only` although its records change: it must declare `mutable_state`. A paired device gets the same count as `conflicting_record_count` in its batch reply.
 
 The runtime requires a complete, balanced response before it stages later state. A new runtime fails closed when an older server returns only counts. An older runtime can ignore the additive fields, but a new server still stores each rejection before it acknowledges the request.
 

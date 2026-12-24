@@ -28,11 +28,11 @@ function scriptName(value: string | null): string {
 }
 export function tokenGroups(
   clients: OwnerIssuedClient[],
-  details: Record<string, OwnerClientToken[]>,
+  details: Record<string, Pick<OwnerClientToken, "token_id_public" | "created_at">[]>,
   owners: OwnerBearerView[]
 ): TokenGroup[] {
   const covered = new Set<string>()
-  const groups: TokenGroup[] = clients.filter(client => client.client_id !== "dataconnect-console").map(client => {
+  const groups: TokenGroup[] = clients.map(client => {
     const tokens = (details[client.client_id] ?? []).map(token => {
       covered.add(token.token_id_public)
       return {
@@ -53,7 +53,7 @@ export function tokenGroups(
   })
   const byName = new Map<string, TokenGroup>()
   for (const token of owners) {
-    if (covered.has(token.id) || token.label === "DataConnect console" || token.label === "dataconnect-console") continue
+    if (covered.has(token.id) || token.internal === true) continue
     const name = scriptName(token.label)
     let group = byName.get(name)
     if (!group) {
@@ -74,7 +74,7 @@ export function tokenGroups(
 }
 export function madeDate(value: string, zone: PersonZone, language: string, now = Date.now()) {
   const shown = personDate(value, zone, language, now)
-  return shown === TIME_NOT_AVAILABLE ? shown : `Made ${shown}`
+  return shown === TIME_NOT_AVAILABLE ? shown : `Made\u00a0${shown}`
 }
 export function buildTokenPractice(state: string) {
   if (!["none", "scripts", "created", "many"].includes(state)) return null
@@ -95,7 +95,7 @@ export function buildTokenPractice(state: string) {
             active_token_count: 1,
           },
         ]
-  const details: Record<string, OwnerClientToken[]> = Object.fromEntries(
+  const details: Record<string, Pick<OwnerClientToken, "token_id_public" | "created_at">[]> = Object.fromEntries(
     clients.map(client => [
       client.client_id,
       Array.from({ length: client.active_token_count }, (_, index) => ({

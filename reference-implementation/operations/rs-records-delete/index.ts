@@ -6,7 +6,7 @@
  *
  * Owns the RS single-record delete semantics for
  * `DELETE /v1/streams/:stream/records/:id`: connector_id presence validation
- * (`invalid_request`), manifest stream existence (`not_found`), and the
+ * (`invalid_request`), manifest stream and record existence (`not_found`), and the
  * `{ deleted_record_count }` completion-event payload.
  *
  * Atomicity and durable write ordering remain the responsibility of the
@@ -33,8 +33,8 @@ export interface RecordsDeleteDependencies {
   /**
    * Delete the single record. Hosts wire the existing `deleteRecord`
    * capability, which owns durable atomicity. Returns the number of records
-   * deleted (0 when the id was not found, 1 otherwise) which the operation
-   * propagates back to the host for the `mutation.completed` payload.
+   * deleted (1, or 0 when the chosen account holds no such record, which the
+   * operation refuses as `not_found`).
    */
   deleteRecord: (connectorId: string, streamName: string, recordId: string) => number | Promise<number>;
   hasManifestStream: (connectorId: string, streamName: string) => boolean | Promise<boolean>;
@@ -71,7 +71,7 @@ export class RecordsDeleteNotFoundError extends Error {
  *   1. invalid_request when connector_id is missing/empty.
  *   2. not_found when the manifest does not declare the stream.
  *   3. delete_record (host capability owns durable atomicity).
- *   4. return the deleted record count (0 or 1).
+ *   4. not_found when nothing was deleted, else return the deleted count.
  */
 export async function executeRecordsDelete(
   input: RecordsDeleteInput,
@@ -88,6 +88,9 @@ export async function executeRecordsDelete(
   }
 
   const deletedRecordCount = await dependencies.deleteRecord(connectorId, input.streamName, input.recordId);
+  if (deletedRecordCount === 0) {
+    throw new RecordsDeleteNotFoundError(`Record '${input.recordId}' not found in stream '${input.streamName}'`);
+  }
 
   return { deletedRecordCount };
 }

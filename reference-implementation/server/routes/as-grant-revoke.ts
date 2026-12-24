@@ -32,9 +32,12 @@
 import { executeApplyGrantRevoke } from "../../operations/as-client-event-subscriptions/index.ts";
 import type { AsGrantRevokeOutput } from "../../operations/as-grant-revoke/index.ts";
 import { executeAsGrantRevoke } from "../../operations/as-grant-revoke/index.ts";
+import { personScopeFromOwnerToken } from "../person-scope.ts";
+import { readOwnerGrantLifecycles } from "../stores/grant-lifecycle-storage.ts";
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 interface RouteRequest {
+  readonly body?: unknown;
   readonly headers: Readonly<Record<string, string | string[] | undefined>>;
   readonly params: Readonly<Record<string, string>>;
 }
@@ -72,13 +75,16 @@ export interface MountAsGrantRevokeContext {
   introspect: (token: string) => Promise<IntrospectInfo>;
   logger?: { warn?: (obj: Record<string, unknown>, msg: string) => void };
   pdppError: PdppErrorFn;
+  readSavedAnswers?: typeof readOwnerGrantLifecycles;
   /** Revokes the grant row, returns trace_id for header propagation. */
   revokeGrant: (
     grantId: string,
-    context: { request_id: string }
+    context: { request_id: string; ownerErasureSubjectId?: string }
   ) => Promise<{ trace_id?: string | null; [extra: string]: unknown }>;
   setReferenceTraceId: (res: unknown, traceId: string) => void;
 }
+
+const ENDING_DISPOSITION_REQUIRED = "Say whether the app may keep the data or must delete it: pdpp_disposition is keep or delete.";
 
 // Token-level inactive reasons: the bearer string itself is bad (not just the
 // grant state). These always yield 401 regardless of grant_id match.
@@ -182,9 +188,46 @@ export function mountAsGrantRevoke(app: AppLike, ctx: MountAsGrantRevokeContext)
     try {
       const requestId = ctx.ensureRequestId(res) as string;
       const grantId = req.params.grantId as string;
+      const body = typeof req.body === "object" && req.body !== null && !Array.isArray(req.body)
+        ? req.body as Record<string, unknown> : {};
+      const disposition = Object.hasOwn(body, "pdpp_disposition") ? body.pdpp_disposition : undefined;
+      if (disposition !== undefined && disposition !== "keep" && disposition !== "delete") {
+        ctx.pdppError(res, 400, "invalid_request", "Invalid grant disposition");
+        return;
+      }
+      const owner = req.tokenInfo as IntrospectInfo | undefined;
+      if (owner?.pdpp_token_kind === "owner" && disposition === undefined) {
+        ctx.pdppError(res, 400, "invalid_request", ENDING_DISPOSITION_REQUIRED);
+        return;
+      }
+      if (disposition === "delete" && (owner?.pdpp_token_kind !== "owner" || !owner.subject_id)) {
+        ctx.pdppError(res, 403, "permission_error", "Only the owner may request erasure on this route");
+        return;
+      }
+      if (disposition === "delete" && Object.hasOwn(body, "reported_at")) {
+        ctx.pdppError(res, 400, "invalid_request", "An owner erasure request does not report client receipt");
+        return;
+      }
+      const ownerErasureSubjectId = disposition === "delete" ? owner?.subject_id ?? undefined : undefined;
       const output: AsGrantRevokeOutput = await executeAsGrantRevoke(
-        { grantId, requestId },
-        { revokeGrant: ctx.revokeGrant }
+        { grantId, requestId, endedBy: owner?.pdpp_token_kind === "owner" ? "owner" : "client", ...(ownerErasureSubjectId === undefined ? {} : { ownerErasureSubjectId }), ownerKeeps: disposition === "keep" && owner?.pdpp_token_kind === "owner" },
+        {
+          revokeGrant: ctx.revokeGrant,
+          readCommittedInstruction: async (id) => {
+            const scope = personScopeFromOwnerToken({ tokenInfo: owner ?? null });
+            const answers = await (ctx.readSavedAnswers ?? readOwnerGrantLifecycles)([id], scope);
+            const erasure = answers.get(id)?.erasure;
+            return erasure ? {
+              instruction_id: erasure.instruction_id,
+              accepted_at: erasure.requested_at,
+              effective_at: erasure.effective_at,
+            } : undefined;
+          },
+          onReceiptReadFailed: error => ctx.logger?.warn?.(
+            { error_class: error instanceof Error ? error.name : typeof error },
+            "access ended but the deletion receipt could not be read"
+          ),
+        }
       );
       if (output.traceId) {
         ctx.setReferenceTraceId(res, output.traceId);
@@ -200,6 +243,11 @@ export function mountAsGrantRevoke(app: AppLike, ctx: MountAsGrantRevokeContext)
       }
       res.json(output.envelope);
     } catch (err) {
+      if (typeof err === "object" && err !== null && "code" in err && err.code === "grant_lifecycle_history_unavailable") {
+        res.setHeader("Retry-After", "60");
+        ctx.pdppError(res, 503, "temporarily_unavailable", "Grant lifecycle history is unavailable");
+        return;
+      }
       ctx.handleError(res, err);
     }
   };

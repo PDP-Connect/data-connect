@@ -65,7 +65,7 @@ test("allowing invitations answers 503 with its own words when the fence cannot 
 	const busy = await whileFenceIsBlocked(configuredPostgresTestUrl, () =>
 		post("/owner/people/first-invite", A.sessionCookie, { signInName: "ada" }),
 	);
-	await assertBusy(busy, "Couldn't turn on invitations. Try again.");
+	await assertBusy(busy, "Couldn’t turn on invitations. Try again.");
 	assert.equal(await createPeopleStore().readInvitingAllowedAt(), markBefore, "the busy request kept nothing");
 	assert.equal((await createPeopleStore().findBySubject(A.subject))?.signInName, before?.signInName);
 
@@ -99,7 +99,7 @@ test("allowing invitations answers people_outcome_unknown, with the same words, 
 	);
 	const body = (await unknown.clone().json()) as { error: { code: string } };
 	assert.equal(body.error.code, "people_outcome_unknown");
-	await assertBusy(unknown, "Couldn't turn on invitations. Try again.");
+	await assertBusy(unknown, "Couldn’t turn on invitations. Try again.");
 	const retried = await post("/owner/people/first-invite", A.sessionCookie, { signInName: "ada" });
 	assert.equal(retried.status, 200, "repeating it is safe");
 });

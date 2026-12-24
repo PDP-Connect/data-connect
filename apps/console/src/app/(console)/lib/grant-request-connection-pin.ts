@@ -71,7 +71,7 @@ export function streamSelectionFromDraft(draft: ConnectionPinDraft, streamName: 
   const connectionId = trim(draft.connectionId);
   return {
     name: streamName,
-    ...(fields ? { fields } : {}),
+    ...(fields ? { fields } : view ? {} : { fields: ["*"] }),
     ...(view ? { view } : {}),
     ...(connectionId ? { instance_ids: [connectionId] } : {}),
   };

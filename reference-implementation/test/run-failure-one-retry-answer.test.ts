@@ -8,7 +8,7 @@ import { buildKnownGap } from "../runtime/connector-gap-bounding.ts";
 import { runRequiresOwnerAuthRepair, shouldRetryRunFailure } from "../runtime/scheduler-retry-classifier.ts";
 import { gapRecoveryAction } from "../server/connector-gap-classification.ts";
 
-const unknown = "The last sync stopped and DataConnect doesn’t know why. Your records are kept.";
+const unknown = "The last sync stopped. DataConnect couldn’t tell why.";
 
 test("a connector's retryable claim never becomes the run's retry answer", () => {
   const makeGap = (action: string) => buildKnownGap({ kind: "run_failed", reason: "connector_reported_failed", recoveryHint: action });

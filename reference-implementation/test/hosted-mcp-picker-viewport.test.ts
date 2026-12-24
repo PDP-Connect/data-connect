@@ -29,6 +29,7 @@ import {
   approvalLabels,
   approvalPickerNeedsSource,
   approvalSummaryWords,
+  approvalTypeCount,
 } from "@pdpp/display";
 
 import { canonicalConnectorKey } from "../server/connector-key.ts";
@@ -134,11 +135,38 @@ before(async () => {
 });
 after(() => browser.close());
 
+test("the phone picker remains usable before the enhancement script runs", async () => {
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { height: 844, width: 390 } });
+  try {
+    const page = await context.newPage();
+    await page.route("https://picker.test/**", (route) => route.fulfill({ body: html, contentType: "text/html" }));
+    await page.goto("https://picker.test/oauth/authorize/mcp-package");
+    const row = page.locator("[data-hosted-mcp-source]").first();
+    const offered = await row.locator("[data-hosted-mcp-stream-checkbox]").count();
+    assert.equal(await row.locator("[data-hosted-mcp-type-count]").innerText(), approvalTypeCount(0, offered), "nothing is ticked before the script runs, and the count says so");
+    const source = row.locator("[data-hosted-mcp-source-checkbox]");
+    assert.equal(await source.isEnabled(), true);
+    assert.equal(await source.isChecked(), false);
+    assert.equal(await row.locator("[data-hosted-mcp-disclosure]").isVisible(), false);
+    const disclosure = row.locator("[data-hosted-mcp-native-details]");
+    assert.equal(await disclosure.isVisible(), true);
+    await disclosure.click();
+    await source.check();
+    const stream = row.locator("[data-hosted-mcp-stream-checkbox]").first();
+    await stream.check();
+    assert.equal(await stream.isChecked(), true);
+    assert.equal(await page.locator("[data-length-for]:visible").count(), 1, "chosen access duration is still shown");
+  } finally {
+    await context.close();
+  }
+});
+
 /** The moment the page believes it is, and the person's time zone, so a date in the bar can be checked. */
 const NOW = Date.parse("2026-12-03T12:00:00Z");
 
-async function open(size: (typeof SIZES)[number], options: { now?: number; timeZone?: string; unreadableZone?: boolean } = {}): Promise<Page> {
+async function open(size: (typeof SIZES)[number], options: { locale?: string; now?: number; timeZone?: string; unreadableZone?: boolean } = {}): Promise<Page> {
   const context = await browser.newContext({
+    locale: options.locale ?? "en-US",
     timezoneId: options.timeZone ?? "UTC",
     viewport: { height: size.height, width: size.width },
   });
@@ -221,6 +249,28 @@ async function barSettled(page: Page) {
   })()`, undefined, { polling: "raf" });
 }
 
+test("the desktop confirmation checkbox uses the same style as the source and type checkboxes", async () => {
+  const page = await open(SIZES[2]);
+  try {
+    for (const theme of ["light", "dark"] as const) {
+      await page.evaluate(`document.documentElement.dataset.theme = "${theme}"`);
+      const shapes = await page.evaluate(`[
+        "[data-hosted-mcp-source-checkbox]",
+        "[data-hosted-mcp-stream-checkbox]",
+        'input[name="confirm_reviewed_decision"]',
+      ].map(selector => {
+        const style = getComputedStyle(document.querySelector(selector));
+        return [style.width, style.height, style.appearance, style.accentColor];
+      })`) as string[][];
+      assert.equal(shapes[0]?.[0], "18px", theme);
+      assert.deepEqual(shapes[1], shapes[0], theme);
+      assert.deepEqual(shapes[2], shapes[0], theme);
+    }
+  } finally {
+    await close(page);
+  }
+});
+
 for (const size of SIZES) {
   test(`the hosted picker at ${size.width}x${size.height} (${size.name}): nothing pinned covers a terms sentence`, async () => {
     const page = await open(size);
@@ -269,6 +319,8 @@ async function barFacts(page: Page) {
       innerHeight,
       fixed,
       barAtWindowBottom: Math.abs(box.bottom - innerHeight) <= 1,
+      // Where each part of the page sits, so a failure says what pushed the bar off the bottom.
+      layout: [...bar.parentElement.children].map((part) => { const b = part.getBoundingClientRect(); return \`\${part.className || part.tagName} \${Math.round(b.top)}..\${Math.round(b.bottom)}\`; }).concat(\`scroll \${document.documentElement.scrollHeight} at \${Math.round(scrollY)}\`),
       wholePage: document.documentElement.scrollHeight > innerHeight,
       summary: bar.querySelector("[data-approval-summary]").textContent.trim(),
       reached: (() => {
@@ -282,6 +334,7 @@ async function barFacts(page: Page) {
     fixed: string[];
     height: number;
     innerHeight: number;
+    layout: string[];
     reached: { allow: boolean; deny: boolean; summary: boolean };
     state: string;
     summary: string;
@@ -297,7 +350,7 @@ for (const size of SIZES) {
       const facts = await barFacts(page);
       assert.ok(facts.height * 3 <= facts.innerHeight, `the bar is ${facts.height}px of a ${facts.innerHeight}px window`);
       assert.equal(facts.state, "pinned");
-      assert.equal(facts.barAtWindowBottom, true, "a pinned bar sits at the bottom of the window");
+      assert.equal(facts.barAtWindowBottom, true, `a pinned bar sits at the bottom of the window: ${facts.layout.join("; ")}`);
       assert.deepEqual(facts.reached, { allow: true, deny: true, summary: true });
     } finally {
       await close(page);
@@ -320,7 +373,7 @@ for (const size of [
       assert.equal(facts.wholePage, true, "the page scrolls whole");
       // Scrolled to the end, the summary and both buttons are whole in the window.
       assert.deepEqual(facts.reached, { allow: true, deny: true, summary: true });
-      assert.match(facts.summary, /^1 data source · if you allow now, access ends [A-Z][a-z]{2} \d/u, "the same summary, with the term, sits beside the buttons");
+      assert.match(facts.summary, /^1 data source · if you allow now, access ends [A-Z][a-z]{2}\s\d/u, "the same summary, with the term, sits beside the buttons");
       const facts2 = await measure(page, { reach: false, top: false });
       assert.deepEqual(facts2.covered, [], "scrolled to, the terms sentences are in view");
     } finally {
@@ -450,6 +503,7 @@ test("an approval error is said in the page, above the bar, and brought into vie
 
 const CLOCKS = [
   { name: "UTC", now: NOW, timeZone: "UTC" },
+  { name: "a person using a British English clock", locale: "en-GB", now: NOW, timeZone: "Europe/London" },
   { name: "a person ahead of UTC, late in the UTC day", now: Date.parse("2026-12-03T23:30:00Z"), timeZone: "Pacific/Auckland" },
   { name: "a person behind UTC, early in the UTC day", now: Date.parse("2026-12-03T01:00:00Z"), timeZone: "America/Chicago" },
 ];
@@ -469,7 +523,7 @@ for (const clock of CLOCKS) {
       for (const [choice, ttl] of Object.entries(TTL_MS)) {
         await chooseLength(page, choice);
         const end = ttl === null ? null : clock.now + ttl;
-        const person = { now: clock.now, timeZone: clock.timeZone };
+        const person = { language: clock.locale ?? "en-US", now: clock.now, timeZone: clock.timeZone };
         const savedSentence = approvalEndSentence(end, person);
         const expectedSentence = ttl === null
           ? savedSentence
@@ -509,8 +563,8 @@ test("each case says what it should: a fixed end, no end, under two days, and th
       return ((await summary.textContent()) ?? "").split(approvalSummaryWords.separator)[1];
     };
     // 12:30 on 4 Dec in Auckland: one day ahead of the UTC date, so the date and time are the person's.
-    assert.equal(await say("24h"), "if you allow now, access ends Dec 5, 12:30");
-    assert.equal(await say("90d"), "if you allow now, access ends Mar 4, 2027");
+    assert.equal(await say("24h"), "if you allow now, access ends Dec\u00a05,\u00a012:30\u00a0PM");
+    assert.equal(await say("90d"), "if you allow now, access ends Mar\u00a04,\u00a02027");
     assert.equal(await say("never"), "until you remove it");
   } finally {
     await close(page);

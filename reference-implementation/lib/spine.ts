@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { deriveTokenAuditId } from "./access-token-id.ts";
 import { randomBytes } from "node:crypto";
 import { getDb } from "../server/db.ts";
 import { type PersonScope, sqlitePersonConnectionFilter, systemScope } from "../server/person-scope.ts";
@@ -30,7 +31,6 @@ import {
   encodeCursor as wrapperEncodeCursor,
 } from "./db.ts";
 import {
-  deriveTokenAuditId,
   normalizeDeviceAuditFields,
   postgresEmitSpineEvent,
   postgresGetInstanceRunTerminalEventForMaintenance,
@@ -46,6 +46,7 @@ import {
   postgresSearchSpine,
   type RunRecordOutcomesRow,
 } from "./postgres-spine.ts";
+import { findRunScope, type RunStreamScope } from "./run-scope.ts";
 import { findSavingResumeTry } from "./saving-resume-try.ts";
 import { type RunLeaseScope, runLeaseScopePredicate, spineOwnerPredicate } from "./spine-owner.ts";
 
@@ -247,13 +248,6 @@ interface SpineEventRow {
   readonly version: string;
 }
 
-export interface SpineEventFilters {
-  readonly eventType?: string | null;
-  readonly grantId?: string | null;
-  readonly runId?: string | null;
-  readonly traceId?: string | null;
-}
-
 export interface SpineCorrelationFilters {
   readonly subjectId: string;
   readonly clientId?: string | null;
@@ -297,6 +291,8 @@ export interface SpineSummary {
   first_at: string;
   /** Which automatic try this run was, when the scheduler started it to resume a saving stop (`findSavingResumeTry`). */
   saving_resume_try?: number;
+  /** The streams a run could write, when its records say (`findRunScope`). */
+  run_scope?: readonly RunStreamScope[];
   grant_id: string | null;
   /**
    * Parent grant-package id when the grant's binding token carries
@@ -1535,6 +1531,7 @@ function summarizeEvents(
   const browserSurface = findLatestBrowserSurfaceProjection(events);
   const connectionId = findFirstConnectionId(events) ?? connectionIdFromBrowserSurfaceProfileKey(browserSurface);
   const savingResumeTry = findSavingResumeTry(events);
+  const runScope = findRunScope(events);
 
   return {
     client_id: pickFirstNonNull(events, "client_id") as string | null,
@@ -1559,6 +1556,7 @@ function summarizeEvents(
     actor_type: first.actor_type,
     ...pickBrowserSurfaceFields(browserSurface),
     ...(savingResumeTry === undefined ? {} : { saving_resume_try: savingResumeTry }),
+    ...(runScope && { run_scope: runScope }),
     failure: terminalFailure
       ? {
           event_type: terminalFailure.event_type,

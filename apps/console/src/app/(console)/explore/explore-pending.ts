@@ -61,9 +61,10 @@ export function loadMoreDisabled(isPending: boolean): boolean {
   return isPending;
 }
 
-/** The Load-more button label: swaps to a busy label only for a Load-more push. */
-export function loadMoreLabel(restingLabel: string, isPending: boolean, pendingKind: PendingKind): string {
-  return isLoadMorePending(isPending, pendingKind) ? "Loading…" : restingLabel;
+/** Loading-duration text is keyed to the current request, never a prior one. */
+export function loadMoreLabel(restingLabel: string, isPending: boolean, pendingKind: PendingKind, slow = false): string {
+  if (!isLoadMorePending(isPending, pendingKind)) return restingLabel;
+  return slow ? "Still loading the next page of records. Large accounts can take a while." : "Loading the next page of records…";
 }
 
 /**

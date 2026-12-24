@@ -56,9 +56,9 @@ test("compound primary key: every present field must match its key position", ()
   assert.match(wrongFirst.message, TOP_LEVEL_REGEX_1);
 });
 
-test("fields absent from data are not checked (key tuple may carry implied values)", () => {
-  // account_id present and correct; txn_id omitted from data is allowed.
-  assert.equal(identityError(["account_id", "txn_id"], ["acc_1", "txn_9"], { account_id: "acc_1" }), null);
+test("a field absent from data is refused", () => {
+  const err = identityError(["account_id", "txn_id"], ["acc_1", "txn_9"], { account_id: "acc_1" });
+  assert.equal(err?.code, "invalid_record_identity");
 });
 
 test("empty primary_key falls back to legacy data.id guard", () => {
@@ -76,29 +76,17 @@ test("single-element array key behaves like a one-field key", () => {
   assert.equal(err.code, "invalid_record_identity");
 });
 
-test("numeric vs string key values compare by string form (storage normalizes keys)", () => {
-  // A record whose data carries a numeric id but whose key is the string form
-  // must be accepted (keys are encoded as strings downstream).
-  assert.equal(identityError(["id"], "42", { id: 42 }), null);
+test("a number as a key or as a key field is refused", () => {
+  assert.equal(identityError(["id"], "42", { id: 42 })?.code, "invalid_record_identity");
+  assert.equal(identityError(["id"], 42, { id: "42" })?.code, "invalid_record_identity");
 });
 
-test("a numeric scalar key is accepted, not treated as an empty tuple", () => {
-  // Regression: a single-field key can arrive as a number; it must be coerced
-  // to its string form, not fall through to an empty keyParts tuple (which
-  // would compare String(undefined) and falsely throw).
-  assert.equal(identityError(["id"], 42, { id: 42 }), null);
-  const err = identityError(["id"], 42, { id: 99 });
-  assert.ok(err, "a genuine numeric-key mismatch must still throw");
-  assert.equal(err.code, "invalid_record_identity");
+test("a key with fewer parts than the declared compound key is refused", () => {
+  const err = identityError(["account_id", "txn_id"], "acc_1", { account_id: "acc_1", txn_id: "txn_9" });
+  assert.equal(err?.code, "invalid_record_identity");
 });
 
-test("a key tuple shorter than the declared compound key does not falsely throw on the missing part", () => {
-  // Regression: when the key tuple omits a trailing field, the absent position
-  // must be skipped rather than compared against String(undefined).
-  assert.equal(identityError(["account_id", "txn_id"], "acc_1", { account_id: "acc_1", txn_id: "txn_9" }), null);
-});
-
-test("non-object data is a no-op (deletes / tombstones carry no data)", () => {
-  assert.equal(identityError(["account_number"], "12345", null), null);
-  assert.equal(identityError(["account_number"], "12345", undefined), null);
+test("a delete without data is refused for a declared key", () => {
+  assert.equal(identityError(["account_number"], "12345", null)?.code, "invalid_record_identity");
+  assert.equal(identityError(["account_number"], "12345", undefined)?.code, "invalid_record_identity");
 });

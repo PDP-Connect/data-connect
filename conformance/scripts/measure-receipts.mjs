@@ -1,0 +1,82 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const read = (path) => JSON.parse(readFileSync(path, "utf8"));
+const put = (path, value) => writeFileSync(path, JSON.stringify(value) + "\n");
+const planIds = (file) => readFileSync(file, "utf8").trim().split(/\r?\n/u);
+const same = (a, b) => Array.isArray(a) && a.length === b.length &&
+  JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+const complete = (run, suite, product) => run.format === "pdpp-run/1" &&
+  run.executor === "suite" && run.status === "complete" && run.cleanup?.ok === true &&
+  [0, 1, 2].includes(run.exit) && run.suite?.revision === suite &&
+  run.subject?.pins?.product === product;
+
+export function stageSlice(source, out, planFile, suite, product) {
+  const run = read(join(source, "run.json"));
+  const records = read(join(source, "records.json"));
+  const assessment = read(join(source, "executor", "assessment.json"));
+  const planned = planIds(planFile);
+  if (!planned[0] || new Set(planned).size !== planned.length ||
+      !complete(run, suite, product) || run.built?.reported?.product !== product ||
+      run.partial !== true || !same(run.select, planned) ||
+      records.format !== "pdpp-run-records/1" || assessment.suite?.revision !== suite) {
+    throw new Error("Slice lacks a complete receipt for its exact plan, pins and cleanup");
+  }
+  mkdirSync(join(out, "executor"), { recursive: true });
+  // Do not stage raw run steps, private logs, context, response transcripts, or evidence packs.
+  const { format, executor, status, suite: measured, subject, digests, select, partial, started, finished, exit, counts, coverage } = run;
+  put(join(out, "run.json"), { format, executor, status, suite: measured, subject, digests, select, partial, started, finished, exit, counts, coverage, cleanup: { ok: true } });
+  put(join(out, "records.json"), records);
+  put(join(out, "executor", "assessment.json"), assessment);
+}
+
+export function checkedParts(plan, parts, suite, product) {
+  const indices = read(join(plan, "slices.json"));
+  if (!Array.isArray(indices) || !indices.length || indices.length > 8 ||
+      !indices.every((value, i) => value === i)) throw new Error("Invalid slice plan");
+  const names = indices.map((n) => "dc-conformance-part-" + n);
+  if (!same(readdirSync(parts), names)) throw new Error("Missing or extra slice artifact");
+  const all = new Set();
+  return names.map((name, i) => {
+    const dir = join(parts, name);
+    const run = read(join(dir, "run.json"));
+    const planned = planIds(join(plan, "slice-" + i + ".txt"));
+    if (!planned[0] || planned.some((id) => all.has(id) || !all.add(id)) ||
+        !complete(run, suite, product) || run.partial !== true || !same(run.select, planned) ||
+        read(join(dir, "records.json")).format !== "pdpp-run-records/1" ||
+        read(join(dir, "executor", "assessment.json")).suite?.revision !== suite) {
+      throw new Error("Incorrect planned selection, pins, or slice receipt");
+    }
+    return dir;
+  });
+}
+
+export function stageJoined(source, out, suite, product) {
+  const run = read(join(source, "run.json"));
+  const assessment = read(join(source, "assessment.json"));
+  if (!complete(run, suite, product) || run.partial !== false || assessment.suite?.revision !== suite) {
+    throw new Error("The joined assessment is not complete for the measured pins");
+  }
+  const markdown = readFileSync(join(source, "assessment.md"), "utf8");
+  if (!markdown.trim()) throw new Error("The joined public Markdown assessment is empty");
+  mkdirSync(out, { recursive: true });
+  put(join(out, "assessment.json"), assessment);
+  writeFileSync(join(out, "assessment.md"), markdown);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    const [mode, ...args] = process.argv.slice(2);
+    if (mode === "slice") stageSlice(...args);
+    else if (mode === "parts") process.stdout.write(checkedParts(...args).join("\n") + "\n");
+    else if (mode === "joined") stageJoined(...args);
+    else throw new Error("Unknown receipt operation");
+  } catch {
+    // File contents and product diagnostics never go to the Actions log.
+    console.error("DataConnect conformance receipt did not meet the measurement contract");
+    process.exitCode = 1;
+  }
+}

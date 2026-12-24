@@ -9,7 +9,7 @@ import { createContext, type ReactNode, useContext } from "react";
 const ASK_NAV_ITEM: NavItem = {
 	href: "/chat",
 	icon: "chat",
-	label: "Chat",
+	label: "Chat · Early",
 };
 const ASK_NAV_ITEMS: NavItem[] = [ASK_NAV_ITEM];
 

@@ -23,6 +23,11 @@ export type NeedEntry = (NeedItem & { hasAction: boolean }) | {
 };
 
 const PrimaryNeed = createContext(false);
+const InitiallyOpenNeed = createContext<NeedKind | null>(null);
+
+export function OpenNeedOnArrival({ kind, children }: { kind: NeedKind | null; children: ReactNode }) {
+  return <InitiallyOpenNeed.Provider value={kind}>{children}</InitiallyOpenNeed.Provider>;
+}
 
 function needActionTone(primary: boolean) {
   return primary ? "filled" : "outlined";
@@ -46,17 +51,22 @@ export function NeedListRow({ children, sourceId, menu = false }: {
 }
 
 /** One filled action, and at most one group open. Expanded rows keep their own actions. */
-export function NeedsYou({ entries, label, id, children }: {
+export function NeedsYou({ entries, label, id, beforeEntries, children, allowPrimary = true }: {
   entries: readonly NeedEntry[];
   label: string;
   id?: string;
+  beforeEntries?: ReactNode;
   children?: ReactNode;
+  /** Multiple visible subsets still have only one primary action on the page. */
+  allowPrimary?: boolean;
 }) {
-  const [open, setOpen] = useState<string | null>(null);
-  const firstAction = entries.findIndex((entry) => "row" in entry ? entry.hasAction : true);
+  const initiallyOpen = useContext(InitiallyOpenNeed);
+  const [open, setOpen] = useState<string | null>(initiallyOpen);
+  const firstAction = allowPrimary ? entries.findIndex((entry) => "row" in entry ? entry.hasAction : true) : -1;
   return (
     <div className="rr-g-needs">
       <RowGroup id={id} label={label}>
+        {beforeEntries}
         {entries.length > 0 ? (
           <ul className="rr-g-needs-list">
             {entries.map((entry, index) => {

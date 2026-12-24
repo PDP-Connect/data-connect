@@ -9,6 +9,30 @@ export interface BackupTableInventoryEntry {
 }
 
 export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> = {
+  pdpp_lifecycle_grants: {
+    classification: "backup_required",
+    reason: "First endings, erasure instructions and recorded receipts are durable owner state.",
+  },
+  pdpp_lifecycle_retained_reports: {
+    classification: "backup_required",
+    reason: "Client legal-retention reports form an append-only history.",
+  },
+  pdpp_lifecycle_credentials: {
+    classification: "backup_required",
+    reason: "Lifecycle credential bindings and disablements cannot be reconstructed safely.",
+  },
+  pdpp_lifecycle_credential_grants: {
+    classification: "backup_required",
+    reason: "Lifecycle authorization covers only the grants originally bound to the credential.",
+  },
+  pdpp_lifecycle_recovery_codes: {
+    classification: "backup_required",
+    reason: "A used recovery code must stay used after a restore.",
+  },
+  pdpp_lifecycle_client_assertions: {
+    classification: "backup_required",
+    reason: "A used client assertion must be refused as a replay after a restore.",
+  },
   acquisition_batches: {
     classification: "backup_required",
     reason: "Manual/import acquisition history and artifact linkage are owner state.",
@@ -203,6 +227,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
   consent_challenges: {
     classification: "backup_required",
     reason: "Owner-bound consent requests and single-use decision status/digests are durable authorization state.",
+  },
+  access_token_aliases: {
+    classification: "backup_required",
+    reason: "Digests of access tokens clients hold; without them those clients lose access.",
   },
   consent_exchange_codes: {
     classification: "backup_required",
@@ -408,6 +436,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     reason:
       "A 'running' receipt is the in-flight marker that keeps a second VACUUM/REINDEX window off a database already being maintained, so it must be reconciled after a crash. Kept backup_required rather than derived_rebuildable because no executable rebuild oracle reconstructs it.",
   },
+  postgres_relation_key_probe_memory: {
+    classification: "backup_required",
+    reason: "Carries bounded relationship-key probe deferrals across maintenance restarts; no other table reconstructs a prior timed-out attempt.",
+  },
   presentation_screen_states: {
     classification: "backup_required",
     reason: "Presentation screen state is tied to live browser/screen surfaces.",
@@ -582,6 +614,7 @@ const POSTGRES_SQLITE_ONLY_TABLES = ["semantic_search_rowid"] as const;
 // counts inside one serialized write transaction instead.
 const SQLITE_POSTGRES_ONLY_TABLES = [
   "postgres_derived_index_maintenance_receipts",
+  "postgres_relation_key_probe_memory",
   "record_live_count_offsets",
   "semantic_hnsw_index_build",
 ] as const;

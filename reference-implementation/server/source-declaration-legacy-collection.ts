@@ -95,10 +95,14 @@ function sourceStreamFromLegacy(stream: JsonObject): SourceDeclarationStream {
   if (commonStream.semantics === "append") {
     commonStream.semantics = "append_only";
   }
+  // Legacy manifests may omit stream selection entirely (manifest validation
+  // does not require it), but the Core declaration requires both booleans.
+  // An absent or non-boolean value means no such selection capability, so
+  // project false instead of undefined, which fails declaration validation.
   const legacySelection = isObject(stream.selection) ? stream.selection : {};
   commonStream.selection = {
-    fields: legacySelection.fields,
-    resources: legacySelection.resources,
+    fields: typeof legacySelection.fields === "boolean" ? legacySelection.fields : false,
+    resources: typeof legacySelection.resources === "boolean" ? legacySelection.resources : false,
   };
   return commonStream as unknown as SourceDeclarationStream;
 }

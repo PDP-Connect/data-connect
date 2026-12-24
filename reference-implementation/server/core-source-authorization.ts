@@ -12,7 +12,8 @@ import {
   validateResolvedGrantSemantics,
   validateSelectionRequestSemantics,
 } from "@pdpp/reference-contract/public/source";
-import { passesGrantRecordConstraints } from "./record-filters.ts";
+import { compareRecordBounds, passesGrantRecordConstraints, readBoundOfType } from "./record-filters.ts";
+import { isCanonicalCompoundKey } from "./record-key.ts";
 import { requireSourceDeclaration, snapshotSourceDeclaration } from "./source-declaration.ts";
 
 type JsonObject = Record<string, unknown>;
@@ -22,12 +23,19 @@ export interface CoreSourceBinding {
   kind: "connector" | "provider_native";
 }
 
+export interface CoreSelectionMinimum {
+  readonly fields?: readonly string[];
+  readonly time_range?: { readonly since: string; readonly until: string };
+}
+
 export interface CoreStreamSelection {
+  minimum?: CoreSelectionMinimum | undefined;
   fields?: string[] | undefined;
   instance_ids?: string[] | undefined;
   name: string;
   resources?: string[] | undefined;
-  time_constraint?: { field: string; since?: string; until?: string } | undefined;
+  sort_field?: string | undefined;
+  time_constraint?: { field: string; since?: string; type?: "date" | "date-time"; until?: string } | undefined;
   time_range?: { since?: string; until?: string } | undefined;
   view?: string | undefined;
 }
@@ -100,7 +108,6 @@ const validateResolvedGrantSchema = ajv.compile(ResolvedGrantSchema);
 const validateSelectionRequestSchema = ajv.compile(SelectionRequestSchema);
 
 export class CoreSourceAuthorizationError extends Error {
-  readonly code = "source.authorization_details_invalid";
   /**
    * Stream names implicated by this error, in structured form. Populated so
    * a client can act on the failure programmatically instead of parsing
@@ -109,12 +116,31 @@ export class CoreSourceAuthorizationError extends Error {
    * resolvable.
    */
   readonly streams?: readonly string[];
+  readonly code: "source.authorization_details_invalid" | "access_denied";
 
-  constructor(message: string, streams?: readonly string[]) {
+  constructor(
+    message: string,
+    streams?: readonly string[],
+    code: "source.authorization_details_invalid" | "access_denied" = "source.authorization_details_invalid"
+  ) {
     super(message);
+    this.code = code;
     if (streams) {
       this.streams = streams;
     }
+  }
+}
+
+/**
+ * The app named no account and more than one is eligible. PDPP Core never reads that as all of them: the owner has to
+ * choose one. A flow that cannot ask keeps the refusal this error carries.
+ */
+export class CoreAccountChoiceRequiredError extends CoreSourceAuthorizationError {
+  readonly eligibleInstanceIds: readonly string[];
+
+  constructor(message: string, streams: readonly string[], eligibleInstanceIds: readonly string[]) {
+    super(message, streams);
+    this.eligibleInstanceIds = eligibleInstanceIds;
   }
 }
 
@@ -182,6 +208,9 @@ function resolveFields(
   request: CoreStreamSelection,
   stream: SourceDeclaration["streams"][number]
 ): Pick<CoreStreamSelection, "fields" | "view"> {
+  if ((request.view === undefined) === (request.fields === undefined)) {
+    fail(`Stream '${stream.name}' requires exactly one of fields or view`, [stream.name]);
+  }
   if (request.view && request.fields) {
     fail(`Stream '${stream.name}' view and fields are mutually exclusive`, [stream.name]);
   }
@@ -193,7 +222,7 @@ function resolveFields(
     return { fields: includeRequiredFields(view.fields, stream), view: request.view };
   }
   const properties = isObject(stream.schema.properties) ? stream.schema.properties : {};
-  if (!request.fields || (Array.isArray(request.fields) && request.fields.length === 1 && request.fields[0] === "*")) {
+  if (Array.isArray(request.fields) && request.fields.length === 1 && request.fields[0] === "*") {
     // JSONB does not preserve object-key insertion order. Field sets must
     // resolve identically after a pending snapshot round-trips through either
     // persistence backend.
@@ -230,22 +259,49 @@ function resolveResources(
     return [...resources];
   }
   for (const resource of resources) {
-    let components: unknown;
-    try {
-      components = JSON.parse(resource);
-    } catch {
-      fail(`Stream '${stream.name}' compound resource keys must be minified JSON string arrays`, [stream.name]);
-    }
-    if (
-      !Array.isArray(components) ||
-      components.length !== stream.primary_key.length ||
-      !components.every((component) => typeof component === "string") ||
-      JSON.stringify(components) !== resource
-    ) {
+    if (!isCanonicalCompoundKey(resource, stream.primary_key.length)) {
       fail(`Stream '${stream.name}' compound resource key has the wrong shape`, [stream.name]);
     }
   }
   return [...resources];
+}
+
+
+/**
+ * Core: each bound has the type of the stream's `consent_time_field`, a
+ * full-date for a `date` field and a date-time for a `date-time` field, and the
+ * server never converts one into the other. The request schema accepts either
+ * type; this is where it is held to the field's own.
+ */
+function requireBoundsOfFieldType(
+  timeRange: NonNullable<CoreStreamSelection["time_range"]>,
+  stream: SourceDeclaration["streams"][number]
+): "date" | "date-time" {
+  const fieldSchema = (stream.schema.properties as Record<string, { format?: string }> | undefined)?.[
+    stream.consent_time_field as string
+  ];
+  // Fail closed: only a `date` or `date-time` field can carry a time_range. A missing field schema, a missing
+  // format or any other format has no bound type to hold the request to.
+  if (fieldSchema?.format !== "date" && fieldSchema?.format !== "date-time") {
+    fail(
+      `Stream '${stream.name}' time_range needs a consent_time_field of format date or date-time, and '${stream.consent_time_field}' declares neither`,
+      [stream.name]
+    );
+  }
+  const type = fieldSchema.format;
+  const expected = type === "date" ? "full-date" : "date-time";
+  for (const [name, bound] of [
+    ["since", timeRange.since],
+    ["until", timeRange.until],
+  ] as const) {
+    if (bound !== undefined && readBoundOfType(bound, type) === null) {
+      fail(
+        `Stream '${stream.name}' time_range.${name} must be a ${expected}, the type of its consent_time_field '${stream.consent_time_field}'`,
+        [stream.name]
+      );
+    }
+  }
+  return type;
 }
 
 function resolveTimeConstraint(
@@ -258,14 +314,67 @@ function resolveTimeConstraint(
   if (!stream.consent_time_field) {
     fail(`Stream '${stream.name}' does not support time_range`, [stream.name]);
   }
-  if (timeRange.since && timeRange.until && Date.parse(timeRange.since) > Date.parse(timeRange.until)) {
-    fail(`Stream '${stream.name}' time_range.since must not follow time_range.until`, [stream.name]);
+  const type = requireBoundsOfFieldType(timeRange, stream);
+  // Core: `since` must be before `until`; equal bounds select nothing.
+  if (timeRange.since && timeRange.until && compareRecordBounds(timeRange.since, timeRange.until, type) !== -1) {
+    fail(`Stream '${stream.name}' time_range.since must be before time_range.until`, [stream.name]);
   }
   return {
     field: stream.consent_time_field,
+    type,
     ...(timeRange.since ? { since: timeRange.since } : {}),
     ...(timeRange.until ? { until: timeRange.until } : {}),
   };
+}
+
+/** Requirements on a retained stream, not the declaration's independently frozen schema floor. */
+export function readCoreSelectionMinimum(value: unknown): CoreSelectionMinimum {
+  if (!isObject(value) || Object.keys(value).length === 0 ||
+    Object.keys(value).some((key) => key !== "fields" && key !== "time_range")) {
+    fail("Stream minimum must contain fields or time_range and no other members");
+  }
+  const fields = value.fields;
+  const bounds = value.time_range;
+  if (Object.hasOwn(value, "fields") && (!isNonEmptyStringArray(fields) || new Set(fields).size !== fields.length ||
+    fields.some((field) => field === "*"))) {
+    fail("Stream minimum.fields must contain unique concrete field names");
+  }
+  if (Object.hasOwn(value, "time_range") &&
+    (!hasExactKeys(bounds, ["since", "until"]) || !isObject(bounds) ||
+      !isNonEmptyString(bounds.since) || !isNonEmptyString(bounds.until))) {
+    fail("Stream minimum.time_range needs both since and until");
+  }
+  if (fields === undefined && bounds === undefined) fail("Stream minimum is empty");
+  if (isObject(bounds) && isNonEmptyString(bounds.since) && isNonEmptyString(bounds.until) &&
+    compareRecordBounds(bounds.since, bounds.until, "date") !== -1 &&
+    compareRecordBounds(bounds.since, bounds.until, "date-time") !== -1) {
+    fail("Stream minimum.time_range must have matching valid bounds with since before until");
+  }
+  return value as CoreSelectionMinimum;
+}
+
+export function meetsCoreSelectionMinimum(
+  minimum: CoreSelectionMinimum,
+  stream: Pick<CoreStreamSelection, "fields" | "time_constraint">,
+  type?: "date" | "date-time"
+): boolean {
+  if (minimum.fields?.some((field) => !stream.fields?.includes(field))) return false;
+  const window = minimum.time_range;
+  if (!window) return true;
+  const actual = stream.time_constraint;
+  const boundType = actual?.type ?? type ?? (/^\d{4}-\d{2}-\d{2}$/u.test(window.since) ? "date" : "date-time");
+  if (compareRecordBounds(window.since, window.until, boundType) !== -1) return false;
+  const lower = actual?.since === undefined ? -1 : compareRecordBounds(actual.since, window.since, boundType);
+  const upper = actual?.until === undefined ? 1 : compareRecordBounds(actual.until, window.until, boundType);
+  return lower !== null && lower <= 0 && upper !== null && upper >= 0;
+}
+
+/** Freeze sort field at issuance: declared cursor_field only when date/date-time and granted. */
+function resolveSortField(fields: readonly string[], stream: SourceDeclaration["streams"][number]): string | undefined {
+  const cursor = (stream as { cursor_field?: unknown }).cursor_field;
+  if (!isNonEmptyString(cursor) || !fields.includes(cursor)) return undefined;
+  const format = (stream.schema.properties as Record<string, { format?: string }> | undefined)?.[cursor]?.format;
+  return format === "date" || format === "date-time" ? cursor : undefined;
 }
 
 function projectResolvedStream(stream: CoreStreamSelection, requireInstances: boolean): CoreStreamSelection {
@@ -281,17 +390,17 @@ function projectResolvedStream(stream: CoreStreamSelection, requireInstances: bo
   ) {
     fail(`Resolved stream '${stream.name}' has invalid instance_ids`);
   }
+  if (stream.sort_field !== undefined && (!isNonEmptyString(stream.sort_field) || !stream.fields.includes(stream.sort_field))) {
+    fail(`Resolved stream '${stream.name}' sort_field must be a granted field`);
+  }
   return {
     fields: [...stream.fields],
     instance_ids: [...instanceIds],
     name: stream.name,
     ...(stream.resources ? { resources: cloneJson(stream.resources) } : {}),
+    ...(stream.sort_field ? { sort_field: stream.sort_field } : {}),
     ...(stream.time_constraint ? { time_constraint: cloneJson(stream.time_constraint) } : {}),
   };
-}
-
-export function projectPendingCoreStream(stream: CoreStreamSelection): CoreStreamSelection {
-  return projectResolvedStream(stream, false);
 }
 
 export function projectResolvedCoreGrantStream(stream: CoreStreamSelection): CoreStreamSelection {
@@ -324,6 +433,7 @@ export function resolveCoreSelection(
     requests = manifestStreams(declaration).map((stream) => ({
       ...(wildcard.fields ? { fields: [...wildcard.fields] } : {}),
       ...(wildcard.instance_ids ? { instance_ids: [...wildcard.instance_ids] } : {}),
+      ...(wildcard.minimum ? { minimum: cloneJson(wildcard.minimum) } : {}),
       name: stream.name,
       ...(wildcard.resources ? { resources: [...wildcard.resources] } : {}),
       ...(wildcard.time_range ? { time_range: { ...wildcard.time_range } } : {}),
@@ -342,12 +452,21 @@ export function resolveCoreSelection(
     }
     const resources = resolveResources(request.resources, stream);
     const timeConstraint = resolveTimeConstraint(request.time_range, stream);
+    const sortField = resolveSortField(fields.fields ?? [], stream);
+    if (request.minimum !== undefined) {
+      const minimum = readCoreSelectionMinimum(request.minimum);
+      const minTime = minimum.time_range ? resolveTimeConstraint(minimum.time_range, stream) : undefined;
+      if (!meetsCoreSelectionMinimum(minimum, { fields: fields.fields, time_constraint: timeConstraint }, minTime?.type)) {
+        fail(`Stream '${stream.name}' minimum does not fit the requested selection`, [stream.name]);
+      }
+    }
     return projectResolvedStream(
       {
         ...fields,
         instance_ids: [...instanceIds],
         name: stream.name,
         ...(resources ? { resources } : {}),
+        ...(sortField ? { sort_field: sortField } : {}),
         ...(timeConstraint ? { time_constraint: timeConstraint } : {}),
       },
       false
@@ -355,8 +474,27 @@ export function resolveCoreSelection(
   });
 }
 
-export function validateCoreSelectionRequest(value: unknown): SelectionRequest {
+type CoreSelectionRequest = Omit<SelectionRequest, "streams"> & {
+  readonly streams?: Array<NonNullable<SelectionRequest["streams"]>[number] & { readonly minimum?: CoreSelectionMinimum }>;
+};
+
+export function validateCoreSelectionRequest(value: unknown): CoreSelectionRequest {
   const candidate = cloneJson(value);
+  const minima = new Map<number, CoreSelectionMinimum>();
+  // Validate the newly standardized member, then use the existing pinned schema for every other field.
+  if (isObject(candidate) && Array.isArray(candidate.streams)) {
+    for (const [index, stream] of candidate.streams.entries()) {
+      if (!isObject(stream)) continue;
+      if (Object.hasOwn(stream, "fields") === Object.hasOwn(stream, "view")) {
+        fail("Each stream request must contain exactly one of fields or view");
+      }
+      if (Object.hasOwn(stream, "minimum")) {
+        const minimum = readCoreSelectionMinimum(stream.minimum);
+        minima.set(index, minimum);
+        delete stream.minimum;
+      }
+    }
+  }
   // The pinned contract predates processing permissions. Empty is ordinary
   // access; every non-empty permission set is unsupported until a profile exists.
   if (isObject(candidate) && Object.hasOwn(candidate, "processing_permissions")) {
@@ -365,8 +503,30 @@ export function validateCoreSelectionRequest(value: unknown): SelectionRequest {
     }
     delete candidate.processing_permissions;
   }
-  if (isObject(candidate) && candidate.purpose_code === "https://pdpp.dev/purpose/ai_training") {
-    fail("AI training is not supported by this server. Request ordinary access for a supported purpose.");
+  if (isObject(candidate)) {
+    // Core Appendix A purposes; any other code needs a description the owner can read (Core section 6).
+    const appendixAPurposes = new Set([
+      "https://pdpp.dev/purpose/personalization",
+      "https://pdpp.dev/purpose/analytics",
+      "https://pdpp.dev/purpose/export",
+      "https://pdpp.dev/purpose/agent_context",
+      "https://pdpp.dev/purpose/research",
+    ]);
+    if (
+      typeof candidate.purpose_code === "string" &&
+      !appendixAPurposes.has(candidate.purpose_code) &&
+      !isNonEmptyString(candidate.purpose_description)
+    ) {
+      fail("purpose_description is required for a purpose_code outside Appendix A");
+    }
+    // Core section 7: retention.max_duration is PnD, n a positive whole number of days.
+    if (
+      isObject(candidate.retention) &&
+      Object.hasOwn(candidate.retention, "max_duration") &&
+      !(typeof candidate.retention.max_duration === "string" && /^P[1-9]\d*D$/.test(candidate.retention.max_duration))
+    ) {
+      fail("retention.max_duration must be PnD with n a positive whole number of days");
+    }
   }
   if (!validateSelectionRequestSchema(candidate)) {
     const details = (validateSelectionRequestSchema.errors ?? [])
@@ -375,11 +535,41 @@ export function validateCoreSelectionRequest(value: unknown): SelectionRequest {
     fail(`Selection request is invalid: ${details}`);
   }
   const request = candidate as SelectionRequest;
+  // Bound ordering is request grammar, independent of the source declaration.
+  // Keep declaration-specific format checks in resolveTimeConstraint.
+  for (const [index, stream] of (request.streams ?? []).entries()) {
+    if (stream.fields && stream.fields.length > 1 && stream.fields.includes("*")) {
+      fail('"*" must be the only entry in fields');
+    }
+    // Core "Selection request": record keys are only meaningful within one account.
+    if (stream.resources && (stream.instance_ids?.length ?? 0) > 1) {
+      fail("Stream resources need exactly one instance");
+    }
+    // A minimum period outside the requested period is wrong in itself, whatever the declaration says.
+    const minimumRange = minima.get(index)?.time_range;
+    if (minimumRange && stream.time_range &&
+      !meetsCoreSelectionMinimum({ time_range: minimumRange }, { time_constraint: { field: "", ...stream.time_range } })) {
+      fail("Stream minimum.time_range must lie inside the requested time_range");
+    }
+    const { since, until } = stream.time_range ?? {};
+    if (since && until) {
+      const comparison = compareRecordBounds(since, until, "date") ?? compareRecordBounds(since, until, "date-time");
+      if (comparison !== null && comparison !== -1) {
+        fail("Selection request semantics are invalid: source.selection.invalid_time_range (since must be before until)");
+      };
+    }
+  }
   const semantic = validateSelectionRequestSemantics(request);
   if (!semantic.ok) {
     fail(`Selection request semantics are invalid: ${semantic.failures.map((item) => item.code).join(", ")}`);
   }
-  return request;
+  return {
+    ...request,
+    ...(request.streams && { streams: request.streams.map((stream, index) => {
+      const minimum = minima.get(index);
+      return minimum === undefined ? stream : { ...stream, minimum };
+    }) }),
+  };
 }
 
 export function createRetainedCoreConsentSnapshot({
@@ -456,8 +646,23 @@ export function readRetainedCoreConsentSnapshot({
   if (snapshot.declaration_version !== declaration.declaration_version) {
     fail("Pending consent declaration snapshot metadata does not match its bytes");
   }
-  const retainedStreams = snapshot.resolved_streams.map((stream) => projectResolvedStream(stream, false));
   const derivedStreams = resolveCoreSelection(selection, declaration);
+  // A consent staged before `time_constraint.type` existed has none. The type comes only from the retained
+  // declaration, so derive it for such a stream the same way the resolver does: a person who had the consent
+  // page open across an upgrade can still finish approving. A retained type is never replaced; it is compared.
+  const derivedTypes = new Map(derivedStreams.map((stream) => [stream.name, stream.time_constraint?.type]));
+  const derivedSort = new Map(derivedStreams.map((stream) => [stream.name, stream.sort_field]));
+  const retainedStreams = snapshot.resolved_streams.map((stream) => {
+    let projected = projectResolvedStream(stream, false);
+    const type = derivedTypes.get(projected.name);
+    if (projected.time_constraint && projected.time_constraint.type === undefined && type) {
+      projected = { ...projected, time_constraint: { ...projected.time_constraint, type } };
+    }
+    // Same upgrade bridge for sort_field staged before it existed; retained value never replaced.
+    const sortField = derivedSort.get(projected.name);
+    if (projected.sort_field === undefined && sortField) projected = { ...projected, sort_field: sortField };
+    return projected;
+  });
   if (canonicalJson(retainedStreams) !== canonicalJson(derivedStreams)) {
     fail("Resolved streams are not derivable from the retained declaration and request");
   }
@@ -485,9 +690,11 @@ const ZERO_ELIGIBLE_INSTANCES = Symbol("zero_eligible_instances");
 export function resolveCoreEligibleInstanceIds({
   eligibleInstanceIdsByStream,
   streams,
+  requireAllStreams = false,
 }: {
   eligibleInstanceIdsByStream: Readonly<Record<string, readonly string[]>>;
   streams: CoreStreamSelection[];
+  requireAllStreams?: boolean;
 }): CoreStreamSelection[] {
   const droppedStreamNames: string[] = [];
   const resolved = streams.map((stream) => {
@@ -504,26 +711,33 @@ export function resolveCoreEligibleInstanceIds({
         return ZERO_ELIGIBLE_INSTANCES;
       }
       if (eligible.size > 1) {
-        fail(
+        throw new CoreAccountChoiceRequiredError(
           `Omitted instance_ids requires exactly one eligible instance for stream '${stream.name}', found ${eligible.size}`,
-          [stream.name]
+          [stream.name],
+          [...eligible]
         );
       }
       return projectResolvedStream({ ...stream, instance_ids: [...eligible] }, true);
     }
     const unauthorized = requested.filter((instanceId) => !eligible.has(instanceId));
+    if (unauthorized.length === requested.length) {
+      droppedStreamNames.push(stream.name);
+      return ZERO_ELIGIBLE_INSTANCES;
+    }
     if (unauthorized.length > 0) {
       fail(`Stream '${stream.name}' requested an ineligible instance handle`, [stream.name]);
     }
     return projectResolvedStream(stream, true);
   });
   const kept = resolved.filter((entry): entry is CoreStreamSelection => entry !== ZERO_ELIGIBLE_INSTANCES);
-  if (kept.length === 0 && droppedStreamNames.length > 0) {
-    // Every requested stream dropped — an empty scope is still an error, but
-    // now an actionable one naming exactly which streams had no eligible
-    // instance, instead of a generic "found 0" for whichever stream happened
-    // to be scanned first.
-    fail(`No eligible instance for any requested stream: ${droppedStreamNames.join(", ")}`, droppedStreamNames);
+  if (droppedStreamNames.length > 0 && (kept.length === 0 || requireAllStreams)) {
+    throw new CoreSourceAuthorizationError(
+      requireAllStreams
+        ? "A reviewed data type has no eligible account. Review the request again."
+        : `No eligible instance for any requested stream: ${droppedStreamNames.join(", ")}`,
+      droppedStreamNames,
+      "access_denied"
+    );
   }
   return kept;
 }
@@ -557,6 +771,34 @@ function freezeClientFilterFields(
   }
   const filters = Object.fromEntries(filterEntries);
   return Object.keys(filters).length ? filters : undefined;
+}
+
+/**
+ * Core "Grant" `required_fields`: the AS records the stream's schema-required set, taken from the declaration
+ * retained at consent, in the issued StreamGrant, inside `fields`, and never changes it afterwards. An empty array is
+ * a real value (an empty floor). Resolution already folds the set into `fields`, so a stream whose `fields` miss part
+ * of it is refused here rather than widened.
+ */
+export function withFrozenRequiredFields(
+  stream: CoreStreamSelection,
+  declaration: SourceDeclaration["streams"][number] | undefined
+): CoreStreamSelection & { required_fields: string[] } {
+  if (!declaration) {
+    fail(`Resolved stream '${stream.name}' is not in the retained declaration`, [stream.name]);
+  }
+  const required = [...requiredFields(declaration)];
+  const granted = new Set(stream.fields ?? []);
+  const missing = required.filter((field) => !granted.has(field));
+  if (missing.length > 0) {
+    fail(`Resolved stream '${stream.name}' fields omit its required fields: ${missing.join(", ")}`, [stream.name]);
+  }
+  // The approval-review contract omits derived sort_field; freeze it here from
+  // the retained declaration and the already approved fields, never widen fields.
+  const sortField = resolveSortField(stream.fields ?? [], declaration);
+  if (stream.sort_field !== undefined && stream.sort_field !== sortField) {
+    fail(`Resolved stream '${stream.name}' sort_field disagrees with the retained declaration`, [stream.name]);
+  }
+  return { ...stream, required_fields: required, ...(sortField ? { sort_field: sortField } : {}) };
 }
 
 export function materializeCoreResolvedGrant({
@@ -603,11 +845,11 @@ export function materializeCoreResolvedGrant({
     source: cloneJson(snapshot.source),
     source_declaration: { version: snapshot.declaration_version },
     streams: resolvedStreams.map((stream) => {
-      const projected = projectResolvedStream(stream, true);
+      const declaration = snapshot.declaration.streams.find((entry) => entry.name === stream.name);
+      const projected = withFrozenRequiredFields(projectResolvedStream(stream, true), declaration);
       if (grantVersion !== "0.2.0") {
         return projected;
       }
-      const declaration = snapshot.declaration.streams.find((entry) => entry.name === stream.name);
       const filters = declaration ? freezeClientFilterFields(declaration, projected.fields ?? []) : undefined;
       return filters ? { ...projected, filter_fields: filters } : projected;
     }),
@@ -689,8 +931,25 @@ export function normalizeAbsentOnlyExpiry(candidate: unknown): unknown {
  * the documented restriction the review asked for, so the migration exception
  * does not silently become permanent protocol acceptance.
  */
-export function parseCoreResolvedGrant(value: unknown): ResolvedGrant {
+export type CoreResolvedGrant = Omit<ResolvedGrant, "streams"> & {
+  streams: Array<ResolvedGrant["streams"][number] & { sort_field?: string }>;
+};
+
+export function parseCoreResolvedGrant(value: unknown): CoreResolvedGrant {
   const candidate = normalizeAbsentOnlyExpiry(cloneJson(value));
+  // Pinned contract schema is closed and predates sort_field (like minimum):
+  // validate locally, strip before schema, reattach after.
+  const sortFields = new Map<number, string>();
+  if (isObject(candidate) && Array.isArray(candidate.streams)) {
+    for (const [index, stream] of candidate.streams.entries()) {
+      if (!isObject(stream) || !Object.hasOwn(stream, "sort_field")) continue;
+      if (!isNonEmptyString(stream.sort_field) || !Array.isArray(stream.fields) || !stream.fields.includes(stream.sort_field)) {
+        fail("Resolved grant stream sort_field must be a granted field");
+      }
+      sortFields.set(index, stream.sort_field);
+      delete stream.sort_field;
+    }
+  }
   if (!validateResolvedGrantSchema(candidate)) {
     const details = (validateResolvedGrantSchema.errors ?? [])
       .map((error) => `${error.instancePath || "/"} ${error.message || "is invalid"}`)
@@ -702,7 +961,13 @@ export function parseCoreResolvedGrant(value: unknown): ResolvedGrant {
   if (!semantic.ok) {
     fail(`Resolved grant semantics are invalid: ${semantic.failures.map((item) => item.code).join(", ")}`);
   }
-  return grant;
+  return {
+    ...grant,
+    streams: grant.streams.map((stream, index) => {
+      const sortField = sortFields.get(index);
+      return sortField === undefined ? stream : { ...stream, sort_field: sortField };
+    }),
+  };
 }
 
 export function servePrecollectedCoreRecords({

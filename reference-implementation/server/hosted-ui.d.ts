@@ -32,6 +32,8 @@ export function renderDataConnectMark(options?: PdppMarkOptions): string;
 
 export interface HostedDocumentOptions {
   body: string;
+  approval?: boolean;
+  consoleStyle?: boolean;
   providerName: string;
   themeChoice?: string | undefined;
   title: string;

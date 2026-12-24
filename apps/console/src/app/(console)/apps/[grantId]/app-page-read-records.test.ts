@@ -55,7 +55,7 @@ test("app detail shows latest records above the day rows under one heading", asy
   assert.ok(recordPosition >= 0 && recordPosition < withRecords.indexOf("read your data 2 times"));
 });
 
-const dayReadLine = /<p>([^<]+) · 1 time · 8 records<\/p>/;
+const dayReadLine = /<p>([^<]+) · 8\u00a0records<\/p>/;
 
 test("app detail uses the shared relative time for recently removed access", async () => {
   const [app] = buildAppPractice("several").apps;
@@ -63,9 +63,11 @@ test("app detail uses the shared relative time for recently removed access", asy
   const now = Date.parse("2026-12-01T12:00:00Z");
   const html = await renderApp({
     app: { ...app, state: "stopped", stoppedAt: new Date(now - 55_000).toISOString(), stoppedReason: "removed" },
+    endings: [{ at: new Date(now - 55_000).toISOString(), cause: "owner", deletionAsked: false }],
     recent: { language: "en-US", offset: 0, now, rows: [], sources: [] },
   });
-  assert.match(html, /You removed it just now\./);
+  assert.match(html, /You ended this access just now\./);
+  assert.match(html, /Choose what happens to it/, "the question about the data stays open until deletion is asked for");
 });
 
 for (const [sourceId, expectedName] of [
@@ -103,6 +105,8 @@ for (const [sourceId, expectedName] of [
 
     const html = await renderApp({ app, recent });
     assert.ok(html.includes(">Field journal</a>"));
+    assert.match(html, /read your data once/);
+    assert.doesNotMatch(html, /1\s+time/);
     const dayLine = html.match(dayReadLine)?.[1];
     assert.equal(dayLine, expectedName);
   });
@@ -135,8 +139,10 @@ test("the sentence about what removing access does is in the confirm step, not s
   assert.match(closed, /Remove access/);
   assert.doesNotMatch(closed, /will no longer be able to read your data/);
   const open = await renderApp({ app, demo: "app-remove-question" });
-  assert.match(open, /will no longer be able to read your data\. It keeps anything it already read\./);
+  assert.match(open, /will no longer be able to read your data\./);
   assert.match(open, /role="alertdialog"/);
+  assert.match(open, /<strong>Remove [^<]+access\?<\/strong>/, "the question is in heading weight");
+  assert.equal(open.match(/>Remove access</g)?.length, 1, "only the question's own Remove access button shows");
 });
 
 test("an unverified app says so once in plain text, with no warning mark", async () => {
@@ -144,7 +150,7 @@ test("an unverified app says so once in plain text, with no warning mark", async
   assert.ok(app);
   const html = await renderApp({ app: { ...app, verified: false, verifiedHost: null } });
   assert.equal(html.match(/This app gave its own name\./g)?.length, 1);
-  assert.match(html, /After you approve, it goes back to [^<]+\./);
+  assert.match(html, /When you approved it, it went back to [^<]+\./);
   assert.doesNotMatch(html, /not confirmed|not verified|Returns to|couldn’t confirm|access goes/);
   assert.doesNotMatch(html, /rr-g-statemark[^>]*attention/);
 });

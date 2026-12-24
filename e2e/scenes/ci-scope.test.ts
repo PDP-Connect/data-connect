@@ -12,15 +12,16 @@ test("the scope names real scenes and every skip has a reason", () => {
   assert.deepEqual(ciScopeProblems(scenes), [])
 })
 
-test("the job photographs the pinned onboarding and ChatGPT approval states, and the swept scenes, along with other required scenes", () => {
-  const onboarding = [
+test("the job photographs the pinned states, the swept scenes, and other required scenes", () => {
+  const pinned = [
     "invite-pages", "invite-home", "invite-recovery", "desktop-password-unset", "desktop-password-chosen",
+    "desktop-settings-this-computer", "desktop-settings-recovery-code",
     "recover-password", "signin-several", "approval-chatgpt-one-source", "approval-chatgpt-no-sources",
   ]
   const selected = ciScenes(scenes).map(scene => scene.id)
-  for (const id of onboarding) assert.ok(selected.some(sceneId => sceneId === id), `CI must photograph ${id}`)
+  for (const id of pinned) assert.ok(selected.some(sceneId => sceneId === id), `CI must photograph ${id}`)
   const expected = scenes.map(scene => scene.id)
-    .filter(id => (id === "approval-order-picker-large" || id === "large-account" || id.startsWith("home-") || id.startsWith("before-invite-") || id === "approval-picker-archived-entry" || onboarding.includes(id) || sweptScenes.includes(id)) && !(id in ciScope.skip))
+    .filter(id => (id === "approval-order-picker-large" || id === "large-account" || id.startsWith("home-") || id.startsWith("before-invite-") || id === "approval-picker-archived-entry" || id === "sources-mixed-six" || pinned.includes(id) || sweptScenes.includes(id)) && !(id in ciScope.skip))
   assert.deepEqual(selected, expected)
 })
 

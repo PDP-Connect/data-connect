@@ -123,6 +123,7 @@ test("rejectListOnlyParamsForChangesFeed: flags list-only params, singular/plura
   assert.equal(rejectListOnlyParamsForChangesFeed({}), undefined);
   assert.equal(rejectListOnlyParamsForChangesFeed({ count: null, sort: "" }), undefined);
   assert.equal(rejectListOnlyParamsForChangesFeed({ changes_since: "x" }), undefined);
+  assert.equal(rejectListOnlyParamsForChangesFeed({ changes_since: "x", order: "asc" }), undefined);
 
   // Single offending param -> "is not supported" and code invalid_request.
   const single = assertThrowsWith(() => rejectListOnlyParamsForChangesFeed({ sort: "-emitted_at" }), {
@@ -133,7 +134,7 @@ test("rejectListOnlyParamsForChangesFeed: flags list-only params, singular/plura
 
   // Multiple offending params -> plural "are not supported".
   assertThrowsWith(
-    () => rejectListOnlyParamsForChangesFeed({ count: "exact", order: "asc", sort: "a", window: "exact" }),
+    () => rejectListOnlyParamsForChangesFeed({ count: "exact", sort: "a", window: "exact" }),
     { code: "invalid_request", messageIncludes: "are not supported with changes_since" }
   );
 });

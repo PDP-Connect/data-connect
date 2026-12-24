@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import { FIXTURE_PUBLISHER } from "./helpers/fixture-source-declaration.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -66,7 +67,7 @@ function fakeAdmitRunConnection(
 
 const REGEXP_1 = /Longview/;
 const REGEXP_2 = /concert-recommendation profile/;
-const REGEXP_3 = /Your most-listened artists/;
+const REGEXP_3 = /Top artists/;
 const REGEXP_6 = /Client identity/;
 const REGEXP_7 = /https:\/\/pdpp\.example\.test/;
 const REGEXP_8 = /Self-described app name/;
@@ -83,7 +84,7 @@ const REGEXP_18 = /must NOT have additional properties/;
 const REGEXP_19 = /streams\/0 must NOT have additional properties/;
 const REGEXP_21 = /Unknown stream: not_a_real_stream/;
 const REGEXP_22 = /Unknown view 'not_a_real_view' on stream 'top_artists'/;
-const REGEXP_23 = /streams\/0 must NOT be valid/;
+const REGEXP_23 = /exactly one of fields or view/;
 const REGEXP_24 = /Unknown fields on stream 'top_artists': not_a_real_field/;
 const REGEXP_25 = /streams\/0\/fields must NOT have fewer than 1 items/;
 const REGEXP_26 = /Unknown client_id/;
@@ -135,8 +136,8 @@ const REGEXP_69 = /Unknown view 'not_a_real_view' on stream 'top_artists'/;
 const REGEXP_70 = /Unknown view 'not_a_real_view' on stream 'top_artists'/;
 const REGEXP_71 = /does not support time_range/;
 const REGEXP_72 = /does not support time_range/;
-const REGEXP_73 = /view and fields are mutually exclusive/;
-const REGEXP_74 = /view and fields are mutually exclusive/;
+const REGEXP_73 = /exactly one of fields or view/;
+const REGEXP_74 = /exactly one of fields or view/;
 const REGEXP_75 = /Unknown fields on stream 'top_artists': not_a_real_field/;
 const REGEXP_76 = /Unknown fields on stream 'top_artists': not_a_real_field/;
 const REGEXP_77 = /Unsupported pending request fields: redirect_uri/;
@@ -145,7 +146,7 @@ const REGEXP_79 = /Unsupported pending stream selection fields on 'top_artists':
 const REGEXP_80 = /Unsupported pending stream selection fields on 'top_artists': expand/;
 const REGEXP_86 = /Nothing was shared/;
 const REGEXP_87 = /source\/id must match format "uri"/;
-const REGEXP_89 = /Grant is malformed or no longer valid/;
+const REGEXP_89 = /Fresh consent is required/;
 const REGEXP_98 = /Stream 'missing_stream' is not declared by the current manifest/;
 const REGEXP_106 = /source\/id must match format "uri"/;
 const REGEXP_107 = /Selection request is invalid: \/ must NOT have additional properties/;
@@ -500,10 +501,10 @@ interface ResourceStreamMetadataResponse extends JsonRecord {
   consent_time_field: string | null | undefined;
   name: string;
   object: string;
-  primary_key: string[];
+  primary_key: string[] | undefined;
   schema: { properties: JsonRecord; required: string[] };
   semantics: string | null | undefined;
-  views: Array<{ id: string }>;
+  views: Array<{ id: string }> | undefined;
 }
 
 interface Harness {
@@ -946,13 +947,16 @@ function parseResourceStreamListResponse(value: unknown): ResourceStreamListResp
 
 function parseResourceStreamMetadataResponse(value: unknown): ResourceStreamMetadataResponse {
   const body = requireJsonRecord(value, "resource stream-metadata response");
-  const views = requireJsonRecordArray(body.views, "resource stream-metadata response.views");
+  // An app's answer is closed over its grant and carries neither views nor the source's key.
+  const views =
+    body.views === undefined ? undefined : requireJsonRecordArray(body.views, "resource stream-metadata response.views");
   return {
     ...body,
     consent_time_field: optionalString(body.consent_time_field, "resource stream-metadata response.consent_time_field"),
     name: requireString(body.name, "resource stream-metadata response.name"),
     object: requireString(body.object, "resource stream-metadata response.object"),
     primary_key: (() => {
+      if (body.primary_key === undefined) return undefined;
       if (!Array.isArray(body.primary_key)) {
         throw new TypeError("resource stream-metadata response.primary_key must be an array");
       }
@@ -980,7 +984,7 @@ function parseResourceStreamMetadataResponse(value: unknown): ResourceStreamMeta
       })(),
     },
     semantics: optionalString(body.semantics, "resource stream-metadata response.semantics"),
-    views: views.map((view, index) => ({
+    views: views?.map((view, index) => ({
       id: requireString(view.id, `resource stream-metadata response.views[${index}].id`),
     })),
   };
@@ -1225,6 +1229,15 @@ async function startGrantRequest(
 ): Promise<FetchJsonResult<ParSuccessResponse>> {
   const response = await startGrantRequestRaw(asUrl, params);
   return { ...response, body: parseParSuccessResponse(response.body) };
+}
+
+/** The app gets the usual receipt; the reason waits for the owner on the review page. */
+async function assertRefusalOnlyOwnerSees(asUrl: string, receipt: { body: unknown; status: number }, reason: RegExp) {
+  assert.equal(receipt.status, 201);
+  const { request_uri: requestUri } = parseParSuccessResponse(receipt.body);
+  const review = await fetchJson(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
+  assert.equal(review.status, 400);
+  assert.match(parseErrorResponse(review.body).error.message, reason);
 }
 
 async function startGrantRequestRejection(
@@ -1578,7 +1591,7 @@ async function mutateGrantSource(grantId: string, mutate: (source: JsonRecord) =
   );
   grant.source = mutate(requireJsonRecord(grant.source, "persisted grant_json.source"));
 
-  getDb().prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?").run(JSON.stringify(grant), grantId);
+  getDb().prepare("UPDATE grants SET grant_digest = NULL, grant_json = ? WHERE grant_id = ?").run(JSON.stringify(grant), grantId);
 }
 
 // biome-ignore lint/suspicious/useAwait: Async callback preserves the dependency contract and rejection timing.
@@ -1829,7 +1842,7 @@ test("PDPP reference implementation integration", async (t) => {
 
         const { body: introspection } = await introspectToken(asUrl, approved.token);
         assert.equal(introspection.active, false);
-        assert.equal(introspection.inactive_reason, "grant_invalid");
+        assert.equal(introspection.inactive_reason, "authorization_state.unsupported_legacy_shape");
         assert.ok(!("grant" in introspection), "malformed polyfill persisted grants should not be surfaced publicly");
 
         const revokeResp = await fetch(`${asUrl}/grants/${approved.grant.grant_id}/revoke`, {
@@ -2049,7 +2062,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ name: "top_artists" }],
+              streams: [{ fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2069,14 +2082,14 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ name: "top_artists" }],
+              streams: [{ fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
             {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ name: "saved_tracks" }],
+              streams: [{ fields: ["*"], name: "saved_tracks" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2110,7 +2123,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ name: "top_artists" }],
+              streams: [{ fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2134,7 +2147,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: "spotify", kind: "connector" },
-              streams: [{ name: "top_artists" }],
+              streams: [{ fields: ["*"], name: "top_artists" }],
               type: "https://example.com/not-pdpp",
             },
           ],
@@ -2155,7 +2168,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "time_bounded",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ name: "top_artists" }],
+              streams: [{ fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2198,7 +2211,7 @@ test("PDPP reference implementation integration", async (t) => {
               locations: ["https://rs.pdpp.example"],
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ expand: ["albums"], name: "top_artists" }],
+              streams: [{ expand: ["albums"], fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2221,7 +2234,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ expand: ["albums"], name: "top_artists" }],
+              streams: [{ expand: ["albums"], fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2244,7 +2257,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: "not_a_real_connector", kind: "connector" },
-              streams: [{ name: "top_artists" }],
+              streams: [{ fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2265,7 +2278,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ name: "not_a_real_stream" }],
+              streams: [{ fields: ["*"], name: "not_a_real_stream" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2274,10 +2287,11 @@ test("PDPP reference implementation integration", async (t) => {
         headers: { "Content-Type": "application/json" },
         method: "POST",
       });
-      assert.equal(unknownStreamResp.status, 400);
-      const unknownStreamBody = parseErrorResponse(await unknownStreamResp.json());
-      assert.equal(unknownStreamBody.error.code, "invalid_authorization_details");
-      assert.match(unknownStreamBody.error.message, REGEXP_21);
+      await assertRefusalOnlyOwnerSees(
+        asUrl,
+        { body: await unknownStreamResp.json(), status: unknownStreamResp.status },
+        REGEXP_21
+      );
 
       const unknownViewResp = await fetch(`${asUrl}/oauth/par`, {
         body: JSON.stringify({
@@ -2295,10 +2309,11 @@ test("PDPP reference implementation integration", async (t) => {
         headers: { "Content-Type": "application/json" },
         method: "POST",
       });
-      assert.equal(unknownViewResp.status, 400);
-      const unknownViewBody = parseErrorResponse(await unknownViewResp.json());
-      assert.equal(unknownViewBody.error.code, "invalid_authorization_details");
-      assert.match(unknownViewBody.error.message, REGEXP_22);
+      await assertRefusalOnlyOwnerSees(
+        asUrl,
+        { body: await unknownViewResp.json(), status: unknownViewResp.status },
+        REGEXP_22
+      );
 
       const contradictorySelectionResp = await fetch(`${asUrl}/oauth/par`, {
         body: JSON.stringify({
@@ -2337,10 +2352,11 @@ test("PDPP reference implementation integration", async (t) => {
         headers: { "Content-Type": "application/json" },
         method: "POST",
       });
-      assert.equal(unknownFieldsResp.status, 400);
-      const unknownFieldsBody = parseErrorResponse(await unknownFieldsResp.json());
-      assert.equal(unknownFieldsBody.error.code, "invalid_authorization_details");
-      assert.match(unknownFieldsBody.error.message, REGEXP_24);
+      await assertRefusalOnlyOwnerSees(
+        asUrl,
+        { body: await unknownFieldsResp.json(), status: unknownFieldsResp.status },
+        REGEXP_24
+      );
 
       const malformedFieldsResp = await fetch(`${asUrl}/oauth/par`, {
         body: JSON.stringify({
@@ -2374,7 +2390,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ name: "top_artists" }],
+              streams: [{ fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2408,7 +2424,7 @@ test("PDPP reference implementation integration", async (t) => {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-              streams: [{ name: "top_artists" }],
+              streams: [{ fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -2444,7 +2460,7 @@ test("PDPP reference implementation integration", async (t) => {
                 access_mode: "continuous",
                 purpose_code: "https://pdpp.dev/purpose/personalization",
                 source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-                streams: [{ name: "top_artists" }],
+                streams: [{ fields: ["*"], name: "top_artists" }],
                 type: "https://pdpp.dev/data-access",
               },
             ],
@@ -2585,7 +2601,7 @@ test("PDPP reference implementation integration", async (t) => {
       const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, TEST_OWNER);
 
       assert.equal(approved.grant.client.client_id, registration.body.client_id);
-      assert.equal(approved.grant.client.client_display, null);
+      assert.equal(approved.grant.client.client_display?.name, "Dynamic Longview", "the grant keeps the links the person was shown");
       assert.equal(approved.grant.client.registration_mode, undefined);
     });
   });
@@ -2655,7 +2671,7 @@ test("PDPP reference implementation integration", async (t) => {
         assert.equal(consentResp.status, 200);
         const consentHtml = await consentResp.text();
         assert.match(consentHtml, REGISTERED_LONGVIEW_SPOTIFY_TITLE);
-        assert.match(consentHtml, /Says it is Registered Longview\./);
+        assert.match(consentHtml, /Says it is <bdi data-approval-claimed-name>Registered Longview<\/bdi>\./);
         assert.doesNotMatch(consentHtml, REGEXP_30);
 
         const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, TEST_OWNER);
@@ -3668,18 +3684,16 @@ test("PDPP reference implementation integration", async (t) => {
       });
       assert.equal(registerResp.status, 201);
 
-      const initiate = await startGrantRequestRejection(asUrl, {
+      const initiate = await startGrantRequestRaw(asUrl, {
         access_mode: "continuous",
         client_id: "longview",
         connector_id: manifest.connector_id,
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Test unsupported time_range validation",
-        streams: [{ name: "items", time_range: { since: "2026-01-01T00:00:00Z" } }],
+        streams: [{ fields: ["*"], name: "items", time_range: { since: "2026-01-01T00:00:00Z" } }],
       });
 
-      assert.equal(initiate.status, 400);
-      assert.equal(initiate.body.error.code, "invalid_authorization_details");
-      assert.match(initiate.body.error.message, REGEXP_62);
+      await assertRefusalOnlyOwnerSees(asUrl, initiate, REGEXP_62);
     } finally {
       await closeServer(server);
     }
@@ -3870,12 +3884,12 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
           purpose_description: "Recommend concerts and nearby live events",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         assert.equal(initiate.status, 201);
         await mutatePendingConsentRequest(initiate.body.request_uri, (request) => {
-          request.selection.streams = [{ name: "not_a_real_stream" }];
+          request.selection.streams = [{ fields: ["*"], name: "not_a_real_stream" }];
         });
 
         const consentResp = await fetchConsentRejection(asUrl, initiate.body.request_uri);
@@ -3991,12 +4005,12 @@ test("PDPP reference implementation integration", async (t) => {
           connector_id: manifest.connector_id,
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Test unsupported time_range validation",
-          streams: [{ name: "items" }],
+          streams: [{ fields: ["*"], name: "items" }],
         });
 
         assert.equal(initiate.status, 201);
         await mutatePendingConsentRequest(initiate.body.request_uri, (request) => {
-          request.selection.streams = [{ name: "items", time_range: { since: "2026-01-01T00:00:00Z" } }];
+          request.selection.streams = [{ fields: ["*"], name: "items", time_range: { since: "2026-01-01T00:00:00Z" } }];
         });
 
         const consentResp = await fetchConsentRejection(asUrl, initiate.body.request_uri);
@@ -4086,7 +4100,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
           purpose_description: "Recommend concerts and nearby live events",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         assert.equal(initiate.status, 201);
@@ -4117,12 +4131,12 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
           purpose_description: "Recommend concerts and nearby live events",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         assert.equal(initiate.status, 201);
         await mutatePendingConsentRequest(initiate.body.request_uri, (request) => {
-          request.selection.streams = [{ expand: ["albums"], name: "top_artists" }];
+          request.selection.streams = [{ expand: ["albums"], fields: ["*"], name: "top_artists" }];
         });
 
         const consentResp = await fetchConsentRejection(asUrl, initiate.body.request_uri);
@@ -4148,7 +4162,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
           purpose_description: "Recommend concerts and nearby live events",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         assert.equal(initiate.status, 201);
@@ -4180,7 +4194,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
         assert.equal(initiate.status, 201);
@@ -4212,7 +4226,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
         assert.equal(initiate.status, 201);
 
@@ -4258,8 +4272,9 @@ test("PDPP reference implementation integration", async (t) => {
             {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/financial_planning",
+              purpose_description: "Use this data for financial planning.",
               source: { id: "northstar_hr", kind: "provider_native" },
-              streams: [{ name: "pay_statements" }],
+              streams: [{ fields: ["*"], name: "pay_statements" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -4412,7 +4427,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }, { name: "equity_grants", view: "summary" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }, { name: "equity_grants", view: "summary" }],
       });
 
       assert.ok(!("connector_id" in approved.grant), "native grants should not expose connector_id");
@@ -4686,7 +4701,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
         await mutateGrantSource(approved.grant.grant_id, (source) => ({
@@ -4702,7 +4717,7 @@ test("PDPP reference implementation integration", async (t) => {
 
         const { body: introspection } = await introspectToken(asUrl, approved.token);
         assert.equal(introspection.active, false);
-        assert.equal(introspection.inactive_reason, "grant_invalid");
+        assert.equal(introspection.inactive_reason, "authorization_state.unsupported_legacy_shape");
         assert.ok(!("grant" in introspection), "malformed native persisted grants should not be surfaced publicly");
 
         const revokeResp = await fetchJson(`${asUrl}/grants/${approved.grant.grant_id}/revoke`, {
@@ -4733,7 +4748,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
         await mutateGrantStorageBinding(approved.grant.grant_id, (storageBinding) => ({
@@ -4799,7 +4814,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }, { name: "equity_grants", view: "summary" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }, { name: "equity_grants", view: "summary" }],
       });
 
       getDb()
@@ -4883,7 +4898,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }, { name: "equity_grants", view: "summary" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }, { name: "equity_grants", view: "summary" }],
       });
 
       getDb()
@@ -4911,8 +4926,8 @@ test("PDPP reference implementation integration", async (t) => {
       assert.equal(streamsResp.status, 401);
       assert.ok(streamsResp.headers["request-id"]?.startsWith("req_"));
       assert.ok(streamsResp.headers["pdpp-reference-trace-id"]?.startsWith("trc_"));
-      assert.equal(streamsResp.body.error.code, "authentication_error");
-      assert.match(streamsResp.body.error.message, /Invalid or expired token/);
+      assert.equal(streamsResp.body.error.code, "authorization_state.unsupported_legacy_shape");
+      assert.match(streamsResp.body.error.message, /Fresh consent is required/);
 
       const metadataResp = await fetchJson(`${rsUrl}/v1/streams/pay_statements`, {
         headers: { Authorization: `Bearer ${approved.token}` },
@@ -4920,8 +4935,8 @@ test("PDPP reference implementation integration", async (t) => {
       assert.equal(metadataResp.status, 401);
       assert.ok(metadataResp.headers["request-id"]?.startsWith("req_"));
       assert.ok(metadataResp.headers["pdpp-reference-trace-id"]?.startsWith("trc_"));
-      assert.equal(metadataResp.body.error.code, "authentication_error");
-      assert.match(metadataResp.body.error.message, /Invalid or expired token/);
+      assert.equal(metadataResp.body.error.code, "authorization_state.unsupported_legacy_shape");
+      assert.match(metadataResp.body.error.message, /Fresh consent is required/);
 
       const recordResp = await fetchJson(`${rsUrl}/v1/streams/pay_statements/records/ps_2026_04_15`, {
         headers: { Authorization: `Bearer ${approved.token}` },
@@ -4929,8 +4944,8 @@ test("PDPP reference implementation integration", async (t) => {
       assert.equal(recordResp.status, 401);
       assert.ok(recordResp.headers["request-id"]?.startsWith("req_"));
       assert.ok(recordResp.headers["pdpp-reference-trace-id"]?.startsWith("trc_"));
-      assert.equal(recordResp.body.error.code, "authentication_error");
-      assert.match(recordResp.body.error.message, /Invalid or expired token/);
+      assert.equal(recordResp.body.error.code, "authorization_state.unsupported_legacy_shape");
+      assert.match(recordResp.body.error.message, /Fresh consent is required/);
     } finally {
       await closeServer(server);
       cleanup();
@@ -4978,7 +4993,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
           purpose_description: "Recommend concerts and nearby live events",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         const missingConnectorId = "missing_spotify_connector";
@@ -4991,7 +5006,7 @@ test("PDPP reference implementation integration", async (t) => {
         getDb()
           .prepare(`
         UPDATE grants
-        SET grant_json = ?,
+        SET grant_digest = NULL, grant_json = ?,
             storage_binding_json = ?
         WHERE grant_id = ?
       `)
@@ -5033,8 +5048,8 @@ test("PDPP reference implementation integration", async (t) => {
           assert.ok(rejectedRequestId?.startsWith("req_"));
           assert.ok(rejectedTraceId?.startsWith("trc_"));
           const rejectedBody = parseErrorResponse(await rejectedResp.json());
-          assert.equal(rejectedBody.error.code, "authentication_error");
-          assert.match(rejectedBody.error.message, /Invalid or expired token/);
+          assert.equal(rejectedBody.error.code, "authorization_state.unsupported_legacy_shape");
+          assert.match(rejectedBody.error.message, /Fresh consent is required/);
 
           const { body: timeline } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
           const queryReceivedEvent = timeline.data.find(
@@ -5063,7 +5078,7 @@ test("PDPP reference implementation integration", async (t) => {
           assert.equal(rejectedEvent.trace_id, rejectedTraceId);
           assert.equal(rejectedEvent.data.query_shape, queryShape);
           assert.equal(rejectedEvent.data.source, undefined);
-          assert.equal(rejectedEvent.data.error?.code, "grant_invalid");
+          assert.equal(rejectedEvent.data.error?.code, "authorization_state.unsupported_legacy_shape");
           assert.match(rejectedEvent.data.error?.message || "", REGEXP_89);
           if (streamId) {
             assert.equal(rejectedEvent.stream_id, streamId);
@@ -5122,7 +5137,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }, { name: "equity_grants", view: "summary" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }, { name: "equity_grants", view: "summary" }],
         });
 
         const { body: timelineBeforeRevoke } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
@@ -5137,7 +5152,7 @@ test("PDPP reference implementation integration", async (t) => {
         getDb()
           .prepare(`
         UPDATE grants
-        SET grant_json = ?
+        SET grant_digest = NULL, grant_json = ?
         WHERE grant_id = ?
       `)
           .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
@@ -5156,7 +5171,7 @@ test("PDPP reference implementation integration", async (t) => {
         const introspectResp = await introspectFormToken(asUrl, approved.token);
         assert.equal(introspectResp.status, 200);
         assert.equal(introspectResp.body.active, false);
-        assert.equal(introspectResp.body.inactive_reason, "grant_invalid");
+        assert.equal(introspectResp.body.inactive_reason, "authorization_state.unsupported_legacy_shape");
         assert.ok(
           !("grant" in introspectResp.body),
           "malformed persisted grant source should not be surfaced publicly"
@@ -5222,7 +5237,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
           purpose_description: "Recommend concerts and nearby live events",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }, { name: "recently_played" }],
+          streams: [{ fields: ["*"], name: "top_artists" }, { fields: ["*"], name: "recently_played" }],
         });
 
         const { body: timelineBeforeRevoke } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
@@ -5237,7 +5252,7 @@ test("PDPP reference implementation integration", async (t) => {
         getDb()
           .prepare(`
         UPDATE grants
-        SET grant_json = ?
+        SET grant_digest = NULL, grant_json = ?
         WHERE grant_id = ?
       `)
           .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
@@ -5264,7 +5279,7 @@ test("PDPP reference implementation integration", async (t) => {
         const introspectResp = await introspectFormToken(asUrl, approved.token);
         assert.equal(introspectResp.status, 200);
         assert.equal(introspectResp.body.active, false);
-        assert.equal(introspectResp.body.inactive_reason, "grant_invalid");
+        assert.equal(introspectResp.body.inactive_reason, "authorization_state.unsupported_legacy_shape");
         assert.ok(
           !("grant" in introspectResp.body),
           "malformed persisted grant source should not be surfaced publicly"
@@ -5347,7 +5362,7 @@ test("PDPP reference implementation integration", async (t) => {
         getDb()
           .prepare(`
         UPDATE grants
-        SET grant_json = ?
+        SET grant_digest = NULL, grant_json = ?
         WHERE grant_id = ?
       `)
           .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
@@ -5424,7 +5439,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
           purpose_description: "Recommend concerts and nearby live events",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
         const { body: timelineBeforeRevoke } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
         // biome-ignore lint/suspicious/noUnnecessaryConditions: Runtime guard protects an untyped external/test boundary.
@@ -5438,7 +5453,7 @@ test("PDPP reference implementation integration", async (t) => {
         getDb()
           .prepare(`
         UPDATE grants
-        SET grant_json = ?
+        SET grant_digest = NULL, grant_json = ?
         WHERE grant_id = ?
       `)
           .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
@@ -5446,14 +5461,14 @@ test("PDPP reference implementation integration", async (t) => {
         const introspectResp = await introspectFormToken(asUrl, approved.token);
         assert.equal(introspectResp.status, 200);
         assert.equal(introspectResp.body.active, false);
-        assert.equal(introspectResp.body.inactive_reason, "grant_invalid");
+        assert.equal(introspectResp.body.inactive_reason, "authorization_state.unsupported_legacy_shape");
 
         const metadataResp = await fetchJson(`${rsUrl}/v1/streams/top_artists`, {
           headers: { Authorization: `Bearer ${approved.token}` },
         });
         assert.equal(metadataResp.status, 401);
-        assert.equal(metadataResp.body.error.code, "authentication_error");
-        assert.match(metadataResp.body.error.message, /Invalid or expired token/);
+        assert.equal(metadataResp.body.error.code, "authorization_state.unsupported_legacy_shape");
+        assert.match(metadataResp.body.error.message, /Fresh consent is required/);
 
         const revokeResp = await fetchJson(`${asUrl}/grants/${approved.grant.grant_id}/revoke`, {
           headers: {
@@ -5491,7 +5506,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
         const { body: timelineBeforeRevoke } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
         // biome-ignore lint/suspicious/noUnnecessaryConditions: Runtime guard protects an untyped external/test boundary.
@@ -5507,7 +5522,7 @@ test("PDPP reference implementation integration", async (t) => {
         getDb()
           .prepare(`
         UPDATE grants
-        SET grant_json = ?
+        SET grant_digest = NULL, grant_json = ?
         WHERE grant_id = ?
       `)
           .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
@@ -5557,7 +5572,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
         const { body: timelineBeforeRevoke } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
         // biome-ignore lint/suspicious/noUnnecessaryConditions: Runtime guard protects an untyped external/test boundary.
@@ -5571,7 +5586,7 @@ test("PDPP reference implementation integration", async (t) => {
         getDb()
           .prepare(`
         UPDATE grants
-        SET grant_json = ?
+        SET grant_digest = NULL, grant_json = ?
         WHERE grant_id = ?
       `)
           .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
@@ -5579,14 +5594,14 @@ test("PDPP reference implementation integration", async (t) => {
         const introspectResp = await introspectFormToken(asUrl, approved.token);
         assert.equal(introspectResp.status, 200);
         assert.equal(introspectResp.body.active, false);
-        assert.equal(introspectResp.body.inactive_reason, "grant_invalid");
+        assert.equal(introspectResp.body.inactive_reason, "authorization_state.unsupported_legacy_shape");
 
         const metadataResp = await fetchJson(`${rsUrl}/v1/streams/pay_statements`, {
           headers: { Authorization: `Bearer ${approved.token}` },
         });
         assert.equal(metadataResp.status, 401);
-        assert.equal(metadataResp.body.error.code, "authentication_error");
-        assert.match(metadataResp.body.error.message, /Invalid or expired token/);
+        assert.equal(metadataResp.body.error.code, "authorization_state.unsupported_legacy_shape");
+        assert.match(metadataResp.body.error.message, /Fresh consent is required/);
 
         const revokeResp = await fetchJson(`${asUrl}/grants/${approved.grant.grant_id}/revoke`, {
           headers: {
@@ -5619,8 +5634,9 @@ test("PDPP reference implementation integration", async (t) => {
             {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/financial_planning",
+              purpose_description: "Use this data for financial planning.",
               source: { id: "wrong_provider", kind: "provider_native" },
-              streams: [{ name: "pay_statements" }],
+              streams: [{ fields: ["*"], name: "pay_statements" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -5648,11 +5664,12 @@ test("PDPP reference implementation integration", async (t) => {
                 access_mode: "continuous",
                 connector_id: "spotify",
                 purpose_code: "https://pdpp.dev/purpose/financial_planning",
+                purpose_description: "Use this data for financial planning.",
                 source: {
                   id: nativeManifest.provider_id,
                   kind: "provider_native",
                 },
-                streams: [{ name: "pay_statements" }],
+                streams: [{ fields: ["*"], name: "pay_statements" }],
                 type: "https://pdpp.dev/data-access",
               },
             ],
@@ -5678,7 +5695,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }],
       });
 
       assert.equal(initiate.status, 201);
@@ -5732,7 +5749,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
         assert.equal(initiate.status, 201);
@@ -5788,7 +5805,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
           purpose_description: "Recommend concerts and nearby live events",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         assert.equal(initiate.status, 201);
@@ -6451,7 +6468,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Maintain a concert-recommendation profile over time",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         const unknownGrantId = "grant_missing_for_state";
@@ -6532,7 +6549,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain a concert-recommendation profile over time",
         source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-        streams: [{ name: "top_artists" }],
+        streams: [{ fields: ["*"], name: "top_artists" }],
       });
 
       getDb()
@@ -6614,7 +6631,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain a concert-recommendation profile over time",
         source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-        streams: [{ name: "top_artists" }],
+        streams: [{ fields: ["*"], name: "top_artists" }],
       });
 
       // The grant-scoped state read canonicalizes the connector id at the
@@ -6792,7 +6809,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Maintain a concert-recommendation profile over time",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         // Approval canonicalizes the grant storage binding to the connector key
@@ -6866,7 +6883,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain a concert-recommendation profile over time",
         source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-        streams: [{ name: "top_artists" }],
+        streams: [{ fields: ["*"], name: "top_artists" }],
       });
 
       const malformedGrant = JSON.parse(JSON.stringify(approved.grant));
@@ -6875,7 +6892,7 @@ test("PDPP reference implementation integration", async (t) => {
       getDb()
         .prepare(`
         UPDATE grants
-        SET grant_json = ?
+        SET grant_digest = NULL, grant_json = ?
         WHERE grant_id = ?
       `)
         .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
@@ -6917,7 +6934,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Maintain a concert-recommendation profile over time",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         const malformedGrant = JSON.parse(JSON.stringify(approved.grant));
@@ -6926,7 +6943,7 @@ test("PDPP reference implementation integration", async (t) => {
         getDb()
           .prepare(`
         UPDATE grants
-        SET grant_json = ?
+        SET grant_digest = NULL, grant_json = ?
         WHERE grant_id = ?
       `)
           .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
@@ -6969,7 +6986,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Generate a one-time concert recommendation snapshot",
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
 
         const getResp = await fetchJson(
@@ -7474,6 +7491,7 @@ test("PDPP reference implementation integration", async (t) => {
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
           streams: [
             {
+              fields: ["*"],
               name: "top_artists",
               resources: ["spotify:artist:0C0XlULifJtAgn6ZNCW2eu", "spotify:artist:1Xyo4u8uXC1ZmMpatF05PJ"],
             },
@@ -7546,6 +7564,7 @@ test("PDPP reference implementation integration", async (t) => {
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
           streams: [
             {
+              fields: ["*"],
               name: "top_artists",
               time_range: { since },
             },
@@ -7803,6 +7822,7 @@ test("PDPP reference implementation integration", async (t) => {
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
           streams: [
             {
+              fields: ["*"],
               name: "top_artists",
               resources: ["spotify:artist:0C0XlULifJtAgn6ZNCW2eu", "spotify:artist:1Xyo4u8uXC1ZmMpatF05PJ"],
             },
@@ -7871,6 +7891,7 @@ test("PDPP reference implementation integration", async (t) => {
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
           streams: [
             {
+              fields: ["*"],
               name: "top_artists",
               time_range: { since },
             },
@@ -7981,6 +8002,7 @@ test("PDPP reference implementation integration", async (t) => {
         source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
         streams: [
           {
+            fields: ["*"],
             name: "top_artists",
             resources: [mostRecentVisible.id],
           },
@@ -8030,7 +8052,7 @@ test("PDPP reference implementation integration", async (t) => {
     });
   });
 
-  await t.test("client stream metadata preserves source fields and marks grant usability", async () => {
+  await t.test("client stream metadata holds the granted fields only", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
       const ownerToken = await issueOwnerToken(asUrl);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
@@ -8059,16 +8081,9 @@ test("PDPP reference implementation integration", async (t) => {
       const metadataFields = Object.keys(metadataBody.schema.properties || {}).sort();
       assert.deepEqual(metadataFields, ["genres", "id", "name"]);
       assert.deepEqual(metadataBody.schema.required, []);
-      // biome-ignore lint/suspicious/noUnnecessaryConditions: Runtime guard protects an untyped external/test boundary.
-      assert.deepEqual((metadataBody.views || []).map((view) => view.id).sort(), []);
-      const fieldCapabilities = metadataBody.field_capabilities as Record<
-        "genres" | "id" | "name" | "popularity",
-        { exact_filter?: unknown; granted?: boolean }
-      >;
-      assert.equal(fieldCapabilities.id.granted, true);
-      assert.equal(fieldCapabilities.name.granted, true);
-      assert.equal(fieldCapabilities.genres.granted, true);
-      assert.equal(fieldCapabilities.popularity, undefined);
+      assert.equal(metadataBody.views, undefined);
+      assert.equal(metadataBody.field_capabilities, undefined);
+      assert.equal(metadataBody.query, undefined);
     });
   });
 
@@ -8313,7 +8328,7 @@ test("PDPP reference implementation integration", async (t) => {
         });
 
         const baseline = await fetchJson(
-          `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(Buffer.from(JSON.stringify({ kind: "changes_since", version: 0 })).toString("base64"))}`,
+          `${rsUrl}/v1/streams/top_artists/records?changes_since=beginning`,
           { headers: { Authorization: `Bearer ${approved.token}` } }
         );
         assert.equal(baseline.status, 200);
@@ -8425,7 +8440,7 @@ test("PDPP reference implementation integration", async (t) => {
         });
 
         const rejectedResp = await fetch(
-          `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(Buffer.from(JSON.stringify({ kind: "changes_since", version: 0 })).toString("base64"))}&filter[popularity]=96`,
+          `${rsUrl}/v1/streams/top_artists/records?changes_since=beginning&filter[popularity]=96`,
           { headers: { Authorization: `Bearer ${approved.token}` } }
         );
         assert.equal(rejectedResp.status, 400);
@@ -8490,7 +8505,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }],
       });
 
       const rejectedResp = await fetch(`${rsUrl}/v1/streams/pay_statements/records?view=summary&fields=id`, {
@@ -8541,7 +8556,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }],
       });
 
       // Repeated `fields=` produces `fields: ['id', 'employer']` after qs
@@ -8609,7 +8624,7 @@ test("PDPP reference implementation integration", async (t) => {
       });
 
       const baseline = await fetchJson(
-        `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(Buffer.from(JSON.stringify({ kind: "changes_since", version: 0 })).toString("base64"))}`,
+        `${rsUrl}/v1/streams/top_artists/records?changes_since=beginning`,
         { headers: { Authorization: `Bearer ${approved.token}` } }
       );
 
@@ -8685,6 +8700,17 @@ test("PDPP reference implementation integration", async (t) => {
       assert.equal(visibleDeltaRecord.id, firstId);
       assert.deepEqual(visibleDeltaRecord.data.genres.at(-1), "touring");
 
+      // A sync token belongs to the fields it was asked with, so each sparse session has its own.
+      const sparseTokens = new Map<string, string>();
+      for (const fields of ["id", "name"]) {
+        const sparseBaseline = await fetchJson(
+          `${rsUrl}/v1/streams/top_artists/records?changes_since=beginning&fields=${fields}`,
+          { headers: { Authorization: `Bearer ${approved.token}` } }
+        );
+        assert.equal(sparseBaseline.status, 200);
+        sparseTokens.set(fields, String(sparseBaseline.body.next_changes_since));
+      }
+
       const deletedId = requireAt(baseline.body.data, 1, "deleted baseline record").id;
       const deleted = await fetch(
         `${rsUrl}/v1/streams/top_artists/records/${encodeURIComponent(deletedId)}?connector_id=${encodeURIComponent(spotifyManifest.connector_id)}`,
@@ -8718,7 +8744,7 @@ test("PDPP reference implementation integration", async (t) => {
       // deleted) or add a data field.
       for (const fields of ["id", "name", "name&limit=1"]) {
         const sparseDelta = await fetchJson(
-          `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(visibleDelta.body.next_changes_since)}&fields=${fields}`,
+          `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(sparseTokens.get(fields.split("&", 1)[0] ?? "") ?? "")}&fields=${fields}`,
           { headers: { Authorization: `Bearer ${approved.token}` } }
         );
         const sparseBody = requireJsonRecord(sparseDelta.body.unwrap(), `fields=${fields} tombstone delta`);
@@ -8737,10 +8763,10 @@ test("PDPP reference implementation integration", async (t) => {
         // Sparse and unrestricted reads expose the same tombstone envelope.
         assert.deepEqual(sparseTombstone, unrestrictedTombstone, `fields=${fields}`);
         assert.equal(sparseBody.has_more, false, `fields=${fields}`);
-        assert.equal(sparseDelta.body.next_changes_since, tombstoneDelta.body.next_changes_since);
+        assert.equal(typeof sparseDelta.body.next_changes_since, "string");
       }
       const afterTombstone = await fetchJson(
-        `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(tombstoneDelta.body.next_changes_since)}&fields=id`,
+        `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(tombstoneDelta.body.next_changes_since)}`,
         { headers: { Authorization: `Bearer ${approved.token}` } }
       );
       assert.equal(afterTombstone.status, 200);
@@ -8911,13 +8937,14 @@ test("PDPP reference implementation integration", async (t) => {
           source: { id: sourceIdForConnectorId(spotifyManifest.connector_id), kind: "connector" },
           streams: [
             {
+              fields: ["*"],
               name: "top_artists",
               resources: [visibleRecord.id],
             },
           ],
         });
 
-        const cursor = Buffer.from(JSON.stringify({ kind: "changes_since", version: 0 })).toString("base64");
+        const cursor = "beginning";
         const resp = await fetch(
           `${rsUrl}/v1/streams/top_artists/records?limit=1&changes_since=${encodeURIComponent(cursor)}`,
           { headers: { Authorization: `Bearer ${approved.token}` } }
@@ -8986,7 +9013,7 @@ test("PDPP reference implementation integration", async (t) => {
         });
 
         const baseline = await fetchJson(
-          `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(Buffer.from(JSON.stringify({ kind: "changes_since", version: 0 })).toString("base64"))}`,
+          `${rsUrl}/v1/streams/top_artists/records?changes_since=beginning`,
           { headers: { Authorization: `Bearer ${approved.token}` } }
         );
 
@@ -9281,11 +9308,11 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Incremental sync with cursor expiry",
           source: { id: sourceIdForConnectorId(cursorManifest.connector_id), kind: "connector" },
-          streams: [{ name: "events" }],
+          streams: [{ fields: ["*"], name: "events" }],
         });
 
         const baseline = await fetchJson(
-          `${rsUrl}/v1/streams/events/records?changes_since=${encodeURIComponent(Buffer.from(JSON.stringify({ kind: "changes_since", version: 0 })).toString("base64"))}`,
+          `${rsUrl}/v1/streams/events/records?changes_since=beginning`,
           { headers: { Authorization: `Bearer ${approved.token}` } }
         );
         assert.equal(baseline.status, 200);
@@ -9374,7 +9401,7 @@ test("PDPP reference implementation integration", async (t) => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Expiry correlation test",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }],
       });
 
       const { body: timeline } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
@@ -9385,7 +9412,7 @@ test("PDPP reference implementation integration", async (t) => {
         SET expires_at = ?
         WHERE token_id = ?
       `)
-        .run(new Date(Date.now() - 60_000).toISOString(), approved.token);
+        .run(new Date(Date.now() - 60_000).toISOString(), accessTokenIdOf(approved.token));
 
       const expired = await fetchJson(`${rsUrl}/v1/streams/pay_statements/records?limit=1`, {
         headers: { Authorization: `Bearer ${approved.token}` },
@@ -9399,7 +9426,7 @@ test("PDPP reference implementation integration", async (t) => {
   });
 
   await t.test(
-    "inactive malformed grants return authentication_error and record the actual auth-gate status",
+    "stored grants that do not validate ask for fresh consent and record the actual auth-gate status",
     async () => {
       await withNativeHarness(async ({ asUrl, rsUrl, nativeManifest }) => {
         await seedNorthstar(nativeManifest);
@@ -9409,7 +9436,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Malformed grant auth-gate status test",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
         getDb()
@@ -9441,9 +9468,9 @@ test("PDPP reference implementation integration", async (t) => {
             status: rejected.status,
           },
           {
-            bodyCode: "authentication_error",
-            bodyMessage: "Invalid or expired token",
-            eventCode: "grant_invalid",
+            bodyCode: "authorization_state.unsupported_legacy_shape",
+            bodyMessage: "Fresh consent is required",
+            eventCode: "authorization_state.unsupported_legacy_shape",
             eventStatus: 401,
             status: 401,
           }
@@ -9460,7 +9487,7 @@ test("PDPP reference implementation integration", async (t) => {
 
         for (const scenario of [
           {
-            inactiveReason: "grant_invalid",
+            inactiveReason: "authorization_state.unsupported_legacy_shape",
             // biome-ignore lint/suspicious/useAwait: Async callback preserves the dependency contract and rejection timing.
             mutate: async (approved: ApprovedGrantResponse) => {
               getDb()
@@ -9494,7 +9521,7 @@ test("PDPP reference implementation integration", async (t) => {
               SET expires_at = ?
               WHERE token_id = ?
             `)
-                .run(new Date(Date.now() - 60_000).toISOString(), approved.token);
+                .run(new Date(Date.now() - 60_000).toISOString(), accessTokenIdOf(approved.token));
             },
           },
         ]) {
@@ -9505,7 +9532,7 @@ test("PDPP reference implementation integration", async (t) => {
             purpose_code: "https://pdpp.dev/purpose/financial_planning",
             purpose_description: `Auth-gate ${scenario.inactiveReason} correlation test`,
             source: { id: nativeManifest.provider_id, kind: "provider_native" },
-            streams: [{ name: "pay_statements" }],
+            streams: [{ fields: ["*"], name: "pay_statements" }],
           });
 
           await scenario.mutate(approved);
@@ -9517,7 +9544,7 @@ test("PDPP reference implementation integration", async (t) => {
           assert.equal(rejected.status, 401);
           assert.equal(
             rejected.body.error.code,
-            scenario.inactiveReason === "grant_invalid" ? "authentication_error" : scenario.inactiveReason
+            scenario.inactiveReason
           );
           assert.equal(
             rejected.headers["www-authenticate"],
@@ -9560,7 +9587,7 @@ test("PDPP reference implementation integration", async (t) => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Auth-gate route-shape correlation test",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
         getDb()
@@ -9608,7 +9635,7 @@ test("PDPP reference implementation integration", async (t) => {
           });
 
           assert.equal(rejected.status, 401);
-          assert.equal(rejected.body.error.code, "authentication_error");
+          assert.equal(rejected.body.error.code, "authorization_state.unsupported_legacy_shape");
           assert.ok(rejected.headers["request-id"]?.startsWith("req_"));
           assert.ok(rejected.headers["pdpp-reference-trace-id"]?.startsWith("trc_"));
           observed.push({
@@ -9653,7 +9680,7 @@ test("PDPP reference implementation integration", async (t) => {
           assert.equal(rejectedEvent.data?.has_changes_since ?? null, route.hasChangesSince ?? null);
           assert.equal(rejectedEvent.data?.limit ?? null, route.limit ?? null);
           assert.equal(rejectedEvent.data?.requested_record_id ?? null, route.requestedRecordId ?? null);
-          assert.equal(rejectedEvent.data?.error?.code, "grant_invalid");
+          assert.equal(rejectedEvent.data?.error?.code, "authorization_state.unsupported_legacy_shape");
           assert.equal(requireJsonRecord(rejectedEvent.data?.error, "rejected event error").http_status, 401);
         }
       });

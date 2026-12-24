@@ -66,6 +66,11 @@ const READINGS = "readings";
 const ITEMS = "items";
 const PAIRS = "pairs";
 
+// ITEMS and PAIRS key on `n`; a primary-key field is a string.
+function stringKeys(stream: string, data: Json): Json {
+  return (stream === ITEMS || stream === PAIRS) && data.n !== undefined ? { ...data, n: String(data.n) } : data;
+}
+
 function manifestFor(connectorId: string) {
   return {
     capabilities: { human_interaction: [] },
@@ -115,7 +120,7 @@ function manifestFor(connectorId: string) {
         schema: {
           properties: {
             c: { format: "date-time", type: ["string", "null"] },
-            n: { type: "integer" },
+            n: { type: "string" },
             v: { type: "string" },
           },
           required: ["n"],
@@ -143,7 +148,7 @@ function manifestFor(connectorId: string) {
         schema: {
           properties: {
             c: { format: "date-time", type: ["string", "null"] },
-            n: { type: "integer" },
+            n: { type: "string" },
             tenant: { type: "string" },
           },
           required: ["tenant", "n"],
@@ -185,7 +190,7 @@ interface Fixture {
   connectorId: string;
   grant: (
     stream: string,
-    opts?: { fields?: string[]; filterFields?: Record<string, unknown>; instances?: string[] }
+    opts?: { fields?: string[]; filterFields?: Record<string, unknown>; instances?: string[]; keyOrder?: boolean }
   ) => Json;
   ingest: (instanceId: string, stream: string, data: Json, opts?: { emittedAt?: string; op?: string }) => Promise<void>;
   instance: (label: string) => string;
@@ -214,15 +219,16 @@ async function fixture(backend: Backend, labels: string[]): Promise<Fixture> {
           fields: opts.fields ?? STREAM_FIELDS[stream],
           ...(opts.filterFields ? { filter_fields: opts.filterFields } : {}),
           instance_ids: opts.instances ?? bindings.map((b) => b.connectorInstanceId),
+          ...(!opts.keyOrder && { sort_field: manifest.streams.find((entry) => entry.name === stream)?.cursor_field }),
           name: stream,
         },
       ],
     }),
     ingest: async (instanceId, stream, data, opts = {}) => {
       await ingestRecord({ connector_id: connectorId, connector_instance_id: instanceId }, {
-        data: opts.op === "delete" ? null : data,
+        data: stringKeys(stream, data),
         emitted_at: opts.emittedAt ?? "2026-10-01T00:00:00.000Z",
-        key: stream === PAIRS ? [data.tenant, data.n] : String(data.id ?? data.n),
+        key: stream === PAIRS ? [String(data.tenant), String(data.n)] : String(data.id ?? data.n),
         ...(opts.op ? { op: opts.op } : {}),
         stream,
       } as never);
@@ -348,6 +354,26 @@ function fanInCase(name: string, run: Case): void {
 }
 
 // ─── D2/D3/D4: records list ─────────────────────────────────────────────────
+
+fanInCase("client without a sort field orders by connection and record key", async (backend) => {
+  const f = await fixture(backend, ["a", "b"]);
+  const [a, b] = f.bindings.map((binding) => binding.connectorInstanceId) as [string, string];
+  for (const [instance, id, minute] of [
+    [a, "9", 1], [a, "10", 5], [a, "\u{10000}", 2], [a, "\uE000", 4],
+    [b, "z", 0], [b, "aa", 3],
+  ] as const) {
+    await f.ingest(instance, EVENTS, { id, occurred_at: iso(minute), title: id });
+  }
+  const grant = f.grant(EVENTS, { keyOrder: true });
+  const read = (params: Json) => fanIn(f, f.bindings, EVENTS, grant, params);
+  const asc = ["10", "9", "\uE000", "\u{10000}", "aa", "z"];
+  assert.deepEqual(ids(await traverse(read, { limit: 2, order: "asc" })), asc);
+  assert.deepEqual(ids(await traverse(read, { limit: 2, order: "desc" })), [...asc].reverse());
+  assert.deepEqual(ids(await traverse(read, { limit: 2 })), [...asc].reverse());
+  const one = (params: Json) =>
+    fanIn(f, [f.bindings[0]!], EVENTS, f.grant(EVENTS, { keyOrder: true, instances: [a] }), params);
+  assert.deepEqual(ids(await traverse(one, { limit: 2, order: "asc" })), asc.slice(0, 4));
+});
 
 fanInCase("D3/D4 interleaved connections page in global order with a selector-free next_cursor", async (backend) => {
   const f = await fixture(backend, ["a", "b"]);
@@ -624,8 +650,8 @@ fanInCase("D4 cursors are bound to the binding set, order and token space", asyn
   );
   await expectCode(
     fanIn(f, two, EVENTS, grant, { changes_since: "beginning", cursor: fanInCursor }),
-    "invalid_request",
-    "cursor plus changes_since is an unsupported query shape (Core §8)"
+    "invalid_cursor",
+    "a list page cursor is bound to its query context and must not resume a changes_since session (Core §8)"
   );
 });
 
@@ -1022,7 +1048,7 @@ fanInCase("F2 sparse request filters scan to the match without a raw scan budget
   }
 });
 
-fanInCase("F3 multipart numeric keys retain typed order through change cursors and tombstones", async (backend) => {
+fanInCase("F3 multipart numeric keys keep one order through change cursors and tombstones", async (backend) => {
   if (backend.name !== "sqlite") {
     return;
   }
@@ -1033,21 +1059,23 @@ fanInCase("F3 multipart numeric keys retain typed order through change cursors a
     }
   }
   let since = "beginning";
+  const byKeyString = {
+    asc: ["10", "2", "10", "2"].map((n) => JSON.stringify(["x", n])),
+    desc: ["2", "10", "2", "10"].map((n) => JSON.stringify(["x", n])),
+  };
   for (const order of ["asc", "desc"] as const) {
     const ordinary = await traverse((p) => fanIn(f, f.bindings, PAIRS, f.grant(PAIRS), p), { limit: 1, order });
     assert.deepEqual(
       ids(ordinary),
-      (order === "asc" ? [2, 2, 10, 10] : [10, 10, 2, 2]).map((n) => JSON.stringify(["x", n]))
+      (order === "asc" ? ["10", "2", "10", "2"] : ["2", "10", "2", "10"]).map((n) => JSON.stringify(["x", n])),
+      "equal sort values go connection by connection"
     );
     const pages = await traverse((p) => fanIn(f, f.bindings, PAIRS, f.grant(PAIRS), p), {
       changes_since: "beginning",
       limit: 1,
       order,
     });
-    assert.deepEqual(
-      ids(pages),
-      (order === "asc" ? [2, 2, 10, 10] : [10, 10, 2, 2]).map((n) => JSON.stringify(["x", n]))
-    );
+    assert.deepEqual(ids(pages), byKeyString[order], `${order}: change pages follow the canonical key string`);
     since = String(pages.at(-1)?.next_changes_since);
   }
   for (const label of ["a", "b"]) {
@@ -1062,10 +1090,7 @@ fanInCase("F3 multipart numeric keys retain typed order through change cursors a
       order,
     });
     assert.ok(pages.flatMap((p) => p.data).every((r) => r.deleted === true));
-    assert.deepEqual(
-      ids(pages),
-      (order === "asc" ? [2, 2, 10, 10] : [10, 10, 2, 2]).map((n) => JSON.stringify(["x", n]))
-    );
+    assert.deepEqual(ids(pages), byKeyString[order], `${order}: tombstones keep the same place`);
   }
 });
 
@@ -1164,57 +1189,6 @@ fanInCase("F4 randomized existing-identity updates match a live-keyset model", a
 // biome-ignore-end lint/performance/noAwaitInLoops: stateful pagination scenarios.
 
 // biome-ignore-start lint/performance/noAwaitInLoops: seed order and continuation are part of the regression.
-fanInCase("review P3 omitted data primary keys use the full typed envelope key", async (backend) => {
-  if (backend.name !== "sqlite") {
-    return;
-  }
-  for (const { stream, singleArray } of [
-    { stream: ITEMS, singleArray: false },
-    { stream: ITEMS, singleArray: true },
-    { stream: PAIRS, singleArray: false },
-  ]) {
-    const f = await fixture(backend, ["a", "b"]);
-    const keyFor = (n: number) => {
-      if (stream === PAIRS) {
-        return ["x", n];
-      }
-      return singleArray ? [String(n)] : String(n);
-    };
-    for (const label of ["a", "b"]) {
-      for (const n of [10, 2, 3]) {
-        // Omitted data fields are accepted by assertPrimaryKeyIdentity; the
-        // envelope key remains the record's complete identity.
-        const data: Json = { c: iso(1) };
-        if (n === 3) {
-          data.n = n;
-          if (stream === PAIRS) {
-            data.tenant = "x";
-          }
-        }
-        await ingestRecord({ connector_id: f.connectorId, connector_instance_id: f.instance(label) }, {
-          data,
-          emitted_at: iso(1),
-          key: keyFor(n),
-          stream,
-        } as never);
-      }
-    }
-    for (const order of ["asc", "desc"] as const) {
-      const expected = (order === "asc" ? [2, 3, 10] : [10, 3, 2]).map((n) => {
-        const key = keyFor(n);
-        return Array.isArray(key) ? JSON.stringify(key) : key;
-      });
-      const local = await traverse((p) => single(f, f.instance("a"), stream, p), { limit: 1, order });
-      assert.deepEqual(ids(local), expected, `${stream} array=${singleArray} ${order}: single-binding typed fallback`);
-      const pages = await traverse((p) => fanIn(f, f.bindings, stream, f.grant(stream), p), { limit: 1, order });
-      assert.deepEqual(
-        ids(pages),
-        expected.flatMap((id) => [id, id]),
-        `${stream} ${order}: fan-in typed fallback`
-      );
-    }
-  }
-});
 // biome-ignore-end lint/performance/noAwaitInLoops: ordered regression.
 
 // ─── Review findings on the first revision (dot review of #454) ─────────────
@@ -1591,7 +1565,7 @@ fanInCase("review P1-4 tied sort keys never re-emit the boundary row", async (ba
   }
 });
 
-fanInCase("review P1-5 numeric primary keys keep their type through tombstones and cursors", async (backend) => {
+fanInCase("review P1-5 numeric primary keys keep one order through tombstones and cursors", async (backend) => {
   const f = await fixture(backend, ["a", "b"]);
   await f.ingest(f.instance("a"), ITEMS, { n: 1, v: "x" });
   await f.ingest(f.instance("b"), ITEMS, { n: 2, v: "x" });
@@ -1601,13 +1575,97 @@ fanInCase("review P1-5 numeric primary keys keep their type through tombstones a
   await f.ingest(f.instance("b"), ITEMS, { n: 2, v: "y" });
   await f.ingest(f.instance("a"), ITEMS, { n: 3, v: "y" });
   for (const [order, expected] of [
-    ["asc", ["1", "2", "3"]],
-    ["desc", ["3", "2", "1"]],
+    ["asc", ["1", "3", "2"]],
+    ["desc", ["2", "3", "1"]],
   ] as const) {
     const delta = await traverse((p) => changes(f, ITEMS, p), { changes_since: first.next, limit: 1, order });
-    assert.deepEqual(ids(delta), expected, `${order}: tombstone 1 sorts by its numeric key`);
+    assert.deepEqual(ids(delta), expected, `${order}: connection, then record key, tombstone or not`);
     assert.equal(delta.flatMap((p) => p.data).find((r) => r.id === "1")?.deleted, true);
   }
+});
+
+// ─── Change session order and mid-session deletions (Core §8) ───────────────
+
+fanInCase("changes follow the handle the caller sees, then the record key, never the cursor field", async (backend) => {
+  const f = await fixture(backend, ["a", "b"]);
+  const [a, b] = [f.instance("a"), f.instance("b")];
+  await f.ingest(a, EVENTS, { id: "k2", occurred_at: iso(1) });
+  await f.ingest(a, EVENTS, { id: "k1", occurred_at: iso(9) });
+  await f.ingest(b, EVENTS, { id: "k3", occurred_at: iso(5) });
+  const read = (connectionHandles: Map<string, string>, order: string, limit = 1) =>
+    traverse(
+      (params) =>
+        queryRecordsAcrossBindings(f.bindings as never, EVENTS, f.grant(EVENTS) as never, params as never, f.manifest as never, {
+          connectionHandles,
+          cursorAuthority: authorityFor(f),
+        } as never) as unknown as Promise<ListPage>,
+      { changes_since: "beginning", limit, order }
+    );
+  const swapped = new Map([
+    [a, "inst_z"],
+    [b, "inst_a"],
+  ]);
+  assert.deepEqual(ids(await read(swapped, "asc")), ["k3", "k1", "k2"]);
+  assert.deepEqual(ids(await read(swapped, "desc")), ["k2", "k1", "k3"]);
+  assert.deepEqual(ids(await read(new Map(), "asc")), ["k1", "k2", "k3"]);
+  // The token names each connection's own point, whatever order the next session reads them in.
+  const held = String((await read(swapped, "asc")).at(-1)?.next_changes_since);
+  await f.ingest(b, EVENTS, { id: "k4", occurred_at: iso(2) });
+  assert.deepEqual(ids([await fanIn(f, f.bindings, EVENTS, f.grant(EVENTS), { changes_since: held })]), ["k4"]);
+});
+
+fanInCase("a record deleted after page 1 is held back and told in the next session", async (backend) => {
+  for (const labels of [["a"], ["a", "b"]]) {
+    for (const reinsert of [false, true]) {
+      const f = await fixture(backend, labels);
+      const last = f.instance(labels.at(-1) as string);
+      for (const id of ["k1", "k2", "k3"]) {
+        await f.ingest(last, EVENTS, { id, occurred_at: iso(1), title: "same" });
+      }
+      const read = (params: Json) => fanIn(f, f.bindings, EVENTS, f.grant(EVENTS), params);
+      const pages = await traverse(
+        read,
+        { changes_since: "beginning", limit: 1, order: "asc" },
+        {
+          between: async (index) => {
+            if (index === 0) {
+              await f.ingest(last, EVENTS, { id: "k2" }, { op: "delete" });
+              if (reinsert) {
+                await f.ingest(last, EVENTS, { id: "k2", occurred_at: iso(1), title: "same" });
+              }
+            }
+          },
+        }
+      );
+      assert.deepEqual(ids(pages), ["k1", "k3"], "a deleted record is not served on a later page");
+      const since = String(pages.at(-1)?.next_changes_since);
+      const next = await read({ changes_since: since });
+      assert.deepEqual(
+        next.data.map((record) => [record.id, record.deleted === true]),
+        [["k2", !reinsert]],
+        "the next session tells its deletion, or its state when it is back, even with an equal projection"
+      );
+      const after = await read({ changes_since: String(next.next_changes_since) });
+      assert.deepEqual(after.data, [], "told once");
+    }
+  }
+});
+
+fanInCase("one connection pages its changes at the requested limit", async (backend) => {
+  const f = await fixture(backend, ["a"]);
+  for (let i = 0; i < 5; i += 1) {
+    await f.ingest(f.instance("a"), EVENTS, { id: `k${i}`, occurred_at: iso(9 - i) });
+  }
+  const pages = await traverse((p) => single(f, f.instance("a"), EVENTS, p), {
+    changes_since: "beginning",
+    limit: 2,
+    order: "asc",
+  });
+  assert.deepEqual(
+    pages.map((page) => ids([page])),
+    [["k0", "k1"], ["k2", "k3"], ["k4"]]
+  );
+  assert.ok(pages.slice(0, -1).every((page) => page.next_changes_since === undefined));
 });
 
 // ─── Backends ───────────────────────────────────────────────────────────────
@@ -1741,6 +1799,44 @@ fanInCase("G1 a client filter pages across connections without loss or duplicate
       "invalid_cursor",
       "a continuation token cannot drop the filter"
     );
+  }
+});
+
+fanInCase("G2 a record that leaves the time window is one removal without a time, and an unseen one is nothing", async (backend) => {
+  const f = await fixture(backend, ["a", "b"]);
+  const grant = f.grant(EVENTS);
+  const [streamGrant] = grant.streams as Json[];
+  assert.ok(streamGrant);
+  streamGrant.time_constraint = { field: "occurred_at", since: iso(0), until: iso(10) };
+  const feeds = [
+    (p: Json) => fanIn(f, f.bindings, EVENTS, grant, p),
+    (p: Json) =>
+      queryRecords(
+        { connector_id: f.connectorId, connector_instance_id: f.instance("a") },
+        EVENTS,
+        grant as never,
+        p as never,
+        f.manifest as never
+      ) as unknown as Promise<ListPage>,
+  ];
+  await f.ingest(f.instance("a"), EVENTS, { id: "leaves", occurred_at: iso(1), title: "x" });
+  await f.ingest(f.instance("a"), EVENTS, { id: "outside", occurred_at: iso(20), title: "x" });
+  const starts = await Promise.all(feeds.map((feed) => traverse(feed, { changes_since: "beginning", limit: 10 })));
+  const later = { emittedAt: "2026-10-02T00:00:00.000Z" };
+  await f.ingest(f.instance("a"), EVENTS, { id: "leaves", occurred_at: iso(20), title: "x" }, later);
+  await f.ingest(f.instance("a"), EVENTS, { id: "outside", occurred_at: iso(21), title: "x" }, later);
+  await f.ingest(f.instance("a"), EVENTS, { id: "passes", occurred_at: iso(2), title: "x" }, later);
+  await f.ingest(f.instance("a"), EVENTS, { id: "passes", occurred_at: iso(22), title: "x" }, later);
+  for (const [index, feed] of feeds.entries()) {
+    const pages = await traverse(feed, {
+      changes_since: String(starts[index]?.at(-1)?.next_changes_since),
+      limit: 10,
+    });
+    const records = pages.flatMap((page) => page.data);
+    assert.deepEqual(records.map((record) => [record.id, record.deleted, record.removal]), [["leaves", true, "left_query"]]);
+    for (const member of ["data", "deleted_at", "emitted_at"]) {
+      assert.equal(member in (records[0] ?? {}), false, `the removal carries no ${member}`);
+    }
   }
 });
 

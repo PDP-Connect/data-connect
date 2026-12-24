@@ -12,28 +12,22 @@ import { hasValidDesktopWindowProofCookie } from "../lib/owner-credential-client
 import { RemoteAccessRow } from "./remote-access-row.tsx"
 import { isManagedDesktopHost, settingsPracticeFor } from "./settings-host.ts"
 import { NotificationsRow } from "./notifications-row.tsx"
+import { AppearanceSetting } from "./appearance-setting.tsx"
 import { loadSettingsSummary } from "./settings-summary-data.ts"
-import { QuitDesktop } from "./quit-desktop.tsx"
-import { readRunningSyncs } from "./quit-desktop-actions.ts"
 import { AboutSection } from "./about-section.tsx"
-import { DesktopPairingSetting } from "./desktop-pairing-setting.tsx"
-import { DesktopSettingsPractice } from "./desktop-settings-practice.tsx"
-import { DesktopSettingsSetting } from "./desktop-settings-setting.tsx"
+import { EarlyFeatureRows } from "./early-feature-rows.tsx"
+import { readEarlyFeatures } from "../lib/ref-client.ts"
+import { ThisComputerRow } from "./desktop-settings-setting.tsx"
 import { loadOwnerPasswordSet, loadOwnerPasswordState } from "./owner-password-data.ts"
 import { loadOwnerSessionInventory } from "./owner-sessions-data.ts"
 import { signedInDevices } from "./signed-in-model.ts"
 import { readPersonLanguage } from "../history/server-day.ts"
 import { isInvitedPerson } from "./invited-person.ts"
-import { RecoveryKeySetting } from "./recovery-key-setting.tsx"
 import { TurnOnServerSignIn } from "./turn-on-server-sign-in.tsx"
+import { SCRIPT_ACCESS_LABEL } from "../deployment/tokens/script-access-label.ts"
 
 export const metadata: Metadata = {
   title: "Settings",
-}
-
-/** The server checks are for the admin; a member's page holds their own tokens, webhooks and early features. */
-function developersSecond(isAdmin: boolean): string {
-  return isAdmin ? "Tokens, webhooks, server checks and early features" : "Tokens, webhooks and early features"
 }
 
 export default async function SettingsPage({ searchParams }: { searchParams?: Promise<{ demo?: string }> }) {
@@ -51,49 +45,46 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
       ? [desktopWindowProof, ...await Promise.all([loadOwnerPasswordState(), loadOwnerPasswordSet()])] as const
       : [false, null, false] as const
   const canManageServer = !isInvitedPerson(ownerSessions)
+  const flags = await readEarlyFeatures()
   const ownerPasswordSource = ownerPasswordState?.source
 
   const signedIn = ownerSessions.enabled ? signedInDevices(ownerSessions.sessions.length, await readPersonLanguage()) : null
-  const signInWords = [ownerPasswordSource ? (technicalPasswordState(ownerPasswordSet)) : null, signedIn].filter(Boolean).join(" · ") || undefined
+  const signInWords = ownerPasswordSource ? technicalPasswordState(ownerPasswordSet) : undefined
 
   const updates = practice ? 0 : canManageServer ? (await loadSettingsSummary()).updates : null
 
   return (
     <RecordroomShellWithPalette gateOwnerAccount={ownerSessions.enabled || canManageServer}>
       <LegacyDeveloperModeLink />
-      <ListPage technical="/settings/technical" title="Settings">
-        <RowGroup label="Access and alerts">
-          {canManageServer ? (managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />) : null}
+      <ListPage title="Settings">
+        <RowGroup label="Your account">
           <Row href="/settings/password-and-sign-in" name="My sign-in" second={signInWords} />
-          {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
+          <Row href="/settings/password-and-sign-in#signed-in-devices" name="Signed-in devices" second={signedIn ?? undefined} />
           <NotificationsRow practice={!!practice} />
+          <AppearanceSetting />
+          <Row href="/privacy" name="Privacy" />
         </RowGroup>
         {canManageServer ? (
-          <RowGroup label="Updates">
-            <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
-            <Row href="/settings/data-source-updates" name="Data source updates" second={updates === null ? "Could not check" : updates ? `${updates} available` : "All up to date"} />
-          </RowGroup>
-        ) : null}
-        {canManageServer ? (
-          <RowGroup label="Server">
+          <RowGroup label="This server" note="Only admins see this part.">
             <Row href="/settings/people" name="People" second="Who can sign in to this server" />
             <Row href="/settings/how-people-sign-in" name="How people sign in" second="Set up a sign-in service for invited people" />
+            {managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />}
             <Row href="/settings/storage" name="Storage" second="Space used by each person" />
+            <Row href="/settings/data-source-updates" name="Updates" second={`DataConnect ${identity.version} · ${updates === null ? "Could not check" : updates ? `${updates} available` : "all up to date"}`} />
+
+            <Row href="/settings/troubleshooting" name="Troubleshooting" second="Check server health and find what went wrong" />
+            {managedDesktopHost && inDesktopApp ? <>{practice ? <Row href="/settings/this-computer" name="This computer" second="Keeps running when the window is closed" /> : <ThisComputerRow />}<Row href="/settings/recovery-code" name="Recovery code" /></> : null}
           </RowGroup>
         ) : null}
+        <EarlyFeatureRows canManage={canManageServer && !practice} saved={flags} />
         {!ownerSessions.enabled && !canManageServer ? <TurnOnServerSignIn /> : null}
-        <RowGroup label="More">
-          <Row href="/settings/for-developers" name="For developers" second={developersSecond(canManageServer)} />
+        <RowGroup label="For developers">
+          <Row href="/server-checks/access-for-scripts-and-tools" name={SCRIPT_ACCESS_LABEL} />
+          {canManageServer ? <Row href="/server-checks/sign-in-apps-for-data-sources" name="Sign-in apps for data sources" /> : null}
+          <Row href="/webhooks" name="Webhooks" />
+          {flags?.deviceSources ? <Row href="/device-exporters" name="Copy from your own devices · Early" /> : null}
+          <Row href="/settings/for-developers" name="More developer settings" />
         </RowGroup>
-        {managedDesktopHost && inDesktopApp && canManageServer ? (
-          <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">
-            <QuitDesktop readRunning={readRunningSyncs} />
-            {practice ? <DesktopSettingsPractice /> : <DesktopSettingsSetting />}
-            <Row name="Recovery code">
-              {practice ? <RecoveryKeySetting passwordSource={ownerPasswordSource} practice practiceState={practice.recoveryState} /> : <RecoveryKeySetting passwordSource={ownerPasswordSource} severalPeople={ownerPasswordState?.severalPeople === true} />}
-            </Row>
-          </RowGroup>
-        ) : null}
         <AboutSection />
       </ListPage>
     </RecordroomShellWithPalette>

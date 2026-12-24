@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import {
@@ -208,7 +209,7 @@ test(
       const subjectFor = (token: string): string => {
         const row = getDb()
           .prepare("SELECT subject_id FROM tokens WHERE token_id = ?")
-          .get(token) as { subject_id: string } | undefined
+          .get(accessTokenIdOf(token)) as { subject_id: string } | undefined
         assert(row?.subject_id, `candidate lost stored subject for ${token}`)
         return row.subject_id
       }

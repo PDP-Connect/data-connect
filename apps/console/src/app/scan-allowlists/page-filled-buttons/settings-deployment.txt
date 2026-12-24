@@ -3,4 +3,4 @@ apps/console/src/app/(console)/server-checks/access-for-scripts-and-tools/page.t
 apps/console/src/app/(console)/server-checks/technical/page.tsx 2
 apps/console/src/app/(console)/settings/password-and-sign-in/page.tsx 3
 apps/console/src/app/(console)/settings/remote-access/page.tsx 22
-apps/console/src/app/(console)/settings/technical/page.tsx 22
+apps/console/src/app/(console)/settings/troubleshooting/page.tsx 9

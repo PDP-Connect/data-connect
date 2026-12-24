@@ -74,6 +74,40 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 const scope = systemScope("test: build the declared indexes");
 const GIB = 1024 ** 3;
 
+test("relation-key index status retries one fresh catalog statement after a concurrent drop", async () => {
+	const declared = declaredRelationKeyIndexes([
+		{ streams: [{ relationships: [{ foreign_key: "parent_id" }] }] },
+	]);
+	assert.equal(declared.length, 1);
+	const dropRace = Object.assign(
+		new Error("cache lookup failed for attribute 3 of relation 20036"),
+		{ code: "XX000" },
+	);
+	const otherError = Object.assign(new Error("another internal error"), { code: "XX000" });
+	for (const [errors, expected] of [
+		[[dropRace], undefined],
+		[[dropRace, dropRace], dropRace],
+		[[otherError], otherError],
+	] as const) {
+		let reads = 0;
+		const session = {
+			async query(sql: string) {
+				assert.match(sql, /pg_get_indexdef/);
+				const error = errors[reads++];
+				if (error) throw error;
+				return { rows: [] };
+			},
+		} as unknown as Parameters<typeof readRelationKeyIndexStatuses>[0];
+		const statuses = readRelationKeyIndexStatuses(session, declared);
+		if (expected) {
+			await assert.rejects(statuses, (error) => error === expected);
+		} else {
+			assert.deepEqual(await statuses, [{ index: declared[0], state: "missing" }]);
+		}
+		assert.equal(reads, errors[0] === dropRace ? 2 : 1);
+	}
+});
+
 test("declaredRelationKeyIndexes lists each declared foreign key once, in a stable order, and only plain identifiers", () => {
 	const declared = declaredRelationKeyIndexes([
 		{
@@ -322,6 +356,26 @@ test("a probe that times out is its own outcome, recorded with the row estimate,
 	}
 });
 
+test("a restarted build only restores unexpired deferrals for the same declared set", () => {
+	const now = 10_000;
+	const stored = JSON.parse(JSON.stringify({
+		signature: "declared-set",
+		fields: [
+			{ field: "message_id", rowsEstimate: 1000, nextAtMs: now + 50_000 },
+			{ field: "expired", rowsEstimate: 1000, nextAtMs: now },
+			{ field: "invalid", rowsEstimate: -1, nextAtMs: now + 50_000 },
+		],
+	})) as { signature: string; fields: unknown };
+	const restored = relationKeyIndexes.relationKeyProbeMemoryForRestart(stored, "declared-set", now);
+	assert.deepEqual([...restored.keys()], ["message_id"]);
+	const rows = restored.get("message_id")?.rowsEstimate;
+	assert.ok(rows);
+	assert.equal(rowsChangedMaterially(rows, 1249), false);
+	assert.equal(rowsChangedMaterially(rows, 1250), true);
+	assert.equal(relationKeyIndexes.relationKeyProbeMemoryForRestart(stored, "changed-set", now).size, 0);
+	assert.equal(relationKeyIndexes.relationKeyProbeMemoryForRestart(stored, "declared-set", now + 50_000).size, 0);
+});
+
 test("a field whose proof could not be settled is not scanned again until the row estimate moves by a quarter", async () => {
 	const indexes = scriptedIndexes(2);
 	const run = async (unproven: Map<string, number> | undefined, rows: number) => {
@@ -352,7 +406,16 @@ test("a field whose proof could not be settled is not scanned again until the ro
 	assert.equal(kept?.kind === "unknown" ? kept.rowsEstimate : undefined, 1_000_000, "the basis stays the first attempt's, so slow growth adds up");
 	assert.match(kept?.kind === "unknown" ? kept.reason : "", /an earlier check could not settle it.*not checked again/);
 	// Every field remembered and the table unchanged: no scan at all.
-	const quiet = await run(new Map([["field_0", 1_000_000], ["field_1", 1_000_000]]), 1_100_000);
+	const loaded = relationKeyIndexes.relationKeyProbeMemoryForRestart(
+		JSON.parse(JSON.stringify({
+			signature: "same-declared-set",
+			fields: ["field_0", "field_1"].map((field) => ({ field, rowsEstimate: 1_000_000, nextAtMs: 20_000 })),
+		})),
+		"same-declared-set",
+		10_000,
+	);
+	const restarted = new Map([...loaded].map(([field, entry]) => [field, entry.rowsEstimate]));
+	const quiet = await run(restarted, 1_100_000);
 	assert.equal(quiet.probes.length, 0);
 	// The table moved by a quarter (up or down): scanned again.
 	assert.equal((await run(new Map([["field_0", 1_000_000], ["field_1", 1_000_000]]), 1_250_000)).probes.length, 1);

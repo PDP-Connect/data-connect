@@ -10,20 +10,20 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { after, before, test } from "node:test"
-import { type Browser, chromium } from "playwright"
+import type { Browser } from "playwright"
 import { approvalBarPinned, approvalDurationWords } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
 import { decisionVisibleProblems } from "./approval-decision-visible.ts"
 import { approvalOrderProblems } from "./approval-order.ts"
 import { outlineCheck, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { missingBackgroundReachability } from "./scene-types.ts"
 import type { Seeded } from "./seed.ts"
-import { capturePageFailure, fillPath, findChromium, maskCapabilities, maskCapabilitiesInPage, ownerChecks, showApprovalStart } from "./shoot.ts"
+import { capturePageFailure, closeSceneBrowser, fillPath, launchSceneBrowser, maskCapabilities, maskCapabilitiesInPage, ownerChecks, showApprovalStart } from "./shoot.ts"
 
 let browser: Browser
 before(async () => {
-  browser = await chromium.launch({ executablePath: findChromium() })
+  browser = await launchSceneBrowser()
 })
-after(() => browser.close())
+after(() => closeSceneBrowser(browser))
 
 const CLEAN = `<header><a href="/" style="display:inline-block;padding:14px"><svg width="20" height="20"></svg>DataConnect</a></header>
 <nav aria-label="Breadcrumb"><ol><li><a href="/data-sources" style="display:inline-block;padding:14px">Data sources</a></li><li><span aria-current="page">Steam</span></li></ol></nav>
@@ -672,6 +672,18 @@ test("a clipped record preview needs a record link or a visible same-page full b
   const record = (body: string) => `<main><h1 class="rr-g-page__title" style="${clip}">${name}</h1><p class="rr-g-record-text">${body}</p></main>`
   assert.equal((await rules(record(`${name} and the rest of the body`), true, 390, path)).has("cut-off"), false)
   assert.equal((await rules(record("Unrelated body text"), true, 390, path)).has("cut-off"), true)
+})
+
+test("an ellipsised Explore account keeps its full name in the filter's title", async () => {
+  const name = "household@example.com"
+  const clipped = "display:block;width:60px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
+  const facet = (title: string) => `<div id="explore-data-sources"><button class="rr-x-facet"><span class="rr-x-facet__name" ${title}><span class="rr-x-facet__identity"><span style="${clipped}">${name}</span></span></span></button></div>`
+  assert.equal((await rules(facet(`title="Amazon · ${name}"`))).has("cut-off"), false)
+  assert.equal((await rules(facet('title="Amazon"'))).has("cut-off"), true)
+
+  const kind = "Your Amazon orders"
+  const kindRow = `<div id="explore-data-sources"><button class="rr-x-facet"><span class="rr-x-facet__name" title="${kind}"><span class="rr-x-facet__label" style="${clipped}">${kind}</span></span></button></div>`
+  assert.equal((await rules(kindRow)).has("cut-off"), true)
 })
 
 test("missing background service excuses only the fixture’s reachability conflicts", () => {

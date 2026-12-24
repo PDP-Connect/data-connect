@@ -155,6 +155,11 @@ export const IGNORED_SUBJECT_TABLES: Readonly<Record<string, string>> = {
 	pairwise_identity_legacy_backfills: "issuer is the server",
 	pairwise_identity_root_keys: "issuer is the server",
 	pairwise_trusted_client_sectors: "issuer is the server",
+	pdpp_lifecycle_credential_grants: "derived from grants (checked)",
+	pdpp_lifecycle_credentials: "digests of tokens issued for grants (checked)",
+	pdpp_lifecycle_grants: "derived from grants (checked); grants.subject_id is never empty, so a claim changes no row it copies",
+	pdpp_lifecycle_recovery_codes: "one-use codes a signed-in person approved for their own app; grants no data",
+	pdpp_lifecycle_retained_reports: "what an app reported about a grant (checked)",
 	people: "the people themselves",
 	people_oidc_admission: "who can join through the sign-in service; issuer names the service, not a person",
 	people_oidc_last_groups: "the groups a sign-in service sent for an existing person, by foreign key; owns no data",
@@ -425,7 +430,16 @@ export interface FirstInviteOptions {
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
-const SAVE_CHECKED_NAME = "UPDATE people SET name = ?, name_source = 'typed' WHERE subject_id = ?";
+/**
+ * Save the name the check was sent, twice as a parameter. A value that is exactly the linked service's latest
+ * name (the page prefilled it and the admin left it) stays the service's (`provider`), so it keeps following
+ * the service; anything else is the admin's own (`typed`).
+ */
+const SAVE_CHECKED_NAME = `UPDATE people SET name = ?, name_source = CASE WHEN EXISTS (
+	SELECT 1 FROM people_oidc_identities i
+	JOIN people_oidc_config c ON c.slot = 'active' AND c.issuer = i.issuer AND c.client_id = i.client_id
+	WHERE i.person_id = people.person_id AND i.name = ?
+) THEN 'provider' ELSE 'typed' END WHERE subject_id = ?`;
 /** No name of their own: what personDisplayName reads as none, the install's placeholder. */
 const ONLY_WHILE_UNNAMED = " AND name_source = 'default'";
 const READ_STORED_NAME = "SELECT name, name_source FROM people WHERE subject_id = ?";
@@ -477,7 +491,7 @@ export async function runFirstInviteCheck(
 				if (tx.query("SELECT 1 AS n FROM people WHERE sign_in_name = ? AND subject_id <> ?", [signInName, admin.subjectId]).length) return { kind: "name_taken" };
 				tx.exec("UPDATE people SET sign_in_name = ? WHERE subject_id = ?", [signInName, admin.subjectId]);
 			}
-			if (options.displayName) tx.exec(SAVE_CHECKED_NAME + (options.onlyIfUnnamed ? ONLY_WHILE_UNNAMED : ""), [options.displayName, admin.subjectId]);
+			if (options.displayName) tx.exec(SAVE_CHECKED_NAME + (options.onlyIfUnnamed ? ONLY_WHILE_UNNAMED : ""), [options.displayName, options.displayName, admin.subjectId]);
 			let ownership = checkOwnershipSqlite(tx, admin.subjectId);
 			let claimed = 0;
 			const firstOwnerOnly = Number(tx.query<{ n: number }>(FIRST_OWNER_ONLY)[0]?.n) === 1;
@@ -529,7 +543,7 @@ export async function runFirstInviteCheck(
 			]);
 		}
 		if (options.displayName) {
-			await tx.exec(SAVE_CHECKED_NAME + (options.onlyIfUnnamed ? ONLY_WHILE_UNNAMED : ""), [options.displayName, admin.subjectId]);
+			await tx.exec(SAVE_CHECKED_NAME + (options.onlyIfUnnamed ? ONLY_WHILE_UNNAMED : ""), [options.displayName, options.displayName, admin.subjectId]);
 		}
 		await checkpoint("name_saved");
 		let ownership = await checkOwnership(tx, admin.subjectId);

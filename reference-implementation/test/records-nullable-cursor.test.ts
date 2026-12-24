@@ -1,5 +1,3 @@
-const TOP_LEVEL_REGEX_1 = /cursor_field/i;
-
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -20,7 +18,7 @@ const TOP_LEVEL_REGEX_1 = /cursor_field/i;
  *   - nullable date/date-time cursors with some null values (missing bucket)
  *   - nullable integer cursors
  *   - cursor round-trip across pages
- *   - continued rejection of plain string cursors with no date format
+ *   - nullable opaque string cursor with owner pagination
  */
 
 import assert from "node:assert/strict";
@@ -244,9 +242,8 @@ function nullableIntegerManifest() {
   );
 }
 
-// A plain-string cursor with no date format — this must still be rejected,
-// because SQLite's BINARY collation on TEXT does not match JS localeCompare.
-function unsupportedPlainStringManifest() {
+// Plain string markers require owner-side comparison; they are not date fields.
+function nullablePlainStringManifest() {
   return withFixtureSourceDeclaration(
     {
       connector_id: "plain-string-cursor",
@@ -417,20 +414,39 @@ test("records paginate with nullable integer cursor_field", async () => {
   });
 });
 
-test("plain nullable string cursor_field with no date format is rejected at registration", async () => {
-  await withHarness(async ({ asUrl }) => {
-    const manifest = unsupportedPlainStringManifest();
-    const resp = await fetch(`${asUrl}/connectors`, {
-      body: JSON.stringify(manifest),
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-    });
-    // The manifest validator catches unsupported cursor_field shapes up-front
-    // so the same bug class (500s on /records) cannot recur for freshly
-    // registered connectors. Stale DB manifests that predate this guardrail
-    // are handled by the runtime in-memory fallback path instead.
-    assert.equal(resp.status, 400, "unsupported cursor_field rejected at registration");
-    const body = (await resp.json()) as RecordListResponse;
-    assert.ok(TOP_LEVEL_REGEX_1.test(body.error?.message ?? ""));
+test("owner records paginate with a nullable plain string cursor_field", async () => {
+  await withHarness(async ({ asUrl, rsUrl }) => {
+    const manifest = nullablePlainStringManifest();
+    await registerManifest(asUrl, manifest);
+    const ownerToken = await issueOwnerToken(asUrl);
+    await seedStream(
+      rsUrl,
+      ownerToken,
+      manifest.connector_id,
+      "notes",
+      [
+        { id: "a_null", title: null },
+        { id: "b_zulu", title: "zulu" },
+        { id: "c_alpha", title: "alpha" },
+        { id: "d_mike", title: "mike" },
+      ],
+      "emitted_at"
+    );
+    const listUrl =
+      `${rsUrl}/v1/streams/notes/records` +
+      `?connector_id=${encodeURIComponent(manifest.connector_id)}` +
+      "&order=asc&limit=2";
+    const options = { headers: { Authorization: `Bearer ${ownerToken}` } };
+    const first = await fetchJson(listUrl, options);
+    assert.equal(first.status, 200);
+    const firstPage = first.body as RecordListResponse;
+    assert.deepEqual(firstPage.data.map(({ id }) => id), ["c_alpha", "d_mike"]);
+    assert.equal(firstPage.has_more, true);
+    assert.ok(firstPage.next_cursor);
+    const second = await fetchJson(`${listUrl}&cursor=${encodeURIComponent(firstPage.next_cursor)}`, options);
+    assert.equal(second.status, 200);
+    const secondPage = second.body as RecordListResponse;
+    assert.deepEqual(secondPage.data.map(({ id }) => id), ["b_zulu", "a_null"]);
+    assert.equal(secondPage.has_more, false);
   });
 });

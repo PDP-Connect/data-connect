@@ -4,9 +4,10 @@
 import { countWords, formatCount } from "../text/plain-words.ts";
 import { productNouns } from "../text/product-words.ts";
 import { isFallbackConnectionLabel } from "./connector-display.ts";
+import { shortestAccountLabel } from "./source-presentation-name.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
 import { isThisDeviceHost } from "./this-device-host.ts";
-import { personDate, personInstant, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
+import { personDate, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
 
 const APPROVAL_LANGUAGE = "en-US";
 
@@ -63,6 +64,10 @@ export const approvalPickerNeedsSource = "Tick at least one data source.";
 
 /** Under "What it can read" when a request is reviewed as asked (no choices). */
 export const approvalReviewNote = "This request cannot be changed here. Allow it as asked, or don’t allow it.";
+/** The same place when the owner may leave some of the request out. */
+export const approvalNarrowNote = "Allow this as asked, or narrow it below to share less.";
+/** Why Allow is greyed while every type of data is unticked. */
+export const approvalNeedsType = "Keep at least one type of data.";
 export const approvalHeldDataLabel = "What happens to data it has read";
 
 /** Beside the tick the person sets before allowing a reviewed decision. */
@@ -75,8 +80,12 @@ export const approvalCheckDates = "Check the dates you limited.";
 export const approvalNeedsConfirmation = "Nothing was shared. Confirm that this is what you want to share, then allow again.";
 /** When Allow is pressed on a page drawn before the person's data sources changed: nothing was approved. */
 export const approvalPageChanged = "Your data sources changed while this page was open. Go back to the app and connect again. Nothing was shared.";
+/** The result of sending the decision is unknown, so the requester needs to start again. */
+export const approvalSubmissionInterrupted = "This request could not be completed.";
+export const approvalTryAgainFromApp = "Go back to the app that asked and try again.";
+export const approvalSubmissionRetry = `${approvalSubmissionInterrupted} Try again.`;
 /** When an approval could not be finished for a reason the person cannot act on: nothing was approved. */
-export const approvalNotCompleted = "This request could not be completed. Nothing was shared.";
+export const approvalNotCompleted = `${approvalSubmissionInterrupted} Nothing was shared.`;
 
 export interface ConnectionAccount {
   id: string;
@@ -126,15 +135,6 @@ export function statedConnectionAccount(account: ConnectionAccount): string {
   return "";
 }
 
-function preferredAccountLabel(account: ConnectionAccount): string {
-  const stated = statedConnectionAccount(account);
-  if (stated) return stated;
-  // The year is left off by passing the stored time itself as "now": the date is always in its own year.
-  const stored = account.addedAt?.trim();
-  const added = personDate(stored, "UTC", "en-US", personInstant(stored) ?? personInstant(stored?.slice(0, 10)) ?? 0);
-  return added === TIME_NOT_AVAILABLE ? "" : `added ${added}`;
-}
-
 function accountOrder(a: ConnectionAccount, b: ConnectionAccount): number {
   const time = (row: ConnectionAccount) => accountTime(row.addedAt) ?? accountTime(row.firstSeenAt) ?? Infinity;
   return (time(a) - time(b)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -146,22 +146,13 @@ const labelKey = (label: string) => label.toLowerCase().replace(/\s+/gu, " ");
 export function connectionAccountLabels(accounts: readonly ConnectionAccount[]): Map<string, string> {
   const services = new Map<string, Map<string, ConnectionAccount[]>>();
   const result = new Map<string, string>();
-  // The date only tells two connections of one service apart. A service with one live connection needs none,
-  // and a recovered archive is no second connection, so it does not count.
-  const perService = new Map<string, Set<string>>();
-  for (const account of accounts) {
-    if (account.archived) continue;
-    const ids = perService.get(account.service) ?? new Set<string>();
-    perService.set(account.service, ids.add(account.id));
-  }
   for (const account of accounts) {
     if (result.has(account.id)) continue;
     if (account.archived) {
       result.set(account.id, statedConnectionAccount(account));
       continue;
     }
-    const stated = statedConnectionAccount(account);
-    const label = !stated && perService.get(account.service)?.size === 1 ? "" : preferredAccountLabel(account);
+    const label = statedConnectionAccount(account);
     result.set(account.id, label);
     const groups = services.get(account.service) ?? new Map<string, ConnectionAccount[]>();
     services.set(account.service, groups);
@@ -169,6 +160,31 @@ export function connectionAccountLabels(accounts: readonly ConnectionAccount[]):
     const matches = groups.get(key) ?? [];
     matches.push(account);
     groups.set(key, matches);
+  }
+  // A joined account label keeps both parts only when neither part alone tells
+  // two accounts of the service apart; a list with room then shows the shorter
+  // form on its second line, as the Data sources page does.
+  const statedLabels = new Map(result);
+  for (const account of accounts) {
+    if (account.archived) continue;
+    const label = statedLabels.get(account.id) ?? "";
+    if (!label) continue;
+    const siblings = accounts
+      .filter(other => other.id !== account.id && other.service === account.service && !other.archived)
+      .map(other => statedLabels.get(other.id) ?? "")
+      .filter(Boolean);
+    result.set(account.id, shortestAccountLabel(label, siblings));
+  }
+  // Shortening can make two labels read the same; regroup before numbering.
+  for (const [service, groups] of services) {
+    groups.clear();
+    for (const account of accounts) {
+      if (account.archived || account.service !== service) continue;
+      const key = labelKey(result.get(account.id) ?? "");
+      const matches = groups.get(key) ?? [];
+      matches.push(account);
+      groups.set(key, matches);
+    }
   }
   for (const groups of services.values()) {
     const used = new Set(groups.keys());
@@ -211,6 +227,10 @@ const purposePhrases = new Map([
   ["assist.summarize", "to summarize your data"],
 ]);
 
+/** The withdrawn code names training but carries no permission for it (Core section 6), so the page says so. */
+const TRAINING_PURPOSE = "https://pdpp.dev/purpose/ai_training";
+const noTrainingPermission = " Allowing this does not give it permission to train AI models on your data.";
+
 /**
  * The app's stated purpose, as its own claim. Its own words are quoted exactly as they came, punctuation included:
  * every page that shows the quote gets it from here and changes no word of it. A known purpose code is told in
@@ -218,13 +238,14 @@ const purposePhrases = new Map([
  */
 export function approvalPurpose(app: string, description?: string | null, code?: string | null): string {
   const quoted = description?.trim() || "";
+  const limit = [quoted, code?.trim()].includes(TRAINING_PURPOSE) ? noTrainingPermission : "";
   const text = quoted.replace(/[.!?]$/u, "");
   const known = purposePhrases.get(text);
   if (!known && text && text !== code && !URL.canParse(text) && !/^(?:www\.|\/\/|\S+\.[a-z]{2,}(?:[/:?#]\S*)?$)/iu.test(text)) {
-    return `${app} says: “${quoted}”`;
+    return `${app} says: “${quoted}”${limit && text === quoted ? "." : ""}${limit}`;
   }
   const phrase = known ?? purposePhrases.get(code?.trim() || text);
-  return phrase ? `${app} says it wants your data ${phrase}.` : "";
+  return phrase ? `${app} says it wants your data ${phrase}.${limit}` : "";
 }
 
 export const recordIdentifierDisclosure =
@@ -299,6 +320,12 @@ export function approvalHeadline(name: string | null | undefined, sources: reado
   return `${app} wants to read ${target}`;
 }
 
+/** A finished review names the service if it can. The data-source count belongs in the decision bar. */
+export function approvalReviewHeadline(name: string | null | undefined, sources: readonly string[]): string {
+  const services = [...new Set(sources)];
+  return approvalHeadline(name, services.length === 1 ? services : []);
+}
+
 export function approvalAllowed(app: string, source = "your data"): string {
   return `You allowed ${app} to read ${source}.`;
 }
@@ -365,21 +392,24 @@ function identityWords(title: string, address = "", warning = "") {
 /**
  * Who is asking, from the facts one pending request carries. Every field says where it came from:
  * - `checked: false` means this request's own details could not be read, so nothing is claimed about it.
- * - `name` is only a name the app gave; none shows "An app that gave no name".
+ * - `name` is only a name the app gave; none shows "An app that gave no name" and `clientId`, the ID the app signs in with (Core §6).
  * - `verifiedHost` is only the address of the identity document DataConnect fetched and checked.
  * - `returnHost` is only the address this request's own callback names, so it is never taken from the verified address.
  */
-export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost, checked = true }: {
+export function approvalIdentity({ name, clientId, verifiedHost, setUpOnServer, returnHost, checked = true }: {
   name?: string | null;
+  clientId?: string | null;
   verifiedHost?: string | null;
   setUpOnServer?: boolean;
   returnHost?: string | null;
   checked?: boolean;
 }) {
-  const label = approvalAppName(name, unknownAppName);
+  const unnamed = clientId ? `${unknownAppName}, with the ID ${clientId}` : unknownAppName;
+  const label = name?.trim() ? approvalAppName(name, unknownAppName) : unnamed;
+  const claim = label === unnamed ? `${unnamed}.` : saysItIs(name);
   // Nothing was read for this request, so no address is claimed; the name is only what the request said.
   if (!checked) {
-    return identityWords(saysItIs(name), returnAddressUnreadable, unverifiedAppWarning);
+    return identityWords(claim, returnAddressUnreadable, unverifiedAppWarning);
   }
   // A return address says where the browser goes next, not where the app runs. "this computer" is the stored place.
   const place = !returnHost ? null : returnHost === "this computer" ? { thisComputer: true as const } : approvalPlace(returnHost);
@@ -390,7 +420,7 @@ export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost
     // A distinct callback is relevant even when the app proved its identity.
     return identityWords(`${label} · verified at ${verifiedHost}`, returnHost && returnHost !== verifiedHost ? address : "");
   }
-  return identityWords(saysItIs(name), address, unverifiedAppWarning);
+  return identityWords(claim, address, unverifiedAppWarning);
 }
 
 export function appConnectionsLine(count: number): string {
@@ -418,8 +448,8 @@ export function connectedAppIdentity(verifiedHost: string | null, place: string 
 
 function registeredAppReturn(host: string): string {
   return host === "this computer"
-    ? "After you approve, it goes back to an address on this computer."
-    : `After you approve, it goes back to ${host}.`;
+    ? "When you approved it, it went back to an address on this computer."
+    : `When you approved it, it went back to ${host}.`;
 }
 
 /**
@@ -481,6 +511,8 @@ export const approvalEndDateLabel = "End date";
 export const approvalEndDateLabelUtc = "End date (UTC)";
 /** Why Allow is greyed while "Pick a date" is chosen without a date the server accepts. */
 export const approvalChooseEndDate = "Choose an end date first.";
+/** The line under "Pick a date" once a day is picked: the field holds the date, so the line does not repeat it. */
+export const approvalCustomEndLine = "Access ends at the end of that day.";
 
 export const approvalDurationWords = {
   ongoing: "Until you remove it.",
@@ -488,6 +520,17 @@ export const approvalDurationWords = {
   dated: "Until",
   unknown: "The end date is not known yet.",
 };
+
+/**
+ * What a request for one-time access says beside its end date, so it does not read as ongoing access that ends that day.
+ * Ongoing access is what the end date already says, so it adds nothing.
+ */
+export const approvalOneTimeAccess = "One-time access: this app gets one short time to read.";
+
+/** The one-time sentence for a single-use request, "" for any other. */
+export function approvalAccessMode(mode: unknown): string {
+  return mode === "single_use" ? approvalOneTimeAccess : "";
+}
 
 export function approvalDuration(mode: unknown, expiresAt?: string | null): string {
   if (expiresAt) {
@@ -521,7 +564,7 @@ export interface ApprovalClock {
 
 /**
  * When access ends, as one phrase, for every page that says it (the Allow bar, the sentence under the lengths,
- * the app's page): "until Mar 3, 2027"; "until you remove it" for no end; "until Dec 4, 14:05" under two days
+ * the app's page): "until Mar 3, 2027"; "until you remove it" for no end; "until Dec 4, 2:05 PM" under two days
  * away. The date is the person's own: pass their zone. `end` is an instant (ISO string or milliseconds), or null
  * for no end; anything unreadable gives "".
  *
@@ -539,11 +582,12 @@ export function approvalEnd(end: string | number | null | undefined, clock: Appr
   const shown = new Intl.DateTimeFormat(clock.language ?? "en-US", {
     day: "numeric",
     month: "short",
-    ...(showTime ? (clock.language === undefined ? { hour: "2-digit", hourCycle: "h23", minute: "2-digit" } : { hour: "numeric", minute: "2-digit" }) : {}),
+    ...(showTime ? { hour: "numeric", minute: "2-digit" } : {}),
     ...(!soon || clock.includeTime === true ? { year: "numeric" } : {}),
     ...(offset === null ? (clock.timeZone === undefined ? {} : { timeZone: clock.timeZone }) : { timeZone: "UTC" }),
   } as Intl.DateTimeFormatOptions).format(new Date(offset === null ? endMs : endMs + offset * 60_000));
-  return `until ${shown}`;
+  // A date never breaks across lines (the summary above Allow, on a phone): its spaces do not break.
+  return `until ${shown.replace(/ /gu, "\u00a0")}`;
 }
 
 /**
@@ -560,7 +604,7 @@ export function approvalEndOfDay(day: string, inUtc: boolean): string {
   const shown = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
   if (!Number.isFinite(shown.getTime()) || shown.toISOString().slice(0, 10) !== day) return "";
   const date = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" }).format(shown);
-  return `Until the end of ${date}${inUtc ? ", UTC time" : ""}.`;
+  return `Until the end of ${date.replace(/ /gu, "\u00a0")}${inUtc ? ", UTC time" : ""}.`;
 }
 
 /**
@@ -673,10 +717,19 @@ export function approvalCopies(app: string): string {
   return `Removing access stops new reads. ${app} may keep what it has already read.`;
 }
 
+/** The name of several apps at once, at the start of a sentence. */
+export const approvalEachApp = "Each app";
+
+/** "This app" and "Each app" start a sentence; inside one they are "this app" and "each app". A name stays as it is. */
+function approvalMiddleName(clientName: string): string {
+  return clientName === approvalEachApp || clientName === approvalSentenceName(null)
+    ? `${clientName.slice(0, 1).toLowerCase()}${clientName.slice(1)}`
+    : clientName;
+}
+
 /** Core §6:1284-1299. This server issues ordinary grants without processing permission. */
 export function approvalHeldDataDisclosure(clientName: string, retentionSentence = "") {
-  // "This app" is the generic subject of a sentence that starts with it; inside a sentence it is "this app".
-  const middleName = clientName === approvalSentenceName(null) ? approvalSentenceName(null, "middle") : clientName;
+  const middleName = approvalMiddleName(clientName);
   return {
     summary: [
       // §6:1288,1290: held data and the absence of a stated retention ceiling.
@@ -705,29 +758,135 @@ export function approvalHeldDataDisclosure(clientName: string, retentionSentence
   };
 }
 
+/** The choice a person makes when they end an app's access. Neither answer is chosen for them. */
+export const approvalEndingWords = {
+  question: (app: string) => `What happens to the data ${approvalMiddleName(app)} already has?`,
+  kept: (app: string) => `You let ${approvalMiddleName(app)} keep the data it already has.`,
+  askToDelete: (app: string) => `Ask ${approvalMiddleName(app)} to delete it`,
+  keep: "Let it keep the data",
+  delete: "Ask it to delete the data",
+} as const;
+
+/** Why access ended, from what the server recorded. An ending from before it recorded who did it says so. */
+export function approvalEndingReason(
+  cause: "owner" | "client" | "server" | "expired" | null,
+  clientName?: string | null,
+  serverReason?: "client_security_changed" | "person_access_ended" | "approval_not_completed" | null,
+): string {
+  switch (cause) {
+    case "owner":
+      return "You ended this access.";
+    case "client":
+      return `${approvalSentenceName(clientName ?? null)} ended this access.`;
+    case "server":
+      switch (serverReason) {
+        case "client_security_changed":
+          return `This server ended this access because ${approvalSentenceName(clientName, "middle")} changed its security details, such as its keys or return addresses.`;
+        case "person_access_ended":
+          return "This server ended this access because the person it belonged to no longer has access to this server.";
+        case "approval_not_completed":
+          return "This server ended this access because the approval could not be completed.";
+        default:
+          return "This server ended this access. It did not record why.";
+      }
+    case "expired":
+      return "This access reached its end date.";
+    default:
+      return "This access was ended. This server did not record why.";
+  }
+}
+
+function approvalDeletionNotice(clientName: string) {
+  const middleName = approvalMiddleName(clientName);
+  return {
+    scopeAndDelivery: [
+      `Your request covers all data ${middleName} received under this access, what it derives from that data, and the copies its processors and backups hold.`,
+      `Some copies may remain: legally required copies, only for that obligation; parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and copies ${middleName} acquired independently, under another permission that still allows them.`,
+      `${clientName} learns of this request only when it gets an answer from this server. While it runs, it tries at least once a day, but a try is not a received request.`,
+      `${clientName} does not check while it is not running. There is no maximum delay before it learns of this request.`,
+    ],
+    notProof: `These are duties ${middleName} agreed to. They are not proof of deletion.`,
+  };
+}
+
+/** Owner receipt, from stored instruction timestamps only. These sentences do not assert delivery or deletion. */
+export function approvalDeletionReceiptWords(
+  clientName: string,
+  receipt: { readonly requested_at?: string | null; readonly effective_at?: string | null },
+  formatTime: (value: string) => string = value => `${new Date(value).toISOString()}`,
+): readonly string[] {
+  const when = (value: string | null | undefined) =>
+    value && Number.isFinite(Date.parse(value)) ? formatTime(value) : null;
+  const accepted = when(receipt.requested_at);
+  const effective = when(receipt.effective_at);
+  const notice = approvalDeletionNotice(clientName);
+  return [
+    accepted ? `Deletion requested on ${accepted}.` : "The request time was not recorded.",
+    effective ? `The request takes effect on ${effective}.` : "The effective time was not recorded.",
+    ...notice.scopeAndDelivery,
+    notice.notProof,
+  ];
+}
+
+/**
+ * What each answer means, in the words the person agreed from. `retentionSentences` come from {@link approvalRetention};
+ * keeping names the uses that continue and the limit. Deleting names its scope and exceptions, how the app learns of it,
+ * and what a permanent outage leaves the app free to do (Core §7 Erasure, "AS records and owner statements"). `limit` is the
+ * one grant's own limit; without it the choice covers several grants and the outage is stated for both cases.
+ */
+export function approvalEndingTerms(
+  clientName: string,
+  retentionSentences: readonly string[],
+  limit?: { max_duration?: string | null } | null,
+): { keep: readonly string[]; delete: readonly string[] } {
+  const { summary } = approvalHeldDataDisclosure(clientName);
+  const middleName = approvalMiddleName(clientName);
+  const outageEnd =
+    limit === undefined
+      ? "until the retention limit it stated, or with no time limit if it stated none"
+      : limit?.max_duration
+        ? `until its retention limit: ${retentionLength(limit.max_duration)} after it first received each record`
+        : "with no time limit, because it stated none";
+  return {
+    keep: [
+      `${clientName} may keep the data it already has and use it only for the approved purpose. You can ask it to delete that data at any time.`,
+      // Core §7, narrowing: the copy stays under the ended permission's own terms, whatever a later one covers.
+      `This covers everything it received under this access, also data that a new, narrower access leaves out.`,
+      summary[1],
+      ...retentionSentences,
+    ],
+    delete: [
+      ...approvalDeletionNotice(clientName).scopeAndDelivery,
+      `Once it receives this request, ${middleName} must stop using the data as soon as it can and delete it within 30 days, or sooner if its retention limit ends first.`,
+      `If this server never answers again, ${middleName} may keep and use the data for the approved purpose ${outageEnd}.`,
+      approvalDeletionNotice(clientName).notProof,
+    ],
+  } as { keep: readonly string[]; delete: readonly string[] };
+}
+
 const RETENTION_DAYS = /^P(\d+)D$/;
 const RETENTION_HOURS = /^PT(\d+)H$/;
-const LINE_BREAK = /[\r\n]/u;
+const retentionLength = (duration: string): string => duration.replace(RETENTION_DAYS, "$1 days").replace(RETENTION_HOURS, "$1 hours");
 
 export function approvalRetention(
   app: string,
   retention: { max_duration?: string | null; on_expiry?: string | null } | null | undefined,
 ): string {
   if (!retention?.max_duration) {
-    return "";
+    // §6:1290: a request that states no limit says so, and says what that allows.
+    return `${app} states no limit for keeping your data. It may keep the data until it receives a deletion request.`;
   }
-  const duration = retention.max_duration.replace(RETENTION_DAYS, "$1 days").replace(RETENTION_HOURS, "$1 hours");
+  const duration = retentionLength(retention.max_duration);
   const { on_expiry: onExpiry } = retention;
   const action = onExpiry === "anonymize" || onExpiry === "delete" ? onExpiry : null;
   const promise = action ? `promises to ${action} its copy after ${duration}` : `says it keeps its copy for at most ${duration}`;
   return `${app} ${promise}. DataConnect cannot enforce this promise.`;
 }
 
-export function approvalTypeLabel(name: string, label?: string | null, description?: string | null): string {
-  const shortDescription = description?.trim();
-  return label?.trim() || (shortDescription && shortDescription.length <= 60 && !LINE_BREAK.test(shortDescription)
-    ? shortDescription
-    : humanizeFieldLabel(name));
+export function approvalTypeLabel(name: string, label?: string | null): string {
+  // display.label names the type; the stream description is engineers'
+  // documentation and never names or describes a type to a person.
+  return label?.trim() || humanizeFieldLabel(name);
 }
 
 export function approvalBreadth(count: number): string {
@@ -737,7 +896,6 @@ export function approvalBreadth(count: number): string {
 export function approvalSelectionLimits(selection: {
   fields?: readonly string[] | null;
   resources?: readonly string[] | null;
-  time_constraint?: { field?: string | null; since?: string | null; until?: string | null } | null;
 }, allFieldCount?: number): string {
   const limits: string[] = [];
   if (selection.fields?.length && selection.fields.length !== allFieldCount) {
@@ -746,13 +904,51 @@ export function approvalSelectionLimits(selection: {
   if (selection.resources?.length) {
     limits.push(`Only ${countWords(selection.resources.length, { one: "specific record", other: "specific records" }, APPROVAL_LANGUAGE)}.`);
   }
-  const time = selection.time_constraint;
-  if (time?.since && time.until) {
-    limits.push(`From ${approvalDate(time.since)} through ${approvalDate(time.until)}.`);
-  } else if (time?.since) {
-    limits.push(`From ${approvalDate(time.since)} onward.`);
-  } else if (time?.until) {
-    limits.push(`Through ${approvalDate(time.until)}.`);
-  }
   return limits.join(" ");
+}
+
+/** What the source's declaration says about a type's time field, and whether the app keeps reading. */
+export interface ApprovalTimeTerms {
+  contentMayExceed?: boolean;
+  continuous?: boolean;
+  meaning?: string | null;
+  /** The source can hold a record of this type with no date; a date limit leaves those out. */
+  undatedPossible?: boolean;
+}
+
+/** A bound as the server compares it: a whole day, or an instant to the minute (to the second or finer when it has them). */
+function approvalBound(value: string): string {
+  const clock = /T(\d{2}:\d{2})(:\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/iu.exec(value);
+  if (!clock) {
+    return approvalDate(value);
+  }
+  const [, minutes, seconds = "", zone = "Z"] = clock;
+  // The written day must be the day of the written offset, so take it from the value and not from UTC.
+  const day = approvalDate(value.slice(0, 10));
+  return `${day} at ${minutes}${/[1-9]/u.test(seconds) ? seconds : ""} UTC${/^(?:Z|[+-]00:00)$/iu.test(zone) ? "" : zone}`;
+}
+
+/**
+ * The dates a type is limited to, one sentence per line (Core Section 5, Rendering): the exact bounds, where the start
+ * counts and the end does not; what the date means; and what the app can still see from outside those dates.
+ */
+export function approvalTimeLimits(
+  time: { field?: string | null; since?: string | null; until?: string | null } | null | undefined,
+  { contentMayExceed, continuous, meaning, undatedPossible }: ApprovalTimeTerms = {}
+): string[] {
+  if (!(time?.since || time?.until)) {
+    return [];
+  }
+  const from = time.since ? `From ${approvalBound(time.since)} (included)` : "";
+  const to = time.until ? `${from ? " up to" : "Up to"} ${approvalBound(time.until)} (not included)` : "";
+  const onward = to ? "" : continuous ? " onward, with new records as they arrive" : " onward";
+  const byDay = !(time.since ?? time.until ?? "").includes("T");
+  const field = time.field ? humanizeFieldLabel(time.field) : byDay ? "Date" : "Time";
+  return [
+    `${from}${to}${onward}.`,
+    `Counted by ${field}: ${meaning?.trim() || `the ${byDay ? "date" : "time"} the source records`}`.replace(/(?<![.!?])$/u, "."),
+    ...(undatedPossible ? ["Records without a date are not included."] : []),
+    ...(contentMayExceed ? ["Some of these records can contain data from outside these dates."] : []),
+    ...(continuous ? ["The app can see when a record leaves these dates because its own date changed."] : []),
+  ];
 }

@@ -12,12 +12,16 @@ import {
   BASE_URL,
 } from "./capture-support.ts"
 
-interface Action {
-  type: "click"
-  role: "button" | "link"
-  name: string
-  withinTestId?: string
-}
+type Action =
+  | {
+      type: "click"
+      role: "button" | "link" | "switch"
+      name: string
+      withinTestId?: string
+      /** For a switch: the state the saved setting must reach. */
+      expectChecked?: boolean
+    }
+  | { type: "select"; label: string; option?: string; index?: number }
 
 interface JourneyStep {
   id: string
@@ -68,7 +72,19 @@ async function applyAction(page: Page, action?: Action): Promise<void> {
     const scope = action.withinTestId
       ? page.getByTestId(action.withinTestId)
       : page
-    await scope.getByRole(action.role, { name: action.name }).first().click()
+    const target = scope.getByRole(action.role, { name: action.name }).first()
+    await target.click()
+    if (action.expectChecked !== undefined)
+      await expect(target).toBeChecked({ checked: action.expectChecked })
+    return
+  }
+  if (action.type === "select") {
+    await page.getByRole("combobox", { name: action.label }).click()
+    const options = page.getByRole("option")
+    await (action.option
+      ? page.getByRole("option", { name: action.option, exact: true })
+      : options.nth(action.index ?? 0)
+    ).click()
     return
   }
   throw new Error(`Unsupported journey action: ${JSON.stringify(action)}`)
@@ -230,11 +246,13 @@ async function resolveJourneyPath(page: Page, path: string): Promise<string> {
   resolved = resolved.replace(connectionMarker, connectionId!)
 
   if (path.includes(runMarker)) {
-    await page.goto(`${BASE_URL}${sourceHref}`, {
+    // Sync history is where a person opens one past sync.
+    await page.goto(`${BASE_URL}/sync-history`, {
       waitUntil: "domcontentloaded",
     })
     const runHref = await page
       .locator('a[href^="/sync-history/run_"]')
+      .filter({ hasText: /spotify/i })
       .first()
       .getAttribute("href")
     expect(

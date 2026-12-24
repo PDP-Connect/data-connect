@@ -138,6 +138,7 @@ test("buildConnectionPinOptions returns [] for provider-native and empty sources
 
 test("streamSelectionFromDraft omits instance_ids when no connection is selected", () => {
   const selection = streamSelectionFromDraft(draft(), "messages");
+  assert.deepEqual(selection, { name: "messages", fields: ["*"] });
   assert.equal(selection.name, "messages");
   assert.equal("instance_ids" in selection, false);
   assert.equal("connection_id" in selection, false);

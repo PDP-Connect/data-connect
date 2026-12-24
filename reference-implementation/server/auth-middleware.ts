@@ -145,6 +145,9 @@ function inactiveTokenMessage(reason: string | undefined): string {
   if (reason === "grant_expired") {
     return "Grant has expired";
   }
+  if (reason === "authorization_state.unsupported_legacy_shape") {
+    return "Fresh consent is required";
+  }
   if (reason === "grant_invalid") {
     return "Grant is malformed or no longer valid";
   }
@@ -181,7 +184,8 @@ async function emitInactiveTokenQuery(req: RequestLike, res: ResponseLike, info:
       code: info.inactive_reason || "authentication_error",
       message: inactiveTokenMessage(info.inactive_reason),
     }),
-    401
+    // Record the wire status: a malformed grant is a permission refusal.
+    info.inactive_reason === "grant_invalid" ? 403 : 401
   );
 }
 
@@ -189,7 +193,9 @@ async function respondToInactiveToken(req: RequestLike, res: ResponseLike, info:
   if (info.trace_id) {
     setReferenceTraceId(res, info.trace_id);
   }
-  setProtectedResourceMetadataChallenge(res, true);
+  if (info.inactive_reason !== "grant_invalid") {
+    setProtectedResourceMetadataChallenge(res, true);
+  }
   await emitInactiveTokenQuery(req, res, info);
   if (info.inactive_reason === "grant_revoked") {
     return pdppError(res, 401, "grant_revoked", "Grant has been revoked");
@@ -198,7 +204,7 @@ async function respondToInactiveToken(req: RequestLike, res: ResponseLike, info:
     return pdppError(res, 401, "grant_expired", "Grant has expired");
   }
   if (info.inactive_reason === "grant_invalid") {
-    return pdppError(res, 401, "authentication_error", "Invalid or expired token");
+    return pdppError(res, 403, "grant_invalid", "Grant is malformed or no longer valid");
   }
   if (info.inactive_reason === "authorization_state.unsupported_legacy_shape") {
     return pdppError(res, 401, info.inactive_reason, "Fresh consent is required");

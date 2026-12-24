@@ -177,6 +177,40 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authConsentExchangeCodesGetForRedemption: ReadOneQuery;
   readonly authConsentExchangeCodesInsert: MutationQuery;
   readonly authConsentExchangeCodesMarkRedeemed: MutationQuery;
+  readonly authGrantLifecycleClaimAssertionJti: MutationQuery;
+  readonly authGrantLifecycleAdoptGrant: MutationQuery;
+  readonly authGrantLifecycleMarkReturned: MutationQuery;
+  readonly authGrantLifecycleRecordReceived: MutationQuery;
+  readonly authGrantLifecycleRecordCompleted: MutationQuery;
+  readonly authGrantLifecycleInsertRetainedReport: MutationQuery;
+  readonly authGrantLifecycleFindEqualRetainedReport: ReadOneQuery;
+  readonly authGrantLifecycleReadGrant: ReadOneQuery;
+  readonly authGrantLifecycleReadAccessToken: ReadOneQuery;
+  readonly authGrantLifecycleReadRefreshToken: ReadOneQuery;
+  readonly authGrantLifecycleReadOwnerToken: ReadOneQuery;
+  readonly authGrantLifecycleReadNextSubjectAccessToken: ReadOneQuery;
+  readonly authGrantLifecycleReadNextSubjectRefreshToken: ReadOneQuery;
+  readonly authAccessTokenAliasesGetTokenId: ReadOneQuery;
+  readonly authAccessTokenAliasesInsert: MutationQuery;
+  readonly authGrantLifecycleFindCoveringRefreshFamily: ReadOneQuery;
+  readonly authGrantLifecycleEndAccessToken: MutationQuery;
+  readonly authGrantLifecycleReadPackageGrants: ReadManyQuery;
+  readonly authGrantLifecycleDisableClientGrantCredentials: MutationQuery;
+  readonly authGrantLifecycleDisableCompromisedCredential: MutationQuery;
+  readonly authGrantLifecycleInsertRecoveryCode: MutationQuery;
+  readonly authGrantLifecycleConsumeRecoveryCode: MutationReturningOneQuery;
+  readonly authGrantLifecycleReadRedeemableRecoveryCode: ReadOneQuery;
+  readonly authGrantLifecycleEnsureGrant: MutationQuery;
+  readonly authGrantLifecycleInsertCredential: MutationQuery;
+  readonly authGrantLifecycleInsertCredentialGrant: MutationQuery;
+  readonly authGrantLifecycleListForOwner: ReadManyQuery;
+  readonly authGrantLifecycleListRetainedReportsForOwner: ReadManyQuery;
+  readonly authGrantConsentEvidence: ReadManyQuery;
+  readonly authGrantsListForEnding: ReadManyQuery;
+  readonly authGrantLifecycleLookupByDigest: ReadManyQuery;
+  readonly authGrantLifecycleRecoveryReview: ReadOneQuery;
+  readonly authGrantLifecycleRecordEndedBy: MutationQuery;
+  readonly authGrantLifecycleRecordOwnerInstruction: MutationQuery;
   readonly authGrantPackageMembersExpiriesByPackage: SmallEnumerationQuery;
   readonly authGrantPackageMembersGetPackageIdByGrant: ReadOneQuery;
   readonly authGrantPackageMembersInsert: MutationQuery;
@@ -199,6 +233,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authGrantsMarkRevoked: MutationQuery;
   // Auth — oauth_authorization_codes (OAuth code + PKCE bridge)
   readonly authOauthAuthorizationCodesConsumeCode: MutationQuery;
+  readonly authOauthAuthorizationCodesClaimPushedRequest: MutationQuery;
   readonly authOauthAuthorizationCodesGetByCode: ReadOneQuery;
   readonly authOauthAuthorizationCodesGetByDeviceCode: ReadOneQuery;
   readonly authOauthAuthorizationCodesIssueForDeviceCode: MutationQuery;
@@ -236,6 +271,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authOwnerDeviceCodeGuessesReserve: MutationQuery;
   readonly authPendingConsentsGetByApprovalId: ReadOneQuery;
   // Auth — pending_consents (device-flow staged consent records)
+  readonly authPendingConsentsClaimLifecycleRecovery: MutationQuery;
   readonly authPendingConsentsDeleteExpiredUnowned: MutationQuery;
   readonly authPendingConsentsGetByDeviceCode: ReadOneQuery;
   readonly authPendingConsentsInsert: MutationQuery;
@@ -331,10 +367,8 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly connectorInstancesListByOwner: ReadManyQuery;
   readonly connectorInstancesListByOwnerIncludingDrafts: ReadManyQuery;
   readonly connectorInstancesListDraftBrowserEnrollmentShells: SmallEnumerationQuery;
-  readonly connectorInstancesListGenerationByConnector: SmallEnumerationQuery;
   readonly connectorInstancesMigrateLegacyBindingKey: MutationQuery;
   readonly connectorInstancesPromoteSetupBinding: MutationQuery;
-  readonly connectorInstancesSetRecordIdentityGeneration: MutationQuery;
   readonly connectorInstancesUpdateDisplayName: MutationQuery;
   readonly connectorInstancesUpdateSourceBindingPatch: MutationQuery;
   readonly connectorInstancesUpdateStaticSecretBinding: MutationQuery;
@@ -474,7 +508,6 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly recordsListStreamVisibleCandidates: IterateQuery;
   // Records — change-log snapshot/page reads for /changes feed.
   readonly recordsSnapshotsGetSnapshotAtVersion: ReadOneQuery;
-  readonly recordsSnapshotsListChangeGroups: IterateQuery;
   readonly recordsSyncStateGetConnectorManifestGeneration: ReadOneQuery;
   // Records — Collection Profile sync-state (owner-authenticated).
   readonly recordsSyncStateListConnectorState: SmallEnumerationQuery;
@@ -840,6 +873,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "authPendingConsentsGetByDeviceCode",
     "authPendingConsentsGetByApprovalId",
     "authPendingConsentsInsert",
+    "authPendingConsentsClaimLifecycleRecovery",
     "authPendingConsentsMarkApproved",
     "authPendingConsentsMarkDenied",
     "authPendingConsentsMarkExpired",
@@ -895,6 +929,39 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "authTokensRevokeByRefreshFamily",
     // Auth — grant_packages
     "authGrantPackagesListAll",
+    "authGrantLifecycleClaimAssertionJti",
+    "authGrantLifecycleAdoptGrant",
+    "authGrantLifecycleMarkReturned",
+    "authGrantLifecycleRecordReceived",
+    "authGrantLifecycleRecordCompleted",
+    "authGrantLifecycleInsertRetainedReport",
+    "authGrantLifecycleFindEqualRetainedReport",
+    "authGrantLifecycleReadGrant",
+    "authGrantLifecycleReadAccessToken",
+    "authGrantLifecycleReadRefreshToken",
+    "authGrantLifecycleReadOwnerToken",
+    "authGrantLifecycleReadNextSubjectAccessToken",
+    "authGrantLifecycleReadNextSubjectRefreshToken",
+    "authAccessTokenAliasesGetTokenId",
+    "authAccessTokenAliasesInsert",
+    "authGrantLifecycleFindCoveringRefreshFamily",
+    "authGrantLifecycleEndAccessToken",
+    "authGrantLifecycleReadPackageGrants",
+    "authGrantLifecycleDisableClientGrantCredentials",
+    "authGrantLifecycleDisableCompromisedCredential",
+    "authGrantLifecycleInsertRecoveryCode",
+    "authGrantLifecycleConsumeRecoveryCode",
+    "authGrantLifecycleReadRedeemableRecoveryCode",
+    "authGrantLifecycleEnsureGrant",
+    "authGrantLifecycleRecoveryReview",
+    "authGrantLifecycleInsertCredential",
+    "authGrantLifecycleInsertCredentialGrant",
+    "authGrantLifecycleListForOwner",
+    "authGrantsListForEnding",
+    "authGrantLifecycleListRetainedReportsForOwner",
+    "authGrantLifecycleLookupByDigest",
+    "authGrantLifecycleRecordEndedBy",
+    "authGrantLifecycleRecordOwnerInstruction",
     "authGrantPackageMembersListAllByPackage",
     "authGrantPackageMembersExpiriesByPackage",
     "authGrantPackageMembersGetPackageIdByGrant",
@@ -930,7 +997,6 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "recordsGetFieldWindow",
     // Records — change-log snapshot/page.
     "recordsSnapshotsGetSnapshotAtVersion",
-    "recordsSnapshotsListChangeGroups",
     // Records — deletion.
     "recordsDeleteCountRecordsByStream",
     "recordsDeleteCountRecordsByInstance",

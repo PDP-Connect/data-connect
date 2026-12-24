@@ -75,6 +75,18 @@ export interface IngestLineFailure {
   readonly retryable: boolean;
 }
 
+/**
+ * What one accepted line did. `conflict`: the stream is append-only and already holds this record with different data,
+ * so the stored record stayed. That line is accepted, not rejected: its key is stored, and sending it again never helps.
+ */
+export type IngestLineOutcome = "applied" | "unchanged" | "conflict";
+
+/** One line's result: a failure, or null when accepted, with what the write did when the host says so. */
+export interface IngestLineResult {
+  readonly failure: IngestLineFailure | null;
+  readonly outcome?: IngestLineOutcome;
+}
+
 export interface InsertOrReplayRejectionInput {
   readonly code: string;
   readonly connectorId: string;
@@ -117,7 +129,8 @@ export interface RecordsIngestDependencies {
   /**
    * Optional host optimization for a single NDJSON request. The input is in
    * line order and contains only successfully parsed records. Each result is
-   * either null (accepted) or the exact error message for that record.
+   * the outcome word of an accepted record, null (accepted, outcome not
+   * known) or the failure of that record.
    * Hosts MUST preserve the same per-record durability and failure-isolation
    * contract as `ingestRecord`.
    */
@@ -125,7 +138,9 @@ export interface RecordsIngestDependencies {
     connectorId: string,
     connectorInstanceId: string | null,
     records: readonly Record<string, unknown>[]
-  ) => readonly (string | IngestLineFailure | null)[] | Promise<readonly (string | IngestLineFailure | null)[]>;
+  ) =>
+    | readonly (string | IngestLineFailure | IngestLineResult | null)[]
+    | Promise<readonly (string | IngestLineFailure | IngestLineResult | null)[]>;
   insertOrReplayRejection?: (input: InsertOrReplayRejectionInput) => RejectionReceipt | Promise<RejectionReceipt>;
   markAcceptedRecordRejectionsStale?: (input: MarkAcceptedRecordRejectionStaleInput) => unknown | Promise<unknown>;
   resolveAdmittedConnectorInstance?: (
@@ -136,8 +151,12 @@ export interface RecordsIngestDependencies {
 
 export interface RecordsIngestEnvelope {
   readonly errors: readonly string[];
+  /** One word per non-empty line, in line order. Present in the hosted response when the host reports what each write did. */
+  readonly outcomes?: readonly (IngestLineOutcome | "rejected")[];
   readonly records_accepted: number;
   readonly records_attempted?: number;
+  /** How many accepted lines were conflicts (see `IngestLineOutcome`). Present with `outcomes`. */
+  readonly records_conflicted?: number;
   readonly records_rejected: number;
   readonly rejections?: readonly RejectionReceipt[];
   readonly stream: string;
@@ -352,7 +371,7 @@ async function ingestParsedRecords(
   dependencies: RecordsIngestDependencies,
   streamName: string,
   runId?: string | null
-): Promise<readonly (IngestLineFailure | null)[]> {
+): Promise<readonly IngestLineResult[]> {
   if (parsedInputs.length === 0) {
     return [];
   }
@@ -377,34 +396,42 @@ async function ingestWithBatchCapability(
   connectorInstanceId: string | null,
   parsedRecords: readonly Record<string, unknown>[],
   ingestRecords: NonNullable<RecordsIngestDependencies["ingestRecords"]>
-): Promise<readonly (IngestLineFailure | null)[]> {
+): Promise<readonly IngestLineResult[]> {
   try {
     const results = await ingestRecords(connectorId, connectorInstanceId, parsedRecords);
     if (results.length !== parsedRecords.length) {
       throw new Error(`ingestRecords returned ${results.length} results for ${parsedRecords.length} records`);
     }
-    return results.map((error) => {
-      if (error === null) {
-        return null;
+    return results.map((result) => {
+      if (result !== null && typeof result === "object" && "failure" in result) {
+        const failure = normalizeBatchFailure(result.failure);
+        return failure === null && result.outcome ? { failure, outcome: result.outcome } : { failure };
       }
-      if (typeof error === "string") {
-        return {
-          message: error,
-          // Legacy batch hosts provide only a message. Without a typed
-          // permanence proof, classify the outcome as retryable/systemic.
-          retryable: true,
-        };
-      }
-      return {
-        ...(typeof error.code === "string" ? { code: error.code } : {}),
-        message: typeof error.message === "string" ? error.message : "ingest batch returned a malformed record outcome",
-        retryable: error.retryable !== false,
-      };
+      return { failure: normalizeBatchFailure(result) };
     });
   } catch (err) {
     const failure = classifyThrownIngestError(err);
-    return parsedRecords.map(() => failure);
+    return parsedRecords.map(() => ({ failure }));
   }
+}
+
+function normalizeBatchFailure(error: string | IngestLineFailure | null): IngestLineFailure | null {
+  if (error === null) {
+    return null;
+  }
+  if (typeof error === "string") {
+    return {
+      message: error,
+      // Legacy batch hosts provide only a message. Without a typed
+      // permanence proof, classify the outcome as retryable/systemic.
+      retryable: true,
+    };
+  }
+  return {
+    ...(typeof error.code === "string" ? { code: error.code } : {}),
+    message: typeof error.message === "string" ? error.message : "ingest batch returned a malformed record outcome",
+    retryable: error.retryable !== false,
+  };
 }
 
 function recordKeyFromParsedRecord(record: Record<string, unknown>): string | null {
@@ -417,7 +444,7 @@ async function markAcceptedRecordRejectionsStale(
   connectorInstanceId: string | null,
   streamName: string,
   parsedInputs: readonly ParsedRecordInput[],
-  results: readonly (IngestLineFailure | null)[],
+  results: readonly IngestLineResult[],
   dependencies: RecordsIngestDependencies,
   runId?: string | null
 ): Promise<void> {
@@ -425,7 +452,8 @@ async function markAcceptedRecordRejectionsStale(
     return;
   }
   for (const [recordIndex, result] of results.entries()) {
-    if (result !== null) {
+    // A conflict stored nothing, so it says nothing about an earlier rejection of the same line.
+    if (result.failure !== null || result.outcome === "conflict") {
       continue;
     }
     const input = parsedInputs[recordIndex];
@@ -449,17 +477,30 @@ async function ingestSequentially(
   connectorInstanceId: string | null,
   parsedRecords: readonly Record<string, unknown>[],
   ingestRecord: RecordsIngestDependencies["ingestRecord"]
-): Promise<readonly (IngestLineFailure | null)[]> {
-  const errors: Array<IngestLineFailure | null> = new Array(parsedRecords.length).fill(null);
-  for (const [recordIndex, record] of parsedRecords.entries()) {
+): Promise<readonly IngestLineResult[]> {
+  const results: IngestLineResult[] = [];
+  for (const record of parsedRecords) {
     try {
       // biome-ignore lint/performance/noAwaitInLoops: Preserves established ordered async behavior.
-      await ingestRecord(connectorId, connectorInstanceId, record);
+      const outcome = lineOutcomeOf(await ingestRecord(connectorId, connectorInstanceId, record));
+      results.push(outcome ? { failure: null, outcome } : { failure: null });
     } catch (err) {
-      errors[recordIndex] = classifyThrownIngestError(err);
+      results.push({ failure: classifyThrownIngestError(err) });
     }
   }
-  return errors;
+  return results;
+}
+
+/** The outcome word of what a store returned for one accepted record, when it says whether the record changed. */
+export function lineOutcomeOf(stored: unknown): IngestLineOutcome | undefined {
+  const result = stored as { readonly changed?: unknown; readonly conflict?: unknown } | null | undefined;
+  if (typeof result?.changed !== "boolean") {
+    return;
+  }
+  if (result.conflict === true) {
+    return "conflict";
+  }
+  return result.changed ? "applied" : "unchanged";
 }
 
 /**
@@ -482,14 +523,32 @@ function classifyThrownIngestError(err: unknown): IngestLineFailure {
 function applyIngestErrors(
   lineErrors: Array<IngestLineFailure | null>,
   parsedInputs: readonly ParsedRecordInput[],
-  ingestErrors: readonly (IngestLineFailure | null)[]
+  results: readonly IngestLineResult[]
 ): void {
-  for (const [recordIndex, error] of ingestErrors.entries()) {
+  for (const [recordIndex, result] of results.entries()) {
     const lineIndex = parsedInputs[recordIndex]?.inputIndex;
     if (lineIndex !== undefined) {
-      lineErrors[lineIndex] = error;
+      lineErrors[lineIndex] = result.failure;
     }
   }
+}
+
+/** One word per line, or null when the host left any accepted line's outcome out. */
+function lineOutcomes(
+  lineErrors: readonly (IngestLineFailure | null)[],
+  parsedInputs: readonly ParsedRecordInput[],
+  results: readonly IngestLineResult[]
+): readonly (IngestLineOutcome | "rejected")[] | null {
+  const byLine = new Map(parsedInputs.map((input, recordIndex) => [input.inputIndex, results[recordIndex]?.outcome]));
+  const outcomes: (IngestLineOutcome | "rejected")[] = [];
+  for (const [lineIndex, error] of lineErrors.entries()) {
+    const outcome = error === null ? byLine.get(lineIndex) : "rejected";
+    if (!outcome) {
+      return null;
+    }
+    outcomes.push(outcome);
+  }
+  return outcomes;
 }
 
 async function buildRejectionReceipts(args: {
@@ -589,7 +648,8 @@ function validateRejectionReceipts(
 function buildIngestEnvelope(
   stream: string,
   lineErrors: readonly (IngestLineFailure | null)[],
-  rejections: readonly RejectionReceipt[] | null
+  rejections: readonly RejectionReceipt[] | null,
+  outcomes: readonly (IngestLineOutcome | "rejected")[] | null
 ): RecordsIngestEnvelope {
   let recordsAccepted = 0;
   let recordsRejected = 0;
@@ -617,6 +677,9 @@ function buildIngestEnvelope(
       records_rejected: recordsRejected,
       rejections,
       stream,
+      ...(outcomes === null
+        ? {}
+        : { outcomes, records_conflicted: outcomes.filter((outcome) => outcome === "conflict").length }),
     };
   }
   return { errors, records_accepted: recordsAccepted, records_rejected: recordsRejected, stream };
@@ -696,7 +759,7 @@ export async function executeRecordsIngest(
     : (input.connectorInstanceId ?? null);
 
   const parsed = parseRecordLines(lines, input.streamName);
-  const ingestErrors = await ingestParsedRecords(
+  const ingestResults = await ingestParsedRecords(
     connectorId,
     connectorInstanceId,
     parsed.parsedInputs,
@@ -704,7 +767,7 @@ export async function executeRecordsIngest(
     input.streamName,
     input.runId ?? null
   );
-  applyIngestErrors(parsed.lineErrors, parsed.parsedInputs, ingestErrors);
+  applyIngestErrors(parsed.lineErrors, parsed.parsedInputs, ingestResults);
 
   // Commit every permanent rejection receipt before deciding whether a
   // systemic sibling makes the overall request retryable. A later systemic
@@ -743,7 +806,12 @@ export async function executeRecordsIngest(
   }
 
   return {
-    envelope: buildIngestEnvelope(input.streamName, parsed.lineErrors, rejections),
+    envelope: buildIngestEnvelope(
+      input.streamName,
+      parsed.lineErrors,
+      rejections,
+      lineOutcomes(parsed.lineErrors, parsed.parsedInputs, ingestResults)
+    ),
     submittedRecordCount,
   };
 }

@@ -72,11 +72,12 @@ const EXPECTED_NEW_RECORDS: Record<ApiProfileKey, Record<string, number>> = {
 		user: 1,
 		user_stats: 1,
 	},
+	// This build sends top_artists (key: id and time_range) with one joined key, so its artists are refused: with that key,
+	// one time range overwrites another. Spotify 0.1.59 sends both parts.
 	spotify: {
 		playlists: 2,
 		recently_played: 2,
 		saved_tracks: 2,
-		top_artists: 6,
 	},
 };
 

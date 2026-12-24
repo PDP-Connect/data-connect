@@ -17,7 +17,7 @@
 //
 // Body parsing:
 //   - application/json                — Fastify's JSON parser (empty bodies ⇒ {})
-//   - application/x-www-form-urlencoded — @fastify/formbody with qs depth 8
+//   - application/x-www-form-urlencoded — qs depth 8 unless the route opts into raw UTF-8
 //   - application/x-ndjson             — raw string, parsed by the handler
 //   - application/vnd.pdpp.manual-upload — raw stream for staged owner imports
 //   - other content types              — raw Buffer for binary upload routes
@@ -30,8 +30,6 @@
 
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
-// biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
-import fastifyFormbody from "@fastify/formbody";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
@@ -116,7 +114,11 @@ interface ExpressResponse {
   hijack: () => ExpressResponse;
   json: (payload: unknown) => ExpressResponse;
   locals: Record<string, unknown>;
+  /** The request's own logger, whose lines carry the request's fields. */
+  readonly log: FastifyReply["log"];
   readonly raw: FastifyReply["raw"];
+  /** The path of the request this answers, with no query string. */
+  readonly requestPath: string;
   redirect: (statusOrUrl: number | string, maybeUrl?: string) => ExpressResponse;
   removeHeader: (name: string) => ExpressResponse;
   send: (payload?: unknown) => ExpressResponse;
@@ -133,7 +135,8 @@ interface ExpressResponse {
 // `never` keeps registration contravariant without weakening those modules'
 // declarations to `any`.
 type ExpressHandler = (...args: never[]) => unknown;
-type RouteArgument = ExpressHandler | { contract?: string; bodyLimit?: number };
+type RouteOptions = { contract?: string; bodyLimit?: number; rawForm?: true };
+type RouteArgument = ExpressHandler | RouteOptions;
 interface RegisteredRoute {
   contractOp: string | null;
   method: HttpMethod;
@@ -153,7 +156,7 @@ interface CreateAppOptions {
   __startupProfileNameForTest?: "as" | "rs";
   logger?: FastifyBaseLogger;
 }
-function isRouteOptions(value: unknown): value is { contract?: string; bodyLimit?: number } {
+function isRouteOptions(value: unknown): value is RouteOptions {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
@@ -548,6 +551,26 @@ function buildFastify({ loggerInstance }: { loggerInstance: FastifyBaseLogger })
     );
   });
 
+  const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  fastify.addContentTypeParser(
+    "application/x-www-form-urlencoded",
+    { parseAs: "buffer", bodyLimit: 100 * 1024 * 1024 },
+    (req, body, done) => {
+      const bytes = body as Buffer;
+      if ((req.routeOptions.config as { pdppRawForm?: boolean } | undefined)?.pdppRawForm === true) {
+        try {
+          done(null, strictUtf8.decode(bytes));
+        } catch {
+          // A raw-form route sends its own stable invalid-request response.
+          done(null, null);
+        }
+        return;
+      }
+      const text = bytes.toString("utf8");
+      done(null, retainClientFilterEntries(qs.parse(text, { arrayLimit: 64, depth: 8 }), text));
+    }
+  );
+
   fastify.addContentTypeParser("application/x-ndjson", { parseAs: "buffer" }, (_req, body, done) => {
     done(null, body);
   });
@@ -721,6 +744,8 @@ function expressShim(request: FastifyRequest, reply: FastifyReply): { req: Fasti
       return res;
     },
     locals: reply.locals || {},
+    log: reply.log,
+    requestPath: (request.raw?.url || request.url || "").split("?", 1)[0] ?? "",
     // Streaming/SSE escape hatch: handlers that need to write directly to the
     // raw socket call `res.hijack()` first, then write to `res.raw`. The
     // Fastify reply lifecycle is suspended so the handler is responsible for
@@ -1011,7 +1036,7 @@ function wrapHandlerWithResponseCanary(
  *   app.post('/foo', { contract: 'fooOp' }, middleware, handler)
  *
  * The subtle contract lives here: any non-function entry that looks like a
- * plain options object is consumed for its `contract` / `bodyLimit` keys and
+ * plain options object is consumed for its `contract`, `bodyLimit`, and `rawForm` keys and
  * everything else is interpreted as a middleware/handler function. Returns the
  * collected functions plus the sniffed options; the empty-handler check and
  * handler/middleware split stay at the call site.
@@ -1020,11 +1045,13 @@ function parseRouteArgs(args: readonly RouteArgument[]): {
   fns: ExpressHandler[];
   bodyLimit: number | null;
   contractOpId: string | null;
+  rawForm: boolean;
 } {
   // biome-ignore lint/suspicious/noEvolvingTypes: This runtime-untyped boundary requires staged type narrowing.
   let bodyLimit = null;
   // biome-ignore lint/suspicious/noEvolvingTypes: This runtime-untyped boundary requires staged type narrowing.
   let contractOpId = null;
+  let rawForm = false;
   const fns: ExpressHandler[] = [];
   for (const entry of args) {
     if (typeof entry === "function") {
@@ -1032,6 +1059,7 @@ function parseRouteArgs(args: readonly RouteArgument[]): {
       continue;
     }
     if (isRouteOptions(entry)) {
+      if (entry.rawForm === true) rawForm = true;
       if (typeof entry.contract === "string") {
         contractOpId = entry.contract;
       }
@@ -1041,7 +1069,7 @@ function parseRouteArgs(args: readonly RouteArgument[]): {
       }
     }
   }
-  return { bodyLimit, contractOpId, fns };
+  return { bodyLimit, contractOpId, fns, rawForm };
 }
 
 /**
@@ -1133,6 +1161,7 @@ function buildRouteOptions({
   manifest,
   contractOpId,
   combinedMiddleware,
+  rawForm,
 }: {
   method: HttpMethod;
   path: string;
@@ -1141,6 +1170,7 @@ function buildRouteOptions({
   manifest: RouteManifest | null;
   contractOpId: string | null;
   combinedMiddleware: readonly ExpressHandler[];
+  rawForm: boolean;
 }): Parameters<FastifyInstance["route"]>[0] {
   const wrappedHandler =
     manifest && isResponseCanary(manifest.id)
@@ -1162,6 +1192,9 @@ function buildRouteOptions({
       routeOptions.validatorCompiler = () => () => true;
       routeOptions.config = { pdppContractOp: contractOpId };
     }
+  }
+  if (rawForm) {
+    routeOptions.config = { ...routeOptions.config, pdppRawForm: true };
   }
   return routeOptions;
 }
@@ -1202,7 +1235,6 @@ export function createApp({
   }
   const settings = new Map<string, unknown>();
   const globalMiddleware: ExpressHandler[] = [];
-  let formbodyRegistered = false;
   const routeProfile =
     process.env.NODE_TEST_CONTEXT !== undefined &&
     process.env.PDPP_TEST_TIMING === "1" &&
@@ -1237,22 +1269,14 @@ export function createApp({
   // registration time.
   const registeredRoutes: RegisteredRoute[] = [];
 
-  async function ensureFormbody() {
-    if (formbodyRegistered) {
-      return;
-    }
-    await fastify.register(fastifyFormbody, {
-      bodyLimit: 100 * 1024 * 1024,
-      parser: (str) => retainClientFilterEntries(qs.parse(str, { arrayLimit: 64, depth: 8 }), str),
-    });
-    formbodyRegistered = true;
-  }
-
   // ─── method helpers ──────────────────────────────────────────────────────
 
   function registerRoute(method: HttpMethod, path: string, args: RouteArgument[]): void {
     const setupStartedAt = routeProfile ? performance.now() : 0;
-    const { fns, bodyLimit, contractOpId } = parseRouteArgs(args);
+    const { fns, bodyLimit, contractOpId, rawForm } = parseRouteArgs(args);
+    if (rawForm && bodyLimit === null) {
+      throw new Error(`Raw form route ${method} ${path} must declare a bodyLimit`);
+    }
     if (!fns.length) {
       throw new Error(`No handler for ${method} ${path}`);
     }
@@ -1277,6 +1301,7 @@ export function createApp({
       manifest,
       method,
       path,
+      rawForm,
     });
 
     if (routeProfile) routeProfile.setupMs += performance.now() - setupStartedAt;
@@ -1389,7 +1414,6 @@ export function createApp({
     }
     // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
     const cb = typeof maybeCb === "function" ? maybeCb : typeof hostOrCb === "function" ? hostOrCb : null;
-    await ensureFormbody();
     await fastify.ready();
     try {
       await fastify.listen({ host, port });

@@ -24,8 +24,8 @@ test("server approval headings and identity shorten a 500-character app name", (
     const html = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui);
     // Only the app whose address DataConnect verified is named in the headline; the other says "An app".
     assert.ok(html.includes(base === domainClient ? `<h1><bdi>${shortened}</bdi> wants to read` : "<h1>An app wants to read"));
-    assert.ok(html.includes(`<p><bdi>`));
-    assert.match(html, new RegExp(shortened + "(?: · verified at example.com|\\.)</bdi></p>"));
+    assert.match(html, /<p data-approval-claim><bdi>/);
+    assert.match(html, new RegExp(`<bdi data-approval-claimed-name>${shortened}</bdi>(?: · verified at example.com|\\.)</bdi></p>`));
     assert.ok(!html.includes("W".repeat(60)));
   }
 });
@@ -56,7 +56,7 @@ for (const [client, verified] of [[domainClient, true], [operatorClient, false]]
         assert.match(html, /· verified at example\.com/);
       } else {
         assert.equal(html.split(unverifiedAppWarning).length, 2);
-        assert.doesNotMatch(html, /class="hosted-ui-client-trust"><bdi>[^<]*not verified/i);
+        assert.doesNotMatch(html, /data-approval-address><bdi>[^<]*not verified/i);
         const identity = single.match(/<section class="hosted-ui-surface hosted-ui-consent-identity">[\s\S]*?<\/section>/)?.[0];
         assert.ok(identity, "the approval contains an app identity section");
         assert.match(identity, /After you approve, you go back to client\.example\./);
@@ -90,7 +90,7 @@ test("a client ID URL does not stand in for an unknown callback", () => {
   const client = { ...operatorClient, client_id: "https://unverified.example/client" };
   const pending = { request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } } };
   const html = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui);
-  assert.match(html, /class="hosted-ui-client-trust"><bdi>No address given.<\/bdi>/);
+  assert.match(html, /data-approval-address><bdi>No address given\.<\/bdi>/);
   assert.doesNotMatch(html, /verified at|set up on this server|unverified\.example/);
 });
 
@@ -101,7 +101,7 @@ test("a return place that cannot be read: the identity says DataConnect can’t 
   const pending = { request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } }, returnHost: raw };
   const html = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui, undefined, true);
   const identity = html.slice(html.indexOf("hosted-ui-consent-identity"), html.indexOf("</section>", html.indexOf("hosted-ui-consent-identity")));
-  assert.match(identity, /class="hosted-ui-client-trust"><bdi>DataConnect can’t tell where you go after you approve\.<\/bdi>/);
+  assert.match(identity, /data-approval-address><bdi>DataConnect can’t tell where you go after you approve\.<\/bdi>/);
   assert.ok(!identity.includes(raw), "the text as sent is not in the Who is asking lines");
   assert.doesNotMatch(identity, /No address given/, "an unreadable place is not told as no place");
   const technical = html.slice(html.indexOf("Technical details"));
@@ -116,7 +116,7 @@ test("the hosted approval names the selected return host, including loopback, an
   const render = (redirect_uri: string, client: typeof operatorClient | typeof domainClient) =>
     renderHostedMcpSourceSelection("owner", { redirect_uri }, "csrf", "DataConnect", caps, ui, { client, registeredRedirectUris: redirects });
   const publicHtml = await render(redirects[1]!, operatorClient);
-  assert.match(publicHtml, /Says it is Self-reported name\./);
+  assert.match(publicHtml, /Says it is <bdi data-approval-claimed-name>Self-reported name<\/bdi>\./);
   assert.match(publicHtml, /After you approve, you go back to chosen\.example\./);
   assert.doesNotMatch(publicHtml, /unused\.example/);
   const local = await render(redirects[2]!, operatorClient);
@@ -124,7 +124,7 @@ test("the hosted approval names the selected return host, including loopback, an
   assert.match(local, /Approve only if you started this yourself a moment ago\./);
   const localDocument = { ...domainClient, set_up_on_server: true };
   const configured = await render(redirects[1]!, localDocument);
-  assert.match(configured, /Example · set up on this server/);
+  assert.match(configured, /<bdi data-approval-claimed-name>Example<\/bdi> · set up on this server/);
   assert.doesNotMatch(configured, /Approve only if/);
 });
 

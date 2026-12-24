@@ -326,7 +326,7 @@ subscriptions — that is a client responsibility.
 ### 10. Renew, revoke, or forget when done
 
 - Token near expiry and the task continues → request a fresh grant. Do not introspect-then-extend; client tokens are not refreshable in the current reference.
-- Task complete → revoke: `POST $AS_URL/grants/<grant-id>/revoke`.
+- Task complete → revoke: `POST $AS_URL/grants/<grant-id>/revoke`. With an owner bearer, send JSON that says what the app must do with the data it already has: `{"pdpp_disposition": "keep"}` or `{"pdpp_disposition": "delete"}`. The grant's own bearer needs no body.
 - Project archived → delete `.pdpp/` and revoke any grants whose IDs you cached.
 
 Revocation is cheap and auditable. Use it.

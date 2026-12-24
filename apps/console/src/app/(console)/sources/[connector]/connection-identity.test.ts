@@ -26,7 +26,7 @@ const PAGE_FILE = `${HERE}source-page.tsx`;
 
 const IMPORTS_COPY_BUTTON = /import \{ CopyButton \} from "@pdpp\/operator-ui\/components\/copy-button"/;
 const IDENTITY_DISCLOSURE_WRAPPER = /data-testid="connection-id-disclosure"/;
-const CONNECTION_ID_CODE = /<code className="font-mono text-xs">\{connectionId\}<\/code>/;
+const CONNECTION_ID_CODE = /<code className="(?:break-all )?font-mono text-xs">\{connectionId\}<\/code>/;
 const CONNECTION_ID_COPY_BUTTON = /<CopyButton ariaLabel="Copy connection ID" value=\{connectionId\} \/>/;
 
 test("detail page imports the CopyButton primitive", async () => {

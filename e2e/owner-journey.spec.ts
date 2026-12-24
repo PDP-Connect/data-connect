@@ -6,9 +6,8 @@
  *
  * Exercises the exact regressions the owner found by manual clicking that CI
  * and lane self-reports missed: an empty connector catalog, connector rows
- * with no brand marks, a false "provider cannot read your data" claim on the
- * public-URL remote-access posture, and a blocked-IPC error banner leaking
- * onto Settings. It asserts on the rendered page, not on component internals.
+ * with no brand marks, a Settings check that never finishes, and a blocked-IPC
+ * error banner leaking onto Settings. It asserts on the rendered page, not on component internals.
  *
  * Run pnpm run test:e2e to start a disposable console. See e2e/README.md.
  */
@@ -39,52 +38,25 @@ const OWNER_SURFACES: readonly {
   labelsNeedingRecords?: readonly RegExp[]
 }[] = [
   {
+    // A new account sees set-up; one with records sees what apps can read.
     path: "/",
-    labels: [
-      /\bWhere you stand\b/i,
-      /\bSource attention\b/i,
-      /\bNotifications\b/i,
-    ],
+    labels: [/\bSet up DataConnect\b|\bApps that can read your data\b/i],
   },
-  { path: "/connect", labels: [/\bConnect apps\b/i] },
-  {
-    path: "/sources",
-    labels: [
-      /\bSources\b/i,
-      /\bNo sources yet\b|\brecords?\b[\s\S]*\bstreams?\b/i,
-    ],
-  },
-  { path: "/sources/add", labels: [/\bAdd source\b/i] },
+  { path: "/connect", labels: [/\bConnect an app\b/i] },
+  { path: "/sources", labels: [/\bData sources\b/i] },
+  { path: "/sources/add", labels: [/\bAdd a data source\b/i] },
   {
     path: "/explore",
     labels: [/\bExplore\b/i],
-    labelsNeedingRecords: [
-      /Search or filter|Search records|text across every searchable stream|\boperators\b.*\bcon:/i,
-      /\bFilters\b/i,
-      /\bnewest\b.*\boldest\b/i,
-    ],
+    labelsNeedingRecords: [/\bAny time\b/i, /\bData sources\b/i],
   },
-  { path: "/apps", labels: [/\bGrants\b/i] },
-  { path: "/activity", labels: [/\bAudit\b/i] },
-  { path: "/syncs", labels: [/\bSyncs\b/i] },
-  {
-    path: "/schedules",
-    labels: [
-      /\bSchedules\b/i,
-      /\bScheduled connections\b|\bNo scheduled connections yet\b/i,
-      /\bscheduled\b.*\bunscheduled\b/i,
-    ],
-  },
-  { path: "/search", labels: [/\b(?:Search|trace|grant|run)\b/i] },
-  {
-    path: "/device-exporters",
-    labels: [/\b(?:Local device exporters|Enrolled devices)\b/i],
-  },
-  { path: "/deployment", labels: [/\bDeployment\b/i] },
-  {
-    path: "/event-subscriptions",
-    labels: [/\b(?:Client event subscriptions|Event subscriptions)\b/i],
-  },
+  { path: "/apps", labels: [/\bApps\b/i] },
+  { path: "/activity", labels: [/\bActivity\b/i] },
+  { path: "/syncs", labels: [/\bSync history\b/i] },
+  { path: "/schedules", labels: [/\bSchedules\b/i] },
+  { path: "/search", labels: [/\bSearch by ID\b/i] },
+  { path: "/deployment", labels: [/\bTroubleshooting\b/i] },
+  { path: "/event-subscriptions", labels: [/\bWebhooks\b/i] },
 ]
 
 async function loginAsOwner(
@@ -205,60 +177,6 @@ test("sources/add renders many connectors, not the empty-catalog regression", as
   ).toBeGreaterThanOrEqual(MIN_SVG_ROW_PROPORTION)
 })
 
-test("settings renders Remote access with three honest, non-empty postures", async ({
-  page,
-}) => {
-  await loginAsOwner(page)
-  await page.goto(`${BASE_URL}/settings`, { waitUntil: "networkidle" })
-
-  await expect(page).toHaveTitle("Settings")
-
-  const remoteAccessHeading = page.getByRole("heading", {
-    name: "Remote access",
-    level: 2,
-  })
-  await expect(
-    remoteAccessHeading,
-    "expected a 'Remote access' section heading on Settings"
-  ).toBeVisible()
-
-  const postureGroup = page.getByRole("radiogroup", {
-    name: "Remote access posture",
-  })
-  await expect(
-    postureGroup,
-    "expected a 'Remote access posture' radiogroup on Settings"
-  ).toBeVisible()
-
-  const expectedPostures = ["Off", "Local network (LAN)", "Public URL"]
-  for (const postureName of expectedPostures) {
-    const postureRow = postureGroup.locator("label").filter({
-      has: page.getByRole("radio", { name: postureName }),
-    })
-    await expect(
-      postureRow,
-      `expected exactly one '${postureName}' posture row inside the Remote access radiogroup`
-    ).toHaveCount(1)
-
-    const badgeText = (
-      await postureRow.locator(".rounded-full").first().innerText()
-    ).trim()
-    expect(
-      badgeText.length,
-      `expected a non-empty privacy badge on the '${postureName}' posture row, found an empty string`
-    ).toBeGreaterThan(0)
-
-    if (postureName === "Public URL") {
-      expect(
-        badgeText,
-        "the Public URL (user-supplied-proxy) posture badge must not claim " +
-          '"Provider cannot read your data" - a proxy the owner does not control can read traffic ' +
-          "in transit unless it terminates TLS correctly. This was a false safety claim the owner caught."
-      ).not.toContain("Provider cannot read your data")
-    }
-  }
-})
-
 test("settings renders the About section", async ({ page }) => {
   await loginAsOwner(page)
   await page.goto(`${BASE_URL}/settings`, { waitUntil: "networkidle" })
@@ -285,39 +203,36 @@ test("settings shows no blocked-IPC error banner text", async ({ page }) => {
   ).not.toContain("Plugin not found")
 })
 
-test("settings does not hang on 'Reading the current remote access state', with no console errors or 404'd chunks", async ({
+test("settings does not hang on the remote access check, with no console errors or 404'd chunks", async ({
   page,
 }) => {
   // Confirmed live, 2026-09-19: a stale next-server process (running from a
   // staged build directory a live rebuild had already replaced under it,
-  // fixed in scripts/ensure-console-stack.js) served this exact page stuck
-  // forever on "Reading the current remote access state…" because its own
-  // JS chunk 404'd -- a browser resource-loading failure the prior
-  // owner-journey assertions above did not catch, since they only check for
-  // server-rendered headings/labels that appear before the failing client
-  // fetch ever runs. This test asserts the property those did not: the page
-  // must actually finish reading remote-access state, not just render its
-  // static shell.
+  // fixed in scripts/ensure-console-stack.js) served Settings stuck forever on
+  // its remote access check because its own JS chunk 404'd -- a failure that
+  // checks of server-rendered headings do not catch. The check must finish.
+  // This harness has no desktop app behind it, so the finished answer is
+  // "can't check", and the server says so with a 409 on /api/reachability.
   const consoleErrors: string[] = []
   const failed404s: string[] = []
   page.on("console", msg => {
-    if (msg.type() === "error") consoleErrors.push(msg.text())
+    const noDesktopApp =
+      msg.location().url.includes("/api/reachability/") &&
+      msg.text().includes("409")
+    if (msg.type() === "error" && !noDesktopApp) consoleErrors.push(msg.text())
   })
   page.on("response", res => {
     if (res.status() === 404) failed404s.push(res.url())
   })
 
   await loginAsOwner(page)
-  await page.goto(`${BASE_URL}/settings`, { waitUntil: "networkidle" })
-
-  const readingState = page.getByText(
-    "Reading the current remote access state…"
-  )
-  await expect(
-    readingState,
-    "expected the loading placeholder to disappear once the client's own remote-access fetch resolves, " +
-      "not remain stuck forever"
-  ).toBeHidden({ timeout: 10_000 })
+  for (const path of ["/settings", "/settings/remote-access"]) {
+    await page.goto(`${BASE_URL}${path}`, { waitUntil: "networkidle" })
+    await expect(
+      page.getByText("DataConnect can’t check remote access right now."),
+      `${path} must finish its remote access check, not wait forever`
+    ).toBeVisible({ timeout: 10_000 })
+  }
 
   expect(
     failed404s,

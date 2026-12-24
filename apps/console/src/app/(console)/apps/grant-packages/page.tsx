@@ -42,7 +42,7 @@ export default async function GrantPackagesIndex() {
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <DeveloperModeGate>
+          <DeveloperModeGate title="Grant packages">
             <ListPage title="Grant packages">
               <ServerUnreachable />
             </ListPage>
@@ -57,7 +57,7 @@ export default async function GrantPackagesIndex() {
   const language = await readPersonLanguage();
   return (
     <RecordroomShellWithPalette>
-      <DeveloperModeGate>
+      <DeveloperModeGate title="Grant packages">
         <ListPage title="Grant packages">
           <Section title={`Packages (${formatCount(items.length, language)})`}>
             {items.length === 0 ? (

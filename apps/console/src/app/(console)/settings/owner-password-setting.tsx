@@ -3,7 +3,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcInput } from "@pdpp/brand-react"
 import { NEW_PASSWORD_MIN_LENGTH, NEW_PASSWORD_TOO_SHORT } from "@pdpp/display/new-password"
 import { PASSWORD_WINDOW_FAILED } from "./password-window-words.ts";
 import { useRouter } from "next/navigation"
@@ -17,8 +16,7 @@ import { CHOOSE_PASSWORD } from "./password-prompt.ts"
 import type { OwnerPasswordSource } from "./owner-password-data.ts"
 import { passwordHasControl } from "./owner-password-control.ts"
 import { Button } from "../components/button.tsx";
-import { Field } from "../components/field.tsx";
-import { NewPasswordField } from "../components/new-password-field.tsx";
+import { NewPasswordField, PasswordField } from "../components/new-password-field.tsx";
 
 /** Said wherever a password is changed once two or more people share the install. */
 export const PER_PERSON_SIGN_IN = "Each person signs in with their own password."
@@ -131,7 +129,7 @@ export function OwnerPasswordSetting({
 
   if (!passwordHasControl({ inDesktopApp, severalPeople, source })) {
     return source === "env"
-      ? <p className="rr-g-second">This password is set where DataConnect was installed. Change it there, then restart DataConnect.</p>
+      ? <p className="rr-g-second">This password was set where DataConnect was installed. Change it there, then restart DataConnect.</p>
       : (
         <p className="rr-g-second">
           {passwordSet
@@ -148,7 +146,7 @@ export function OwnerPasswordSetting({
           <p className="rr-g-second">{PER_PERSON_SIGN_IN} To change yours, choose Change password.</p>
         ) : (
           <p className="rr-g-second">
-            {passwordSet ? "You chose this password." : "You haven’t chosen a password yet. DataConnect asks for one when you turn on remote access."}
+            {passwordSet ? "Password set." : "You haven’t chosen a password yet. DataConnect asks for one when you turn on remote access."}
           </p>
         )}
         {message ? (
@@ -170,24 +168,15 @@ export function OwnerPasswordSetting({
   return (
     <form className="rr-g-form" onSubmit={event => void submit(event)}>
       <p className="rr-g-second">
-        This browser stays signed in. Your other devices are signed out.
+        Changing your password signs out your other devices. This browser stays signed in.
       </p>
       {message ? (
         <p className="rr-g-second" role="status">
           {message}
         </p>
       ) : null}
-      <Field id="owner-current-password" label="Current password">
-        <IcInput
-          autoComplete="current-password"
-          id="owner-current-password"
-          onChange={event => setCurrentPassword(event.target.value)}
-          required
-          type="password"
-          unstyled
-          value={currentPassword}
-        />
-      </Field>
+      <PasswordField autoComplete="current-password" id="owner-current-password" label="Current password"
+        onChange={event => setCurrentPassword(event.target.value)} required value={currentPassword} />
       <NewPasswordField
         id="owner-new-password"
         label="New password"

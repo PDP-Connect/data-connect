@@ -34,7 +34,7 @@ import { scopeFor } from "./helpers/scope-for.ts";
 
 // Opens the real picker branch and reads back the `reviewDigest` the owner's
 // surface is served — the exact snapshot digest
-// `rejectIfHostedMcpReviewDigestStale` (as-authorize.ts) will require a POST to
+// `verifyHostedMcpPickerReview` (as-authorize.ts) will require a POST to
 // reproduce fresh. Tests exercising the stale-review-revision guard get their
 // digest here (never by fabricating one) so the value they carry is genuine.
 //
@@ -110,6 +110,7 @@ test("hosted MCP grant.issued spine event carries a non-null review_digest bindi
       /^sha256:/,
       "review_digest must be a sha256 digest binding the resolved decision"
     );
+    assert.equal(Object.hasOwn(issuedEventData, "display_values"), false, "unproven detail must not be added to a legacy approval");
   } finally {
     await closeServer(server);
   }
@@ -826,6 +827,7 @@ test("POST /oauth/authorize/mcp-package rejects a decision_digest computed for a
     });
 
     assert.equal(resp.status, 400, "a mode the owner did not review must not mint");
+    await resp.arrayBuffer();
     assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), packageCountBefore, "nothing was minted");
   } finally {
     await closeServer(server);

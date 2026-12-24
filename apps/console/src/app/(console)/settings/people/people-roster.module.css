@@ -50,6 +50,14 @@
   background: var(--muted);
   border-radius: 50%;
 }
+.avatarPicture {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  object-fit: cover;
+  background: var(--muted);
+  border-radius: 50%;
+}
 .nameBlock {
   min-width: 0;
 }
@@ -203,10 +211,9 @@
     grid-column: 1;
   }
   .actions {
-    flex-direction: column;
-    align-items: flex-end;
-    grid-row: 1 / span 2;
+    grid-row: 1;
     grid-column: 2;
+    white-space: nowrap;
   }
   /* The method and the space used share a line when both fit; otherwise the space drops, whole, to its own line. */
   .ways {

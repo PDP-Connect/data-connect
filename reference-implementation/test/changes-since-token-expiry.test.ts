@@ -17,8 +17,7 @@
  *  - Compaction (PostgreSQL, scripts/compact-record-history.ts) raises the floor
  *    to the newest version that superseded a row it removed.
  *
- * Both backends run the same scenarios (the page-cursor one is SQLite only: the
- * PostgreSQL changes feed is unpaged). A request reads from one snapshot, so a
+ * Both backends run the same scenarios. A page is read from one snapshot, so a
  * prune committed mid-read cannot drop a tombstone.
  */
 
@@ -62,7 +61,6 @@ interface Backend {
   /** A token in the format this backend issued before the epoch existed. */
   legacyToken(version: number): string;
   list(params: Record<string, unknown>, fields?: string[]): Promise<ListPage>;
-  paged: boolean;
   put(key: string, popularity?: number, name?: string): Promise<void>;
   remove(key: string): Promise<void>;
   reset(stream?: string): Promise<void>;
@@ -87,7 +85,6 @@ function makeBackend(instanceId: string, kind: "sqlite" | "postgres", teardown: 
       const page = await queryRecords(target, STREAM, grant, params, MANIFEST);
       return page as unknown as ListPage;
     },
-    paged: kind === "sqlite",
     put: (key, popularity, name) =>
       ingestRecord(target, {
         data: {
@@ -188,12 +185,10 @@ function defineScenarios(label: string, open: (instanceId: string) => Promise<Ba
   const scenario = (
     name: string,
     run: (backend: Backend) => Promise<void>,
-    options: { historyLimit?: number; needsPaging?: boolean } = {}
+    options: { historyLimit?: number } = {}
   ) => {
     const instanceId = `cin_cs_epoch_${label}_${name.replace(/\W+/g, "_").slice(0, 40)}`;
-    test(`${label}: ${name}`, {
-      skip: skip || (options.needsPaging && label !== "sqlite" ? "PostgreSQL changes feed is unpaged" : false),
-    }, async () => {
+    test(`${label}: ${name}`, { skip }, async () => {
       const priorLimit = process.env.PDPP_CHANGE_HISTORY_LIMIT;
       if (options.historyLimit !== undefined) {
         process.env.PDPP_CHANGE_HISTORY_LIMIT = String(options.historyLimit);
@@ -285,8 +280,7 @@ function defineScenarios(label: string, open: (instanceId: string) => Promise<Ba
       assert.ok(first.next_cursor);
       await backend.restoreTo(2);
       await assert.rejects(backend.list({ cursor: first.next_cursor, limit: 1 }), { code: "cursor_expired" });
-    },
-    { needsPaging: true }
+    }
   );
 
   scenario(
@@ -305,8 +299,7 @@ function defineScenarios(label: string, open: (instanceId: string) => Promise<Ba
       await backend.put("e");
       await backend.put("f");
       await assert.rejects(backend.list({ cursor: first.next_cursor, limit: 1 }), { code: "cursor_expired" });
-    },
-    { needsPaging: true }
+    }
   );
 
   // Versions: cold=1, victim=2, hot=3..5 (hot's older rows are pruned), victim
@@ -433,7 +426,7 @@ function defineScenarios(label: string, open: (instanceId: string) => Promise<Ba
       }
       assert.ok(expired || ["a", "b", "c"].every((id) => seen.has(id)), `silent omission: saw ${[...seen].join()}`);
     },
-    { historyLimit: 2, needsPaging: true }
+    { historyLimit: 2 }
   );
 
   // Versions: cold=1, hot=2..4 (limit 2, so the horizon H is 2). A token at H
@@ -586,7 +579,8 @@ test("postgres: adding changes_floor seeds it at the head", {
 });
 
 // Versions: cold=1, victim=2, victim deleted=3 (head 3, floor 1). A reader
-// holding token 2 passes the floor check, then two concurrent ingests (hot=4,
+// holding token 2 passes the page's floor check (the second one: the session's
+// start has its own), then two concurrent ingests (hot=4,
 // 5) move the horizon to 3 and prune victim's version-2 baseline. Reading on
 // separate pool queries, the reader then dropped the tombstone and returned
 // token 3, which equals the new floor and stays valid forever. One snapshot
@@ -602,9 +596,11 @@ test("postgres: a prune landing mid-read cannot make the changes feed drop a tom
       const synced = await backend.list({ changes_since: "beginning" });
       assert.ok(synced.next_changes_since);
       await backend.remove("victim");
+      let checks = 0;
       let fired = 0;
       postgresRecordsModule.__setPostgresChangesSinceReadHookForTest(async (point: string) => {
-        if (point === "after-floor-read" && fired === 0) {
+        checks += point === "after-floor-read" ? 1 : 0;
+        if (checks === 2 && fired === 0) {
           fired += 1;
           await backend.put("hot", 1);
           await backend.put("hot", 2);

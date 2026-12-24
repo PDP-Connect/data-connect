@@ -38,7 +38,6 @@ export const EXCLUDED_FILES = new Set([
   ".agents/skills/chrome-cdp/scripts/cdp.mjs",
 
   // -- fixture files --
-  "personal-server/pdpp/test/fixtures/chatgpt.collection-profile.js",
   "src-tauri/tests/fixtures/chatgpt-pdpp-browser.fixture.mjs",
   "src-tauri/tests/fixtures/pdpp-connector-fixture.mjs",
 

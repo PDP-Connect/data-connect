@@ -11,24 +11,84 @@ export function normalizeProjectionFields(value: unknown): string[] | null {
   return fields.length > 0 ? [...new Set(fields)] : null;
 }
 
+/** A StreamGrant as the projection sees it: any object; `instance_ids` marks a resolved client grant. */
+export type GrantStreamFloor = object;
+
 /**
- * spec-core §8 `fields`: "Schema-required fields are always included." An
- * owner read consults current serving metadata, so the current schema's
- * required list joins any sparse projection. A client grant froze its field
- * set at issuance (spec-core §7) and does not record which of those fields
- * were required then, so a client projection never gains fields from the
- * current schema. A null projection (full read) stays null.
+ * Core "Effective projection": for a client token the required field set R is the StreamGrant's `required_fields`,
+ * frozen at issuance; the RS includes R in every client record projection and never derives it from a current
+ * declaration. A grant stored before the member existed has no R: this function is the one place that decides what
+ * such a grant reads as. It reads as it always did, which is nothing added for a client grant (it carries
+ * `instance_ids`) and the current schema's required list for an owner read-grant (it does not). The owner of the
+ * deployment decides whether those grants are refused, backfilled or kept (see the pull request).
  */
-export function withOwnerRequiredFields(
+export function requiredFieldsOfGrantWithoutFloor(
+  streamGrant: GrantStreamFloor | null | undefined,
+  schemaRequired: readonly string[]
+): readonly string[] {
+  return streamGrant && Object.hasOwn(streamGrant, "instance_ids") ? [] : schemaRequired;
+}
+
+/** The required field set to add to a record projection for this StreamGrant (owner read-grants pass the schema). */
+export function projectionRequiredFields(
+  streamGrant: GrantStreamFloor | null | undefined,
+  schemaRequired: readonly string[]
+): readonly string[] {
+  const frozen = (streamGrant as { required_fields?: unknown } | null | undefined)?.required_fields;
+  if (Array.isArray(frozen)) {
+    return frozen.filter((field): field is string => typeof field === "string");
+  }
+  return requiredFieldsOfGrantWithoutFloor(streamGrant, schemaRequired);
+}
+
+/**
+ * Fields whose change makes a record eligible for a changes session, as opposed to the fields delivered.
+ * A client (app) grant freezes its granted fields and `required_fields` at issuance, so a change in any of
+ * them is reported even when the request asked for a subset; delivery still uses the requested projection.
+ * An owner read-grant carries neither frozen set, so eligibility is the effective request projection, as
+ * before. A client grant with no field list is unrestricted: eligibility is null (any field).
+ */
+export function changeEligibilityFields(
+  streamGrant: GrantStreamFloor | null | undefined,
+  deliveryFields: string[] | null
+): string[] | null {
+  if (!(streamGrant && Object.hasOwn(streamGrant, "instance_ids"))) {
+    return deliveryFields;
+  }
+  const granted = (streamGrant as { fields?: unknown }).fields;
+  if (!Array.isArray(granted)) {
+    return null;
+  }
+  return [
+    ...new Set([
+      ...granted.filter((field): field is string => typeof field === "string"),
+      ...projectionRequiredFields(streamGrant, []),
+    ]),
+  ];
+}
+
+/**
+ * spec-core §8 `fields`: "Schema-required fields are always included." An owner read consults current serving
+ * metadata, so the current schema's required list joins any sparse projection. A client read adds the grant's frozen
+ * `required_fields`. A null projection (full read) stays null.
+ */
+export function withRequiredFields(
   fields: string[] | null,
   actorKind: "owner" | "client",
-  schemaRequired: unknown
+  schemaRequired: unknown,
+  streamGrant?: GrantStreamFloor | null
 ): string[] | null {
-  if (fields === null || actorKind !== "owner" || !Array.isArray(schemaRequired)) {
+  if (fields === null) {
     return fields;
   }
-  const required = schemaRequired.filter((field): field is string => typeof field === "string");
-  return [...new Set([...fields, ...required])];
+  const schema = Array.isArray(schemaRequired)
+    ? schemaRequired.filter((field): field is string => typeof field === "string")
+    : [];
+  if (actorKind === "owner") {
+    return [...new Set([...fields, ...schema])];
+  }
+  // A client read adds only the grant's frozen set; a grant without one adds nothing (the current schema is never used).
+  return [...new Set([...fields, ...projectionRequiredFields(streamGrant, [])])];
 }
 
 export function projectRecordEnvelope<T extends Record<string, unknown>>(

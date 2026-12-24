@@ -166,6 +166,7 @@ async function approveClientGrant(asUrl: string, sourceId: string): Promise<stri
         {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/withheld-field-fact-test",
+          purpose_description: "Use this data for withheld field fact test.",
           source: { id: sourceId, kind: "provider_native" },
           streams: [{ fields: GRANTED, name: "notes" }],
           type: "https://pdpp.dev/data-access",
@@ -290,9 +291,10 @@ async function runScenario(backend: Backend): Promise<{ hybridForAppStatus: numb
 
     const appMetadata = await read("/v1/streams/notes", appToken);
     assert.equal(appMetadata.status, 200, appMetadata.text);
-    const appCapabilities = appMetadata.body.field_capabilities as Record<string, { granted?: unknown }>;
-    assert.deepEqual(Object.keys(appCapabilities).sort(), [...GRANTED].sort(), backend.name);
-    assert.deepEqual(Object.entries(appCapabilities).filter(([, cap]) => cap.granted !== true), [], backend.name);
+    // An app gets no live capability list (Core 8, "Get stream metadata"); its schema names the granted fields.
+    assert.equal(appMetadata.body.field_capabilities, undefined, backend.name);
+    const appFields = (appMetadata.body.schema as { properties: Record<string, unknown> }).properties;
+    assert.deepEqual(Object.keys(appFields).sort(), [...GRANTED].sort(), backend.name);
     assert.doesNotMatch(appMetadata.text, /secret/u, `${backend.name}: the app's permissions list does not name the field`);
 
     for (const { app, bodies, path, route } of READS) {
@@ -318,7 +320,7 @@ async function runScenario(backend: Backend): Promise<{ hybridForAppStatus: numb
       if (bodies) {
         const sent = bodyFields(fromApp.body);
         assert.ok(sent.size > 0, `${label}: the app's read returns content`);
-        assert.deepEqual([...sent].filter((field) => !(field in appCapabilities)), [], `${label}: bodies stay inside the list`);
+        assert.deepEqual([...sent].filter((field) => !(field in appFields)), [], `${label}: bodies stay inside the list`);
         assert.ok(!sent.has("secret"), label);
       }
     }

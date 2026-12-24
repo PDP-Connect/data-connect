@@ -1,0 +1,92 @@
+{
+  "contract": "pdpp-conformance-controls/3",
+  "kind": "parameters",
+  "schemaVersion": 3,
+  "subject": {
+    "id": "data-connect",
+    "pins": {
+      "suite": "14c1ff4c62eecbac672202bb3dee13fa403f69e9",
+      "product": "3bd3df8b3a76b3e83fe26a4240b705918c3ff652"
+    }
+  },
+  "instance": {
+    "kind": "throwaway"
+  },
+  "launcher": {
+    "command": [
+      "./launch"
+    ],
+    "verbs": [
+      "prepare",
+      "up",
+      "down",
+      "release"
+    ],
+    "envNames": [
+      "OWNER_TOKEN",
+      "OWNER_PASSWORD",
+      "RS_CLIENT_ID",
+      "RS_CLIENT_SECRET"
+    ]
+  },
+  "configurations": {
+    "builds": [
+      "durable"
+    ]
+  },
+  "listeners": [
+    "AS",
+    "RS"
+  ],
+  "addresses": {
+    "authorizationServer": "{listener.AS}",
+    "resourceServer": "{listener.RS}",
+    "health": "{as}/.well-known/oauth-authorization-server",
+    "signIn": "{as}/owner/login?method=password",
+    "consentEntry": "{as}/oauth/authorize?client_id={clientId}&request_uri={requestUri}",
+    "reviewEntry": "{as}/consent?request_uri={sessionId}"
+  },
+  "peers": {
+    "needs": [
+      "client"
+    ]
+  },
+  "identities": {
+    "owner": {
+      "credential": "${OWNER_TOKEN}",
+      "presentation": {
+        "kind": "bearer"
+      },
+      "login": "owner",
+      "secret": "${OWNER_PASSWORD}",
+      "signIn": "page"
+    }
+  },
+  "clients": [
+    {
+      "name": "client",
+      "type": "public",
+      "registration": "route"
+    },
+    {
+      "name": "client2",
+      "type": "public",
+      "registration": "metadata-document"
+    }
+  ],
+  "ownerReadScope": {
+    "connector_id": "{sourceAlias}"
+  },
+  "approvalArtifactFormat": "reference-approval-review-v1",
+  "authorizationEntry": {
+    "flow": "pushed-authorization-request",
+    "pkce": true
+  },
+  "timings": {
+    "startSeconds": 300
+  },
+  "sourceAliases": {
+    "https://fixture.invalid/source": "pdpp-conformance-fixture",
+    "https://pdpp-conformance.invalid/source/selection": "pdpp-conformance-selection"
+  }
+}

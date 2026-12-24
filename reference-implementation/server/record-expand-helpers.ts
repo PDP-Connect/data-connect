@@ -14,6 +14,7 @@
  *       (the parser and projection requirements that both backends share).
  */
 
+import { projectionRequiredFields } from "../operations/read-projection.ts";
 import { requireTimeConstraint, type TimeConstraint } from "./record-filters.ts";
 
 export type JsonObject = Record<string, unknown>;
@@ -29,6 +30,7 @@ class QueryError extends Error {
 interface EffectiveFilterGrant {
   fields?: string[] | null;
   instance_ids?: string[] | null;
+  required_fields?: string[] | null;
   resources?: string[] | null;
   time_constraint?: TimeConstraint | null;
 }
@@ -80,6 +82,22 @@ export function invalidQueryError(message: string, code = "invalid_request"): Qu
   return new QueryError(message, code);
 }
 
+export function rejectListOnlyParamsForChangesFeed(requestParams: Record<string, unknown>): void {
+  const unsupported: string[] = [];
+  for (const key of ["sort", "count", "window"]) {
+    if (requestParams[key] !== null && requestParams[key] !== undefined && requestParams[key] !== "") {
+      unsupported.push(key);
+    }
+  }
+  if (!unsupported.length) {
+    return;
+  }
+  throw invalidQueryError(
+    `${unsupported.join(", ")} ${unsupported.length === 1 ? "is" : "are"} not supported with changes_since`,
+    "invalid_request"
+  );
+}
+
 export function normalizePrimaryKey(primaryKey: unknown): string[] {
   if (Array.isArray(primaryKey)) {
     return primaryKey.filter((field) => typeof field === "string" && field.length > 0);
@@ -93,15 +111,16 @@ export function normalizePrimaryKey(primaryKey: unknown): string[] {
 // Shared write-path identity guard used by both the SQLite and Postgres record
 // stores so the two backends cannot diverge. `primaryKeyFields` is the
 // manifest-declared primary_key (already normalized); `key` is the record's
-// key tuple (single string for a one-field key, ordered array for compound).
-// Each declared field present in `data` must equal its position in the key
-// tuple. Fields omitted from `data` are not checked. When no primary-key fields
-// are known, falls back to the legacy `data.id` guard so the common ["id"] case
-// is never silently unvalidated. Throws an Error with code
-// 'invalid_record_identity' on mismatch.
-// Legacy fallback used when no primary-key fields are known: the common
-// ["id"] case is never silently unvalidated. A single-field key arrives as a
-// scalar; anything else (or a mismatch) is compared against `data.id`.
+// key (single string for a one-field key, ordered array for compound). When the
+// stream declares a primary key, every write, upsert or delete, must carry one
+// non-empty string key part per declared field, and `data` must hold each of
+// those fields as a string equal to its part (Core: a delete's data contains
+// every primary-key field matching the key; key parts are non-empty strings).
+// When no primary-key fields are known, falls back to the legacy `data.id`
+// guard so the common ["id"] case is never silently unvalidated. Throws an
+// Error with code 'invalid_record_identity'.
+// Legacy fallback: a single-field key arrives as a scalar; anything else (or a
+// mismatch) is compared against `data.id`.
 function assertLegacyIdIdentity(key: RecordKey, data: JsonObject): void {
   // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
   const single = typeof key === "string" ? key : Array.isArray(key) && key.length === 1 ? key[0] : null;
@@ -110,54 +129,54 @@ function assertLegacyIdIdentity(key: RecordKey, data: JsonObject): void {
   }
 }
 
-// Compare each declared primary-key field present in `data` against its
-// position in the key tuple. A single-field key arrives as a scalar (string or
-// number; encodeKey stores either as a string downstream); a compound key
-// arrives as an array. Fields omitted from `data`, and key positions the key
-// tuple does not provide, are not checked.
-function assertPrimaryKeyIdentity(fields: string[], key: RecordKey, data: JsonObject): void {
-  // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
-  const keyParts = typeof key === "string" || typeof key === "number" ? [String(key)] : Array.isArray(key) ? key : [];
-  for (let i = 0; i < fields.length; i += 1) {
-    const field = fields[i];
-    if (field === undefined) {
-      continue;
-    }
-    const dataValue = data[field];
-    if (dataValue === undefined) {
-      continue;
-    }
-    // The key tuple may be shorter than the declared primary_key (a key part
-    // can be absent); only compare positions the key actually provides, so a
-    // missing key part is not falsely reported as a mismatch against
-    // String(undefined).
-    if (keyParts[i] === undefined) {
-      continue;
-    }
-    if (String(dataValue) !== String(keyParts[i])) {
-      const err = new QueryError(
-        `key and data disagree on primary-key field '${field}': key part=${keyParts[i]}, data.${field}=${dataValue}`,
+function isKeyPart(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function assertPrimaryKeyIdentity(fields: string[], key: unknown, data: unknown): void {
+  const keyParts: unknown[] = Array.isArray(key) ? key : [key];
+  if (keyParts.length !== fields.length || !keyParts.every(isKeyPart)) {
+    throw new QueryError(
+      `key must have one non-empty string part for each primary-key field (${fields.join(", ")})`,
+      "invalid_record_identity"
+    );
+  }
+  if (data === null || typeof data !== "object" || Array.isArray(data)) {
+    throw new QueryError("data must be an object holding every primary-key field", "invalid_record_identity");
+  }
+  for (const [i, field] of fields.entries()) {
+    const dataValue = (data as JsonObject)[field];
+    if (dataValue !== keyParts[i]) {
+      throw new QueryError(
+        `key and data disagree on primary-key field '${field}': key part=${keyParts[i]}, data.${field}=${JSON.stringify(dataValue)}`,
         "invalid_record_identity"
       );
-      throw err;
     }
   }
 }
 
 export function assertRecordIdentity(primaryKeyFields: unknown, key: RecordKey, data: unknown): void {
-  if (data === null || typeof data !== "object") {
-    return;
-  }
   const fields = Array.isArray(primaryKeyFields)
     ? primaryKeyFields.filter((field): field is string => typeof field === "string")
     : [];
 
-  if (fields.length === 0) {
-    assertLegacyIdIdentity(key, data as JsonObject);
+  if (fields.length > 0) {
+    assertPrimaryKeyIdentity(fields, key, data);
     return;
   }
+  if (data !== null && typeof data === "object") {
+    assertLegacyIdIdentity(key, data as JsonObject);
+  }
+}
 
-  assertPrimaryKeyIdentity(fields, key, data as JsonObject);
+/** The identity rule's refusal, returned so that a writer can first decide whether the write matters at all. */
+export function recordIdentityError(primaryKeyFields: unknown, key: RecordKey, data: unknown): Error | null {
+  try {
+    assertRecordIdentity(primaryKeyFields, key, data);
+    return null;
+  } catch (error) {
+    return error as Error;
+  }
 }
 
 /**
@@ -235,12 +254,15 @@ export function buildEffectiveFilter(
   }
 
   if (effective.fields !== null) {
-    // Resolved client grants carry instance_ids and freeze the field set at
-    // authorization time. A later manifest declaration must not widen that
-    // grant by adding newly-required fields. Owner grants omit instance_ids
-    // and retain the current-manifest behavior used by self-reads.
-    const manifestRequiredFields = Object.hasOwn(streamGrant, "instance_ids") ? [] : requiredFields;
-    effective.fields = [...new Set([...manifestRequiredFields, ...effective.fields])];
+    // A client grant freezes its field set and its `required_fields` at authorization time, so a later declaration
+    // cannot change what it serves. Owner grants carry neither and use the current manifest (see
+    // `projectionRequiredFields`).
+    const required = projectionRequiredFields(streamGrant, requiredFields);
+    // A client projection keeps the grant's own field order and appends the floor members a sparse request left out;
+    // an owner read keeps its established order (required first).
+    effective.fields = Array.isArray(streamGrant.required_fields)
+      ? [...new Set([...effective.fields, ...required])]
+      : [...new Set([...required, ...effective.fields])];
   }
 
   return effective;
@@ -277,6 +299,26 @@ export function assertExpansionInstanceAuthorized(childGrant: EffectiveFilterGra
  * MUST be allowed to propagate so the route handler returns the
  * structured PDPP error envelope.
  */
+/**
+ * Core "List records": a `changes_since` request with `expand[]` or `expand_limit[...]` is rejected with 400
+ * `invalid_request` for every token kind, and so is the continuation of a change session. The rule is presence
+ * only, so it runs before any expansion is resolved against a grant or a declaration and gives the same code on
+ * every path (`invalid_expand` stays for an undeclared relation outside a change feed).
+ */
+export function rejectExpandWithChangesFeed(
+  requestParams: { expand?: unknown; expand_limit?: unknown },
+  inChangesFeed: boolean
+): void {
+  if (!inChangesFeed) {
+    return;
+  }
+  const { expand, expand_limit: expandLimit } = requestParams;
+  const hasExpand = Array.isArray(expand) ? expand.length > 0 : typeof expand === "string" ? expand.length > 0 : expand != null;
+  if (hasExpand || (expandLimit !== null && expandLimit !== undefined)) {
+    throw invalidQueryError("expand and expand_limit are not supported with changes_since", "invalid_request");
+  }
+}
+
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
 export function normalizeExpandRequest(
   requestParams: RequestParams,

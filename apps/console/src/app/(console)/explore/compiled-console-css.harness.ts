@@ -134,7 +134,7 @@ export function resolveColor(page: Page, value: string): Promise<Rgba> {
 		context.fillStyle = sentinel;
 		context.fillStyle = css;
 		if (context.fillStyle === sentinel) {
-			throw new Error(`the browser could not parse the colour "${css}"`);
+			throw new Error(`the browser could not parse the color "${css}"`);
 		}
 		context.fillRect(0, 0, 1, 1);
 		const [r = 0, g = 0, b = 0, a = 0] = context.getImageData(0, 0, 1, 1).data;

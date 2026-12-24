@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { accessTokenIdOf } from "../../lib/access-token-id.ts";
 import "./configured-console-origin.ts";
 import { createHash, randomBytes } from "node:crypto"
 import { readFileSync, writeFileSync } from "node:fs"
@@ -180,7 +181,7 @@ async function createTokens(
         id: "https://registry.pdpp.dev/connectors/mcp-contract-fixture",
         kind: "connector",
       },
-      streams: [{ instance_ids: [CONNECTIONS[0]], name: "documents" }],
+      streams: [{ fields: ["*"], instance_ids: [CONNECTIONS[0]], name: "documents" }],
       type: "https://pdpp.dev/data-access",
     },
   ]
@@ -379,7 +380,7 @@ async function createUnscopedCodeToken(
           id: "https://registry.pdpp.dev/connectors/mcp-contract-fixture",
           kind: "connector",
         },
-        streams: [{ instance_ids: [CONNECTIONS[0]], name: "documents" }],
+        streams: [{ fields: ["*"], instance_ids: [CONNECTIONS[0]], name: "documents" }],
         type: "https://pdpp.dev/data-access",
       },
     ])
@@ -489,7 +490,7 @@ function createInternalChildTokens(packageToken: string): string[] {
   const db = getDb()
   const owner = db
     .prepare("SELECT subject_id, client_id FROM tokens WHERE token_id = ?")
-    .get(packageToken) as { client_id: string; subject_id: string } | undefined
+    .get(accessTokenIdOf(packageToken)) as { client_id: string; subject_id: string } | undefined
   assert(owner, "package bearer must be persisted")
   const children = db
     .prepare(
@@ -497,7 +498,7 @@ function createInternalChildTokens(packageToken: string): string[] {
         WHERE package_id = (SELECT package_id FROM tokens WHERE token_id = ?)
           AND status = 'active' ORDER BY grant_id`
     )
-    .all(packageToken) as Array<{ grant_id: string }>
+    .all(accessTokenIdOf(packageToken)) as Array<{ grant_id: string }>
   assert(
     children.length >= 2,
     "fixture package must have at least two children"
@@ -509,9 +510,9 @@ function createInternalChildTokens(packageToken: string): string[] {
      VALUES (?, ?, NULL, NULL, ?, ?, 'client', NULL, 0)`
   )
   return children.map(({ grant_id }) => {
-    const tokenId = randomBytes(32).toString("base64url")
-    insert.run(tokenId, grant_id, owner.subject_id, owner.client_id)
-    return tokenId
+    const token = randomBytes(32).toString("base64url")
+    insert.run(accessTokenIdOf(token), grant_id, owner.subject_id, owner.client_id)
+    return token
   })
 }
 
@@ -543,7 +544,7 @@ export async function startPermanentAudienceFixture(
     const undecidable = await createUnscopedCodeToken(asUrl, clientId)
     const packageIdRow = getDb()
       .prepare("SELECT package_id FROM tokens WHERE token_id = ?")
-      .get(issued.package) as { package_id: string | null } | undefined
+      .get(accessTokenIdOf(issued.package)) as { package_id: string | null } | undefined
     assert(packageIdRow?.package_id, "package token must identify its package")
     const internalChildren = createInternalChildTokens(issued.package)
     makePermanent([
@@ -551,7 +552,7 @@ export async function startPermanentAudienceFixture(
       issued.package,
       undecidable,
       ...internalChildren,
-    ])
+    ].map(accessTokenIdOf))
     return {
       asUrl,
       rsUrl,
@@ -1800,7 +1801,7 @@ async function captureHttpAuth(asUrl: string, rsUrl: string, token: string): Pro
   }
   const missing = await observe(`${rsUrl}/mcp`)
   const malformed = await observe(`${rsUrl}/mcp`, "Bearer")
-  const changed = getDb().prepare("UPDATE tokens SET revoked = 1 WHERE token_id = ?").run(token)
+  const changed = getDb().prepare("UPDATE tokens SET revoked = 1 WHERE token_id = ?").run(accessTokenIdOf(token))
   assert(changed.changes === 1, "auth probe must revoke an issued fixture bearer")
   const revoked = await observe(`${rsUrl}/mcp`, `Bearer ${token}`)
   for (const [name, probe] of Object.entries({ missing, malformed }))

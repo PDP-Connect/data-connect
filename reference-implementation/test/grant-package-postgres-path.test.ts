@@ -43,7 +43,6 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-
 import {
   getGrantPackageAccess,
   getGrantPackageForOwner,
@@ -61,7 +60,9 @@ import {
   computeHostedMcpDecisionDigest,
   type HostedMcpConsentChallengeModel,
 } from "../server/routes/as-consent-ui-helpers.ts";
+import { accessTokenFor } from "../server/stores/access-token-store.ts";
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { endPackage } from "./helpers/end-package.ts";
 import { bindHostedMcpConsentChallenge } from "./helpers/hosted-mcp-consent-challenge.ts";
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "./helpers/introspection-test-credentials.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -557,6 +558,10 @@ if (POSTGRES_URL) {
       for (const streamValue of requireArray(grant.streams, "member grant streams must be an array")) {
         const stream = requireObject(streamValue, "member grant stream must be an object");
         assert.deepEqual(stream.instance_ids, [packageInstanceId(storageConnectorId)]);
+        const required = requireArray(stream.required_fields, "member grant must retain required fields");
+        const fields = requireArray(stream.fields, "member grant must retain approved fields");
+        assert.equal(new Set(required).size, required.length);
+        assert.ok(required.every((field) => typeof field === "string" && fields.includes(field)));
       }
     }
 
@@ -578,7 +583,7 @@ if (POSTGRES_URL) {
     const originalGrant = structuredClone(memberIdentity.grant_json);
     const foreignGrant = structuredClone(originalGrant);
     foreignGrant.subject = { id: "owner_foreign_package_member" };
-    await postgresQuery("UPDATE grants SET subject_id = $1, grant_json = $2::jsonb WHERE grant_id = $3", [
+    await postgresQuery("UPDATE grants SET grant_digest = NULL, subject_id = $1, grant_json = $2::jsonb WHERE grant_id = $3", [
       "owner_foreign_package_member",
       JSON.stringify(foreignGrant),
       memberIdentity.grant_id,
@@ -598,7 +603,7 @@ if (POSTGRES_URL) {
       requireObject(requireObject(accessResponse, "package access").package, "package envelope").subject_id,
       "package subject_id must be a string"
     );
-    await postgresQuery("UPDATE grants SET subject_id = $1, grant_json = $2::jsonb WHERE grant_id = $3", [
+    await postgresQuery("UPDATE grants SET grant_digest = NULL, subject_id = $1, grant_json = $2::jsonb WHERE grant_id = $3", [
       packageSubject,
       JSON.stringify(originalGrant),
       memberIdentity.grant_id,
@@ -681,7 +686,7 @@ if (POSTGRES_URL) {
       assert.ok(bearer.expires_at, "every family-linked package bearer has an expiry");
       // biome-ignore lint/performance/noAwaitInLoops: Each persisted family bearer is an independent security assertion.
       const introspection = await fetchJson(`${asUrl}/introspect`, {
-        body: new URLSearchParams({ token: bearer.token_id }).toString(),
+        body: new URLSearchParams({ token: await accessTokenFor(bearer.token_id) }).toString(),
         headers: introspectionHeaders,
         method: "POST",
       });
@@ -701,7 +706,7 @@ if (POSTGRES_URL) {
   // markGrantPackageRevoked (the 4-statement Postgres revocation cascade:
   // grant_packages + tokens + grant_package_members + oauth_refresh_tokens).
   // ---------------------------------------------------------------------
-  test("package revoke reports a PostgreSQL child transaction failure", async () => {
+  test("a PostgreSQL child write failure leaves the whole package as it was", async () => {
     assert.ok(client && spotify && github);
     const { packageId } = await completeMultiSourcePackageFlow({
       asUrl,
@@ -728,37 +733,19 @@ if (POSTGRES_URL) {
     try {
       await postgresQuery(`CREATE TRIGGER ${triggerName} BEFORE UPDATE OF status ON grants
         FOR EACH ROW EXECUTE FUNCTION ${triggerName}()`);
-      const response = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
-        body: "{}",
-        headers: { "Content-Type": "application/json" },
-        method: "POST",
-      });
+      const response = await endPackage(asUrl, packageId);
       assert.equal(response.status, 500);
-      const result = requireObject(response.body, "partial revoke result");
-      assert.equal(result.status, "partial_failure");
-      assert.equal(result.revoked_at, null);
-      assert.equal(result.revoked_child_count, 1);
-      assert.equal(result.not_revoked_child_count, 1);
-      assert.deepEqual(result.revoked_child_grants, [healthyChild.grant_id]);
-      const failures = requireArray(result.not_revoked_child_grants, "failed children");
-      assert.equal(failures.length, 1);
-      const failure = requireObject(failures[0], "failed child");
-      assert.equal(failure.grant_id, brokenChild.grant_id);
-      assert.equal(requireObject(failure.error, "child failure error").code, "P0001");
       const after = grantPackageDetail(await getGrantPackageForOwner(packageId, scopeFor("owner_local")));
       assert.equal(after.status, "active");
       const children = new Map(after.children.map((child) => [child.grant_id, child]));
-      assert.equal(children.get(brokenChild.grant_id)?.grant_status, "active");
-      assert.equal(children.get(brokenChild.grant_id)?.member_status, "active");
-      assert.equal(children.get(healthyChild.grant_id)?.grant_status, "revoked");
-      assert.equal(children.get(healthyChild.grant_id)?.member_status, "revoked");
+      for (const grantId of [brokenChild.grant_id, healthyChild.grant_id]) {
+        assert.equal(children.get(grantId)?.grant_status, "active");
+        assert.equal(children.get(grantId)?.member_status, "active");
+      }
       const access = grantPackageAccess(await getGrantPackageAccess(packageId));
-      assert.deepEqual(
-        access.members.map((member) => member.grant_id),
-        [brokenChild.grant_id]
-      );
+      assert.equal(access.members.length, 2);
       for (const [token, active] of [
-        [healthyToken, false],
+        [healthyToken, true],
         [brokenToken, true],
       ] as const) {
         // biome-ignore lint/performance/noAwaitInLoops: Check each bearer independently.
@@ -773,20 +760,12 @@ if (POSTGRES_URL) {
         assert.equal(introspection.status, 200);
         assert.equal(requireObject(introspection.body, "introspection body").active, active);
       }
-      const healthyTokens = await postgresQuery<{ revoked: boolean }>(
-        "SELECT revoked FROM tokens WHERE grant_id = $1",
-        [healthyChild.grant_id]
-      );
-      assert.ok(healthyTokens.rows.length > 0);
-      assert.ok(healthyTokens.rows.every((token) => token.revoked));
-      const tokens = await postgresQuery<{ revoked: boolean }>("SELECT revoked FROM tokens WHERE grant_id = $1", [
-        brokenChild.grant_id,
-      ]);
-      assert.ok(tokens.rows.length > 0);
-      assert.ok(
-        tokens.rows.every((token) => !token.revoked),
-        "the failed child transaction rolls back token revocation"
-      );
+      for (const grantId of [healthyChild.grant_id, brokenChild.grant_id]) {
+        // biome-ignore lint/performance/noAwaitInLoops: Check each child independently.
+        const tokens = await postgresQuery<{ revoked: boolean }>("SELECT revoked FROM tokens WHERE grant_id = $1", [grantId]);
+        assert.ok(tokens.rows.length > 0);
+        assert.ok(tokens.rows.every((token) => !token.revoked), "the failed transaction rolls back token revocation");
+      }
     } finally {
       await postgresQuery(`DROP TRIGGER IF EXISTS ${triggerName} ON grants`);
       await postgresQuery(`DROP FUNCTION IF EXISTS ${triggerName}()`);

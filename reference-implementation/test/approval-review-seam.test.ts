@@ -557,7 +557,7 @@ test("transaction-time instance revocation after review rejects without partial 
         approval_review_revision: review?.reviewRevision,
         approvedSourceIndexes: [0, 1],
       }),
-    /no longer eligible|review/i
+    /no longer eligible|No eligible instance|review/i
   );
   assert.deepEqual(await pendingStatus(deviceCode), { review: review?.reviewRevision ?? null, status: "pending" });
   assert.equal(await countRows("grant_packages"), 0);
@@ -870,6 +870,81 @@ test("HTTP batch final review resumes the exact result without duplicate issuanc
   }
 });
 
+test("HTTP approval after the reviewed account was disconnected is refused as access_denied, in words a person can act on", async () => {
+  const manifest = loadSpotifyManifest();
+  const server = (await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServerHandle;
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const register = await fetch(`${asUrl}/connectors`, {
+      body: JSON.stringify({ ...manifest, source_declaration: nativeManifest().source_declaration }),
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(register.status, 201, await register.text());
+    await seedPreRegisteredClients([
+      {
+        client_id: CLIENT_ID,
+        metadata: {
+          client_uri: "https://clients.example.test/approval-review",
+          logo_uri: "https://clients.example.test/approval-review/logo.svg",
+          token_endpoint_auth_method: "none",
+        },
+        registration_mode: "pre_registered_public",
+      },
+    ]);
+    const connectorId = canonicalConnectorKey(manifest.connector_id) ?? manifest.connector_id;
+    await createSqliteConnectorInstanceStore().upsert({
+      connectorId,
+      connectorInstanceId: INSTANCE_ID,
+      createdAt: new Date().toISOString(),
+      displayName: "Approval review Spotify",
+      ownerSubjectId: "owner_local",
+      sourceBinding: { fixture: INSTANCE_ID },
+      sourceBindingKey: INSTANCE_ID,
+      sourceKind: "account",
+      status: "active",
+      updatedAt: new Date().toISOString(),
+    });
+
+    await registerConnector({ ...manifest, source_declaration: nativeManifest().source_declaration });
+    const requestUri = await stageHttpSingle(asUrl, SOURCE_ID);
+    const review = await fetch(`${asUrl}/consent/review`, {
+      body: JSON.stringify({ request_uri: requestUri, subject_id: "owner_local" }),
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      method: "POST",
+    });
+    const { approval_review_revision: reviewRevision } = (await review.json()) as { approval_review_revision?: string };
+    assert.ok(reviewRevision, "the review was finalized");
+    await createSqliteConnectorInstanceStore().updateStatus(INSTANCE_ID, {
+      revokedAt: new Date().toISOString(),
+      status: "revoked",
+      updatedAt: new Date().toISOString(),
+    });
+    const approve = (accept: string) =>
+      fetch(`${asUrl}/consent/approve`, {
+        body: new URLSearchParams({
+          approval_review_revision: reviewRevision,
+          confirm_reviewed_decision: "1",
+          request_uri: requestUri,
+        }).toString(),
+        headers: { Accept: accept, "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+        redirect: "manual",
+      });
+    const answer = await approve("application/json");
+    assert.equal(answer.status, 403);
+    assert.equal(((await answer.json()) as { error?: { code?: string } }).error?.code, "access_denied");
+    const page = await approve("text/html");
+    const html = await page.text();
+    assert.equal(page.status, 403, html);
+    assert.match(html, /Your data sources changed while this page was open\./);
+    assert.match(html, /data-consent-refusal="failed" data-http-status="403"/);
+    assert.equal(await countRows("grants"), 0);
+  } finally {
+    await closeServer(server);
+  }
+});
+
 test("HTTP single consent must be reviewed before approve", async () => {
   const manifest = loadSpotifyManifest();
   const server = (await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServerHandle;
@@ -1080,7 +1155,7 @@ test("PostgreSQL batch review/approval and transaction-time instance stale rejec
             approval_review_revision: staleReview?.reviewRevision,
             approvedSourceIndexes: [0, 1],
           }),
-        /no longer eligible|review/i
+        /no longer eligible|No eligible instance|review/i
       );
       assert.deepEqual(await pendingStatus(staleDeviceCode), {
         review: staleReview?.reviewRevision ?? null,
@@ -1204,22 +1279,22 @@ test("same pending row concurrent re-review invalidates the first revision", asy
 
 test("request-time connector source ID must have explicit fulfillment", async () => {
   await setup();
-  await assert.rejects(
-    () =>
-      initiateGrant({
-        authorization_details: [
-          {
-            access_mode: "continuous",
-            purpose_code: "https://pdpp.dev/purpose/personalization",
-            source: { id: "https://registry.pdpp.dev/connectors/unregistered-source", kind: "connector" },
-            streams: [{ name: "top_artists", view: "basic" }],
-            type: "https://pdpp.dev/data-access",
-          },
-        ],
-        client_id: CLIENT_ID,
-      }),
-    /Unknown source/
-  );
+  const initiated = await initiateGrant({
+    authorization_details: [
+      {
+        access_mode: "continuous",
+        purpose_code: "https://pdpp.dev/purpose/personalization",
+        source: { id: "https://registry.pdpp.dev/connectors/unregistered-source", kind: "connector" },
+        streams: [{ name: "top_artists", view: "basic" }],
+        type: "https://pdpp.dev/data-access",
+      },
+    ],
+    client_id: CLIENT_ID,
+  });
+  const deviceCode = parsePendingConsentRequestUri(initiated.request_uri);
+  assert.ok(deviceCode);
+  await assert.rejects(() => getPendingConsent(deviceCode, { subjectId: "owner_local" }), /Unknown source/);
+  await assert.rejects(() => approveGrant(deviceCode, "owner_local", {}));
 });
 
 test("request source kind may be omitted and is derived from retained declaration", async () => {

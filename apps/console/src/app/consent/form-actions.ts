@@ -21,12 +21,12 @@ import { loadChallenge } from "./load-challenge.ts";
 import { createReplayMemo, formTicks, pressKey } from "./replay-memo.ts";
 
 /** What one press of Allow came to. Only `go` is remembered: see `replay-memo.ts`. */
-type Answer = { go: string } | { back: PickProblem } | { gone: true };
+type Answer = { go: string } | { back: PickProblem | "interrupted" } | { gone: true };
 
 const allowAnswers = createReplayMemo<Answer>({ max: 64, ttlMs: 2 * 60_000 });
 
 /** The same page again, with fixed words for what went wrong. No text from the request or the AS travels in the URL. */
-function backToPage(challenge: string, problem: PickProblem): never {
+function backToPage(challenge: string, problem: PickProblem | "interrupted"): never {
   redirect(`/consent?challenge=${encodeURIComponent(challenge)}&problem=${problem}`);
 }
 
@@ -39,7 +39,8 @@ async function answerAllow(challenge: string, formData: FormData): Promise<Answe
   const read = decisionFromFields(offered, formData);
   if (!read.ok) return { back: read.problem };
   const result = await acceptConsentChallenge(challenge, model.client.id, read.decision);
-  return result.ok ? { go: result.redirectUrl } : { back: "refused" };
+  if (result.ok) return { go: result.redirectUrl };
+  return { back: result.terminal ? "interrupted" : result.retryable ? "retry" : "refused" };
 }
 
 /**

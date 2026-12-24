@@ -22,6 +22,29 @@
 
 .summary::-webkit-details-marker { display: none; }
 
+/* The signed-in person's picture, sized and rounded like the People roster's initials circle. */
+.avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  font-size: var(--text-copy-small);
+  font-weight: 600;
+  color: var(--foreground);
+  background: var(--muted);
+  border-radius: 50%;
+}
+.summary .name { margin-right: auto; }
+.avatarPicture {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  object-fit: cover;
+  background: var(--muted);
+  border-radius: 50%;
+}
+
 .summary::after {
   /* The touch-size rule in globals.css makes every summary's ::after an absolute, centred hit area.
      This arrow is drawn in the row, after the name, so it must leave that placement. */

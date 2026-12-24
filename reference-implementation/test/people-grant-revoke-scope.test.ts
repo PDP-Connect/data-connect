@@ -24,9 +24,14 @@ after(async () => {
 	await world?.close();
 });
 
-async function revoke(grantId: string, bearer: string): Promise<{ body: unknown; status: number }> {
+async function revoke(
+	grantId: string,
+	bearer: string,
+	body: Record<string, unknown> = { pdpp_disposition: "keep" },
+): Promise<{ body: unknown; status: number }> {
 	const response = await fetch(`${world.asUrl}/grants/${encodeURIComponent(grantId)}/revoke`, {
-		headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` },
+		body: JSON.stringify(body),
+		headers: { Accept: "application/json", Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
 		method: "POST",
 	});
 	const text = await response.text();
@@ -70,6 +75,38 @@ test("the admin's owner bearer cannot end a member's app access", async () => {
 	assert.equal(await statusOf(B.app.grantId), "active");
 	assert.equal(await appCanRead("B"), true, "B's app still reads");
 	assert.equal(await statusOf(A.app.grantId), "active");
+});
+
+async function consentOf(grantId: string, cookie: string): Promise<{ body: Record<string, unknown>; status: number }> {
+	const response = await fetch(`${world.asUrl}/_ref/grants/${encodeURIComponent(grantId)}/consent`, {
+		headers: { Accept: "application/json", ...(cookie ? { Cookie: cookie } : {}) },
+	});
+	return { body: (await response.json()) as Record<string, unknown>, status: response.status };
+}
+
+test("the review a person approved is read by that person only", async () => {
+	const { A, B } = world.people;
+	const own = await consentOf(B.app.grantId, B.sessionCookie);
+	assert.equal(own.status, 200, JSON.stringify(own.body));
+	assert.equal(own.body.grant_id, B.app.grantId);
+	assert.equal(typeof own.body.approved_at, "string");
+	const code = (body: Record<string, unknown>) => (body.error as { code?: string }).code;
+	const foreign = await consentOf(B.app.grantId, A.sessionCookie);
+	const absent = await consentOf("grant_that_does_not_exist", A.sessionCookie);
+	assert.equal(foreign.status, 404, "the admin does not read a member's review");
+	assert.equal(absent.status, 404);
+	assert.equal(code(foreign.body), code(absent.body), "a foreign grant answers the same as one that does not exist");
+	assert.equal((await consentOf(B.app.grantId, "")).status, 401);
+});
+
+test("an owner who does not say what happens to the data ends nothing", async () => {
+	const { B } = world.people;
+	for (const body of [{}, { pdpp_disposition: "maybe" }]) {
+		const refused = await revoke(B.app.grantId, B.ownerToken, body);
+		assert.equal(refused.status, 400, JSON.stringify(refused.body));
+		assert.equal(await statusOf(B.app.grantId), "active");
+	}
+	assert.equal(await appCanRead("B"), true, "the app still reads");
 });
 
 test("a member's owner bearer ends the member's own app access", async () => {

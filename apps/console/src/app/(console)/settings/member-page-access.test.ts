@@ -35,7 +35,6 @@ widget("./desktop-pairing-setting.tsx", "DesktopPairingSetting", "desktop-pairin
 widget("./signed-in-sessions.tsx", "SignedInSessions", "owner-sessions");
 widget("./owner-password-setting.tsx", "OwnerPasswordSetting", "owner-password");
 widget("./desktop-settings-setting.tsx", "DesktopSettingsSetting", "desktop-settings");
-widget("./developer-mode-setting.tsx", "DeveloperModeSetting", "developer-mode");
 
 const pages = [
   ["/settings/people", () => import("./people/page.tsx")],
@@ -43,7 +42,7 @@ const pages = [
   ["/settings/data-source-updates", () => import("./data-source-updates/page.tsx")],
   ["/settings/how-people-sign-in", () => import("./how-people-sign-in/page.tsx")],
   ["/settings/remote-access", () => import("./remote-access/page.tsx")],
-  ["/server-checks", () => import("../server-checks/page.tsx")],
+  ["/settings/troubleshooting", () => import("./troubleshooting/page.tsx")],
   ["/server-checks/technical", () => import("../server-checks/technical/page.tsx")],
   ["/server-checks/sign-in-apps-for-data-sources", () => import("../server-checks/sign-in-apps-for-data-sources/page.tsx")],
   ["/server-checks/access-for-scripts-and-tools/technical", () => import("../server-checks/access-for-scripts-and-tools/technical/page.tsx")],
@@ -106,6 +105,19 @@ test("each server management page opens for the admin and answers Page not found
     .find((entry) => entry.startsWith("pdpp_owner_session="))?.split(";", 1)[0];
   assert.ok(member);
 
+  await t.test("the real early-feature routes allow a member to read, not write; an admin write is visible in the other session", async () => {
+    const { readEarlyFeatures, saveEarlyFeature } = await import("../lib/ref-client.ts");
+    cookie = member;
+    assert.equal((await readEarlyFeatures())?.developmentSources, false);
+    await assert.rejects(saveEarlyFeature("developmentSources", true), { status: 403 });
+    assert.equal((await readEarlyFeatures())?.developmentSources, false);
+    cookie = admin;
+    assert.equal((await saveEarlyFeature("developmentSources", true)).developmentSources, true);
+    cookie = member;
+    assert.equal((await readEarlyFeatures())?.developmentSources, true);
+    cookie = admin;
+    await saveEarlyFeature("developmentSources", false);
+  });
   await t.test("Add a data source offers sources set up on this computer to the admin only", async () => {
     const { default: AddSource } = await import("../data-sources/add/page.tsx");
     const { ADD_SOURCE_COPY } = await import("../sources/add/add-source-list-model.ts");
@@ -150,7 +162,7 @@ test("each server management page opens for the admin and answers Page not found
     });
   }
 
-  await t.test("Settings, For developers and Technical, read with the invited person's own session, hide the server rows", async () => {
+  await t.test("Settings, For developers and Troubleshooting, read with the invited person's own session, hide the server rows", async () => {
     const render = async (session: string, load: () => Promise<{ default: (props: { searchParams: Promise<object> }) => Promise<React.ReactElement> }>) => {
       cookie = session;
       const { default: Page } = await load();
@@ -158,30 +170,30 @@ test("each server management page opens for the admin and answers Page not found
     };
     const settings = () => import("./page.tsx");
     const developers = () => import("./for-developers/page.tsx") as never;
-    const technical = () => import("./technical/page.tsx") as never;
+    const troubleshooting = () => import("./troubleshooting/page.tsx") as never;
 
     const memberSettings = await render(member, settings);
-    assert.doesNotMatch(memberSettings, /Data source updates/);
+    assert.doesNotMatch(memberSettings, /href="\/settings\/data-source-updates"/u);
     assert.doesNotMatch(memberSettings, /How people sign in/);
-    assert.match(memberSettings, /Tokens, webhooks and early features/);
-    assert.doesNotMatch(memberSettings, /server checks/);
+    assert.match(memberSettings, /More developer settings/);
+    assert.match(memberSettings, /Only a server admin can change these settings/);
+    assert.doesNotMatch(memberSettings, /Troubleshooting/);
     const adminSettings = await render(admin, settings);
-    assert.match(adminSettings, /Data source updates/);
+    assert.match(adminSettings, /href="\/settings\/data-source-updates"/u);
     assert.match(adminSettings, /How people sign in/);
-    assert.match(adminSettings, /Tokens, webhooks, server checks and early features/);
+    assert.match(adminSettings, /Troubleshooting/);
 
     const memberDevelopers = await render(member, developers);
-    assert.doesNotMatch(memberDevelopers, /Server checks/);
+    assert.doesNotMatch(memberDevelopers, /Troubleshooting/);
     assert.doesNotMatch(memberDevelopers, /Sign-in apps for data sources/);
     assert.match(memberDevelopers, /Webhooks/);
     const adminDevelopers = await render(admin, developers);
-    assert.match(adminDevelopers, /Server checks/);
+    assert.doesNotMatch(adminDevelopers, /Troubleshooting/);
     assert.match(adminDevelopers, /Sign-in apps for data sources/);
 
-    const memberTechnical = await render(member, technical);
-    assert.doesNotMatch(memberTechnical, /data-widget="remote-access"/);
-    assert.match(memberTechnical, /Versions/);
-    assert.match(await render(admin, technical), /data-widget="remote-access"/);
+    // The person they invited gets Page not found from the pages list above; the admin gets the one page.
+    const adminTroubleshooting = await render(admin, troubleshooting);
+    for (const group of ["What is running", "Remote access", "Measuring and rebuilding"]) assert.match(adminTroubleshooting, new RegExp(group));
   });
 
   // Add a data source opens for both; only what it lists differs.

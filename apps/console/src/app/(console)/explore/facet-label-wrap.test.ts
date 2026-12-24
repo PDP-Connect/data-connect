@@ -13,3 +13,24 @@ test("Explore facet names wrap instead of ending in an ellipsis", () => {
   assert.match(rule, /overflow:\s*visible/);
   assert.match(rule, /overflow-wrap:\s*anywhere/);
 });
+
+test("Explore source and account names each stay on one line with ellipsis", () => {
+  const css = readFileSync(new URL("./explore-page.css", import.meta.url), "utf8");
+  const identity = /\.rr-x-facet__identity > span,[^{]*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.match(identity, /white-space:\s*nowrap/);
+  assert.match(identity, /overflow:\s*hidden/);
+  assert.match(identity, /text-overflow:\s*ellipsis/);
+  const account = /\.rr-x-facet__account\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  assert.doesNotMatch(account, /white-space|overflow/);
+  assert.match(css, /\.rr-x\.explore-page\s*\{\s*grid-template-columns:\s*clamp\(280px, 23vw, 320px\) minmax\(0, 1fr\)/);
+  assert.match(css, /\.rr-x\.explore-page\.has-selection\s*\{\s*grid-template-columns:\s*250px minmax\(0, 1fr\)/);
+  assert.match(css, /\.rr-x-facet-row\s*\{[^}]*flex-wrap:\s*nowrap/);
+  assert.match(css, /\.rr-x-facet-not,\s*\.explore-page \.rr-x-source-disclosure\s*\{[^}]*flex:\s*0 0 auto/);
+});
+
+test("Explore disclosure marks are the app's chevron icon, not bare glyphs", () => {
+  const src = readFileSync(new URL("./explore-canvas.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /[▸▾▶]/u);
+  assert.match(src, /ChevronRight/);
+  assert.match(src, /ChevronDown/);
+});

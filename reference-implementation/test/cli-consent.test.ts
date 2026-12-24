@@ -43,7 +43,7 @@ const TOP_LEVEL_REGEX_40 = /Unknown client_id/;
 const TOP_LEVEL_REGEX_42 = /Nothing was shared/;
 const TOP_LEVEL_REGEX_43 = /Nothing was shared/;
 const TOP_LEVEL_REGEX_44 = /Unsupported request fields: redirect_uri, response_type/;
-const TOP_LEVEL_REGEX_45 = /Selection request is invalid: \/streams\/0 must NOT be valid/;
+const TOP_LEVEL_REGEX_45 = /Each stream request must contain exactly one of fields or view|Stream 'saved_tracks' requires exactly one of fields or view/u;
 const TOP_LEVEL_REGEX_49 = /Invalid initial access token/;
 const TOP_LEVEL_REGEX_50 = /Source kind does not match the retained declaration/;
 const TOP_LEVEL_REGEX_51 = /Unknown source/;
@@ -492,7 +492,7 @@ describe("PDPP CLI smoke", () => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }],
       });
       assert.equal(initiate.status, 201);
       const stagedTrace = await readPendingConsentTraceContext(requireRequestUri(initiate.body));
@@ -655,7 +655,7 @@ describe("PDPP CLI smoke", () => {
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
         purpose_description: "Support compensation planning and verification",
         source: { id: nativeManifest.provider_id, kind: "provider_native" },
-        streams: [{ name: "pay_statements" }],
+        streams: [{ fields: ["*"], name: "pay_statements" }],
       });
       assert.equal(initiate.status, 201);
       const stagedTrace = await readPendingConsentTraceContext(requireRequestUri(initiate.body));
@@ -750,7 +750,7 @@ describe("PDPP CLI smoke", () => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
         assert.equal(initiate.status, 201);
         const stagedTrace = await readPendingConsentTraceContext(requireRequestUri(initiate.body));
@@ -1062,7 +1062,7 @@ describe("PDPP CLI smoke", () => {
         getDb()
           .prepare(`
         UPDATE grants
-        SET grant_json = ?,
+        SET grant_digest = NULL, grant_json = ?,
             storage_binding_json = ?
         WHERE grant_id = ?
       `)
@@ -1170,7 +1170,7 @@ describe("PDPP CLI smoke", () => {
     });
   });
 
-  test("grant start rejects the wrong Source kind without falling back to connector storage", async () => {
+  test("a request with the wrong Source kind reaches review and cannot be approved from connector storage", async () => {
     await withHarness(async ({ asUrl, spotifyManifest }) => {
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-cli-bad-grant-"));
       const requestPath = join(tmpDir, "request.json");
@@ -1196,14 +1196,20 @@ describe("PDPP CLI smoke", () => {
         )
       );
 
-      const result = await runCliExpectFailureSpawned(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
+      const result = await runCli(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
 
-      assert.notEqual(result.code, 0);
-      assert.match(result.stderr, TOP_LEVEL_REGEX_50);
+      // The app gets the usual receipt. The owner's review names the problem and can't approve it.
+      const review = await fetchJson(`${asUrl}/consent/review`, {
+        body: JSON.stringify({ request_uri: JSON.parse(result.stdout).request_uri }),
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(review.status, 400);
+      assert.match(JSON.stringify(review.body), TOP_LEVEL_REGEX_50);
     });
   });
 
-  test("grant start fails honestly when a native provider request names an unknown provider_id", async () => {
+  test("a native provider request that names an unknown provider_id reaches review and cannot be approved", async () => {
     await withNativeHarness(async ({ asUrl }) => {
       const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-cli-native-provider-id-mismatch-"));
       const requestPath = join(tmpDir, "request.json");
@@ -1229,10 +1235,16 @@ describe("PDPP CLI smoke", () => {
         )
       );
 
-      const result = await runCliExpectFailureSpawned(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
+      const result = await runCli(["grant", "start", requestPath, "--as-url", asUrl, "--format", "json"]);
 
-      assert.notEqual(result.code, 0);
-      assert.match(result.stderr, TOP_LEVEL_REGEX_51);
+      // The app gets the usual receipt. The owner's review names the problem and can't approve it.
+      const review = await fetchJson(`${asUrl}/consent/review`, {
+        body: JSON.stringify({ request_uri: JSON.parse(result.stdout).request_uri }),
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(review.status, 400);
+      assert.match(JSON.stringify(review.body), TOP_LEVEL_REGEX_51);
     });
   });
 

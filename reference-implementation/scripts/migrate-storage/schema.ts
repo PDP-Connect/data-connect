@@ -117,12 +117,14 @@ const DERIVED_TABLE_NAMES = new Set([
 //     (deriveCursorValue); nullable.
 //   - blob_bindings.json_path   — legacy bindings map to '@record'
 //     (sqliteRow.json_path ?? '@record'); NOT NULL in target.
+//   - connector_instances.record_identity_generation — 0 when the source predates it; NOT NULL in target.
 //
 // See cli.mjs executeCommand() transformerOptions.synthesize for the hooks
 // these names correspond to.
 const SYNTHESIZED_TARGET_COLUMNS = new Map([
   ["records", new Set(["primary_key_text", "cursor_value"])],
   ["blob_bindings", new Set(["json_path"])],
+  ["connector_instances", new Set(["record_identity_generation"])],
 ]);
 
 /**
@@ -404,13 +406,6 @@ export const TABLES = (() => loadSchemaFromSource())();
  * Set of table names that are derived and should not be migrated
  */
 export const DERIVED_TABLES = DERIVED_TABLE_NAMES;
-
-/**
- * Map<tableName, Set<columnName>> of Postgres-only columns that `execute`
- * synthesizes per-row. Exported so the synthesize hooks in cli.mjs and the
- * `diff` classifier read from one source of truth.
- */
-export const SYNTHESIZED_COLUMNS = SYNTHESIZED_TARGET_COLUMNS;
 
 /**
  * Alias for convenience (same as DERIVED_TABLES for now)

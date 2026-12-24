@@ -1187,9 +1187,12 @@ test("app read stores a bounded reference sample, omits search text and advances
     assert.equal(result.body?.data.length, 15);
     const event = () => getDb().prepare("SELECT data_json FROM spine_events WHERE event_type='disclosure.served' AND client_id='longview' ORDER BY event_seq DESC LIMIT 1").get() as { data_json: string };
     const stored = event().data_json;
+    // The audit event keeps the stored instance id; the app's own reply names the instance by handle instead.
+    const storedIdByKey = new Map(ownerResult.body?.data.map(record => [record.record_key, record.connection_id]));
     assert.deepEqual(JSON.parse(stored).records_sample, result.body?.data.slice(0, 12).map(record => ({
-      connection_id: record.connection_id, stream: record.stream, record_id: record.record_key,
+      connection_id: storedIdByKey.get(record.record_key), stream: record.stream, record_id: record.record_key,
     })));
+    assert.ok(result.body?.data.every(record => record.connection_id === undefined && typeof (record as { instance_id?: string }).instance_id === "string"));
     assert.ok(["clover", "report payload", "2026-04-09"].every(value => !stored.includes(value)));
     const afterSample = await appReadRevision();
     assert.equal(typeof afterSample, "string");

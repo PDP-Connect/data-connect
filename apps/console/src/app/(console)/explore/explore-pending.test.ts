@@ -80,7 +80,8 @@ test("loadMoreRestingLabel preserves the existing per-descriptor copy", () => {
 
 test("loadMoreLabel swaps to 'Loading…' ONLY for a pending Load-more push", () => {
   const resting = loadMoreRestingLabel("complete_chronological");
-  assert.equal(loadMoreLabel(resting, true, "loadmore"), "Loading…", "Load-more in flight → busy label");
+  assert.equal(loadMoreLabel(resting, true, "loadmore"), "Loading the next page of records…");
+  assert.equal(loadMoreLabel(resting, true, "loadmore", true), "Still loading the next page of records. Large accounts can take a while.");
   assert.equal(loadMoreLabel(resting, true, "navigation"), resting, "unrelated nav keeps the resting label");
   assert.equal(loadMoreLabel(resting, false, "loadmore"), resting, "completed nav restores the resting label");
 });

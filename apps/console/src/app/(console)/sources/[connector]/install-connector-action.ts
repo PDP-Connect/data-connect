@@ -4,10 +4,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { revalidatePath } from "next/cache";
-import { updateConnector } from "../../lib/connector-install-client.ts";
-import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 
-export type InstallConnectorForSourceResult = { ok: true } | { ok: false; message: string };
+export type InstallConnectorForSourceResult = { ok: true } | { ok: false; message: string; /** The sentence for a download that was stopped. */ refusal?: string };
 
 /**
  * Install the catalog's latest signed artifact for a source whose connector is
@@ -22,6 +20,10 @@ export async function installConnectorForSourceAction(
   connectorKey: string,
   routeId: string
 ): Promise<InstallConnectorForSourceResult> {
+  // Loaded here, not at the top: the install prompt imports this file, and Home renders that prompt
+  // through Sync now; the server modules below must not load where Home renders outside Next (tests).
+  const { ConnectorDownloadRefusedError, updateConnector } = await import("../../lib/connector-install-client.ts");
+  const { requireDashboardAccess } = await import("../../lib/dashboard-access.ts");
   await requireDashboardAccess(`/data-sources/${encodeURIComponent(routeId)}`);
   const key = connectorKey.trim();
   if (!key) {
@@ -30,7 +32,12 @@ export async function installConnectorForSourceAction(
   try {
     await updateConnector(key);
   } catch (err) {
-    return { message: err instanceof Error ? err.message : String(err), ok: false };
+    const message = err instanceof Error ? err.message : String(err);
+    if (err instanceof ConnectorDownloadRefusedError) {
+      const { downloadRefusalCopy } = await import("../../lib/connector-install-transient.ts");
+      return { message, ok: false, refusal: downloadRefusalCopy[err.refusal] };
+    }
+    return { message, ok: false };
   }
   revalidatePath("/data-sources");
   revalidatePath(`/data-sources/${encodeURIComponent(routeId)}`);

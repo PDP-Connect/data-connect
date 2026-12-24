@@ -30,6 +30,7 @@ import {
   mergeMetaWindow,
   parsePageOrder,
   rejectListOnlyParamsForChangesFeed,
+  usesRecordKeyOrder,
   resolveListOrder,
   validateCanonicalSort,
   validateCountKind,
@@ -46,6 +47,14 @@ function isQueryError(value: unknown): value is QueryError {
 }
 
 const streamCursor = { cursor_field: "emitted_at" };
+
+test("only client reads without a frozen sort field use record key ordering", () => {
+  assert.equal(usesRecordKeyOrder(streamCursor, { instance_ids: ["connection"] }), true);
+  assert.equal(usesRecordKeyOrder({}, { instance_ids: ["connection"] }), true);
+  assert.equal(usesRecordKeyOrder(streamCursor, { instance_ids: [], sort_field: "emitted_at" }), false);
+  assert.equal(usesRecordKeyOrder(streamCursor), false);
+  assert.equal(usesRecordKeyOrder({}), false);
+});
 
 function expectInvalidSort(fn: () => unknown): void {
   assert.throws(fn, (err: unknown) => {
@@ -160,8 +169,10 @@ test("rejectListOnlyParamsForChangesFeed: no list-only params is a no-op", () =>
   assert.doesNotThrow(() => rejectListOnlyParamsForChangesFeed({ changes_since: "x" }));
 });
 
-test("rejectListOnlyParamsForChangesFeed: any of sort/count/order/window is invalid_request", () => {
-  for (const key of ["sort", "count", "order", "window"]) {
+test("rejectListOnlyParamsForChangesFeed: any of sort/count/window is invalid_request; order is allowed", () => {
+  // Core: `order` picks the direction of the key order that changes_since pages run in.
+  assert.doesNotThrow(() => rejectListOnlyParamsForChangesFeed({ order: "desc" }));
+  for (const key of ["sort", "count", "window"]) {
     assert.throws(
       () => rejectListOnlyParamsForChangesFeed({ [key]: "v" }),
       (err: unknown) => {

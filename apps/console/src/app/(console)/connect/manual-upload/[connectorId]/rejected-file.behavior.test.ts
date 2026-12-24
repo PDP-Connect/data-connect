@@ -96,13 +96,13 @@ test("server file errors explain the reason and a successful check shows plain f
       responseText = "";
       open() { return undefined; }
       setRequestHeader() { return undefined; }
-      send() {
+      send(file: File) {
         this.status = code ? 400 : 200;
         this.responseText = JSON.stringify(code
           ? { error: { code, message: "Raw server text from /private/path" } }
           : {
             next_step: { kind: "confirm_import" },
-            uploaded_file_name: "activities.csv",
+            uploaded_file_name: file.name,
             validation: {
               date_range: { start: "2026-11-24T14:00:00Z" },
               detected_format: "strava_account_export_csv",
@@ -136,6 +136,10 @@ test("server file errors explain the reason and a successful check shows plain f
     assert.ok(input && preview);
     Object.defineProperty(input, "files", { configurable: true, value: [new dom.window.File(["sample"], "activities.csv")] });
     await act(async () => {
+      input.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.equal(container.querySelector('[data-testid="file-picker-names"]')?.textContent, "activities.csv");
+    await act(async () => {
       preview.form?.dispatchEvent(new dom.window.SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: preview }));
       await Promise.resolve();
     });
@@ -143,6 +147,7 @@ test("server file errors explain the reason and a successful check shows plain f
     // The label is the one the page passes from the data source's declaration, not a made-up "<name> export".
     assert.ok(alert?.textContent?.includes("This isn’t a Strava account export."));
     assert.ok(alert?.textContent?.includes("You chose: activities.csv"));
+    assert.equal((container.textContent ?? "").split("activities.csv").length - 1, 1);
     assert.ok(!alert?.textContent?.includes("doesn’t match the format"));
     assert.ok(!alert?.textContent?.includes("import_file_unsupported"));
     assert.ok(!alert?.textContent?.includes("/private/path"));
@@ -151,16 +156,17 @@ test("server file errors explain the reason and a successful check shows plain f
     assert.equal(container.querySelector('button[value="preview"]'), null);
 
     code = null;
+    const replacementName = "Review <sample>.csv";
     Object.defineProperty(input, "files", {
       configurable: true,
-      value: [new dom.window.File(["replacement"], "Review <sample>.csv")],
+      value: [new dom.window.File(["replacement"], replacementName)],
     });
     await act(async () => {
       await Promise.resolve(input.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
     });
     assert.equal(container.querySelector('[role="alert"]'), null);
     const names = container.querySelector('[data-testid="file-picker-names"]');
-    assert.equal(names?.textContent, "Review <sample>.csv");
+    assert.equal(names?.textContent, replacementName);
     assert.equal(names?.querySelector("sample"), null);
     const checkReplacement = container.querySelector<HTMLButtonElement>('button[value="preview"]');
     assert.ok(checkReplacement);
@@ -169,7 +175,7 @@ test("server file errors explain the reason and a successful check shows plain f
       await Promise.resolve();
     });
     const result = container.querySelector('[data-testid="manual-upload-preview"]')?.textContent ?? "";
-    assert.ok(result.includes("activities.csv"));
+    assert.ok(result.includes(replacementName));
     assert.ok(result.includes("Strava account export"));
     assert.ok(!result.includes("Activity CSV"));
     assert.ok(result.includes("2 records"));
@@ -181,7 +187,19 @@ test("server file errors explain the reason and a successful check shows plain f
       await Promise.resolve(input.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
     });
     assert.equal(container.querySelector('[data-testid="manual-upload-preview"]'), null);
-    assert.ok(container.querySelector('button[value="preview"]'));
+
+    code = "import_file_empty";
+    const checkEmpty = container.querySelector<HTMLButtonElement>('button[value="preview"]');
+    assert.ok(checkEmpty);
+    await act(async () => {
+      checkEmpty.form?.dispatchEvent(new dom.window.SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: checkEmpty }));
+      await Promise.resolve();
+    });
+    const emptyAlert = container.querySelector('[role="alert"]');
+    assert.ok(emptyAlert);
+    assert.ok(emptyAlert.textContent?.includes("No records were found in this file."));
+    assert.ok(!emptyAlert.textContent?.includes(replacementName));
+    assert.equal(container.querySelector('[data-testid="file-picker-names"]')?.textContent, replacementName);
   } finally {
     Object.assign(globalThis, { XMLHttpRequest: original });
     await act(async () => root.unmount());

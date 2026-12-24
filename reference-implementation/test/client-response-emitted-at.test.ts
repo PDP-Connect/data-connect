@@ -200,7 +200,7 @@ test("client-token query and changes responses omit emitted_at; owner-token resp
     const ownerCursor = String(ownerOpen.body.next_changes_since);
     assert.ok(clientCursor && ownerCursor, "both sessions reach a terminal page");
 
-    await ingestNdjson(rsUrl, ownerToken, [{ key: "repo-1", op: "delete" }]);
+    await ingestNdjson(rsUrl, ownerToken, [{ data: { id: "repo-1" }, key: "repo-1", op: "delete" }]);
 
     // Client tombstone: exactly the client shape, nothing time-stamped.
     const clientDelta = await fetchJson(`${listPath}?changes_since=${encodeURIComponent(clientCursor)}`, clientAuth);

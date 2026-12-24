@@ -160,23 +160,31 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
         stream: "items",
       }
     );
-    const runAt = new Date().toISOString();
-    await emitSpineEvent({
+    // Older than the current hour: an app is shown a success only once its hour has ended.
+    const runAt = new Date(Date.now() - 3 * 3_600_000).toISOString();
+    const run = {
       actor_id: connectorKey,
       actor_type: "runtime",
-      data: {
-        connector_instance_id: connectorInstanceId,
-        source: { id: connectorKey, kind: "connector" },
-      },
-      event_type: "run.completed",
       object_id: `run_${suffix}`,
       object_type: "run",
-      occurred_at: runAt,
       run_id: `run_${suffix}`,
       source_id: connectorKey,
       source_kind: "connector",
-      status: "succeeded",
+    };
+    const runData = { connector_instance_id: connectorInstanceId, source: { id: connectorKey, kind: "connector" } };
+    await emitSpineEvent({
+      ...run,
+      data: {
+        ...runData,
+        boot_epoch: "11111111-1111-4111-8111-111111111111",
+        scope: { streams: runtimeManifest(connectorKey).streams.map(({ name }: JsonObject) => ({ name })) },
+        seq: 1,
+      },
+      event_type: "run.started",
+      occurred_at: runAt,
+      status: "started",
     });
+    await emitSpineEvent({ ...run, data: runData, event_type: "run.completed", occurred_at: runAt, status: "succeeded" });
     const schemaBuilderEvidence = await getSchemaBuilderFreshnessEvidence({
       ownerSubjectId: OWNER_ID,
       manifest: runtimeManifest(connectorKey),
@@ -197,8 +205,9 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
           {
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/runtime_neutrality_test",
+            purpose_description: "Use this data for runtime neutrality test.",
             source: { id: sourceId, kind: oppositeKind },
-            streams: [{ name: "items" }],
+            streams: [{ fields: ["*"], name: "items" }],
             type: "https://pdpp.dev/data-access",
           },
         ],
@@ -216,6 +225,7 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
           {
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/runtime_neutrality_test",
+            purpose_description: "Use this data for runtime neutrality test.",
             source: { id: sourceId, kind },
             streams: [{ fields: ["id", "label"], name: "items" }],
             type: "https://pdpp.dev/data-access",
@@ -267,12 +277,13 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
     });
     assert.equal(schema.status, 200, JSON.stringify(schema.body));
     assert.deepEqual(schema.body.connectors[0].source, { id: sourceId, kind });
-    assert.deepEqual(schema.body.connectors[0].streams[0].granted_connections, [
-      {
-        connection_id: connectorInstanceId,
-        display_name: `Runtime neutrality ${kind}`,
-      },
-    ]);
+    const grantedConnections = schema.body.connectors[0].streams[0].granted_connections;
+    assert.equal(grantedConnections.length, 1);
+    assert.match(grantedConnections[0].instance_id, /^inst_v1_/, "the app's handle names the connection");
+    assert.deepEqual(grantedConnections[0], {
+      display_name: `Runtime neutrality ${kind}`,
+      instance_id: grantedConnections[0].instance_id,
+    });
     assert.equal(
       schema.body.connectors[0].streams[0].freshness.last_attempted_at,
       runAt,
@@ -293,10 +304,10 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
       headers: { Authorization: `Bearer ${approved.body.token}` },
     });
     assert.equal(streamMetadata.status, 200, JSON.stringify(streamMetadata.body));
-    assert.equal(
-      streamMetadata.body.freshness.last_attempted_at,
-      runAt,
-      "stream freshness must use the storage connector run"
+    assert.deepEqual(
+      streamMetadata.body.freshness.map((entry: { last_success_at: string | null }) => entry.last_success_at),
+      [new Date(Math.floor(Date.parse(runAt) / 3_600_000) * 3_600_000).toISOString()],
+      "stream freshness must use the storage connector run, cut to the hour"
     );
 
     const records = await fetchJson(`${rsUrl}/v1/streams/items/records`, {
@@ -340,6 +351,7 @@ async function approveConfiguredDefault(backend: Backend, kind: SourceKind): Pro
           {
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/configured_default_neutrality_test",
+            purpose_description: "Use this data for configured default neutrality test.",
             source: { id: sourceId, kind },
             streams: [{ fields: ["id", "label"], name: "items" }],
             type: "https://pdpp.dev/data-access",

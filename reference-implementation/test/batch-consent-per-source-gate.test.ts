@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   approveGrant,
   denyGrant,
+  getGrantPackageAccess,
   getGrantPackageIdForGrant,
   listGrantPackagesForOwner,
   parsePendingConsentRequestUri,
@@ -416,8 +417,8 @@ test("batch consent terminal decision is exclusive across approval and denial", 
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const body = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
     const code = parsePendingConsentRequestUri(body.request_uri);
@@ -446,8 +447,8 @@ test("batch consent terminal decision is exclusive across approval and denial", 
 
     const body2 = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
     const code2 = parsePendingConsentRequestUri(body2.request_uri);
@@ -475,8 +476,8 @@ test("batch consent terminal decision is exclusive across approval and denial", 
 test("batch consent gate: page defaults to per-source confirmation and suppresses approve-all for continuous all-streams", async () => {
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const parResult = await par(asUrl, [
-      detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "*" }]),
-      detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+      detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "*" }]),
+      detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
     ]);
     // biome-ignore lint/style/useDestructuring: Indexed access expresses the protocol field position under test.
     const status = parResult.status;
@@ -490,7 +491,8 @@ test("batch consent gate: page defaults to per-source confirmation and suppresse
     assert.match(html, REGEXP_2);
     assert.match(html, REGEXP_1);
     assert.match(html, REGEXP_3);
-    assert.match(html, REGEXP_4);
+    // #1768: the per-source confirmation note was removed; per-source choice itself stays (below).
+    assert.doesNotMatch(html, REGEXP_4);
     assert.doesNotMatch(html, REGEXP_5);
     // server-consent.md #1 and #6: source rows and the action pair keep the existing decision contract.
     assert.match(html, /name="approved_source_indexes" value="0" checked form="hosted-ui-batch-per-source-form"/);
@@ -514,20 +516,24 @@ test("batch consent gate: page defaults to per-source confirmation and suppresse
   });
 });
 
-test("batch consent gate: the note that approve-all is withheld says types of data, not streams", async () => {
+test("batch consent gate: no per-source confirmation note, and approve-all stays withheld", async () => {
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const body = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "*" }]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "*" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
     const html = await (await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(String(body.request_uri))}`)).text();
-    const note = html.match(/<div class="hosted-ui-warning" role="note">[\s\S]*?Per-source confirmation required[\s\S]*?<\/div>/)?.[0];
-    assert.ok(note, "the page says why one approve-all is withheld");
-    const words = note.replace(/<[^>]*>/g, " ");
-    assert.match(words, /continuous access to all types of data/);
-    assert.doesNotMatch(words, /\bstreams?\b/i, "`stream` is a protocol noun the person never agreed to learn");
+    // #1768 removed the "Per-source confirmation required … approve-all" note entirely.
+    assert.doesNotMatch(html, /Per-source confirmation required/);
+    assert.doesNotMatch(html, /continuous access to all types of data/);
+    assert.doesNotMatch(html, /I confirm allowing all/);
+    // Withholding is still real: each source is confirmed on its own checkbox, exactly two of them.
+    assert.deepEqual(
+      [...html.matchAll(/name="approved_source_indexes" value="(\d+)" checked form="hosted-ui-batch-per-source-form"/g)].map(([, index]) => index),
+      ["0", "1"]
+    );
   });
 });
 
@@ -535,10 +541,10 @@ test("batch consent gate: top-level client_claims render under the matching sour
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const body = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }], {
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }], {
           client_claims: { commitments: [SPOTIFY_BATCH_COMMITMENT] },
         }),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }], {
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }], {
           client_claims: { commitments: [REDDIT_BATCH_COMMITMENT] },
         }),
       ])
@@ -562,8 +568,8 @@ test("batch consent gate: suppressed approve-all cannot silently approve every s
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const body = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "*" }]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "*" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
 
@@ -582,10 +588,10 @@ test("batch consent gate: sensitive source with no time bound suppresses approve
     await registerManifest(asUrl, { ...spotify, sensitivity: "sensitive", version: "sensitive" });
     const body = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }], {
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }], {
           access_mode: "single_use",
         }),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }], { access_mode: "single_use" }),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }], { access_mode: "single_use" }),
       ])
     );
 
@@ -603,11 +609,11 @@ test("batch consent gate: three sensitive sources suppress approve-all", async (
     }
     const body = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }], {
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }], {
           access_mode: "single_use",
         }),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }], { access_mode: "single_use" }),
-        detail({ id: github.connector_id, kind: "connector" }, [{ name: "repositories" }], {
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }], { access_mode: "single_use" }),
+        detail({ id: github.connector_id, kind: "connector" }, [{ fields: ["*"], name: "repositories" }], {
           access_mode: "single_use",
         }),
       ])
@@ -623,8 +629,8 @@ test("batch consent gate: explicit per-source indexes issue only the selected ch
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const body = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "*" }]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "*" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
 
@@ -650,8 +656,8 @@ test("batch consent gate: approved sources become independent child grants under
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const body = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
 
@@ -701,8 +707,8 @@ test("batch consent gate: HTML approval hands off the package token durably", as
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const staged = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
     const approval = await approveBatchHtml(asUrl, staged.request_uri || "", [0, 1]);
@@ -733,6 +739,19 @@ test("batch consent gate: HTML approval hands off the package token durably", as
     assert.equal(result.grant.package, true);
     assert.equal(result.grant.child_grants?.length, 2);
     assert.ok(result.token);
+    // Package issuance freezes each child grant's required set inside its fields (Core `required_fields`).
+    const access = await getGrantPackageAccess(result.package_id as string);
+    let issuedStreams = 0;
+    for (const member of (access?.members ?? []) as { grant: { streams: { fields: string[]; required_fields?: string[] }[] } }[]) {
+      for (const stream of member.grant.streams) {
+        issuedStreams += 1;
+        assert.ok(Array.isArray(stream.required_fields), JSON.stringify(stream));
+        for (const field of stream.required_fields ?? []) {
+          assert.ok(stream.fields.includes(field), `${field} is in fields`);
+        }
+      }
+    }
+    assert.ok(issuedStreams > 0, "the package carried granted streams to check");
   });
 });
 
@@ -740,8 +759,8 @@ test("batch consent gate: a revoked package is not delivered by a stored exchang
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const staged = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
     const approval = await approveBatchHtml(asUrl, staged.request_uri || "", [0, 1]);
@@ -764,8 +783,8 @@ test("batch consent gate: a revoked package is not delivered by a stored exchang
 test("batch consent gate: low-risk approve-all requires re-asserting confirmation", async () => {
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const entries = [
-      detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }], { access_mode: "single_use" }),
-      detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }], { access_mode: "single_use" }),
+      detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }], { access_mode: "single_use" }),
+      detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }], { access_mode: "single_use" }),
     ];
     const first = await par(asUrl, entries);
     const firstRequestUri = unwrapBody(first).request_uri;
@@ -776,7 +795,8 @@ test("batch consent gate: low-risk approve-all requires re-asserting confirmatio
     const pairStart = firstPage.indexOf('<div class="hosted-ui-consent-pair"');
     const pair = firstPage.slice(pairStart, firstPage.indexOf('<p class="hosted-ui-client-policy-links"', pairStart));
     assert.equal((pair.match(/<button\b/g) || []).length, 2);
-    assert.equal((firstPage.match(/data-variant="primary"/g) || []).length, 1);
+    // Count primary buttons, not the tick's grey-until-ticked CSS selectors that also name data-variant="primary".
+    assert.equal((firstPage.match(/<button\b[^>]*data-variant="primary"/g) || []).length, 1);
 
     const missingConfirmation = await approve(
       asUrl,
@@ -805,8 +825,8 @@ test("batch consent gate: the request page has the person's tick, the held-data 
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const staged = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }], { access_mode: "single_use" }),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }], { access_mode: "single_use" }),
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }], { access_mode: "single_use" }),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }], { access_mode: "single_use" }),
       ])
     );
     const { html } = await consentPage(asUrl, String(staged.request_uri));
@@ -834,8 +854,8 @@ test("batch consent gate: the page's Allow is refused without the person's tick,
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const staged = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }], { access_mode: "single_use" }),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }], { access_mode: "single_use" }),
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }], { access_mode: "single_use" }),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }], { access_mode: "single_use" }),
       ])
     );
     const post = (fields: Record<string, string>) => fetch(`${asUrl}/consent/review`, {
@@ -871,8 +891,8 @@ test("batch consent gate: invalid approval indexes reject before issuing a packa
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const body = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
 
@@ -892,8 +912,8 @@ test("batch consent gate: invalid approval indexes reject before issuing a packa
 test("batch consent gate: staged batch remains source-bounded in storage", async () => {
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const parResult = await par(asUrl, [
-      detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }]),
-      detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+      detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
+      detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
     ]);
     // biome-ignore lint/style/useDestructuring: Indexed access expresses the protocol field position under test.
     const status = parResult.status;
@@ -965,7 +985,7 @@ test("batch consent gate: a request at the warning threshold surfaces the broad-
   await withHarness(async ({ asUrl, spotify }) => {
     // Soft cap is 8, warning threshold is 6. Six entries warns but does not exceed the cap.
     const entries = Array.from({ length: 6 }, () =>
-      detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }])
+      detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }])
     );
     const parResult = await par(asUrl, entries);
     // biome-ignore lint/style/useDestructuring: Indexed access expresses the protocol field position under test.
@@ -989,9 +1009,9 @@ test("batch consent gate: over-soft-cap requests are flagged with affected sourc
     // ninth is reddit — the over-cap source that must be named.
     const entries = [
       ...Array.from({ length: 8 }, () =>
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }])
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }])
       ),
-      detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+      detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
     ];
     const parResult = await par(asUrl, entries);
     // biome-ignore lint/style/useDestructuring: Indexed access expresses the protocol field position under test.
@@ -1034,10 +1054,10 @@ test("batch consent gate: a package mixing access modes across approved sources 
     // before any package or child grant is issued — not silently collapsed.
     const body = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }], {
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }], {
           access_mode: "continuous",
         }),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }], { access_mode: "single_use" }),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }], { access_mode: "single_use" }),
       ])
     );
 
@@ -1091,8 +1111,8 @@ test("batch consent narrowing: owner defers a source by approving a subset", asy
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const body = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
 
@@ -1119,8 +1139,8 @@ test("batch consent narrowing: HTML form defers a source even when nested contro
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const body = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
 
@@ -1152,8 +1172,8 @@ test("batch consent narrowing: owner reduces a wildcard source to a single strea
     // spotify staged as wildcard (all streams); reddit as posts.
     const body = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "*" }]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "*" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
 
@@ -1194,7 +1214,7 @@ test("batch consent narrowing: owner reduces a stream to a subset of staged fiel
         detail({ id: spotify.connector_id, kind: "connector" }, [
           { fields: ["id", "name", "genres", "popularity"], name: "top_artists" },
         ]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
 
@@ -1221,9 +1241,9 @@ test("batch consent narrowing: owner tightens an existing time bound", async () 
     const body = unwrapBody(
       await par(asUrl, [
         detail({ id: spotify.connector_id, kind: "connector" }, [
-          { name: "top_artists", time_range: { since: "2026-01-01T00:00:00Z" } },
+          { fields: ["*"], name: "top_artists", time_range: { since: "2026-01-01T00:00:00Z" } },
         ]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
 
@@ -1251,8 +1271,8 @@ test("batch consent narrowing: widening streams beyond the staged set is rejecte
     // not staged.
     const body = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
 
@@ -1276,7 +1296,7 @@ test("batch consent narrowing: widening fields beyond the staged set is rejected
     const body = unwrapBody(
       await par(asUrl, [
         detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["id", "name"], name: "top_artists" }]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
 
@@ -1299,9 +1319,9 @@ test("batch consent narrowing: a since bound earlier than the staged bound is re
     const body = unwrapBody(
       await par(asUrl, [
         detail({ id: spotify.connector_id, kind: "connector" }, [
-          { name: "top_artists", time_range: { since: "2026-03-01T00:00:00Z" } },
+          { fields: ["*"], name: "top_artists", time_range: { since: "2026-03-01T00:00:00Z" } },
         ]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
 
@@ -1323,9 +1343,9 @@ test("batch consent narrowing: a malformed since value is rejected before issuin
     const body = unwrapBody(
       await par(asUrl, [
         detail({ id: spotify.connector_id, kind: "connector" }, [
-          { name: "top_artists", time_range: { since: "2026-01-01T00:00:00Z" } },
+          { fields: ["*"], name: "top_artists", time_range: { since: "2026-01-01T00:00:00Z" } },
         ]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
 
@@ -1342,14 +1362,45 @@ test("batch consent narrowing: a malformed since value is rejected before issuin
   });
 });
 
+// Core: a time bound has the type of the stream's `consent_time_field`, and `since` is before `until`. An owner who
+// tightens the start date is held to both rules, the same as a request that names the range.
+test("batch consent narrowing: the start date keeps the field's form and stays before the end", async () => {
+  await withHarness(async ({ asUrl, spotify, reddit }) => {
+    // A refused approval spends its request, so every attempt stages its own.
+    const narrow = async (source: { connector_id: string }, stream: string, range: { since: string; until: string }, since: string) => {
+      const parred = await par(asUrl, [
+          detail({ id: source.connector_id, kind: "connector" }, [{ fields: ["*"], name: stream, time_range: range }]),
+          detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
+        ]);
+      assert.equal(parred.status < 400, true, `staging ${stream}: ${JSON.stringify(unwrapBody(parred))}`);
+      const body = unwrapBody(parred);
+      return await approve(asUrl, {
+        approved_source_indexes: [0, 1],
+        request_uri: body.request_uri,
+        source_narrowing: { 0: { since: { [stream]: since } } },
+        subject_id: "owner_local",
+      });
+    };
+
+    // A date-time field takes a date-time, not a bare day.
+    const timed = { since: "2026-01-01T00:00:00Z", until: "2026-04-01T00:00:00Z" };
+    assert.equal((await narrow(spotify, "top_artists", timed, "2026-03-01")).status, 400);
+    // The start may not reach the end.
+    assert.equal((await narrow(spotify, "top_artists", timed, "2026-04-01T00:00:00Z")).status, 400);
+    assert.equal((await narrow(spotify, "top_artists", timed, "2026-05-01T00:00:00Z")).status, 400);
+
+    assert.equal(countRows("SELECT COUNT(*) AS n FROM grants"), 0);
+  });
+});
+
 test("batch consent narrowing: omitted fields resolve from the snapshot and may be narrowed", async () => {
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     // Omitted fields resolve to the snapshot's complete field set at staging,
     // so owner narrowing has a concrete immutable baseline.
     const body = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
 
@@ -1369,8 +1420,8 @@ test("batch consent narrowing: narrowing a source that was not approved is rejec
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const body = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
 
@@ -1395,7 +1446,7 @@ test("batch consent narrowing: ceremony renders per-source narrowing controls", 
         detail({ id: spotify.connector_id, kind: "connector" }, [
           { fields: ["id", "name"], name: "top_artists", time_range: { since: "2026-01-01T00:00:00Z" } },
         ]),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }]),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }]),
       ])
     );
 
@@ -1417,10 +1468,10 @@ test("batch consent gate: a uniform-access-mode package issues all children unde
     // grant under that one access mode.
     const body = unwrapBody(
       await par(asUrl, [
-        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }], {
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ fields: ["*"], name: "top_artists" }], {
           access_mode: "single_use",
         }),
-        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }], { access_mode: "single_use" }),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ fields: ["*"], name: "posts" }], { access_mode: "single_use" }),
       ])
     );
 

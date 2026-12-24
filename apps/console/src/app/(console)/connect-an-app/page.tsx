@@ -8,15 +8,23 @@ import { namedAssistantName, selectedAssistant } from "../connect/assistants.ts"
 import { readPersonZone } from "../history/server-day.ts";
 import { loadConnect } from "../connect/load-connect.ts";
 import { RefreshConnect } from "../connect/refresh-connect.tsx";
+import { appAccessRemovalNotice } from "../apps/app-action-words.ts";
+import { Callout } from "@pdpp/operator-ui/components/primitives";
 export const dynamic = "force-dynamic";
-export default async function ConnectPage({ searchParams }: { searchParams: Promise<{ demo?: string; app?: string; request?: string }> }) {
-  const { demo, app, request } = await searchParams;
+export default async function ConnectPage({ searchParams }: { searchParams: Promise<{ demo?: string; app?: string; request?: string; remove_error?: string; access_removed?: string }> }) {
+  const { demo, app, request, remove_error: removeError, access_removed: accessRemoved } = await searchParams;
+  const removalNotice = appAccessRemovalNotice(removeError);
   const home = dataHome();
   const practice = process.env.NODE_ENV !== "production" && Boolean(demo);
   const model = await loadConnect(demo, app, request);
   const zone = await readPersonZone();
   return (
     <RecordroomShellWithPalette showLiveStatus={false}>
+      {removalNotice ? (
+        <Callout live="assertive" tone="danger">{removalNotice}</Callout>
+      ) : accessRemoved ? (
+        <Callout live="polite" tone="neutral">Access removed.</Callout>
+      ) : null}
       <RefreshConnect
         appId={app}
         requestId={request}

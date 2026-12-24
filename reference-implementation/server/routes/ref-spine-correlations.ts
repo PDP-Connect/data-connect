@@ -20,8 +20,11 @@ import {
   type RefSpineCorrelationKind,
   type RefSpineCorrelationPage,
 } from "../../operations/ref-spine-correlations-list/index.ts";
+import { approvalDeletionReceiptWords, approvalEndingReason, approvalSentenceName } from "../../vendor/display/src/identity/approval-words.ts";
 import { isInternalConnectorId } from "../connector-key.ts";
+import { ownPersonScope, type PersonScope } from "../person-scope.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
+import type { OwnerGrantLifecycle } from "../stores/grant-lifecycle-storage.ts";
 import type { MiddlewareHandler } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
@@ -55,6 +58,11 @@ export interface MountRefSpineCorrelationsContext {
     filters: RefSpineCorrelationFilters,
     subjectId: string
   ) => Promise<RefSpineCorrelationPage> | RefSpineCorrelationPage;
+  /** What is recorded about the listed grants' endings and deletion requests, for the person who gave them. */
+  readOwnerGrantLifecycles: (
+    grantIds: readonly string[],
+    owner: PersonScope
+  ) => Promise<ReadonlyMap<string, OwnerGrantLifecycle>>;
   requireOwnerSession: MiddlewareHandler;
   requireReadAuthority: MiddlewareHandler;
 }
@@ -108,7 +116,28 @@ function mountKind(
           listSpineCorrelations: (k, filters) => ctx.listSpineCorrelations(k, filters, ownDataOwner(req)),
         }
       );
-      res.json(envelope);
+      if (kind !== "grant") {
+        res.json(envelope);
+        return;
+      }
+      // `status` above is the last activity; `lifecycle` is whether access has ended and how far a deletion request got.
+      const lifecycles = await ctx.readOwnerGrantLifecycles(
+        envelope.data.flatMap((entry) => entry.grant_id ?? []),
+        ownPersonScope(req)
+      );
+      res.json({
+        ...envelope,
+        data: envelope.data.map((entry) => {
+          const lifecycle = lifecycles.get(entry.grant_id ?? "");
+          const cause = lifecycle?.read_state === "expired" ? "expired" : lifecycle?.ended_by ?? null;
+          // The name an app gives itself is not stated as a fact here, so the sentence says "This app".
+          return { ...entry, lifecycle: lifecycle && {
+            ...lifecycle,
+            ending_reason: lifecycle.ended_at === null ? null : approvalEndingReason(cause, null, lifecycle.ended_reason),
+            ...(lifecycle.erasure && { statements: approvalDeletionReceiptWords(approvalSentenceName(null), lifecycle.erasure) }),
+          } || null };
+        }),
+      });
     } catch (err) {
       ctx.handleError(res, err);
     }

@@ -1291,8 +1291,8 @@ function normalizeDeviceIngestRecord(record: unknown, index: number) {
       err.param = "records";
       throw err;
     }
-  } else if (hasData && (!data || typeof data !== "object" || Array.isArray(data) || Object.keys(data).length > 0)) {
-    const err = new Error(`records[${index}].data must be omitted or {} for delete`) as Error & {
+  } else if (hasData && (!data || typeof data !== "object" || Array.isArray(data))) {
+    const err = new Error(`records[${index}].data must be an object for delete`) as Error & {
       code: string;
       param: string;
     };
@@ -1301,7 +1301,8 @@ function normalizeDeviceIngestRecord(record: unknown, index: number) {
     throw err;
   }
   return {
-    data: op === "delete" ? {} : data,
+    // A delete names its record in `data` too; the identity guard checks it.
+    data: data ?? {},
     emitted_at: typeof r.emitted_at === "string" ? r.emitted_at : undefined,
     key,
     op,
@@ -1366,6 +1367,7 @@ function attemptStreamFacts(rawStreams: unknown[]): Record<string, DeviceAttempt
         ? (query.search as Record<string, unknown>)
         : null;
     streams[stream.name] = {
+      appendOnly: stream.semantics === "append_only",
       consentTimeField:
         typeof stream.consent_time_field === "string" && stream.consent_time_field ? stream.consent_time_field : null,
       cursorField: typeof stream.cursor_field === "string" && stream.cursor_field ? stream.cursor_field : null,
@@ -2735,6 +2737,7 @@ async function processDeviceIngestBatch(
       const storageTarget = referenceLocalDeviceStorageTarget(ctx, connectorId, connectorInstanceId);
       const attemptDeadline = performance.now() + batchAttemptDeadlineMs();
       const durableVersionByInputIndex = new Map<number, number>();
+      let conflicts = 0;
       for (let inputIndex = start; inputIndex < records.length; inputIndex += 1) {
         const record = records[inputIndex];
         assertBatchAttemptBefore(attemptDeadline);
@@ -2772,6 +2775,9 @@ async function processDeviceIngestBatch(
         // the prior durable version for that key (if this input collapses
         // into a repeat within the same batch) or the reservation's replay
         // path already covers that case via prepareDeviceFinalRecords.
+        if (ingestOutcome && typeof ingestOutcome === "object" && "conflict" in ingestOutcome && ingestOutcome.conflict === true) {
+          conflicts += 1;
+        }
         if (
           ingestOutcome &&
           typeof ingestOutcome === "object" &&
@@ -2845,6 +2851,9 @@ async function processDeviceIngestBatch(
         accepted_record_count: records.length,
         batch_id: batchId,
         body_hash: bodyHash,
+        // Records an append-only stream kept as they were although this batch sent different data. A batch that
+        // resumed after a stop counts only the records this attempt handled.
+        ...(conflicts > 0 ? { conflicting_record_count: conflicts } : {}),
         connector_instance_id: connectorInstanceId,
         device_id: deviceId,
         object: "device_ingest_batch_result",

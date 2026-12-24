@@ -11,9 +11,9 @@
 //   2. A request with `access_mode: "continuous"` and no explicit retention
 //      bound surfaces a distinct continuous-access risk affordance and an
 //      explicit "no expiry" disclosure.
-//   3. An `ai_training` request submitted without affirmative consent is
-//      rejected with a typed PDPP error envelope (`error.code` set, status
-//      4xx), not as a generic 500.
+//   3. The withdrawn `ai_training` purpose is ordinary access that permits no
+//      training; a request for a processing permission is refused with a typed
+//      PDPP error envelope (`error.code` set, status 4xx).
 //
 // Spec: openspec/changes/harden-reference-auth-surfaces/specs/
 //       reference-implementation-architecture/spec.md
@@ -135,7 +135,7 @@ async function initiate(
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Consent risk disclosure regression",
         source: { id: spotifyManifest.connector_id, kind: "connector" },
-        streams: [{ name: "top_artists" }],
+        streams: [{ fields: ["*"], name: "top_artists" }],
         type: "https://pdpp.dev/data-access",
         ...overrides,
       },
@@ -160,7 +160,7 @@ test("security: consent-risk disclosure invariants", async (t) => {
       await withHarness(async ({ asUrl, spotifyManifest }) => {
         const par = await initiate(asUrl, spotifyManifest, {
           access_mode: "single_use",
-          streams: [{ name: "*" }],
+          streams: [{ fields: ["*"], name: "*" }],
         });
         const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(par.request_uri)}`);
         assert.equal(consentResp.status, 200);
@@ -190,7 +190,7 @@ test("security: consent-risk disclosure invariants", async (t) => {
         );
         for (const stream of spotifyManifest.streams) {
           assert.ok(
-            kinds.includes(stream.description ?? stream.name.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())),
+            kinds.includes(stream.name.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())),
             `consent HTML SHALL include resolved stream name "${stream.name}"`
           );
         }
@@ -205,7 +205,7 @@ test("security: consent-risk disclosure invariants", async (t) => {
         const par = await initiate(asUrl, spotifyManifest, {
           access_mode: "continuous",
           // No retention block: this is the no-expiry case.
-          streams: [{ name: "top_artists" }],
+          streams: [{ fields: ["*"], name: "top_artists" }],
         });
         const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(par.request_uri)}`);
         assert.equal(consentResp.status, 200);
@@ -260,12 +260,22 @@ test("security: consent-risk disclosure invariants", async (t) => {
     });
   });
 
-  await t.test("local policy rejects the withdrawn training purpose before owner review", async () => {
+  await t.test("the withdrawn training purpose is ordinary access, and the page says it permits no training", async () => {
     await withHarness(async ({ asUrl, spotifyManifest }) => {
+      const purpose_code = "https://pdpp.dev/purpose/ai_training";
+      // Outside Appendix A, so the owner must get a description to read.
+      await assert.rejects(initiate(asUrl, spotifyManifest, { purpose_code, purpose_description: undefined }), /PAR failed \(400\).*purpose_description/);
       await assert.rejects(initiate(asUrl, spotifyManifest, {
-        purpose_code: "https://pdpp.dev/purpose/ai_training",
-        purpose_description: "Train a recommendation model",
-      }), /PAR failed \(400\).*AI training/);
+        purpose_code,
+        purpose_description: "Recommend concerts",
+        processing_permissions: ["https://pdpp.dev/processing/ai_training"],
+      }), /PAR failed \(400\).*processing permissions/);
+      const par = await initiate(asUrl, spotifyManifest, { purpose_code, purpose_description: "Recommend concerts" });
+      const consent = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(par.request_uri)}`);
+      assert.equal(consent.status, 200);
+      const page = await consent.text();
+      assert.match(page, /“Recommend concerts”\. Allowing this does not give it permission to train AI models on your data\./);
+      assert.doesNotMatch(page, /ai_training_consented/);
     });
   });
 });

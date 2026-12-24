@@ -31,6 +31,7 @@
 import { executeAsDcrDelete } from "../../operations/as-dcr-delete/index.ts";
 import { executeAsDcrRegister, summarizeDcrRegisterRequest } from "../../operations/as-dcr-register/index.ts";
 import { executeAsDcrUpdate } from "../../operations/as-dcr-update/index.ts";
+import { jsonObject } from "../../lib/app-access.ts";
 import type { PersonScope } from "../person-scope.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts";
@@ -81,7 +82,13 @@ export interface MountAsDcrContext {
   /** Auth-layer capability: delete a registered client and cascade-revoke grants. */
   deleteRegisteredClient: (
     clientId: string,
-    context: { actingSubjectId: string; requestId: string; scope: PersonScope; traceId: string }
+    context: {
+      actingSubjectId: string;
+      dispositions?: Readonly<Record<string, unknown>>;
+      requestId: string;
+      scope: PersonScope;
+      traceId: string;
+    }
   ) => Promise<void> | void;
   /** Emits a spine event (fire-and-forget; caller awaits). */
   emitSpineEvent: (event: Record<string, unknown>) => Promise<void>;
@@ -227,7 +234,8 @@ export function mountAsDcr(app: AppLike, ctx: MountAsDcrContext): void {
 
   // DELETE /oauth/register/:clientId ─ RFC 7592 client management
   //
-  // Owner-session-gated. Cascades to revoke all active grants for the client.
+  // Owner-session-gated. Ends the person's grants of the client, with `dispositions`
+  // (keep or delete for each) as in POST /_ref/access-endings.
   // Idempotent: a second call for an already-deleted client returns 404.
   const deleteHandler: RouteHandler = async (req, res): Promise<void> => {
     const traceContext = ctx.createTraceContext();
@@ -240,6 +248,7 @@ export function mountAsDcr(app: AppLike, ctx: MountAsDcrContext): void {
       {
         actingSubjectId,
         clientId: decodeURIComponent(req.params.clientId as string),
+        dispositions: jsonObject(jsonObject(req.body).dispositions),
         requestId: traceContext.request_id,
         traceId: traceContext.trace_id,
       },

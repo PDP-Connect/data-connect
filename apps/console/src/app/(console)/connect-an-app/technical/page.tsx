@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { APP_ACCESS_REMOVAL_FAILED } from "../../apps/app-action-words.ts";
+import { appAccessRemovalNotice } from "../../apps/app-action-words.ts";
 import { readPersonLanguage } from "../../history/server-day.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
@@ -11,6 +11,7 @@ import { Section } from "@pdpp/operator-ui/components/primitives";
 import { TechnicalPage } from "../../components/page-kinds.tsx";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
+import { ChevronRight } from "lucide-react";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ServerUnreachable } from "../../components/server-unreachable.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
@@ -21,18 +22,19 @@ import {
   listAppAccess,
 } from "../../lib/ref-client.ts";
 import { AppAccessList } from "../../apps/app-access-list.tsx";
-import { groupGrantAccessByApp } from "../../apps/app-access.ts";
+import { appSourceName, groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { optionalServerData, readServerData } from "../../lib/server-read.ts";
 import { Row } from "../../components/row.tsx";
 import { REPORTED_FAILURE_WORDS } from "../../settings/desktop-settings-words.ts";
 import { keyStorageSetupGuide } from "../../sources/add/connect-copy.ts";
-import { claudeCodeCommand, codexCommand } from "../../connect/assistant-instructions.ts";
+import { assistantInstructions, claudeCodeCommand, codexCommand } from "../../connect/assistant-instructions.ts";
 import { loadServerAddress } from "../../connect/load-server-address.ts";
 import { SameWifiPausedNotice } from "../../components/same-wifi-paused.tsx";
 import { mcpEndpoint, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "../../connect/remote-access.ts";
 import type { ServerAddress } from "../../connect/server-address.ts";
-import { createCimdClientIdentityAction, deleteCimdClientIdentityAction } from "../../connect/actions.ts";
+import { createCimdClientIdentityAction } from "../../connect/actions.ts";
+import { RemoveIdentity } from "./remove-identity.tsx";
 import { buttonClass } from "../../components/button.tsx";
 
 export const dynamic = "force-dynamic";
@@ -136,9 +138,11 @@ function ClientIdentityForm() {
 function ClientIdentityList({
   identities,
   selectedId,
+  sources,
 }: {
   identities: CimdClientDocument[];
   selectedId: string | null;
+  sources: Readonly<Record<string, string>>;
 }) {
   if (!identities.length) {
     return (
@@ -153,7 +157,7 @@ function ClientIdentityList({
         const selected = identity.document_id === selectedId;
         return (
           <li
-            className={`grid gap-3 p-4 lg:grid-cols-[minmax(0,1fr)_auto] ${selected ? "bg-muted/30" : ""}`}
+            className={`grid gap-3 p-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:has-[[data-removal-question]]:grid-cols-1 ${selected ? "bg-muted/30" : ""}`}
             key={identity.document_id}
           >
             <div className="min-w-0">
@@ -171,24 +175,11 @@ function ClientIdentityList({
               >
                 {selected ? "Selected" : "Use"}
               </Link>
-              <details className="min-w-0">
-                <summary className="rr-g-text-small flex min-h-11 cursor-pointer items-center rounded-control px-3 text-destructive underline-offset-2 hover:bg-muted hover:underline">
-                  Remove identity
-                </summary>
-                <div className="mt-2 rounded-md border border-border-strong p-3">
-                  <p className="pdpp-caption text-foreground">
-                    {identity.client_name ?? "This app"} will lose its saved setup and access issued through it will
-                    stop working.
-                  </p>
-                  <form action={deleteCimdClientIdentityAction} className="mt-3">
-                    <input name="document_id" type="hidden" value={identity.document_id} />
-                    <input name="confirm_delete" type="hidden" value="yes" />
-                    <PendingButton tone="danger" type="submit" pendingLabel="Removing…">
-                      Remove identity
-                    </PendingButton>
-                  </form>
-                </div>
-              </details>
+              <RemoveIdentity
+                documentId={identity.document_id}
+                name={identity.client_name ?? "This app"}
+                sources={sources}
+              />
             </div>
           </li>
         );
@@ -312,6 +303,15 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
     ? null
     : buildConnectTargets(serverAddress.address, serverAddress.mcpUrl);
   const reach = serverAddress.kind;
+  const apps = groupGrantAccessByApp(registrations, now, [], sourceNames);
+  const connectedApps = apps.filter((app) => app.state === "reading");
+  const sources = Object.fromEntries(
+    apps.flatMap((app) =>
+      app.sourceAccess.flatMap((row) =>
+        row.grant_ids.map((grantId) => [grantId, row.name || appSourceName(row.source) || "Data source"])
+      )
+    )
+  );
   const sameWifiPaused = serverAddress.kind === "unknown" ? serverAddress.sameWifiPaused : undefined;
   const selected =
     identities.find((identity) => identity.document_id === params.client_identity) ?? identities[0] ?? null;
@@ -343,7 +343,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
 
       <div className="grid gap-2">
         {params.error ? <InlineNotice kind="error" message={REPORTED_FAILURE_WORDS} /> : null}
-        {params.remove_error ? <InlineNotice kind="error" message={APP_ACCESS_REMOVAL_FAILED} /> : null}
+        {appAccessRemovalNotice(params.remove_error) ? <InlineNotice kind="error" message={appAccessRemovalNotice(params.remove_error) ?? ""} /> : null}
         {params.access_removed ? <InlineNotice kind="notice" message="Access removed." /> : null}
         {notice ? <InlineNotice kind="notice" message={notice} /> : null}
       </div>
@@ -377,26 +377,19 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
         ) : null}
       </Section>
 
-      {reach === "public" ? (
-        <>
-          <Section title="ChatGPT">
-            <ol className="rr-g-text-small list-decimal space-y-1 pl-5 text-muted-foreground">
-              <li>In ChatGPT, open Settings and choose Apps.</li>
-              <li>Add a custom app and paste the address above.</li>
-            </ol>
-          </Section>
-
-          <Section title="Claude">
-            <ol className="rr-g-text-small list-decimal space-y-1 pl-5 text-muted-foreground">
-              <li>In Claude, open Settings and choose Connectors.</li>
-              <li>Add a custom connector and paste the address above.</li>
-            </ol>
-          </Section>
-        </>
-      ) : null}
+      {reach === "public" ? assistantInstructions.filter((assistant) => assistant.runsOn === "internet").map((assistant) => (
+        <Section key={assistant.id} title={assistant.name}>
+          <ol className="rr-g-text-small list-decimal space-y-1 pl-5 text-muted-foreground" data-prose>
+            {assistant.steps.map((step) => <li key={step}>{step}</li>)}
+          </ol>
+          {assistant.note ? <p className="rr-g-text-small text-muted-foreground">{assistant.note}</p> : null}
+          {assistant.help ? <Row external href={assistant.help} name={`${assistant.name} help`} /> : null}
+        </Section>
+      )) : null}
 
       <details className="group border-y border-border py-3">
-        <summary className="rr-g-text-body min-h-11 cursor-pointer text-foreground">
+        <summary className="rr-g-text-body flex min-h-11 cursor-pointer list-none items-center gap-2 text-foreground [&::-webkit-details-marker]:hidden">
+          <ChevronRight aria-hidden="true" className="rr-g-row__chevron group-open:rotate-90" />
           Other apps
         </summary>
         {targets ? (
@@ -452,15 +445,17 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
           </p>
           <div className="grid gap-4">
             <ClientIdentityForm />
-            <ClientIdentityList identities={identities} selectedId={selected?.document_id ?? null} />
+            <ClientIdentityList identities={identities} selectedId={selected?.document_id ?? null} sources={sources} />
           </div>
           {targets ? <SelectedIdentityCommands mcpUrl={targets.mcpUrl} selected={selected} targets={targets} /> : null}
         </Section>
       </details>
 
-      <Section title="Connected apps">
-        <AppAccessList apps={groupGrantAccessByApp(registrations, now, [], sourceNames)} language={await readPersonLanguage()} now={now} />
-      </Section>
+      {connectedApps.length ? (
+        <Section title="Connected apps">
+          <AppAccessList apps={connectedApps} language={await readPersonLanguage()} now={now} />
+        </Section>
+      ) : null}
       </TechnicalPage>
     </RecordroomShellWithPalette>
   );

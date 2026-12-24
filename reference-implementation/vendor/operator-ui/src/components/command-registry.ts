@@ -144,13 +144,13 @@ function buildNavigationCommands(basePath: string, segments: DashboardSegments):
       title: "Schedules",
     },
     {
-      description: "How this DataConnect is running, and its access tokens.",
+      description: "Whether DataConnect itself is working, what is running, and details for support.",
       href: basePath ? `${basePath}/deployment` : dashboardRoutes.section.deployment,
       id: "nav-deployment",
-      keywords: ["server", "deployment", "deploy", "tokens", "owner"],
+      keywords: ["troubleshooting", "server checks", "server", "deployment", "deploy", "versions", "owner"],
       kind: "jump",
       section: "Navigate",
-      title: "Server checks",
+      title: "Troubleshooting",
     },
   ];
 }

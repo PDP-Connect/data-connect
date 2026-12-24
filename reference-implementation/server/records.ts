@@ -1,18 +1,21 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { frozenSortField, usesRecordKeyOrder } from "./record-query-helpers.ts";
 import { appendSqliteBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
 /**
  * PDPP Resource Server — record storage and grant-enforced query
  */
+import { isAppendOnlyStream, sameRecordData } from "./append-only-records.ts";
 import { crashPoint } from "./crash-point.ts";
 import { assertSqliteConnectionOwnerMayWrite } from "./connector-instance-admission.ts";
 import { getDb } from "./db.ts";
 import { placementSqlFor } from "./explore-timeline-substrate.ts";
+import { changeEligibilityFields } from "../operations/read-projection.ts";
 import { requireCursorPlacement, type PlacementMode } from "../operations/rs-explore-timeline/index.ts";
 import { recordPlacement, type RecordPlacement } from "../vendor/display/src/record/record-placement.ts";
-import { assertGrantedManifestReadAuthority, assertManifestReadAuthority } from "./manifest-read-authority.ts";
+import { assertManifestReadAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import type { ComputedLexicalFields } from "./search.ts";
 import type { ComputedSemanticEntries } from "./search-semantic.ts";
 
@@ -83,16 +86,18 @@ import {
   withConnectorInstanceWrite,
 } from "./connector-instance-write-coordinator.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
+import { encodeKey } from "./record-key.ts";
+export { encodeKey } from "./record-key.ts";
 import {
   assertConnectorManifestStreamSubsetSync,
   lockConnectorManifestPublication,
 } from "./connector-manifest-write-fence.ts";
 import { markConnectorSummaryEvidenceDirty } from "./connector-summary-read-model.ts";
-import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { type PersonScope, requirePersonScope, requireSystemScope, type SystemScope } from "./person-scope.ts";
+import { type PersonScope, requirePersonScope, requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { validateReadQueryKeys } from "./read-query-params.ts";
 import {
   postgresDeleteAllRecords,
+  type PostgresContentErasure,
   postgresDeleteRecord,
   postgresGetDatasetBlobBytes,
   postgresGetDatasetRecordChangesBytes,
@@ -122,17 +127,42 @@ import {
   mergeFanInHeads,
   passOverBehindCursor,
 } from "./records-fan-in-merge.ts";
-import { issueRsCursor, type RsCursorKind, resolveRsCursor } from "./rs-opaque-cursors.ts";
+import {
+  LINK_LIMIT,
+  type LinkTarget,
+  linksExpired,
+  linksToSwitched,
+  linkTargets,
+  type StreamCounter,
+  switchedKeys,
+  targetHeads,
+} from "./change-links.ts";
+import {
+  type ChangesPageLimits,
+  type ChangesStart,
+  type ChangesWindow,
+  type ChangesWindowRead,
+  changesWindowPage,
+  NARROW_CHANGE_WINDOW,
+  nextChangesStart,
+  parseChangesStart,
+  parseChangesWindow,
+  readChangesPage,
+  sameChangesStart,
+} from "./records-change-session.ts";
+import { CHANGES_SINCE_MALFORMED_MESSAGE, issueRsCursor, type RsCursorKind, resolveRsCursor } from "./rs-opaque-cursors.ts";
 import {
   assertExpansionInstanceAuthorized,
   assertNonEmptyJsonField,
-  assertRecordIdentity,
+  recordIdentityError,
   buildEffectiveFilter,
   type ExpandResult,
   invalidQueryError,
   normalizeExpandRequest,
   normalizePrimaryKey,
   parseIntegerValue,
+  rejectExpandWithChangesFeed,
+  rejectListOnlyParamsForChangesFeed,
 } from "./record-expand-helpers.ts";
 import {
   assertFieldPath,
@@ -152,6 +182,8 @@ import {
   passesTimeConstraint,
   rejectFiltersWithChangesFeed,
   type TimeConstraint,
+  parseDateValue as parseInstantValue,
+  parseTimeBound,
 } from "./record-filters.ts";
 import { sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
@@ -160,7 +192,11 @@ import {
   markRetainedSizeTopRowsStale,
   markRetainedSizeStreamDirty,
 } from "./retained-size-read-model.ts";
+import { reportInvalidRecordTime } from "./invalid-record-time.ts";
+import { EXPIRED_HISTORY_MESSAGE, erasedKeptFields, ownerDeleteHoldsKey, passedFiltersAtHorizon } from "./record-erasure.ts";
+import { erasePostgresRecordContent, eraseSqliteRecordContent } from "./stores/record-erasure-store.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
+import { sortInstant } from "./sort-instant.ts";
 import { createStorageBackend } from "./storage-backend.ts";
 import {
   assertCurrentStorageGeneration,
@@ -178,9 +214,8 @@ import {
 } from "./storage-utils.ts";
 import {
   ConnectorInstanceResolutionError,
-  makeDefaultAccountConnectorInstanceId,
 } from "./stores/connector-instance-store.ts";
-import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNamesOfScope } from "./readable-fields.ts";
+import { grantFieldNames, readableFieldNamesOfScope, ungrantedFieldsError } from "./readable-fields.ts";
 import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-store.ts";
 import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
@@ -227,6 +262,7 @@ interface RecordEnvelope {
   stream: string;
 }
 interface AttemptStreamFacts {
+  appendOnly?: boolean;
   consentTimeField?: string | null;
   cursorField?: string | null;
   eventTimeField?: string | null;
@@ -273,6 +309,7 @@ interface RecordIngestOptions {
 interface CurrentRecordRow {
   deleted: boolean | number;
   emitted_at: string | null;
+  erased_kept_fields?: string | null;
   record_json: string | null;
   version: number;
 }
@@ -281,10 +318,13 @@ interface VersionAllocationRow {
 }
 type DurableIngestOutcome =
   | { kind: "noop" }
+  | { kind: "conflict" }
   | { kind: "changed"; op: "delete" | "upsert"; selfHeal: boolean; version: number };
 interface RecordIngestOutcome {
   accepted: boolean;
   changed: boolean;
+  /** An append-only stream kept the record it already had; the data sent differs from it. */
+  conflict?: true;
   retainedSizeDelta?: {
     connectorId: string;
     connectorInstanceId: string;
@@ -347,9 +387,12 @@ interface StreamGrant {
   fields?: string[] | null;
   instance_ids?: string[];
   resources?: string[];
+  sort_field?: string;
   time_constraint?: TimeConstraint | null;
 }
 interface EffectiveReadScope {
+  // Delivery projection (requested fields). `eligibilityFields` decides whether a change is reported.
+  eligibilityFields: string[] | null;
   fields: string[] | null;
   resources: string[] | null;
   timeConstraint: TimeConstraint | null;
@@ -381,6 +424,7 @@ interface FetchVisibleRecordsArgs {
   cursorPosition: Required<LogicalPosition> | null;
   effective: EffectiveReadScope;
   limit: number;
+  keyOrder?: boolean;
   manifestStream: ManifestStream | null | undefined;
   manifestStreams: readonly unknown[];
   order: PageOrder;
@@ -397,7 +441,8 @@ export interface ResponseRecord {
   deleted?: boolean;
   deleted_at?: string | null;
   display_name?: string;
-  emitted_at: string;
+  // Absent only on a `left_query` removal, which has no time of its own.
+  emitted_at?: string;
   expanded?: Record<string, unknown>;
   id: string;
   instance_id?: string;
@@ -431,6 +476,7 @@ interface SnapshotRow {
   deleted: boolean | number;
   deleted_at: string | null;
   emitted_at: string;
+  erased_kept_fields?: string | null;
   record_json: string | null;
   version: number;
 }
@@ -439,17 +485,9 @@ interface RecordSnapshot {
   deleted: boolean;
   deleted_at: string | null;
   emitted_at: string;
+  /** Set when an owner's delete erased this version (record-erasure.ts). */
+  erasedKept: ReadonlySet<string> | null;
   record_key: string;
-  version: number;
-}
-interface ChangesSinceCursor {
-  /**
-   * `connector_instances.record_reset_generation` (decimal text) when the
-   * token was issued. Absent on `beginning` and on tokens issued before the
-   * epoch was added; an absent epoch is generation "0".
-   */
-  epoch?: string;
-  kind?: "changes_since";
   version: number;
 }
 interface ReadGrant {
@@ -465,10 +503,6 @@ interface ListResponse {
   next_changes_since?: string;
   next_cursor?: string;
   object: "list";
-}
-interface ChangeGroupRow {
-  latest_version: number;
-  record_key: string;
 }
 interface VersionCounterRow {
   changes_floor: number;
@@ -571,6 +605,8 @@ interface FanInOptions {
   // The authenticated caller (token kind, subject, client, grant) that fan-in
   // continuation tokens are bound to.
   cursorAuthority?: unknown;
+  // The handle this caller sees for each stored connection id. Lists order connections by it.
+  connectionHandles?: ReadonlyMap<string, string>;
   streamStore?: { listStreams: typeof listStreams };
   concurrency?: unknown;
   extraWarnings?: ReadWarning[];
@@ -631,19 +667,12 @@ interface ConnectorManifestRow {
   manifest: string | null;
 }
 type StoredManifest = ReadManifest & { connector_id?: unknown; connector_key?: unknown };
-type CodedReadError = Error & {
-  available_connections?: unknown[];
-  code: string;
-  param?: string;
-  retry_with?: string;
-};
 interface StorageBinding {
   connector_id?: string;
   connector_instance_id?: string;
 }
 interface ReadRequestBindingsArgs {
   grant: ReadGrant | null;
-  nativeProviderStorage?: boolean;
   ownerRead?: boolean;
   /** The person whose connections an owner read may span (server/person-scope.ts). */
   person: PersonScope;
@@ -681,15 +710,13 @@ interface LogicalPosition {
 }
 type PageOrder = "ASC" | "DESC";
 interface PaginationCursor {
-  after_version?: number;
   cursor_value?: unknown;
-  epoch?: unknown;
   order?: unknown;
+  key_order?: unknown;
   placementMode?: unknown;
   primary_key?: unknown;
   session?: unknown;
-  session_max_version?: number;
-  since_version?: number;
+  window?: unknown;
 }
 type FaultHook = (point: string, context: HookContext) => void;
 type AsyncFaultHook = (point: string, context: HookContext) => Promise<void> | void;
@@ -701,10 +728,12 @@ function buildEffectiveReadScope(
   requiredFields: string[] = []
 ): EffectiveReadScope {
   const effective = buildEffectiveFilter(streamGrant, requestParams, requiredFields);
+  const fields = Array.isArray(effective.fields)
+    ? effective.fields.filter((field): field is string => typeof field === "string")
+    : null;
   return {
-    fields: Array.isArray(effective.fields)
-      ? effective.fields.filter((field): field is string => typeof field === "string")
-      : null,
+    eligibilityFields: changeEligibilityFields(streamGrant, fields),
+    fields,
     resources: Array.isArray(effective.resources)
       ? effective.resources.filter((resource): resource is string => typeof resource === "string")
       : null,
@@ -1481,16 +1510,6 @@ function getPrunedRecordChangeCount(connectorInstanceId: string, stream: string,
 }
 
 /**
- * Encode a compound key to its canonical string form (minified JSON array or plain string)
- */
-export function encodeKey(key: unknown): string {
-  if (Array.isArray(key)) {
-    return JSON.stringify(key);
-  }
-  return String(key);
-}
-
-/**
  * Decode a canonical key string back to string|string[]
  */
 export function decodeKey(keyStr: string): string | string[] {
@@ -1839,6 +1858,9 @@ export async function ingestRecords(
   }
 }
 
+// Index maintenance runs for whichever connection wrote the batch, not for a signed-in person.
+const DERIVED_DELETE_SCOPE = systemScope("delete derived search rows for a connection's deleted records");
+
 /**
  * Runs each changed record's derived index maintenance. A failure is
  * deliberately NOT surfaced back onto `batch.outcomes`: those outcomes were
@@ -1857,7 +1879,34 @@ async function runDeferredRecordIndexes(
 ): Promise<void> {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  for (const { record, version } of batch.changedRecords) {
+  // Group neighboring delete work before each upsert. Do not reorder upserts
+  // or move them past deletes: the ordered lane can also carry a startup proof.
+  type Work = Array<(typeof batch.changedRecords)[number]>;
+  const units: Work[] = [];
+  const pendingDeletes = new Map<string, Work>();
+  const flushDeletes = () => {
+    for (const chunk of pendingDeletes.values()) units.push(chunk);
+    pendingDeletes.clear();
+  };
+  for (const entry of batch.changedRecords) {
+    if (!isPostgresStorageBackend() || entry.record.op !== "delete" || !Number.isSafeInteger(entry.version)) {
+      flushDeletes();
+      units.push([entry]);
+      continue;
+    }
+    const stream = entry.record.stream;
+    const chunk = pendingDeletes.get(stream) ?? [];
+    chunk.push(entry);
+    if (chunk.length >= 500) {
+      units.push(chunk);
+      pendingDeletes.delete(stream);
+    } else {
+      pendingDeletes.set(stream, chunk);
+    }
+  }
+  flushDeletes();
+  for (const unit of units) {
+    const { record, version } = unit[0]!;
     const { stream } = record;
     // Storage-lifecycle fence (server/storage-generation.ts), re-checked per
     // record: if storage closed/reinitialized partway through this batch's
@@ -1874,10 +1923,28 @@ async function runDeferredRecordIndexes(
     }
     try {
       // biome-ignore lint/performance/noAwaitInLoops: One connector instance's derived index repairs are intentionally ordered.
-      await withIndexWork(
-        () => maintainRecordIndexesWithinPermit(storageTarget, record, version, {}, scheduledGeneration),
-        scheduledGeneration
-      );
+      await withIndexWork(async () => {
+        if (unit.length === 1) {
+          return maintainRecordIndexesWithinPermit(storageTarget, record, version, {}, scheduledGeneration);
+        }
+        const { postgresDeleteCurrentDerivedRows } = await import("./postgres-search.ts");
+        const candidates = unit.map(({ record: item, version: plannedVersion }) => {
+          const recordKey = encodeKey(item.key);
+          maybeRecordIndexFault("after-lexical-index", { connectorId, connectorInstanceId, finalInputIndex: null, recordKey, stream });
+          maybeRecordIndexFault("after-semantic-index", { connectorId, connectorInstanceId, finalInputIndex: null, recordKey, stream });
+          return { recordKey, version: plannedVersion };
+        });
+        for (const candidate of candidates) {
+          await maybeIndexPublishPhase("before-publish-transaction", {
+            connectorInstanceId, expectedVersion: candidate.version, op: "delete", recordKey: candidate.recordKey, stream,
+          });
+        }
+        return withPostgresTransaction(async (client) => {
+          assertCurrentStorageGeneration(scheduledGeneration);
+          await lockConnectorManifestPublication(client, connectorId);
+          await postgresDeleteCurrentDerivedRows(DERIVED_DELETE_SCOPE, client, connectorInstanceId, stream, candidates);
+        }, { lockConnectorInstanceId: connectorInstanceId });
+      }, scheduledGeneration);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (isCurrentStorageGeneration(scheduledGeneration)) {
@@ -2103,10 +2170,17 @@ function toPostgresAttemptContext(context: AttemptContext | undefined) {
   }
   const streams: Record<
     string,
-    { consentTimeField?: string | null; cursorField?: string | null; eventTimeField?: string | null; primaryKey?: string[] }
+    {
+      appendOnly?: boolean;
+      consentTimeField?: string | null;
+      cursorField?: string | null;
+      eventTimeField?: string | null;
+      primaryKey?: string[];
+    }
   > = {};
   for (const [stream, facts] of Object.entries(context.streams)) {
     streams[stream] = {
+      ...(facts.appendOnly === undefined ? {} : { appendOnly: facts.appendOnly }),
       ...(facts.consentTimeField === undefined ? {} : { consentTimeField: facts.consentTimeField }),
       ...(facts.cursorField === undefined ? {} : { cursorField: facts.cursorField }),
       ...(facts.eventTimeField === undefined ? {} : { eventTimeField: facts.eventTimeField }),
@@ -2144,6 +2218,7 @@ function isRetainedSizeDelta(value: unknown): value is NonNullable<RecordIngestO
 function toRecordIngestOutcome(outcome: {
   accepted: boolean;
   changed: boolean;
+  conflict?: boolean;
   retainedSizeDelta?: RecordData;
   retainedSizeDeltaApplied?: boolean;
   self_healed?: boolean;
@@ -2152,6 +2227,7 @@ function toRecordIngestOutcome(outcome: {
   return {
     accepted: outcome.accepted,
     changed: outcome.changed,
+    ...(outcome.conflict ? { conflict: true } : {}),
     ...(isRetainedSizeDelta(outcome.retainedSizeDelta) ? { retainedSizeDelta: outcome.retainedSizeDelta } : {}),
     ...(outcome.retainedSizeDeltaApplied ? { retainedSizeDeltaApplied: true } : {}),
     ...(typeof outcome.self_healed === "boolean" ? { self_healed: outcome.self_healed } : {}),
@@ -2349,10 +2425,24 @@ async function ingestSqliteRecord(
   // unavailable we fall back to the legacy `data.id` check so identity is never
   // silently unvalidated for the common `["id"]` case.
   const attemptStreamFacts = options.attemptContext?.streams?.[stream] ?? null;
+  let appendOnly: boolean;
+  let consentTimeField: string | null | undefined;
+  let primaryKey: unknown;
   if (options.attemptContext) {
-    assertRecordIdentity(attemptStreamFacts?.primaryKey ?? [], key, data);
+    primaryKey = attemptStreamFacts?.primaryKey ?? [];
+    appendOnly = attemptStreamFacts?.appendOnly === true;
+    consentTimeField = attemptStreamFacts?.consentTimeField;
   } else {
-    validateRecordIdentity({ connectorId, data, key, stream });
+    const declared = getDeclaredStream(connectorId, stream);
+    primaryKey = normalizePrimaryKey(declared?.primary_key);
+    appendOnly = isAppendOnlyStream(declared);
+    consentTimeField = declared?.consent_time_field;
+  }
+  // Raised inside the write below, after it has seen whether the owner deleted this key: a copy of an owner-deleted
+  // record is ignored, not refused.
+  const identityError = recordIdentityError(primaryKey, key, data);
+  if (op !== "delete" && !identityError) {
+    reportInvalidRecordTime({ connectorId, data, field: consentTimeField, recordKey, stream });
   }
 
   const effectiveEmittedAt = emitted_at || nowIso();
@@ -2363,7 +2453,7 @@ async function ingestSqliteRecord(
   // semantic_time); computed unconditionally for a simpler, branch-free bind
   // below — the delete path does not write it.
   const semanticTime =
-    op === "delete" ? SEMANTIC_TIME_UNKNOWN : computeIngestSemanticTime(connectorId, stream, data, attemptStreamFacts);
+    op === "delete" || identityError ? SEMANTIC_TIME_UNKNOWN : computeIngestSemanticTime(connectorId, stream, data, attemptStreamFacts);
   const changeHistoryLimit = getChangeHistoryLimit();
 
   // Durable mutation unit: returns the operation outcome so derived index
@@ -2386,7 +2476,30 @@ async function ingestSqliteRecord(
       recordKey,
     ]);
 
+    if (op !== "delete" && ownerDeleteHoldsKey(current)) {
+      return finishDurableOutcome({ kind: "noop" });
+    }
+    if (identityError) {
+      throw identityError;
+    }
     if (op === "delete" && (!current || current.deleted)) {
+      return finishDurableOutcome({ kind: "noop" });
+    }
+
+    // The stored record of an append-only stream stays as it is: no version and no change-history row, so neither the
+    // changed-write path nor the re-anchoring below applies.
+    if (appendOnly && op !== "delete" && current && !current.deleted) {
+      if (!sameRecordData(current.record_json, recordJson)) {
+        return finishDurableOutcome({ kind: "conflict" });
+      }
+      if (options.attemptContext) {
+        exec(referenceQueries.recordsIngestRepairCurrentDerivedFacts, [
+          semanticTime,
+          connectorInstanceId,
+          stream,
+          recordKey,
+        ]);
+      }
       return finishDurableOutcome({ kind: "noop" });
     }
 
@@ -2493,6 +2606,9 @@ async function ingestSqliteRecord(
 
   if (outcome.kind === "noop") {
     return { accepted: true, changed: false };
+  }
+  if (outcome.kind === "conflict") {
+    return { accepted: true, changed: false, conflict: true };
   }
 
   // Derived index maintenance is scheduled after the durable commit but is
@@ -2932,15 +3048,52 @@ async function maintainRecordIndexesWithinPermit(
         assertCurrentStorageGeneration(generation);
         // Match repair's instance -> publication -> derived DML order, including deletes.
         await lockConnectorManifestPublication(client, connectorId);
-        const current = await client.query<{ version: string | number; deleted: boolean }>(
-          `SELECT version, deleted FROM records
-          WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3
-          FOR UPDATE`,
-          [connectorInstanceId, stream, recordKey]
+        // Reuse the existing locked read to capture an exact next prefix.
+        // The ordered lane can publish that prefix even if later, distinct
+        // canonical records committed already; startup still sees their debt.
+        const current = await client.query<{
+          version: string;
+          deleted: boolean;
+          verifiedVersion: string | null;
+          verifiedDirtyRevision: string | null;
+          scopeVersion: string | null;
+          scopeDirtyRevision: string | null;
+        }>(
+          `SELECT r.version::text AS version, r.deleted, carry.*
+             FROM records r
+             LEFT JOIN LATERAL (
+               SELECT r.version::text AS "verifiedVersion",
+                      (m.verified_dirty_revision + 1)::text AS "verifiedDirtyRevision",
+                      v.max_version::text AS "scopeVersion", d.revision::text AS "scopeDirtyRevision"
+                 FROM semantic_search_meta m
+                 JOIN version_counter v USING (connector_instance_id, stream)
+                 JOIN search_index_dirty d USING (connector_instance_id, stream)
+                WHERE $4::boolean AND m.connector_instance_id = r.connector_instance_id AND m.stream = r.stream
+                  AND m.verified_through_version = r.version - 1
+                  AND m.verified_dirty_revision >= 0 AND m.verified_dirty_revision < d.revision
+                  AND v.max_version >= r.version AND d.needs_full_check = 0
+                  AND d.revision - m.verified_dirty_revision = v.max_version - m.verified_through_version
+                  AND NOT EXISTS (SELECT 1 FROM semantic_search_backfill_progress s
+                                  WHERE s.connector_instance_id = r.connector_instance_id AND s.stream = r.stream)
+                FOR UPDATE OF m
+             ) carry ON TRUE
+            WHERE r.connector_instance_id = $1 AND r.stream = $2 AND r.record_key = $3
+            FOR UPDATE OF r`,
+          [connectorInstanceId, stream, recordKey, op !== "delete" && !!computedSemantic && Number.isSafeInteger(expectedVersion)]
         );
-        if (!isRecordStillCurrent(current.rows[0], expectedVersion, op)) {
+        const selected = current.rows[0];
+        if (!isRecordStillCurrent(selected, expectedVersion, op)) {
           return;
         }
+        const startupProof = selected?.verifiedVersion === String(expectedVersion) &&
+          selected.verifiedDirtyRevision !== null && selected.scopeVersion !== null && selected.scopeDirtyRevision !== null
+          ? {
+              verifiedVersion: selected.verifiedVersion,
+              verifiedDirtyRevision: selected.verifiedDirtyRevision,
+              scopeVersion: selected.scopeVersion,
+              scopeDirtyRevision: selected.scopeDirtyRevision,
+            }
+          : undefined;
         if (op === "delete") {
           await lexicalModule.applyLexicalDeleteWithClient(client, { connectorInstanceId, recordKey, stream });
           await semanticModule.applySemanticDeleteWithClient(client, { connectorInstanceId, recordKey, stream });
@@ -2962,6 +3115,7 @@ async function maintainRecordIndexesWithinPermit(
             connectorInstanceId,
             recordKey,
             stream,
+            startupProof,
           });
         }
       },
@@ -3144,7 +3298,7 @@ function coerceComparableValue(
   }
 
   if (only === "string" && (fieldSchema?.format === "date" || fieldSchema?.format === "date-time")) {
-    return coerceStrictOrNull(parseDateValue(value), strict, `Invalid date value for '${String(value)}'`);
+    return coerceStrictOrNull(parseInstantValue(value), strict, `Invalid date value for '${String(value)}'`);
   }
 
   return String(value);
@@ -3371,7 +3525,25 @@ function compareLogicalPositions(
 // A cursor value counts as "missing" when null/undefined or the empty string,
 // matching the SQL missing-value bucket.
 function isMissingCursorValue(value: unknown): boolean {
-  return value === null || value === "";
+  return value === null || value === undefined || value === "";
+}
+
+/** Whether the stream's cursor_field holds dates or date-times, which sort as the day or instant they name. */
+function cursorFieldIsInstant(manifestStream: ManifestStream | null | undefined): boolean {
+  const schema = manifestStream?.cursor_field ? getFieldSchema(manifestStream, manifestStream.cursor_field) : null;
+  if (!schema || (schema.format !== "date" && schema.format !== "date-time")) {
+    return false;
+  }
+  const types = nonNullSchemaTypes(schema);
+  return types.size === 1 && types.has("string");
+}
+
+/** The value a record sorts by; null puts it after every record that has one, in both directions. */
+function cursorSortKey(manifestStream: ManifestStream | null | undefined, value: unknown): unknown {
+  if (isMissingCursorValue(value)) {
+    return null;
+  }
+  return cursorFieldIsInstant(manifestStream) ? (sortInstant(value) ?? null) : value;
 }
 
 function compareCursorField(
@@ -3385,14 +3557,15 @@ function compareCursorField(
     return 0;
   }
 
-  const leftMissing = isMissingCursorValue(left?.cursor_value);
-  const rightMissing = isMissingCursorValue(right?.cursor_value);
-  if (leftMissing !== rightMissing) {
-    return leftMissing ? 1 : -1;
+  const leftKey = cursorSortKey(manifestStream, left?.cursor_value);
+  const rightKey = cursorSortKey(manifestStream, right?.cursor_value);
+  if ((leftKey === null) !== (rightKey === null)) {
+    return leftKey === null ? 1 : -1;
   }
-  if (!(leftMissing || rightMissing)) {
-    const fieldSchema = getFieldSchema(manifestStream, cursorField);
-    const cmp = compareComparableValues(left?.cursor_value, right?.cursor_value, fieldSchema);
+  if (leftKey !== null) {
+    const cmp = cursorFieldIsInstant(manifestStream)
+      ? compareSqliteSqlValues(leftKey, rightKey)
+      : compareComparableValues(leftKey, rightKey, getFieldSchema(manifestStream, cursorField));
     if (cmp !== 0) {
       return cmp * direction;
     }
@@ -3489,13 +3662,14 @@ function normalizePaginationCursor(
 
 function validateTopLevelQueryParams(
   requestParams: RequestParams,
-  manifestStream: ManifestStream | null = null
+  manifestStream: ManifestStream | null = null,
+  grantStream?: StreamGrant | null
 ): { direction: PageOrder; field: string } | null {
   validateReadQueryKeys("records", requestParams);
   validateConnectionAlias(requestParams);
   validateCountKind(requestParams.count);
   validateWindowKind(requestParams.window);
-  return validateCanonicalSort(requestParams.sort, manifestStream);
+  return validateCanonicalSort(requestParams.sort, manifestStream, grantStream);
 }
 
 /**
@@ -3534,22 +3708,6 @@ function validateWindowKind(value: unknown): void {
   }
 }
 
-function rejectListOnlyParamsForChangesFeed(requestParams: RequestParams): void {
-  const unsupported: string[] = [];
-  for (const key of ["sort", "count", "order", "window"]) {
-    if (!isNullish(requestParams[key]) && requestParams[key] !== "") {
-      unsupported.push(key);
-    }
-  }
-  if (!unsupported.length) {
-    return;
-  }
-  throw invalidQueryError(
-    `${unsupported.join(", ")} ${unsupported.length === 1 ? "is" : "are"} not supported with changes_since`,
-    "invalid_request"
-  );
-}
-
 /**
  * Validate the canonical `sort` parameter against the manifest stream's
  * declared cursor field, and return the resolved direction the runtime
@@ -3579,7 +3737,8 @@ function rejectListOnlyParamsForChangesFeed(requestParams: RequestParams): void 
  */
 function validateCanonicalSort(
   value: unknown,
-  manifestStream: ManifestStream | null | undefined
+  manifestStream: ManifestStream | null | undefined,
+  grantStream?: StreamGrant | null
 ): { direction: PageOrder; field: string } | null {
   if (isNullish(value) || value === "") {
     return null;
@@ -3592,7 +3751,7 @@ function validateCanonicalSort(
   if (entries.length === 0) {
     return null;
   }
-  const cursorField = manifestStream?.cursor_field || null;
+  const cursorField = frozenSortField(manifestStream, grantStream);
   const sortableFields = cursorField ? new Set([cursorField]) : new Set<string>();
   let resolved: { direction: PageOrder; field: string } | null = null;
   for (const entry of entries) {
@@ -3878,10 +4037,18 @@ function sqliteTopLevelJsonExpr(field: string): string {
   return sqliteRecordJsonTextExpression(field);
 }
 
+function requireTimeBound(bound: string): { key: bigint; digits: string } {
+  const read = parseTimeBound(bound);
+  if (read === null) {
+    throw Object.assign(new Error("Grant time_constraint is malformed"), { code: "grant_invalid" });
+  }
+  return read;
+}
+
 function appendSqliteGrantTimeConstraint(
   whereParts: string[],
   whereBinds: BindValue[],
-  effective: EffectiveReadScope,
+  effective: Pick<EffectiveReadScope, "timeConstraint">,
   placeholder: (index: number) => string = () => "?",
 ): void {
   const constraint = effective.timeConstraint;
@@ -3891,21 +4058,28 @@ function appendSqliteGrantTimeConstraint(
 
   const timeExpr = sqliteTopLevelJsonExpr(constraint.field);
   const path = jsonPathForTopLevelField(constraint.field).replace(/'/g, "''");
-  const julianExpr = `julianday(${timeExpr})`;
-  whereParts.push(`json_type(record_json, '${path}') = 'text'`);
-  whereParts.push(`${julianExpr} IS NOT NULL`);
-  if (constraint.since !== undefined) {
-    whereParts.push(`${julianExpr} >= julianday(${placeholder(whereBinds.push(constraint.since))})`);
-  }
-  if (constraint.until !== undefined) {
-    whereParts.push(`${julianExpr} < julianday(${placeholder(whereBinds.push(constraint.until))})`);
-  }
+  // Compared as instant keys, read by the shared reader (see `pdpp_instant_key` in db.ts), the way Postgres reads them.
+  const instantExpr = `pdpp_instant_key(${timeExpr}, ${constraint.type ? `'${constraint.type}'` : "NULL"})`;
+  whereParts.push(`json_type(record_json, '${path}') IN ('text', 'integer', 'real')`);
+  whereParts.push(`${instantExpr} IS NOT NULL`);
+  // Only a bound with digits below a millisecond needs them compared: `(key, digits)` against its own pair.
+  const compare = (operator: ">=" | "<", bound: string) => {
+    const { key, digits } = requireTimeBound(bound);
+    const keyAt = placeholder(whereBinds.push(key));
+    whereParts.push(
+      digits === ""
+        ? `${instantExpr} ${operator} ${keyAt}`
+        : `(${instantExpr}, pdpp_instant_digits(${timeExpr})) ${operator} (${keyAt}, ${placeholder(whereBinds.push(digits))})`
+    );
+  };
+  if (constraint.since !== undefined) compare(">=", constraint.since);
+  if (constraint.until !== undefined) compare("<", constraint.until);
 }
 
 export function appendSqliteGrantVisibilityClauses(
   whereParts: string[],
   whereBinds: BindValue[],
-  effective: EffectiveReadScope,
+  effective: Omit<EffectiveReadScope, "eligibilityFields" | "fields">,
   placeholder: (index: number) => string = () => "?",
 ): void {
   appendSqliteGrantTimeConstraint(whereParts, whereBinds, effective, placeholder);
@@ -3970,13 +4144,26 @@ function logSqlFallbackOnce(connectorId: string, stream: string, reason: string)
 }
 
 // SQLite list-order invariant. SQL ordering, continuation and fan-in ranking
-// all consume these same terms: missing bucket, normalized cursor, full typed
-// primary key, then (for changes) encoded identity as a final tie-break.
+// all consume these same terms: missing bucket, normalized cursor, then full
+// typed primary key.
 function sqliteRecordOrder(
-  manifestStream: ManifestStream | null | undefined,
-  order: PageOrder,
-  source: "changes" | "records" = "records"
+  manifestStream: ManifestStream | null | undefined, order: PageOrder, keyOrder = false
 ) {
+  if (keyOrder) {
+    const compare = (left: LogicalPosition | null | undefined, right: LogicalPosition | null | undefined) =>
+      compareSqliteSqlValues(left?.primary_key?.[0], right?.primary_key?.[0]) * (order === "ASC" ? 1 : -1);
+    return {
+      primaryKeyColumns: ["record_key"],
+      sortAtSql: undefined,
+      orderByParts: [`record_key COLLATE BINARY ${order}`],
+      compare,
+      compareSortValue: () => 0,
+      seek(position: LogicalPosition): { binds: BindValue[]; sql: string } {
+        return { binds: [asSqliteBindValue(position.primary_key?.[0])],
+          sql: `AND record_key COLLATE BINARY ${order === "ASC" ? ">" : "<"} ?` };
+      },
+    };
+  }
   const fields = normalizePrimaryKey(manifestStream?.primary_key);
   if (!fields.length) {
     throw new Error("[records] manifest primary_key is required");
@@ -3991,53 +4178,57 @@ function sqliteRecordOrder(
     }
     const path = jsonPathForTopLevelField(field).replace(/'/g, "''");
     // Match buildRecordSortPosition: omitted fields use the envelope key;
-    // explicit JSON null remains null. Tombstones always use the key.
-    return `CASE WHEN deleted = 1 OR json_type(record_json, '${path}') IS NULL THEN ${key} ELSE ${jsonExtractExpr(field)} END`;
+    // explicit JSON null remains null.
+    return `CASE WHEN json_type(record_json, '${path}') IS NULL THEN ${key} ELSE ${jsonExtractExpr(field)} END`;
   });
   const terms: Array<{
     sql: string;
     order: PageOrder;
-    value: (position: SqlitePosition | null | undefined) => unknown;
+    value: (position: LogicalPosition | null | undefined) => unknown;
   }> = [];
   if (manifestStream?.cursor_field) {
-    const cursor = source === "changes" ? "__cv" : jsonExtractExpr(manifestStream.cursor_field);
+    const cursor = cursorFieldIsInstant(manifestStream) ? "sort_at" : jsonExtractExpr(manifestStream.cursor_field);
     const missing = `(${cursor} IS NULL OR ${cursor} = '')`;
     terms.push(
       {
         sql: `CASE WHEN ${missing} THEN 1 ELSE 0 END`,
         order: "ASC",
-        value: (position) => (isMissingCursorValue(position?.cursor_value ?? null) ? 1 : 0),
+        value: (position) => (cursorSortKey(manifestStream, position?.cursor_value) === null ? 1 : 0),
       },
       {
         sql: `CASE WHEN ${missing} THEN NULL ELSE ${cursor} END`,
         order,
-        value: (position) => (isMissingCursorValue(position?.cursor_value ?? null) ? null : position?.cursor_value),
+        value: (position) => cursorSortKey(manifestStream, position?.cursor_value),
       }
     );
   }
+  // The date key costs a call into JavaScript and the terms name it five times, so the page reads it as a column.
+  const sortAtSql =
+    manifestStream?.cursor_field && cursorFieldIsInstant(manifestStream)
+      ? `pdpp_sort_instant(${jsonExtractExpr(manifestStream.cursor_field)})`
+      : undefined;
+  const sortValueTerms = [...terms];
   primaryKeyColumns.forEach((column, index) => {
-    terms.push({
-      sql: source === "changes" ? `__pk_${index}` : column,
-      order,
-      value: (position) => position?.primary_key?.[index] ?? null,
-    });
+    terms.push({ sql: column, order, value: (position) => position?.primary_key?.[index] ?? null });
   });
-  if (source === "changes") {
-    terms.push({ sql: "record_key", order, value: (position) => position?.record_key ?? null });
-  }
-  return {
-    primaryKeyColumns,
-    orderByParts: terms.map((term) => `${term.sql} ${term.order}`),
-    compare(left: SqlitePosition | null | undefined, right: SqlitePosition | null | undefined): number {
-      for (const term of terms) {
+  const compareBy =
+    (by: typeof terms) =>
+    (left: LogicalPosition | null | undefined, right: LogicalPosition | null | undefined): number => {
+      for (const term of by) {
         const cmp = compareSqliteSqlValues(term.value(left), term.value(right));
         if (cmp) {
           return cmp * (term.order === "ASC" ? 1 : -1);
         }
       }
       return 0;
-    },
-    seek(position: SqlitePosition): { binds: BindValue[]; sql: string } {
+    };
+  return {
+    primaryKeyColumns,
+    sortAtSql,
+    orderByParts: terms.map((term) => `${term.sql} ${term.order}`),
+    compare: compareBy(terms),
+    compareSortValue: compareBy(sortValueTerms),
+    seek(position: LogicalPosition): { binds: BindValue[]; sql: string } {
       const binds: BindValue[] = [];
       const branches = terms.map((term, index) => {
         const equal = terms.slice(0, index).map((prefix) => {
@@ -4151,6 +4342,8 @@ interface PaginatedSqlParts {
   seekBinds: BindValue[];
   seekSql: string;
   selectParts: string[];
+  /** The date key the order and the seek name as `sort_at`; undefined when the stream does not sort by a date. */
+  sortAtSql: string | undefined;
   whereBinds: BindValue[];
   whereParts: string[];
 }
@@ -4161,9 +4354,10 @@ function buildPaginatedSqlParts(
   manifestStream: ManifestStream | null | undefined,
   effective: EffectiveReadScope,
   cursorPosition: Required<LogicalPosition> | null,
-  order: PageOrder
+  order: PageOrder,
+  keyOrder = false
 ): PaginatedSqlParts {
-  const ordering = sqliteRecordOrder(manifestStream, order);
+  const ordering = sqliteRecordOrder(manifestStream, order, keyOrder);
   const selectParts = ["record_key", "record_json", "emitted_at"];
 
   const { whereBinds, whereParts } = sqliteRecordPageScope(connectorInstanceId, stream, effective);
@@ -4176,7 +4370,7 @@ function buildPaginatedSqlParts(
     seekBinds.push(...seek.binds);
   }
 
-  return { orderByParts: ordering.orderByParts, seekBinds, seekSql, selectParts, whereBinds, whereParts };
+  return { orderByParts: ordering.orderByParts, seekBinds, seekSql, selectParts, sortAtSql: ordering.sortAtSql, whereBinds, whereParts };
 }
 
 function sqliteRecordPageScope(connectorInstanceId: string, stream: string, effective: EffectiveReadScope) {
@@ -4236,7 +4430,7 @@ function placementPasses(cursorPosition: Required<LogicalPosition> | null, order
 function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
   const {
     connectorId, connectorInstanceId, browsePlacement, browseText, stream, effective, manifestStream,
-    manifestStreams, compiledFilters = [], cursorPosition, limit, order,
+    manifestStreams, compiledFilters = [], cursorPosition, limit, order, keyOrder = false,
   } = args;
   // Graceful per-stream fallback for manifests whose cursor_field is not
   // compatible with the SQL sort path. Registration-time validation catches
@@ -4245,7 +4439,7 @@ function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMo
   // critical browsing working rather than 500-ing. Placement order does not
   // sort by the cursor field, so it never needs the fallback.
   const sqlSupport = classifyCursorFieldSqlSupport(manifestStream);
-  if (!(browsePlacement || sqlSupport.supported)) {
+  if (!(keyOrder || browsePlacement || sqlSupport.supported)) {
     logSqlFallbackOnce(connectorId, stream, sqlSupport.reason ?? "unsupported cursor field");
     return fetchVisibleRecordRowsInMemory({
       browseText: browseText === true,
@@ -4264,7 +4458,7 @@ function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMo
 
   const paginated = browsePlacement
     ? undefined
-    : buildPaginatedSqlParts(connectorInstanceId, stream, manifestStream, effective, cursorPosition, order);
+    : buildPaginatedSqlParts(connectorInstanceId, stream, manifestStream, effective, cursorPosition, order, keyOrder);
   const { whereBinds, whereParts } = paginated ?? sqliteRecordPageScope(connectorInstanceId, stream, effective);
   const passes: SqlitePagePass[] = paginated
     ? [{
@@ -4273,7 +4467,8 @@ function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMo
           emitted_at: row.emitted_at,
           rawData,
           record_key: row.record_key,
-          sortPosition: buildRecordSortPosition(rawData, row.record_key, manifestStream),
+          sortPosition: keyOrder ? { cursor_value: null, primary_key: [row.record_key] }
+            : buildRecordSortPosition(rawData, row.record_key, manifestStream),
         }),
         seekBinds: paginated.seekBinds,
         seekSql: paginated.seekSql,
@@ -4294,10 +4489,13 @@ function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMo
   let scanned = 0;
 
   for (const pass of passes) {
+    const columns = pass.selectParts.join(", ");
+    const sortAt = paginated?.sortAtSql ? `, ${paginated.sortAtSql} AS sort_at` : "";
+    const visible = `SELECT ${columns}${sortAt} FROM records WHERE ${whereParts.join(" AND ")}`;
+    // LIMIT -1 keeps the inner SELECT apart: SQLite would merge it into the outer one and compute `sort_at` at each use.
     const sql = `
-      SELECT ${pass.selectParts.join(", ")}
-      FROM records
-      WHERE ${whereParts.join(" AND ")} ${pass.seekSql}
+      ${sortAt ? `SELECT ${columns} FROM (${visible} LIMIT -1) WHERE 1` : visible}
+      ${pass.seekSql}
       ORDER BY ${pass.orderByParts.join(", ")}
       LIMIT ?
     `;
@@ -4689,37 +4887,26 @@ function isVisibleSnapshot(snapshot: RecordSnapshot | null, effective: Effective
   return true;
 }
 
-function parseChangesSinceCursor(str: string): ChangesSinceCursor | null {
+function parseChangesSinceCursor(str: string): ChangesStart {
   if (str === "beginning") {
-    return { version: 0 };
+    return { since: 0 };
   }
   const decoded = decodeCursor(str);
-  if (!decoded) {
-    return null;
-  }
-  if (!decoded.kind) {
-    return typeof decoded.version === "number" && Number.isInteger(decoded.version)
-      ? { version: decoded.version }
+  // PostgreSQL wrote `{ v, e }` before both databases shared this reader; a held sync token of that form still works.
+  const start =
+    decoded && (decoded.kind === undefined || decoded.kind === "changes_since")
+      ? parseChangesStart({
+          epoch: decoded.epoch ?? decoded.e,
+          retell: decoded.retell,
+          since: decoded.version ?? decoded.v,
+          targets: decoded.targets,
+        })
       : null;
+  if (!start) {
+    throw codedError(CHANGES_SINCE_MALFORMED_MESSAGE, "invalid_cursor");
   }
-  if (decoded.kind !== "changes_since" || typeof decoded.version !== "number" || !Number.isInteger(decoded.version)) {
-    return null;
-  }
-  if (decoded.epoch === undefined) {
-    return { kind: "changes_since", version: decoded.version };
-  }
-  return typeof decoded.epoch === "string"
-    ? { epoch: decoded.epoch, kind: "changes_since", version: decoded.version }
-    : null;
+  return start;
 }
-
-// Self-teaching error message: when a caller passes something other than the
-// two legal forms (the `beginning` bootstrap sentinel or a `next_changes_since`
-// value returned by a prior changes-feed response), name both forms so the
-// caller can correct the request without reading the spec. Common cold-start
-// mistake: passing an ISO timestamp like `2024-01-01T00:00:00Z`.
-const CHANGES_SINCE_MALFORMED_MESSAGE =
-  "Malformed changes_since cursor; pass `beginning` to bootstrap or the `next_changes_since` value returned by a prior /v1/streams/{stream}/records response";
 
 function parsePageCursor(str: string): PaginationCursor | null {
   const decoded = decodeCursor(str);
@@ -4732,40 +4919,26 @@ function parsePageCursor(str: string): PaginationCursor | null {
   return decoded;
 }
 
-function encodeRecordsPageCursor(position: LogicalPosition | null | undefined, order: PageOrder, placementMode?: PlacementMode): string {
+function encodeRecordsPageCursor(
+  position: LogicalPosition | null | undefined, order: PageOrder, placementMode?: PlacementMode, keyOrder = false
+): string {
   return encodeCursor({
     cursor_value: position?.cursor_value ?? null,
     kind: "page",
     order,
+    ...(keyOrder && { key_order: true }),
     ...(placementMode && { placementMode }),
     primary_key: position?.primary_key || [],
     session: "records",
   });
 }
 
-function encodeChangesPageCursor({
-  sinceVersion,
-  afterVersion,
-  sessionMaxVersion,
-  epoch,
-}: {
-  afterVersion: number;
-  epoch: string;
-  sessionMaxVersion: number;
-  sinceVersion: number;
-}): string {
-  return encodeCursor({
-    after_version: afterVersion,
-    epoch,
-    kind: "page",
-    session: "changes",
-    session_max_version: sessionMaxVersion,
-    since_version: sinceVersion,
-  });
+function encodeChangesPageCursor(window: ChangesWindow): string {
+  return encodeCursor({ kind: "page", session: "changes", window });
 }
 
-function encodeChangesSinceCursor(version: number, epoch: string): string {
-  return encodeCursor({ epoch, kind: "changes_since", version });
+function encodeChangesSinceCursor({ epoch, retell, since, targets }: ChangesStart): string {
+  return encodeCursor({ epoch, kind: "changes_since", retell, targets, version: since });
 }
 
 function getSnapshotAtVersion(
@@ -4793,6 +4966,7 @@ function getSnapshotAtVersion(
     deleted: !!row.deleted,
     deleted_at: row.deleted_at,
     emitted_at: row.emitted_at,
+    erasedKept: erasedKeptFields(row.erased_kept_fields),
     record_key: recordKey,
     version: row.version,
   };
@@ -4883,33 +5057,16 @@ function readRecordResetGeneration(connectorInstanceId: string): string {
   return String(row?.reset_generation ?? "0");
 }
 
-interface ValidatedChangeVersions {
-  effectiveSessionMaxVersion: number;
-  epoch: string;
-  verifiedAfterVersion: number;
-  verifiedSinceVersion: number;
-}
-
-function validateChangesSinceVersions(
-  changesSince: ChangesSinceCursor | null,
-  paginationCursor: PaginationCursor | null,
+/**
+ * Check one connection's change window against its stream's history inside the caller's transaction. `sessionMax` is
+ * null when a session starts, whose horizon is the returned head, and the frozen horizon on a continued page.
+ */
+function validateSqliteChangesWindow(
   connectorInstanceId: string,
-  stream: string
-): ValidatedChangeVersions {
-  const changesCursor = paginationCursor?.session === "changes" ? paginationCursor : null;
-  const sinceVersion = changesSince === null ? (changesCursor?.since_version ?? null) : changesSince.version;
-  const afterVersion = changesSince === null ? (changesCursor?.after_version ?? null) : changesSince.version;
-  const sessionMaxVersion = changesSince === null ? (changesCursor?.session_max_version ?? null) : null;
-
-  if (
-    typeof sinceVersion !== "number" ||
-    !Number.isInteger(sinceVersion) ||
-    typeof afterVersion !== "number" ||
-    !Number.isInteger(afterVersion)
-  ) {
-    throw codedError(CHANGES_SINCE_MALFORMED_MESSAGE, "invalid_cursor");
-  }
-
+  stream: string,
+  window: { epoch?: string | undefined; sessionMax: number | null; since: number }
+): { epoch: string; head: number } {
+  const { since, sessionMax } = window;
   // A bulk reset deletes the stream's records, history and version counter in
   // one transaction and advances the connection's reset generation in that
   // same transaction, so versions can be reissued afterwards. A token (or page
@@ -4917,154 +5074,66 @@ function validateChangesSinceVersions(
   // that no longer exists and must not be replayed against the new one.
   // `beginning` and version-0 tokens hold no consumer state and stay valid.
   const epoch = readRecordResetGeneration(connectorInstanceId);
-  const tokenEpoch = changesSince === null ? changesCursor?.epoch : changesSince.epoch;
-  if (tokenEpoch !== undefined && typeof tokenEpoch !== "string") {
-    throw codedError(CHANGES_SINCE_MALFORMED_MESSAGE, "invalid_cursor");
-  }
-  const tokenHoldsNoState = changesSince !== null && changesSince.version === 0;
-  if (!tokenHoldsNoState && (tokenEpoch ?? "0") !== epoch) {
+  const holdsNoState = sessionMax === null && since === 0;
+  if (!holdsNoState && (window.epoch ?? "0") !== epoch) {
     throw codedError("changes_since cursor predates a stream reset; full re-sync required", "cursor_expired");
   }
-
-  const vcRow = getOne<VersionCounterRow>(referenceQueries.recordsIngestGetVersionCounter, [
+  const counter = getOne<VersionCounterRow>(referenceQueries.recordsIngestGetVersionCounter, [
     connectorInstanceId,
     stream,
   ]);
-  const currentMaxVersion = vcRow ? vcRow.max_version : 0;
-  const effectiveSessionMaxVersion = changesSince ? currentMaxVersion : sessionMaxVersion;
-  if (typeof effectiveSessionMaxVersion !== "number" || !Number.isInteger(effectiveSessionMaxVersion)) {
-    throw codedError(CHANGES_SINCE_MALFORMED_MESSAGE, "invalid_cursor");
-  }
-
+  const head = counter?.max_version ?? 0;
   // `changes_floor` is the horizon below which history was pruned or compacted:
   // a cursor at or above it can resolve every key's snapshot, one below it would
   // get its deletions silently suppressed. (MIN(version) cannot say so: a cold
   // key's anchor pins it near 1.) `beginning` needs no predecessor and stays
-  // valid as the recovery request. A continued page is read at
-  // `session_max_version`; once the horizon passes that snapshot the session
-  // expires rather than serve an incomplete page.
-  const changesFloor = vcRow?.changes_floor ?? 0;
-  const belowFloor = sinceVersion > 0 && sinceVersion < changesFloor;
-  const sessionSnapshotPruned = changesSince === null && effectiveSessionMaxVersion < changesFloor;
-  if (belowFloor || sessionSnapshotPruned) {
-    throw codedError("changes_since cursor predates pruned change history; full re-sync required", "cursor_expired");
+  // valid as the recovery request. A continued page is read at its frozen
+  // horizon; once the floor passes it the session expires rather than serve an
+  // incomplete page.
+  const floor = counter?.changes_floor ?? 0;
+  if ((since > 0 && since < floor) || (sessionMax !== null && sessionMax < floor)) {
+    throw codedError(EXPIRED_HISTORY_MESSAGE, "cursor_expired");
   }
   // The counter only grows within a generation, so a token or page cursor past
   // the head names versions this database never issued, as after restoring an
   // older backup. Answering it would return an empty page and a token at the
   // older head, which cannot tell the client to drop what it learned after it.
-  if (Math.max(sinceVersion, afterVersion, effectiveSessionMaxVersion) > currentMaxVersion) {
+  if (Math.max(since, sessionMax ?? 0) > head) {
     throw codedError("changes_since cursor is ahead of the stream's history; full re-sync required", "cursor_expired");
   }
-
-  return { effectiveSessionMaxVersion, epoch, verifiedAfterVersion: afterVersion, verifiedSinceVersion: sinceVersion };
+  return { epoch, head };
 }
 
-function fetchChangeGroupBatch(
+/**
+ * What one changed record looks like to this read between `since` and `candidate.version`, or null when the read may
+ * not learn of the change. `retell` returns the current state even when its projection is what the caller last saw.
+ */
+function resolveChangedRecord(
+  candidate: { key: string; retell: boolean; version: number },
   connectorInstanceId: string,
   stream: string,
-  pageAfterVersion: number,
-  effectiveSessionMaxVersion: number,
-  batchSize: number
-): ChangeGroupRow[] {
-  const changeGroups: ChangeGroupRow[] = [];
-  for (const row of iterate<ChangeGroupRow>(referenceQueries.recordsSnapshotsListChangeGroups, [
-    connectorInstanceId,
-    stream,
-    pageAfterVersion,
-    effectiveSessionMaxVersion,
-  ])) {
-    changeGroups.push(row);
-    if (changeGroups.length >= batchSize) {
-      break;
-    }
-  }
-  return changeGroups;
-}
-
-function collectVisibleChanges(
-  connectorInstanceId: string,
-  stream: string,
-  verifiedSinceVersion: number,
-  verifiedAfterVersion: number,
-  effectiveSessionMaxVersion: number,
-  effective: EffectiveReadScope,
-  compiledFilters: CompiledFilter[],
-  recordIdentity: RecordIdentity | null,
-  limit: number
-): Array<{ latestVersion: number; responseRecord: ResponseRecord }> {
-  const visibleChanges: Array<{ latestVersion: number; responseRecord: ResponseRecord }> = [];
-  let pageAfterVersion = verifiedAfterVersion;
-  const batchSize = limit + 1;
-
-  while (visibleChanges.length <= limit) {
-    const changeGroups = fetchChangeGroupBatch(
-      connectorInstanceId,
-      stream,
-      pageAfterVersion,
-      effectiveSessionMaxVersion,
-      batchSize
-    );
-
-    if (!changeGroups.length) {
-      break;
-    }
-
-    for (const group of changeGroups) {
-      const responseRecord = resolveChangeGroupRecord(
-        group,
-        connectorInstanceId,
-        stream,
-        verifiedSinceVersion,
-        effective,
-        compiledFilters,
-        recordIdentity
-      );
-      if (responseRecord) {
-        visibleChanges.push({ latestVersion: group.latest_version, responseRecord });
-        if (visibleChanges.length > limit) {
-          break;
-        }
-      }
-    }
-
-    if (visibleChanges.length > limit || changeGroups.length < batchSize) {
-      break;
-    }
-    const lastChangeGroup = changeGroups.at(-1);
-    if (!lastChangeGroup) {
-      break;
-    }
-    pageAfterVersion = lastChangeGroup.latest_version;
-  }
-
-  return visibleChanges;
-}
-
-function resolveChangeGroupRecord(
-  group: ChangeGroupRow,
-  connectorInstanceId: string,
-  stream: string,
-  verifiedSinceVersion: number,
-  effective: EffectiveReadScope,
-  compiledFilters: CompiledFilter[],
-  recordIdentity: RecordIdentity | null
+  since: number,
+  { compiledFilters, effective, recordIdentity }: ValidatedQueryContext & { recordIdentity: RecordIdentity | null }
 ): ResponseRecord | null {
-  const previous = getSnapshotAtVersion(connectorInstanceId, stream, group.record_key, verifiedSinceVersion);
-  const current = getSnapshotAtVersion(connectorInstanceId, stream, group.record_key, group.latest_version);
+  const previous = getSnapshotAtVersion(connectorInstanceId, stream, candidate.key, since);
+  const current = getSnapshotAtVersion(connectorInstanceId, stream, candidate.key, candidate.version);
 
-  const previousVisible = isVisibleSnapshot(previous, effective);
+  // Whether this read held the record at the horizon, by the caller's grant and by its request filter.
+  const served =
+    previous && isVisibleSnapshot(previous, effective) && passedFiltersAtHorizon(previous, compiledFilters)
+      ? previous
+      : null;
   const currentVisible = isVisibleSnapshot(current, effective);
 
   if (current?.deleted) {
-    if (!(previousVisible && previous?.data && passesRequestFilters(previous.data, compiledFilters))) {
+    if (!served) {
       return null;
     }
     const deletedRecord: ResponseRecord = {
       deleted: true,
       deleted_at: current.deleted_at,
       emitted_at: current.emitted_at,
-      id: group.record_key,
+      id: candidate.key,
       object: "record",
       removal: "deleted",
       stream,
@@ -5073,21 +5142,17 @@ function resolveChangeGroupRecord(
     return deletedRecord;
   }
 
-  if (!(currentVisible && current?.data && passesRequestFilters(current.data, compiledFilters))) {
-    if (
-      compiledFilters.some((filter) => filter.kind === "client") &&
-      previousVisible &&
-      previous?.data &&
-      passesRequestFilters(previous.data, compiledFilters) &&
-      current
-    ) {
+  // An erased version that is not the delete entry means the owner deleted the record after this session's horizon.
+  // It cannot be judged by the filter any more; the session holds it back, and the next one reports the delete.
+  if (!(currentVisible && current?.data && (current.erasedKept || passesRequestFilters(current.data, compiledFilters)))) {
+    // The record still exists but left this read's window or filter. Core §4 "Visibility": one removal, without a time.
+    if (current && served) {
       const tombstone: ResponseRecord = {
         object: "record",
         stream,
-        id: group.record_key,
+        id: candidate.key,
         deleted: true,
-        deleted_at: current.emitted_at,
-        emitted_at: current.emitted_at,
+        removal: "left_query",
       };
       decorateRecordWithConnectionIdentity(tombstone, recordIdentity);
       return tombstone;
@@ -5095,95 +5160,24 @@ function resolveChangeGroupRecord(
     return null;
   }
 
-  const previousProjection =
-    previousVisible && previous?.data && passesRequestFilters(previous.data, compiledFilters)
-      ? projectFields(previous.data, effective.fields ?? undefined)
-      : null;
-  const currentProjection = projectFields(current.data, effective.fields ?? undefined);
+  const previousEligibility =
+    !candidate.retell && served?.data ? projectFields(served.data, effective.eligibilityFields ?? undefined) : null;
+  const currentEligibility = projectFields(current.data, effective.eligibilityFields ?? undefined);
 
-  if (previousProjection && JSON.stringify(previousProjection) === JSON.stringify(currentProjection)) {
+  // An erased version compares as changed: what is left of it says nothing about what it held.
+  const comparable = previousEligibility && !(served?.erasedKept || current.erasedKept);
+  if (comparable && JSON.stringify(previousEligibility) === JSON.stringify(currentEligibility)) {
     return null;
   }
-
   const changeRecord: ResponseRecord = {
-    data: currentProjection,
+    data: projectFields(current.data, effective.fields ?? undefined),
     emitted_at: current.emitted_at,
-    id: group.record_key,
+    id: candidate.key,
     object: "record",
     stream,
   };
   decorateRecordWithConnectionIdentity(changeRecord, recordIdentity);
   return changeRecord;
-}
-
-interface QueryRecordsChangesSinceArgs {
-  changesSince: ChangesSinceCursor | null;
-  compiledFilters: CompiledFilter[];
-  connectorInstanceId: string;
-  effective: EffectiveReadScope;
-  limit: number;
-  paginationCursor: PaginationCursor | null;
-  recordIdentity: RecordIdentity | null;
-  requestWarnings: ReadWarning[];
-  stream: string;
-}
-
-/** One deferred transaction pins one read snapshot for the epoch, floor, groups and snapshot lookups. */
-function queryRecordsChangesSince(args: QueryRecordsChangesSinceArgs): ListResponse {
-  return transaction(() => readChangesSinceSnapshot(args));
-}
-
-function readChangesSinceSnapshot({
-  changesSince,
-  compiledFilters,
-  connectorInstanceId,
-  effective,
-  limit,
-  paginationCursor,
-  recordIdentity,
-  requestWarnings,
-  stream,
-}: QueryRecordsChangesSinceArgs): ListResponse {
-  const { verifiedSinceVersion, verifiedAfterVersion, effectiveSessionMaxVersion, epoch } =
-    validateChangesSinceVersions(changesSince, paginationCursor, connectorInstanceId, stream);
-
-  const visibleChanges = collectVisibleChanges(
-    connectorInstanceId,
-    stream,
-    verifiedSinceVersion,
-    verifiedAfterVersion,
-    effectiveSessionMaxVersion,
-    effective,
-    compiledFilters,
-    recordIdentity,
-    limit
-  );
-
-  const hasMore = visibleChanges.length > limit;
-  const data = visibleChanges.slice(0, limit).map((change) => change.responseRecord);
-
-  const response: ListResponse = {
-    data,
-    has_more: hasMore,
-    object: "list",
-  };
-
-  if (hasMore && data.length) {
-    const lastGroup = visibleChanges[limit - 1];
-    if (!lastGroup) {
-      throw new Error("[records] changes page has no terminal group");
-    }
-    response.next_cursor = encodeChangesPageCursor({
-      afterVersion: lastGroup.latestVersion,
-      epoch,
-      sessionMaxVersion: effectiveSessionMaxVersion,
-      sinceVersion: verifiedSinceVersion,
-    });
-  }
-
-  response.next_changes_since = encodeChangesSinceCursor(effectiveSessionMaxVersion, epoch);
-  attachRequestWarningsToResponse(response, requestWarnings);
-  return response;
 }
 
 interface PagedRecordsArgs {
@@ -5194,6 +5188,8 @@ interface PagedRecordsArgs {
   effective: EffectiveReadScope;
   expansions: ReturnType<typeof normalizeExpandRequest>;
   limit: number;
+  keyOrder?: boolean;
+  internalCursor?: boolean;
   manifest: ReadManifest | null;
   manifestStream: ManifestStream;
   order: PageOrder;
@@ -5219,6 +5215,8 @@ async function buildPagedRecordsPage({
   effective,
   expansions,
   limit,
+  keyOrder = false,
+  internalCursor = false,
   manifest,
   manifestStream,
   order,
@@ -5231,8 +5229,15 @@ async function buildPagedRecordsPage({
   positions: LogicalPosition[];
   response: ListResponse;
 }> {
-  const browsePlacement = browsePlacementRequested(requestParams);
+  const browsePlacement = !keyOrder && browsePlacementRequested(requestParams);
   if (paginationCursor) {
+    if (!internalCursor && (keyOrder ? paginationCursor.key_order !== true : paginationCursor.key_order !== undefined)) {
+      throw invalidQueryError("Malformed cursor", "invalid_cursor");
+    }
+    if (keyOrder && (!Array.isArray(paginationCursor.primary_key) || paginationCursor.primary_key.length !== 1 ||
+      typeof paginationCursor.primary_key[0] !== "string")) {
+      throw invalidQueryError("Malformed cursor", "invalid_cursor");
+    }
     if (browsePlacement) requireCursorPlacement(paginationCursor, "placed");
     else if (paginationCursor.placementMode !== undefined) throw invalidQueryError("Malformed cursor", "invalid_cursor");
   }
@@ -5248,6 +5253,7 @@ async function buildPagedRecordsPage({
       : null,
     effective,
     limit,
+    keyOrder,
     manifestStream,
     manifestStreams: manifest?.streams ?? [],
     order,
@@ -5280,7 +5286,7 @@ async function buildPagedRecordsPage({
     if (!lastRow) {
       throw new Error("[records] non-empty record page has no terminal row");
     }
-    response.next_cursor = encodeRecordsPageCursor(lastRow.sortPosition, order, browsePlacement ? "placed" : undefined);
+    response.next_cursor = encodeRecordsPageCursor(lastRow.sortPosition, order, browsePlacement ? "placed" : undefined, keyOrder);
   }
 
   const countOutcome = computeGradedRecordCount({
@@ -5314,7 +5320,6 @@ async function buildPagedRecordsPage({
 }
 
 interface ValidatedQueryContext {
-  changesSince: ChangesSinceCursor | null;
   compiledFilters: CompiledFilter[];
   connectorId: string;
   connectorInstanceId: string;
@@ -5322,35 +5327,11 @@ interface ValidatedQueryContext {
   effective: EffectiveReadScope;
   expansions: ReturnType<typeof normalizeExpandRequest>;
   limit: number;
+  keyOrder: boolean;
   mStream: ManifestStream;
   order: PageOrder;
   paginationCursor: PaginationCursor | null;
   requestWarnings: ReadWarning[];
-}
-
-function validateQueryCursors(
-  requestParams: RequestParams,
-  expansions: ReturnType<typeof normalizeExpandRequest>,
-  compiledFilters: readonly CompiledFilter[]
-): { changesSince: ChangesSinceCursor | null; paginationCursor: PaginationCursor | null } {
-  const changesSince =
-    typeof requestParams.changes_since === "string" ? parseChangesSinceCursor(requestParams.changes_since) : null;
-  const paginationCursor = typeof requestParams.cursor === "string" ? parsePageCursor(requestParams.cursor) : null;
-
-  if (requestParams.changes_since && !changesSince) {
-    throw codedError(CHANGES_SINCE_MALFORMED_MESSAGE, "invalid_cursor");
-  }
-  if (requestParams.cursor && !paginationCursor) {
-    throw codedError("Malformed cursor", "invalid_cursor");
-  }
-  if (changesSince !== null || paginationCursor?.session === "changes") {
-    rejectListOnlyParamsForChangesFeed(requestParams);
-    rejectFiltersWithChangesFeed(compiledFilters);
-  }
-  if ((changesSince !== null || paginationCursor?.session === "changes") && expansions.length) {
-    throw invalidQueryError("expand is not supported with changes_since", "invalid_expand");
-  }
-  return { changesSince, paginationCursor };
 }
 
 async function validateQueryRecordsRequest(
@@ -5373,17 +5354,18 @@ async function validateQueryRecordsRequest(
   }
   const consentTimeField = mStream.consent_time_field;
   const requiredFields = mStream.schema?.required ?? [];
-  const resolvedSort = validateTopLevelQueryParams(requestParams, mStream);
+  const resolvedSort = validateTopLevelQueryParams(requestParams, mStream, streamGrant);
   const order = resolveListOrder(requestParams.order, resolvedSort);
+  const keyOrder = usesRecordKeyOrder(mStream, streamGrant);
   const { warnings: requestWarnings } = resolveRequestConnectionId(requestParams);
   enforceConnectionNarrowing(requestParams, connectorInstanceId);
 
   const recordIdentity = await resolveRecordIdentityForBinding(connectorInstanceId, connectorId);
 
   if (Array.isArray(requestParams.fields) && streamGrant.fields) {
-    const unauthorized = requestParams.fields.filter((field) => !streamGrant.fields?.includes(field));
-    if (unauthorized.length) {
-      throw codedError(fieldsNotInGrantMessage(grantFieldNames(streamGrant)), "field_not_granted");
+    const refusal = ungrantedFieldsError(requestParams.fields, grantFieldNames(streamGrant));
+    if (refusal) {
+      throw refusal;
     }
   }
 
@@ -5395,10 +5377,12 @@ async function validateQueryRecordsRequest(
     requestWarnings.push(buildLimitClampedWarning(requestedLimit));
   }
 
-  const { changesSince, paginationCursor } = validateQueryCursors(requestParams, expansions, compiledFilters);
+  const paginationCursor = typeof requestParams.cursor === "string" ? parsePageCursor(requestParams.cursor) : null;
+  if (requestParams.cursor && !paginationCursor) {
+    throw codedError("Malformed cursor", "invalid_cursor");
+  }
 
   return {
-    changesSince,
     compiledFilters,
     connectorId,
     connectorInstanceId,
@@ -5406,12 +5390,77 @@ async function validateQueryRecordsRequest(
     effective,
     expansions,
     limit,
+    keyOrder,
     mStream,
     order,
     paginationCursor,
     recordIdentity,
     requestWarnings,
   };
+}
+
+// A change session starts with `changes_since` and continues with its page cursor alone.
+function isChangesRequest(requestParams: RequestParams): boolean {
+  const cursor = nonEmptyStringParam(requestParams.cursor);
+  return !!nonEmptyStringParam(requestParams.changes_since) || (!!cursor && parsePageCursor(cursor)?.session === "changes");
+}
+
+/** One page of a change session over one connection: the multi-connection read with a single window. */
+async function queryChangesOfOneConnection(
+  storageTarget: RecordStorageTarget,
+  stream: string,
+  grant: ReadGrant,
+  requestParams: RequestParams,
+  manifest: ReadManifest | null
+): Promise<ListResponse> {
+  const params = fanInBaseParams(requestParams);
+  const ctx = await validateQueryRecordsRequest(
+    storageTarget,
+    stream,
+    grant,
+    { ...requestParams, changes_since: undefined, cursor: undefined },
+    manifest
+  );
+  rejectUnsupportedChangesParams(requestParams);
+  rejectFiltersWithChangesFeed(ctx.compiledFilters);
+  const changesSince = nonEmptyStringParam(requestParams.changes_since);
+  const cursor = nonEmptyStringParam(requestParams.cursor);
+  const start = changesSince ? parseChangesSinceCursor(changesSince) : null;
+  const read: FanInRead = {
+    bindings: [{ connectorId: ctx.connectorId, connectorInstanceId: ctx.connectorInstanceId }],
+    grant,
+    limit: ctx.limit,
+    manifest,
+    manifestStream: ctx.mStream,
+    opts: {},
+    order: ctx.order,
+    params,
+    stream,
+  };
+  let windows: ChangesWindow[];
+  if (cursor) {
+    const page = parsePageCursor(cursor);
+    if (page && page.session !== "changes") {
+      throw foreignChangesCursor();
+    }
+    const window = decodeChangesWindow(page?.window);
+    if (start && !sameChangesStart(window, start)) {
+      throw foreignChangesCursor();
+    }
+    windows = [window];
+  } else {
+    windows = await openChangesWindows(read, [start ?? { since: 0 }]);
+  }
+  const page = await readChanges(read, windows);
+  const window = page.windows[0] as ChangesWindow;
+  const response: ListResponse = { data: page.records, has_more: page.hasMore, object: "list" };
+  if (page.hasMore) {
+    response.next_cursor = encodeChangesPageCursor(window);
+  } else {
+    response.next_changes_since = encodeChangesSinceCursor(nextChangesStart(window));
+  }
+  applyExtraWarningsToSingleResponse(response, ctx.requestWarnings);
+  return response;
 }
 
 /**
@@ -5425,6 +5474,9 @@ export async function queryRecords(
   manifest: ReadManifest | null = null
 ): Promise<ListResponse> {
   assertManifestReadAuthority(manifest?.streams ? { streams: manifest.streams } : null, stream, { actor: "internal" });
+  if (isChangesRequest(requestParams)) {
+    return queryChangesOfOneConnection(storageTarget, stream, grant, requestParams, manifest);
+  }
   if (isPostgresStorageBackend()) {
     return requireListResponse(
       await Reflect.apply(postgresQueryRecords, undefined, [
@@ -5438,22 +5490,6 @@ export async function queryRecords(
   }
 
   const ctx = await validateQueryRecordsRequest(storageTarget, stream, grant, requestParams, manifest);
-  const { changesSince, paginationCursor } = ctx;
-
-  if (changesSince !== null || paginationCursor?.session === "changes") {
-    return queryRecordsChangesSince({
-      changesSince: ctx.changesSince,
-      compiledFilters: ctx.compiledFilters,
-      connectorInstanceId: ctx.connectorInstanceId,
-      effective: ctx.effective,
-      limit: ctx.limit,
-      paginationCursor: ctx.paginationCursor,
-      recordIdentity: ctx.recordIdentity,
-      requestWarnings: ctx.requestWarnings,
-      stream,
-    });
-  }
-
   return buildPagedRecordsResponse({
     compiledFilters: ctx.compiledFilters,
     connectorId: ctx.connectorId,
@@ -5462,6 +5498,7 @@ export async function queryRecords(
     effective: ctx.effective,
     expansions: ctx.expansions,
     limit: ctx.limit,
+    keyOrder: ctx.keyOrder,
     manifest,
     manifestStream: ctx.mStream,
     order: ctx.order,
@@ -5628,7 +5665,7 @@ function recordWindowTime(value: unknown): number | null {
  * lock-step and we never duplicate grant/filter semantics on a divergent path.
  *
  * Timestamp source is the stream's logical `consent_time_field` — the same
- * field `passesTimeRange` filters on — never the storage ingest `emitted_at`.
+ * field the grant time constraint filters on — never the storage ingest `emitted_at`.
  *
  * Honest-omission rules (never estimate; see spec scenario "Window metadata is
  * omitted rather than estimated"):
@@ -6255,9 +6292,36 @@ export function deleteRecord(
   );
 }
 
+/** Deletes each of the files that nothing binds any more and takes it off its holder's stored-by figure. */
+export async function reclaimUnboundBlobsPostgres(client: PostgresClient, blobIds: string[]): Promise<void> {
+  await applyStoredByDeltasPostgres(client, await deleteUnreferencedBlobsPostgres(client, blobIds));
+}
+
+/** Erases the content of an owner-deleted record inside the PostgreSQL delete's own transaction. */
+function postgresOwnerErasure(connectorInstanceId: string, stream: string, recordId: string): PostgresContentErasure {
+  return async (client, facts) => {
+    const context = { connectorInstanceId, recordId, stream };
+    maybeDeleteFault("after-record-changes-append", context);
+    const erased = await erasePostgresRecordContent(
+      client,
+      { ...facts, connectorInstanceId, recordKey: recordId, stream },
+      (blobIds) => reclaimUnboundBlobsPostgres(client, blobIds),
+      facts.primaryKeyText
+    );
+    maybeDeleteFault("after-content-erase", context);
+    return erased;
+  };
+}
+
 async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget, stream: string, recordId: string) {
   if (isPostgresStorageBackend()) {
-    const outcome = await postgresDeleteRecord(storageTarget, stream, recordId);
+    const connectorInstance = resolveStorageConnectorInstanceId(storageTarget, connectorIdForStorageTarget(storageTarget));
+    const outcome = await postgresDeleteRecord(
+      storageTarget,
+      stream,
+      recordId,
+      postgresOwnerErasure(connectorInstance, stream, recordId)
+    );
     if (outcome.changed) {
       const connectorId = connectorIdForStorageTarget(storageTarget);
       const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
@@ -6288,6 +6352,7 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
   const now = nowIso();
   const changeHistoryLimit = getChangeHistoryLimit();
+  const declared = getDeclaredStream(connectorId, stream);
 
   const outcome = writeTransaction<{ kind: "changed"; version: number } | { kind: "noop" }>(() => {
     const current = getOne<CurrentRecordRow>(referenceQueries.recordsIngestGetCurrentRecordState, [
@@ -6295,8 +6360,41 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
       stream,
       recordId,
     ]);
-    if (!current || current.deleted) {
+    if (!current || ownerDeleteHoldsKey(current)) {
       return { kind: "noop" };
+    }
+    if (current.deleted) {
+      // The source deleted it and its content is still here. The owner's delete erases that, with no new version: apps
+      // were already told of the delete.
+      const erased = eraseSqliteRecordContent({
+        connectorInstanceId,
+        consentTimeField: declared?.consent_time_field,
+        primaryKey: normalizePrimaryKey(declared?.primary_key),
+        recordKey: recordId,
+        stream,
+      });
+      maybeDeleteFault("after-content-erase", {
+        connectorId,
+        connectorInstanceId,
+        nextVersion: Number(current.version),
+        recordId,
+        stream,
+      });
+      applyRetainedSizeRecordDelta({
+        connectorId,
+        connectorInstanceId,
+        currentRecordJsonBytesDelta: 0,
+        recordCountDelta: 0,
+        recordHistoryCountDelta: 0,
+        recordHistoryJsonBytesDelta: erased.historyBytesDelta,
+        blobBytesDelta: -erased.blobBytes,
+        blobCountDelta: -erased.blobCount,
+        recordRejectionCountDelta: -erased.rejectionCount,
+        recordRejectionPayloadBytesDelta: -erased.rejectionBytes,
+        stream,
+      });
+      markSearchIndexDirtySqlite({ connectorId, connectorInstanceId, stream }, now, false);
+      return { kind: "changed", version: Number(current.version) };
     }
 
     const allocated = execReturningOne<VersionAllocationRow>(referenceQueries.recordsIngestAllocateNextVersion, [
@@ -6335,6 +6433,18 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
       stream,
     });
 
+    // The delete is permanent: the content of the row and of every version goes in this same transaction.
+    const erased = eraseSqliteRecordContent({
+      connectorInstanceId,
+      consentTimeField: declared?.consent_time_field,
+      deleteVersion: nextVersion,
+      primaryKey: normalizePrimaryKey(declared?.primary_key),
+      recordKey: recordId,
+      stream,
+    });
+
+    maybeDeleteFault("after-content-erase", { connectorId, connectorInstanceId, nextVersion, recordId, stream });
+
     const { prunedBytesForDelta, prunedRowsForDelta } = pruneRecordChangeHistory(
       connectorInstanceId,
       stream,
@@ -6347,9 +6457,15 @@ async function deleteRecordWithinCoordinator(storageTarget: RecordStorageTarget,
       currentRecordJsonBytesDelta: -byteLength(current.record_json),
       recordCountDelta: -1,
       recordHistoryCountDelta: 1 - prunedRowsForDelta,
-      recordHistoryJsonBytesDelta: byteLength(current.record_json) - prunedBytesForDelta,
+      recordHistoryJsonBytesDelta: erased.historyBytesDelta - prunedBytesForDelta,
+      blobBytesDelta: -erased.blobBytes,
+      blobCountDelta: -erased.blobCount,
+      recordRejectionCountDelta: -erased.rejectionCount,
+      recordRejectionPayloadBytesDelta: -erased.rejectionBytes,
       stream,
     });
+    // Atomic with the delete, as on ingest: a failed index step is then repaired by the reconcile.
+    markSearchIndexDirtySqlite({ connectorId, connectorInstanceId, stream }, now, false);
 
     return { kind: "changed", version: nextVersion };
   });
@@ -6457,16 +6573,15 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
     const deletedRecordCount = await postgresDeleteAllRecords(storageTarget, stream);
     const connectorId = connectorIdForStorageTarget(storageTarget);
     const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-    if (deletedRecordCount > 0) {
-      await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
-      // Colocated with the retained-size delta: a bulk stream delete moved this
-      // connection's count/stream evidence, so its maintained connector-summary
-      // read model is now stale. Scoped marker (instance id known); best-effort.
-      await markConnectorSummaryEvidenceDirty({
-        connectorInstanceId,
-        reason: "bulk stream record delete changed connection count/stream evidence",
-      });
-    }
+    // Not only when a live record was removed: history goes too, also for a stream left with none.
+    await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
+    // Colocated with the retained-size delta: a bulk stream delete moved this
+    // connection's count/stream evidence, so its maintained connector-summary
+    // read model is now stale. Scoped marker (instance id known); best-effort.
+    await markConnectorSummaryEvidenceDirty({
+      connectorInstanceId,
+      reason: "bulk stream record delete changed connection count/stream evidence",
+    });
     await lexicalIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
     await semanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
     return deletedRecordCount;
@@ -6474,15 +6589,18 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
 
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  const countRow = getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByStream, [connectorInstanceId, stream]);
-  const deletedRecordCount = countRow?.count || 0;
+  const rowCount = () =>
+    getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByStream, [connectorInstanceId, stream])?.count || 0;
+  const rowsBefore = rowCount();
   writeTransaction(() => {
     advanceSqliteRecordResetGenerationForStreams(connectorInstanceId, [stream]);
     exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
   });
-  if (deletedRecordCount > 0) {
+  // The rows of records the owner deleted stay.
+  const deletedRecordCount = rowsBefore - rowCount();
+  if (rowsBefore > 0) {
     await markRetainedSizeStreamDirty({ connectorInstanceId, stream });
     // Colocated with the retained-size delta: a bulk stream delete moved this
     // connection's count/stream evidence, so its maintained connector-summary
@@ -6510,49 +6628,25 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
  * Returns the number of records deleted plus the list of stream names
  * that had records, so the caller can produce an informative log line.
  */
-/**
- * `instanceIdFilter`, when supplied, restricts deletion to EXACTLY those
- * connector_instance_ids -- every other instance of this connector type is
- * left untouched, including its records, version counters, and blob
- * bindings. Omitted (the default), this deletes for every instance of the
- * connector type, as before. Added so a per-instance-scoped caller (e.g. a
- * record-identity-generation reconcile that must only touch instances
- * still on an old generation) can reuse this function's per-instance-fenced
- * deletion machinery without inheriting its connector-wide blast radius.
- */
-export async function deleteAllRecordsForConnector(connectorId: string, instanceIdFilter?: ReadonlySet<string>) {
+export async function deleteAllRecordsForConnector(connectorId: string) {
   if (typeof connectorId !== "string" || !connectorId) {
-    return { deletedCount: 0, streams: [] };
-  }
-  if (instanceIdFilter && instanceIdFilter.size === 0) {
     return { deletedCount: 0, streams: [] };
   }
   const storageConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
   if (isPostgresStorageBackend()) {
-    return postgresDeleteAllRecordsForConnector(storageConnectorId, instanceIdFilter);
+    return postgresDeleteAllRecordsForConnector(storageConnectorId);
   }
   // Take exactly one instance fence at a time in stable id order.  The former
   // connector-wide transaction bypassed sibling instance coordination; this
   // keeps each instance's durable + derived teardown indivisible with respect
   // to direct/device writers without holding a lock for a second instance.
-  const namespaceRowsUnfiltered = allowUnboundedReadAcknowledged<StreamNamespaceRow>(
+  const namespaceRows = allowUnboundedReadAcknowledged<StreamNamespaceRow>(
     referenceQueries.recordsDeleteListInstanceStreamsByConnector,
     [storageConnectorId, storageConnectorId]
   );
-  const namespaceRows = instanceIdFilter
-    ? namespaceRowsUnfiltered.filter((row) => instanceIdFilter.has(row.connector_instance_id))
-    : namespaceRowsUnfiltered;
-  let deletedCount: number;
-  if (instanceIdFilter) {
-    const filteredInstanceIds = Array.from(new Set(namespaceRows.map((row) => row.connector_instance_id)));
-    deletedCount = filteredInstanceIds.reduce((sum, instanceId) => {
-      const instanceCountRow = getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByInstance, [instanceId]);
-      return sum + (instanceCountRow?.count || 0);
-    }, 0);
-  } else {
-    const countRow = getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByConnector, [storageConnectorId]);
-    deletedCount = countRow?.count || 0;
-  }
+  const rowCount = (): number =>
+    getOne<CountRow>(referenceQueries.recordsDeleteCountRecordsByConnector, [storageConnectorId])?.count || 0;
+  const rowsBefore = rowCount();
   const streams = Array.from(new Set(namespaceRows.map((row) => row.stream)));
   const streamsByInstance = new Map<string, string[]>();
   for (const row of namespaceRows) {
@@ -6594,7 +6688,8 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
     }, undefined, { purpose: "other" })
   );
   crashPoint("connector-teardown:after-instances");
-  return { deletedCount, streams };
+  // The rows of records the owner deleted stay.
+  return { deletedCount: rowsBefore - rowCount(), streams };
 }
 
 // Postgres equivalent of `deleteAllRecordsForConnector`. The reconcile loop
@@ -6612,7 +6707,7 @@ export async function deleteAllRecordsForConnector(connectorId: string, instance
 // version_counter, lexical/semantic search tables) and drop `blob_bindings`
 // separately, mirroring the SQLite per-connector path's extra fourth delete
 // vs. the per-stream owner-reset path.
-async function postgresDeleteAllRecordsForConnector(connectorId: string, instanceIdFilter?: ReadonlySet<string>) {
+async function postgresDeleteAllRecordsForConnector(connectorId: string) {
   // Union of (instance, stream) pairs across `records`, `record_changes`,
   // `blob_bindings`, AND `version_counter` so a stream that has only
   // history rows, only surviving blob bindings (records already pruned), or
@@ -6635,32 +6730,15 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
      ORDER BY connector_instance_id, stream`,
     [connectorId]
   );
-  const namespaceRows = instanceIdFilter
-    ? pairsResult.rows.filter((row) => instanceIdFilter.has(row.connector_instance_id))
-    : pairsResult.rows;
+  const namespaceRows = pairsResult.rows;
   const streams = Array.from(new Set(namespaceRows.map((row) => row.stream)));
 
-  let deletedCount: number;
-  if (instanceIdFilter) {
-    const filteredInstanceIds = Array.from(new Set(namespaceRows.map((row) => row.connector_instance_id)));
-    if (filteredInstanceIds.length === 0) {
-      deletedCount = 0;
-    } else {
-      const countResult = await postgresQuery<CountRow>(
-        `SELECT COUNT(*)::int AS count FROM records
-           WHERE connector_id = $1 AND deleted = FALSE AND connector_instance_id = ANY($2::text[])`,
-        [connectorId, filteredInstanceIds]
-      );
-      deletedCount = Number(countResult.rows[0]?.count || 0);
-    }
-  } else {
-    const countResult = await postgresQuery<CountRow>(
-      `SELECT COUNT(*)::int AS count FROM records
-         WHERE connector_id = $1 AND deleted = FALSE`,
-      [connectorId]
-    );
-    deletedCount = Number(countResult.rows[0]?.count || 0);
-  }
+  const countResult = await postgresQuery<CountRow>(
+    `SELECT COUNT(*)::int AS count FROM records
+       WHERE connector_id = $1 AND deleted = FALSE`,
+    [connectorId]
+  );
+  const deletedCount = Number(countResult.rows[0]?.count || 0);
 
   const streamsByInstance = new Map<string, string[]>();
   for (const row of namespaceRows) {
@@ -6735,62 +6813,6 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
   crashPoint("connector-teardown:after-instances");
 
   return { deletedCount, streams };
-}
-
-interface RecordIdentityGenerationRow {
-  connector_instance_id: string;
-  record_identity_generation: number | string;
-}
-
-/**
- * Every instance's `record_identity_generation` checkpoint for a connector
- * type. Consumed by the generic (connector-agnostic) manifest reconcile
- * pass to decide, per instance, whether it is behind the shipped manifest's
- * declared `capabilities.record_identity.generation` — the reconcile code
- * itself never learns what "generation" means for any specific connector,
- * only that these are two integers to compare. See
- * `ensureRecordIdentityGenerationColumn` in db.ts for the column design.
- */
-export async function listRecordIdentityGenerationsByConnector(
-  connectorId: string
-): Promise<Array<{ connectorInstanceId: string; generation: number }>> {
-  const storageConnectorId = canonicalConnectorKey(connectorId) ?? connectorId;
-  if (isPostgresStorageBackend()) {
-    const result = await postgresQuery<RecordIdentityGenerationRow>(
-      "SELECT connector_instance_id, record_identity_generation FROM connector_instances WHERE connector_id = $1 ORDER BY connector_instance_id ASC",
-      [storageConnectorId]
-    );
-    return result.rows.map((row) => ({
-      connectorInstanceId: row.connector_instance_id,
-      generation: Number(row.record_identity_generation),
-    }));
-  }
-  const rows = allowUnboundedReadAcknowledged<RecordIdentityGenerationRow>(
-    referenceQueries.connectorInstancesListGenerationByConnector,
-    [storageConnectorId]
-  );
-  return rows.map((row) => ({
-    connectorInstanceId: row.connector_instance_id,
-    generation: Number(row.record_identity_generation),
-  }));
-}
-
-/**
- * Set a single instance's `record_identity_generation` checkpoint to
- * `generation`. Called only AFTER that instance's records have been
- * successfully invalidated (or on first registration, when there is
- * nothing to invalidate) so the checkpoint always reflects what the
- * instance's data actually reflects.
- */
-export async function setRecordIdentityGeneration(connectorInstanceId: string, generation: number): Promise<void> {
-  if (isPostgresStorageBackend()) {
-    await postgresQuery(
-      "UPDATE connector_instances SET record_identity_generation = $1 WHERE connector_instance_id = $2",
-      [generation, connectorInstanceId]
-    );
-    return;
-  }
-  exec(referenceQueries.connectorInstancesSetRecordIdentityGeneration, [generation, connectorInstanceId]);
 }
 
 /**
@@ -7141,18 +7163,23 @@ export async function listStreams(
   grant: ReadGrant,
   manifest: ReadManifest | null = null
 ): Promise<StreamListEntry[]> {
-  // Authority is checked before either backend enumerates physical history.
-  // A stale grant is a closed rejection, never an empty filtered list.
-  assertGrantedManifestReadAuthority(manifest?.streams ? { streams: manifest.streams } : null, grant, null);
+  // Authority is checked before either backend enumerates physical history. A granted stream the current manifest
+  // no longer declares is left out; a grant with none left is a closed rejection, never an empty list.
+  const declaredGrant = {
+    ...grant,
+    streams: declaredGrantedStreams(manifest?.streams ? { streams: manifest.streams } : null, grant, null),
+  };
   if (isPostgresStorageBackend()) {
-    return requireStreamList(await Reflect.apply(postgresListStreams, undefined, [storageTarget, grant, manifest]));
+    return requireStreamList(
+      await Reflect.apply(postgresListStreams, undefined, [storageTarget, declaredGrant, manifest])
+    );
   }
 
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
   const result: StreamListEntry[] = [];
 
-  for (const sg of grant.streams) {
+  for (const sg of declaredGrant.streams) {
     const rows = iterate<StreamVisibleRow>(referenceQueries.recordsListStreamVisibleCandidates, [
       connectorInstanceId,
       sg.name,
@@ -7415,7 +7442,8 @@ function finalizeFanInListWindow(
 // StreamGrant `instance_ids`). The combined list must still honour `limit`,
 // the `(cursor_field, primary_key)` order with missing cursor values last,
 // `next_cursor` continuation, and `changes_since` sessions anchored to the
-// horizon chosen on page 1.
+// horizon chosen on page 1. A change session over one connection is the same
+// read with one window.
 //
 // Two layers:
 //
@@ -7423,9 +7451,10 @@ function finalizeFanInListWindow(
 //     and returns rows and typed state: per-connection resume keys and the
 //     last emitted row for record pages, per-connection frozen windows for
 //     change sessions. Each engine supplies per-connection pages, change
-//     windows and one comparator (FanInEngine); records-fan-in-merge.ts
-//     merges them the same way for both engines. Nothing in this layer reads
-//     or writes a public token.
+//     windows and one comparator (FanInEngine). For both engines,
+//     records-fan-in-merge.ts merges the record pages and
+//     records-change-session.ts walks the change windows. Nothing in this
+//     layer reads or writes a public token.
 //
 // (b) The public read canonicalizes the authorized connections, turns the
 //     request's `cursor` or `changes_since` into typed state, calls (a) under
@@ -7444,36 +7473,18 @@ function finalizeFanInListWindow(
 // unread identity moved behind the cursor may be omitted.
 //
 // Change pages: each connection's window `(since, max]` is frozen on page 1
-// and re-checked on every page exactly as a single-connection feed checks
-// its own (reset generation, pruned history, head). Its buffer comes from one
-// key-only query that seeks strictly after the connection's last consumed key
-// and reads a bounded number of candidates; only those are hydrated. The
-// terminal `next_changes_since` keeps one horizon per connection, so a
-// lagging connection is never filtered by a sibling's version counter. The
-// single-connection change feed is unchanged (version order; `order`
-// rejected).
+// and re-checked on every page (reset generation, pruned history, head). The
+// windows are walked one after another in connection order, each by a key-only
+// query that seeks strictly after the last record examined and reads a bounded
+// number of candidates; only those are hydrated. The terminal
+// `next_changes_since` keeps one horizon per connection, so a lagging
+// connection is never filtered by a sibling's version counter.
 
 // ─── (a) Storage read ───────────────────────────────────────────────────────
 
 // Refetches allowed when concurrent writes put a whole buffer behind the
 // last emitted row; past this the connection blocks at its frontier instead.
 const FAN_IN_REFILL_ROUNDS = 8;
-// Candidates one connection may examine for one change page, and a soft
-// payload budget per connection per page: the summed JSON.stringify length
-// (UTF-16 code units, not response bytes) of the changes it contributes. The
-// first change is always admitted, however large, so every page progresses.
-const FAN_IN_CHANGE_EXAMINE_FLOOR = 64;
-const FAN_IN_CHANGE_PAGE_CHARS = 8 * 1024 * 1024;
-
-interface FanInWindowLimits {
-  budget: number;
-  payloadChars: number;
-}
-
-function fanInWindowLimits(take: number): FanInWindowLimits {
-  return { budget: Math.max(FAN_IN_CHANGE_EXAMINE_FLOOR, 4 * (take + 1)), payloadChars: FAN_IN_CHANGE_PAGE_CHARS };
-}
-
 interface FanInReadObservation {
   binding: string;
   candidates: number;
@@ -7497,35 +7508,8 @@ interface FanInRecordsState {
   at: FanInRowKey | null;
 }
 
-/**
- * Where a change session starts on one connection: version 0 for
- * `beginning`, else the horizon and reset generation the previous session
- * ended at.
- */
-interface FanInChangesStart {
-  epoch?: string;
-  since: number;
-}
-
-/**
- * One connection's frozen change window `(since, max]` under reset generation
- * `epoch`, and the key of the last change consumed from it (null before the
- * first).
- */
-interface FanInChangesWindow {
-  after: unknown;
-  epoch: string;
-  max: number;
-  since: number;
-}
-
 interface FanInLocalRecordsPage extends FanInLocalRows<ResponseRecord> {
   meta?: RecordResponseMeta;
-}
-
-interface FanInWindowRead extends FanInLocalRows<ResponseRecord> {
-  candidates: number;
-  examined: number;
 }
 
 /** One multi-connection read: the canonical connections and the per-connection query. */
@@ -7533,6 +7517,7 @@ interface FanInRead {
   bindings: readonly ReadBinding[];
   grant: ReadGrant;
   limit: number;
+  keyOrder?: boolean;
   manifest: ReadManifest | null;
   manifestStream: ManifestStream | null;
   opts: FanInOptions;
@@ -7543,6 +7528,13 @@ interface FanInRead {
   stream: string;
 }
 
+/** A connection's change window as it opens; `heads` are those of the streams its links may point into. */
+interface OpenedChanges {
+  epoch: string;
+  head: number;
+  heads?: Record<string, number> | null;
+}
+
 /**
  * What a storage engine supplies to a multi-connection read. Keys are the
  * engine's own sort positions; only `ranker` compares them.
@@ -7551,20 +7543,22 @@ interface FanInEngine {
   openChangesWindow(
     binding: ReadBinding,
     stream: string,
-    start: FanInChangesStart
-  ): Promise<{ epoch: string; max: number }>;
-  ranker(manifestStream: ManifestStream | null, source: "changes" | "records"): FanInKeyRanker;
+    start: ChangesStart,
+    links: readonly LinkTarget[] | null
+  ): Promise<OpenedChanges>;
+  ranker(manifestStream: ManifestStream | null, keyOrder?: boolean): FanInKeyRanker;
   readChangesWindow(
     binding: ReadBinding,
     read: FanInRead,
-    window: FanInChangesWindow,
-    limits: FanInWindowLimits
-  ): Promise<FanInWindowRead>;
+    window: ChangesWindow,
+    limits: ChangesPageLimits
+  ): Promise<ChangesWindowRead<ResponseRecord>>;
   readRecordsPage(binding: ReadBinding, read: FanInRead, after: unknown): Promise<FanInLocalRecordsPage>;
 }
 
 const SQLITE_FAN_IN_ENGINE: FanInEngine = {
-  openChangesWindow: (binding, stream, start) => Promise.resolve(openSqliteFanInChangesWindow(binding, stream, start)),
+  openChangesWindow: (binding, stream, start, links) =>
+    Promise.resolve(openSqliteFanInChangesWindow(binding, stream, start, links)),
   ranker: sqliteFanInRanker,
   readChangesWindow: readSqliteFanInChangesWindow,
   readRecordsPage: readSqliteFanInRecordsPage,
@@ -7586,15 +7580,14 @@ const postgresFanInChangesWindow = postgresReadFanInChangesWindow as unknown as 
   grant: ReadGrant,
   params: RequestParams,
   manifest: ReadManifest | null,
-  window: FanInChangesWindow,
-  take: number,
-  limits: FanInWindowLimits
-) => Promise<FanInWindowRead>;
+  window: ChangesWindow,
+  limits: ChangesPageLimits
+) => Promise<ChangesWindowRead<ResponseRecord>>;
 
 const POSTGRES_FAN_IN_ENGINE: FanInEngine = {
-  openChangesWindow: (binding, stream, start) =>
-    postgresOpenFanInChangesWindow(binding.connectorInstanceId, stream, start),
-  ranker: () => postgresRankFanInKeys,
+  openChangesWindow: (binding, stream, start, links) =>
+    postgresOpenFanInChangesWindow(binding.connectorInstanceId, stream, start, links),
+  ranker: (_manifestStream, keyOrder) => (keys, order) => postgresRankFanInKeys(keys, order, keyOrder),
   readChangesWindow: (binding, read, window, limits) =>
     postgresFanInChangesWindow(
       buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId),
@@ -7603,7 +7596,6 @@ const POSTGRES_FAN_IN_ENGINE: FanInEngine = {
       { ...read.params, limit: read.limit },
       read.manifest,
       window,
-      read.limit,
       limits
     ),
   readRecordsPage: (binding, read, after) =>
@@ -7636,7 +7628,7 @@ async function readFanInRecords(
   state: FanInRecordsState;
 }> {
   const engine = fanInEngine();
-  const rankKeys = engine.ranker(read.manifestStream, "records");
+  const rankKeys = engine.ranker(read.manifestStream, read.keyOrder);
   const after = state ? [...state.after] : read.bindings.map(() => null);
   const readPage = (index: number, position: unknown) =>
     engine.readRecordsPage(read.bindings[index] as ReadBinding, read, position);
@@ -7687,57 +7679,43 @@ async function readFanInRecords(
   };
 }
 
+function linksOfRead({ grant, manifest, manifestStream }: FanInRead, connectorInstanceId: string): LinkTarget[] | null {
+  return linkTargets(manifestStream, manifest?.streams ?? [], grant.streams, connectorInstanceId);
+}
+
 /** Freeze every connection's change window before any change is read (Core §8). */
-function openFanInChanges(read: FanInRead, starts: readonly FanInChangesStart[]): Promise<FanInChangesWindow[]> {
+function openChangesWindows(read: FanInRead, starts: readonly ChangesStart[]): Promise<ChangesWindow[]> {
   const engine = fanInEngine();
   return mapWithConcurrency(
     read.bindings,
     fanInReadConcurrency(read.opts),
     async (binding, index) => {
       const start = starts[index] ?? { since: 0 };
-      const { epoch, max } = await engine.openChangesWindow(binding, read.stream, start);
-      return { after: null, epoch, max, since: start.since };
+      const links = linksOfRead(read, binding.connectorInstanceId);
+      const { epoch, head, heads } = await engine.openChangesWindow(binding, read.stream, start, links);
+      return { ...start, after: null, epoch, max: head, ...(heads ? { heads } : {}) };
     },
     fanInMapOptions(read.opts)
   );
 }
 
 /**
- * One merged change page and the windows to continue from. When `hasMore`
- * is false the session has ended at each window's `max`.
+ * One change page and the windows to continue from. When `hasMore` is false
+ * the session has ended at each window's `max`.
  */
-async function readFanInChanges(
-  read: FanInRead,
-  windows: readonly FanInChangesWindow[]
-): Promise<{ hasMore: boolean; records: ResponseRecord[]; windows: FanInChangesWindow[] }> {
+function readChanges(read: FanInRead, windows: readonly ChangesWindow[]) {
   const engine = fanInEngine();
-  const limits = fanInWindowLimits(read.limit);
-  const pages = await mapWithConcurrency(
-    read.bindings,
-    fanInReadConcurrency(read.opts),
-    async (binding, index) => {
-      const page = await engine.readChangesWindow(binding, read, windows[index] as FanInChangesWindow, limits);
-      fanInReadObserver?.({
-        binding: binding.connectorInstanceId,
-        candidates: page.candidates,
-        hydrated: page.examined,
-        phase: "changes",
-      });
-      return page;
-    },
-    fanInMapOptions(read.opts)
-  );
-  const merged = await mergeFanInHeads(pages, read.limit, engine.ranker(read.manifestStream, "changes"), read.order);
-  const resume = fanInResumeKeys(
-    pages,
-    merged.consumed,
-    windows.map((window) => window.after)
-  );
-  return {
-    hasMore: fanInHasMore(pages, merged.consumed),
-    records: merged.emitted.map(({ row }) => row.record),
-    windows: windows.map((window, index) => ({ ...window, after: resume[index] ?? null })),
-  };
+  return readChangesPage<ResponseRecord>(windows, read.order, read.limit, async (index, window, limits) => {
+    const binding = read.bindings[index] as ReadBinding;
+    const page = await engine.readChangesWindow(binding, read, window, limits);
+    fanInReadObserver?.({
+      binding: binding.connectorInstanceId,
+      candidates: page.candidates,
+      hydrated: page.examined,
+      phase: "changes",
+    });
+    return page;
+  });
 }
 
 // ─── (a) SQLite engine ──────────────────────────────────────────────────────
@@ -7764,6 +7742,8 @@ async function readSqliteFanInRecordsPage(
     effective: ctx.effective,
     expansions: ctx.expansions,
     limit: ctx.limit,
+    keyOrder: ctx.keyOrder,
+    internalCursor: true,
     manifest: read.manifest,
     manifestStream: ctx.mStream,
     order: ctx.order,
@@ -7782,184 +7762,221 @@ async function readSqliteFanInRecordsPage(
   };
 }
 
-// Start one connection's change window, checking `since` exactly as a
-// single-connection feed does; the current head becomes the horizon.
+// Start one connection's change window: check `since` against the stream's
+// history; the current head becomes the horizon.
 function openSqliteFanInChangesWindow(
   binding: ReadBinding,
   stream: string,
-  start: FanInChangesStart
-): { epoch: string; max: number } {
-  return transaction(() => {
-    const validated = validateChangesSinceVersions(
-      { ...(start.epoch === undefined ? {} : { epoch: start.epoch }), kind: "changes_since", version: start.since },
-      null,
-      binding.connectorInstanceId,
-      stream
-    );
-    return { epoch: validated.epoch, max: validated.effectiveSessionMaxVersion };
-  });
+  start: ChangesStart,
+  links: readonly LinkTarget[] | null
+): OpenedChanges {
+  const { connectorInstanceId } = binding;
+  return transaction(() => ({
+    ...validateSqliteChangesWindow(connectorInstanceId, stream, { ...start, sessionMax: null }),
+    ...(links && { heads: targetHeads(links, start, sqliteTargetCounters(connectorInstanceId, links)) }),
+  }));
+}
+
+function sqliteTargetCounters(
+  connectorInstanceId: string,
+  links: readonly LinkTarget[]
+): Map<string, StreamCounter> {
+  return new Map(
+    links.map(({ name }) => {
+      const counter = getOne<VersionCounterRow>(referenceQueries.recordsIngestGetVersionCounter, [
+        connectorInstanceId,
+        name,
+      ]);
+      return [name, { floor: counter?.changes_floor ?? 0, head: counter?.max_version ?? 0 }];
+    })
+  );
+}
+
+/** The live records of a stream whose links are served in another form since the previous session (change-links.ts). */
+function sqliteRelinkedKeys(
+  connectorInstanceId: string,
+  stream: string,
+  window: ChangesWindow,
+  links: readonly LinkTarget[] | null,
+  { effective }: ValidatedQueryContext
+): Set<string> {
+  const relinked = new Set<string>();
+  const { targets } = window;
+  if (!(links && targets && window.since > 0)) {
+    return relinked;
+  }
+  const heads = targetHeads(links, window, sqliteTargetCounters(connectorInstanceId, links));
+  const switched = new Map<string, Set<string>>();
+  for (const link of links) {
+    const from = targets[link.name] as number;
+    if (from === heads[link.name]) {
+      continue;
+    }
+    const scope: BindValue[] = [connectorInstanceId, link.name];
+    // REVIEWED-DYNAMIC: the versions of the target records changed since the previous session; LIMIT bounds the records.
+    const versions = [
+      ...iterateDynamicSqlAcknowledged<{ deleted: number; json: string | null; key: string; version: number }>(
+        `SELECT c.record_key AS key, c.version, c.deleted, ${link.timeConstraint ? "c.record_json" : "NULL"} AS json
+           FROM (SELECT DISTINCT record_key FROM record_changes
+                  WHERE connector_instance_id = ? AND stream = ? AND version > ? LIMIT ?) AS k
+           JOIN record_changes AS c
+             ON c.connector_instance_id = ? AND c.stream = ? AND c.record_key = k.record_key
+            AND c.version >= COALESCE((SELECT MAX(p.version) FROM record_changes AS p
+                                        WHERE p.connector_instance_id = ? AND p.stream = ?
+                                          AND p.record_key = k.record_key AND p.version <= ?), 0)`,
+        [...scope, from, LINK_LIMIT + 1, ...scope, ...scope, from]
+      ),
+    ].map((row) => ({ ...row, deleted: row.deleted === 1 }));
+    if (new Set(versions.map(({ key }) => key)).size > LINK_LIMIT) {
+      throw linksExpired("too many linked records changed since the changes_since cursor");
+    }
+    const keys = switchedKeys(link, from, versions);
+    if (keys.size > 0) {
+      switched.set(link.name, keys);
+    }
+  }
+  if (switched.size === 0) {
+    return relinked;
+  }
+  // REVIEWED-DYNAMIC: a constant statement; it walks the live records of one stream that declares links.
+  for (const row of iterateDynamicSqlAcknowledged<{ record_json: string; record_key: string }>(
+    `SELECT record_key, record_json FROM records
+      WHERE connector_instance_id = ? AND stream = ? AND deleted = 0 AND instr(record_json, '"record_id"') > 0`,
+    [connectorInstanceId, stream]
+  )) {
+    if (linksToSwitched(projectFields(parseStoredRecordData(row.record_json), effective.eligibilityFields ?? undefined), switched)) {
+      relinked.add(row.record_key);
+      if (relinked.size > LINK_LIMIT) {
+        throw linksExpired("too many records link to records that changed since the changes_since cursor");
+      }
+    }
+  }
+  return relinked;
 }
 
 /**
- * One connection's change window `(since, max]` in list order (Core §8
- * "Stable sort") instead of version order, read in one snapshot that first
- * re-checks the window as a continued single-connection page would.
- *
- * A changed record is placed by its state at the horizon `max`: the current
- * `records` row when it has not been written since the horizon, else its
- * latest `record_changes` row at or below the horizon. A tombstone has no
- * cursor value, so it sorts with the missing values; its primary key keeps the
- * declared type. One key-only query seeks strictly after `after` and fetches
- * at most `budget` candidates; only those are hydrated and checked for
- * eligibility. The returned `frontier` is the last candidate examined, so a
- * page cut short by the budget or the payload cap resumes after it.
+ * One read of one connection's change window `(since, max]` by record key,
+ * in one snapshot that first re-checks the window. The key-only query returns
+ * at most `limits.budget` candidates; only those are hydrated and checked for
+ * eligibility.
  */
 async function readSqliteFanInChangesWindow(
   binding: ReadBinding,
   read: FanInRead,
-  window: FanInChangesWindow,
-  limits: FanInWindowLimits
-): Promise<FanInWindowRead> {
-  const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
+  window: ChangesWindow,
+  limits: ChangesPageLimits
+): Promise<ChangesWindowRead<ResponseRecord>> {
   const ctx = await validateQueryRecordsRequest(
-    target,
+    buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId),
     read.stream,
     read.grant,
-    { ...read.params, limit: read.limit },
+    read.params,
     read.manifest
   );
   rejectFiltersWithChangesFeed(ctx.compiledFilters);
-  const { compiledFilters, connectorInstanceId, effective, mStream, recordIdentity } = ctx;
+  const { connectorInstanceId } = ctx;
+  const links = linksOfRead(read, connectorInstanceId);
   return transaction(() => {
-    validateChangesSinceVersions(
-      null,
-      {
-        after_version: window.since,
-        epoch: window.epoch,
-        session: "changes",
-        session_max_version: window.max,
-        since_version: window.since,
-      },
-      connectorInstanceId,
-      read.stream
-    );
+    const { head } = validateSqliteChangesWindow(connectorInstanceId, read.stream, {
+      ...window,
+      sessionMax: window.max,
+    });
+    const relinked = sqliteRelinkedKeys(connectorInstanceId, read.stream, window, links, ctx);
     const { binds, sql } = buildSqliteChangeCandidatesSql(
       connectorInstanceId,
       read.stream,
-      mStream,
-      ctx.order,
+      read.order,
       window,
-      limits.budget
+      head,
+      limits.budget,
+      relinked
     );
-    // REVIEWED-DYNAMIC: key-only candidate seek; ORDER BY mirrors the list
-    // order and LIMIT bounds the rows read.
+    // REVIEWED-DYNAMIC: key-only candidate seek; LIMIT bounds the rows read.
     const candidates = [...iterateDynamicSqlAcknowledged<SqliteChangeCandidateRow>(sql, binds)];
-    const result: FanInWindowRead = {
-      candidates: candidates.length,
-      examined: 0,
-      frontier: window.after,
-      hasMore: false,
-      rows: [],
-    };
-    let chars = 0;
-    for (const candidate of candidates) {
-      const key: SqliteChangeKey = {
-        cursor_value: candidate.__cv ?? null,
-        primary_key: normalizePrimaryKey(mStream.primary_key).map((_, index) => candidate[`__pk_${index}`]),
-        record_key: candidate.record_key,
+    const page = changesWindowPage<ResponseRecord>(window, limits, head);
+    for (const row of candidates) {
+      const candidate = {
+        key: row.record_key,
+        retell: row.retell === 1 || relinked.has(row.record_key),
+        // A relinked record need not have changed itself: its state is the one in force at the horizon.
+        version: row.state_version ?? (relinked.has(row.record_key) ? window.max : null),
+        withheld: row.withheld === 1,
       };
-      result.examined += 1;
-      const record = resolveChangeGroupRecord(
-        { latest_version: candidate.state_version, record_key: candidate.record_key },
-        connectorInstanceId,
-        read.stream,
-        window.since,
-        effective,
-        compiledFilters,
-        recordIdentity
-      );
-      if (record) {
-        const size = JSON.stringify(record).length;
-        if (result.rows.length === read.limit || (result.rows.length > 0 && chars + size > limits.payloadChars)) {
-          result.hasMore = true;
-          return result;
-        }
-        chars += size;
-        result.rows.push({ key, record });
+      const { version } = candidate;
+      const record =
+        version === null
+          ? null
+          : resolveChangedRecord({ ...candidate, version }, connectorInstanceId, read.stream, window.since, ctx);
+      if (!page.offer(candidate, record)) {
+        break;
       }
-      result.frontier = key;
     }
-    result.hasMore = candidates.length >= limits.budget;
-    return result;
+    return page.finish(candidates.length);
   });
 }
 
 interface SqliteChangeCandidateRow {
-  __cv?: unknown;
-  [column: string]: unknown;
   record_key: string;
-  state_version: number;
+  retell: number;
+  state_version: number | null;
+  withheld: number;
 }
 
-interface SqliteChangeKey {
-  cursor_value: unknown;
-  primary_key: unknown[];
-  record_key: string;
+// The next records of one change window, by record key. A record changed after `since` always has a current row newer
+// than `since`, so `records` names every candidate; its state at the horizon is its latest change at or below it. The
+// unary `+` keeps SQLite off the index named by that column: a session far behind the head walks the record keys, and
+// one close to it finds the few changed records by version and sorts them. `relinked` names more records to return.
+function buildSqliteChangeCandidatesSql(
+  connectorInstanceId: string,
+  stream: string,
+  order: PageOrder,
+  window: ChangesWindow,
+  head: number,
+  limit: number,
+  relinked: ReadonlySet<string>
+): { binds: BindValue[]; sql: string } {
+  const narrow = relinked.size > 0 || head - window.since <= NARROW_CHANGE_WINDOW;
+  const seek = window.after === null ? "" : `AND ${narrow ? "+" : ""}record_key ${order === "ASC" ? ">" : "<"} ?`;
+  const history = `FROM record_changes AS c
+      WHERE c.connector_instance_id = ? AND c.stream = ? AND c.record_key = k.record_key`;
+  const scope: BindValue[] = [connectorInstanceId, stream];
+  const changed =
+    relinked.size > 0
+      ? "(version > ? OR record_key IN (SELECT value FROM json_each(?)))"
+      : `${narrow ? "" : "+"}version > ?`;
+  const sql = `
+    SELECT k.record_key,
+           CASE WHEN k.version <= ? THEN k.version
+                ELSE (SELECT MAX(c.version) ${history} AND c.version > ? AND c.version <= ?) END AS state_version,
+           (k.version > ? AND EXISTS (SELECT 1 ${history} AND c.version > ? AND c.deleted = 1)) AS withheld,
+           EXISTS (SELECT 1 ${history} AND c.version > ? AND c.version <= ? AND c.deleted = 1) AS retell
+      FROM (SELECT record_key, version FROM records
+             WHERE connector_instance_id = ? AND stream = ? AND ${changed} ${seek}
+             ORDER BY ${narrow ? "+" : ""}record_key ${order} LIMIT ?) AS k
+     ORDER BY k.record_key ${order}`;
+  const binds: BindValue[] = [
+    window.max,
+    ...scope,
+    window.since,
+    window.max,
+    window.max,
+    ...scope,
+    window.max,
+    ...scope,
+    window.since,
+    window.retell ?? 0,
+    ...scope,
+    window.since,
+    ...(relinked.size > 0 ? [JSON.stringify([...relinked])] : []),
+    ...(window.after === null ? [] : [window.after]),
+    limit,
+  ];
+  return { binds, sql };
 }
 
 function isNumericFieldSchema(fieldSchema: JsonSchema | null): boolean {
   const types = nonNullSchemaTypes(fieldSchema);
   return types.has("integer") || types.has("number");
-}
-
-// Key-only candidates of one change window in list order, strictly after
-// `window.after`. Both halves expose the same columns: __cv (null for
-// tombstones), __pk_N (all typed key parts, recovered from the encoded key
-// when the row has no key value) and record_key as the final tie-break.
-function buildSqliteChangeCandidatesSql(
-  connectorInstanceId: string,
-  stream: string,
-  manifestStream: ManifestStream | null | undefined,
-  order: PageOrder,
-  window: FanInChangesWindow,
-  limit: number
-): { binds: BindValue[]; sql: string } {
-  const cursorField = manifestStream?.cursor_field || null;
-  const ordering = sqliteRecordOrder(manifestStream, order, "changes");
-  const pkColumns = ordering.primaryKeyColumns.map((column, index) => `${column} AS __pk_${index}`);
-  const cvExpr = cursorField ? `CASE WHEN deleted = 1 THEN NULL ELSE ${jsonExtractExpr(cursorField)} END` : "NULL";
-  const columns = `record_key, version AS state_version, ${cvExpr} AS __cv, ${pkColumns.join(", ")}`;
-  const current = `SELECT ${columns} FROM records
-     WHERE connector_instance_id = ? AND stream = ? AND version > ? AND version <= ?`;
-  const atHorizon = `SELECT ${columns} FROM record_changes AS c
-     WHERE connector_instance_id = ? AND stream = ? AND version > ? AND version <= ?
-       AND record_key IN (SELECT record_key FROM records WHERE connector_instance_id = ? AND stream = ? AND version > ?)
-       AND version = (SELECT MAX(c2.version) FROM record_changes AS c2
-                       WHERE c2.connector_instance_id = c.connector_instance_id AND c2.stream = c.stream
-                         AND c2.record_key = c.record_key AND c2.version <= ?)`;
-  const binds: BindValue[] = [
-    connectorInstanceId,
-    stream,
-    window.since,
-    window.max,
-    connectorInstanceId,
-    stream,
-    window.since,
-    window.max,
-    connectorInstanceId,
-    stream,
-    window.max,
-    window.max,
-  ];
-  const after = window.after as SqliteChangeKey | null;
-  const seek = after ? ordering.seek(after) : { binds: [], sql: "" };
-  binds.push(...seek.binds, limit);
-  const sql = `
-    SELECT * FROM (${current} UNION ALL ${atHorizon}) AS t
-    WHERE 1 = 1 ${seek.sql}
-    ORDER BY ${ordering.orderByParts.join(", ")}
-    LIMIT ?`;
-  return { binds, sql };
 }
 
 /**
@@ -7988,42 +8005,47 @@ function compareSqliteSqlValues(left: unknown, right: unknown): number {
   return Buffer.compare(Buffer.from(text(left)), Buffer.from(text(right)));
 }
 
-type SqlitePosition = LogicalPosition & { record_key?: string };
-
 // The SQLite fan-in comparator: the order SQLite's own reader uses for this
 // stream, i.e. the SQL ORDER BY mirror, or the in-memory fallback comparator
-// for cursor fields the SQL path does not support. Change windows are always
-// ordered in SQL.
-function sqliteFanInRanker(manifestStream: ManifestStream | null, source: "changes" | "records"): FanInKeyRanker {
-  const inSql = source === "changes" || classifyCursorFieldSqlSupport(manifestStream).supported;
+// for cursor fields the SQL path does not support.
+function sqliteFanInRanker(manifestStream: ManifestStream | null, keyOrder = false): FanInKeyRanker {
+  const inSql = keyOrder || classifyCursorFieldSqlSupport(manifestStream).supported;
   return (keys, order) => {
-    const compare = inSql
-      ? sqliteRecordOrder(manifestStream, order, source).compare
-      : (left: SqlitePosition | null, right: SqlitePosition | null) =>
-          compareLogicalPositions(left, right, manifestStream, order);
-    return Promise.resolve(
-      denseRanks(keys, (left, right) => compare(left as SqlitePosition | null, right as SqlitePosition | null))
-    );
+    const { compare, compareSortValue } = inSql
+      ? sqliteRecordOrder(manifestStream, order, keyOrder)
+      : {
+          compare: (left: LogicalPosition | null, right: LogicalPosition | null) =>
+            compareLogicalPositions(left, right, manifestStream, order),
+          compareSortValue: (left: LogicalPosition | null, right: LogicalPosition | null) =>
+            compareCursorField(left, right, manifestStream, order === "ASC" ? 1 : -1),
+        };
+    const ranksBy = (by: typeof compare) =>
+      denseRanks(keys, (left, right) => by(left as LogicalPosition | null, right as LogicalPosition | null));
+    const values = ranksBy(compareSortValue);
+    return Promise.resolve(ranksBy(compare).map((key, index) => ({ key, value: values[index] ?? 0 })));
   };
 }
 
 // ─── (b) Public read ────────────────────────────────────────────────────────
 
 // One canonical order for the binding set: deduplicated by connection id and
-// sorted by it, independent of resolver order.
-function canonicalFanInBindings(bindings: readonly ReadBinding[]): ReadBinding[] {
+// sorted by the handle the caller sees (Core §8 "Stable sort"), independent of
+// resolver order.
+function canonicalFanInBindings(
+  bindings: readonly ReadBinding[],
+  handles: ReadonlyMap<string, string> | undefined
+): ReadBinding[] {
   const byId = new Map<string, ReadBinding>();
   for (const binding of bindings) {
     if (!byId.has(binding.connectorInstanceId)) {
       byId.set(binding.connectorInstanceId, binding);
     }
   }
-  return [...byId.values()].sort((left, right) => {
-    if (left.connectorInstanceId < right.connectorInstanceId) {
-      return -1;
-    }
-    return left.connectorInstanceId > right.connectorInstanceId ? 1 : 0;
-  });
+  const handleOf = (binding: ReadBinding) =>
+    handles?.get(binding.connectorInstanceId) ?? binding.connectorInstanceId;
+  return [...byId.values()].sort((left, right) =>
+    Buffer.compare(Buffer.from(handleOf(left)), Buffer.from(handleOf(right)))
+  );
 }
 
 function nonEmptyStringParam(value: unknown): string | null {
@@ -8042,6 +8064,7 @@ function fanInBaseParams(requestParams: RequestParams): RequestParams {
 
 interface FanInTokenScope {
   authority: unknown;
+  // The stored connection ids in their own order; a sync token lists its horizons in this order.
   bindings: string[];
   grant: unknown;
   stream: string;
@@ -8055,7 +8078,7 @@ function fanInTokenScope(
 ): FanInTokenScope {
   return {
     authority: opts.cursorAuthority ?? null,
-    bindings: bindings.map((binding) => binding.connectorInstanceId),
+    bindings: bindings.map((binding) => binding.connectorInstanceId).sort(),
     grant: grant.streams.find((entry) => entry.name === stream) ?? null,
     stream,
   };
@@ -8076,12 +8099,15 @@ function issueFanInToken(
   kind: RsCursorKind,
   scope: FanInTokenScope,
   query: Record<string, unknown> | null,
-  state: Record<string, unknown>
+  state: Record<string, unknown>,
+  // In the order the read visits them, which the positions in `state` follow; `scope.bindings` is sorted.
+  connectorInstanceIds: readonly string[] = scope.bindings
 ): Promise<string> {
   return issueRsCursor({
     context: query ? { ...scope, query } : scope,
     internalCursor: JSON.stringify(state),
     kind,
+    positions: { connectorInstanceIds, stream: scope.stream },
     // Quota per caller and stream, so one stream's tokens never evict another's.
     scope: { authority: scope.authority, stream: scope.stream },
   });
@@ -8118,18 +8144,8 @@ async function resolveFanInPageToken(
   return { kind, state: parseFanInState(internalCursor) };
 }
 
-function decodeVersion(value: unknown): number {
-  if (Number.isSafeInteger(value) && (value as number) >= 0) {
-    return value as number;
-  }
-  throw malformedFanInToken();
-}
-
-function decodeEpoch(value: unknown): string {
-  if (typeof value === "string") {
-    return value;
-  }
-  throw malformedFanInToken();
+function foreignChangesCursor(): Error {
+  return codedError("Cursor does not belong to this changes_since session", "invalid_cursor");
 }
 
 // A storage sort key carried in a token: an engine position object, or null
@@ -8145,10 +8161,14 @@ function decodeSortKey(value: unknown): unknown {
 }
 
 // `beginning`, or a fan-in sync token issued for exactly this caller, grant
-// and connection set, mapped to where each connection's session starts.
-async function resolveFanInSince(raw: string, scope: FanInTokenScope): Promise<FanInChangesStart[]> {
+// and connection set, mapped to where the session starts on each of `bindings`.
+async function resolveFanInSince(
+  raw: string,
+  { bindings }: FanInRead,
+  scope: FanInTokenScope
+): Promise<ChangesStart[]> {
   if (raw === "beginning") {
-    return scope.bindings.map(() => ({ since: 0 }));
+    return bindings.map(() => ({ since: 0 }));
   }
   if (!raw.startsWith("pdc_")) {
     throw codedError(CHANGES_SINCE_MALFORMED_MESSAGE, "invalid_cursor");
@@ -8163,11 +8183,14 @@ async function resolveFanInSince(raw: string, scope: FanInTokenScope): Promise<F
   if (!(Array.isArray(since) && since.length === scope.bindings.length)) {
     throw malformedFanInToken();
   }
-  return since.map((entry) => {
-    if (!isRecordData(entry)) {
+  return bindings.map((binding) => {
+    const entry = since[scope.bindings.indexOf(binding.connectorInstanceId)];
+    // Tokens held since before this reader name the version `version`.
+    const start = isRecordData(entry) ? parseChangesStart({ since: entry.version, ...entry }) : null;
+    if (start?.epoch === undefined) {
       throw malformedFanInToken();
     }
-    return { epoch: decodeEpoch(entry.epoch), since: decodeVersion(entry.version) };
+    return start;
   });
 }
 
@@ -8189,32 +8212,25 @@ function decodeRecordsState(state: Record<string, unknown>, bindingCount: number
   return { after: resume, at: { binding: at.binding as number, key: decodeSortKey(at.key) } };
 }
 
-function decodeChangesState(state: Record<string, unknown>, bindingCount: number): FanInChangesWindow[] {
+function decodeChangesState(state: Record<string, unknown>, bindingCount: number): ChangesWindow[] {
   const { windows } = state;
   if (!(Array.isArray(windows) && windows.length === bindingCount)) {
     throw malformedFanInToken();
   }
-  return windows.map((entry) => {
-    if (!isRecordData(entry)) {
-      throw malformedFanInToken();
-    }
-    const since = decodeVersion(entry.since);
-    const max = decodeVersion(entry.max);
-    if (max < since) {
-      throw malformedFanInToken();
-    }
-    return { after: decodeSortKey(entry.after), epoch: decodeEpoch(entry.epoch), max, since };
-  });
+  return windows.map(decodeChangesWindow);
+}
+
+function decodeChangesWindow(value: unknown): ChangesWindow {
+  const window = parseChangesWindow(value);
+  if (!window) {
+    throw malformedFanInToken();
+  }
+  return window;
 }
 
 function rejectUnsupportedChangesParams(requestParams: RequestParams): void {
-  // `order` is a Core list parameter and applies to change sessions too (Core
-  // §8). The owner-only list extras stay rejected, as on one connection.
-  rejectListOnlyParamsForChangesFeed({ ...requestParams, order: undefined });
-  const expand = requestParams.expand;
-  if ((Array.isArray(expand) && expand.length > 0) || (typeof expand === "string" && expand.length > 0)) {
-    throw invalidQueryError("expand is not supported with changes_since", "invalid_expand");
-  }
+  rejectListOnlyParamsForChangesFeed(requestParams);
+  rejectExpandWithChangesFeed(requestParams, true);
 }
 
 function fanInListAccumulator(requestedCount: string | null, requestedWindow: string | null): FanInListAccumulator {
@@ -8271,10 +8287,9 @@ async function respondFanInRecords(pub: FanInPublicRead, state: FanInRecordsStat
   }
   const response: ListResponse = { data: page.records, has_more: page.hasMore, object: "list" };
   if (page.hasMore) {
-    response.next_cursor = await issueFanInToken("page", pub.scope, pub.query, {
-      after: page.state.after,
-      at: page.state.at,
-    });
+    const state = { ...(pub.read.keyOrder && { key_order: true }), after: page.state.after, at: page.state.at };
+    const connections = pub.read.bindings.map((binding) => binding.connectorInstanceId);
+    response.next_cursor = await issueFanInToken("page", pub.scope, pub.query, state, connections);
   }
   let meta = finalizeFanInListCount(acc, requestedCount, acc.meta);
   meta = finalizeFanInListWindow(acc, requestedWindow, meta);
@@ -8283,9 +8298,9 @@ async function respondFanInRecords(pub: FanInPublicRead, state: FanInRecordsStat
 
 async function respondFanInChanges(
   pub: FanInPublicRead,
-  windows: readonly FanInChangesWindow[]
+  windows: readonly ChangesWindow[]
 ): Promise<ListResponse> {
-  const page = await readFanInChanges(pub.read, windows);
+  const page = await readChanges(pub.read, windows);
   const response: ListResponse = { data: page.records, has_more: page.hasMore, object: "list" };
   if (page.hasMore) {
     response.next_cursor = await issueFanInToken("changes_page", pub.scope, pub.query, { windows: page.windows });
@@ -8293,7 +8308,10 @@ async function respondFanInChanges(
     // Only the terminal page hands out the next session's token: an earlier
     // copy would skip the changes this session has not yet returned.
     response.next_changes_since = await issueFanInToken("changes_since", pub.scope, null, {
-      since: page.windows.map((window) => ({ epoch: window.epoch, version: window.max })),
+      since: pub.scope.bindings.map((id) => {
+        const index = pub.read.bindings.findIndex((binding) => binding.connectorInstanceId === id);
+        return nextChangesStart(page.windows[index] as ChangesWindow);
+      }),
     });
   }
   return attachFanInMeta(response, withLimitAndExtraWarnings(null, pub.requestParams, pub.extraWarnings));
@@ -8308,8 +8326,8 @@ async function respondFanInChanges(
  *
  * Under fan-in the combined list keeps the single-connection contract (see
  * "Multi-connection read" above): `limit` bounds the combined page, records
- * follow the backend's `(cursor_field, primary_key)` order with a connection
- * tie-break, `next_cursor` continues the traversal with only the Core
+ * follow Core's `(cursor_field, instance_id, primary_key)` order,
+ * `next_cursor` continues the traversal with only the Core
  * parameters, and `changes_since` sessions keep one horizon per connection.
  *
  * `meta.count` is summed across bindings only when every binding produced an
@@ -8332,7 +8350,7 @@ export async function queryRecordsAcrossBindings(
   });
 
   const extraWarnings = Array.isArray(opts.extraWarnings) ? opts.extraWarnings : [];
-  const ordered = canonicalFanInBindings(bindings);
+  const ordered = canonicalFanInBindings(bindings, opts.connectionHandles);
 
   if (ordered.length === 1) {
     const binding = requireSingleBinding(ordered);
@@ -8349,23 +8367,31 @@ export async function queryRecordsAcrossBindings(
 
   const rawCursor = nonEmptyStringParam(requestParams.cursor);
   const changesSince = nonEmptyStringParam(requestParams.changes_since);
-  if (rawCursor && changesSince) {
-    throw invalidQueryError(
-      "cursor and changes_since cannot be combined: pass changes_since to start a session, then follow next_cursor alone",
-      "invalid_request"
-    );
-  }
   const manifestStream = manifest?.streams?.find((entry) => entry.name === stream) ?? null;
-  const order = resolveListOrder(requestParams.order, validateCanonicalSort(requestParams.sort, manifestStream));
+  const order = resolveListOrder(
+    requestParams.order,
+    validateCanonicalSort(
+      requestParams.sort,
+      manifestStream,
+      grant.streams.find((entry) => entry.name === stream) ?? null
+    )
+  );
   const scope = fanInTokenScope(ordered, grant, stream, opts);
   const pub: FanInPublicRead = {
     extraWarnings,
-    query: fanInQueryShape(requestParams, order),
+    // A page resumes connection by connection, so its cursor holds only for this reading order. `tie` refuses a
+    // cursor from before connections came ahead of keys: resuming it in this order could skip records.
+    query: {
+      ...fanInQueryShape(requestParams, order),
+      tie: "connection",
+      connections: ordered.map((binding) => binding.connectorInstanceId),
+    },
     read: {
       bindings: ordered,
       grant,
       // One global limit: it bounds the combined page and each buffer.
       limit: clampRecordsPageLimit(requestParams.limit).limit,
+      keyOrder: usesRecordKeyOrder(manifestStream, grant.streams.find((entry) => entry.name === stream)),
       manifest,
       manifestStream,
       opts,
@@ -8376,10 +8402,26 @@ export async function queryRecordsAcrossBindings(
     requestParams,
     scope,
   };
+  if (changesSince && rawCursor) {
+    // Core "List records": a page cursor is bound to the query context of the first page, including its
+    // `changes_since` token. Repeating the session's own token beside its cursor continues the session; the same
+    // bookmark means the same epoch and version for every connection, not the same spelling of the token.
+    rejectUnsupportedChangesParams(requestParams);
+    const starts = await resolveFanInSince(changesSince, pub.read, scope);
+    const { kind, state } = await resolveFanInPageToken(rawCursor, scope, pub.query);
+    if (kind !== "changes_page") {
+      throw foreignChangesCursor();
+    }
+    const windows = decodeChangesState(state, ordered.length);
+    if (!windows.every((window, index) => sameChangesStart(window, starts[index] ?? { since: 0 }))) {
+      throw foreignChangesCursor();
+    }
+    return respondFanInChanges(pub, windows);
+  }
   if (changesSince) {
     rejectUnsupportedChangesParams(requestParams);
-    const starts = await resolveFanInSince(changesSince, scope);
-    return respondFanInChanges(pub, await openFanInChanges(pub.read, starts));
+    const starts = await resolveFanInSince(changesSince, pub.read, scope);
+    return respondFanInChanges(pub, await openChangesWindows(pub.read, starts));
   }
   if (!rawCursor) {
     return respondFanInRecords(pub, null);
@@ -8389,6 +8431,7 @@ export async function queryRecordsAcrossBindings(
     rejectUnsupportedChangesParams(requestParams);
     return respondFanInChanges(pub, decodeChangesState(state, ordered.length));
   }
+  if (pub.read.keyOrder ? state.key_order !== true : state.key_order !== undefined) throw malformedFanInToken();
   return respondFanInRecords(pub, decodeRecordsState(state, ordered.length));
 }
 
@@ -8917,7 +8960,7 @@ export async function listStreamsAcrossBindings(
   manifest: ReadManifest | null,
   opts: FanInOptions = {}
 ): Promise<StreamListEntry[]> {
-  assertGrantedManifestReadAuthority(manifest, grant, null);
+  const declaredGrant = { ...grant, streams: declaredGrantedStreams(manifest, grant, null) };
   ensureBindingsOrThrow(defaultBindings, { connectorId: defaultBindings?.[0]?.connectorId });
 
   const resolveBindingsForStream =
@@ -8933,7 +8976,7 @@ export async function listStreamsAcrossBindings(
       fanInReadConcurrency(opts),
       async (binding) => {
         const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
-        const perBinding = await (opts.streamStore?.listStreams ?? listStreams)(target, grant, manifest);
+        const perBinding = await (opts.streamStore?.listStreams ?? listStreams)(target, declaredGrant, manifest);
         return perBinding.map((summary) => decorateStreamSummary(summary, binding));
       },
       fanInMapOptions(opts)
@@ -8944,64 +8987,7 @@ export async function listStreamsAcrossBindings(
     return summaries;
   }
 
-  return listStreamsByResolvedBindings(grant, manifest, resolveBindingsForStream, opts);
-}
-
-/**
- * Fan-in stream-detail summaries across multiple bindings.
- *
- * Returns a single stream view aggregating record counts and last_updated
- * across bindings, plus `available_connections` so callers can disambiguate
- * if they want to follow up with a `connection_id` filter.
- */
-export async function getStreamDetailAcrossBindings(
-  bindings: readonly ReadBinding[],
-  streamName: string,
-  grant: ReadGrant,
-  manifest: ReadManifest | null,
-  opts: FanInOptions = {}
-) {
-  assertManifestReadAuthority(manifest, streamName, { actor: "internal" });
-  ensureBindingsOrThrow(bindings, { connectorId: bindings?.[0]?.connectorId });
-
-  let recordCount = 0;
-  let lastUpdated: string | null = null;
-  const available: Array<{ connection_id: string; display_name?: string }> = [];
-  const perBindingResults = await mapWithConcurrency(
-    bindings,
-    fanInReadConcurrency(opts),
-    async (binding) => {
-      const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
-      const summaries = await listStreams(
-        target,
-        { streams: grant.streams.filter((s) => s.name === streamName) },
-        manifest
-      );
-      const wire = projectReadBindingForWire(binding);
-      return { summaries, wire };
-    },
-    fanInMapOptions(opts)
-  );
-
-  for (const { summaries, wire } of perBindingResults) {
-    const summary = summaries.find((s) => s.name === streamName);
-    if (summary) {
-      recordCount += Number(summary.record_count || 0);
-      if (!lastUpdated || (summary.last_updated && summary.last_updated > lastUpdated)) {
-        lastUpdated = summary.last_updated || lastUpdated;
-      }
-    }
-    if (wire) {
-      available.push(wire);
-    }
-  }
-  return {
-    available_connections: available,
-    last_updated: lastUpdated,
-    name: streamName,
-    object: "stream",
-    record_count: recordCount,
-  };
+  return listStreamsByResolvedBindings(declaredGrant, manifest, resolveBindingsForStream, opts);
 }
 
 /**
@@ -9021,7 +9007,6 @@ export async function resolveReadRequestBindings({
   grant,
   requestParams,
   streamName,
-  nativeProviderStorage = false,
   ownerRead = false,
 }: ReadRequestBindingsArgs) {
   // Canonicalize the storage binding's connector_id at the shared admission
@@ -9036,36 +9021,6 @@ export async function resolveReadRequestBindings({
   const { personId: ownerSubjectId } = requirePersonScope(person);
   const rawConnectorId = storageBinding?.connector_id || null;
   const connectorId = rawConnectorId ? (canonicalConnectorKey(rawConnectorId) ?? rawConnectorId) : null;
-  if (nativeProviderStorage && connectorId) {
-    const { connectionId } = resolveRequestConnectionId(requestParams);
-    if (connectionId) {
-      const err: CodedReadError = Object.assign(
-        new Error("connection_id is not applicable to provider_native sources."),
-        {
-          code: "invalid_argument",
-        }
-      );
-      err.param =
-        typeof requestParams.connection_id === "string" && requestParams.connection_id
-          ? "connection_id"
-          : "connector_instance_id";
-      throw err;
-    }
-    return {
-      bindings: [
-        {
-          connectorId,
-          connectorInstanceId:
-            storageBinding?.connector_instance_id ||
-            makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId),
-          displayName: null,
-        },
-      ],
-      requestConnectionId: null,
-      warnings: [],
-    };
-  }
-
   const connectorInstanceIdHint = storageBinding?.connector_instance_id || null;
   const streamGrant = streamName ? (grant?.streams?.find((s) => s.name === streamName) ?? null) : null;
   const authorizedInstanceIds = ownerRead
@@ -9654,44 +9609,23 @@ export async function backfillSqliteRecordSemanticTimesForManifest(
   return { streams: streamOutcomes, updated };
 }
 
-// Returns the manifest-declared primary_key field names for a stream, or null
-// when the manifest/stream is unavailable. Mirrors getManifestConsentTimeField's
-// load path so identity validation uses the same manifest source of truth.
-function getManifestPrimaryKeyFields(connectorId: string, streamName: string): string[] | null {
+// The stream as the connector's manifest declares it, or null when the manifest or the stream is unavailable. One read
+// gives a write its identity rule and its append-only rule. Without a declared primary key, assertRecordIdentity falls
+// back to `data.id`; both stores share that guard.
+function getDeclaredStream(
+  connectorId: string,
+  streamName: string
+): { consent_time_field?: string; primary_key?: unknown; semantics?: unknown } | null {
   const row = getOne<ConnectorManifestRow>(referenceQueries.authConnectorsGetManifestById, [connectorId]);
   if (!row?.manifest) {
     return null;
   }
-
-  let manifest: StoredManifest;
   try {
-    manifest = JSON.parse(row.manifest);
+    const manifest: StoredManifest = JSON.parse(row.manifest);
+    return manifest.streams?.find((candidate) => candidate?.name === streamName) ?? null;
   } catch {
     return null;
   }
-  const stream = Array.isArray(manifest?.streams)
-    ? manifest.streams.find((candidate) => candidate?.name === streamName)
-    : null;
-  const fields = normalizePrimaryKey(stream?.primary_key);
-  return fields.length > 0 ? fields : null;
-}
-
-// Validate the record `key` tuple against manifest-declared primary-key fields,
-// delegating to the shared assertRecordIdentity guard so SQLite and Postgres
-// stores enforce identical identity rules.
-function validateRecordIdentity({
-  connectorId,
-  stream,
-  key,
-  data,
-}: {
-  connectorId: string;
-  data: unknown;
-  key: unknown;
-  stream: string;
-}): void {
-  const fields = getManifestPrimaryKeyFields(connectorId, stream) ?? [];
-  assertRecordIdentity(fields, key, data);
 }
 
 // --- Cursor encoding ---

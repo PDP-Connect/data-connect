@@ -5,7 +5,7 @@ import { readStoredTime } from "@pdpp/display/date-words";
 import type { requireResolvedPersistedGrantState } from "../auth.ts";
 import { getDb } from "../db.ts";
 import { type PersonScope, requirePersonScope } from "../person-scope.ts";
-import { appendGrantVisibilityClauses, postgresGrantTimeExpr } from "../postgres-records.ts";
+import { appendGrantVisibilityClauses, postgresGrantInstantExpr } from "../postgres-records.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 import type { EffectiveFilter } from "../record-expand-helpers.ts";
 import { appendSqliteGrantVisibilityClauses } from "../records.ts";
@@ -29,7 +29,7 @@ export async function readClientGrants(person: PersonScope, clientId: string): P
   const { personId } = requirePersonScope(person);
   const sql = `SELECT grant_id AS persisted_grant_id, subject_id AS grant_subject_id,
     client_id AS grant_client_id, access_mode AS grant_access_mode,
-    expires_at AS grant_expires_at, grant_json, storage_binding_json, status
+    expires_at AS grant_expires_at, grant_json, storage_binding_json, grant_digest, status
     FROM grants WHERE subject_id = ? AND client_id = ? AND status = 'active'`;
   if (isPostgresStorageBackend()) {
     return (await postgresQuery<GrantRow>(
@@ -97,7 +97,7 @@ export async function projectQuestionSource(
     const eventVisible = visibilitySql(eventScopes, params, postgres);
     const field = postgres ? postgresRecordJsonTextExpression(eventField) : sqliteRecordJsonTextExpression(eventField);
     eventTime = `CASE WHEN ${eventVisible} THEN ${time(
-      postgres ? postgresGrantTimeExpr(eventField) : `CASE WHEN typeof(${field}) = 'text' THEN ${field} END`,
+      postgres ? postgresGrantInstantExpr(eventField) : `CASE WHEN typeof(${field}) = 'text' THEN ${field} END`,
     )} END`;
   }
   const emittedTime = time(postgres ? "emitted_at::timestamptz" : "emitted_at");

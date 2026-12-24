@@ -67,7 +67,8 @@ test("buildProtectedResourceMetadata: emits exactly the core fields when no opti
   assert.deepEqual(meta.bearer_methods_supported, ["header"], 'bearer methods is always ["header"]');
   assert.equal(meta.resource, "https://rs.example.com");
   assert.equal(meta.resource_name, "Reference RS");
-  assert.equal(meta.pdpp_core_query_base, "https://rs.example.com/v1/query");
+  assert.equal(meta.pdpp_core_query_base, "/v1/query");
+  assert.equal(buildProtectedResourceMetadata(baseMetadataInput({ queryBase: "/v1" })).pdpp_core_query_base, "/v1");
   assert.equal(meta.pdpp_self_export_supported, true);
   assert.deepEqual(meta.pdpp_token_kinds_supported, ["owner", "client_grant"]);
 });

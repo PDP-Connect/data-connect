@@ -1,34 +1,74 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { TIME_NOT_AVAILABLE } from "../time/date-words.ts";
+
 export interface SourcePresentationInput {
   id: string;
   serviceId: string;
   service: string;
   account?: string | null | undefined;
   connectedAt?: string | null | undefined;
+  hasSibling?: boolean | undefined;
 }
 
 export interface SourcePresentationName {
   line: string;
   title: string;
   under: string | null;
+  /** A fallback caption, drawn below the service in a list with room. */
+  listLabel?: string;
 }
 
-/** Name a source without manufacturing an account from the device, internal id, or date. */
+/** The parts of a joined account label: "Cedar Studio - scene-account" and its middle-dot form name the same two parts. */
+export function accountLabelParts(account: string): string[] {
+  return account.split(/\s+(?:·|-)\s+/u).map(part => part.trim()).filter(Boolean);
+}
+
+/**
+ * The shortest account label that still tells this source apart from its siblings
+ * of the same service. Both parts of a joined label ("Cedar Studio · scene-account")
+ * appear only when neither part alone tells two apart; otherwise the shorter form.
+ * A label with no join is itself.
+ */
+export function shortestAccountLabel(account: string, siblingAccounts: readonly string[] = []): string {
+  const parts = accountLabelParts(account);
+  if (parts.length < 2) return account.trim();
+  const siblings = siblingAccounts.map(accountLabelParts).filter(other => other.length > 0);
+  const distinguishes = (candidate: string, partIndex: number): boolean =>
+    !siblings.some(other => other[partIndex]?.toLowerCase() === candidate.toLowerCase()
+      && other.join(" · ").toLowerCase() !== parts.join(" · ").toLowerCase());
+  // The account itself (the last part) is the shorter form a person reads for;
+  // the first part (an organization or workspace) serves when the account repeats.
+  const last = parts[parts.length - 1]!;
+  if (distinguishes(last, parts.length - 1)) return last;
+  const first = parts[0]!;
+  if (parts.length === 2 && distinguishes(first, 0)) return first;
+  return parts.join(" · ");
+}
+
+/** Use an account name first, or an added date when the caller knows the viewer’s calendar and the service name is ambiguous. */
 export function sourcePresentationName(
   source: SourcePresentationInput,
   siblings: readonly SourcePresentationInput[] = [],
-  formatDate: (date: string) => string = () => "",
+  formatDate?: (date: string) => string,
 ): SourcePresentationName {
   const title = source.service.trim() || "Data source";
-  const account = source.account?.trim() || null;
-  const needsDate = !account && siblings.some(other =>
-    other.id !== source.id && other.serviceId === source.serviceId && !other.account?.trim());
-  const date = needsDate && source.connectedAt && Number.isFinite(Date.parse(source.connectedAt))
+  const stated = source.account?.trim() || null;
+  const account = stated
+    ? shortestAccountLabel(stated, siblings
+      .filter(other => other.id !== source.id && other.serviceId === source.serviceId)
+      .map(other => other.account?.trim() ?? "")
+      .filter(Boolean))
+    : null;
+  if (account) return { line: `${title} · ${account}`, title, under: account };
+  const hasSibling = source.hasSibling ?? siblings.some(other =>
+    other.id !== source.id && other.serviceId === source.serviceId);
+  if (!hasSibling || !formatDate) return { line: title, title, under: null };
+  const date = source.connectedAt && Number.isFinite(Date.parse(source.connectedAt))
     ? formatDate(source.connectedAt).trim() : "";
-  const under = account ?? (date ? `added ${date}` : null);
-  return { line: under ? `${title} · ${under}` : title, title, under };
+  const label = date && date !== TIME_NOT_AVAILABLE ? `added ${date}` : "Unnamed account";
+  return { line: `${title}, ${label}`, title, under: label, listLabel: label };
 }
 
 export type SourceInventoryLiveness = "live" | "not_live" | "unknown";

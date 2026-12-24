@@ -23,6 +23,7 @@ import type {
 import { deriveRenderedSourceStatus } from "../lib/source-actionability.ts";
 import {
   buildDuplicateSourceReview,
+  isActiveSourceListRow,
   buildSourcesChurnAdvisory,
   buildSourcesRuntimeAdvisory,
   collapseDuplicateFallbackSources,
@@ -913,7 +914,7 @@ test("toSourceInstanceView omits passport identity rows that duplicate the sourc
     })
   );
 
-  assert.equal(view.displayName, "Amazon - Personal");
+  assert.equal(view.displayName, "Amazon · Personal");
   assert.equal(view.listKind, null);
   assert.deepEqual(view.passportFields.map((field) => field.k).slice(0, 2), ["config", "auth"]);
   assert.equal(
@@ -1077,10 +1078,10 @@ test("Data sources uses the same account labels as the approval picker", () => {
     display_name: account.displayName,
   }));
 
-  const expected = ["SteamUser", "User", "Work - Home"];
+  const expected = ["SteamUser", "User", "Home"];
   assert.deepEqual(accounts.map(account => pickerLabels.get(account.id)), expected);
-  assert.deepEqual(toSourcesView(rows).map(view => view.rowLabel), expected);
-  assert.deepEqual(rows.map(row => toSourceInstanceView(row).rowLabel), expected);
+  assert.deepEqual(toSourcesView(rows).map(view => view.rowTitle), expected.map(label => `Steam · ${label}`));
+  assert.deepEqual(toSourcesView(rows).map(view => view.rowLabel), [null, null, null]);
 });
 
 test("toSourcesView disambiguates duplicate unnamed connections without exposing ids", () => {
@@ -1108,9 +1109,25 @@ test("toSourcesView disambiguates duplicate unnamed connections without exposing
   assert.equal(views[0]?.displayName, "Amazon · Account 1");
   assert.equal(views[1]?.displayName, "Amazon · Account 2");
   assert.equal(views[0]?.accountLine, "Amazon source · 100 records · 2 streams");
-  assert.equal(views[2]?.displayName, "Amazon - Personal");
+  assert.equal(views[2]?.displayName, "Amazon · Personal");
   assert.equal(views[2]?.accountLine, "100 records · 2 streams");
   assert.equal(views[2]?.listKind, null);
+});
+
+test("an unnamed source has its added date beside a named account of the same service", () => {
+  const shared = { connector_id: "chase", connector_display_name: "Chase" };
+  const unnamed = summary({ ...shared, connection_id: "cin_unnamed", display_name: "Chase", connection_added_at: "2026-11-29T02:00:00Z" });
+  const named = summary({ ...shared, connection_id: "cin_named", display_name: "Chase - Household" });
+
+  const dates = { now: new Date("2026-12-14T12:00:00Z"), zone: "America/Chicago" } as const;
+  assert.deepEqual(toSourcesView([unnamed, named], dates).map(({ rowTitle, rowLabel }) => [rowTitle, rowLabel]), [
+    ["Chase", "added Nov\u00a028"],
+    ["Chase · Household", null],
+  ]);
+  assert.equal(toSourcesView([unnamed])[0]?.rowLabel, null);
+  const [paged] = toSourcesView([{ ...unnamed, connection_has_sibling: true }], dates);
+  assert.equal(paged?.displayName, "Chase, added Nov\u00a028");
+  assert.equal(paged?.rowLabel, "added Nov\u00a028");
 });
 
 test("toSourcesView prefers a recorded sign-in over a saved name or date", () => {
@@ -1119,7 +1136,7 @@ test("toSourcesView prefers a recorded sign-in over a saved name or date", () =>
     summary({ ...shared, connection_id: "cin_first", connection_added_at: "2026-03-03T12:00:00Z" }),
     summary({ ...shared, connection_id: "cin_second", connection_added_at: "2026-03-03T12:00:00Z", connection_account_identity: "practice@example.test" }),
   ]);
-  assert.deepEqual(views.map(view => view.displayName), ["Work", "Notebook · practice@example.test"]);
+  assert.deepEqual(views.map(view => view.displayName), ["Notebook · Work", "Notebook · practice@example.test"]);
 });
 
 test("toSourcesView keeps the account label assigned before a page was filtered", () => {
@@ -1130,7 +1147,7 @@ test("toSourcesView keeps the account label assigned before a page was filtered"
     connector_display_name: "Notebook",
     display_name: "Work",
   });
-  assert.equal(toSourcesView([row])[0]?.displayName, "Notebook · Work · Account 2");
+  assert.equal(toSourcesView([row])[0]?.displayName, "Notebook · Account 2");
 });
 
 test("an archived row is its service, then its account: never a date or a number, and it is no second account for the live one", () => {
@@ -1140,7 +1157,12 @@ test("an archived row is its service, then its account: never a date or a number
     summary({ ...steam, connection_id: "cin_removed", display_name: "steam", connection_added_at: "2026-12-09T00:00:00Z", source_visibility: "archived" }),
     summary({ connector_id: "github", connector_display_name: "GitHub", connection_id: "cin_gh", display_name: "github", connection_account_identity: "scene-account", source_visibility: "archived" }),
   ], { manifests: [{ connector_id: "steam", display_name: "Steam" }, { connector_id: "github", display_name: "GitHub" }] as never });
-  assert.deepEqual(views.map(view => view.displayName), ["Steam", "Steam", "GitHub · scene-account"]);
+  assert.deepEqual(views.map(view => view.displayName), ["Steam", "Steam (removed)", "GitHub · scene-account (removed)"]);
+  // Without the list's shared names (a lone row), the removed entry is named the same way.
+  const lone = toSourceInstanceView(summary({ ...steam, connection_id: "cin_removed", display_name: "steam", source_visibility: "archived" }), {
+    manifests: [{ connector_id: "steam", display_name: "Steam" }] as never,
+  });
+  assert.equal(lone.displayName, "Steam (removed)");
 });
 
 test("an archived row is listed by its name, with its line under it: what it saved and over which days", () => {
@@ -1153,9 +1175,15 @@ test("an archived row is listed by its name, with its line under it: what it sav
     summary({ archive: { record_count: 1, saved_from: null, saved_until: null }, connector_id: "steam", connector_display_name: "Steam", connection_id: "cin_steam", display_name: "steam", source_visibility: "archived" }),
   ], { manifests: [{ connector_id: "github", display_name: "GitHub" }, { connector_id: "steam", display_name: "Steam" }] as never, now: new Date("2026-12-09T12:00:00Z"), offset: 0 });
   assert.deepEqual(views.map(view => [view.rowTitle, view.rowLabel, view.archiveLine]), [
-    ["GitHub · scene-account", null, "Saved from a data source that was removed. 1,204 records, saved Mar\u00a03,\u00a02025 to Jun\u00a09,\u00a02025."],
-    ["Steam", null, "Saved from a data source that was removed. 1 record."],
+    ["GitHub · scene-account (removed)", null, "Saved from a data source that was removed. 1,204 records, saved Mar\u00a03,\u00a02025 to Jun\u00a09,\u00a02025."],
+    ["Steam (removed)", null, "Saved from a data source that was removed. 1 record."],
   ]);
+  // Two removed entries of one service: the words that tell them apart where a name stands alone are the line's own
+  // words here, so the name does not repeat them.
+  const twin = toSourcesView([
+    summary({ archive: { record_count: 3, saved_from: null, saved_until: "2025-06-09T08:00:00Z", name_detail: "saved until Jun 9" }, connector_id: "steam", connector_display_name: "Steam", connection_id: "cin_a", display_name: "steam", source_visibility: "archived" }),
+  ], { manifests: [{ connector_id: "steam", display_name: "Steam" }] as never, now: new Date("2026-12-09T12:00:00Z"), offset: 0 });
+  assert.equal(twin[0]?.rowTitle, "Steam (removed)");
 });
 
 test("an archived row's days are the viewer's own, in their named zone, even across a daylight-saving change", () => {
@@ -1519,7 +1547,7 @@ test("duplicate source review flags same-type unnamed active sources without hid
   assert.equal(views.length, 3, "duplicate configured sources remain visible");
   assert.deepEqual(
     views.map((view) => view.displayName),
-    ["Amazon - Personal", "Amazon · Account 1", "Amazon · Account 2"]
+    ["Amazon · Personal", "Amazon · Account 1", "Amazon · Account 2"]
   );
   const reviews = buildDuplicateSourceReview(views);
   assert.equal(reviews.length, 1);
@@ -1979,6 +2007,138 @@ test("duplicate source review is silent when only one account still lacks an own
 });
 
 
+test("wrong-then-right password: failed first attempt is not a second account and raises no naming prompt", () => {
+  const views = toSourcesView([
+    summary({
+      connection_added_at: "2026-12-12T10:00:00Z",
+      connection_id: "cin_failed_first",
+      connector_display_name: "Jellyfin",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_failed_first",
+      display_name: "Jellyfin",
+      last_run: lastRun("failed"),
+      total_records: 0,
+    }),
+    summary({
+      connection_added_at: "2026-12-12T10:05:00Z",
+      connection_id: "cin_right",
+      connector_display_name: "Jellyfin",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_right",
+      display_name: "Jellyfin",
+      last_run: lastRun("succeeded"),
+      total_records: 42,
+    }),
+  ]);
+  const failed = views.find((view) => view.connectionId === "cin_failed_first");
+  assert.equal(failed?.setupUnfinished, true, "the failed first try is listed under Setup unfinished");
+  assert.equal(failed && isActiveSourceListRow(failed), false, "it is not an account that needs you");
+  assert.deepEqual(
+    views.filter(isActiveSourceListRow).map((view) => view.connectionId),
+    ["cin_right"],
+    "only the connection holding the records is shown as an account"
+  );
+  // The page builds the naming prompt from the same rows (sources-view.tsx).
+  assert.deepEqual(
+    buildDuplicateSourceReview(views.filter((view) => !view.archived && !view.setupUnfinished)),
+    [],
+    "no two-accounts naming prompt"
+  );
+});
+
+test("two real accounts that both completed runs still get the naming prompt", () => {
+  const views = toSourcesView([
+    summary({
+      connection_added_at: "2026-12-12T10:00:00Z",
+      connection_id: "cin_one",
+      connector_display_name: "Jellyfin",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_one",
+      display_name: "Jellyfin",
+      last_run: lastRun("succeeded"),
+      total_records: 10,
+    }),
+    summary({
+      connection_added_at: "2026-12-12T10:05:00Z",
+      connection_id: "cin_two",
+      connector_display_name: "Jellyfin",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_two",
+      display_name: "Jellyfin",
+      last_run: lastRun("succeeded"),
+      total_records: 20,
+    }),
+  ]);
+  assert.equal(views.filter(isActiveSourceListRow).length, 2);
+  const reviews = buildDuplicateSourceReview(views.filter((view) => !view.archived && !view.setupUnfinished));
+  assert.equal(reviews.length, 1);
+  assert.equal(reviews[0]?.total, 2);
+});
+
+test("a different account's failed first try stays on the page after another account succeeds", () => {
+  const views = toSourcesView([
+    summary({
+      connection_id: "cin_personal",
+      connector_display_name: "Jellyfin",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_personal",
+      display_name: "Jellyfin",
+      last_run: lastRun("failed"),
+      total_records: 0,
+    }),
+    summary({
+      connection_id: "cin_work",
+      connector_display_name: "Jellyfin",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_work",
+      display_name: "Jellyfin",
+      last_run: lastRun("succeeded"),
+      total_records: 42,
+    }),
+  ]);
+  const personal = views.find((view) => view.connectionId === "cin_personal");
+  assert.ok(personal, "the failed connection is still in the view");
+  assert.equal(personal.setupUnfinished, true, "it can still be continued or removed from Setup unfinished");
+});
+
+test("a removed or paused connection whose first sync failed keeps its own group", () => {
+  const [archived, paused] = toSourcesView([
+    summary({
+      connection_id: "cin_archived",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_archived",
+      last_run: lastRun("failed"),
+      source_visibility: "archived",
+      total_records: 0,
+    }),
+    summary({
+      connection_id: "cin_paused",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_paused",
+      last_run: lastRun("failed"),
+      status: "paused",
+      total_records: 0,
+    }),
+  ]);
+  assert.equal(archived?.archived, true);
+  assert.equal(archived?.setupUnfinished, false, "listed under Removed, not lost between groups");
+  assert.equal(paused?.setupUnfinished, false, "a paused connection keeps its Resume action");
+});
+
+test("a failed run on a connection that once synced is not an unfinished setup", () => {
+  const [view] = toSourcesView([
+    summary({
+      connection_id: "cin_once",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_once",
+      last_run: lastRun("failed"),
+      last_successful_run: lastRun("succeeded"),
+      total_records: 0,
+    }),
+  ]);
+  assert.equal(view?.setupUnfinished, false);
+});
+
 test("failed setup guidance stays bound to its own connection", () => {
   const rows = toSourcesView([
     summary({
@@ -2027,4 +2187,16 @@ test("non-owner states get no generic sync action in either the row or menu", ()
 test("data source rows show the name the source supplies", () => {
   const row = toSourceInstanceView(summary({ connector_id: "example", connector_display_name: "Example", display_name: "example" }));
   assert.equal(row.displayName, "Example");
+});
+
+test("the warning age is only a scheduled row later than twice its own schedule", () => {
+  const now = new Date("2026-11-24T12:00:00.000Z");
+  const at = (minutesAgo: number) => new Date(now.getTime() - minutesAgo * 60_000).toISOString();
+  const hourly = (minutesAgo: number) => toSourceInstanceView(summary({
+    connection_health: { ...health("healthy"), last_success_at: at(minutesAgo) },
+    schedule: scheduleFixture({ interval_seconds: 3600, last_successful_at: at(minutesAgo) }),
+  }), { now });
+  assert.equal(hourly(52).listSync?.overdue, false, "an hourly source synced 52 minutes ago is not late");
+  assert.equal(hourly(120).listSync?.overdue, false, "exactly twice the schedule is not later than twice");
+  assert.equal(hourly(121).listSync?.overdue, true, "later than twice the schedule is late");
 });

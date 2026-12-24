@@ -9,9 +9,12 @@ import { postgresEmitSpineEventWithClient } from "../../lib/postgres-spine.ts";
 import { emitSqliteSpineEventSynchronously, type SpineEventInput } from "../../lib/spine.ts";
 import { getDb } from "../db.ts";
 import { HOSTED_INGEST_MAX_LINE_BYTES } from "../hosted-ingest-limits.ts";
+import { ownerDeleteHoldsKey, refusedLineKeys } from "../record-erasure.ts";
+import { normalizePrimaryKey } from "../record-expand-helpers.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "../record-rejection-replay-key.ts";
 import { applyRetainedSizeRecordRejectionDelta, markRetainedSizeConnectionDirty } from "../retained-size-read-model.ts";
+import { postgresOwnerDeleteHolds } from "./record-erasure-store.ts";
 
 export const DEFAULT_RECORD_REJECTION_OWNER_QUOTA_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_RECORD_REJECTION_OWNER_QUOTA_COUNT = 1000;
@@ -584,6 +587,23 @@ function admitSqliteRecordRejectionQuota(
   }
 }
 
+/**
+ * A refused copy of a record the owner deleted is not kept. The line is still answered as refused; `replayed` because
+ * nothing is stored or counted. Ingest ignores such a copy before this, so only an unreadable-as-sent line (bad UTF-8)
+ * or a delete that lands between ingest and here reaches it.
+ */
+function notKept(input: InsertOrReplayRecordRejectionInput): RecordRejectionReceipt {
+  return { code: input.reasonCode, inputIndex: input.inputIndex, receiptId: newReceiptId(), replayed: true };
+}
+
+/** The primary-key fields the connector's manifest declares for the refused line's stream. */
+function declaredPrimaryKey(manifest: unknown, stream: string): string[] {
+  const parsed = (typeof manifest === "string" ? JSON.parse(manifest) : manifest) as {
+    streams?: { name?: unknown; primary_key?: unknown }[];
+  } | null;
+  return normalizePrimaryKey(parsed?.streams?.find((entry) => entry.name === stream)?.primary_key);
+}
+
 export function insertOrReplaySqliteRecordRejectionInTransaction(
   db: SqliteRecordRejectionTransactionHandle,
   input: InsertOrReplayRecordRejectionInput
@@ -592,6 +612,19 @@ export function insertOrReplaySqliteRecordRejectionInTransaction(
   assertInput(input);
   const prepared = prepareRecordRejectionInsert(input);
   assertSqliteWritable(db, input.ownerSubjectId, input.connectorInstanceId, input.connectorId, input.runId);
+  const declared = getOneOn<{ manifest: string }>(db, referenceQueries.authConnectorsGetManifestById, [input.connectorId]);
+  const held = refusedLineKeys(input.rawLine, declaredPrimaryKey(declared?.manifest ?? null, input.stream)).some((key) =>
+    ownerDeleteHoldsKey(
+      getOneOn<{ deleted: number; erased_kept_fields: string | null }>(
+        db,
+        referenceQueries.recordsIngestGetCurrentRecordState,
+        [input.connectorInstanceId, input.stream, key]
+      )
+    )
+  );
+  if (held) {
+    return notKept(input);
+  }
   const existing = getOneOn<{
     created_at: string;
     payload_bytes: number;
@@ -891,6 +924,15 @@ export async function insertOrReplayPostgresRecordRejectionWithClient(
   assertInput(input);
   const prepared = prepareRecordRejectionInsert(input);
   await assertPostgresWritable(client, input.ownerSubjectId, input.connectorInstanceId, input.connectorId, input.runId);
+  const declared = await client.query<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id = $1", [
+    input.connectorId,
+  ]);
+  for (const key of refusedLineKeys(input.rawLine, declaredPrimaryKey(declared.rows[0]?.manifest ?? null, input.stream))) {
+    // biome-ignore lint/performance/noAwaitInLoops: at most two keys, on the one transaction client.
+    if (await postgresOwnerDeleteHolds(client, input.connectorInstanceId, input.stream, key)) {
+      return notKept(input);
+    }
+  }
   const existing = await client.query<{
     created_at: string;
     payload_bytes: number | string;

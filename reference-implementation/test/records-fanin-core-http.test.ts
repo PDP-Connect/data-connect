@@ -78,7 +78,8 @@ const STREAM_DECLARATION = {
   primary_key: ["id"],
   schema: {
     properties: {
-      c: { type: ["number", "null"] },
+      // An app's list sorts only by a date or date-time field (Core §7 `sort_field`).
+      c: { format: "date-time", type: ["string", "null"] },
       id: { type: "string" },
       secret: { type: "string" },
       v: { type: "string" },
@@ -158,7 +159,7 @@ async function put(instanceId: string, data: Json, opts: { op?: "delete" } = {})
   await ingestRecord(
     { connector_id: CONNECTOR_KEY, connector_instance_id: instanceId },
     {
-      data: opts.op ? null : data,
+      data,
       emitted_at: new Date(Date.UTC(2026, 9, 1, 0, 0, emitCounter)).toISOString(),
       key: String(data.id),
       ...(opts.op ? { op: opts.op } : {}),
@@ -169,10 +170,13 @@ async function put(instanceId: string, data: Json, opts: { op?: "delete" } = {})
 
 // `label@value` in the acceptance table: id and cursor c (null or absent).
 function row(id: string, c: number | null | undefined, v = "v1"): Json {
-  return c === undefined ? { id, secret: "hidden", v } : { c, id, secret: "hidden", v };
+  const at = typeof c === "number" ? new Date(Date.UTC(2026, 0, 1) + c * 1000).toISOString() : c;
+  return at === undefined ? { id, secret: "hidden", v } : { c: at, id, secret: "hidden", v };
 }
 
-async function grantToken(ctx: Ctx, instanceIds: string[], grantVersion?: "0.2.0"): Promise<string> {
+async function grantToken(
+  ctx: Ctx, instanceIds: string[], grantVersion?: "0.2.0", fields = ["id", "c", "v"]
+): Promise<string> {
   const par = await http(`${ctx.asUrl}/oauth/par`, {
     body: JSON.stringify({
       authorization_details: [
@@ -181,7 +185,7 @@ async function grantToken(ctx: Ctx, instanceIds: string[], grantVersion?: "0.2.0
           ...(grantVersion ? { grant_version: grantVersion } : {}),
           purpose_code: "https://pdpp.dev/purpose/export",
           source: { id: SOURCE_ID, kind: "connector" },
-          streams: [{ fields: ["id", "c", "v"], instance_ids: instanceIds, name: STREAM }],
+          streams: [{ fields, instance_ids: instanceIds, name: STREAM }],
           type: "https://pdpp.dev/data-access",
         },
       ],
@@ -222,7 +226,7 @@ interface Traversal {
   pages: Page[];
 }
 
-// Follow next_cursor with the same order and limit; never decode tokens.
+// Follow next_cursor with the same query, `changes_since` included; never decode tokens.
 async function traverse(
   ctx: Ctx,
   token: string,
@@ -230,8 +234,6 @@ async function traverse(
   { afterPage }: { afterPage?: (index: number) => Promise<void> } = {}
 ): Promise<Traversal> {
   const pages: Page[] = [];
-  const continuation = { ...query };
-  delete continuation.changes_since;
   let next: Record<string, string | number> = query;
   for (let i = 0; i < 400; i += 1) {
     const result = await read(ctx, token, next);
@@ -247,7 +249,7 @@ async function traverse(
     }
     assert.equal(typeof result.body.next_cursor, "string", "a non-terminal page supplies next_cursor");
     await afterPage?.(i);
-    next = { ...continuation, cursor: result.body.next_cursor };
+    next = { ...query, cursor: result.body.next_cursor };
   }
   assert.fail("pagination did not terminate");
 }
@@ -284,8 +286,8 @@ async function pruneChangesThrough(ctx: Ctx, instanceId: string, version: number
 // A legitimately issued sync token for the current state (Core §4 two
 // cursor spaces). The RI's `beginning` bootstrap is the only way to obtain a
 // first token; Core does not yet specify one (review item S2).
-async function baselineToken(ctx: Ctx, token: string): Promise<string> {
-  const session = await traverse(ctx, token, { changes_since: "beginning", limit: 100 });
+async function baselineToken(ctx: Ctx, token: string, order?: "asc"): Promise<string> {
+  const session = await traverse(ctx, token, { changes_since: "beginning", limit: 100, ...(order && { order }) });
   assert.equal(typeof session.last.next_changes_since, "string");
   return String(session.last.next_changes_since);
 }
@@ -320,6 +322,27 @@ async function fixtureF(): Promise<{ a: string; b: string; e: string; u: string 
   return { a, b, e, u };
 }
 
+acceptance("client grant without the sort field orders by connection and text key", async (ctx) => {
+  const a = await seedInstance("keya"), b = await seedInstance("keyb");
+  for (const [id, value] of [["9", 1], ["10", 5], ["\uE000", 4], ["\u{10000}", 2]] as const) {
+    await put(a, row(id, value));
+  }
+  await put(b, row("aa", 3));
+  await put(b, row("z", 0));
+  const grantReceipt = await grantToken(ctx, [a, b], undefined, ["id", "v"]);
+  const asc = await traverse(ctx, grantReceipt, { limit: 2, order: "asc" });
+  const visible = asc.pages.flatMap((page) => page.data ?? []);
+  const compare = (left: Row, right: Row) =>
+    Buffer.compare(Buffer.from(String(left.instance_id)), Buffer.from(String(right.instance_id))) ||
+    Buffer.compare(Buffer.from(String(left.id)), Buffer.from(String(right.id)));
+  const expected = [...visible].sort(compare).map((record) => String(record.id));
+  assert.equal(expected.length, 6);
+  assert.equal(new Set(expected).size, 6);
+  assert.deepEqual(asc.ids.flat(), expected);
+  assert.deepEqual((await traverse(ctx, grantReceipt, { limit: 2, order: "desc" })).ids.flat(), [...expected].reverse());
+  assert.deepEqual((await traverse(ctx, grantReceipt, { limit: 2 })).ids.flat(), [...expected].reverse());
+});
+
 acceptance("F1/F2/F3 order, missing bucket and continuation across three granted instances", async (ctx) => {
   const { a, b, e } = await fixtureF();
   for (const instanceIds of [
@@ -328,9 +351,21 @@ acceptance("F1/F2/F3 order, missing bucket and continuation across three granted
   ]) {
     const token = await grantToken(ctx, instanceIds);
     const asc = await traverse(ctx, token, { limit: 2, order: "asc" });
-    assert.deepEqual(asc.ids, [["a", "b"], ["c", "d"], ["e", "m"], ["n"]], "F1");
+    // Equal sort values, and records without one, follow the app's own handles (which differ per run), then the key.
+    const handleOf = (id: string) =>
+      String(asc.pages.flatMap((page) => page.data ?? []).find((record) => record.id === id)?.instance_id);
+    const aFirst = handleOf("a") < handleOf("b");
+    assert.deepEqual(
+      asc.ids,
+      aFirst ? [["a", "c"], ["b", "d"], ["e", "m"], ["n"]] : [["b", "a"], ["c", "d"], ["e", "n"], ["m"]],
+      "F1"
+    );
     const desc = await traverse(ctx, token, { limit: 2, order: "desc" });
-    assert.deepEqual(desc.ids, [["e", "d"], ["c", "b"], ["a", "n"], ["m"]], "F2");
+    assert.deepEqual(
+      desc.ids,
+      aFirst ? [["e", "d"], ["b", "c"], ["a", "n"], ["m"]] : [["e", "d"], ["c", "a"], ["b", "m"], ["n"]],
+      "F2"
+    );
     const byDefault = await traverse(ctx, token, { limit: 2 });
     assert.deepEqual(byDefault.ids, desc.ids, "F3: order defaults to desc");
   }
@@ -491,20 +526,29 @@ acceptance("D1/D2/D5/D7 change sessions follow Core order, freeze the horizon an
   await put(u, row("x", 5));
   const token = await grantToken(ctx, [a, b, e]);
   const t0 = await baselineToken(ctx, token);
+  const t0Asc = await baselineToken(ctx, token, "asc");
 
   await put(b, row("b", 10, "v2"));
   await put(a, row("a", 10, "v2"));
   await put(b, row("c", 30, "v2"));
-  await put(a, { c: 15, id: "h", secret: "changed", v: "h4" });
+  await put(a, { ...row("h", 15, "h4"), secret: "changed" });
   await put(u, row("x", 5, "v2"));
 
   const desc = await traverse(ctx, token, { changes_since: t0, limit: 2, order: "desc" });
-  assert.deepEqual(changedIds(desc), [["c", "b"], ["a"]], "D1 desc");
+  // Connections follow the app's own handles, which differ per run; inside one the keys follow the asked order.
+  assert.ok(["c,b|a", "a,c|b"].includes(changedIds(desc).map(String).join("|")), `D1 desc: ${JSON.stringify(changedIds(desc))}`);
+
+  // Core "Incremental sync": the order is part of the query a sync token belongs to.
+  for (const query of [{ changes_since: t0, order: "asc" }, { changes_since: t0Asc }, { changes_since: t0Asc, order: "desc" }]) {
+    const crossed = await read(ctx, token, query);
+    assert.equal(crossed.status, 400, JSON.stringify(query));
+    assert.deepEqual(errorOf(crossed), { code: "invalid_cursor", type: "invalid_request_error" });
+  }
 
   const asc = await traverse(
     ctx,
     token,
-    { changes_since: t0, limit: 2, order: "asc" },
+    { changes_since: t0Asc, limit: 2, order: "asc" },
     {
       afterPage: async (index) => {
         if (index === 0) {
@@ -513,7 +557,10 @@ acceptance("D1/D2/D5/D7 change sessions follow Core order, freeze the horizon an
       },
     }
   );
-  assert.deepEqual(changedIds(asc), [["a", "b"], ["c"]], "D1 asc; D2: d is past the session horizon");
+  assert.ok(
+    ["a,b|c", "b,c|a"].includes(changedIds(asc).map(String).join("|")),
+    `D1 asc; D2: d is past the session horizon: ${JSON.stringify(changedIds(asc))}`
+  );
   for (const record of asc.pages.flatMap((p) => p.data ?? [])) {
     assert.equal(record.data?.v, "v2", "D1: full current authorized record");
     assert.deepEqual(Object.keys(record.data ?? {}).sort(), ["c", "id", "v"]);
@@ -530,9 +577,9 @@ acceptance("D1/D2/D5/D7 change sessions follow Core order, freeze the horizon an
   const t2 = next.last.next_changes_since;
   assert.equal(typeof t2, "string");
 
-  await put(a, { c: 10, id: "a", secret: "only-secret", v: "v2" });
-  await put(b, { c: 10, id: "b", secret: "only-secret", v: "v2" });
-  const hiddenOnly = await traverse(ctx, token, { changes_since: t2, limit: 25 });
+  await put(a, { ...row("a", 10, "v2"), secret: "only-secret" });
+  await put(b, { ...row("b", 10, "v2"), secret: "only-secret" });
+  const hiddenOnly = await traverse(ctx, token, { changes_since: t2, limit: 25, order: "asc" });
   assert.deepEqual(changedIds(hiddenOnly), [[]], "D5: hidden-only changes are not visible");
   assert.equal(typeof hiddenOnly.last.next_changes_since, "string", "D5: next_changes_since still present");
 
@@ -544,8 +591,8 @@ acceptance("D1/D2/D5/D7 change sessions follow Core order, freeze the horizon an
 
 // A 0.2.0 grant freezes filter_fields, so the route binds every cursor to the
 // query that produced it. A change session's next_cursor must still resume
-// when it is sent alone, the only continuation Core allows.
-acceptance("D8 a change session under a filtered grant continues from next_cursor alone", async (ctx) => {
+// when it is sent with the `changes_since` of that session.
+acceptance("D8 a change session under a filtered grant continues from next_cursor", async (ctx) => {
   const [a, b, e] = [await seedInstance("d8a"), await seedInstance("d8b"), await seedInstance("d8e")];
   await put(a, row("a", 10));
   await put(b, row("b", 20));
@@ -555,7 +602,9 @@ acceptance("D8 a change session under a filtered grant continues from next_curso
   await put(b, row("b", 20, "v2"));
   await put(a, row("c", 30));
   const session = await traverse(ctx, token, { changes_since: t0, limit: 1 });
-  assert.deepEqual(session.ids, [["c"], ["b"], ["a"]], "every changed record exactly once, one per page");
+  // Connections follow the app's own handles, which differ per run; inside one the keys go down.
+  assert.deepEqual(session.ids.map((page) => page.length), [1, 1, 1], "one changed record per page");
+  assert.ok(["c,a,b", "b,c,a"].includes(session.ids.flat().join()), `every changed record exactly once: ${session.ids}`);
   assert.equal(typeof session.last.next_changes_since, "string");
   const resumed = await traverse(ctx, token, { changes_since: session.last.next_changes_since, limit: 1 });
   assert.deepEqual(resumed.ids, [[]], "the terminal token starts an empty next session");
@@ -585,13 +634,14 @@ acceptance("D3/D4 tombstones and missing-cursor changes page by primary key", as
   await put(b4, row("b", undefined));
   await put(b4, row("z", null));
   const token4 = await grantToken(ctx, [a4, b4, e4]);
-  const t4 = await baselineToken(ctx, token4);
+  const t4 = await baselineToken(ctx, token4, "asc");
   await put(a4, row("a", null, "v2"));
   await put(b4, row("b", undefined, "v2"));
   await put(b4, { id: "z" }, { op: "delete" });
   const d4 = await traverse(ctx, token4, { changes_since: t4, limit: 2, order: "asc" });
-  assert.deepEqual(changedIds(d4), [["a", "b"], ["z"]], "D4");
-  assert.equal(((d4.pages[1]?.data ?? []) as Row[])[0]?.deleted, true);
+  assert.ok(["a,b|z", "b,z|a"].includes(changedIds(d4).map(String).join("|")), `D4: ${JSON.stringify(changedIds(d4))}`);
+  const z = d4.pages.flatMap((page) => (page.data ?? []) as Row[]).find((row) => row.id === "z");
+  assert.equal(z?.deleted, true);
 });
 
 acceptance("D6 an expired sync token on one instance is 410 cursor_expired", async (ctx) => {

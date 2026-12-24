@@ -19,7 +19,6 @@ import { buildReadRequest } from "../vendor/cli/src/read/commands.ts";
 import { createPdppMcpServer } from "../vendor/mcp-server/src/server.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
-import { listedReadableFields } from "./helpers/listed-readable-fields.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 interface Body {
@@ -37,6 +36,8 @@ interface Body {
   token: string;
   value: number;
 }
+
+const FETCHED_AT = "2026-02-02T00:00:00Z";
 
 function origin(server: unknown): string {
   const address = (server as { address: () => AddressInfo }).address();
@@ -172,16 +173,16 @@ for (const backend of ["sqlite", "postgres"] as const) {
       const fieldsDenied = await request(`${base}/records?fields=secret&filter[absent]=x`, modern.token);
       assert.equal(fieldsDenied.status, 403, JSON.stringify(fieldsDenied.body));
       assert.equal(fieldsDenied.body.error.param, "fields");
-      // The error teaches the right names: only the grant's fields, never the stream's `secret`.
-      const grantedFields = ["id", "status", "amount", "time", "opaque", "fetched_at"];
-      assert.deepEqual(listedReadableFields(fieldsDenied.body.error.message), grantedFields);
-      assert.ok(!fieldsDenied.body.error.message.includes("secret"));
+      // Core: the refusal names exactly the requested fields the grant lacks, so it never describes the stream.
+      assert.equal(fieldsDenied.body.error.message, "Fields are not in this grant: secret.");
       const legacyDenied = await request(`${base}/records?fields=secret`, legacy.token);
       assert.equal(legacyDenied.body.error.code, "field_not_granted", JSON.stringify(legacyDenied.body));
-      assert.deepEqual(listedReadableFields(legacyDenied.body.error.message), grantedFields);
+      assert.equal(legacyDenied.body.error.message, "Fields are not in this grant: secret.");
+      // A well-formed name outside the grant is refused as not granted, whether or not the stream has it.
       const unknownField = await request(`${base}/records?fields=sort%3F,expand%3F`, legacy.token);
-      assert.equal(unknownField.body.error.code, "unknown_field", JSON.stringify(unknownField.body));
-      assert.deepEqual(listedReadableFields(unknownField.body.error.message), grantedFields);
+      assert.equal(unknownField.status, 403, JSON.stringify(unknownField.body));
+      assert.equal(unknownField.body.error.code, "field_not_granted", JSON.stringify(unknownField.body));
+      assert.equal(unknownField.body.error.message, "Fields are not in this grant: sort?, expand?.");
       const denied = await request(
         `${base}/records?filter[amount]=bad&filter[secret]=x&filter[absent]=x`,
         modern.token
@@ -198,7 +199,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
       assert.equal(invalid.body.error.param, "filter[amount][gte]");
       const target = { connector_id: runtime.connector_id, connector_instance_id: instance };
       async function write(id: string, status: string, amount = 10, time = "2026-02-01T00:00:00Z") {
-        await ingestRecord(target, { data: { amount, id, status, time }, key: id, stream: stream.name });
+        await ingestRecord(target, { data: { amount, fetched_at: FETCHED_AT, id, status, time }, key: id, stream: stream.name });
       }
       await write("a", "active");
       await write("b", "active", 11);
@@ -267,7 +268,8 @@ for (const backend of ["sqlite", "postgres"] as const) {
       assert.deepEqual(cliRead.body.data.map((record) => record.id).sort(), ["b", "c"]);
       const metadata = await request(base, modern.token);
       assert.equal(metadata.status, 200, JSON.stringify(metadata.body));
-      assert.deepEqual(metadata.body.filter_fields, modern.grant.streams[0]?.filter_fields);
+      // The answer holds the grant's own facts only (Core 8, "Get stream metadata"); /v1/schema names the filters.
+      assert.equal(metadata.body.field_capabilities, undefined);
       const { server: mcpServer } = createPdppMcpServer({ accessToken: modern.token, providerUrl: rsUrl });
       const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
       const mcpClient = new Client({ name: "filter-fixture", version: "0.0.0" });
@@ -317,12 +319,25 @@ for (const backend of ["sqlite", "postgres"] as const) {
       assert.ok(JSON.stringify(droppedField.body.meta?.warnings).includes("fetched_at"));
       const droppedOnlyField = await request(`${base}/records?fields=fetched_at`, modern.token);
       assert.equal(droppedOnlyField.status, 200, JSON.stringify(droppedOnlyField.body));
-      assert.deepEqual(droppedOnlyField.body.data[0]?.data, {});
+      assert.deepEqual(droppedOnlyField.body.data[0]?.data, { id: "c" }, "only the required key member remains");
       assert.ok(JSON.stringify(droppedOnlyField.body.meta?.warnings).includes("fetched_at"));
       const defaultFields = await request(`${base}/records`, modern.token);
       assert.equal(defaultFields.status, 200, JSON.stringify(defaultFields.body));
       assert.ok(!Object.hasOwn(defaultFields.body.data[0]?.data ?? {}, "fetched_at"));
       assert.ok(JSON.stringify(defaultFields.body.meta?.warnings).includes("fetched_at"));
+      // A 0.1.0 grant is enforced as issued: the field it holds is still served, by name and by default, in a list and
+      // in one record, and a field it never held stays refused.
+      for (const query of ["?fields=id,fetched_at", ""]) {
+        // biome-ignore lint/performance/noAwaitInLoops: two reads of one server, in order.
+        const kept = await request(`${base}/records${query}`, legacy.token);
+        assert.equal(kept.status, 200, JSON.stringify(kept.body));
+        assert.equal(kept.body.data.find(({ id }) => id === "c")?.data.fetched_at, FETCHED_AT, query);
+      }
+      const keptRecord = await request(`${base}/records/c?fields=id,fetched_at`, legacy.token);
+      assert.equal(keptRecord.status, 200, JSON.stringify(keptRecord.body));
+      assert.equal((keptRecord.body.data as unknown as Record<string, unknown>).fetched_at, FETCHED_AT);
+      const neverGranted = await request(`${base}/records?fields=region`, legacy.token);
+      assert.equal(neverGranted.body.error.code, "field_not_granted", JSON.stringify(neverGranted.body));
       const ungrantedField = await request(`${base}/records?fields=secret`, modern.token);
       assert.equal(ungrantedField.status, 403, JSON.stringify(ungrantedField.body));
       assert.equal(ungrantedField.body.error.code, "field_not_granted");
@@ -336,8 +351,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
       assert.equal(addedOperator.status, 400, JSON.stringify(addedOperator.body));
       assert.equal(addedOperator.body.error.param, "filter[time][gt]");
       const afterMetadata = await request(base, modern.token);
-      assert.deepEqual(afterMetadata.body.filter_fields, metadata.body.filter_fields);
-      assert.deepEqual(afterMetadata.body.field_capabilities, metadata.body.field_capabilities);
+      assert.deepEqual(afterMetadata.body, metadata.body);
       // Seed raw numeric JSON so both backends must avoid rounding during reads.
       const raw = '{"id":"precise","status":"active","amount":0.100000000000000001,"time":"2026-02-01T00:00:00Z"}';
       await write("precise", "active", 0.1);
@@ -464,14 +478,15 @@ for (const backend of ["sqlite", "postgres"] as const) {
         ["m150"]
       );
       assert.equal(descendingNext.body.has_more, false);
-      // A deletion in a filtered feed is the same bare tombstone as a filter
+      // A source's deletion in a filtered feed is the same bare tombstone as a filter
       // exit, and deleting a record the filter never matched reports nothing.
       const beforeDeletes = await request(`${base}/records?fields=id&${filters}&changes_since=beginning`, modern.token);
       assert.equal(beforeDeletes.status, 200, JSON.stringify(beforeDeletes.body));
       assert.ok(beforeDeletes.body.data.some((record) => record.id === "b"));
       assert.ok(!beforeDeletes.body.data.some((record) => record.id === "a"));
-      await deleteRecord(target, stream.name, "b");
-      await deleteRecord(target, stream.name, "a");
+      for (const id of ["b", "a"]) {
+        await ingestRecord(target, { data: { id }, key: id, op: "delete", stream: stream.name });
+      }
       const deletions = await request(
         `${base}/records?fields=id&${filters}&changes_since=${encodeURIComponent(beforeDeletes.body.next_changes_since)}`,
         modern.token
@@ -489,6 +504,21 @@ for (const backend of ["sqlite", "postgres"] as const) {
         "stream",
       ]);
       assert.equal(deletions.body.data[0]?.deleted, true);
+      // The owner's deletion erases the record's values, so a feed whose filter names one of them can no longer say
+      // whether it held the record: its token has expired, and it starts again without the record.
+      await write("b", "active", 11);
+      const beforeErasure = await request(`${base}/records?fields=id&${filters}&changes_since=beginning`, modern.token);
+      assert.ok(beforeErasure.body.data.some((record) => record.id === "b"));
+      await deleteRecord(target, stream.name, "b");
+      const expired = await request(
+        `${base}/records?fields=id&${filters}&changes_since=${encodeURIComponent(beforeErasure.body.next_changes_since)}`,
+        modern.token
+      );
+      assert.equal(expired.status, 410, JSON.stringify(expired.body));
+      assert.equal(expired.body.error.code, "cursor_expired");
+      const restarted = await request(`${base}/records?fields=id&${filters}&changes_since=beginning`, modern.token);
+      assert.equal(restarted.status, 200, JSON.stringify(restarted.body));
+      assert.ok(!restarted.body.data.some((record) => record.id === "b"));
     } finally {
       await closeTestServer(server);
       closeDb();

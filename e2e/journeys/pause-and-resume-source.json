@@ -1,8 +1,20 @@
 {
   "id": "pause-and-resume-source",
-  "name": "Pause a source and resume it from its detail page",
-  "seed": ["spotify"],
+  "name": "Pause a source that syncs on a schedule, and resume it from its detail page",
+  "seed": [
+    "spotify"
+  ],
   "steps": [
+    {
+      "id": "schedule-source",
+      "open": "/schedules",
+      "desktopAction": {
+        "type": "select",
+        "label": "How often Spotify syncs",
+        "index": 0
+      },
+      "readyText": "1 syncing on a schedule"
+    },
     {
       "id": "pause-source",
       "open": "/sources/[seed-source:spotify]",
@@ -11,8 +23,8 @@
         "role": "button",
         "name": "Pause syncing"
       },
-      "readyText": "Paused. Your records and sign-in are kept.",
-      "assertText": "Collection paused. Your records, schedule, and sign-in are kept — resume whenever you're ready."
+      "readyText": "Paused",
+      "assertText": "Paused"
     },
     {
       "id": "resume-source",
@@ -21,8 +33,18 @@
         "role": "button",
         "name": "Resume"
       },
-      "readyText": "Collection resumed.",
-      "assertText": "Collection resumed. This source will collect again on its next run."
+      "readyText": "Pause syncing",
+      "assertText": "Pause syncing"
+    },
+    {
+      "id": "unschedule-source",
+      "open": "/schedules",
+      "desktopAction": {
+        "type": "select",
+        "label": "How often Spotify syncs",
+        "option": "Only when I press Sync now"
+      },
+      "readyText": "0 syncing on a schedule"
     }
   ]
 }

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assertIconCorpusConsistent } from "./connector-icon-corpus-checks.ts";
-import iconCorpus from "./connector-icons/sanitized-assets.json" with { type: "json" };
+import iconCorpus from "@pdpp/brand-react/connector-icon-corpus" with { type: "json" };
 
 const SVG = '<svg viewBox="0 0 24 24"><path d="M0 0z"/></svg>';
 const FOO_BAR_COLLISION = /foo[-_]bar/u;

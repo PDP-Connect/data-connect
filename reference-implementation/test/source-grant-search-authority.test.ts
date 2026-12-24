@@ -109,6 +109,7 @@ async function approveClientGrant(asUrl: string, sourceId: string, resources: st
         {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/source-grant-search-test",
+          purpose_description: "Use this data for source grant search test.",
           source: { id: sourceId, kind: "provider_native" },
           streams: [{ fields: ["id", "title"], name: "notes", ...(resources ? { resources } : {}) }],
           type: "https://pdpp.dev/data-access",
@@ -140,6 +141,7 @@ interface Hit {
   connection_id?: unknown;
   connector_id?: unknown;
   connector_instance_id?: unknown;
+  instance_id?: unknown;
   record_key?: unknown;
   stream?: unknown;
 }
@@ -258,8 +260,9 @@ async function registerChecks(t: test.TestContext, observed: Observed): Promise<
         for (const hit of hits) {
           assert.equal(hit.stream, "notes", name);
           assert.equal(hit.connector_id, observed.connectorKeyA, `${name}: the hit names source A's connector`);
-          assert.equal(hit.connector_instance_id, observed.instanceA, `${name}: the hit names source A's connection`);
-          assert.equal(hit.connection_id, observed.instanceA, name);
+          assert.match(String(hit.instance_id), /^inst_v1_/, `${name}: the hit names source A's connection by the app's handle`);
+          assert.equal(hit.connector_instance_id, undefined, `${name}: no stored instance id reaches the app`);
+          assert.equal(hit.connection_id, undefined, name);
         }
       }
     });

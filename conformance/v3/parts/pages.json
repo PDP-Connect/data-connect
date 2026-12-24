@@ -1,0 +1,112 @@
+{
+  "pages": [
+    {
+      "task": "sign-in",
+      "match": "{as}/owner/login*",
+      "commands": [
+        [
+          "text",
+          "css",
+          "input[name='password']",
+          "{actor.secret}"
+        ],
+        [
+          "click",
+          "css",
+          "form[action='/owner/login'] button[type='submit']"
+        ]
+      ]
+    },
+    {
+      "task": "show",
+      "match": "{as}/consent*",
+      "commands": [
+        [
+          "wait",
+          "css",
+          "form[action='/consent/review'], form[action='/consent/approve'], form[action='/consent/deny']"
+        ],
+        [
+          "capture",
+          "accessMode",
+          "[data-hosted-approval-duration]",
+          "text"
+        ],
+        [
+          "capture",
+          "requesterLabel",
+          ".hosted-ui-consent-head h1 > bdi:first-child",
+          "text"
+        ],
+        [
+          "capture",
+          "requesterMonogram",
+          ".hosted-ui-consent-head .hosted-ui-client-monogram",
+          "text"
+        ],
+        [
+          "capture",
+          "stream.{stream}.label",
+          "[data-approval-type='{stream}'] [data-approval-reviewed-type-name]",
+          "text"
+        ],
+        [
+          "capture",
+          "retention",
+          "body:has(#hosted-ui-request-allow, #hosted-ui-final-review):not(:has([data-approval-source])) [data-approval-outcomes] > p.pdpp-body:nth-of-type(2)",
+          "text"
+        ],
+        [
+          "capture",
+          "timeExplanation",
+          "[data-approval-reviewed-sources] > .hosted-ui-consent-account-group:only-child > [data-approval-type]:not([data-approval-type] ~ [data-approval-type]):not(:has(~ [data-approval-type])) [data-approval-date-limit]",
+          "text"
+        ]
+      ]
+    },
+    {
+      "task": "approve",
+      "match": "{as}/consent?*",
+      "commands": [
+        [
+          "check",
+          "css",
+          "input[name='confirm_reviewed_decision']:is([form='hosted-ui-request-allow'], [form='hosted-ui-batch-per-source-form'])",
+          "if-offered"
+        ],
+        [
+          "click",
+          "css",
+          ":is(#hosted-ui-request-allow button[type='submit'], button[type='submit'][form='hosted-ui-batch-per-source-form'][data-approval-action='allow'])",
+          "if-offered"
+        ],
+        [
+          "wait",
+          "css",
+          "form#hosted-ui-final-review[action='/consent/approve'] button[type='submit']"
+        ],
+        [
+          "check",
+          "css",
+          "input[name='confirm_reviewed_decision'][form='hosted-ui-final-review']"
+        ],
+        [
+          "click",
+          "css",
+          "form#hosted-ui-final-review[action='/consent/approve'] button[type='submit']"
+        ]
+      ]
+    },
+    {
+      "task": "deny",
+      "match": "{as}/consent?*",
+      "commands": [
+        [
+          "click",
+          "css",
+          "form[action='/consent/deny'] button[type='submit']"
+        ]
+      ]
+    }
+  ]
+}

@@ -617,7 +617,7 @@ export function issueNorthstarClientGrant(asUrl: string, nativeManifest: TestMan
     purpose_code: "https://pdpp.dev/purpose/financial_planning",
     purpose_description: "Support compensation planning and verification",
     source: { id: nativeManifest.provider_id, kind: "provider_native" },
-    streams: [{ name: "pay_statements" }],
+    streams: [{ fields: ["*"], name: "pay_statements" }],
   });
 }
 

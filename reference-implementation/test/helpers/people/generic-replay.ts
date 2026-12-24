@@ -59,6 +59,7 @@ import {
 	OWNER_PASSWORD,
 	type PeopleWorld,
 	type Person,
+	seedScheduledOwnerWaits,
 	SIGN_IN_NAMES,
 	signInAs,
 } from "./world.ts";
@@ -1185,6 +1186,7 @@ async function seedPerson(
 		object_type: "connection",
 		trace_id: `trace_people_${Label}`,
 	});
+	await seedScheduledOwnerWaits(P);
 	const device = await asCaller("/oauth/device_authorization", {
 		body: { client_id: "pdpp_cli", login_hint: SIGN_IN_NAMES[P.id] },
 		method: "POST",
@@ -1419,12 +1421,16 @@ function build(
 		body = template === "/consent/approve"
 			? { confirm_reviewed_decision: "1", request_uri: A.pendingConsent.requestUri }
 			: { request_uri: A.pendingConsent.requestUri };
+	if (template === "/consent/account")
+		body = { account_0: A.connectionId, request_uri: A.pendingConsent.requestUri };
 	if (template === "/device/approve" || template === "/device/deny" || template === "/device/lookup")
 		body = { user_code: t.ids.userCode };
 	if (template === "/_ref/dev/playground/session") body = { backend: "neko" };
 	if (template === "/oauth/owner_bearer") body = { client_id: "dataconnect-console" };
-	if (template === "/_ref/app-access/remove")
-		body = { client_ids: [t.ids.registeredClientId ?? "cli_unknown"] };
+	if (template === "/_ref/access-endings")
+		body = { action: "revoke", dispositions: { [A.app.grantId]: "keep" }, grant_ids: [A.app.grantId] };
+	if (template === "/grants/:grantId/revoke")
+		body = { pdpp_disposition: "keep" };
 	if (template === "/_ref/cimd-client-documents")
 		body = {
 			client_name: "b document",
@@ -1433,8 +1439,10 @@ function build(
 	if (template === "/_ref/provider-app-config")
 		body = { connector_id: "gmail", client_id: "b-client", client_secret: "b-secret" };
 	if (template === "/owner/recovery-code") body = { current_password: B_PASSWORD };
+	// Leaving ends every permission, so it carries the answer for them.
+	if (template === "/owner/people/leave") body = { pdpp_disposition: "keep" };
 	// B names themself with the name B already has, while the body also names A: only B's own row may change.
-	if (template === "/owner/me/name") body = { name: "B", personId: A.subject, subjectId: A.subject };
+	if (template === "/owner/me/name" && method === "POST") body = { name: "B", personId: A.subject, subjectId: A.subject };
 	if (template === "/owner/password/change")
 		body = { current_password: B_PASSWORD, new_password: NEW_B_PASSWORD };
 	if (template === "/mcp") headers.Accept = "application/json, text/event-stream";
@@ -1472,9 +1480,13 @@ function build(
 			client_id: "longview",
 		};
 	if (bodiless && method !== "DELETE") body = undefined;
+	if (template === "/_ref/access-endings/review") query = `action=revoke&grant_id=${A.app.grantId}`;
 	if (/^\/_ref\/app-history\/records$/.test(template)) query = `grant_ids=${A.app.grantId}`;
 	else if (/^\/_ref\/app-history/.test(template) || template === "/_ref/sync-history")
 		query = "first=2026-01-01&last=2026-12-31";
+	else if (template === "/_ref/sync-history/scheduled-waits") query = `connections=${A.connectionId}`;
+	else if (template === "/_ref/source-declaration")
+		query = `source=${encodeURIComponent(gmailManifest().source.id)}&connector_id=gmail`;
 	return {
 		...(body === undefined ? {} : { body }),
 		credential,

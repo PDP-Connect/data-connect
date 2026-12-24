@@ -18,6 +18,7 @@ import { dirname, join } from "node:path";
  * markup refactors of the hosted-ui module.
  */
 import test from "node:test";
+import { parseHTML } from "linkedom";
 import { fileURLToPath } from "node:url";
 import { initiateOwnerDeviceAuthorization } from "../server/auth.ts";
 import { approvalNotConfirmed } from "../server/approval-confirmation.ts";
@@ -215,10 +216,15 @@ test("hosted-ui: /consent uses the shared hosted-UI layer", async () => {
     assert.match(html, /data-surface="human"/, "frames consent as a human surface");
     // server-consent.md #1 and #2: first-look copy follows the shared title and plain summary.
     assert.match(html, /<h1[^>]*>An app wants to read Spotify<\/h1>/, "an app that proved nothing is not named in the headline");
-    assert.match(html, /Says it is Longview\./);
+    assert.match(html, /Says it is <bdi data-approval-claimed-name>Longview<\/bdi>\./);
     // server-consent-r4 P1: a known connection is named on the consent screen.
-    assert.match(html, /What it can read[\s\S]*?Spotify[\s\S]*?Your most-listened artists/);
-    assert.equal((html.match(/<span class="hosted-ui-reviewed-check" aria-hidden="true">✓<\/span>/g) ?? []).length, 1, "shows exactly one allowed kind");
+    assert.match(html, /What it can read[\s\S]*?Spotify[\s\S]*?Top artists/);
+    const { document } = parseHTML(html);
+    const kinds = document.querySelectorAll(".hosted-ui-consent-kinds [data-approval-type]");
+    assert.equal(kinds.length, 1, "shows exactly one allowed kind");
+    const kind = kinds[0];
+    assert.equal(kind?.querySelector("[data-approval-reviewed-type-name]")?.textContent, "Top artists");
+    assert.ok(kind?.querySelector("svg[data-approval-reviewed-tick][aria-hidden=true] path"));
     // RAISE-RULES 7: Allow and Don’t allow are the two equal cells of one pair, not one cell of a nested pair.
     assert.doesNotMatch(html, /<div class="hosted-ui-consent-pair"[^>]*>\s*<div class="hosted-ui-consent-pair"/);
     assert.doesNotMatch(
@@ -360,6 +366,37 @@ test("hosted-ui: /consent/approve result page uses the shared hosted-UI layer", 
     );
     assert.match(html, /data-surface="protocol"/, "technical details use protocol surface");
     assert.match(html, /Grant ID/, "includes grant id label");
+  });
+});
+
+test("hosted-ui: an answer to an approval that fails is a page for a browser and JSON for a script", async () => {
+  await withServer({}, async ({ asUrl }) => {
+    const pending = await startPendingConsent(asUrl);
+    const post = (path: string, body: Record<string, string>, accept?: string) =>
+      fetch(`${asUrl}/consent/${path}`, {
+        body: new URLSearchParams(body).toString(),
+        headers: { ...(accept ? { Accept: accept } : {}), "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+      });
+    const failures: [string, Record<string, string>][] = [
+      ["approve", { confirm_reviewed_decision: "1", request_uri: "urn:pdpp:pending-consent:gone" }],
+      ["approve", { confirm_reviewed_decision: "1", request_uri: pending }],
+      ["approve", { request_uri: pending }],
+      ["deny", { request_uri: "urn:pdpp:pending-consent:gone" }],
+    ];
+    for (const [path, body] of failures) {
+      const script = await post(path, body);
+      assert.ok(script.status >= 400, `${path} is refused`);
+      const { error } = (await script.json()) as { error: { message: string } };
+      const page = await post(path, body, "text/html,application/xhtml+xml,*/*;q=0.8");
+      assert.equal(page.status, script.status, "the page keeps the status");
+      assert.match(page.headers.get("content-type") ?? "", /^text\/html/);
+      const html = await page.text();
+      assertHostedShell(html);
+      assert.match(html, /<h1[^>]*>Nothing was shared<\/h1>/);
+      assert.match(html, /Go back to the app and (start|try) again\./);
+      assert.ok(!html.includes(error.message), "the protocol wording stays in the JSON");
+    }
   });
 });
 

@@ -153,8 +153,9 @@ test("MCP device authorization emits one CIMD transport event without changing i
         {
           access_mode: "single_use",
           purpose_code: "https://pdpp.dev/purpose/personal_assistant",
+          purpose_description: "Use this data for personal assistant.",
           source: { id: SPOTIFY_SOURCE_ID, kind: "connector" },
-          streams: [{ name: "*" }],
+          streams: [{ fields: ["*"], name: "*" }],
           type: "https://pdpp.dev/data-access",
         },
       ]),

@@ -34,6 +34,10 @@ test("a request that was not checked says only what the app says it is, and that
   assert.ok(!unchecked.summary.includes("evil.example"));
   assert.equal(approvalIdentity({ name: null, checked: false }).title, "An app that gave no name.");
   assert.equal(saysItIs(null), "An app that gave no name.");
+  // Core §6: with no display name, the ID the app signs in with is its identity.
+  assert.equal(approvalIdentity({ name: " ", clientId: "cli_1" }).title, "An app that gave no name, with the ID cli_1.");
+  assert.equal(approvalIdentity({ name: null, clientId: "https://a.example/id", verifiedHost: "a.example" }).title, "An app that gave no name, with the ID https://a.example/id · verified at a.example");
+  assert.equal(approvalIdentity({ name: "Concert Finder", clientId: "cli_1" }).title, "Says it is Concert Finder.");
 });
 
 // Risk: a name an app gave about itself became the headline DataConnect states, with a smaller identity section under it

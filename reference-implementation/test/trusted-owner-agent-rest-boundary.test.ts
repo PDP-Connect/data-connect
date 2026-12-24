@@ -299,6 +299,7 @@ test("trusted owner-agent bearer reaches connector-scoped blob read surface", as
     const ndjson = `${JSON.stringify({
       data: {
         blob_ref: { blob_id: upload.body.blob_id },
+        id: "owner_agent_attach_1",
         filename: "owner-agent.txt",
         message_id: "owner_agent_msg_1",
         mime_type: "text/plain",

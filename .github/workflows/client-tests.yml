@@ -184,8 +184,10 @@ jobs:
           pnpm --dir reference-implementation/vendor/read-core run build
           pnpm --dir reference-implementation/vendor/mcp-server run build
 
-      - name: Test desktop release version rules
-        run: node --test scripts/desktop-release.test.mjs scripts/npm-release-tags.test.mjs scripts/startup-window.test.mjs
+      - name: Test desktop release rules and conformance reporting
+        run: |
+          node --test scripts/desktop-release.test.mjs scripts/npm-release-tags.test.mjs scripts/startup-window.test.mjs
+          node --test conformance/scripts/*.test.mjs
 
       - name: Test Linux packaging and remote browser config
         run: >-
@@ -195,6 +197,11 @@ jobs:
 
       - name: Typecheck console
         run: pnpm --dir apps/console run types:check
+
+      - name: Typecheck and scan product site
+        run: |
+          pnpm --dir apps/site run types:check
+          pnpm --dir apps/site test
 
       - name: Restore Console build cache
         uses: ./.github/actions/console-build-cache

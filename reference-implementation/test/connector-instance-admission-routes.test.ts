@@ -790,3 +790,55 @@ test("reference connection schedule actions target one connector instance", asyn
     await closeServer(server);
   }
 });
+
+test("an owner's delete acts on the account its instance_id names, and on no other", async () => {
+  const server = (await startServer({
+    asPort: 0,
+    dbPath: ":memory:",
+    quiet: true,
+    rsPort: 0,
+    ...TEST_INTROSPECTION_SERVER_OPTS,
+  })) as TestServer;
+  try {
+    const asUrl = `http://localhost:${server.asPort}`;
+    const rsUrl = `http://localhost:${server.rsPort}`;
+    const { connector_id: connectorId } = await registerSpotify(asUrl);
+    await seedTwoSpotifyInstances(connectorId);
+    const ownerToken = await issueOwnerToken(asUrl);
+    const headers = { Authorization: `Bearer ${ownerToken}` };
+    const connector = `connector_id=${encodeURIComponent(connectorId)}`;
+    for (const stored of ["cin_spotify_personal", "cin_spotify_work"]) {
+      const line = JSON.stringify({ data: { id: "shared", name: stored }, emitted_at: NOW, key: "shared" });
+      const ingest = await fetchJson<IngestBody>(
+        `${rsUrl}/v1/ingest/top_artists?${connector}&connector_instance_id=${stored}`,
+        { body: line, headers: { ...headers, "Content-Type": "application/x-ndjson" }, method: "POST" }
+      );
+      assert.equal(ingest.body?.records_accepted, 1);
+    }
+    const personal = await instanceHandle(asUrl, ownerToken, "cin_spotify_personal");
+    const work = await instanceHandle(asUrl, ownerToken, "cin_spotify_work");
+    const record = `${rsUrl}/v1/streams/top_artists/records/shared`;
+    const read = async (handle: string) => (await fetchJson(`${record}?instance_id=${handle}`, { headers })).status;
+    const remove = (url: string) => fetchJson<ErrorBody>(url, { headers, method: "DELETE" });
+
+    // Without an account, or with one this person does not have, nothing is deleted.
+    for (const [query, status, code] of [
+      [`?${connector}`, 400, "invalid_request"],
+      ["", 400, "invalid_request"],
+      [`?${connector}&instance_id=inst_v1_unknown`, 404, "not_found"],
+      [`?instance_id=${personal}&connector_instance_id=cin_spotify_work`, 400, "invalid_request"],
+    ] as const) {
+      const refused = await remove(`${record}${query}`);
+      assert.deepEqual([refused.status, refused.body?.error.code], [status, code], query);
+    }
+    assert.deepEqual([await read(personal), await read(work)], [200, 200]);
+
+    assert.equal((await remove(`${record}?${connector}&instance_id=${personal}`)).status, 204);
+    assert.deepEqual([await read(personal), await read(work)], [404, 200]);
+    // The account alone is enough: Core has no connector_id parameter on this route.
+    assert.equal((await remove(`${record}?instance_id=${work}`)).status, 204);
+    assert.deepEqual([await read(personal), await read(work)], [404, 404]);
+  } finally {
+    await closeServer(server);
+  }
+});

@@ -56,6 +56,7 @@ export const coverage = {
     "one source healthy": ["home-one-healthy"],
     "one source and no app yet": ["home-one-source-no-apps"],
     "one needs attention": ["home-one-needs-attention", "home-source-failed"],
+    "notifications offer while a source waits": ["home-notifications-offer"],
     "many sources": ["home-many-sources"],
     "source check failed with a pending request": ["home-source-check-failed"],
     "sources grouped by required action": ["sources-reinstall-group"],

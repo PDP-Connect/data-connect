@@ -11,6 +11,9 @@ import {
 	withPostgresTransaction,
 } from "./postgres-storage.ts";
 
+/** The reserved client under which the person's own read handles are stored. */
+export const OWNER_READ_CLIENT_ID = "@owner";
+
 /**
  * Install-wide on purpose. "Does any identity state exist under another
  * issuer" must see every person's rows and returns only a boolean, so the
@@ -1067,6 +1070,50 @@ async function assertPairwiseLookupMembership(
 			"Trusted client sector membership is missing or mismatched",
 		);
 	}
+}
+
+/**
+ * SQL for "this requested name is an account handle that this app may use to name this person's connection". An app
+ * learns handles from its own grants; the person also reads their own from the owner lists. A handle of another
+ * person or of an unrelated app never matches. `h` names the handle row; the arguments are SQL expressions.
+ */
+export function requestedInstanceHandleSql(expr: { client: string; handle: string; subject: string }): string {
+	return `h.handle = ${expr.handle} AND h.kind = 'instance' AND h.scheme = 'v1' AND h.subject_id = ${expr.subject}
+	  AND h.issuer = (SELECT issuer FROM pairwise_identity_deployment WHERE singleton_id = 1)
+	  AND (h.client_id = '${OWNER_READ_CLIENT_ID}' OR h.client_sector = (
+	    SELECT member.client_sector FROM pairwise_trusted_client_sectors member
+	     WHERE member.issuer = h.issuer AND member.client_id = ${expr.client}))`;
+}
+
+/** The account names in one app's request about one person's data. */
+export interface RequestedInstanceHandles {
+	clientId: string;
+	names: readonly string[];
+	subjectId: string;
+}
+
+/**
+ * The stored connection id behind each requested account name that is a handle. A name that is not a usable handle is
+ * absent, so the caller judges it as it judges any other name.
+ */
+export async function resolveRequestedInstanceHandles(input: RequestedInstanceHandles): Promise<ReadonlyMap<string, string>> {
+	const found = new Map<string, string>();
+	const postgres = isPostgresStorageBackend();
+	const at = postgres ? { client: "$3", handle: "$1", subject: "$2" } : { client: "?", handle: "?", subject: "?" };
+	const sql = `SELECT h.internal_id FROM pairwise_identity_handles h
+	  WHERE ${requestedInstanceHandleSql({ ...at, subject: "h.subject_id" })} AND h.subject_id = ${at.subject}`;
+	for (const name of new Set(input.names)) {
+		// SQLite binds in the order the statement names them, with the person last.
+		const args = postgres ? [name, input.subjectId, input.clientId] : [name, input.clientId, input.subjectId];
+		const row = postgres
+			? // biome-ignore lint/performance/noAwaitInLoops: a request names a handful of accounts
+				(await postgresQuery<{ internal_id: string }>(sql, args)).rows[0]
+			: getDb()
+					.prepare(sql)
+					.get<{ internal_id: string }>(...args);
+		if (row) found.set(name, row.internal_id);
+	}
+	return found;
 }
 
 export interface PairwiseGrant {

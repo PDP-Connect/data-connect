@@ -28,7 +28,6 @@ import { isMainModule } from "./is-main-module.js"
 export const INSTALLED_TREES = [
   ".",
   "playwright-runner",
-  "personal-server",
   "pdpp-runtime",
 ]
 // Everything those installs leave outside the workspace's build outputs, and so
@@ -40,10 +39,10 @@ export const INSTALLED_TREES = [
 export const CACHED_PATHS = [
   "node_modules",
   "playwright-runner/node_modules",
-  "personal-server/node_modules",
   "pdpp-runtime/node_modules",
   "pdpp-runtime/.install-stamp",
   "apps/console/node_modules",
+  "apps/site/node_modules",
   "packages/collector-runtime/node_modules",
   "packages/connector-protocol/node_modules",
   "packages/local-collector/node_modules",

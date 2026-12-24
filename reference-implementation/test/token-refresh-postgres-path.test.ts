@@ -50,9 +50,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-
 import { validateResponse } from "@pdpp/reference-contract";
-
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import {
   issueOAuthAuthorizationCodeForDeviceCode,
   issueOAuthAuthorizationCodeForPackageDeviceCode,
@@ -65,6 +64,7 @@ import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { basicIntrospectionAuthorization } from "../server/introspection-http.ts";
 import { bootstrapPostgresSchema, closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { accessTokenFor } from "../server/stores/access-token-store.ts";
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "./helpers/introspection-test-credentials.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -225,7 +225,7 @@ async function prepareOauthCodeFlow({
       purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
       purpose_description: "token-refresh postgres-path proof",
       source: { id: manifest.connector_id, kind: "connector" },
-      streams: [{ name: "*" }],
+      streams: [{ fields: ["*"], name: "*" }],
       type: "https://pdpp.dev/data-access",
     },
   ];
@@ -606,9 +606,10 @@ if (POSTGRES_URL) {
           grant_id: grantId,
           issued_at: "2026-08-11T12:00:00Z",
           purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+          purpose_description: "Use this data for personal ai assistant.",
           source: { id: sourceId, kind: "connector" },
           source_declaration: { version: "1.0.0" },
-          streams: [{ fields: ["id", "name"], instance_ids: [SPOTIFY_INSTANCE_ID], name: "top_artists" }],
+          streams: [{ fields: ["id", "name"], required_fields: ["id"], instance_ids: [SPOTIFY_INSTANCE_ID], name: "top_artists" }],
           subject: { id: "owner_local" },
           version: "0.1.0",
         }),
@@ -705,7 +706,7 @@ if (POSTGRES_URL) {
     await postgresQuery(
       `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at, revoked)
        VALUES($1, $2, $3, $4, 'client', NULL, FALSE)`,
-      [token, grantId, "owner_local", client.client_id]
+      [accessTokenIdOf(token), grantId, "owner_local", client.client_id]
     );
 
     const introspection = await fetchJson<{
@@ -753,7 +754,7 @@ if (POSTGRES_URL) {
     );
     const bearer = await postgresQuery<{ refresh_family_id: string | null; revoked: boolean }>(
       "SELECT refresh_family_id, revoked FROM tokens WHERE token_id = $1",
-      [tokenId]
+      [accessTokenIdOf(tokenId)]
     );
     assert.equal(refresh.rows[0]?.status, "revoked", "unlinked pre-migration family requires fresh authorization");
     assert.ok(refresh.rows[0]?.revoked_at);
@@ -1010,7 +1011,7 @@ if (POSTGRES_URL) {
       assert.ok(bearer.expires_at, "every family-derived access token has an expiry");
       // biome-ignore lint/performance/noAwaitInLoops: Each persisted family bearer is an independent security assertion.
       const introspection = await fetchJson<IntrospectBody>(`${asUrl}/introspect`, {
-        body: new URLSearchParams({ token: bearer.token_id }).toString(),
+        body: new URLSearchParams({ token: await accessTokenFor(bearer.token_id) }).toString(),
         headers: INTROSPECTION_HEADERS,
         method: "POST",
       });

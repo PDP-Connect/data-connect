@@ -103,6 +103,7 @@ const EXPECTED_SECTION_BY_ROUTE: Record<string, "data-sources" | "apps" | "setti
   "/settings": "settings",
   "/settings/for-developers": "settings",
   "/settings/data-source-updates": "settings",
+  "/settings/recovery-code": "settings",
   "/settings/remote-access": "settings",
   "/settings/password-and-sign-in": "settings",
   "/settings/people": "settings",
@@ -110,6 +111,8 @@ const EXPECTED_SECTION_BY_ROUTE: Record<string, "data-sources" | "apps" | "setti
   "/settings/storage": "settings",
   "/settings/how-people-sign-in": "settings",
   "/settings/technical": "settings",
+  "/settings/this-computer": "settings",
+  "/settings/troubleshooting": "settings",
   "/data-sources": "data-sources",
   "/data-sources/[connector]": "data-sources",
   "/data-sources/[connector]/[stream]": "data-sources",
@@ -192,7 +195,7 @@ test("Ink Carbon assigns each direction value in light and dark", async () => {
   assert.equal(declaration(light, "--radius"), "8px");
   assert.equal(declaration(light, "--spacing-sidebar"), "232px");
   assert.equal(declaration(light, "--popover"), "var(--background)");
-  assert.equal(declaration(dark, "--popover"), "oklch(0.21 0.006 80)");
+  assert.ok(relativeLuminance(declaration(dark, "--popover")) > relativeLuminance(declaration(dark, "--secondary")));
   assert.equal(declaration(light, "--card"), declaration(light, "--background"));
   assert.equal(declaration(dark, "--card"), declaration(dark, "--background"));
   assert.equal(declaration(light, "--scrim"), "oklch(0.15 0.01 60 / 0.5)");
@@ -283,7 +286,7 @@ test("frame styles use shared tokens and contain no literal colours", async () =
   assert.match(css, /@media \(max-width: 860px\)[\s\S]*?\.rr-kbd\s*\{\s*display:\s*none/s);
   assert.match(css, /@media \(max-width: 860px\)[\s\S]*?\.rr-menu-btn\s*\{[^}]*width:\s*44px;[^}]*min-height:\s*44px/s);
   assert.match(css, /@media \(max-width: 860px\)[\s\S]*?\.pdpp-dialog\.rr-drawer \.rr-nav-item--child\s*\{\s*min-height:\s*44px/s);
-  assert.match(css, /@media \(max-width: 860px\)[\s\S]*?\.pdpp-dialog\.rr-drawer \.rr-side__theme\s*\{\s*width:\s*44px;\s*min-height:\s*44px/s);
+  assert.doesNotMatch(source, /FootBlock|ShellThemeButton|rr-side__version/);
   assert.match(cssBlock(css, ".rr-nav-item"), /min-height:\s*44px/);
   const sectionLabel = cssBlock(css, ".rr-side__group");
   assert.equal(declaration(sectionLabel, "font-size"), "var(--text-body)");

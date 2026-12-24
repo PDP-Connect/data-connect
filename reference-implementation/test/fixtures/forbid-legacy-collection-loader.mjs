@@ -6,6 +6,8 @@ const allowedServerModules = [
   "/server/core-source-authorization.ts",
   "/server/client-request-filters.ts",
   "/server/record-filters.ts",
+  // The spelling of a compound key, shared by a grant's resources and the record store; it imports nothing.
+  "/server/record-key.ts",
   "/server/source-declaration.ts",
 ];
 

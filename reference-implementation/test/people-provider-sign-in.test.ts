@@ -318,7 +318,8 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		const [, chooserName, chooserValue] = chooser;
 		assert.ok(chooserName && chooserValue);
 		const chooseAccount = await submitLogin(providerAction, { return_to: providerReturnTo, [chooserName]: chooserValue });
-		assert.equal(new URL(location(chooseAccount)).searchParams.get("prompt"), "select_account");
+		// The fixture's discovery lists no prompt values, so the provider shows its sign-in form.
+		assert.equal(new URL(location(chooseAccount)).searchParams.get("prompt"), "login");
 		const selectedAccount = await authorize(chooseAccount, "sam");
 		const selectedLogin = await finishHostedLogin(selectedAccount.callback, selectedAccount.browser);
 		assert.equal(location(selectedLogin), returnTo);
@@ -406,7 +407,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		const retry = /name="retry" value="([^"]+)"/u.exec(linkedBody)?.[1];
 		assert.ok(retry);
 		const retryResponse = await submitInviteSignIn({ retry }, linked.browser);
-		assert.equal(new URL(location(retryResponse)).searchParams.get("prompt"), "select_account");
+		assert.equal(new URL(location(retryResponse)).searchParams.get("prompt"), "login");
 		const another = await authorize(retryResponse, "maya");
 		assert.equal((await get(another.callback, another.browser)).status, 200);
 		assert.ok(await previewPeopleInvite(token), "choosing a different sign-in leaves the invite usable until confirmation");

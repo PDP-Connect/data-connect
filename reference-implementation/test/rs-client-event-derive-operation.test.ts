@@ -4,14 +4,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { ActiveSubscription } from "../operations/rs-client-event-derive/index.ts";
+import type { ActiveSubscription, RecordChangeDescriptor } from "../operations/rs-client-event-derive/index.ts";
 import {
   buildGrantRevokedEvent,
   buildTestEvent,
   buildVerifyEvent,
-  changeCursorBefore,
-  deriveClientEventsFromRecordChange,
+  deriveClientEventsFromRecordChange as derive,
 } from "../operations/rs-client-event-derive/index.ts";
+
+/** Readable in place of the server's encrypted token: who reads, and after which version. */
+const deriveClientEventsFromRecordChange = (change: RecordChangeDescriptor, subscriptions: readonly ActiveSubscription[]) =>
+  derive(change, subscriptions, (sub, { connectorInstanceId }, version) => `${sub.subscriptionId}/${connectorInstanceId}>${version}`);
 
 const baseSub = {
   authorityKind: "client_grant",
@@ -52,12 +55,7 @@ test("derive emits records.changed when stream is in scope", () => {
   assert.equal(event.type, "pdpp.records.changed");
   assert.equal(event.data.stream, "messages");
   const changesSince = event.data.changes_since;
-  assert.ok(changesSince);
-  assert.deepEqual(JSON.parse(Buffer.from(changesSince, "base64").toString("utf8")), {
-    kind: "changes_since",
-    v: 41,
-    version: 41,
-  });
+  assert.equal(changesSince, "sub_1/gmail_default>41");
 });
 
 test("derive lets trusted owner-agent wildcard subscriptions see current and future owner streams", () => {
@@ -289,17 +287,14 @@ test("derive output carries no record body or field values", () => {
   assert.equal("fields" in data, false);
 });
 
-test("cursor points immediately before the changed version", () => {
-  assert.deepEqual(JSON.parse(Buffer.from(changeCursorBefore({ version: 7 }), "base64").toString("utf8")), {
-    kind: "changes_since",
-    v: 6,
-    version: 6,
-  });
-  assert.deepEqual(JSON.parse(Buffer.from(changeCursorBefore({ version: 0 }), "base64").toString("utf8")), {
-    kind: "changes_since",
-    v: 0,
-    version: 0,
-  });
+test("the token points immediately before the changed version", () => {
+  const tokenOf = (version: number) =>
+    deriveClientEventsFromRecordChange(
+      { connectorId: "gmail", connectorInstanceId: "gmail_default", emittedAt: "now", stream: "messages", version },
+      [activeSub()]
+    )[0]?.data.changes_since;
+  assert.equal(tokenOf(7), "sub_1/gmail_default>6");
+  assert.equal(tokenOf(0), "sub_1/gmail_default>0");
 });
 
 test("builders produce well-shaped envelopes", () => {

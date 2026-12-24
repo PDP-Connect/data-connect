@@ -3501,6 +3501,7 @@ function buildOutboxBatchId(input: {
       data: record.data,
       emitted_at: record.emitted_at,
       key: String(record.key),
+      ...(record.op === "delete" ? { op: record.op } : {}),
       stream: record.stream,
     })),
     source_instance_id: input.sourceInstanceId,

@@ -63,6 +63,7 @@ function introspectFor(bearer: string): Record<string, unknown> {
 async function withRoute(body: (post: (grantId: string, bearer: string) => Promise<{ body: unknown; status: number }>) => Promise<void>) {
 	const store = getDefaultClientEventSubscriptionStore();
 	const app = express();
+	app.use(express.json());
 	const routeApp = {
 		post: (path: string, _contract: unknown, ...handlers: unknown[]) => {
 			(app.post as (...args: unknown[]) => unknown)(path, ...handlers);
@@ -91,7 +92,8 @@ async function withRoute(body: (post: (grantId: string, bearer: string) => Promi
 		assert.ok(address && typeof address !== "string");
 		await body(async (grantId, bearer) => {
 			const response = await fetch(`http://127.0.0.1:${address.port}/grants/${grantId}/revoke`, {
-				headers: { authorization: `Bearer ${bearer}` },
+				body: JSON.stringify({ pdpp_disposition: "keep" }),
+				headers: { authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
 				method: "POST",
 			});
 			const text = await response.text();

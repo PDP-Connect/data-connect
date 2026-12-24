@@ -46,14 +46,13 @@ import {
   connectorInstallRowModel,
   connectorLookupKey,
 } from "./connector-install-presentation.ts";
-import { filterCatalogForDevelopmentVisibility } from "./source-setup-development.ts";
+import { filterCatalogForDevelopmentVisibility, isEarlyConnectorTier } from "./source-setup-development.ts";
 import {
   browserBoundWithStoredCredentials,
   isRunnableAddOffer,
   publicTierLabel,
   sourceSetupAction,
   sourceSetupAvailability,
-  sourceSetupContext,
   sourceSetupGuidance,
   sourceSetupSecondaryAction,
   sourceSetupStatus,
@@ -104,7 +103,6 @@ test("development and unavailable entries cannot become runnable add offers", ()
 const TRAILING_SLASH_RE = /\/$/;
 const SECURE_BROWSER_RE = /secure browser/i;
 const SAVE_SIGN_IN_DETAILS_RE = /sign-in details/i;
-const DATA_PORTABILITY_SEPARATE_RE = /separate from Google Maps Timeline Import/;
 const TIMELINE_API_DISTINCTION_RE = /not exposed by Google's documented Data Portability API/i;
 const TIMELINE_NO_SIGN_IN_RE = /no Google account sign-in is used/i;
 const GOOGLE_DEPLOYMENT_BLOCKER_RE = /GOOGLE_DATAPORTABILITY_CLIENT_ID/;
@@ -806,7 +804,6 @@ test("Google Maps Data Portability is the API-backed provider-auth source, not T
   );
   assert.equal(sourceSetupAction(entry), null, "provider settings must not link to diagnostics as a setup CTA");
   assert.match(sourceSetupGuidance(entry), GOOGLE_DEPLOYMENT_BLOCKER_RE);
-  assert.match(sourceSetupContext(entry) ?? "", DATA_PORTABILITY_SEPARATE_RE);
   assert.ok(entry.externalDocs.length >= 1, "provider-auth manifest documentation should remain available");
   assert.equal(entry.enrollmentKey, undefined);
 });
@@ -815,8 +812,8 @@ test("Google Maps Timeline keeps its import/API distinction visible in the catal
   const catalog = buildConnectorCatalog(await loadCommittedManifests());
   const entry = catalog.find((candidate) => candidate.connectorKey === "google-maps");
   assert.ok(entry, "google-maps must be in the committed catalog");
-  assert.match(sourceSetupContext(entry) ?? "", TIMELINE_API_DISTINCTION_RE);
-  assert.match(sourceSetupContext(entry) ?? "", TIMELINE_NO_SIGN_IN_RE);
+  assert.match(entry.setupHelpText ?? "", TIMELINE_API_DISTINCTION_RE);
+  assert.match(entry.setupHelpText ?? "", TIMELINE_NO_SIGN_IN_RE);
 });
 
 test("owner catalog lists every manifest-known connector when templates are empty", () => {
@@ -1689,7 +1686,9 @@ test("an install-catalog entry published without a tier carries an unknown tier,
   assert.equal(entry.publicTier, "unknown");
   assert.notEqual(sourceSetupStatus(entry).label, "In development");
   assert.notEqual(publicTierLabel(entry.publicTier), "In development");
-  assert.equal(filterCatalogForDevelopmentVisibility([entry], false).length, 1, "unknown is not hidden as development");
+  assert.equal(isEarlyConnectorTier(entry.publicTier), false, "an unknown tier is not evidence of Early or development");
+  assert.deepEqual(filterCatalogForDevelopmentVisibility([entry], false), [], "unknown is not offered as Supported");
+  assert.deepEqual(filterCatalogForDevelopmentVisibility([entry], true), [], "Early only adds a known preview or development tier");
 });
 
 test("the catalog retains a template whose settings could not be checked", () => {

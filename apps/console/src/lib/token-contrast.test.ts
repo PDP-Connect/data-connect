@@ -217,3 +217,38 @@ test("links: the link colour, and the one the approval pages' disclosure links t
   assert.deepEqual(atLeast(results, AA_TEXT), []);
   assert.deepEqual([...linkTokens], ["primary"], "a link is drawn in the one link colour, not the muted text colour of a disabled line");
 });
+
+const STREAM = "apps/console/src/app/(console)/syncs/[runId]/stream/stream.css";
+const CONNECTOR_ICON = "reference-implementation/vendor/brand-react/src/connector-icon.css";
+
+test("controls: the sign-in helper's Stop and Try again outlines are visible in dark", () => {
+  const css = read(STREAM);
+  const edges = [".pdpp-stream-control-button", ".pdpp-stream-notice-button"].map((selector) =>
+    paintedWith(css, selector, "border"),
+  );
+  assert.deepEqual(atLeast(measure("dark", edges.map((edge) => pair(edge, "background"))), AA_CONTROL), []);
+});
+
+test("connector tiles: the dark letter tile and the logo outline stay visible in dark", () => {
+  const css = read(CONNECTOR_ICON);
+  const letter = ".pdpp-connector-icon--letter";
+  const darkTile = paintedWith(css, `[data-theme="dark"] ${letter}`, "background-color");
+  assert.deepEqual(atLeast(measure("dark", [pair(paintedWith(css, letter, "color"), darkTile)]), AA_TEXT), []);
+  assert.deepEqual(atLeast(measure("dark", CONTROL_SURFACES.map((surface) => pair(darkTile, surface))), AA_CONTROL), []);
+  const logoRule = /\.pdpp-connector-icon--branded \{[^}]*outline:\s*1px solid light-dark\(transparent, var\(--([a-z-]+)/.exec(css);
+  assert.ok(logoRule?.[1]);
+  assert.deepEqual(atLeast(measure("dark", CONTROL_SURFACES.map((surface) => pair(logoRule[1] as string, surface))), AA_CONTROL), []);
+});
+
+test("controls: signed-out fields and the technical copy row have visible outlines in dark", () => {
+  const hostedField = paintedWith(read(HOSTED_UI), ".hosted-ui-field input", "border-color");
+  const copyRow = paintedWith(
+    read("reference-implementation/vendor/brand-react/src/components.css"),
+    '[data-theme="dark"] :is(.rr-copy-row__cmd, .rr-copy-row__btn)',
+    "border-color",
+  );
+  const results = measure("dark", [hostedField, copyRow].flatMap((edge) =>
+    CONTROL_SURFACES.map((surface) => pair(edge, surface)),
+  ));
+  assert.deepEqual(atLeast(results, AA_CONTROL), []);
+});

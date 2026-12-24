@@ -16,7 +16,9 @@
  * the AS writes them).
  */
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,6 +35,7 @@ import {
 	introspect,
 	issueOAuthAuthorizationCodeForDeviceCode,
 	issueToken,
+	revokeGrant,
 } from "../server/auth.ts";
 import { executeAsConsentExchange } from "../operations/as-consent-exchange/index.ts";
 import { hasLivePackageMember, isGrantLive } from "../server/grant-lifecycle.ts";
@@ -138,13 +141,13 @@ async function setGrantEndDate(
 	});
 	if (spec.backend === "postgres") {
 		await postgresQuery(
-			"UPDATE grants SET expires_at = $1, grant_json = $2::jsonb WHERE grant_id = $3",
+			"UPDATE grants SET grant_digest = NULL, expires_at = $1, grant_json = $2::jsonb WHERE grant_id = $3",
 			[endDate, document, grantId],
 		);
 	} else {
 		getDb()
 			.prepare(
-				"UPDATE grants SET expires_at = ?, grant_json = ? WHERE grant_id = ?",
+				"UPDATE grants SET grant_digest = NULL, expires_at = ?, grant_json = ? WHERE grant_id = ?",
 			)
 			.run(endDate, document, grantId);
 	}
@@ -254,6 +257,52 @@ for (const backend of ["sqlite", "postgres"] as const) {
 			: false;
 
 	test(
+		`lifecycle digests keep grant coverage across refresh rotation [${backend}]`,
+		{ skip },
+		() => withStorage(backend, async (spec) => {
+			const app = await appWithRefreshToken(spec);
+			const rotated = await refresh(app.refreshToken);
+			const pkg = await packageWithRefreshToken(spec);
+			const firstChild = pkg.childGrantIds[0];
+			assert.ok(firstChild);
+			await setGrantEndDate(spec, firstChild, pastDate());
+			const rotatedPackage = await refresh(pkg.refreshToken);
+			const verify = async (token: unknown, kind: string, grants: readonly string[]) => {
+				assert.ok(typeof token === "string" && token.length > 0);
+				const digest = createHash("sha256").update(token).digest("hex");
+				const bindings = await rows<{ grant_id: string; token_kind: string; disabled_at: string | null }>(spec,
+					`SELECT g.grant_id, c.token_kind, c.disabled_at FROM pdpp_lifecycle_credential_grants g
+					JOIN pdpp_lifecycle_credentials c ON c.token_digest = g.token_digest
+					WHERE g.token_digest = ? ORDER BY g.grant_id`, [digest]);
+				assert.deepEqual(bindings.map(({ grant_id, token_kind, disabled_at }) => ({ grant_id, token_kind, disabled_at })),
+					[...grants].sort().map((grant_id) => ({ grant_id, token_kind: kind, disabled_at: null })));
+				assert.equal((await rows(spec, "SELECT 1 FROM pdpp_lifecycle_credentials WHERE token_digest = ?", [token])).length, 0);
+			};
+			await verify(app.accessToken, "access_token", [app.grantId]);
+			await verify(app.refreshToken, "refresh_token", [app.grantId]);
+			await verify(pkg.packageToken, "access_token", pkg.childGrantIds);
+			await verify(pkg.refreshToken, "refresh_token", pkg.childGrantIds);
+			await verify(rotated.access_token, "access_token", [app.grantId]);
+			await verify(rotated.refresh_token, "refresh_token", [app.grantId]);
+			await verify(rotatedPackage.access_token, "access_token", pkg.childGrantIds);
+			await verify(rotatedPackage.refresh_token, "refresh_token", pkg.childGrantIds);
+			await assert.rejects(revokeGrant(app.grantId, { ownerErasureSubjectId: "another-owner" }), /Not permitted/u);
+			await revokeGrant(app.grantId, { ownerErasureSubjectId: "owner_local" });
+			const instructionRows = () => rows<{
+				instruction_id: string; ending: string; accepted_at: string; effective_at: string; receipt_reported_at: string | null;
+			}>(spec, "SELECT instruction_id, ending, accepted_at, effective_at, receipt_reported_at FROM pdpp_lifecycle_grants WHERE grant_id = ?", [app.grantId]);
+			const first = (await instructionRows())[0];
+			assert.ok(first?.instruction_id);
+			assert.equal(first.ending, "revoked");
+			assert.equal(first.accepted_at, first.effective_at);
+			assert.equal(first.receipt_reported_at, null);
+			await revokeGrant(app.grantId, { ownerErasureSubjectId: "owner_local" });
+			assert.deepEqual((await instructionRows())[0], first);
+			await verify(app.accessToken, "access_token", [app.grantId]);
+		}),
+	);
+
+	test(
 		`no new access token is issued for a grant past its end date [${backend}]`,
 		{ skip },
 		() =>
@@ -361,12 +410,12 @@ for (const backend of ["sqlite", "postgres"] as const) {
 				if (spec.backend === "postgres") {
 					await postgresQuery(
 						"UPDATE pending_consents SET grant_id = $1, token_id = $2 WHERE device_code = $3",
-						[pkg.packageId, pkg.packageToken, approved.deviceCode],
+						[pkg.packageId, accessTokenIdOf(pkg.packageToken), approved.deviceCode],
 					);
 				} else {
 					getDb()
 						.prepare("UPDATE pending_consents SET grant_id = ?, token_id = ? WHERE device_code = ?")
-						.run(pkg.packageId, pkg.packageToken, approved.deviceCode);
+						.run(pkg.packageId, accessTokenIdOf(pkg.packageToken), approved.deviceCode);
 				}
 				const resumed = await approveGrant(approved.deviceCode);
 				assert.deepEqual(
@@ -478,10 +527,14 @@ for (const backend of ["sqlite", "postgres"] as const) {
 				const app = await appWithRefreshToken(spec);
 				await setGrantEndDate(spec, app.grantId, END_DATE);
 				// The AS binds a token's end to its grant's end.
+				// So does its refresh family: a renewed access token ends no later than the grant, or it does not
+				// introspect as a token for that grant.
 				if (spec.backend === "postgres") {
 					await postgresQuery("UPDATE tokens SET expires_at = $1 WHERE grant_id = $2", [END_DATE, app.grantId]);
+					await postgresQuery("UPDATE oauth_refresh_tokens SET expires_at = $1 WHERE grant_id = $2", [END_DATE, app.grantId]);
 				} else {
 					getDb().prepare("UPDATE tokens SET expires_at = ? WHERE grant_id = ?").run(END_DATE, app.grantId);
+					getDb().prepare("UPDATE oauth_refresh_tokens SET expires_at = ? WHERE grant_id = ?").run(END_DATE, app.grantId);
 				}
 				const codeBefore = await consentCodeEndingAt(spec, END_DATE);
 				const codeAt = await consentCodeEndingAt(spec, END_DATE);
@@ -491,6 +544,12 @@ for (const backend of ["sqlite", "postgres"] as const) {
 				assert.equal((await consumeConsentExchangeCode(codeBefore)).ok, true, "redeem, 1 ms before");
 				const refreshed = await refresh(app.refreshToken);
 				assert.ok(refreshed.access_token, "refresh, 1 ms before");
+				// The family's own end is not under test below; the grant's end is.
+				if (spec.backend === "postgres") {
+					await postgresQuery("UPDATE oauth_refresh_tokens SET expires_at = NULL WHERE grant_id = $1", [app.grantId]);
+				} else {
+					getDb().prepare("UPDATE oauth_refresh_tokens SET expires_at = NULL WHERE grant_id = ?").run(app.grantId);
+				}
 
 				t.mock.timers.setTime(END_MS);
 				const expiredTokens = [app.accessToken, refreshed.access_token];

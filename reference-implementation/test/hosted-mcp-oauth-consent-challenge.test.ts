@@ -10,6 +10,8 @@ import test from "node:test";
 import { approvalNotConfirmed } from "../server/approval-confirmation.ts";
 import { countGrantPackagesForOwner, getGrantPackageAccess } from "../server/auth.ts";
 import { closeDb, getDb } from "../server/db.ts";
+import { closePostgresStorage, getPostgresPool, postgresQuery } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { hostedMcpSourceKey } from "../server/hosted-mcp-selection.ts";
 import { scopeFieldsInputName, scopeSinceInputName, scopeUntilInputName } from "../server/hosted-mcp-stream-scope.ts";
 import { computeHostedMcpDecisionDigest } from "../server/routes/as-consent-ui-helpers.ts";
@@ -195,7 +197,7 @@ async function issuedStreamTimeConstraint(
   const streams = (grant.streams ?? []) as Record<string, unknown>[];
   const stream = streams.find((entry) => entry.name === streamName);
   assert.ok(stream, `the issued grant must carry stream ${streamName}: ${JSON.stringify(streams)}`);
-  return (stream.time_constraint as { field?: string; since?: string; until?: string } | null) ?? null;
+  return (stream.time_constraint as { field?: string; since?: string; type?: string; until?: string } | null) ?? null;
 }
 
 /** The persisted field allowlist for one child-grant stream, or null for all fields. */
@@ -871,6 +873,7 @@ test("all-stream consent preserves field and date restrictions in persisted gran
       assert.deepEqual(await issuedStreamTimeConstraint(packageId, stream.name), {
         field: declaration.consent_time_field,
         since: "2025-03-01T00:00:00.000Z",
+        type: "date-time",
         until: "2025-04-01T00:00:00.000Z",
       });
     });
@@ -968,6 +971,15 @@ test("a stream declared after review is not added to the issued grant", async ()
         .map((stream) => stream.name as string)
         .sort();
       assert.deepEqual(issuedNames, reviewedNames, "the grant carries exactly the reviewed streams");
+      // Hosted picker issuance freezes each stream's required set inside its fields (Core `required_fields`).
+      for (const member of access.members as Record<string, unknown>[]) {
+        for (const stream of ((member.grant as Record<string, unknown>).streams as Record<string, unknown>[]) ?? []) {
+          assert.ok(Array.isArray(stream.required_fields), `${String(stream.name)} carries required_fields`);
+          for (const field of stream.required_fields as string[]) {
+            assert.ok((stream.fields as string[]).includes(field), `${String(stream.name)}: ${field} is in fields`);
+          }
+        }
+      }
     } finally {
       getDb().exec("DROP TRIGGER widen_declaration_at_consume");
     }
@@ -1725,5 +1737,92 @@ test("separate network requests with one token each check it", async () => {
     assert.deepEqual([...countsByToken()], [[accessToken, 2]]);
   } finally {
     await closeTestServer(server);
+  }
+});
+
+
+test("approval recovery follows the persisted challenge after database failures", {
+  skip: configuredPostgresTestUrl ? false : "requires the private PostgreSQL test database",
+}, async (t) => {
+  const server = await startOpenTestServer(configuredPostgresTestUrl);
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    await registerAuthorizedSpotify(asUrl);
+    const app = await registerAuthCodeClient(asUrl);
+    const challenge = await startConsentChallenge(asUrl, app, "approval-recovery");
+    const model = await fetchConsentChallengeModel(asUrl, challenge);
+    const source = mustExist(model.sources[0], "approval source");
+    const body = consentChallengeAcceptBody({ chosen: [{ source, streams: source.streams }], client: app, model });
+    const approve = () => postConsentChallenge(asUrl, challenge, "accept", body);
+
+    const pool = getPostgresPool();
+    const query = pool.query.bind(pool);
+    const activeLookup = /FROM connector_instances\s+WHERE owner_subject_id = \$1 AND connector_id = \$2 AND status = 'active'/u;
+    const firstRead = /SELECT id, owner_subject_id, authorization_request_json[\s\S]+FROM consent_challenges/u;
+    const beforeClaim = [];
+    for (const statement of [firstRead, activeLookup, /UPDATE consent_challenges SET status = \$3/u]) {
+      let failed = false;
+      const fault = t.mock.method(pool, "query", (sql: string, ...params: unknown[]) => {
+        if (!failed && statement.test(sql)) {
+          failed = true;
+          return Promise.reject(new Error("injected approval storage failure"));
+        }
+        return Reflect.apply(query, undefined, [sql, ...params]);
+      });
+      try {
+        beforeClaim.push((await approve()).body.retryable);
+        assert.equal(failed, true, "the approval reached the failing statement");
+      } finally {
+        fault.mock.restore();
+      }
+    }
+
+    const declinedChallenge = await startConsentChallenge(asUrl, app, "decline-during-lookup");
+    let lookups = 0;
+    const lateFault = t.mock.method(pool, "query", (sql: string, ...params: unknown[]) => {
+      if (activeLookup.test(sql) && Array.isArray(params[0]) && params[0][1] === "spotify" && ++lookups === 3) {
+        return postConsentChallenge(asUrl, declinedChallenge, "reject", {}).then((declined) => {
+          assert.equal(declined.status, 200);
+          throw new Error("injected lookup failure after decline");
+        });
+      }
+      return Reflect.apply(query, undefined, [sql, ...params]);
+    });
+    const alreadyDeclined = await postConsentChallenge(asUrl, declinedChallenge, "accept", body)
+      .finally(() => lateFault.mock.restore());
+    assert.equal(lookups, 3, "the request reached the lookup after rebuilding and checking the picker");
+
+    const connect = pool.connect.bind(pool);
+    let lostAcknowledgment = false;
+    const fault = t.mock.method(pool, "connect", (...args: unknown[]) => {
+      if (args.length) return Reflect.apply(connect, undefined, args);
+      return connect().then((client) => {
+        const send = client.query.bind(client);
+        let creatingPackage = false;
+        t.mock.method(client, "query", (sql: string, ...params: unknown[]) => {
+          if (sql === "BEGIN") creatingPackage = false;
+          if (sql.includes("INSERT INTO grant_packages(")) creatingPackage = true;
+          const result = Reflect.apply(send, undefined, [sql, ...params]);
+          if (sql !== "COMMIT" || !creatingPackage || lostAcknowledgment) return result;
+          return Promise.resolve(result).then(() => {
+            lostAcknowledgment = true;
+            throw Object.assign(new Error("lost package commit acknowledgment"), { code: "08006" });
+          });
+        });
+        return client;
+      });
+    });
+    const uncertain = await approve().finally(() => fault.mock.restore());
+    assert.equal(lostAcknowledgment, true);
+    const repeat = await approve();
+    const packages = await postgresQuery("SELECT status FROM grant_packages WHERE client_id = $1", [app.client_id]);
+    assert.deepEqual(
+      { beforeClaim, retryAfterDecline: alreadyDeclined.body.retryable, retryable: uncertain.body.retryable, repeated: repeat.status, packages: packages.rows },
+      { beforeClaim: [true, true, true], retryAfterDecline: false, retryable: false, repeated: 404, packages: [{ status: "revoked" }] }
+    );
+  } finally {
+    t.mock.restoreAll();
+    await closeServer(server);
+    await closePostgresStorage();
   }
 });

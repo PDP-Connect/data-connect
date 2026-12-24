@@ -89,6 +89,29 @@ async function retainedStreamNames(asUrl: string): Promise<string[]> {
   return body.streams.map((stream) => stream.name);
 }
 
+test("connector registration maps invalid static-secret setup to a client error without accepting it", async () => {
+  await withServer(async (asUrl) => {
+    const field = { name: "password", type: "password", label: "Password", secret: true, env: ["FIXTURE_PASSWORD"] };
+    const setupManifest = (candidate: Record<string, unknown>) => ({
+      ...manifest("v1", "alpha"),
+      setup: { modality: "static_secret", credential_capture: { credential_kind: "static_secret", fields: [candidate] } },
+    });
+    for (const [candidate, reason] of [
+      [{ ...field, env: "FIXTURE_PASSWORD" }, /env|static.secret/i],
+      [{ ...field, env: undefined }, /env|static.secret/i],
+      [{ ...field, label: undefined }, /label|static.secret/i],
+    ] as const) {
+      const response = await register(asUrl, setupManifest(candidate));
+      assert.equal(response.status, 400);
+      const body = (await response.json()) as { error: { code: string; message: string } };
+      assert.equal(body.error.code, "invalid_request");
+      assert.match(body.error.message, reason);
+    }
+    // Invalid requests must not reserve this identity or stop a valid registration.
+    assert.equal((await register(asUrl, setupManifest(field))).status, 201);
+  });
+});
+
 test("same key and version with different content is rejected and the first content is retained", async () => {
   await withServer(async (asUrl) => {
     assert.equal((await register(asUrl, manifest("v1", "alpha"))).status, 201);

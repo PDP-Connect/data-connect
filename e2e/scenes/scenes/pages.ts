@@ -9,6 +9,9 @@ import { failedDone, steam, steamRun, venmo, venmoSecurityCheck } from "./kit.ts
 
 const auto = (key: string, as: string): SceneStep => ({ as, connect: key, first: "auto" })
 
+const showEarlySources = { enableEarlyFeature: "Data sources still in development" } as const
+const showDeviceSources = { enableEarlyFeature: "Data sources that copy from your own devices" } as const
+
 const homeReadyRows = [
   { in: "Data sources", text: "Steam" },
   { in: "Apps that can read your data", text: "Scene Assistant" },
@@ -19,7 +22,7 @@ export const pageScenes = [
   defineScene({
     id: "home-nothing-connected",
     journey: "home",
-    pages: [{ expect: "Set up DataConnect", path: "/" }, { expect: "Claude Code", path: "/data-sources/add" }],
+    pages: [{ expect: "Set up DataConnect", path: "/" }, { absent: ["Claude Code"], expect: "Add a data source", path: "/data-sources/add" }],
     step: 1,
     steps: [],
     title: "Home: nothing connected",
@@ -28,9 +31,9 @@ export const pageScenes = [
     id: "home-one-healthy",
     journey: "home",
     pages: [
-      { expect: "1 data source", path: "/" },
+      { also: homeReadyRows, expect: "Steam", heading: "Today", path: "/" },
       { absent: homeFalseEmpty, also: homeReadyRows, expect: "Scene Assistant", heading: "Today", holdHomeSummary: "release", name: "home-summary-released", path: "/" },
-      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Couldn’t load the Home summary.", heading: "Today", holdHomeSummary: "reject", name: "home-summary-rejected", path: "/" },
+      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Couldn’t update this page.", heading: "Today", holdHomeSummary: "reject", name: "home-summary-rejected", path: "/" },
     ],
     step: 2,
     steps: [
@@ -51,7 +54,7 @@ export const pageScenes = [
     journey: "home",
     // One source and no app: Home is Today, and the Apps section carries the one call to connect an assistant.
     pages: [
-      { absent: ["Set up DataConnect"], also: [{ in: "Apps that can read your data", text: "Connect your assistant" }], expect: "No app can read your data yet.", heading: "Today", path: "/" },
+      { absent: ["Set up DataConnect"], also: [{ in: "Apps that can read your data", text: "Connect an app" }], expect: "No app can read your data yet.", heading: "Today", path: "/" },
       {
         absent: ["Set up DataConnect", "No app can read your data yet.", "No data sources yet", "Your newest records will appear here."],
         also: ["Reload"],
@@ -80,9 +83,32 @@ export const pageScenes = [
     title: "Home: one healthy source, one waiting for a security code",
   }),
   defineScene({
+    id: "home-notifications-offer",
+    pages: [{
+      absent: ["Want a message on this device", "Turn on notifications"],
+      expect: "Venmo is waiting for a security code.",
+      failRead: "^/_ref/web-push/config$",
+      heading: "Today",
+      name: "notifications-unavailable",
+      path: "/",
+    }, {
+      // Chrome can show the offer. Chrome Headless Shell denies notifications.
+      also: ["Needs you", "3 new records today."],
+      expect: "Venmo is waiting for a security code.",
+      heading: "Today",
+      path: "/",
+    }],
+    steps: [
+      steam("a", steamRun(2)),
+      { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } },
+      venmo("b", { answers: { req_security_check: "leave" }, messages: [venmoSecurityCheck, done(0)] }),
+    ],
+    title: "Home: a source waiting, with the offer to turn on notifications",
+  }),
+  defineScene({
     id: "home-source-failed",
     journey: "home",
-    pages: [{ absent: ["Set up DataConnect"], expect: "Needs you", heading: "Today", path: "/" }],
+    pages: [{ absent: ["Set up DataConnect", "1 data source"], expect: "Needs you", heading: "Today", path: "/" }],
     step: 4,
     steps: [steam("a", { messages: [failedDone("upstream_unavailable", "Steam answered 503", 0, true)] })],
     title: "Home: a first sync failed because Steam was not available",
@@ -123,13 +149,13 @@ export const pageScenes = [
     journey: "add-source",
     pages: [
       { expect: "Steam", name: "methods", path: "/data-sources/add" },
-      { expect: "Add a data source", name: "no-match", path: "/data-sources/add?source_q=unlisted-service" },
-      { expect: "Add a data source", name: "unavailable-search", path: "/data-sources/add?source_q=GitHub" },
-      { expect: "Add a data source", name: "development-search", path: "/data-sources/add?source_q=Twitter%2FX%20Archive" },
+      { expect: "No data sources match ‘unlisted-service’.", name: "no-match", path: "/data-sources/add?source_q=unlisted-service" },
+      { also: ["From your signed-in browser"], expect: "You added this data source yourself. DataConnect has not checked it.", name: "unavailable-search", path: "/data-sources/add?source_q=GitHub" },
+      { expect: "No data sources match ‘Twitter/X Archive’.", name: "development-search", path: "/data-sources/add?source_q=Twitter%2FX%20Archive" },
     ],
     step: 1,
-    steps: [{ register: ["steam", "venmo", "github", "amazon", "chase", "github_browser"] }, { catalog: [{ available: "1.0.0", connector: "steam", installed: "1.0.0" }, { available: "1.0.0", connector: "venmo", installed: "1.0.0" }, { available: "1.0.0", connector: "github", installed: "1.0.0" }, { available: "1.0.0", connector: "amazon", installed: "1.0.0" }, { available: "1.0.0", connector: "chase", installed: "1.0.0" }] }],
-    title: "Add a data source: the catalog",
+    steps: [showEarlySources, { register: ["steam", "venmo", "github", "amazon", "chase", "github_browser"] }, { catalog: [{ available: "1.0.0", connector: "steam", installed: "1.0.0" }, { available: "1.0.0", connector: "venmo", installed: "1.0.0" }, { available: "1.0.0", connector: "github", installed: "1.0.0" }, { available: "1.0.0", connector: "amazon", installed: "1.0.0" }, { available: "1.0.0", connector: "chase", installed: "1.0.0" }] }],
+    title: "Add a data source: the catalog with early sources enabled",
   }),
   defineScene({
     id: "add-key-form",
@@ -197,8 +223,8 @@ export const pageScenes = [
   defineScene({
     id: "add-picker-installing",
     journey: "add-source",
-    pages: [{ expect: "Claude Code", holdFirstAction: true, path: "/data-sources/add/claude-code" }],
-    steps: [],
+    pages: [{ expect: "Adding Claude Code", holdFirstAction: true, path: "/data-sources/add/claude-code", press: gettingReadyCopy.add("Claude Code") }],
+    steps: [showDeviceSources],
     title: "Add a data source: waiting for a service download",
   }),
   defineScene({
@@ -210,7 +236,7 @@ export const pageScenes = [
       path: "/data-sources/add?source_q=Steam",
       press: gettingReadyCopy.add("Steam"),
     }],
-    steps: [],
+    steps: [showEarlySources],
     title: "Add a data source: enter a key after choosing a service on a fresh install",
   }),
   defineScene({
@@ -226,7 +252,7 @@ export const pageScenes = [
         path: "/data-sources/add",
       },
     ],
-    steps: [],
+    steps: [showEarlySources],
     title: "Add a data source: sign in after choosing a service on a fresh install",
   }),
   defineScene({
@@ -241,7 +267,7 @@ export const pageScenes = [
       path: "/data-sources/add",
       press: gettingReadyCopy.add("Venmo"),
     }],
-    steps: [],
+    steps: [showEarlySources],
     title: "Add a data source: retry a failed first sign-in package download",
   }),
   defineScene({
@@ -253,7 +279,7 @@ export const pageScenes = [
       { expect: "Enter a key", name: "key-picker", path: "/data-sources/add?source_q=YNAB" },
       { expect: "Paste it here", name: "key-form", path: "/connect/static-secret/ynab" },
     ],
-    steps: [{ register: ["jellyfin", "ynab"] }],
+    steps: [showEarlySources, { register: ["jellyfin", "ynab"] }],
     title: "Add a data source: a sign-in form and a single key have different instructions",
   }),
   defineScene({
@@ -289,31 +315,36 @@ export const pageScenes = [
     dials: { catalogue: "install-fails" },
     id: "add-picker-download-failed",
     journey: "add-source",
-    pages: [{ expect: "Claude Code", path: "/data-sources/add/claude-code" }],
-    steps: [],
+    pages: [{
+      also: [installFailureCopy.download, gettingReadyCopy.retry],
+      expect: gettingReadyCopy.failure["download-failed"]("Claude Code"),
+      path: "/data-sources/add/claude-code",
+      press: gettingReadyCopy.add("Claude Code"),
+    }],
+    steps: [showDeviceSources],
     title: "Add a data source: fetching support for a service fails",
   }),
   defineScene({
     id: "add-picker-developer-mode",
     journey: "add-source",
     pages: [
-      { expect: "Twitter/X Archive", name: "development-search", path: "/data-sources/add?source_q=Twitter%2FX%20Archive" },
-      { expect: "Google Calendar", name: "sign-in-settings-missing", path: "/data-sources/add/google-calendar" },
+      { absent: ["No data sources match"], expect: "Twitter/X Archive", name: "development-search", path: "/data-sources/add?source_q=Twitter%2FX%20Archive" },
+      { also: ["Open sign-in settings"], expect: "Sign-in for Google Calendar needs to be set up on this server.", name: "sign-in-settings-missing", path: "/data-sources/add/google-calendar" },
     ],
-    steps: [{ register: ["google_calendar"] }, { enableDeveloperMode: true }],
+    steps: [{ register: ["google_calendar"] }, showEarlySources, showDeviceSources],
     title: "Add a data source: experimental source search and a missing sign-in app",
   }),
   defineScene({
     id: "add-picker-development-direct",
     journey: "add-source",
-    pages: [{ expect: "Twitter/X Archive", path: "/data-sources/add/twitter-archive" }],
-    steps: [],
+    pages: [{ also: ["is still in testing here"], expect: "Twitter/X Archive", path: "/data-sources/add/twitter-archive" }],
+    steps: [showDeviceSources],
     title: "Add a data source: a direct link to a development service",
   }),
   defineScene({
     id: "add-key-submitted-accepted",
     journey: "add-source",
-    pages: [{ expect: "Steam", name: "first-sync", path: "/connect/status/{conn:a}" }],
+    pages: [{ expect: "Your owned games", heading: "Steam records were copied", name: "first-sync", path: "/connect/status/{conn:a}" }],
     step: 5,
     steps: [{ form: { as: "a", button: "Connect Steam", connector: "steam", fill: { "Steam identity": "76561198000000000", "Steam API Key": "ABCDEF0123456789ABCDEF0123456789" }, first: steamRun(2), path: "/connect/static-secret/steam" } }],
     title: "Add a data source: the Steam form filled in and accepted, landing on the first sync",
@@ -321,7 +352,7 @@ export const pageScenes = [
   defineScene({
     id: "add-key-submitted-rejected",
     journey: "add-source",
-    pages: [{ expect: "Steam", name: "first-sync", path: "/connect/status/{conn:a}" }],
+    pages: [{ expect: "Steam didn’t accept the key", name: "first-sync", path: "/connect/status/{conn:a}" }],
     step: 6,
     steps: [{ form: { as: "a", button: "Connect Steam", connector: "steam", fill: { "Steam identity": "76561198000000000", "Steam API Key": "WRONGKEY0000000000000000000000000" }, first: { messages: [failedDone("invalid_credentials", "Steam rejected the key")] }, path: "/connect/static-secret/steam" } }],
     title: "Add a data source: the Steam form filled in with a key Steam rejects",
@@ -337,7 +368,7 @@ export const pageScenes = [
   defineScene({
     id: "add-signin-form-submitted",
     journey: "add-source",
-    pages: [{ expect: "Venmo", heardOnce: ["Step 1 of 2: sign in", "Sign in to Venmo in the browser"], name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
+    pages: [{ expect: "Venmo", heardOnce: ["Step 1 of 2: Sign in", "Use the page above."], name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
     step: 8,
     steps: [
       { register: ["venmo"] },
@@ -381,18 +412,19 @@ export const pageScenes = [
       { expect: "My sign-in", name: "sign-in", path: "/settings/password-and-sign-in" },
       { expect: "Data source updates", name: "packages", path: "/settings/data-source-updates" },
       { expect: "For developers", name: "for-developers", path: "/settings/for-developers" },
-      { expect: "Experimental data sources", name: "legacy-developer-mode", path: "/settings#developer-mode" },
+      { expect: "Data sources still in development", name: "legacy-developer-mode", path: "/settings#developer-mode" },
       { expect: "Tokens", name: "tokens", path: "/server-checks/access-for-scripts-and-tools" },
       { expect: "Notifications", name: "notifications", path: "/notifications" },
       { expect: "Privacy", name: "privacy", path: "/privacy" },
-      { expectedConsole: [{ match: "status of 409", why: "The scene stack has no background service, so the reachability reads answer 409 and the page says so." }], expect: "Technical details for Settings", name: "technical", path: "/settings/technical" },
+      { expectedConsole: [{ match: "status of 409", why: "The scene stack has no background service, so the reachability reads answer 409 and the page says so." }], expect: "Troubleshooting", name: "technical", path: "/settings/technical" },
       { expect: "Collectors", name: "collectors", path: "/device-exporters" },
       { expect: "Webhooks", name: "webhooks", path: "/webhooks" },
-      { expect: "Server", name: "server", path: "/server-checks" },
+      { expectedConsole: [{ match: "status of 409", why: "The scene stack has no background service, so the reachability reads answer 409 and the page says so." }], expect: "Troubleshooting", name: "server", path: "/server-checks" },
+      { expectedConsole: [{ match: "status of 409", why: "The scene stack has no background service, so the reachability reads answer 409 and the page says so." }], expect: "Troubleshooting", name: "troubleshooting", path: "/settings/troubleshooting" },
       { expect: "Sign-in apps", name: "provider-apps", path: "/server-checks/sign-in-apps-for-data-sources" },
     ],
     step: 2,
-    steps: [],
+    steps: [{ enableEarlyFeature: "Data sources that copy from your own devices" }],
     title: "Settings: each section as it loads on a fresh server",
   }),
   defineScene({
@@ -422,12 +454,17 @@ export const pageScenes = [
   defineScene({
     id: "apps-access-revoked",
     journey: "apps",
-    // The revoked app sits in the closed "No longer have access" group: open it, then see the app there and none reading.
+    // The revoked approval is separate from the Console key’s full access.
     pages: [{
       actions: [{ name: "1 app no longer has access", role: "button" }],
-      also: ["No app can read your data now.", { in: "No longer have access", text: "Scene Assistant" }],
+      also: ["Full access", "DataConnect console", "Removed just now", "Connect an app"],
+      absent: ["Can read your data", "No longer have access"],
       expect: "Scene Assistant",
       path: "/apps",
+    }, {
+      absent: ["Connected apps"],
+      expect: "Technical details for connecting an app",
+      path: "/connect-an-app/technical",
     }],
     step: 4,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } }, { revokeGrant: "g" }],

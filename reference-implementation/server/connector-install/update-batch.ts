@@ -12,7 +12,8 @@ export const MAX_MANUAL_UPDATE_ROWS = 100;
 export type ManualUpdateFailure =
   | "busy" | "interrupted" | "no_target" | "not_installed" | "registry" | "release_changed"
   | "source_collision" | "source_identity" | "unknown" | "verification"
-  | "timeout" | "not_started" | "not_allowed" | "sync_running";
+  | "timeout" | "not_started" | "not_allowed" | "sync_running"
+  | "download_address_refused" | "download_proxy_sign_in" | "download_refused";
 
 export interface ManualUpdateTarget {
   readonly connector_id: string;
@@ -47,6 +48,9 @@ function failureReason(error: unknown): ManualUpdateFailure {
   if (message === "Connector has no verified update target.") return "no_target";
   if (message.includes("Another connector installation is in progress") || message.includes("Another connector catalog refresh is in progress")) return "busy";
   const { code } = error as Error & { code?: string };
+  if (code === "connector_download_address_refused") return "download_address_refused";
+  if (code === "connector_download_proxy_sign_in") return "download_proxy_sign_in";
+  if (code === "connector_download_refused") return "download_refused";
   if (code === "connector_change_not_allowed") return "not_allowed";
   if (code === "connector_update_not_installed") return "not_installed";
   if (code === "connector_update_sync_running") return "sync_running";

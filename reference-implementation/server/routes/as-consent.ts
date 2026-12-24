@@ -9,12 +9,14 @@
 // Covers:
 //   GET  /consent              — render pending-grant consent page
 //   POST /consent/approve      — approve a pending grant (HTML or JSON branch)
+//   POST /consent/account      — record which account a request that names none is for
 //   POST /consent/deny         — deny a pending grant
 //   POST /consent/exchange     — redeem single-use consent exchange code
 //
 // Auth posture:
 //   GET  /consent              — ownerAuth.requireOwnerSession
 //   POST /consent/approve      — ownerAuth.requireOwnerSession + ownerAuth.requireCsrf
+//   POST /consent/account      — ownerAuth.requireOwnerSession + ownerAuth.requireCsrf
 //   POST /consent/deny         — ownerAuth.requireOwnerSession + ownerAuth.requireCsrf
 //   POST /consent/exchange     — none (public, code is the credential)
 //
@@ -24,6 +26,7 @@
 //   operations/as-consent-decision/index.ts
 //   operations/as-consent-exchange/index.ts
 
+import { approvalNeedsType } from "@pdpp/display";
 import type {
   AsConsentDecisionDependencies,
   AsConsentDecisionPendingRow,
@@ -32,16 +35,23 @@ import { executeAsConsentDecision } from "../../operations/as-consent-decision/i
 import { approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
 import type { AsConsentExchangeConsumeResult } from "../../operations/as-consent-exchange/index.ts";
 import { executeAsConsentExchange } from "../../operations/as-consent-exchange/index.ts";
-import { isDamagedPendingRequestError, type PendingConsentAccessOptions } from "../auth.ts";
+import { isDamagedPendingRequestError, isOwnerOnlyRefusal, type PendingConsentAccessOptions } from "../auth.ts";
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
+import { resolveExactGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
 import { type PersonScope, ownPersonScope } from "../person-scope.ts";
+import { type LifecycleRecoveryReview, lifecycleRecoveryReviewJson } from "../stores/lifecycle-recovery-review.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts";
 import type { ConsentSourceName, ConsentSourceNameLookup, ConsentUiRenderer, PendingGrant } from "./as-consent-ui-helpers.ts";
 import {
+  consentDisplayAccounts,
   HOSTED_DENIAL_COPY,
+  prefersHtmlErrorPage,
+  renderHostedErrorPage,
   renderPendingConsentNotFoundHtml,
+  renderLifecycleRecoveryHtml,
+  renderUnmetRequestHtml,
   renderPendingGrantConsentHtml,
   resolvePendingSourceNames,
 } from "./as-consent-ui-helpers.ts";
@@ -52,6 +62,7 @@ interface RouteRequest {
   readonly readAuthority?: ReadAuthority;
   accepts: (types: string[]) => string | false;
   readonly body?: Readonly<Record<string, unknown>>;
+  readonly headers?: Readonly<Record<string, unknown>>;
   is: (mimeType: string) => boolean | null;
   readonly ownerAuth?: { subjectId?: string } | null;
   readonly query: Readonly<Record<string, unknown>>;
@@ -64,6 +75,7 @@ export function isClientCall(req: Pick<RouteRequest, "is" | "accepts">): boolean
 }
 
 interface RouteResponse {
+  readonly statusCode?: number;
   json: (body: unknown) => unknown;
   redirect: (status: number, url: string) => unknown;
   send: (body: unknown) => unknown;
@@ -102,6 +114,7 @@ interface ConsentStore {
     package?: boolean;
     package_id?: string;
   }>;
+  choosePendingConsentAccount: (deviceCode: string, choice: { instanceIds: Record<string, string>; scope: PersonScope }) => Promise<void>;
   denyGrant: (deviceCode: string, opts: { scope: PersonScope }) => Promise<boolean>;
   getPendingConsentByDeviceCode: (
     deviceCode: string,
@@ -111,6 +124,7 @@ interface ConsentStore {
       baseUrl?: string | null;
       confirmedApproveAll?: boolean;
       finalizeReview?: boolean;
+      ownerExpiresAt?: string;
       personalScope?: PendingConsentAccessOptions & { scope: PersonScope };
       sourceNarrowing?: Record<number, SourceNarrowing>;
       subjectId?: string | null;
@@ -138,6 +152,7 @@ interface DeniedOAuthResponse {
 export interface MountAsConsentContext {
   agentConnectAttemptStore: AgentConnectAttemptStore;
   buildPendingConsentRequestUri: (deviceCode: string) => string;
+  canDeclinePendingConsent: (deviceCode: string, scope: PersonScope) => Promise<boolean>;
   canReadPendingConsent: (deviceCode: string, scope: PersonScope, opts: PendingConsentAccessOptions) => Promise<boolean>;
   getPersonalPendingConsent: (selector: { approvalId: string } | { deviceCode: string }, scope: PersonScope, opts: PendingConsentAccessOptions) => Promise<AsConsentDecisionPendingRow | null>;
   consentStore: ConsentStore;
@@ -162,6 +177,14 @@ export interface MountAsConsentContext {
     deviceCode: string | null,
     opts: { packageId: string; token: string }
   ) => Promise<{ redirect_uri: string; code: string; issuer?: string | null; state?: string | null } | null>;
+  /** An app's request to look up grants it already received: its review and its one approval. */
+  lifecycleRecovery?: {
+    approve: (
+      deviceCode: string,
+      scope: PersonScope
+    ) => Promise<{ code: string; issuer: string | null; redirectUri: string; state: string | null } | null>;
+    read: (deviceCode: string, scope: PersonScope) => Promise<{ review: LifecycleRecoveryReview | undefined } | null>;
+  };
   ownerAuth: OwnerAuth;
   pdppError: PdppErrorFn;
   providerName: string;
@@ -176,6 +199,42 @@ export interface MountAsConsentContext {
    */
   resolveIssuer: (req: RouteRequest) => string;
   setReferenceTraceId: (res: unknown, traceId: string) => void;
+}
+
+/** The same words whether the named account is another person's or nobody's. */
+const ACCOUNT_NOT_YOURS_REASON = "It asks for data from an account you don't have here.";
+
+/**
+ * A failed answer to the approval form is read by the person who pressed the button, so a browser gets the hosted error
+ * page in place of the JSON error. A caller that does not name `text/html` keeps the JSON (`prefersHtmlErrorPage`).
+ */
+function showFormErrorsAsPage(ctx: MountAsConsentContext, req: RouteRequest, res: RouteResponse): void {
+  if (!prefersHtmlErrorPage(req.headers?.accept) || isClientCall(req)) {
+    return;
+  }
+  const json = res.json.bind(res);
+  res.json = (body) => {
+    const status = res.statusCode ?? 200;
+    if (status < 400) {
+      return json(body);
+    }
+    // After a server failure the answer may already be saved, so only that page does not say that nothing was shared.
+    const mayBeSaved = status >= 500;
+    const refused = (body as { error?: { code?: unknown } } | null)?.error?.code === "access_denied" ? "sources_changed" : FORM_ERROR_PAGES[status];
+    const code = mayBeSaved ? "interrupted" : (refused ?? "server_error");
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    return res.send(renderHostedErrorPage({ code, providerName: ctx.providerName, ui: ctx.consentUi, ...(mayBeSaved ? {} : { refusedStatus: status }) }));
+  };
+}
+
+const FORM_ERROR_PAGES: Readonly<Record<number, string>> = { 404: "expired_link", 409: "stale_review", 410: "expired_link" };
+
+/** Said for every request that names a permission this owner did not give this app; never says which one. */
+const RECOVERY_UNMET_REASON =
+  "This app asked to look up permissions that were not all given to it by this account, so this can't be approved.";
+
+function sendRecoveryRefusal(res: RouteResponse): void {
+  res.status(400).json({ error: "invalid_authorization_details", error_description: RECOVERY_UNMET_REASON });
 }
 
 // ─── Internal helpers ─────────────────────────────────────────────────────────
@@ -335,15 +394,21 @@ async function dispatchApproveResponse(
 // accepted:
 //   - JSON branch: a structured `source_narrowing` object (agent-friendly):
 //       { "<index>": { streams?: string[], fields?: { [stream]: string[] }, since?: { [stream]: ISO } } }
+//     A caller that names what it leaves out sends `declined_streams` for `streams`, and
+//     `time_ranges: { [stream]: { since?, until? } }` when it moves the end of a window too.
 //   - HTML form branch: flat fields the rendered ceremony posts:
 //       narrow_streams_<index>            (repeated) - stream names to keep
 //       narrow_fields_<index>__<stream>   (repeated) - field names to keep
 //       narrow_since_<index>__<stream>    (single)   - tightened ISO since bound
 //     `<stream>` is base64url-encoded in the field name to stay key-safe.
 interface SourceNarrowing {
+  /** The streams to leave out, for a caller that names those and not the kept ones. JSON branch only. */
+  declined_streams?: unknown[];
   fields?: Record<string, string[]>;
   since?: Record<string, string>;
   streams?: string[];
+  /** Per stream, either end of a tighter window. JSON branch only. */
+  time_ranges?: Record<string, unknown>;
 }
 
 function decodeStreamKey(encoded: string | undefined): string | null {
@@ -423,6 +488,12 @@ function parseStructuredSourceNarrowing(raw: unknown): Record<number, SourceNarr
     const since = parseStreamSinceMap(entry.since);
     if (since) {
       narrowing.since = since;
+    }
+    if (Array.isArray(entry.declined_streams)) {
+      narrowing.declined_streams = entry.declined_streams;
+    }
+    if (entry.time_ranges && typeof entry.time_ranges === "object" && !Array.isArray(entry.time_ranges)) {
+      narrowing.time_ranges = entry.time_ranges as Record<string, unknown>;
     }
     out[index] = narrowing;
   }
@@ -557,6 +628,11 @@ function withoutSourcesLeftEmpty(
     }
     return asStringArray(body[`narrow_streams_${index}`]).length > 0;
   });
+}
+
+/** The same mark on a page for one source, which has no source tick to leave out. */
+function leftEverythingOut(body: Readonly<Record<string, unknown>> | undefined): boolean {
+  return body?.narrow_choice_0 !== undefined && asStringArray(body.narrow_streams_0).length === 0;
 }
 
 function isApproveAllConfirmed(body: Readonly<Record<string, unknown>> | undefined): boolean {
@@ -769,6 +845,18 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     return false;
   }
 
+  /** The signed-in person's view of an app's request to restore grant history; null for any other request. */
+  async function pendingLifecycleRecovery(req: RouteRequest, requestUri: string | null | undefined) {
+    const deviceCode = requestUri ? ctx.consentStore.parseRequestUri(requestUri) : null;
+    const { lifecycleRecovery } = ctx;
+    if (!(deviceCode && lifecycleRecovery)) {
+      return null;
+    }
+    const scope = ownPersonScope(req);
+    const pending = await lifecycleRecovery.read(deviceCode, scope);
+    return pending && { ...pending, approve: () => lifecycleRecovery.approve(deviceCode, scope) };
+  }
+
   // Primary consent shell for the current provider-connect request/approval profile.
   app.get(
     "/consent",
@@ -781,11 +869,58 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           ctx.pdppError(res, 400, "invalid_request", "request_uri or approval_id is required");
           return;
         }
+        const recovery = await pendingLifecycleRecovery(req, requestUri);
+        if (recovery && isClientCall(req)) {
+          if (recovery.review) {
+            res.json(lifecycleRecoveryReviewJson(recovery.review));
+            return;
+          }
+          sendRecoveryRefusal(res);
+          return;
+        }
+        if (recovery) {
+          const csrf = ctx.ownerAuth.ensureCsrfToken(req, res);
+          res.send(
+            recovery.review
+              ? renderLifecycleRecoveryHtml(
+                  recovery.review,
+                  requestUri,
+                  csrf,
+                  ctx.ownerAuth.csrfFieldName,
+                  ctx.providerName,
+                  ctx.consentUi
+                )
+              : renderUnmetRequestHtml(
+                  RECOVERY_UNMET_REASON,
+                  requestUri,
+                  csrf,
+                  ctx.ownerAuth.csrfFieldName,
+                  ctx.providerName,
+                  ctx.consentUi
+                )
+          );
+          return;
+        }
+        const scope = ownPersonScope(req);
         const { deviceCode, pending } = await getPendingGrantFromRequestUri(requestUri, {
           baseUrl: resolveBaseUrlForRequest(req),
-          scope: ownPersonScope(req),
+          scope,
         });
         if (!pending) {
+          // Core "Authorization privacy boundary": the app is answered as if the person declined, once they have seen this.
+          if (deviceCode && !isClientCall(req) && (await ctx.canDeclinePendingConsent(deviceCode, scope))) {
+            res.send(
+              renderUnmetRequestHtml(
+                ACCOUNT_NOT_YOURS_REASON,
+                requestUri,
+                ctx.ownerAuth.ensureCsrfToken(req, res),
+                ctx.ownerAuth.csrfFieldName,
+                ctx.providerName,
+                ctx.consentUi
+              )
+            );
+            return;
+          }
           res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
           return;
         }
@@ -804,6 +939,23 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           )
         );
       } catch (err) {
+        const requestUri =
+          isOwnerOnlyRefusal(err) && req.accepts(["json", "html"]) === "html"
+            ? await resolveConsentReviewRequestUri(req).catch(() => null)
+            : null;
+        if (requestUri) {
+          res.send(
+            renderUnmetRequestHtml(
+              (err as Error).message,
+              requestUri,
+              ctx.ownerAuth.ensureCsrfToken(req, res),
+              ctx.ownerAuth.csrfFieldName,
+              ctx.providerName,
+              ctx.consentUi
+            )
+          );
+          return;
+        }
         ctx.handleError(res, err);
       }
     }
@@ -828,6 +980,11 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
         const scope = ownPersonScope(req);
         const subjectId = scope.personId;
         const batchSelection = parseBatchApproveSelection(req.body);
+        // The page showed type choices and every one is unticked: never read that as "everything asked for".
+        if (batchSelection.approvedSourceIndexes === undefined && leftEverythingOut(req.body)) {
+          ctx.pdppError(res, 400, "invalid_request", approvalNeedsType);
+          return;
+        }
         const requestUri = await resolveConsentReviewRequestUri(req);
         if (!requestUri) {
           ctx.pdppError(res, 400, "invalid_request", "request_uri or approval_id is required");
@@ -842,16 +999,32 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
           return;
         }
+        // The owner may end this access at a time of their own choice; the reviewed page and the grant then carry it.
+        const ownerEnd = req.body?.expires_at === undefined ? null : resolveExactGrantExpiry(req.body.expires_at);
+        if (ownerEnd && "error" in ownerEnd) {
+          ctx.pdppError(res, 400, "invalid_request", ownerEnd.error, "expires_at");
+          return;
+        }
         const pending = await ctx.consentStore.getPendingConsentByDeviceCode(deviceCode, {
           ai_training_consented: req.body?.ai_training_consented,
           baseUrl: resolveBaseUrlForRequest(req),
           finalizeReview: true,
+          ...(ownerEnd ? { ownerExpiresAt: ownerEnd.expiresAt } : {}),
           personalScope: { allowUnbound: true, scope, surface: "link" },
           subjectId,
           ...batchSelection,
         });
         if (!pending) {
           res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
+          return;
+        }
+        if (pending.accountChoice) {
+          // There is nothing to review until the owner says which account. A browser goes back to the question.
+          if (isClientCall(req)) {
+            ctx.pdppError(res, 409, "account_choice_required", "Choose which account to share on the approval page");
+            return;
+          }
+          res.redirect(303, `/consent?request_uri=${encodeURIComponent(requestUri)}`);
           return;
         }
         if (pending.batch !== true && hasBatchOnlyApproveSelection(batchSelection)) {
@@ -875,9 +1048,8 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
                 allStreamsCount: pending.consentDisplay.allStreamsCount,
                 fieldCounts: pending.consentDisplay.fieldCounts,
                 streamLabels: pending.consentDisplay.streamLabels,
-                accounts: (await resolveSourceNames(pending, ownDataOwner(req)))?.map(source => (
-                  typeof source === "object" && source !== null ? { name: source.name, accountLabel: source.accountLabel } : source
-                )),
+                timeTerms: pending.consentDisplay.timeTerms,
+                accounts: consentDisplayAccounts(await resolveSourceNames(pending, ownDataOwner(req))),
               }
             : undefined;
           res.json({
@@ -903,6 +1075,67 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           )
         );
       } catch (err) {
+        if (err instanceof Error && "code" in err && err.code === "access_denied") {
+          if (isOwnerOnlyRefusal(err) && !isClientCall(req)) {
+            const requestUri = await resolveConsentReviewRequestUri(req).catch(() => null);
+            if (requestUri) {
+              res.send(renderUnmetRequestHtml(
+                err.message,
+                requestUri,
+                ctx.ownerAuth.ensureCsrfToken(req, res),
+                ctx.ownerAuth.csrfFieldName,
+                ctx.providerName,
+                ctx.consentUi
+              ));
+              return;
+            }
+          }
+          ctx.pdppError(res, 403, "access_denied", err.message);
+          return;
+        }
+        ctx.handleError(res, err);
+      }
+    }
+  );
+
+  // The owner's answer to "which account?". It approves nothing: the usual review of that account follows.
+  app.post(
+    "/consent/account",
+    ctx.ownerAuth.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireReadAuthority,
+    ctx.ownerAuth.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
+    async (req: RouteRequest, res: RouteResponse): Promise<void> => {
+      showFormErrorsAsPage(ctx, req, res);
+      try {
+        const requestUri = await resolveConsentReviewRequestUri(req);
+        const deviceCode = requestUri ? ctx.consentStore.parseRequestUri(requestUri) : null;
+        if (!(requestUri && deviceCode)) {
+          ctx.pdppError(res, 400, "invalid_request", "request_uri or approval_id is required");
+          return;
+        }
+        const scope = ownPersonScope(req);
+        if (!(await ctx.canReadPendingConsent(deviceCode, scope, { allowUnbound: true, surface: "link" }))) {
+          res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
+          return;
+        }
+        // One `account_<source position>` answer for each source that was asked about.
+        const instanceIds = Object.fromEntries(
+          Object.entries(req.body ?? {}).flatMap(([name, value]) =>
+            name.startsWith("account_") && typeof value === "string" ? [[name.slice("account_".length), value]] : []
+          )
+        );
+        await ctx.consentStore.choosePendingConsentAccount(deviceCode, { instanceIds, scope });
+        if (isClientCall(req)) {
+          res.json({ request_uri: requestUri });
+          return;
+        }
+        res.redirect(303, `/consent?request_uri=${encodeURIComponent(requestUri)}`);
+      } catch (err) {
+        // The same page an unknown request gets (see choosePendingConsentAccount).
+        if (err instanceof Error && "code" in err && err.code === "not_found") {
+          res.status(404).send(renderPendingConsentNotFoundHtml(ctx.providerName, ctx.consentUi));
+          return;
+        }
         ctx.handleError(res, err);
       }
     }
@@ -922,6 +1155,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     ctx.requireReadAuthority,
     ctx.ownerAuth.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     async (req: RouteRequest, res: RouteResponse): Promise<void> => {
+      showFormErrorsAsPage(ctx, req, res);
       try {
         // One request or a batch: nothing is approved without the person's confirmation.
         if (!isApprovalConfirmed(req.body)) {
@@ -931,6 +1165,26 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
         const batchSelection = parseBatchApproveSelection(req.body);
         const requestUri = requestUriFrom(req);
         if (rejectFinalApprovalFrozenFacts(req, res)) {
+          return;
+        }
+        const recovery = await pendingLifecycleRecovery(req, requestUri);
+        if (recovery) {
+          const delivery = await recovery.approve();
+          if (!delivery) {
+            sendRecoveryRefusal(res);
+            return;
+          }
+          const location = buildAuthorizationResponseUrl(
+            delivery.redirectUri,
+            delivery.issuer ?? ctx.resolveIssuer(req),
+            { code: delivery.code, state: delivery.state }
+          );
+          applyCredentialResponseNoStoreHeaders(res);
+          if (isClientCall(req)) {
+            res.json({ redirect_uri: location });
+            return;
+          }
+          res.redirect(302, location);
           return;
         }
         if (await rejectInvalidReviewedBatchApproval(req, res, requestUri, batchSelection)) {
@@ -985,9 +1239,13 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     ctx.requireReadAuthority,
     ctx.ownerAuth.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     async (req: RouteRequest, res: RouteResponse): Promise<void> => {
+      showFormErrorsAsPage(ctx, req, res);
       try {
         const deps = buildConsentDecisionDeps(req);
         const committed: { deviceCode: string | null } = { deviceCode: null };
+        // Core "Lifecycle recovery": a request naming a grant that is not this app's ends as an invalid request, not as the
+        // owner's refusal.
+        const recovery = await pendingLifecycleRecovery(req, requestUriFrom(req));
         const outcome = await executeAsConsentDecision(
           {
             action: "deny",
@@ -1027,8 +1285,9 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           res.redirect(
             302,
             buildAuthorizationResponseUrl(callback.redirectUri, callback.issuer ?? ctx.resolveIssuer(req), {
-              error: "access_denied",
-              error_description: "The owner denied the request",
+              ...(recovery && !recovery.review
+                ? { error: "invalid_authorization_details", error_description: "The grant-lifecycle request was rejected" }
+                : { error: "access_denied", error_description: "The owner denied the request" }),
               state: callback.state,
             })
           );

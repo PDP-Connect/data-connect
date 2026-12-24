@@ -23,7 +23,7 @@
 
 import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
-import { approvalChooseEndDate, approvalConfirmFirst, approvalCopies, approvalEnd, approvalEndDateLabel, approvalEndDateLabelUtc, approvalEndOfDay, approvalLabels, approvalPickerNeedsSource, approvalTypeCount, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
+import { approvalChooseEndDate, approvalCustomEndLine, approvalConfirmFirst, approvalCopies, approvalEnd, approvalEndDateLabel, approvalEndDateLabelUtc, approvalEndOfDay, approvalPickerNeedsSource, approvalTypeCount, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
 import { startOfNextZoneDayMs, zoneDayOfMs } from "@pdpp/display/zone";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -404,9 +404,9 @@ test("only the confirmed native decision can issue, once, with scripts disabled"
     assert.equal(grants.length, 1, "exactly the saved choices were granted, nothing unsaved");
     const expiresAt = new Date(String(grants[0]?.expires_at));
     const cutoff = new Intl.DateTimeFormat("en-US", {
-      day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
+      day: "numeric", hour: "numeric", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
     }).format(expiresAt);
-    assert.ok(confirmationText.includes(`Until ${cutoff} UTC.`), "the review names the exact issued cutoff");
+    assert.ok(confirmationText.replaceAll("\u00a0", " ").includes(`Until ${cutoff} UTC.`), "the review names the exact issued cutoff");
     const seconds = (expiresAt.getTime() - Date.now()) / 1000;
     assert.ok(Math.abs(seconds - 365 * 86_400) < 5, "the issued grant expires in one year");
     assert.equal((await post(confirmed, `${url}/confirm`)).status, 404);
@@ -529,7 +529,10 @@ test("with scripts on, Pick a date sends the person's zone: the page says the da
     p.fire(endDate, "change");
     tickConfirmation(p); // The person ticks "This is what I want to share." once the day is picked.
     const confirmBox = mustExist(p.form.querySelector('input[name="confirm_reviewed_decision"]'), "the tick");
-    assert.equal(p.form.querySelector("[data-hosted-approval-duration]")?.textContent, approvalEndOfDay(date, false), "the page names the day, not UTC");
+    assert.equal(p.form.querySelector("[data-hosted-approval-duration]")?.textContent, approvalCustomEndLine, "the line under the field does not repeat the date the field holds");
+    assert.equal(p.form.querySelector("[data-hosted-mcp-end-date-label]")?.textContent, approvalEndDateLabel, "the visible label no longer says UTC");
+    assert.ok((p.form.querySelector("[data-hosted-mcp-end-date-display]")?.textContent ?? "").replaceAll("\u00a0", " ").match(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/u), `with scripts the field shows the day as Mar 12, 2027; got ${JSON.stringify(p.form.querySelector("[data-hosted-mcp-end-date-display]")?.textContent)}`);
+    assert.ok((p.form.querySelector("[data-hosted-mcp-picker-summary]")?.textContent ?? "").includes(approvalEndOfDay(date, false).replace(/^Until /u, "until ").replace(/\.$/u, "")), "the summary above Allow still names the day, unbroken");
 
     // A new zone is a new choice: coming back to the page re-reads it and unticks the confirmation.
     clock.timeZone = "Europe/Paris";
@@ -1045,9 +1048,9 @@ test("picker runtime: decision digest matches the AS payload for expiry, selecte
     });
 
     assert.equal(actual, expected, "browser digest must match the AS recomputation payload");
-    const review = mustExist(p.document.querySelector("[data-hosted-mcp-review-scope]"), "visible selection");
-    assert.match(review.textContent ?? "", /3 of \d+ fields/);
-    assert.match(review.textContent ?? "", /From Jan 1, 2025.*Through Jan 31, 2025/);
+    const label = mustExist(scope.querySelector("summary"), "scope beside the type's checkbox");
+    assert.match(label.textContent ?? "", /3 of \d+ fields/);
+    assert.match(label.textContent ?? "", /From Jan 1, 2025.*Through Jan 31, 2025/);
   } finally {
     await p.close();
   }
@@ -1248,23 +1251,18 @@ test("picker runtime: Enter in a field never answers the request", async () => {
 });
 
 
-test("server picker keeps the five visible facts after closing and filtering two accounts on one service", async () => {
+test("server picker keeps the checked choices when their accounts are closed and filtered", async () => {
   const p = await openPickerDom(8);
   try {
-    const accounts = p.sources().filter(source => source.dataset.reviewName?.startsWith("Spotify")).slice(0, 2);
+    const accounts = p.sources().filter(source => source.dataset.service === "spotify").slice(0, 2);
     assert.equal(accounts.length, 2);
-    const names: string[] = [];
-    const types: string[] = [];
-    for (const source of accounts) {
+    const choices = accounts.map(source => {
       const stream = mustExist(p.streamsIn(source)[0], "a selectable type");
-      const label = mustExist(stream.closest("label")?.querySelector(".hosted-ui-stream-name")?.textContent, "type label");
-      names.push(mustExist(source.dataset.reviewName, "account label"));
-      types.push(label);
       stream.checked = true;
       p.fire(stream, "change");
       source.open = false;
-    }
-    assert.notEqual(names[0], names[1]);
+      return stream;
+    });
     const search = mustExist(p.form.querySelector("[data-hosted-mcp-filter]"), "filter field");
     search.value = "GitHub";
     p.fire(search, "input");
@@ -1275,27 +1273,95 @@ test("server picker keeps the five visible facts after closing and filtering two
       control.checked = true;
       p.fire(control, "change");
     };
-    tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the choices.
+    const summary = mustExist(p.form.querySelector("[data-hosted-mcp-picker-summary]"), "the choice summary");
+    const hiddenLine = mustExist(p.form.querySelector("[data-approval-hidden-ticked]"), "the ticked-not-shown line above the list");
+    assert.equal(hiddenLine.hidden, false);
+    assert.match(hiddenLine.textContent ?? "", /2 ticked, not shown\.Show all/);
+    assert.doesNotMatch(summary.textContent ?? "", /ticked, not shown/, "the foot line no longer carries it");
+    const sourceList = mustExist(p.form.querySelector(".hosted-ui-option-group"), "the source list");
+    assert.ok(hiddenLine.compareDocumentPosition(sourceList) & 4, "the ticked-not-shown line sits before the source list");
+    const searchClear = mustExist(p.form.querySelector("[data-hosted-mcp-filter-clear]"), "the search clear mark");
+    assert.equal(searchClear.hidden, false, "the clear mark shows while a search is typed");
+    assert.equal(searchClear.textContent, "×");
+    assert.equal(searchClear.getAttribute("aria-label"), "Clear search");
+    const shownSource = mustExist(p.sources().find(source => !source.hidden), "a source matching GitHub");
+    const shownStream = mustExist(p.streamsIn(shownSource)[0], "a selectable type in the matching source");
+    shownStream.checked = true;
+    p.fire(shownStream, "change");
+    assert.match(hiddenLine.textContent ?? "", /2 more ticked, not shown\./);
+    shownStream.checked = false;
+    p.fire(shownStream, "change");
+    assert.match(hiddenLine.textContent ?? "", /2 ticked, not shown\./);
     const allow = mustExist(p.form.querySelector('button[value="allow"]'), "Allow");
-    assert.equal(allow.disabled, false);
+    const reason = mustExist(p.form.querySelector("[data-hosted-mcp-picker-reason]"), "the reason above Allow");
+    assert.equal(reason.hidden, false);
+    assert.equal(reason.textContent, approvalConfirmFirst);
+    assert.equal(allow.disabled, true, "Allow stays disabled with two accounts selected and the confirmation unticked");
+    tickConfirmation(p);
+    assert.equal(allow.disabled, false, "confirming the two-account choice enables Allow");
+    assert.equal(reason.hidden, true);
     const before = (selector: string) => {
       const element = mustExist(p.document.querySelector(selector), selector);
       assert.ok(element.compareDocumentPosition(allow) & 4, `${selector} comes before Allow`);
       assert.equal(element.closest("[hidden], details:not([open])"), null);
       return element.textContent ?? "";
     };
+    assert.match(before("[data-approval-hidden-ticked]"), /2 ticked, not shown\./);
+    await p.awaitDecisionDigest();
+    assert.equal(p.submit(), false, "Allow submits the reviewed choices");
+    const window = p.dom.window as unknown as MinimalWindow;
+    const sent = new URLSearchParams(Array.from(new window.FormData(p.form)));
+    assert.deepEqual(sent.getAll("stream"), choices.map(choice => choice.value), "only the two disclosed choices are sent");
+
+    // "Show all" and the search clear mark both clear the search, as in the app.
+    p.click("[data-hosted-mcp-show-all]");
+    assert.equal(search.value, "", "Show all clears the search");
+    assert.equal(hiddenLine.hidden, true);
+    assert.ok(accounts.every(source => !source.hidden), "Show all shows every source again");
+    assert.equal(searchClear.hidden, true, "the clear mark hides with no search");
+    search.value = "GitHub";
+    p.fire(search, "input");
+    assert.equal(searchClear.hidden, false);
+    p.click("[data-hosted-mcp-filter-clear]");
+    assert.equal(search.value, "", "the clear mark clears the search");
+    assert.ok(accounts.every(source => !source.hidden));
+    search.value = "GitHub";
+    p.fire(search, "input");
+    assert.match(hiddenLine.textContent ?? "", /2 ticked, not shown\./);
+    // "Clear shown" clears only what the search shows: the ticked accounts it
+    // hides stay ticked and are still named above the list.
+    const clear = mustExist(p.form.querySelector("[data-hosted-mcp-clear-sources]"), "Clear");
+    assert.equal(clear.textContent, "Clear shown");
+    p.click("[data-hosted-mcp-clear-sources]");
+    assert.ok(choices.every(choice => choice.checked), "Clear shown keeps the ticked accounts the search hides");
+    assert.match(hiddenLine.textContent ?? "", /2 ticked, not shown\./);
+    search.value = "";
+    p.fire(search, "input");
+    assert.equal(clear.textContent, "Clear");
+    p.click("[data-hosted-mcp-clear-sources]");
+    assert.ok(choices.every(choice => !choice.checked), "with no search, Clear clears every account");
+    assert.doesNotMatch(p.form.textContent ?? "", /ticked, not shown/);
+    search.value = "GitHub";
+    p.fire(search, "input");
+    for (const choice of choices) {
+      choice.checked = true;
+      p.fire(choice, "change");
+    }
+    tickConfirmation(p);
+
     const identity = before(".hosted-ui-consent-identity");
     const app = "Hosted MCP picker runtime client";
     assert.ok(identity.includes(app));
     assert.ok(identity.includes(unverifiedAppWarning));
-    const selected = before("[data-hosted-mcp-review]");
-    assert.ok(selected.includes(approvalLabels.types));
-    for (const name of [...names, ...types]) assert.ok(selected.includes(name), name);
-    assert.doesNotMatch(selected, /GitHub/);
+    assert.ok(choices.every(choice => choice.checked));
+    assert.ok(p.document.querySelector('[data-service="spotify"] .hosted-ui-consent-source-mark'));
+    assert.ok(!Array.from(p.form.querySelectorAll("h2")).some(heading => heading.textContent === "Types of data"));
     assert.match(before(".hosted-ui-picker-duration"), /For how long/);
     assert.ok(p.form.querySelector('input[name="grant_duration"][value="90d"]')?.checked);
     select("grant_duration", "never");
     assert.ok(p.form.querySelector('input[name="grant_duration"][value="never"]')?.checked);
+    assert.equal(reason.textContent, approvalConfirmFirst);
+    assert.equal(allow.disabled, true, "changing the duration requires a new confirmation");
     select("grant_duration", "24h");
     assert.ok(p.form.querySelector('input[name="grant_duration"][value="24h"]')?.checked);
     assert.equal(Array.from(p.form.querySelectorAll('input[name="grant_duration"]:checked')).length, 1, "one list: one choice at a time");

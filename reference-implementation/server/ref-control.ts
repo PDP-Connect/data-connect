@@ -195,6 +195,7 @@ import { readLocalCollectorRelease } from "./local-collector-profiles.ts";
 import { mapPendingPressureGaps } from "./pending-pressure-gap-map.ts";
 import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
 import { getPostgresPool, isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+import { recordsRenamedNotice } from "./records-renamed-notice.ts";
 import { readPostgresRecordLiveCountsBatch, readSqliteRecordLiveCountsBatch, type StreamLiveCount } from "./record-live-counts.ts";
 import {
   chooseDisplayTimestamp,
@@ -1005,6 +1006,7 @@ export interface ConnectorSummary {
   readonly connection_health: ConnectorConnectionHealth;
   readonly connection_id: string;
   readonly connection_added_at?: string | null;
+  readonly connection_has_sibling?: boolean;
   readonly connection_account_identity?: string | null;
   readonly connection_account_label?: string;
   /** Only on an archived entry: what survives of the removed data source (see `archivesForConnectionBindings`). */
@@ -1055,6 +1057,12 @@ export interface ConnectorSummary {
   readonly last_device_sync_at?: string | null;
   /** Counts of stored kinds hidden from the owner feed because the device profile retired them. */
   readonly older_record_kinds?: readonly { readonly stream: string; readonly record_count: number }[];
+  /**
+   * Set after an update changed how the source names its records on a connection with records from before it: they keep
+   * their old names, so importing the same data again adds a second copy. `deleted_record_count` of them were deleted by
+   * the owner and may return.
+   */
+  readonly records_renamed?: { readonly deleted_record_count: number };
   readonly last_run: ConnectorRunSummary | null;
   readonly last_successful_run: ConnectorRunSummary | null;
   readonly scheduled_failure_streak?: number | null;
@@ -1268,6 +1276,8 @@ export interface ConnectorIdentityInventorySummary {
   /** Only on an archived entry: what survives of the removed data source (see `archivesForConnectionBindings`). */
   readonly archive?: ArchivedEntryFacts;
   readonly connection_account_label: string;
+  readonly connection_added_at: string | null;
+  readonly connection_has_sibling: boolean;
   readonly connection_id: string;
   readonly connector_display_name: string;
   readonly connector_id: string;
@@ -7367,6 +7377,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
   const { liveCounts } = input;
   const liveTotal = liveCounts?.reduce((sum, entry) => sum + entry.liveCount, 0) ?? null;
   const measuredOlderKinds = liveCounts?.map(({ stream, liveCount }) => ({ stream, record_count: liveCount }));
+  const recordsRenamed = recordsRenamedNotice(attention.records);
   const olderRecordKinds = declaredDeviceKinds
     ? (measuredOlderKinds ?? (recordSnapshotCurrent && evidence
       ? evidence.stream_records
@@ -7602,6 +7613,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     last_run: authoritativeLastRun,
     last_successful_run: authoritativeLastSuccessfulRun,
     ...(olderRecordKinds.length ? { older_record_kinds: olderRecordKinds } : {}),
+    ...(recordsRenamed ? { records_renamed: recordsRenamed } : {}),
     scheduled_failure_streak: input.scheduledFailureStreak,
     saving_resume_tries: input.savingResumeTries,
     saving_chain_spent: input.savingChainSpent,
@@ -9154,6 +9166,18 @@ function summaryAccountLabels(
   return labels;
 }
 
+/** Count the person's connected accounts using the same binding inventory as the account labels. */
+function siblingServices(bindings: readonly ConnectorInstanceRow[]): ReadonlySet<string> {
+  const seen = new Set<string>();
+  const siblings = new Set<string>();
+  for (const binding of bindings) {
+    if (deriveSourceVisibility(binding) !== "active") continue;
+    if (seen.has(binding.connectorId)) siblings.add(binding.connectorId);
+    seen.add(binding.connectorId);
+  }
+  return siblings;
+}
+
 /** The `archive` field: present only on an archived entry. */
 function archiveField(archive: ArchivedEntryFacts | undefined): { archive?: ArchivedEntryFacts } {
   return archive ? { archive } : {};
@@ -9190,6 +9214,7 @@ async function projectConnectorIdentityInventoryPage(
   const evidenceByInstanceId = buildEvidenceIndex(summaryEvidenceRead.rows);
   const serviceNames = new Map(serviceIds.map(id => [id, dataSourceServiceName(manifestsByConnectorId.get(id), id)]));
   const accountLabels = summaryAccountLabels(bindings, serviceNames);
+  const siblings = siblingServices(bindings);
   const archives = await summaryArchives(bindings, serviceNames, accountLabels);
   return rows.flatMap((instance): readonly ConnectorIdentityInventorySummary[] => {
     const manifest = manifestsByConnectorId.get(instance.connectorId);
@@ -9212,6 +9237,8 @@ async function projectConnectorIdentityInventoryPage(
         connection_id: instance.connectorInstanceId,
         ...archiveField(archives.get(instance.connectorInstanceId)),
         connection_account_label: accountLabels.get(instance.connectorInstanceId) ?? "",
+        connection_added_at: instance.createdAt ?? null,
+        connection_has_sibling: siblings.has(instance.connectorId) && deriveSourceVisibility(instance) === "active",
         connector_display_name: connectorDisplayName,
         connector_id: instance.connectorId,
         connector_instance_id: instance.connectorInstanceId,
@@ -9731,6 +9758,7 @@ export async function listConnectorSourcesSummaryPage(
   const serviceNames = new Map(data.map(row => [row.connector_id, row.connector_display_name]));
   const bindings = await getConnectorInstanceStore().listOwnerVisibleAccountBindings(scope.personId, [...serviceNames.keys()]);
   const labels = summaryAccountLabels(bindings, serviceNames);
+  const siblings = siblingServices(bindings);
   const archives = await summaryArchives(bindings, serviceNames, labels);
   const last = identityPage.rows.at(-1);
   return {
@@ -9740,6 +9768,7 @@ export async function listConnectorSourcesSummaryPage(
       return {
         ...row,
         ...(accountLabel === undefined ? {} : { connection_account_label: accountLabel }),
+        connection_has_sibling: siblings.has(row.connector_id) && row.source_visibility === "active",
         ...(archive ? { archive } : {}),
       };
     }),

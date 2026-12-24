@@ -196,6 +196,8 @@ export async function runOwnedHarness(
       const secrets = [
         extraEnv.PDPP_OWNER_PASSWORD,
         extraEnv.E2E_OWNER_PASSWORD,
+        extraEnv.E2E_DESKTOP_PROOF,
+        extraEnv.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF,
       ].filter(Boolean)
       const redact = line => {
         for (const secret of secrets)
@@ -316,10 +318,17 @@ async function startStack({ root, launch, signal, ownCleanup }, args, reuseBuild
   // only look.spec.ts uses it, and only to photograph those routes.
   const consoleDev = args.includes("--console-dev")
   args = args.filter(arg => arg !== "--console-dev")
+  // `--registry` starts the reference server as the scenes do: the product's own install service,
+  // with only its three calls to ghcr.io answered locally (e2e/scenes/world/registry.ts).
+  const registry = args.includes("--registry")
+  args = args.filter(arg => arg !== "--registry")
   const data = join(root, "data")
   await mkdir(data, { mode: 0o700 })
   const nonce = randomBytes(24).toString("hex")
   const password = randomBytes(32).toString("hex")
+  // The desktop window's proof that it is this computer: the console shows "This computer" only to a
+  // browser carrying it (cookie pdpp_owner_credential_reveal), as the desktop app's own window does.
+  const desktopProof = randomBytes(32).toString("hex")
   await writeFile(join(data, MARKER), nonce, { mode: 0o600 })
   const ports = new Set()
   while (ports.size < 3) ports.add(await freePort())
@@ -330,6 +339,7 @@ async function startStack({ root, launch, signal, ownCleanup }, args, reuseBuild
     PDPP_MANAGED_DESKTOP_HOST: "1",
     PDPP_DB_PATH: join(data, "e2e.sqlite"),
     PDPP_OWNER_PASSWORD: password,
+    PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: desktopProof,
     PDPP_REFERENCE_MODE: "composed",
     PDPP_REFERENCE_ORIGIN: origin,
     PDPP_AS_URL: `http://127.0.0.1:${asPort}`,
@@ -340,11 +350,22 @@ async function startStack({ root, launch, signal, ownCleanup }, args, reuseBuild
     AS_PORT: String(asPort),
     RS_PORT: String(rsPort),
   }
-  const reference = launch(["--import", "tsx", ...(reachabilityMode ? [join(repo, "scripts/reachability/reference-fixture.mjs"), reachabilityMode] : ["server/index.ts"])], {
+  const worldDir = join(data, "world")
+  const registryEnvironment = registry
+    ? {
+        PDPP_SCENE_WORLD: "1",
+        SCENE_WORLD_DIR: worldDir,
+        PDPP_CREDENTIAL_ENCRYPTION_KEY: randomBytes(32).toString("hex"),
+        // A test turns the registry off and must see the server notice within seconds.
+        PDPP_CONNECTOR_CATALOG_TTL_MS: "1000",
+      }
+    : {}
+  const entry = registry ? join(here, "scenes/scene-server.ts") : "server/index.ts"
+  const reference = launch(["--import", "tsx", ...(reachabilityMode ? [join(repo, "scripts/reachability/reference-fixture.mjs"), reachabilityMode] : [entry])], {
     cwd: join(repo, "reference-implementation"),
     // cleanEnvironment drops the local disk waiver; the fixture applies the same
     // floor check, so hand it the waiver the harness already honoured.
-    extraEnv: { ...shared, ...diskWaiverEnvironment() },
+    extraEnv: { ...shared, ...diskWaiverEnvironment(), ...registryEnvironment },
   })
   console.log(
     `Reference startup: ${await waitReady(`${shared.PDPP_AS_URL}/.well-known/oauth-authorization-server`, reference, signal)}s`
@@ -356,7 +377,8 @@ async function startStack({ root, launch, signal, ownCleanup }, args, reuseBuild
   // stageConsoleStack is a follow-up. `next start` prints a warning because
   // next.config.ts sets `output: "standalone"`; it still serves the build.
   const next = join(repo, "apps/console/node_modules/next/dist/bin/next")
-  const consoleBuild = consoleDev
+  // A reused build is the one already in apps/console/.next; an owned, empty distDir would hide it.
+  const consoleBuild = consoleDev || reuseBuildId
     ? null
     : await createOwnedConsoleBuild(join(repo, "apps/console"))
   if (consoleBuild) {
@@ -405,8 +427,10 @@ async function startStack({ root, launch, signal, ownCleanup }, args, reuseBuild
         E2E_RS_URL: shared.PDPP_RS_URL,
         E2E_DATA_DIR: data,
         E2E_OWNER_PASSWORD: password,
+        E2E_DESKTOP_PROOF: desktopProof,
         E2E_HARNESS_ROOT: root,
         E2E_HARNESS_NONCE: nonce,
+        ...(registry ? { E2E_WORLD_DIR: worldDir } : {}),
         E2E_CONSOLE_MODE: consoleDev ? "dev" : "production",
       },
     }

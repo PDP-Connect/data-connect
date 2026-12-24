@@ -26,6 +26,8 @@
 import { createPeopleStore } from "../stores/people-store.ts";
 import { randomBytes } from "node:crypto";
 import { approvalCopies, approvalDuration, approvalDurationChoiceLength, approvalEndOfDay, approvalEndSentence, approvalPickerNeedsSource } from "@pdpp/display";
+import { personLanguage } from "@pdpp/display/date-words";
+import { archivedSourceName } from "@pdpp/display/data-source-service-name";
 import { APPROVAL_CONFIRMATION_FIELD, approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 import type {
@@ -40,6 +42,7 @@ import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope
 import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
 import { expandGrantDuration, GRANT_DURATION_OUT_OF_DATE, GRANT_END_DATE_FIELD, GRANT_EXPIRY_ZONE_FIELD, refusesGrantDuration, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
 import { isLocalMcpResource, withHostedMcpGrantVersion } from "../hosted-mcp-grant-version.ts";
+import { HostedMcpPackageCommitUnknown } from "../hosted-mcp-package-error.ts";
 import {
   type StreamScopeError,
   type StreamScopeSelection,
@@ -62,13 +65,17 @@ import {
   computeHostedMcpPickerReviewDigest,
   HOSTED_MCP_PICKER_DEFAULT_ACCESS_MODE,
   HOSTED_MCP_PICKER_SUPPORTED_ACCESS_MODES,
+  consentPickerServiceName,
   consentSentenceName,
   parseAuthorizeAuthorizationDetails,
+  prefersHtmlErrorPage,
+  renderHostedErrorPage,
   renderHostedMcpDecisionReview,
   renderHostedMcpSourceSelection,
   requireAuthorizeString,
   requireRegisteredRedirectUri,
-  resolveHostedMcpPickerSnapshotDigest,
+  type HostedMcpPickerDisplayValue,
+  resolveHostedMcpPickerSnapshot,
   resolveHostedMcpSourceDescriptor,
   validateAuthorizePkce,
 } from "./as-consent-ui-helpers.ts";
@@ -146,6 +153,7 @@ const CARRIED_AUTHORIZE_PARAMS = [
   "response_type",
   "scope",
   "state",
+  "ui_locales",
 ] as const;
 
 function serializeAuthorizeParams(query: Record<string, unknown>): Record<string, string | null> {
@@ -241,7 +249,7 @@ interface ConsentStoreOutput {
 
 interface ConsentStore {
   initiateGrant: (
-    params: { client_id: string; authorization_details: unknown },
+    params: { client_id: string; authorization_details: unknown; client_display?: unknown },
     opts: { baseUrl: string; nativeManifest: unknown }
   ) => Promise<ConsentStoreOutput>;
   parseRequestUri: (requestUri: string) => string | null;
@@ -292,7 +300,11 @@ export interface MountAsAuthorizeContext {
      * `reviewDigest` binds the final-approval digest (AS-conformance #15) onto every child grant's `grant.issued` event.
      * `grantExpiresAt` is the owner's chosen expiry, applied to continuous child grants.
      */
-    opts: { reviewDigest?: string | null; grantExpiresAt?: string | null };
+    opts: {
+      reviewDigest?: string | null;
+      grantExpiresAt?: string | null;
+      reviewDisplayValues?: readonly HostedMcpPickerDisplayValue[];
+    };
     sourceMetadata: Array<{ connector_display_name: string; display_name: string | null }>;
     storageBindings: Array<{ connector_id: string }>;
     subjectId: string;
@@ -328,7 +340,7 @@ export interface MountAsAuthorizeContext {
   /** Provider name for picker HTML rendering. */
   providerName: string;
   /** Best-effort cleanup for a package created before downstream code issuance failed. */
-  revokeGrantPackage?: (packageId: string, opts?: { request_id?: string | null }) => Promise<unknown>;
+  revokeGrantPackage?: (packageId: string, opts?: { endedBy?: "server"; endedReason?: "approval_not_completed"; request_id?: string | null }) => Promise<unknown>;
   /** CSRF enforcement middleware. */
   requireCsrf: MiddlewareHandler;
   /** Owner-session enforcement middleware. */
@@ -361,6 +373,8 @@ export interface MountAsAuthorizeContext {
     redirectUri: string;
     state: string | null;
   }) => Promise<void>;
+  /** Uses a pushed request's request_uri once; returns the consent address, or null when it cannot be used. */
+  claimPushedAuthorizationRequest?: (args: { baseUrl?: string; clientId: string; requestUri: string }) => Promise<string | null>;
 }
 
 // ─── Per-source entry builder (extracted to reduce POST handler complexity) ──
@@ -481,8 +495,7 @@ async function accumulateSourceEntry(
       ) || null;
     }
   } catch {
-    oauthError(res, 500, "server_error", "Unable to verify active connection state");
-    return "rejected";
+    throw new ActiveBindingLookupError();
   }
   const activeBindingCount = active.length;
   if (activeBindingCount === 0 && !archivedChoice) {
@@ -558,7 +571,7 @@ async function accumulateSourceEntry(
     streams: digestStreams.streams,
   });
   acc.sourceMetadata.push({
-    connector_display_name: manifest.display_name || manifest.name || connectorId,
+    connector_display_name: archivedChoice ? archivedSourceName(manifest) : consentPickerServiceName(manifest, connectorId, caps),
     display_name: caps.projectBindingForWire(matchedBinding as ConsentPickerBinding)?.display_name ?? null,
   });
   acc.archivedWords.push(archivedChoice ? await archivedChoiceWords(connectorId, manifest, inventory, archivedChoice, caps) : null);
@@ -711,12 +724,9 @@ function resolveNarrowedStreams(
  * The picker never issues the `*` wildcard, for two reasons:
  *
  *  1. Narrowing would be lost. `buildHostedMcpAuthorizationDetailForConnector`
- *     emits a single `{name: "*"}` for a wildcard and keys per-stream scopes by
- *     name, so a validated field list or date range has nothing to attach to.
- *     The AS then re-expands `*` against the declaration at issuance and copies
- *     only `instance_ids` (`resolveCoreSelection` in
- *     `core-source-authorization.ts`), so a narrowed all-streams approval
- *     persisted every field with no time bound.
+ *     emits a single wildcard stream with `fields: ["*"]` and keys per-stream
+ *     scopes by name. Expanding that wildcard at issuance still cannot preserve
+ *     any individual stream's chosen fields or time range.
  *
  *  2. The grant would not be bound to the reviewed declaration. `*` is resolved
  *     again after the challenge is consumed, so a stream declared between
@@ -744,6 +754,11 @@ function issuedStreamNamesForSource(
 
 // ─── PAR-redirect helper (extracted to reduce GET handler complexity) ─────────
 
+/** RFC 6749 4.1.2.1 allows printable ASCII without the double quote and the backslash in error_description. */
+function errorDescriptionText(message: string): string {
+  return message.replaceAll('"', "'").replaceAll(/[^\x20-\x7e]|\\/gu, " ");
+}
+
 // Initiates a pending-consent grant and redirects to its authorization_url.
 // Called when authorization_details or connector_id is present on GET /oauth/authorize.
 async function initiateGrantAndRedirect(
@@ -764,24 +779,17 @@ async function initiateGrantAndRedirect(
   if (!details) {
     const connectorId = selectedConnectorId as string;
     const manifest = await ctx.consentPickerCaps.getConnectorManifest(connectorId).catch(() => null);
-    if (!manifest) {
-      return ctx.oauthError(res, 400, "invalid_request", `Unknown connector: ${connectorId}`);
-    }
-    const source = resolveHostedMcpSourceDescriptor(manifest);
-    if (!source) {
-      return ctx.oauthError(
-        res,
-        400,
-        "invalid_request",
-        `Connector ${connectorId} has no valid public source identity`
-      );
-    }
+    // What this server holds is for the owner to know: an unknown connector goes to review like any other request.
+    const source = (manifest && resolveHostedMcpSourceDescriptor(manifest)) ?? {
+      id: `urn:pdpp:connector:${encodeURIComponent(connectorId)}`,
+      kind: "connector",
+    };
     details = buildHostedMcpAuthorizationDetailsForConnector(connectorId, source);
   }
   const explicitBaseUrl = ctx.asPublicUrl || (ctx.ignoreAmbientPublicUrls ? null : (process.env.AS_PUBLIC_URL ?? null));
   const hostedMcp = isLocalMcpResource(req.query?.resource, ctx.resolveTrustedResourceBase?.(req));
   const output = await ctx.consentStore.initiateGrant(
-    { authorization_details: hostedMcp ? withHostedMcpGrantVersion(details) : details, client_id: pkce.clientId },
+    { authorization_details: hostedMcp ? withHostedMcpGrantVersion(details) : details, client_id: pkce.clientId, client_display: req.query?.client_display, ...(typeof req.query?.ui_locales === "string" ? { ui_locales: req.query.ui_locales } : {}) },
     { baseUrl: ctx.resolvePublicUrl(req, explicitBaseUrl), nativeManifest: ctx.nativeManifest }
   );
   const deviceCode = ctx.consentStore.parseRequestUri(output.request_uri);
@@ -987,7 +995,7 @@ function rejectMissingHostedMcpSelection(
 // ─── Stale-review-revision rejection ───────────────────────────────────────
 //
 // The picker GET stamps a `review_digest` hidden field over exactly what it
-// rendered as choosable (see `resolveHostedMcpPickerSnapshotDigest` in
+// rendered as choosable (see `resolveHostedMcpPickerSnapshot` in
 // as-consent-ui-helpers.ts). Every real hosted-MCP client (ChatGPT, Claude,
 // any MCP connector) reaches the POST only via that GET, so every real
 // submission carries one. Before any source is validated or accumulated,
@@ -1006,30 +1014,31 @@ function rejectMissingHostedMcpSelection(
 // different failures with different existing contracts (a request missing
 // required picker fields already fails downstream, e.g.
 // `rejectMissingHostedMcpSelection`; a request whose active-binding lookup
-// itself fails already has its own typed 500 in `accumulateSourceEntry`).
+// itself fails already gets a typed 500 from the approval route).
 // Conflating "never carried a digest" with "carried a stale one" would
 // duplicate and reshape those existing, independently-tested error
 // contracts. This keeps the guard strictly additive: it can only make a
 // request that DID carry a digest fail closed when that digest turns out
 // to be wrong; it never changes what happens to a request that never
 // claimed to have reviewed anything.
-async function rejectIfHostedMcpReviewDigestStale(
+async function verifyHostedMcpPickerReview(
   req: RouteRequest,
   res: RouteResponse,
   body: Record<string, unknown>,
-  ownerSubjectId: string,
+  owner: PersonScope,
   client: OAuthClient,
   ctx: Pick<MountAsAuthorizeContext, "consentPickerCaps" | "consentUi" | "ensureCsrfToken" | "providerName">
-): Promise<boolean> {
+): Promise<{ stale: true } | { stale: false; displayValues: readonly HostedMcpPickerDisplayValue[] }> {
   const carriedDigest = typeof body.review_digest === "string" ? body.review_digest : null;
   if (!carriedDigest) {
-    return false;
+    return { stale: false, displayValues: [] };
   }
   const clientDisplay = buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi);
-  let freshDigest: string;
+  let fresh: Awaited<ReturnType<typeof resolveHostedMcpPickerSnapshot>>;
   try {
-    freshDigest = await resolveHostedMcpPickerSnapshotDigest(ctx.consentPickerCaps, ownerSubjectId, clientDisplay);
-  } catch {
+    fresh = await resolveHostedMcpPickerSnapshot(ctx.consentPickerCaps, owner, clientDisplay, body.ui_locales);
+  } catch (err) {
+    if (req.wantsJson && err instanceof ActiveBindingLookupError) throw err;
     await renderHostedMcpPickerValidationPage(
       req,
       res,
@@ -1037,9 +1046,9 @@ async function rejectIfHostedMcpReviewDigestStale(
       "Unable to verify this request is still current. Review and approve again.",
       client
     );
-    return true;
+    return { stale: true };
   }
-  if (carriedDigest !== freshDigest) {
+  if (carriedDigest !== fresh.digest) {
     await renderHostedMcpPickerValidationPage(
       req,
       res,
@@ -1047,9 +1056,9 @@ async function rejectIfHostedMcpReviewDigestStale(
       "This request changed since you loaded the page. Reload this page, review the current request, and approve again.",
       client
     );
-    return true;
+    return { stale: true };
   }
-  return false;
+  return { stale: false, displayValues: fresh.displayValues };
 }
 
 async function renderHostedMcpChallengePicker(
@@ -1075,11 +1084,11 @@ type HostedMcpPkce = Parameters<MountAsAuthorizeContext["stageOAuthAuthorization
 type HostedMcpRedirect = Pick<HostedMcpPkce, "clientId" | "codeChallenge" | "codeChallengeMethod" | "redirectUri" | "state">;
 type HostedMcpIssuingContext = Pick<MountAsAuthorizeContext,
   "createHostedMcpGrantPackage" | "issueOAuthAuthorizationCodeForPackageDeviceCode"
-  | "oauthError" | "resolveIssuer" | "revokeGrantPackage" | "stageOAuthAuthorizationCodeRequest"
+  | "consentUi" | "oauthError" | "providerName" | "resolveIssuer" | "revokeGrantPackage" | "stageOAuthAuthorizationCodeRequest"
 >;
 interface HostedMcpApprovalLifecycle {
   consumeChallenge: () => Promise<boolean>;
-  releaseChallenge: () => Promise<void>;
+  releaseChallenge: () => Promise<boolean>;
   saveNativeReview?: (review: NativeConsentReview) => Promise<boolean>;
   /**
    * The verdict recorded when the request was parked (`ConsentChallengeRecord.localMcpResource`). The decision runs on
@@ -1098,12 +1107,12 @@ interface NativeMcpDecision {
   sessionIdHash: string | null;
 }
 
-function nativeReviewDuration(accessMode: string, expiresAt: string | null, grantExpiry: string, zone: string | null): string {
+function nativeReviewDuration(accessMode: string, expiresAt: string | null, grantExpiry: string, zone: string | null, language: string): string {
   // A picked day says the day it ends, in the zone it was resolved in: UTC unless the page sent the person's zone.
   const endOfDay = expiresAt ? approvalEndOfDay(grantExpiry, !zone) : "";
   if (endOfDay) return endOfDay;
   if (expiresAt) {
-    const sentence = approvalEndSentence(expiresAt, { includeTime: true, timeZone: "UTC" });
+    const sentence = approvalEndSentence(expiresAt, { includeTime: true, language, timeZone: "UTC" });
     if (sentence) return `${sentence.slice(0, -1)} UTC.`;
   }
   if (accessMode === "single_use" && !expiresAt) {
@@ -1122,7 +1131,9 @@ async function renderNativeMcpConfirmation(
   saveNativeReview: NonNullable<HostedMcpApprovalLifecycle["saveNativeReview"]>
 ): Promise<unknown> {
   const body = req.body ?? {};
-  const duration = nativeReviewDuration(decision.accessMode, decision.grant.opts.grantExpiresAt ?? null, decision.grantExpiry, decision.grantExpiryZone);
+  const acceptLanguage = req.headers?.["accept-language"];
+  const language = personLanguage(Array.isArray(acceptLanguage) ? acceptLanguage.join(",") : acceptLanguage);
+  const duration = nativeReviewDuration(decision.accessMode, decision.grant.opts.grantExpiresAt ?? null, decision.grantExpiry, decision.grantExpiryZone, language);
   const clientDisplay = buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi);
   const keep = approvalCopies(consentSentenceName(clientDisplay));
   const confirmation: NativeMcpDecision = {
@@ -1179,9 +1190,13 @@ async function buildPackageAndRedirect(
     "consentPickerCaps" | "consentUi" | "ensureCsrfToken" | "providerName" | "resolveTrustedResourceBase"
   >,
   client: OAuthClient,
-  approval: HostedMcpApprovalLifecycle & { body: Record<string, unknown>; packageAccessMode: string }
+  approval: HostedMcpApprovalLifecycle & {
+    body: Record<string, unknown>;
+    packageAccessMode: string;
+    displayValues: readonly HostedMcpPickerDisplayValue[];
+  }
 ): Promise<unknown> {
-  const { body, packageAccessMode } = approval;
+  const { body, packageAccessMode, displayValues } = approval;
   if (acc.sourcesWithEmptyStreams.length > 0) {
     // A checked source without checked streams is ambiguous owner intent. Re-render
     // the picker instead of silently dropping it or returning a raw JSON error.
@@ -1226,7 +1241,7 @@ async function buildPackageAndRedirect(
     grantExpiry,
     grantExpiryZone: expiryResult.zone ?? null,
     sources: acc.decisionSources,
-  });
+  }, "resolved");
   // The audit-trail digest over the full resolved authorization_details —
   // richer than the decision digest (it carries resolved instance_ids and the
   // minted entries verbatim) and bound into every child grant's `grant.issued`
@@ -1238,13 +1253,18 @@ async function buildPackageAndRedirect(
   const reviewDigest = computeHostedMcpPickerReviewDigest({
     authorizationDetails,
     clientId: pkce.clientId,
+    ...(displayValues.length > 0 ? { display_values: displayValues } : {}),
   });
 
   const grant: HostedMcpGrant = {
     authorizationDetails,
     clientId: pkce.clientId,
     connectionIds: acc.connectionIds,
-    opts: { grantExpiresAt: expiryResult.expiresAt, reviewDigest },
+    opts: {
+      grantExpiresAt: expiryResult.expiresAt,
+      reviewDigest,
+      ...(displayValues.length > 0 ? { reviewDisplayValues: displayValues } : {}),
+    },
     sourceMetadata: acc.sourceMetadata,
     storageBindings: acc.storageBindings,
     subjectId: ownerSubjectId,
@@ -1298,34 +1318,45 @@ async function issueHostedMcpDecision(
     return;
   }
 
-  // If package creation itself fails, nothing was minted, so the challenge is
-  // released to pending and the owner can retry. Once a package exists, any
-  // downstream auth-code failure must NOT release the challenge: retrying the
-  // same accepted decision would create another package. Instead, best-effort
-  // revoke the created package and leave the challenge terminal.
-  let packageResult: Awaited<ReturnType<MountAsAuthorizeContext["createHostedMcpGrantPackage"]>>;
+  let packageId: string | undefined;
   try {
-    packageResult = await ctx.createHostedMcpGrantPackage(grant);
-  } catch (err) {
-    await approval.releaseChallenge();
-    throw err;
-  }
-  try {
+    const packageResult = await ctx.createHostedMcpGrantPackage(grant);
+    packageId = packageResult.package_id;
     return await issuePackageAuthCodeRedirect(req, res, packageResult, pkce, ctx);
   } catch (err) {
+    if (err instanceof HostedMcpPackageCommitUnknown) packageId = err.packageId;
+    if (!packageId) {
+      // A failed mint can be retried only after the store confirms that it reopened the request.
+      const retryable = await approval.releaseChallenge();
+      if (!retryable && !req.wantsJson && prefersHtmlErrorPage(req.headers?.accept)) {
+        return res.status(500).send(renderHostedErrorPage({ code: "interrupted", providerName: ctx.providerName, ui: ctx.consentUi }));
+      }
+      if (!req.wantsJson) throw err;
+      return ctx.oauthError(
+        res,
+        400,
+        (err as { code?: string }).code || "invalid_request",
+        (err as Error).message || "Consent challenge approval rejected",
+        { retryable }
+      );
+    }
+    // Once a package exists or may have committed, keep the request spent to prevent a second mint.
     if (ctx.revokeGrantPackage) {
       try {
-        await ctx.revokeGrantPackage(packageResult.package_id, { request_id: null });
+        await ctx.revokeGrantPackage(packageId, { endedBy: "server", endedReason: "approval_not_completed", request_id: null });
       } catch {
-        // Preserve the original issuance failure. The challenge remains
-        // accepted, so the same approval cannot create a second package.
+        // Cleanup is best effort. The challenge remains accepted.
       }
+    }
+    if (!req.wantsJson && prefersHtmlErrorPage(req.headers?.accept)) {
+      return res.status(500).send(renderHostedErrorPage({ code: "interrupted", providerName: ctx.providerName, ui: ctx.consentUi }));
     }
     return ctx.oauthError(
       res,
       500,
       (err as { code?: string }).code || "server_error",
-      (err as Error).message || "Failed to issue authorization code for package"
+      (err as Error).message || "Failed to issue authorization code for package",
+      { retryable: false }
     );
   }
 }
@@ -1423,9 +1454,11 @@ async function handleHostedMcpPackageApproval(
   }
   const { client, selections, streamSelectionsBySource, packageAccessMode } = intake;
 
-  const ownerSubjectId = consentScopeFromRequest(req).personId;
+  const owner = consentScopeFromRequest(req);
+  const ownerSubjectId = owner.personId;
 
-  if (await rejectIfHostedMcpReviewDigestStale(req, res, body, ownerSubjectId, client, ctx)) {
+  const pickerReview = await verifyHostedMcpPickerReview(req, res, body, owner, client, ctx);
+  if (pickerReview.stale) {
     return;
   }
 
@@ -1451,7 +1484,7 @@ async function handleHostedMcpPackageApproval(
     ownerSubjectId,
     ctx,
     client,
-    { ...approval, body, packageAccessMode }
+    { ...approval, body, packageAccessMode, displayValues: pickerReview.displayValues }
   );
 }
 
@@ -1581,7 +1614,8 @@ async function buildChallengeApprovalBody(
     ctx.consentUi,
     toPendingGrantRequestClient(challenge.client as OAuthClient),
     challenge.authorizeParams.redirect_uri,
-    ctx.clientLogoFetchOptions
+    ctx.clientLogoFetchOptions,
+    challenge.authorizeParams.ui_locales
   );
   const chosenSourceIds = new Set(submittedStrings(submitted.source_id));
   const chosenStreamIds = new Set(submittedStrings(submitted.stream));
@@ -1736,35 +1770,46 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
   const ctx: MountAsAuthorizeContext = { ...rawCtx, requireOwnerSession };
   const consentChallengeStore = ctx.consentChallengeStore ?? createConsentChallengeStore();
 
+  async function reportApprovalStorageFailure(req: RouteRequest, res: RouteResponse, id: string): Promise<unknown> {
+    // A failed claim may have reached storage. Offer another try only if the request still reads as pending.
+    const pending = await consentChallengeStore.readPending(consentScopeFromRequest(req), id).catch(() => null);
+    return ctx.oauthError(res, 500, "server_error", "Unable to complete approval", { retryable: pending !== null });
+  }
+
   async function consumeApprovalChallenge(req: RouteRequest, res: RouteResponse, id: string, nonce?: string): Promise<boolean> {
-    const consumed = await consentChallengeStore.consume(
-      consentScopeFromRequest(req),
-      id,
-      "accepted",
-      typeof req.body?.decision_digest === "string" ? req.body.decision_digest : null,
-      undefined,
-      nonce
-    );
-    if (!consumed) {
-      ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
+    try {
+      const consumed = await consentChallengeStore.consume(
+        consentScopeFromRequest(req),
+        id,
+        "accepted",
+        typeof req.body?.decision_digest === "string" ? req.body.decision_digest : null,
+        undefined,
+        nonce
+      );
+      if (consumed) return true;
+    } catch (err) {
+      if (!req.wantsJson) throw err;
+      await reportApprovalStorageFailure(req, res, id);
       return false;
     }
-    return true;
+    ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
+    return false;
   }
 
   // Undoes `consumeApprovalChallenge` after a failed mint, so the owner's
   // approval stays retryable. Best-effort by construction: the caller is
-  // already returning a typed failure for the underlying error, and a release
-  // that cannot land must not replace that error with a different one.
-  async function releaseApprovalChallenge(req: RouteRequest, id: string): Promise<void> {
+  // already reporting the underlying failure. Only a confirmed release
+  // makes the request usable again.
+  async function releaseApprovalChallenge(req: RouteRequest, id: string): Promise<boolean> {
     try {
-      await consentChallengeStore.release(
+      return await consentChallengeStore.release(
         consentScopeFromRequest(req),
         id,
         typeof req.body?.decision_digest === "string" ? req.body.decision_digest : null
       );
     } catch {
       // Leaves the challenge consumed; the owner starts a new one.
+      return false;
     }
   }
   // GET /oauth/authorize
@@ -1776,16 +1821,32 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
   //      grant and redirect to its authorization_url.
   //   3. connector_id present — shortcut for single-source connector grant;
   //      build authorization_details synthetically and take path 2.
+  //
+  // A refused request goes back to the app with `error` and its `state` (RFC 6749 4.1.2.1) once the client and its
+  // redirect_uri are known to be good. Until then the person who opened the link sees the error here.
   app.get("/oauth/authorize", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+    let returnTo: { readonly redirectUri: string; readonly state: string | null } | null = null;
     try {
+      // RFC 9126 Section 4: a request that names a pushed request carries the client_id and the request_uri; the rest
+      // of the request is what the client pushed. The request_uri works once, for the client that pushed it, until it
+      // expires. Every other outcome is the same refusal.
+      if (typeof req.query?.request_uri === "string") {
+        const pushedClientId = requireAuthorizeString(req.query, "client_id");
+        const explicitBase = ctx.asPublicUrl || (ctx.ignoreAmbientPublicUrls ? null : (process.env.AS_PUBLIC_URL ?? null));
+        const consentUrl = await ctx.claimPushedAuthorizationRequest?.({
+          baseUrl: ctx.resolvePublicUrl(req, explicitBase),
+          clientId: pushedClientId,
+          requestUri: req.query.request_uri,
+        });
+        if (!consentUrl) {
+          return ctx.oauthError(res, 400, "invalid_request", "request_uri is not valid for this client");
+        }
+        return res.redirect(302, consentUrl);
+      }
       const clientId = requireAuthorizeString(req.query, "client_id");
       const redirectUri = requireAuthorizeString(req.query, "redirect_uri");
-      const responseType = requireAuthorizeString(req.query, "response_type");
-      const codeChallenge = requireAuthorizeString(req.query, "code_challenge");
-      const codeChallengeMethod = requireAuthorizeString(req.query, "code_challenge_method");
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       const state = typeof req.query?.state === "string" ? req.query.state : null;
-      validateAuthorizePkce({ codeChallenge, codeChallengeMethod, responseType });
 
       const client = await ctx.getRegisteredClient(clientId, {
         requestId: ctx.ensureRequestId(res),
@@ -1795,6 +1856,12 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         return ctx.oauthError(res, 400, "invalid_client", "Unknown client_id");
       }
       requireRegisteredRedirectUri(client, redirectUri);
+      returnTo = { redirectUri, state };
+
+      const responseType = requireAuthorizeString(req.query, "response_type");
+      const codeChallenge = requireAuthorizeString(req.query, "code_challenge");
+      const codeChallengeMethod = requireAuthorizeString(req.query, "code_challenge_method");
+      validateAuthorizePkce({ codeChallenge, codeChallengeMethod, responseType });
 
       const authorizationDetails = parseAuthorizeAuthorizationDetails(req.query);
       const rawConnectorId =
@@ -1863,16 +1930,23 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         req
       );
     } catch (err) {
-      if (err instanceof ActiveBindingLookupError) {
-        return ctx.oauthError(res, 500, "server_error", "Unable to load active connection state");
+      const failedLookup = err instanceof ActiveBindingLookupError;
+      const errorCode = String((err as { code?: string }).code);
+      const error = failedLookup ? "server_error" : (OAUTH_AUTHORIZATION_ERROR_CODES[errorCode] ?? errorCode);
+      const description = failedLookup
+        ? "Unable to load active connection state"
+        : (err as Error).message || "Authorization request rejected";
+      if (returnTo) {
+        return res.redirect(
+          302,
+          buildAuthorizationResponseUrl(returnTo.redirectUri, ctx.resolveIssuer(req), {
+            error,
+            error_description: errorDescriptionText(description),
+            state: returnTo.state,
+          })
+        );
       }
-      const errorCode = (err as { code?: string }).code;
-      return ctx.oauthError(
-        res,
-        400,
-        OAUTH_AUTHORIZATION_ERROR_CODES[String(errorCode)] ?? String(errorCode),
-        (err as Error).message || "Authorization request rejected"
-      );
+      return ctx.oauthError(res, failedLookup ? 500 : 400, error, description);
     }
   });
 
@@ -1922,7 +1996,6 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
       const id = typeof body.consent_challenge === "string" ? body.consent_challenge.trim() : "";
       if (!id) return ctx.oauthError(res, 400, "invalid_request", "Review what you want to share before allowing access.");
       const scope = consentScopeFromRequest(req);
-      const ownerSubjectId = scope.personId;
       const challenge = await consentChallengeStore.readPending(scope, id);
       if (!challenge) return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
       // The saved decision fixes the length; a posted length would be ignored, so refuse it.
@@ -1947,7 +2020,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         ...req,
         body: { ...params, consent_challenge: id, decision_digest: decision.decisionDigest, review_digest: decision.reviewDigest },
       };
-      if (await rejectIfHostedMcpReviewDigestStale(boundRequest, res, boundRequest.body, ownerSubjectId, client, ctx)) return;
+      if ((await verifyHostedMcpPickerReview(boundRequest, res, boundRequest.body, scope, client, ctx)).stale) return;
       return await issueHostedMcpDecision(req, res, withIssuerOfChallenge(ctx, req, challenge), {
         clientId,
         redirectUri,
@@ -2005,9 +2078,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
               }
               return await consumeApprovalChallenge(boundRequest, res, id);
             },
-            releaseChallenge: async () => {
-              if (id) await releaseApprovalChallenge(boundRequest, id);
-            },
+            releaseChallenge: async () => Boolean(id) && await releaseApprovalChallenge(boundRequest, id),
             ...(challenge ? {
               localMcpResource: challenge.localMcpResource,
               saveNativeReview: review => consentChallengeStore.saveNativeReview(consentScopeFromRequest(req), id, review),
@@ -2015,6 +2086,9 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
           }
         );
       } catch (err) {
+        if (err instanceof ActiveBindingLookupError) {
+          return ctx.oauthError(res, 500, "server_error", "Unable to verify active connection state");
+        }
         const { streams } = err as { streams?: readonly string[] };
         return ctx.oauthError(
           res,
@@ -2057,7 +2131,8 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         ctx.consentUi,
         toPendingGrantRequestClient(challenge.client as OAuthClient),
         challenge.authorizeParams.redirect_uri,
-        ctx.clientLogoFetchOptions
+        ctx.clientLogoFetchOptions,
+        challenge.authorizeParams.ui_locales
       );
       // Where several people share this install, the page says whose approval this is, so the wrong
       // person can say "not you". Alone, there is no one else it could be.
@@ -2075,7 +2150,11 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
       const id = challengeIdFromParams(req);
       try {
         const submitted = req.body || {};
-        const challenge = await consentChallengeStore.readPending(consentScopeFromRequest(req), id);
+        const challenge = await consentChallengeStore.readPending(consentScopeFromRequest(req), id).catch(async () => {
+          await reportApprovalStorageFailure(req, res, id);
+          return undefined;
+        });
+        if (challenge === undefined) return;
         if (!challenge) {
           return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
         }
@@ -2103,6 +2182,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         }
         return res.json({ redirect_url: url });
       } catch (err) {
+        if (err instanceof ActiveBindingLookupError) return reportApprovalStorageFailure(req, res, id);
         const { streams } = err as { streams?: readonly string[] };
         return ctx.oauthError(
           res,

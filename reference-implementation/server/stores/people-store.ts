@@ -178,18 +178,28 @@ export async function sqlAll<T extends QueryResultRow>(
 function peopleRetainedBytesSql(personOnly: boolean): string {
 	return `SELECT ci.owner_subject_id AS subject_id,
             CASE WHEN COUNT(*) = SUM(CASE WHEN r.measured_at IS NOT NULL OR (${EMPTY_UNMEASURED_CONNECTION_SQL}) THEN 1 ELSE 0 END)
-                 THEN COALESCE(SUM(r.measured_bytes), 0) END AS measured_bytes
+                 THEN COALESCE(SUM(r.measured_bytes), 0) END AS measured_bytes,
+             MIN(r.measured_at) AS measured_at
        FROM connector_instances ci
        LEFT JOIN retained_size_connection r ON r.connector_instance_id = ci.connector_instance_id
        WHERE ci.owner_subject_id IS NOT NULL${personOnly ? " AND ci.owner_subject_id = ?" : ""}
        GROUP BY ci.owner_subject_id
      UNION ALL
-     SELECT p.subject_id AS subject_id, 0 AS measured_bytes
+      SELECT p.subject_id AS subject_id, 0 AS measured_bytes, NULL AS measured_at
        FROM people p
       WHERE NOT EXISTS (SELECT 1 FROM connector_instances c WHERE c.owner_subject_id = p.subject_id)${personOnly ? " AND p.subject_id = ?" : ""}`;
 }
 
-type PeopleRetainedBytesRow = { subject_id: string; measured_bytes: number | string | null };
+type PeopleRetainedBytesRow = { subject_id: string; measured_bytes: number | string | null; measured_at: string | Date | null };
+
+function storageObservationDate(at: string | Date | null | undefined): string | undefined {
+  const ms = at instanceof Date ? at.getTime() : typeof at === "string" ? Date.parse(at) : Number.NaN;
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+}
+
+function measuredAtByPerson(rows: readonly PeopleRetainedBytesRow[]): Map<string, string | undefined> {
+  return new Map(rows.map((row) => [row.subject_id, row.measured_bytes == null ? undefined : storageObservationDate(row.measured_at)]));
+}
 
 function toPeopleRetainedBytes(rows: readonly PeopleRetainedBytesRow[]): Map<string, number | null> {
 	return new Map(rows.map((row) => [
@@ -209,12 +219,14 @@ export async function listPersonRetainedBytes(scope: PersonScope): Promise<Map<s
 
 type ServerStorageFiguresRow = {
 	stored_bytes: number | string | null;
+	measured_at: string | Date | null;
 	counted_without_person: boolean | number;
 	uncounted_without_source: boolean | number;
 };
 
 type ServerStorageFigures = {
 	serverStorageBytes: number | null;
+	serverMeasuredAt?: string;
 	countedWithoutPerson: boolean;
 	uncountedWithoutSource: boolean;
 };
@@ -229,12 +241,13 @@ const STORED_BYTES_SQL = `${STORED_RECORD_BYTES_SQL} + r.blob_owned_bytes`;
 const SERVER_STORAGE_FIGURES_SQL =
 	`WITH totals AS (
        SELECT CASE WHEN COUNT(*) = COALESCE(SUM(CASE WHEN (r.measured_at IS NOT NULL AND r.dirty = 0) OR (${EMPTY_UNMEASURED_CONNECTION_SQL}) THEN 1 ELSE 0 END), 0)
-                   THEN COALESCE(SUM(${STORED_BYTES_SQL}), 0) END AS stored_bytes
+                   THEN COALESCE(SUM(${STORED_BYTES_SQL}), 0) END AS stored_bytes,
+              MIN(r.measured_at) AS measured_at
          FROM connector_instances ci
          LEFT JOIN retained_size_connection r ON r.connector_instance_id = ci.connector_instance_id
         WHERE ci.owner_subject_id IS NOT NULL
      )
-     SELECT totals.stored_bytes,
+     SELECT totals.stored_bytes, totals.measured_at,
             CASE WHEN totals.stored_bytes IS NULL THEN FALSE ELSE EXISTS (
               SELECT 1
                 FROM connector_instances ci
@@ -273,8 +286,10 @@ const SERVER_STORAGE_FIGURES_SQL =
        FROM totals`;
 
 function toServerStorageFigures(row: ServerStorageFiguresRow | undefined): ServerStorageFigures {
+	const at = row?.stored_bytes == null ? undefined : storageObservationDate(row.measured_at);
 	return {
 		serverStorageBytes: row?.stored_bytes == null ? null : Number(row.stored_bytes),
+		...(at ? { serverMeasuredAt: at } : {}),
 		countedWithoutPerson: Boolean(row?.counted_without_person),
 		uncountedWithoutSource: Boolean(row?.uncounted_without_source),
 	};
@@ -296,6 +311,7 @@ export async function readServerStorageFigures(scope: SystemScope): Promise<Serv
 /** The administrator's people and server figures must not straddle a recount commit. */
 export async function readPeopleStorageSnapshot(scope: SystemScope): Promise<{
 	totals: Map<string, number | null>;
+	measuredAt: Map<string, string | undefined>;
 	serverStorage: ServerStorageFigures;
 }> {
 	requireSystemScope(scope);
@@ -304,14 +320,14 @@ export async function readPeopleStorageSnapshot(scope: SystemScope): Promise<{
 		return withPostgresSnapshotRead(async (client) => {
 			const { rows } = await client.query<PeopleRetainedBytesRow>(peopleSql);
 			const { rows: [server] } = await client.query<ServerStorageFiguresRow>(SERVER_STORAGE_FIGURES_SQL);
-			return { totals: toPeopleRetainedBytes(rows), serverStorage: toServerStorageFigures(server) };
+			return { totals: toPeopleRetainedBytes(rows), measuredAt: measuredAtByPerson(rows), serverStorage: toServerStorageFigures(server) };
 		});
 	}
 	const db = getDb();
 	return db.transaction(() => {
 		const rows = db.prepare(peopleSql).all<PeopleRetainedBytesRow>();
 		const server = db.prepare(SERVER_STORAGE_FIGURES_SQL).get<ServerStorageFiguresRow>();
-		return { totals: toPeopleRetainedBytes(rows), serverStorage: toServerStorageFigures(server) };
+		return { totals: toPeopleRetainedBytes(rows), measuredAt: measuredAtByPerson(rows), serverStorage: toServerStorageFigures(server) };
 	})();
 }
 
@@ -718,6 +734,7 @@ function accessEndOperations(person: PersonRecord, now: number): Array<[string, 
 	record("UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = ? WHERE subject_id = ? AND status = 'active'", [at, subject]);
 	record("UPDATE tokens SET revoked = TRUE WHERE subject_id = ? AND revoked = FALSE", [subject]);
 	record("UPDATE grants SET status = 'revoked' WHERE subject_id = ? AND status = 'active'", [subject]);
+	record("UPDATE pdpp_lifecycle_grants SET ended_by = 'server', ended_reason = 'person_access_ended' WHERE subject_id = ? AND ending = 'revoked' AND ended_by IS NULL AND ended_at >= ?", [subject, at]);
 	record("UPDATE grant_packages SET status = 'revoked', revoked_at = ? WHERE subject_id = ? AND status = 'active'", [at, subject]);
 	record("DELETE FROM owner_device_auth WHERE subject_id = ?", [subject]);
 	record("DELETE FROM pending_consents WHERE subject_id = ?", [subject]);
@@ -792,6 +809,8 @@ export async function changePersonAccess(input: {
 	readonly targetPersonId?: string;
 	/** The install owner's password lives outside the people table; their subject counts as having one. */
 	readonly passwordBackedInstallOwner?: string | null;
+	/** Answer whether the change would be made, "changed", or why not, and write nothing. */
+	readonly checkOnly?: boolean;
 }): Promise<AccessChange> {
 	const installOwner = input.passwordBackedInstallOwner ?? null;
 	if (!isPostgresStorageBackend()) {
@@ -826,6 +845,7 @@ export async function changePersonAccess(input: {
 			} else {
 				if (person.removedAt !== null || (input.action === "pause" && !active)) return { kind: "invalid_state" };
 				if (active && person.isAdmin && !tx.query(`SELECT 1 FROM people WHERE person_id <> ? AND ${ACTIVE_ADMIN} LIMIT 1`, [person.personId]).length) return { kind: "last_admin" };
+				if (input.checkOnly) return { kind: "changed", subjectId: person.subjectId };
 				tx.exec(
 					"UPDATE people SET removed_at = ?, paused_at = ? WHERE person_id = ?",
 					[input.action === "remove" ? now : null, input.action === "pause" ? now : null, person.personId],
@@ -867,6 +887,7 @@ export async function changePersonAccess(input: {
 		} else {
 			if (person.removedAt !== null || (input.action === "pause" && !active)) return { kind: "invalid_state" };
 			if (active && person.isAdmin && !(await hasOtherActiveAdmin(tx, person.personId))) return { kind: "last_admin" };
+			if (input.checkOnly) return { kind: "changed", subjectId: person.subjectId };
 			await tx.exec(
 				"UPDATE people SET removed_at = ?, paused_at = ? WHERE person_id = ?",
 				[input.action === "remove" ? now : null, input.action === "pause" ? now : null, person.personId],

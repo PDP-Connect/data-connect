@@ -178,7 +178,8 @@ Records come back in the same list envelope: rows under **`data`**, with `has_mo
 `next_cursor` (pagination), and `next_changes_since` (the delta cursor to store).
 
 - Bootstrap a brand-new stream with `changes_since=beginning`.
-- Page with `next_cursor` while `has_more` is true; request only the fields you need and
+- Page with `next_cursor` while `has_more` is true, and repeat the same `changes_since` (and every
+  other parameter) with each `cursor`. Request only the fields you need and
   apply only filters compact schema advertises for the stream. Never add `filter[...]` to a
   `changes_since` request; the server rejects it (400 `invalid_request`).
 - Persist `next_changes_since` per `(stream, connection_id)` after each successful page.

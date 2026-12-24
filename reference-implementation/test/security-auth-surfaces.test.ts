@@ -377,6 +377,7 @@ test("security: harden reference auth surfaces", async (t) => {
       const approval = await approveSpotifyGrant(asUrl, spotifyManifest);
       const ownerToken = await issueOwnerToken(asUrl);
       const resp = await fetch(`${asUrl}/grants/${approval.grant.grant_id}/revoke`, {
+        body: JSON.stringify({ pdpp_disposition: "keep" }),
         headers: {
           Authorization: `Bearer ${ownerToken}`,
           "Content-Type": "application/json",

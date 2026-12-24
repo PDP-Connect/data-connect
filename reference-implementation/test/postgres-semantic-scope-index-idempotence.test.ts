@@ -23,6 +23,14 @@ test("semantic C-collated scope index retains its physical identity when correct
 }, async () => {
   try {
     await initPostgresStorage({ backend: "postgres", databaseUrl: databaseUrl as string });
+    // Recreate the previous release's schema in this private database:
+    // new installations have the C UNIQUE index and no legacy scope index.
+    await postgresQuery(`ALTER TABLE semantic_search_blob REPLICA IDENTITY DEFAULT;
+      DROP INDEX idx_pg_semantic_search_key_unique_c;
+      ALTER TABLE semantic_search_blob ADD CONSTRAINT semantic_search_blob_pkey
+        PRIMARY KEY (connector_instance_id, scope_key, record_key);
+      CREATE INDEX idx_pg_semantic_search_scope_c
+        ON semantic_search_blob (connector_instance_id, scope_key COLLATE "C", record_key COLLATE "C");`);
     const original = await indexIdentity();
     await closePostgresStorage();
 

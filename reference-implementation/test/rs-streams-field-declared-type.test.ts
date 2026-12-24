@@ -422,17 +422,14 @@ test("declared type does not alter grant usability under a client token", async 
     });
     assert.ok(approved.token, "expected client token");
 
-    const fc = await readStreamMetadata(rsUrl, approved.token);
-
-    // The grant projection carries only field names. Current presentation
-    // types are not authorization evidence and are therefore omitted.
-    assert.ok(fc.amount_cents, "amount_cents field_capabilities present");
-    assert.equal(fc.amount_cents.type, undefined);
-    assert.equal(fc.amount_cents.granted, true);
-
-    // merchant declares a type but is NOT in the grant: the declared type does
-    // not rescue grant usability — granted is false, just like undeclared
-    // ungranted fields.
-    assert.equal(fc.merchant, undefined);
+    // An app gets the granted fields in the schema and no live capability list (Core 8, "Get stream metadata").
+    const { status, body } = await fetchJson(
+      `${rsUrl}/v1/streams/${encodeURIComponent(STREAM)}?connector_id=${encodeURIComponent(CONNECTOR_KEY)}`,
+      { headers: { Authorization: `Bearer ${approved.token}` } }
+    );
+    assert.equal(status, 200);
+    const metadata = body as { field_capabilities?: unknown; schema: { properties: Record<string, unknown> } };
+    assert.equal(metadata.field_capabilities, undefined);
+    assert.deepEqual(Object.keys(metadata.schema.properties).sort(), ["amount_cents", "id", "posted_at"]);
   });
 });

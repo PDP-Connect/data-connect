@@ -84,7 +84,3 @@ export async function resolveConnectionForRecordsRoute(
   // claude-code and only its display_name is "claude-test").
   return resolveByDisplayNameInFirstPage(routeId);
 }
-
-export function connectorInstanceIdForConnection(summary: RefConnectorSummary): string {
-  return summary.connector_instance_id ?? summary.connection_id;
-}

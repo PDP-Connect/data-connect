@@ -11,9 +11,9 @@ test("Schedules and the Explore loading screen add no gutter of their own", () =
   assert.doesNotMatch(read("../explore/loading.tsx"), /\bpx-\d/);
 });
 
-test("Change and Pause say what they act on", () => {
+test("the cadence selector and Pause say which source they change", () => {
   const src = read("schedule-row.tsx");
-  assert.match(src, /aria-label=\{`Change how often/);
+  assert.match(read("../components/source-cadence-control.tsx"), /aria-label=\{`How often \$\{name\} syncs`\}/);
   assert.match(src, /aria-label=\{`\$\{enabled \? "Pause" : "Resume"\} syncing/);
 });
 

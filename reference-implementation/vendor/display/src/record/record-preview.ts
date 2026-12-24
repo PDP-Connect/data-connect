@@ -45,7 +45,10 @@ import { humanizeFieldLabel } from "./field-label.ts";
 import { formatDeclaredAmount } from "./record-format.ts";
 import type { DeclaredFieldTypes, PreviewKind } from "./record-kind.ts";
 import { formattedRecordExcerpt, recordTextMediaType } from "./formatted-text-signs.ts";
-import { isPageCode } from "./record-text.ts";
+import { humanRecordTitle, humanTitleText, isPageCode } from "./record-text.ts";
+import { declaredActorValues, declaredReadingAuthor, readingAuthorLabel, type ReadingAuthor } from "./reading-author.ts";
+
+export { humanRecordTitle } from "./record-text.ts";
 
 /** One humanized key/value row of the honest generic card (design.md §5.4). */
 export interface GenericField {
@@ -75,7 +78,11 @@ export interface RecordPreview {
   amountPositive?: boolean | undefined;
   /** False for a bare amount whose schema declares no monetary unit. */
   amountHasCurrency?: boolean;
-  /** Sender / author / role for message rows. */
+  /** The author named by classes in the manifest. Null means a declaration names nobody. */
+  declaredAuthor?: ReadingAuthor | null;
+  /** Original actor text for the role filter when a declared author replaces the visible label. */
+  actorFilterValue?: string | undefined;
+  /** Sender / author for message rows. */
   author?: string | undefined;
   /** Names or count of files, only from manifest-declared attachment fields. */
   attachments?: string | undefined;
@@ -107,6 +114,10 @@ export interface RecordPreview {
   stats?: readonly { label: string; value: string }[];
   /** Primary line: subject, title, payee, event name, …. */
   title?: string | undefined;
+  /** Lossless title inputs for rows that clip by lines, not char counts. */
+  rowTitle?: string | undefined;
+  rowTitleFields?: Readonly<Record<string, string>> | undefined;
+  rowBodyFirstLine?: string | undefined;
 }
 
 type RecordData = Record<string, unknown>;
@@ -455,16 +466,87 @@ export function buildRecordPreview(
   if (bodyField && typeof readable[bodyField] === "string") {
     readable[bodyField] = formattedRecordExcerpt(readable[bodyField], recordTextMediaType(properties?.[bodyField]));
   }
+  const actorField = fieldForRole(roles, "actor");
+  const actorSchema = actorField ? properties?.[actorField] : undefined;
+  const rawActor = actorField ? readable[actorField] : undefined;
   const preview = buildDeclaredPreview(kind, readable, fieldTypes, roles, language);
+  if (preview && actorSchema && typeof actorSchema === "object" && "x_pdpp_actor_values" in actorSchema) {
+    const by = typeof rawActor === "string"
+      ? declaredReadingAuthor(declaredActorValues(actorSchema.x_pdpp_actor_values), rawActor)
+      : null;
+    preview.actorFilterValue = preview.author;
+    preview.declaredAuthor = by;
+    preview.author = by && by.who !== "service" ? readingAuthorLabel(by, "") : undefined;
+  }
   const files = attachmentsText(data, attachments);
-  if (!files) return preview;
   // Inspect the whole declared value, before first-line truncation or title screening.
-  const hasDeclaredText = (["primary-title", "secondary"] as const).some((role) => {
+  const hasDeclaredText = files ? (["primary-title", "secondary"] as const).some((role) => {
     const field = fieldForRole(roles, role);
     const value = field === undefined ? undefined : readable[field];
     return typeof value === "string" && value.trim() !== "";
-  });
-  return { ...(preview ?? { kind }), attachments: files, hasDeclaredText };
+  }) : undefined;
+  if (preview) attachRowTitleCopy(preview, readable, roles, bodyField, files, hasDeclaredText);
+  if (!files) return preview;
+  return { ...(preview ?? { kind }), attachments: files, hasDeclaredText: Boolean(hasDeclaredText) };
+}
+
+const MESSAGE_ROLE_WORDS = new Set(["assistant", "system", "tool", "user"]);
+const SPACED_HEX_ID = /^(?=[\da-f ]*\d)(?=(?: *[\da-f]){12})[\da-f]+(?: +[\da-f]+)+$/iu;
+
+/**
+ * Attach at most one longer title copy: the one the row will actually read.
+ * Rows cut titles by lines in CSS; this bound only keeps the payload small and
+ * is far past three phone lines. The winner is chosen with the same screening
+ * and precedence the console applies (named title, then the first human
+ * title-like field, then files, then body/actor), so a copy the row would
+ * never read — or a second copy of the same text — never ships. A longer copy
+ * whose full text is rejected (a link past the compact cut) attaches nothing:
+ * the compact text already names the row. No copy when the compact text is whole.
+ */
+function attachRowTitleCopy(
+  preview: RecordPreview,
+  readable: RecordData,
+  roles: DeclaredFieldRoles,
+  bodyField: string | undefined,
+  files: string | undefined,
+  hasDeclaredText: boolean | undefined,
+): void {
+  const ROW_TITLE_MAX = 400;
+  const titleField = fieldForRole(roles, "primary-title");
+  const titleValue = titleField ? readable[titleField] : undefined;
+  const fullTitle = typeof titleValue === "string" ? str(titleValue, ROW_TITLE_MAX) : undefined;
+  if (humanTitleText(fullTitle, false, ROW_TITLE_MAX) || humanTitleText(preview.title, false, ROW_TITLE_MAX)) {
+    if (fullTitle && humanTitleText(fullTitle, false, ROW_TITLE_MAX) && fullTitle.length > (preview.title?.length ?? 0)) {
+      preview.rowTitle = fullTitle;
+    }
+    return;
+  }
+  for (const name of ["title", "subject", "name", "description"]) {
+    const field = preview.fields?.find(candidate => candidate.name.toLowerCase() === name);
+    if (!field) continue;
+    const value = readable[field.name];
+    const full = typeof value === "string" ? str(value, ROW_TITLE_MAX) : undefined;
+    const fullText = humanTitleText(full, true, ROW_TITLE_MAX);
+    if (fullText || humanTitleText(field.value, true, ROW_TITLE_MAX)) {
+      if (fullText && full && full.length > field.value.length) preview.rowTitleFields = { [field.name]: full };
+      return;
+    }
+  }
+  if (hasDeclaredText === false && files) return;
+  const fallback = preview.titleFallback;
+  const declared = preview.declaredAuthor;
+  const legacyActor = declared === undefined && fallback?.actor &&
+    !MESSAGE_ROLE_WORDS.has(fallback.actor.trim().toLowerCase()) ? fallback.actor : undefined;
+  const fallbackActor = declared && declared.who !== "service" ? readingAuthorLabel(declared, "") : legacyActor;
+  const actor = fallbackActor && !/[@<>]/u.test(fallbackActor) && !HIDDEN_MARK.test(fallbackActor) &&
+    !SPACED_HEX_ID.test(fallbackActor) ? humanTitleText(fallbackActor, true) : undefined;
+  if (fallback?.titleRoleDeclared && actor) return;
+  const body = bodyField ? readable[bodyField] : undefined;
+  const firstLine = typeof body === "string" ? str(body.split(/\r?\n/u, 1)[0], ROW_TITLE_MAX) : undefined;
+  const compactLine = fallback ? fallback.bodyFirstLine : preview.body?.split(/\r?\n/u, 1)[0];
+  if (firstLine && humanTitleText(firstLine, true, ROW_TITLE_MAX) && firstLine.length > (compactLine?.length ?? 0)) {
+    preview.rowBodyFirstLine = firstLine;
+  }
 }
 function buildDeclaredPreview(
   kind: PreviewKind,
@@ -639,17 +721,4 @@ export function rowSecondary(preview: RecordPreview | null): string | undefined 
     }
   }
   return rest.length > 0 ? rest.join(" · ") : undefined;
-}
-
-const NUMBER_ONLY_RE = /^[-+]?\d+(?:[.,]\d+)?%?$/;
-const BOOLEAN_ONLY_RE = /^(?:true|false)$/i;
-// A serialized list or object (for example `["pop","rock"]`) is data, not words a person would title a record with.
-const STRUCTURED_VALUE_RE = /^[[{]/;
-
-export function humanRecordTitle(value: string | undefined): string | undefined {
-  const text = value?.replace(/\s+/g, " ").trim();
-  if (!text || /^\(no .+\)$/.test(text) || /(?:^|[-_])(id|uuid|guid)$/i.test(text) || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(text) || NUMBER_ONLY_RE.test(text) || BOOLEAN_ONLY_RE.test(text) || STRUCTURED_VALUE_RE.test(text)) {
-    return undefined;
-  }
-  return text;
 }

@@ -127,6 +127,7 @@ function pivotsForSubject(envelope: TimelineEnvelope, subject: TimelineSubject):
 export function TimelineDetailView({
   subject,
   id,
+  idLabel,
   envelope,
   routes,
   cliCommand,
@@ -143,6 +144,7 @@ export function TimelineDetailView({
 }: {
   subject: TimelineSubject;
   id: string;
+  idLabel?: string;
   envelope: TimelineEnvelope;
   routes: Routes;
   cliCommand: string;
@@ -150,7 +152,8 @@ export function TimelineDetailView({
   loadMoreHref?: string | null;
   count?: string;
   description?: React.ReactNode;
-  breadcrumbs: { label: string; href?: string }[];
+  /** Omit when the page around this view already draws its trail. */
+  breadcrumbs?: { label: string; href?: string }[];
   /** What to say about a pivot kind this view has no name for; the console supplies the shared sentence. */
   beforeTimelineContent?: React.ReactNode;
   metaContent?: React.ReactNode;
@@ -173,7 +176,7 @@ export function TimelineDetailView({
         count={count}
         description={description}
         meta={metaContent}
-        title={<code className="font-sans tabular-nums">{id}</code>}
+        title={<>{idLabel ? <>{idLabel}{" "}</> : null}<code className="font-sans tabular-nums">{id}</code></>}
       />
 
       {(() => {

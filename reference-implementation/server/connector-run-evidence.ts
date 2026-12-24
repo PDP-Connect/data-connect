@@ -11,9 +11,10 @@
  * Invariant: no import from index.js; this leaf imports spine reads directly.
  */
 
-import { listSpineCorrelations, type SpineSummary } from "../lib/spine.ts";
+import { listSpineCorrelations, type SpineCorrelationPage, type SpineSummary } from "../lib/spine.ts";
 import { isFailedRunStatus } from "@pdpp/display/run-status";
 import { SAVING_STOP_REASONS } from "../lib/sync-cause.ts";
+import type { PersonScope } from "./person-scope.ts";
 
 export function getConnectorRunEvidenceConnectorId(storageBinding: unknown): string | null {
   const connectorId =
@@ -107,6 +108,92 @@ export async function getSavingStop(
   }
   const endedAt = Date.parse(newest.last_at);
   return Number.isFinite(endedAt) ? { endedAt, tries } : null;
+}
+
+/** Spine page size of the read, and the most pages it reads before it answers unknown. */
+const RUN_PAGE_SIZE = 50;
+/** The first page: the newest run usually answers, and a page of runs costs a read of all their events. */
+const FIRST_RUN_PAGE_SIZE = 5;
+/**
+ * 10 pages of 50 = 500 runs. A connection that finishes a run every few minutes has about 30 in the open hour; 500
+ * is one every seven seconds, far beyond any schedule, so reaching the cap means something is wrong, not busy.
+ */
+export const CLOSED_INTERVAL_MAX_PAGES = 10;
+
+/** The part of a stream a reader may see, as far as it bounds which collections matter to that reader. */
+export interface ReadStreamScope {
+  readonly name: string;
+  readonly resources?: readonly string[] | null;
+  readonly since?: string | null;
+  readonly until?: string | null;
+}
+
+/** Whether two half-open time ranges share no instant. A bound that is absent or unreadable bounds nothing. */
+function rangesApart(a: Pick<ReadStreamScope, "since" | "until">, b: Pick<ReadStreamScope, "since" | "until">): boolean {
+  const ended = (until: string | null | undefined, since: string | null | undefined) =>
+    until != null && since != null && Date.parse(until) <= Date.parse(since);
+  return ended(a.until, b.since) || ended(b.until, a.since);
+}
+
+/**
+ * Whether a run could write, change or confirm a record this reader sees (Core "Freshness metadata", Scope), or
+ * undefined when the run's records do not say which streams it had.
+ */
+export function runCouldTouch(run: Pick<SpineSummary, "run_scope">, read: ReadStreamScope): boolean | undefined {
+  if (!run.run_scope) {
+    return undefined;
+  }
+  return run.run_scope.some(
+    (scope) =>
+      scope.name === read.name &&
+      !(scope.resources && read.resources && !scope.resources.some((id) => read.resources?.includes(id))) &&
+      !rangesApart(scope, read)
+  );
+}
+
+/**
+ * Newest run of one connection with `status` that ended strictly before `beforeMs` (Infinity: any) and could touch what
+ * the reader sees. A run that ended inside the interval still open is skipped, so the answer is the newest one in an
+ * interval that has closed. Pages newest first, so neither a busy open interval nor collections of other streams can
+ * hide an older run. Null (unknown, never a time that was not found) when no such run exists, when a run that could be
+ * the answer does not say which streams it had, when the page cap is reached first, or when the cursor does not advance.
+ */
+export async function getLatestConnectorRunSummaryBefore(
+  connectorId: string | null | undefined,
+  person: PersonScope,
+  status: string,
+  connectorInstanceId: string | null | undefined,
+  beforeMs: number,
+  read: ReadStreamScope,
+  readPage: typeof listSpineCorrelations = listSpineCorrelations
+): Promise<{ last_at: string; status: string } | null> {
+  if (!connectorId || !connectorInstanceId) {
+    return null;
+  }
+  let cursor: string | null = null;
+  for (let pageNumber = 0; pageNumber <= CLOSED_INTERVAL_MAX_PAGES; pageNumber += 1) {
+    const page: SpineCorrelationPage = await readPage("run", {
+      connectorInstanceId,
+      cursor,
+      limit: pageNumber === 0 ? FIRST_RUN_PAGE_SIZE : RUN_PAGE_SIZE,
+      sourceId: connectorId,
+      sourceKind: "connector",
+      status,
+      subjectId: person.personId,
+    });
+    for (const run of page.summaries) {
+      if (Date.parse(run.last_at) >= beforeMs) continue;
+      const touches = runCouldTouch(run, read);
+      if (touches === undefined) return null;
+      if (touches) return { last_at: run.last_at, status: run.status };
+    }
+    // Out of runs, or a cursor that did not move (the same page would come back forever): unknown.
+    if (!page.hasMore || !page.nextCursor || page.nextCursor === cursor) {
+      return null;
+    }
+    cursor = page.nextCursor;
+  }
+  return null;
 }
 
 /** Latest run among the given connections only; none when the list is empty. */

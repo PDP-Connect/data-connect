@@ -4,16 +4,16 @@
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { isThisDeviceHost } from "../server/this-device-host.ts";
 
-export type {
-  RemoveAppAccessInput,
-  RemoveAppAccessResult,
-} from "./remove-app-access.ts";
-
 export interface AppAccessSourceIdentity {
   kind: "connector" | "provider_native";
   id: string;
   connector_id: string | null;
   connection_id: string | null;
+}
+
+export interface AppAccessRetention {
+  max_duration: string;
+  on_expiry: string | null;
 }
 
 export interface AppAccessSource {
@@ -27,6 +27,8 @@ export interface AppAccessSource {
   in_force: boolean;
   first_issued_at: string;
   expires_at: string | null;
+  /** What the active grants state about keeping data; null is a grant with no limit. Absent when no active grant states one. */
+  retention_limits?: (AppAccessRetention | null)[];
   stopped_at: string | null;
   stopped_reason: "removed" | "expired" | null;
   last_read_at: string | null;
@@ -68,6 +70,19 @@ export interface AppAccessEventRow {
   last_read_at: string | null;
   revoked_at: string | null;
   reads_last_7_days: string | number;
+}
+
+function grantRetention(grant: Record<string, unknown>): AppAccessRetention | null {
+  const stated = jsonObject(grant.retention);
+  const maxDuration = text(stated.max_duration);
+  return maxDuration ? { max_duration: maxDuration, on_expiry: text(stated.on_expiry) } : null;
+}
+
+/** Add the limits of more active grants to a source. `hadGrants` tells an unstated limit apart from no grant yet. */
+function joinRetention(source: AppAccessSource, hadGrants: boolean, limits: readonly (AppAccessRetention | null)[]): void {
+  const known = [...(source.retention_limits ?? (hadGrants ? [null] : [])), ...limits];
+  const distinct = [...new Map(known.map((limit) => [JSON.stringify(limit), limit])).values()];
+  if (distinct.some((limit) => limit !== null)) source.retention_limits = distinct;
 }
 
 /** Attach the grant-scoped timestamps from the shared read projection. */
@@ -425,6 +440,7 @@ export function projectAppAccess(
         if (grant.access_mode === "single_use" && (!source.in_force || source.short_lived)) source.short_lived = true;
         else delete source.short_lived;
         source.in_force = true;
+        joinRetention(source, source.active_grant_ids.length > 0, [grantRetention(grant)]);
         source.active_grant_ids.push(row.grant_id);
       } else {
         // A durable revoke before expiry stopped access; otherwise the deadline did.
@@ -496,6 +512,9 @@ export function mergeAppAccessSources(
       const existingKinds = row.in_force && !previous.in_force ? [] : previous.kinds;
       previous.kinds = [...new Set([...existingKinds, ...row.kinds])].sort();
     }
+    if (row.active_grant_ids.length) {
+      joinRetention(previous, previous.active_grant_ids.length > 0, row.retention_limits ?? [null]);
+    }
     previous.grant_ids = [...new Set([...previous.grant_ids, ...row.grant_ids])].sort();
     previous.active_grant_ids = [...new Set([...previous.active_grant_ids, ...row.active_grant_ids])].sort();
     previous.package_ids = [...new Set([...previous.package_ids, ...row.package_ids])].sort();
@@ -512,4 +531,28 @@ export function mergeAppAccessSources(
     }
   }
   return [...merged.values()];
+}
+
+/**
+ * The grants an owner's removal of these apps covers now: all their access in force, or what they hold through one
+ * source. A grant that also reads through another source cannot be ended through one of them.
+ */
+export function appAccessRemovalTargets(
+  apps: readonly AppAccess[],
+  clientIds: readonly string[],
+  source?: AppAccessSourceIdentity,
+): { grantIds: string[] } | { refused: "unknown_app" | "covers_other_sources" } {
+  const targets = new Set<string>();
+  for (const clientId of new Set(clientIds)) {
+    const app = apps.find((entry) => entry.client_id === clientId);
+    if (!app) return { refused: "unknown_app" };
+    const covered = (entry: AppAccess["sources"][number]) => !source || sameAppAccessSource(entry.source, source);
+    for (const entry of app.sources.filter(covered)) {
+      for (const id of entry.active_grant_ids) targets.add(id);
+    }
+    if (app.sources.some((entry) => !covered(entry) && entry.active_grant_ids.some((id) => targets.has(id)))) {
+      return { refused: "covers_other_sources" };
+    }
+  }
+  return { grantIds: [...targets] };
 }

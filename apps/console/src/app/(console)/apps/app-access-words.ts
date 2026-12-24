@@ -2,15 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { approvalHeadlineName, approvalIdentity, connectedAppIdentity } from "@pdpp/display";
-import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { dayAtTime, personDate, personDay, personOffsetAt, personTime, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
 import { appActiveConnections, appSourceName } from "./app-access.ts";
 
-/** The empty state when no app can read a source, on the Apps list and on a source page. */
-export const NO_APP_CAN_READ_YET = "No app can read this yet.";
+export const FULL_ACCESS = "Full access";
+export const FULL_ACCESS_UNKNOWN = "Couldn’t check all full-access apps.";
+export const CAN_READ_EVERYTHING = "Can read everything";
+export const SCRIPT_OR_TOOL = "Script or tool";
+export const RETURNS_TO_THIS_COMPUTER = "Returns to this computer";
+
+export const NO_APP_CAN_READ_YET = "No app can read your data yet.";
 /** The same empty state for an archived entry, with no "yet" (the design lead's ruling on the archived page). */
 export const NO_APP_CAN_READ = "No app can read this.";
 
@@ -22,20 +27,15 @@ export function removeConnectionQuestion(appName: string, connectionName: string
   return `Remove ${appName}’s ${connectionName.charAt(0).toLowerCase()}${connectionName.slice(1)}?`;
 }
 
-export function appServiceLabel(name: string, accountCount: number): string {
-  if (accountCount > 1) return `${name} (${formatCount(accountCount, "en-US")} accounts)`;
-  return name;
-}
-
 /** The kinds of record one source row lets the app read, as the app's own page lists them. */
 export function appAccessKinds(row: AppAccess["sourceAccess"][number]): string[] {
   return row.kindNames ?? row.kinds.map((kind) => sourceRecordLabel(kind));
 }
 
-/** A short description of the kinds a source allows, shared by Home and Apps. */
+/** The kinds a source allows, as a list of labels separated by " · " (not a sentence), shared by Home and Apps. */
 export function appAccessKindLine(row: AppAccess["sourceAccess"][number], language = "en-US"): string {
   const kinds = appAccessKinds(row);
-  return joinList(kinds.length > 5 ? [...kinds.slice(0, 3), `${formatCount(kinds.length - 3, language)} more`] : kinds, language);
+  return (kinds.length > 5 ? [...kinds.slice(0, 3), `${formatCount(kinds.length - 3, language)} more`] : kinds).join(" · ");
 }
 
 /** What a reading app can read, in the same words on the list and on its page: "Steam: Your owned games". */

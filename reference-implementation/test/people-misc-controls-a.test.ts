@@ -10,11 +10,12 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
+import { registerConnector } from "../server/auth.ts";
 import { actAs, personActor } from "./helpers/people/actors.ts";
 import { openPersonalDb, type PersonalDb, readSchema } from "./helpers/people/personal-data.ts";
 import { changedTables, hashPersonRows, type RowHashes } from "./helpers/people/row-fingerprint.ts";
 import { containsTarget } from "./helpers/people/server-isolation.ts";
-import { type PeopleWorld, type Person, startPeopleWorld } from "./helpers/people/world.ts";
+import { gmailManifest, type PeopleWorld, type Person, startPeopleWorld } from "./helpers/people/world.ts";
 
 const RECORDED_AT = "2026-04-01T00:00:00Z";
 
@@ -118,5 +119,43 @@ test("AS GET /_ref/sync-history", async () => {
 	);
 	assert.equal(named.status, 200, named.text);
 	assert.deepEqual((named.body as { data: unknown[] }).data, [], "A naming B's connection sees no runs");
+	assert.deepEqual(changedTables(beforeB, await rowsOfB()), [], "none of B's rows changed");
+});
+
+test("AS GET /_ref/source-declaration", async () => {
+	const { A, B } = world.people;
+	const shared = `/_ref/source-declaration?connector_id=${A.connectorId}&source=${encodeURIComponent(gmailManifest().source.id)}`;
+	assert.equal((await actAs(world, personActor(world, "A")).as(shared)).status, 200, "control: A reads a source A connected");
+
+	// Only B connects this one, so an answer that did not ask who is reading would show it to A too.
+	const connectorId = "only_b_connected";
+	const sourceId = "https://example.test/sources/only-b-connected";
+	const manifest = gmailManifest();
+	await registerConnector({
+		...manifest,
+		connector_id: connectorId,
+		connector_key: connectorId,
+		manifest_uri: sourceId,
+		source: { ...manifest.source, id: sourceId },
+	});
+	const ingested = await fetch(`${world.rsUrl}/v1/ingest/messages?connector_id=${connectorId}`, {
+		body: `${JSON.stringify({
+			data: { id: "only_b", received_at: RECORDED_AT, subject: "Synthetic message", thread_id: "only_b" },
+			emitted_at: RECORDED_AT,
+			key: "only_b",
+		})}\n`,
+		headers: { Authorization: `Bearer ${B.ownerToken}`, "Content-Type": "application/x-ndjson" },
+		method: "POST",
+	});
+	assert.equal(ingested.status, 200, await ingested.text());
+	const beforeB = await rowsOfB();
+	const onlyB = `/_ref/source-declaration?connector_id=${connectorId}&source=${encodeURIComponent(sourceId)}`;
+	const asB = await actAs(world, personActor(world, "B")).as(onlyB);
+	assert.equal(asB.status, 200, `control: B reads a source B connected: ${asB.text}`);
+	const asA = await actAs(world, personActor(world, "A")).as(onlyB);
+	const unknown = await actAs(world, personActor(world, "A")).as("/_ref/source-declaration?connector_id=never_registered&source=never_registered");
+	assert.equal(asA.status, 404, "A has no connection of it");
+	assert.equal(asA.status, unknown.status);
+	assert.deepEqual((asA.body as { error: { code: string } }).error.code, (unknown.body as { error: { code: string } }).error.code);
 	assert.deepEqual(changedTables(beforeB, await rowsOfB()), [], "none of B's rows changed");
 });

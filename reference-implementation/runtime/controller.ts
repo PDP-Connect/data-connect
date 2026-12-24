@@ -3037,7 +3037,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // The run's own person: this service holds no session, so the subject comes from the run record.
     const approved = await approveOwnerDeviceAuthorization(
       device.user_code,
-      personScopeFromCheckedSubject(subjectId, "owner_token")
+      personScopeFromCheckedSubject(subjectId, "owner_token"),
+      { internalRuntime: true }
     );
     if (typeof approved.access_token !== "string") {
       throw new TypeError("owner device approval did not return an access token");

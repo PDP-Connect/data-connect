@@ -4,7 +4,7 @@
 -- @max_rows: 256
 -- Active (non-revoked) bearer tokens issued against a given client_id, for the
 -- owner-console per-client token drilldown (`GET /_ref/clients/{client_id}/
--- tokens?owner=true`). `token_id` is the LITERAL bearer and is consumed only
+-- tokens?owner=true`). `token_id` is the stored id, not the bearer, and is used only
 -- server-side to derive a non-reversible public token id and to match a
 -- revoke handle; it MUST NOT be projected to any caller (see
 -- server/auth.js::projectOwnerClientTokenRow). Bounded by the count of live

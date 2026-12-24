@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Page } from "playwright"
-import { approvalBarPinned, approvalLabels, approvalSummaryLine } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
+import { approvalBarPinned, approvalCustomEndLine, approvalEndOfDay, approvalLabels, approvalSummaryLine } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
 
 /**
  * Window sizes the decision bar must survive. `zoom` is browser zoom: a window of 1/zoom the size in CSS
@@ -20,7 +20,7 @@ const VIEWS = [
 type Step = "top" | "bottom" | "focus"
 const STEPS: readonly Step[] = ["top", "bottom", "focus"]
 
-type Measured = { problems: string[]; bodyDuration: string; summary: string; allowEnabled: boolean; barState: string; regionHeight: number; viewportHeight: number }
+type Measured = { problems: string[]; bodyDuration: string; pickedDay: string; summary: string; allowEnabled: boolean; barState: string; regionHeight: number; viewportHeight: number }
 type DecisionChecks = { checkPinRule?: boolean; requireAllowEnabled?: boolean }
 type RestoreState = {
   scrollX: number
@@ -80,10 +80,15 @@ export async function decisionVisibleProblems(page: Page, { checkPinRule = true,
           if (requireAllowEnabled && found.barState !== "missing") problems.push(`${label}: Allow is disabled after selecting a data source`)
           continue
         }
-        const wanted = approvalSummaryLine(1, found.bodyDuration).slice("1 data source".length)
+        // A picked day: the line under "Pick a date" does not repeat the date the field holds, so the bar must name that day.
+        const pickedDay = found.bodyDuration === approvalCustomEndLine && found.pickedDay
+          ? [false, true].map(inUtc => approvalSummaryLine(1, approvalEndOfDay(found.pickedDay, inUtc)).slice("1 data source".length).replace(/\s+/gu, " "))
+              .find(words => found.summary.replace(/\s+/gu, " ").endsWith(words))
+          : undefined
+        const wanted = pickedDay ?? approvalSummaryLine(1, found.bodyDuration).slice("1 data source".length)
         if (!found.bodyDuration) problems.push(`${label}: "${approvalLabels.duration}" has no duration sentence`)
         else if (requireAllowEnabled && !wanted) problems.push(`${label}: Allow is enabled before the duration is known`)
-        else if (wanted && !found.summary.endsWith(wanted)) {
+        else if (wanted && !found.summary.replace(/\s+/gu, " ").endsWith(wanted.replace(/\s+/gu, " "))) {
           problems.push(found.summary.includes(" · ")
             ? `${label}: The bar says "${found.summary}" but "${approvalLabels.duration}" says "${found.bodyDuration}"`
             : `${label}: The bar shows no duration; "${approvalLabels.duration}" says "${found.bodyDuration}"`)
@@ -115,7 +120,7 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
   const read = (element: Element) => element.textContent?.trim() ?? ""
   const visible = (element: Element) => element.getClientRects().length > 0
   const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-  const none = { bodyDuration: "", summary: "", allowEnabled: false, barState: "missing", regionHeight: 0, viewportHeight: innerHeight }
+  const none = { bodyDuration: "", pickedDay: "", summary: "", allowEnabled: false, barState: "missing", regionHeight: 0, viewportHeight: innerHeight }
   // A resize is answered over a few frames (a resize handler, then an observer): wait until the bar's pin has held still.
   const settle = async (watch: Element | null) => {
     let held = 0
@@ -197,6 +202,7 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
   const section = [...document.querySelectorAll("h2")].find(element => read(element) === durationLabel)?.parentElement
   const bodyParagraphs = section ? [...section.querySelectorAll("p")].filter(element => visible(element) && element.getAttribute("role") !== "alert") : []
   const bodyDuration = bodyParagraphs.length ? read(bodyParagraphs[bodyParagraphs.length - 1]!) : ""
+  const pickedDay = section?.querySelector<HTMLInputElement>('input[type="date"]')?.value ?? ""
 
   // An error belongs to the page, never to the bar; check it wherever the page renders it.
   for (const alert of [...document.querySelectorAll('[role="alert"]')].filter(visible)) {
@@ -210,7 +216,7 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
   }
 
   const allowEnabled = !allow.disabled
-  if (!allowEnabled) return { problems, bodyDuration, summary: summary ? read(summary) : "", allowEnabled, barState, regionHeight, viewportHeight: innerHeight }
+  if (!allowEnabled) return { problems, bodyDuration, pickedDay, summary: summary ? read(summary) : "", allowEnabled, barState, regionHeight, viewportHeight: innerHeight }
   if (!summary || !read(summary)) problems.push("Allow can be pressed but the bar has no summary line")
   if (isPinned) {
     // Pinned: everything is in the window at once, wherever the page is scrolled.
@@ -240,5 +246,5 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
     const gap = allow.getBoundingClientRect().top - summary.getBoundingClientRect().bottom - ownParts
     if (gap > 24) problems.push(`The summary is ${Math.round(gap)}px above Allow; keep the term beside the button`)
   }
-  return { problems, bodyDuration, summary: summary ? read(summary) : "", allowEnabled, barState, regionHeight, viewportHeight: innerHeight }
+  return { problems, bodyDuration, pickedDay, summary: summary ? read(summary) : "", allowEnabled, barState, regionHeight, viewportHeight: innerHeight }
 }

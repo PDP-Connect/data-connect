@@ -26,7 +26,7 @@
  */
 
 import assert from "node:assert/strict";
-
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import {
   approveGrant,
   consumeConsentExchangeCode,
@@ -39,6 +39,7 @@ import {
   revokeGrantPackage,
 } from "../server/auth.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
+import { storedAccessTokenId } from "../server/stores/access-token-store.ts";
 import {
   approveAndStageOAuthRequest,
   approveReviewedConsent,
@@ -121,12 +122,12 @@ scenario("consent approval killed after commit is complete and a retry returns t
   assert.ok(pending?.grant_id && pending.token_id, "an approved consent carries its grant and token");
   assert.equal(await count(spec, "SELECT COUNT(*) AS n FROM grants"), 1);
   assert.equal(await count(spec, "SELECT COUNT(*) AS n FROM tokens"), 1);
-  assert.equal((await introspect(pending.token_id)).active, true);
 
   const retried = await approveGrant(reviewed.deviceCode, "owner_local", {
     approval_review_revision: reviewed.reviewRevision,
   });
-  assert.equal(retried.token, pending.token_id, "a retry after the kill must return the committed token");
+  assert.equal(await storedAccessTokenId(retried.token), pending.token_id, "a retry after the kill must return the committed token");
+  assert.equal((await introspect(retried.token)).active, true);
   assert.equal(retried.grant.grant_id, pending.grant_id);
   assert.equal(await count(spec, "SELECT COUNT(*) AS n FROM grants"), 1, "a retry must not mint a second grant");
   assert.equal(await count(spec, "SELECT COUNT(*) AS n FROM tokens"), 1, "a retry must not mint a second token");
@@ -245,7 +246,7 @@ scenario("token exchange killed after the consume commit cannot be redeemed agai
   const [token] = await rows<{ refresh_family_id: string | null }>(
     spec,
     "SELECT refresh_family_id FROM tokens WHERE token_id = ?",
-    [staged.token]
+    [accessTokenIdOf(staged.token)]
   );
   assert.ok(token?.refresh_family_id, "the access token is linked to the refresh family in the same commit");
 

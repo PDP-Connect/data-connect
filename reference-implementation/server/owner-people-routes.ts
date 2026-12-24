@@ -10,7 +10,9 @@
  *   GET  /owner/recover                    the "Forgot password?" page
  *   POST /owner/recover                    recovery code + new password; ends that person's sessions and tokens
  *   POST /owner/recovery-code              signed in + current password: make a new recovery code, shown once
+ *   GET  /owner/me/name                    your own name, where it came from, and the sign-in service's name for you
  *   POST /owner/me/name                    signed in (or the only person, with sign-in off): change your own name; takes no person id
+ *   POST /owner/me/name/use-service        go back to the sign-in service's name; takes no person id
  *   GET  /owner/people/first-invite        has the first-invite check passed?
  *   POST /owner/people/first-invite        pick the admin's sign-in name, run the check, record the result; with onlyIfUnnamed, the name is saved only while they have none
  *
@@ -25,6 +27,7 @@
  *   POST /owner/people/claim-unowned       "Make them mine": give the only person ever here what names no person, then check again
  */
 
+import { createHash } from "node:crypto";
 import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
 import { DAY_COOKIE, personDate, personDateSettings, TIME_ZONE_COOKIE } from "@pdpp/display/date-words";
 import { LINK_WAITING, NO_WAY_IN, removedPersonDateLine } from "./sign-in-service-words.ts";
@@ -36,7 +39,7 @@ import {
 	renderNewPasswordField,
 	renderPageIntro,
 } from "./hosted-ui.ts";
-import { adminName, FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
+import { adminName, ADMIN_HELP_SETTING_LABEL, FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
 import type { InstanceIdentity } from "./instance-identity.ts";
 import { renderCsrfHiddenField } from "./owner-csrf.ts";
 import { recoveryKitScope } from "./routes/owner-recovery-kit.ts";
@@ -71,10 +74,10 @@ import {
 } from "./people-sign-in-help.ts";
 import { claimUnassigned, runFirstInviteCheck } from "./people-upgrade.ts";
 import { READS_THROUGH_READ_AUTHORITY, type ReadAuthority, type ReadAuthorityDeps, readAuthorityMiddleware } from "./read-authority.ts";
-import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
+import { type PersonScope, personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
 import { listPersonRetainedBytes, readPeopleStorageSnapshot } from "./retained-size-read-model.ts";
 import { listJoinedByRule, markJoinsNoticed } from "./stores/people-admission-store.ts";
-import { isPersonLinkedToActiveOidc, listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
+import { isPersonLinkedToActiveOidc, listActiveOidcSubjects, readLinkedServiceName, readOidcConfig, readServicePicture, useOwnServiceName } from "./stores/people-oidc-store.ts";
 import {
 	cancelPeopleInvite,
 	changePersonAccess,
@@ -122,7 +125,27 @@ export interface PeopleRouteApp<R, S> {
 	post: Route<R, S>;
 }
 
+/** Why a person cannot leave yet: not every permission they gave is ended. */
+export interface LeaverRefusal {
+	readonly code: string;
+	readonly message: string;
+	readonly status: number;
+	/** The page body that asks a browser again; null when there is nothing to answer. */
+	readonly question: ((options: { csrfField: string; date: (issuedAt: string) => string; notice: string }) => string) | null;
+}
+
+/**
+ * Ends a leaver's permissions with the answers their request carries; null once all are ended. The server passes it in
+ * (people-leave-access.ts), so these routes do not load the grant machinery.
+ */
+export type EndLeaverAccess = (
+	scope: PersonScope,
+	body: Record<string, unknown> | undefined,
+	requestId: string | undefined,
+) => Promise<LeaverRefusal | null>;
+
 export interface PeopleRouteDeps<R extends Req, S extends Res> {
+	readonly endLeaverAccess: EndLeaverAccess;
 	readonly credentialSourceFor: (
 		person: PersonRecord,
 	) => "app" | "env" | "desktop" | "provider" | "disabled";
@@ -239,7 +262,7 @@ function requestOrigin(req: { readonly headers: Record<string, string | undefine
 }
 
 /** What each action that waits on the people fence tells the person when the fence could not finish in time. */
-const INVITATIONS_BUSY_MESSAGE = "Couldn't turn on invitations. Try again.";
+const INVITATIONS_BUSY_MESSAGE = "Couldn’t turn on invitations. Try again.";
 const PERSON_BUSY_MESSAGE = "Could not update this person. Try again.";
 const SIGN_IN_HELP_BUSY_MESSAGE = "That change couldn’t be saved. Try again.";
 const HELP_LINK_BUSY_MESSAGE = "Could not make a link for this person. Try again.";
@@ -275,8 +298,10 @@ const SIGN_IN_NAME_TAKEN_MESSAGE = "That name is taken. Try another.";
 const YOUR_NAME_REQUIRED_MESSAGE = "Add your name in Settings, then My sign-in, before inviting someone. The invitation shows it.";
 
 /** With several people, the admin-help way back in (people-sign-in-help.ts), listed after the other ways. */
-const RECOVER_ADMIN_HELP_WAY = `<h2 class="pdpp-heading">Ask ${adminName()}</h2>
-<p class="pdpp-body">If you turned on help, ask them for a link to choose a new password.</p>`;
+const RECOVER_ADMIN_HELP_WAY = `<section class="hosted-ui-intro hosted-ui-recovery-intro">
+<h2 class="pdpp-heading">Ask ${adminName()}</h2>
+<p class="pdpp-body">If you turned on “${ADMIN_HELP_SETTING_LABEL}”, ask your admin for a link to choose a new password.</p>
+</section>`;
 
 function unavailableInvite(res: Res): void {
 	error(res, 404, "invite_unavailable", "This invite can't be used any more.");
@@ -377,9 +402,11 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const ways = await waysBackIn(req);
 		const words = FORGOT_PASSWORD_WORDS;
 		const codeWay = ways.code
-			? `<h2 class="pdpp-heading">${words.recoveryCode}</h2>
-<p>${words.recoverWithCode}</p>
-<form class="hosted-ui-surface" method="POST" action="/owner/recover">
+			? `<form class="hosted-ui-surface" method="POST" action="/owner/recover">
+  <div class="hosted-ui-intro hosted-ui-recovery-intro">
+    <h2 class="pdpp-heading">${words.recoveryCode}</h2>
+    <p class="pdpp-body">${words.recoverWithCode}</p>
+  </div>
   ${renderCsrfHiddenField(csrf)}
   ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
   ${askName ? '<div class="hosted-ui-field"><label for="r-name">Sign-in name</label><input id="r-name" name="signInName" autocapitalize="none" autocomplete="username" required /></div>' : ""}
@@ -392,11 +419,13 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>`
 				: "";
 		const serviceWay = ways.service
-			? `<h2 class="pdpp-heading">Sign in with ${escapeHtml(ways.service.label)}</h2>
-<form class="hosted-ui-surface" method="POST" action="/owner/provider/login">
+			? `<form class="hosted-ui-surface" method="POST" action="/owner/provider/login">
+  <div class="hosted-ui-intro hosted-ui-recovery-intro">
+    <h2 class="pdpp-heading">Sign in with ${escapeHtml(ways.service.label)}</h2>
+    <p class="pdpp-body">${ways.service.known ? words.serviceThen : escapeHtml(words.serviceIfOffered(ways.service.label))}</p>
+  </div>
   ${renderCsrfHiddenField(csrf)}
   <input type="hidden" name="return_to" value="/settings/sign-in" />
-  <p class="pdpp-body">${ways.service.known ? words.serviceThen : escapeHtml(words.serviceIfOffered(ways.service.label))}</p>
   <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="${ways.code ? "ghost" : "primary"}">Sign in with ${escapeHtml(ways.service.label)}</button></div>
 </form>`
 			: "";
@@ -516,9 +545,9 @@ ${elsewhere}
 	// else, so there is no person id to check. With sign-in off, the person is the one the account view already
 	// shows: the install's only active person, and nobody when there are none or several. A paused or removed
 	// person has no live session, and the store refuses them too, for a request that was already on its way.
-	post("/owner/me/name", async (req, res) => {
-		if (!deps.csrfAuthorized(req, res)) return;
-		let current: { readonly sub: string } | null;
+	// Who "your own name" is, for the three routes below: the session, or with sign-in off the install's only
+	// active person. Null when the refusal has already been sent.
+	async function ownNameSubject(req: R, res: S): Promise<{ readonly sub: string } | null> {
 		if (deps.readOpenPerson) {
 			// With no password, the owner gate's own decision runs first: a request not proven to come from this
 			// computer gets the shared refusal, and no open person is chosen for it.
@@ -527,24 +556,74 @@ ${elsewhere}
 				await deps.requireOpenServerRequest(req, res, () => {
 					admitted = true;
 				});
-				if (!admitted) return;
+				if (!admitted) return null;
 			}
-			current = await deps.readOpenPerson(req);
+			const current = await deps.readOpenPerson(req);
 			if (!current) {
 				error(res, 403, "person_unavailable", "Turn on sign-in to change your name.");
-				return;
+				return null;
 			}
-		} else {
-			current = await deps.requireSignedIn(req, res);
-			if (!current) return;
+			return current;
 		}
+		return await deps.requireSignedIn(req, res);
+	}
+
+	/** The scope of the person a request acts as, decided by the session (or, with sign-in off, the open person). */
+	function ownScope(current: { readonly sub: string }) {
+		return personScopeFromCheckedSubject(current.sub, deps.readOpenPerson ? "read_authority" : "owner_session");
+	}
+
+	get("/owner/me/name", async (req, res) => {
+		const current = await ownNameSubject(req, res);
+		if (!current) return;
+		const person = await deps.people.findBySubject(current.sub);
+		if (!person || !isActivePerson(person) || person.purgedAt !== null) {
+			error(res, 403, "person_unavailable", deps.readOpenPerson ? "Turn on sign-in to change your name." : "Sign in again to change your name.");
+			return;
+		}
+		const service = await readLinkedServiceName(ownScope(current));
+		res
+			.status(200)
+			.setHeader("Cache-Control", "no-store")
+			.setHeader("Content-Type", "application/json")
+			.json({
+				name: personDisplayName(person),
+				nameSource: person.nameSource,
+				object: "own_name",
+				serviceLabel: service?.label ?? null,
+				serviceName: service?.name ?? null,
+			});
+	});
+
+	post("/owner/me/name", async (req, res) => {
+		if (!deps.csrfAuthorized(req, res)) return;
+		const current = await ownNameSubject(req, res);
+		if (!current) return;
 		const name = personNameFromInput(field(req, "name"));
 		if (name === null) {
 			error(res, 400, "invalid_name", INVALID_PERSON_NAME_MESSAGE);
 			return;
 		}
-		const scope = personScopeFromCheckedSubject(current.sub, deps.readOpenPerson ? "read_authority" : "owner_session");
-		if (!(await deps.people.setOwnName(scope, name, { onlyWhileSoleActivePerson: Boolean(deps.readOpenPerson) }))) {
+		if (!(await deps.people.setOwnName(ownScope(current), name, { onlyWhileSoleActivePerson: Boolean(deps.readOpenPerson) }))) {
+			error(res, 403, "person_unavailable", deps.readOpenPerson ? "Turn on sign-in to change your name." : "Sign in again to change your name.");
+			return;
+		}
+		res.setHeader("Cache-Control", "no-store");
+		res.status(204).end();
+	});
+
+	// Go back to the service's name. Like naming yourself, the session decides whose name changes and the
+	// request names nobody, so another person's name cannot be reached from here.
+	post("/owner/me/name/use-service", async (req, res) => {
+		if (!deps.csrfAuthorized(req, res)) return;
+		const current = await ownNameSubject(req, res);
+		if (!current) return;
+		const outcome = await useOwnServiceName(ownScope(current), { onlyWhileSoleActivePerson: Boolean(deps.readOpenPerson) });
+		if (outcome === "no_service_name") {
+			error(res, 409, "no_service_name", "Your sign-in service has not given a name to use.");
+			return;
+		}
+		if (outcome !== "ok") {
 			error(res, 403, "person_unavailable", deps.readOpenPerson ? "Turn on sign-in to change your name." : "Sign in again to change your name.");
 			return;
 		}
@@ -644,19 +723,57 @@ ${elsewhere}
 		return req.readAuthority.reader.subjectId;
 	}
 
+	// A person's picture from their sign-in service, stored on sign-in (never hotlinked). A person sees their own;
+	// an admin sees everyone's for People. With sign-in off, the same open-person gate as naming yourself.
+	get("/owner/people/:personId/picture", async (req, res) => {
+		let current: { readonly sub: string } | null;
+		if (deps.readOpenPerson) {
+			if (deps.requireOpenServerRequest) {
+				let admitted = false;
+				await deps.requireOpenServerRequest(req, res, () => { admitted = true; });
+				if (!admitted) return;
+			}
+			current = await deps.readOpenPerson(req);
+			if (!current) {
+				error(res, 403, "person_unavailable", "Turn on sign-in to see pictures.");
+				return;
+			}
+		} else {
+			current = await deps.requireSignedIn(req, res);
+			if (!current) return;
+		}
+		// Your own picture, or anyone's for an admin; any other person's answers as if they had none.
+		const picture = await readServicePicture(ownScope(current), req.params?.personId ?? "");
+		if (!picture) {
+			error(res, 404, "picture_unavailable", "This person has no picture.");
+			return;
+		}
+		const etag = `"${createHash("sha256").update(picture.bytes).digest("hex")}"`;
+		res.setHeader("ETag", etag);
+		res.setHeader("Cache-Control", "private, max-age=300, must-revalidate");
+		res.setHeader("X-Content-Type-Options", "nosniff");
+		if (req.headers["if-none-match"] === etag) {
+			res.status(304).end();
+			return;
+		}
+		res.setHeader("Content-Type", picture.contentType);
+		// Express sends a Buffer as bytes; the shared response type names only the string form other routes use.
+		(res.status(200) as unknown as { send: (body: Buffer) => unknown }).send(picture.bytes);
+	});
+
 	get("/owner/people", pageAdmin, async (req, res) => {
 		const subjectId = adminSubject(req);
 		const rosterScope = deps.enabled
 			? systemScope("signed-in administrator's People roster")
 			: personScopeFromCheckedSubject(subjectId, "read_authority");
-		const [people, { totals, serverStorage }, invites, activeProvider, canBeHelped, peopleCount] = await Promise.all([
+		const [people, { totals, measuredAt, serverStorage }, invites, activeProvider, canBeHelped, peopleCount] = await Promise.all([
 			rosterScope.kind === "system"
 				? deps.people.list()
 				: deps.people.findBySubject(rosterScope.personId).then((person) => person ? [person] : []),
 			// Only the signed-in roster gets the install-wide total, on the same snapshot as its people figures.
 			rosterScope.kind === "system"
 				? readPeopleStorageSnapshot(rosterScope)
-				: listPersonRetainedBytes(rosterScope).then((totals) => ({ totals, serverStorage: undefined })),
+				: listPersonRetainedBytes(rosterScope).then((totals) => ({ totals, measuredAt: undefined, serverStorage: undefined })),
 			rosterScope.kind === "system" ? listPeopleInvites() : [],
 			readOidcConfig("active"),
 			// With sign-in off the roster is the administrator's own row, and nobody can be helped.
@@ -668,7 +785,7 @@ ${elsewhere}
 		// History is available only on the authorized full roster, even if there is no active sign-in service.
 		// Restricted People mode still reads only the administrator's own row.
 		const [providerContacts, joinedByRule] = await Promise.all([
-			activeProvider ? listActiveOidcSubjects(activeProvider.revision, rosterScope) : new Map<string, { contact: string | null; proven: boolean }>(),
+			activeProvider ? listActiveOidcSubjects(activeProvider.revision, rosterScope) : new Map<string, { contact: string | null; proven: boolean; hasPicture: boolean }>(),
 			rosterScope.kind === "system" ? listJoinedByRule(rosterScope, activeProvider) : [],
 		]);
 		const joins = new Map(joinedByRule.map((join) => [join.subjectId, join]));
@@ -692,6 +809,7 @@ ${elsewhere}
 			// The service's email (else username): the line under the name for a person who signs in through it.
 			// A link waiting for its next sign-in still shows it; the sign-in method line marks the wait.
 			signInContact: providerContacts.get(person.subjectId)?.contact ?? null,
+			hasPicture: providerContacts.get(person.subjectId)?.hasPicture ?? false,
 			signInMethod: [
 				["disabled", "provider"].includes(deps.credentialSourceFor(person)) ? null : "Password",
 				providerMethod(providerContacts.get(person.subjectId), activeProvider?.label),
@@ -707,6 +825,7 @@ ${elsewhere}
 			removedAt: person.removedAt,
 			pausedAt: person.pausedAt,
 			storageBytes: totals.get(person.subjectId) ?? null,
+			storageMeasuredAt: measuredAt?.get(person.subjectId),
 			join: joins.get(person.subjectId) ?? null,
 			signInService: providerContacts.has(person.subjectId) ? activeProvider?.label ?? null : null,
 		}));
@@ -732,10 +851,12 @@ ${elsewhere}
 					name: person.name,
 					signInName: person.signInName,
 					signInContact: person.signInContact,
+					hasPicture: person.hasPicture,
 					signInMethod: person.signInMethod,
 					role: person.isAdmin ? "admin" : "person",
 					state: person.removedAt !== null ? "being removed" : person.pausedAt !== null ? "paused" : "active",
 					storageBytes: person.storageBytes,
+					storageMeasuredAt: person.storageMeasuredAt,
 				})),
 				invites: invites.map((invite) => ({
 					...(management ? { id: invite.id, expiresAt: invite.expiresAt } : {}),
@@ -849,7 +970,15 @@ ${elsewhere}
 	): Promise<void> {
 		const result = await orBusy(res, PERSON_BUSY_MESSAGE, () =>
 			changePersonAccess({ ...input, passwordBackedInstallOwner: deps.passwordBackedInstallOwner() }));
-		if (!result) return;
+		if (result) await answerAccessChange(req, res, input, result);
+	}
+
+	async function answerAccessChange(
+		req: R,
+		res: S,
+		input: Parameters<typeof changePersonAccess>[0],
+		result: Awaited<ReturnType<typeof changePersonAccess>>,
+	): Promise<void> {
 		switch (result.kind) {
 			case "forbidden":
 				error(res, 403, "access_change_forbidden", "This sign-in cannot change the person's access.");
@@ -902,11 +1031,44 @@ ${elsewhere}
 		if (!deps.csrfAuthorized(req, res)) return;
 		const current = await deps.requireSignedIn(req, res);
 		if (!current) return;
-		await updateAccess(req, res, { action: "remove", actorSubject: current.sub });
+		const input = { action: "remove" as const, actorSubject: current.sub };
+		// Every refusal is decided first: nothing ends for a person who cannot leave. Should the server stop between
+		// the endings and the removal, the person is still here and asking again finishes it.
+		const check = await orBusy(res, PERSON_BUSY_MESSAGE, () =>
+			changePersonAccess({ ...input, checkOnly: true, passwordBackedInstallOwner: deps.passwordBackedInstallOwner() }));
+		if (!check) return;
+		if (check.kind !== "changed") {
+			await answerAccessChange(req, res, input, check);
+			return;
+		}
+		if (!(await endAccessBeforeLeaving(req, res, ownScope(current)))) return;
+		await updateAccess(req, res, input);
 	});
+
+	/** Ends the leaver's permissions with their answers. False when the response is already written. */
+	async function endAccessBeforeLeaving(req: R, res: S, scope: PersonScope): Promise<boolean> {
+		const refusal = await deps.endLeaverAccess(scope, req.body, req.headers["x-request-id"]);
+		if (!refusal) return true;
+		if (refusal.status === 503) res.setHeader("Retry-After", "60");
+		if (!(refusal.question && wantsHtml(req))) {
+			error(res, refusal.status, refusal.code, refusal.message);
+			return false;
+		}
+		const csrf = deps.ensureCsrfToken(req, res);
+		const cookies = parseCookieHeader(req.headers.cookie);
+		const { language, zone } = personDateSettings(req.headers["accept-language"], cookies[DAY_COOKIE], cookies[TIME_ZONE_COOKIE]);
+		page(req, res, refusal.status, "Leave this server", "Choose what happens to the data each app already has, then leave.",
+			refusal.question({
+				csrfField: renderCsrfHiddenField(csrf),
+				date: (issuedAt) => personDate(Date.parse(issuedAt), zone, language, Date.now()),
+				notice: refusal.code === "access_changed" ? refusal.message : "",
+			}), null);
+		return false;
+	}
 
 	get("/owner/people/first-invite", pageAdmin, async (req, res: S) => {
 		const admin = await deps.people.findBySubject(adminSubject(req));
+		const service = admin ? await readLinkedServiceName(ownScope({ sub: admin.subjectId })) : null;
 		res
 			.status(200)
 			.setHeader("Content-Type", "application/json")
@@ -916,6 +1078,8 @@ ${elsewhere}
 				displayName: admin ? personDisplayName(admin) : null,
 				invitingAllowed: (await deps.people.readInvitingAllowedAt()) !== null,
 				object: "first_invite_check",
+				// The service's name for the admin, to prefill the name field while they have none of their own.
+				serviceName: service?.name ?? null,
 				signInName: admin?.signInName ?? null,
 			});
 	});
