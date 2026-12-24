@@ -119,8 +119,11 @@ mock.module("@pdpp/brand-react", {
       `button-size-${size ?? "md"} variant-${variant ?? "default"}`,
   },
 });
+function Callout({ children, className }: { children: React.ReactNode; className?: string }) {
+  return createElement("div", { className, "data-testid": "callout" }, children);
+}
 mock.module("@pdpp/operator-ui/components/primitives", {
-  namedExports: { DataList, IcTimestamp, PageHeader, Section, StatusBadge },
+  namedExports: { Callout, DataList, IcTimestamp, PageHeader, Section, StatusBadge },
 });
 mock.module("@pdpp/operator-ui/components/copy-button", {
   namedExports: {
@@ -1675,6 +1678,39 @@ test("the source’s page says which deleted records an update may bring back", 
     const paragraph = [...page.window.document.querySelectorAll("p")].find((node) => node.textContent?.includes("names its records"));
     assert.equal(paragraph?.textContent, words);
   }
+});
+
+test("the source's page says when changed records were not saved, with a link only when an update is ready", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  model.source.last_run = {
+    event_count: 1, failure_reason: null, finished_at: NOW.toISOString(), first_at: NOW.toISOString(),
+    last_at: NOW.toISOString(), run_id: "run_demo_not_updated", started_at: NOW.toISOString(), status: "succeeded",
+  };
+  const render = (updateReady?: boolean) =>
+    new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, {
+      language: "en-US", model, now: NOW.toISOString(), updateDemo: null,
+      updateReady, viewerCanUpdateConnectors: true,
+    }))).window.document;
+  const notice = (doc: Document) => [...doc.querySelectorAll("p")].find((node) => node.textContent?.includes("not saved"));
+
+  delete model.source.last_run.records_not_updated;
+  assert.equal(notice(render()), undefined, "missing value shows nothing");
+
+  model.source.last_run.records_not_updated = 3;
+  assert.equal(
+    notice(render())?.textContent,
+    "3 records changed, but the changes were not saved. This version of the connector says these records never change. An updated connector saves them."
+  );
+  assert.equal(render().querySelector('a[href="#source-update"]'), null, "no link without a ready update");
+
+  model.source.last_run.records_not_updated = 1;
+  const ready = render(true);
+  assert.equal(
+    notice(ready)?.textContent,
+    "1 record changed, but the changes were not saved. This version of the connector says these records never change. Update the connector to save the changes from the next sync on."
+  );
+  assert.equal(ready.querySelector('a[href="#source-update"]')?.textContent, "Update the connector");
 });
 
 function reportEntry(stream: string, extra: Record<string, unknown> = {}) {

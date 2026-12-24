@@ -408,6 +408,7 @@ export interface RefConnectorRunSummary {
   last_at: string;
   /** Records the server saved before the run ended; a floor for a run that stopped. */
   records_accepted?: number;
+  records_not_updated?: number;
   records_emitted?: number | null;
   reported_records_emitted?: number | null;
   run_id: string;

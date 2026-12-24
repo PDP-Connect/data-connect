@@ -47,7 +47,7 @@ import { WaitRecommendation } from "../../schedules/wait-recommendation.tsx";
 import { scheduleSentence } from "../../connect/status/[connectionId]/first-sync-outcome.ts";
 import { listConnectionsByConnector } from "../../lib/ref-client.ts";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
-import { DataList, Section } from "@pdpp/operator-ui/components/primitives";
+import { Callout, DataList, Section } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { buildBreakdownLabel } from "@pdpp/operator-ui/lib/source-storage";
@@ -538,8 +538,9 @@ export default async function ConnectorPage({
         connectionDisplayName(model.source.display_name, model.source.connector_display_name, model.source.connector_id),
         readConnectorUpdates
       );
-  // Read only when the newest stop needs an update: the row's words and its one control depend on whether one is ready.
-  const updateRead = updates && stopNeedsUpdate(model.source) ? await updates : undefined;
+  // Read only when the newest stop needs an update, or the last sync left changed records unsaved:
+  // the row's words, its one control, and that notice's link depend on whether one is ready.
+  const updateRead = updates && (stopNeedsUpdate(model.source) || (model.source.last_run?.records_not_updated ?? 0) > 0) ? await updates : undefined;
   // A person who may not update is still told when one is ready, by the same rule Home and the list read, so they can ask an admin.
   const updateReady = updates
     ? updateRead === undefined || updateRead === "unavailable" ? undefined : updateRead !== null
@@ -1053,9 +1054,10 @@ export function ConnectorPageView({
 
       <div className="min-w-0 max-w-full" id="source-device-steps" />
 
-      {!archived ? <Suspense fallback={null}>
+      {!archived ? <div id="source-update"><Suspense fallback={null}>
         <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} mayFix={updateMayFixLastSync(answerSource)} updates={updates} version={null} />
-      </Suspense> : null}
+      </Suspense></div> : null}
+      {!archived ? <RecordsNotUpdatedNotice count={lastRun?.records_not_updated} language={language} updateAvailable={updateReady === true && viewerCanUpdateConnectors} /> : null}
       {unfinishedHistory ? <RowGroup label="More history is still to come"><p>{unfinishedHistory}</p></RowGroup> : null}
       {!archived ? <RenamedRecordsNotice language={language} renamed={source.records_renamed} /> : null}
       {!neverConnected ? <SourceRecords action={browseRecords} language={language} model={model} now={renderedAt.getTime()} zone={zone}>
@@ -1203,6 +1205,24 @@ function OtherAccountsLine({ accounts }: { accounts: readonly { connectionId: st
   return <p className="mb-6 text-sm text-muted-foreground">Also connected: {accounts.map((account, index) => <span key={account.connectionId}>
     {index ? ", " : ""}<Link className="underline underline-offset-4 hover:text-foreground" href={`/data-sources/${encodeURIComponent(account.connectionId)}`}>{account.displayName}</Link>
   </span>)}</p>;
+}
+
+export function RecordsNotUpdatedNotice({ count, language, updateAvailable }: { count?: number; language: string; updateAvailable: boolean }) {
+  if (!count || count <= 0) {
+    return null;
+  }
+  return (
+    <Callout tone="warning">
+      <p>
+        {countWords(count, {
+          one: "record changed, but the changes were not saved.",
+          other: "records changed, but the changes were not saved.",
+        }, language)}{" "}
+        This version of the connector says these records never change.{" "}
+        {updateAvailable ? <><Link className="underline underline-offset-4 hover:text-foreground" href="#source-update">Update the connector</Link> to save the changes from the next sync on.</> : "An updated connector saves them."}
+      </p>
+    </Callout>
+  );
 }
 
 function RenamedRecordsNotice({ renamed, language }: { renamed?: RefConnectorSummary["records_renamed"]; language: string }) {
