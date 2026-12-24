@@ -376,7 +376,7 @@ async function revokeConfirmedConnection(formData: FormData, inPlace: boolean): 
     : "This data source";
   try {
     const result = await revokeConnection(connectionId);
-    message = `${name} is disconnected. ${recordsKept("en-US")} Apps that could read them still can.`;
+    message = `${name} is disconnected. ${recordsKept("en-US")}`;
     purgeFailed = result.profilePurge?.status === "failed";
     message = withPurgeSentence(message, profilePurgeSentence(result.profilePurge));
   } catch (err) {
