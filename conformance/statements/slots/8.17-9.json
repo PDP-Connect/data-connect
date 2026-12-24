@@ -15,7 +15,7 @@
     "8.17-9"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "A request without `PDPP-Version`, or with exactly 0.1, is answered under 0.1. Any other value selects nothing (reference-implementation/server/index.ts:2800-2824). Once the token has been checked, the request is refused with 400: `unsupported_version` for another valid name and `invalid_request` for a value that is not one name (reference-implementation/server/index.ts:2828-2834). The server does not try the request again under another version. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "A request without `PDPP-Version`, or with exactly 0.1, is answered under 0.1. Any other value selects nothing (reference-implementation/server/index.ts:2817-2841). Once the token has been checked, the request is refused with 400: `unsupported_version` for another valid name and `invalid_request` for a value that is not one name (reference-implementation/server/index.ts:2845-2851). The server does not try the request again under another version. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

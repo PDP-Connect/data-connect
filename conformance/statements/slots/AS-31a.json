@@ -15,7 +15,7 @@
     "AS-31a"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The server keeps no standing terms for an app and names the request itself as the recipient terms (reference-implementation/server/grant-consent-evidence.ts:5-7). Single and batch approval artifacts take purpose_code, purpose_description and retention from the current request selection, with retention null when unstated (reference-implementation/server/auth.ts:5381-5384) (reference-implementation/server/auth.ts:5518-5521). Retained consent evidence records recipient_terms with that request-terms id, the declaration version, and the purpose and retention values (reference-implementation/server/grant-consent-evidence.ts:86-91). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "The server keeps no standing terms for an app and names the request itself as the recipient terms (reference-implementation/server/grant-consent-evidence.ts:5-7). Single and batch approval artifacts take purpose_code, purpose_description and retention from the current request selection, with retention null when unstated (reference-implementation/server/auth.ts:5424-5427) (reference-implementation/server/auth.ts:5561-5564). Retained consent evidence records recipient_terms with that request-terms id, the declaration version, and the purpose and retention values (reference-implementation/server/grant-consent-evidence.ts:86-91). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

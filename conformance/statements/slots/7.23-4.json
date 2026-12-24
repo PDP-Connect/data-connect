@@ -15,7 +15,7 @@
     "7.23-4"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The grant's status, its tokens and its deletion request are changed in one transaction (reference-implementation/server/auth.ts:16672-16695). SQLite runs one write transaction at a time. With PostgreSQL, ending a grant, exchanging a code and renewing a token each take the same lock on that grant before they change anything (reference-implementation/server/access-keys.ts:66-68; reference-implementation/server/auth.ts:11346; reference-implementation/server/auth.ts:13848; reference-implementation/server/auth.ts:14527). DataConnect issues no processing authority. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "The grant's status, its tokens and its deletion request are changed in one transaction (reference-implementation/server/auth.ts:16766-16789). SQLite runs one write transaction at a time. With PostgreSQL, ending a grant, exchanging a code and renewing a token each take the same lock on that grant before they change anything (reference-implementation/server/access-keys.ts:66-68; reference-implementation/server/auth.ts:11440; reference-implementation/server/auth.ts:13942; reference-implementation/server/auth.ts:14621). DataConnect issues no processing authority. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

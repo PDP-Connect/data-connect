@@ -15,7 +15,7 @@
     "7-1477-1"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The function that reads a stored permission takes the terms, the source and the token's details from the stored rows only. When a required one is missing or two of them disagree, it refuses the permission (reference-implementation/server/auth.ts:3169-3241). It reads no current settings. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "The function that reads a stored permission takes the terms, the source and the token's details from the stored rows only. When a required one is missing or two of them disagree, it refuses the permission (reference-implementation/server/auth.ts:3204-3276). It reads no current settings. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

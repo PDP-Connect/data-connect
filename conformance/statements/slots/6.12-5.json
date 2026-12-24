@@ -15,7 +15,7 @@
     "6.12-5"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "When a request names a source that this server has not registered, the refusal is marked as for the owner only (reference-implementation/server/auth.ts:2143-2161). The request is then kept like any other, and the app gets the same kind of answer (reference-implementation/server/auth.ts:8615-8663). The accounts that fit are not looked up at that point; that needs the ID of the person who reviews the request (reference-implementation/server/auth.ts:10634-10644). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "When a request names a source that this server has not registered, the refusal is marked as for the owner only (reference-implementation/server/auth.ts:2152-2170). The request is then kept like any other, and the app gets the same kind of answer (reference-implementation/server/auth.ts:8696-8745). The accounts that fit are not looked up at that point; that needs the ID of the person who reviews the request (reference-implementation/server/auth.ts:10728-10738). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

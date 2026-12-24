@@ -15,7 +15,7 @@
     "AS-56b"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The final review wording distinguishes independent recipients from parties acting for the client by excepting only \"services working on its behalf\" from the ban on passing data to \"anyone else\" (reference-implementation/vendor/display/src/identity/approval-words.ts:736-739). The same wording is used on the single-source and several-source final review pages through the shared final held-data renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:3534-3538) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3187-3192). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "The final review wording distinguishes independent recipients from parties acting for the client by excepting only \"services working on its behalf\" from the ban on passing data to \"anyone else\" (reference-implementation/vendor/display/src/identity/approval-words.ts:738-741). The same wording is used on the single-source and several-source final review pages through the shared final held-data renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:3546-3550) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3199-3204). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",
