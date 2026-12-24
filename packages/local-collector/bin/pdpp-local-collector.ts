@@ -478,7 +478,8 @@ Everyday commands:
           [--run-id <id>]
           [--max-enqueued-batches-per-run <n>]  For a full run (not --sample).
                                      Overrides PDPP_COLLECTOR_MAX_ENQUEUED_BATCHES_PER_RUN
-                                     (default: 10000). A capped import requires a larger limit.
+                                     (default: 10000). A longer history continues in
+                                     the next run.
   status                          Print local durable outbox health as JSON.
           [--queue <path>]
           [--connection-id <id>]
@@ -1597,6 +1598,10 @@ export function summarizeRunResultForCli(result: CollectorRunResult): LocalColle
   };
 }
 
+/** Said wherever a run stopped at the per-run limit, whether or not anything still waits to be sent. */
+const MORE_HISTORY_NOTE =
+  "More history is still to come: this run stopped at the most it reads at one time. The next run continues from there.";
+
 /**
  * One honest line about the drain outcome. A connector pass can succeed on the
  * source while leaving a ready backlog (the next scheduled run drains it),
@@ -1611,8 +1616,9 @@ function runDrainNote(result: CollectorRunResult, summary: LocalDeviceOutboxSumm
       "No new source work was collected this pass; re-run to continue draining."
     );
   }
+  const scanNote = result.scanBudgetExceeded ? ` ${MORE_HISTORY_NOTE}` : "";
   if (drained) {
-    return "No saved work is waiting to be sent or needs recovery.";
+    return `No saved work is waiting to be sent or needs recovery.${scanNote}`;
   }
   const parts: string[] = [];
   const claimableReady = Math.max(0, summary.ready - summary.retrying);
@@ -1628,9 +1634,6 @@ function runDrainNote(result: CollectorRunResult, summary: LocalDeviceOutboxSumm
   if (summary.deadLetter > 0) {
     parts.push(`${summary.deadLetter} failed (run \`recover --source-instance-id <id> --apply\`)`);
   }
-  const scanNote = result.scanBudgetExceeded
-    ? " The connector was stopped by the per-run enqueue budget, so more source work likely remains; re-run to continue."
-    : "";
   return `Run succeeded on the source but the outbox is NOT fully drained: ${parts.join(", ")}.${scanNote}`;
 }
 
@@ -3246,12 +3249,13 @@ function outboxOpenWork(status: LocalOutboxStatusOutput): number {
 function recoverAppliedNote(input: {
   attempts: number;
   maxPasses: number;
+  moreHistory: boolean;
   retry: RetryDeadLettersOutput | null;
   statusAfter: LocalOutboxStatusOutput;
   statusBefore: LocalOutboxStatusOutput;
   stoppedReason: RecoverLocalCollectorOutput["drain_stopped_reason"];
 }): string {
-  const { attempts, maxPasses, retry, statusAfter, statusBefore, stoppedReason } = input;
+  const { attempts, maxPasses, moreHistory, retry, statusAfter, statusBefore, stoppedReason } = input;
   const retried = retry ? `${retry.requeued} failed upload row(s) were prepared for retry. ` : "";
   const terminalDeadLetters = retry ? Math.max(0, statusBefore.outbox.counts.dead_letter - retry.matched) : 0;
   const rebuilt =
@@ -3260,7 +3264,7 @@ function recoverAppliedNote(input: {
       : "";
   const remaining = outboxOpenWork(statusAfter);
   if (stoppedReason === "drained") {
-    return `${retried}${rebuilt}The collector drained queued work in ${attempts} pass(es).`;
+    return `${retried}${rebuilt}The collector drained queued work in ${attempts} pass(es).${moreHistory ? ` ${MORE_HISTORY_NOTE}` : ""}`;
   }
   if (hasDeadLetters(statusBefore)) {
     if (stoppedReason === "max_passes") {
@@ -3350,6 +3354,7 @@ export async function recoverLocalCollector(
     note: recoverAppliedNote({
       attempts: runs.length,
       maxPasses,
+      moreHistory: latestRun?.scanBudgetExceeded === true,
       retry: retryApply,
       statusAfter,
       statusBefore,

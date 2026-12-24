@@ -2374,6 +2374,20 @@ test("local collector recover apply keeps draining while the backlog shrinks", a
   assert.equal(result.runs.length, 2);
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
   assert.match(result.note, /drained queued work in 2 pass/);
+  // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
+  assert.doesNotMatch(result.note, /More history/);
+
+  const stopped = await recoverLocalCollector(parseArgs(["recover", "--source-instance-id", "dsrc_laptop", "--queue", "/tmp/pdpp-test-collector.sqlite", "--apply"]), {
+    inspectStatus: () => status(0),
+    // biome-ignore lint/suspicious/useAwait: RecoverLocalCollectorDeps.runOnce is typed Promise<CollectorRunResult>; async is required to satisfy the interface even though this mock has no internal await.
+    runOnce: async () => ({
+      ...drainOnlyRunResult({ ready: 0, succeeded: 10, total: 10 }),
+      scanBudgetExceeded: true,
+      skippedScanForBacklog: false,
+    }),
+  });
+  // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
+  assert.match(stopped.note, /More history is still to come/);
 });
 
 test("local collector recover apply stops honestly when a drain pass makes no progress", async () => {
@@ -2756,7 +2770,15 @@ test("run summary names the scan-budget cutoff so the backlog is not read as the
   const output = summarizeRunResultForCli(result);
   assert.equal(output.drained, false);
   // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
-  assert.match(output.drain_note, /enqueue budget/);
+  assert.match(output.drain_note, /More history is still to come/);
+});
+
+test("run summary of a stopped scan says more history is to come although nothing waits to be sent", () => {
+  const result = { ...baseRunResult({ succeeded: 1000, total: 1000 }), done: null, scanBudgetExceeded: true };
+  const output = summarizeRunResultForCli(result);
+  assert.equal(output.drained, true);
+  // biome-ignore lint/performance/useTopLevelRegex: inline assertion literal scoped to this test case; hoisting would separate the pattern from the single call site it documents.
+  assert.match(output.drain_note, /More history is still to come/);
 });
 
 test("run summary drained flag is true iff lifecycle_state is healthy_idle", () => {

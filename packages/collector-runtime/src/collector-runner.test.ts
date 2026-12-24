@@ -2083,95 +2083,6 @@ test("runCollectorConnector auto-prunes over-retention succeeded rows after a cl
   }
 });
 
-test("a skipped capped backfill compacts only when its outbox qualifies", async (t) => {
-  const fetchFixture = t.mock.method(
-    globalThis,
-    "fetch",
-    (url: Parameters<typeof fetch>[0]) =>
-      new Promise<Response>((resolve) => {
-        assert.equal(String(url), "https://collector.invalid/_ref/device-exporters/fixture/heartbeat");
-        resolve(Response.json({ ok: true }));
-      })
-  );
-  const connectorId = "fixture-skip-compact";
-  const sourceInstanceId = "src-skip-compact";
-  async function checkCompaction(shouldCompact: boolean): Promise<void> {
-    const queuePath = await tempQueuePath();
-    const outbox = new LocalDeviceOutbox({ path: queuePath });
-    let pageCount: number;
-    let reclaimableBytes: number;
-    try {
-      const holder = "fixture";
-      for (let index = 0; index < 12; index += 1) {
-        const id = `batch-${index}`;
-        outbox.enqueue({ id, kind: "record_batch", payload: { blob: "x".repeat(48 * 1024) }, sourceInstanceId });
-        const [claim] = outbox.claimReady({ holder, leaseMs: 60_000, sourceInstanceId });
-        assert.ok(claim);
-        outbox.acknowledge({ holder, id, leaseEpoch: claim.lease_epoch });
-      }
-      outbox.pruneSent({ dryRun: false, keepCount: 0, sourceInstanceId });
-      outbox.enqueue({
-        id: "capped-gap",
-        kind: "gap",
-        payload: buildCollectorGapPayload(
-          {
-            connectorId,
-            details: "enqueued 10000 batches >= run batch limit 10000",
-            reason: "policy_budget",
-            retryable: true,
-            sourceInstanceId,
-          },
-          "2026-06-04T00:00:00.000Z"
-        ),
-        sourceInstanceId,
-      });
-      const [gap] = outbox.claimReady({ holder, leaseMs: 60_000, sourceInstanceId });
-      assert.ok(gap);
-      outbox.acknowledge({ holder, id: gap.id, leaseEpoch: gap.lease_epoch });
-      ({ pageCount, reclaimableBytes } = outbox.pageStats());
-      assert.ok(reclaimableBytes > 0, "the fixture contains reclaimable pages");
-    } finally {
-      outbox.close();
-    }
-
-    const result = await runCollectorConnector({
-      autoCompact: { minReclaimableBytes: reclaimableBytes + (shouldCompact ? 0 : 1) },
-      baseUrl: "https://collector.invalid",
-      connector: {
-        args: [],
-        command: "fixture-would-fail-if-started",
-        connector_id: connectorId,
-        protocol_capabilities: [],
-        runtime_requirements: { bindings: {} },
-        streams: ["messages"],
-      },
-      deviceId: "fixture",
-      deviceToken: "fixture-only",
-      executionRoot: TEST_EXECUTION_ROOT,
-      outboxPolicy: { maxEnqueuedBatchesPerRun: 10_000 },
-      queuePath,
-      sourceInstanceId,
-    });
-    assert.equal(result.skippedScanForBacklog, true);
-    const reopened = new LocalDeviceOutbox({ path: queuePath });
-    try {
-      const after = reopened.pageStats();
-      assert.equal(reopened.get("capped-gap")?.status, "succeeded");
-      if (shouldCompact) {
-        assert.ok(after.pageCount < pageCount, "the skip path returns freelist pages");
-      } else {
-        assert.equal(after.pageCount, pageCount, "an outbox below the threshold is not rebuilt");
-        assert.equal(after.reclaimableBytes, reclaimableBytes);
-      }
-    } finally {
-      reopened.close();
-    }
-  }
-  await checkCompaction(true);
-  await checkCompaction(false);
-  assert.equal(fetchFixture.mock.callCount(), 4, "only initial and terminal heartbeats");
-});
-
 test("runCollectorConnector reports the build-derived agent version on every heartbeat", async () => {
   // Stale-build drift was invisible because the collector reported an empty
   // `agent_version`. Every heartbeat must now carry the build-derived version so
@@ -3444,8 +3355,11 @@ test("runCollectorConnector drains durable checkpoint work before reading prior 
     assert.equal(result.sentBatches, 1);
     assert.equal(result.outboxSummary.ready, 0);
     assert.equal(result.outboxSummary.leased, 0);
-    assert.equal(harness.stateOps[0]?.method, "PUT");
-    assert.equal(harness.stateOps[1]?.method, "GET");
+    // The first read only asks which server this is. The scan uses the second.
+    assert.deepEqual(
+      harness.stateOps.slice(0, 3).map((operation) => operation.method),
+      ["GET", "PUT", "GET"]
+    );
     assert.equal(harness.ingestedBatches[0]?.records?.[0]?.data?.prior_cursor, "m-checkpoint");
   } finally {
     await harness.close();
@@ -3558,7 +3472,7 @@ test("runCollectorConnector: restored server cursor is not advanced by an older 
     await t.test(
       "pending checkpoint must preserve recovery from S",
       {
-        todo: "known gap: after restoring server DB to S, a pending local checkpoint advances the cursor to T before GET and skips records lost by restore",
+        todo: "known gap: a server that names no storage epoch cannot be told from its restored self, so a pending local checkpoint advances the cursor to T and skips records lost by restore",
       },
       () =>
         assert.deepEqual(
@@ -4741,7 +4655,7 @@ test("runCollectorConnector caps one first-backfill scan without losing queued w
       verify.close();
     }
 
-    const skippedRetry = await runCollectorConnector({
+    const continued = await runCollectorConnector({
       baseUrl: harness.url,
       batchSize,
       connector: {
@@ -4760,9 +4674,13 @@ test("runCollectorConnector caps one first-backfill scan without losing queued w
       runId: "run-first-backfill-budget-same-policy",
       sourceInstanceId: "src-first-backfill-budget",
     });
-    assert.equal(skippedRetry.skippedScanForBacklog, true, "same-policy scan-budget retries must not replay work");
-    assert.equal(skippedRetry.enqueuedBatches, 0);
-    assert.equal(harness.ingestedBatches.length, maxEnqueuedBatchesPerRun);
+    assert.equal(continued.skippedScanForBacklog, false);
+    assert.equal(continued.scanBudgetExceeded, true);
+    assert.deepEqual(
+      harness.ingestedBatches.flatMap((batch) => (batch.records ?? []).map((record) => record.data?.id)),
+      ["m-0", "m-1", "m-2", "m-3", "m-4", "m-5", "m-6", "m-7"],
+      "a same-policy retry sends the next part and must not replay work"
+    );
 
     const largerBudgetRetry = await runCollectorConnector({
       baseUrl: harness.url,
@@ -5092,8 +5010,9 @@ test("runCollectorConnector persists complete-scan checkpoint across undrained b
     const pass2Events = harness.events.slice(eventsBeforePass2).map((event) => event.label);
     const pass2DataEvents = pass2Events.filter((event) => event !== "heartbeat");
     assert.deepEqual(
-      pass2DataEvents.slice(0, 5),
-      ["ingest:ok", "ingest:ok", "ingest:ok", "terminal:commit", "state:GET"],
+      pass2DataEvents.slice(0, 6),
+      // The first read only asks which server this is. The scan uses the second.
+      ["state:GET", "ingest:ok", "ingest:ok", "ingest:ok", "terminal:commit", "state:GET"],
       `expected pass 2 to drain records, then checkpoint, then read state; saw ${pass2Events.join(",")}`
     );
   } finally {
@@ -6231,13 +6150,14 @@ test("runCollectorConnector drains a prior pass's enqueued backlog before scanni
       "pass 2 server must observe exactly the pass-1 backlog batches"
     );
     // Critical ordering: the pre-scan drain must call ingest before the
-    // runner reads prior state for the new spawn. Equivalent: the first
-    // state GET of pass 2 must come after the backlog ingest calls.
+    // runner reads prior state for the new spawn. Equivalent: a state GET
+    // must follow the backlog ingest calls and the position they lead up to.
     const pass2Events = harness.events.slice(eventsBeforePass2).map((event) => event.label);
     const pass2DataEvents = pass2Events.filter((event) => event !== "heartbeat");
     assert.deepEqual(
-      pass2DataEvents.slice(0, 5),
-      ["ingest:ok", "ingest:ok", "ingest:ok", "terminal:commit", "state:GET"],
+      pass2DataEvents.slice(0, 6),
+      // The first read only asks which server this is. The scan uses the second.
+      ["state:GET", "ingest:ok", "ingest:ok", "ingest:ok", "terminal:commit", "state:GET"],
       `expected pass 2 to drain backlog and checkpoint before state read; saw ${pass2Events.join(",")}`
     );
     assert.deepEqual(pass2.priorState, { messages: "m-30" });

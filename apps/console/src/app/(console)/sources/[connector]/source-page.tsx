@@ -141,7 +141,7 @@ import { ConnectionConfirmation } from "./connection-confirmation.tsx";
 import { DeviceSteps } from "./device-steps.tsx";
 import { ConnectionDangerZone } from "./connection-danger-zone.tsx";
 import { dataHome } from "../add/data-home.ts";
-import { ConnectionDeviceRecoverySteps, ConnectionDiagnostics, ConnectionRecoverySummary } from "./connection-diagnostics.tsx";
+import { ConnectionDeviceRecoverySteps, ConnectionDiagnostics, ConnectionRecoverySummary, unfinishedHistorySentence } from "./connection-diagnostics.tsx";
 import { ConnectorInstallPrompt } from "./connector-install-prompt.tsx";
 import { AddAnotherAccount } from "./add-another-account.tsx";
 import { RenameConnection } from "./rename-connection.tsx";
@@ -975,6 +975,7 @@ export function ConnectorPageView({
       : null;
   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;
   const deviceStepsAvailable = hasDeviceLocalRemediation;
+  const unfinishedHistory = archived || revoked ? null : unfinishedHistorySentence(sourceInstances, language);
   const recordTotal = sourceRecordCount(source);
   const hasBrowseableRecords = (recordTotal.count ?? recordTotal.countHint ?? 0) > 0 || Boolean(model.newestRecords?.length);
   const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;
@@ -1053,6 +1054,7 @@ export function ConnectorPageView({
       {!archived ? <Suspense fallback={null}>
         <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} mayFix={updateMayFixLastSync(answerSource)} updates={updates} version={null} />
       </Suspense> : null}
+      {unfinishedHistory ? <RowGroup label="More history is still to come"><p>{unfinishedHistory}</p></RowGroup> : null}
       {!archived ? <RenamedRecordsNotice language={language} renamed={source.records_renamed} /> : null}
       {!neverConnected ? <SourceRecords action={browseRecords} language={language} model={model} now={renderedAt.getTime()} zone={zone}>
         {manualUploadHref && !installedFilesInvalid ? <div className="rr-g-buttons">

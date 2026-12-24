@@ -3,11 +3,13 @@
 
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import type { StatementSync } from "node:sqlite";
 import { DatabaseSync } from "node:sqlite";
 import type { TerminalCoverageFact } from "./local-device-client.ts";
-import { hashCanonicalJson } from "./local-device-envelope.ts";
+import type { RecordDeliveryDigests } from "./local-device-envelope.ts";
+import { hashCanonicalJson, recordDeliveryDigests } from "./local-device-envelope.ts";
 
-const CURRENT_SCHEMA_VERSION = 6;
+const CURRENT_SCHEMA_VERSION = 7;
 type OutboxMigrationV3FaultPoint = "after_copy";
 let outboxMigrationV3FaultHook: ((point: OutboxMigrationV3FaultPoint) => void) | null = null;
 
@@ -290,9 +292,28 @@ export interface LocalDeviceOutboxDeadLetterErrorSummaryInput {
   sourceInstanceId?: string;
 }
 
+/**
+ * What this queue file knows about a record the connector has just read:
+ *
+ * - `new`: no batch had this record yet.
+ * - `changed`: the server's last acknowledged content is other content, or a
+ *   newer batch with this record is still waiting.
+ * - `changed_after_delete`: the same, and a delete of this record was
+ *   acknowledged before that.
+ * - `same`: the server's last acknowledged content is this content.
+ */
+export type RecordDeliveryStatus = "changed" | "changed_after_delete" | "new" | "same";
+
+/**
+ * Whether the server is the one the delivered records went to. `unverified`:
+ * it could not say, so nothing may be passed by on the strength of them.
+ */
+export type DeliveryDestination = "same" | "moved" | "unverified";
+
 export class LocalDeviceOutbox {
   readonly #clock: () => Date;
   readonly #db: DatabaseSync;
+  #selectDelivered: StatementSync | null = null;
 
   constructor(options: LocalDeviceOutboxOptions) {
     this.#clock = options.clock ?? (() => new Date());
@@ -348,6 +369,26 @@ export class LocalDeviceOutbox {
       status: "ready",
       updated_at: now,
     };
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      this.#insertRow(row);
+      this.#indexObservedStreams(row.id, row.source_instance_id, row.kind, input.payload);
+      if (row.kind === "record_batch") {
+        this.#markRecordsWaiting(row.source_instance_id, row.id, input.payload);
+      }
+      this.#db.exec("COMMIT");
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+    const inserted = this.get(row.id);
+    if (!inserted) {
+      throw new Error(`local outbox insert disappeared before readback: ${row.id}`);
+    }
+    return inserted;
+  }
+
+  #insertRow(row: LocalDeviceOutboxRow): void {
     this.#db
       .prepare(
         `INSERT INTO local_device_outbox (
@@ -385,12 +426,6 @@ export class LocalDeviceOutbox {
         row.created_at,
         row.updated_at
       );
-    this.#indexObservedStreams(row.id, row.source_instance_id, row.kind, input.payload);
-    const inserted = this.get(row.id);
-    if (!inserted) {
-      throw new Error(`local outbox insert disappeared before readback: ${row.id}`);
-    }
-    return inserted;
   }
 
   /**
@@ -498,10 +533,154 @@ export class LocalDeviceOutbox {
         // Keep this in the ACK transaction so pruning cannot erase proof.
         this.#recordTerminalReceipt(row.source_instance_id, row.payload_json, input.terminalAck ?? null, now);
       }
+      if (isRecord(row) && row.kind === "record_batch" && typeof row.source_instance_id === "string") {
+        this.#rememberDeliveredContent(row.source_instance_id, input.id, parseJsonOrNull(row.payload_json));
+      }
       this.#db.exec("COMMIT");
     } catch (error) {
       this.#db.exec("ROLLBACK");
       throw error;
+    }
+  }
+
+  /**
+   * Compare a record with the content the server last acknowledged for it.
+   *
+   * The delivered-record table lets a scan that starts over pass by what an
+   * earlier, unfinished scan already delivered. For each record it holds the
+   * content of the last acknowledged batch, whether a delete was ever
+   * acknowledged, and the newest batch that is still waiting. It covers the time
+   * since the source's last committed position; {@link clearDeliveredRecords}
+   * empties it after that.
+   */
+  deliveryStatus(input: { digests: RecordDeliveryDigests; sourceInstanceId: string }): RecordDeliveryStatus {
+    this.#selectDelivered ??= this.#db.prepare(
+      `SELECT waiting_batch_id IS NULL AND content_digest = ? AS same, delete_delivered
+         FROM local_device_delivered_record
+        WHERE source_instance_id = ? AND record_digest = ?`
+    );
+    const row = this.#selectDelivered.get(input.digests.content, input.sourceInstanceId, input.digests.record);
+    if (!isRecord(row)) {
+      return "new";
+    }
+    if (row.same === 1) {
+      return "same";
+    }
+    return row.delete_delivered === 1 ? "changed_after_delete" : "changed";
+  }
+
+  /**
+   * Name the server storage the delivered records are in. When it is not the
+   * one they were delivered to, the server may no longer hold them, so they are
+   * forgotten and sent again: another connection, or a later storage epoch,
+   * which a server starts when it is restored from a backup. Whichever of the
+   * two the server does not name changes nothing.
+   */
+  bindDeliveredRecords(input: {
+    connectorInstanceId: string | null;
+    sourceInstanceId: string;
+    /** `null`: the server names no storage. `"unread"`: it could not be asked this time. */
+    storageEpoch: number | null | "unread";
+  }): DeliveryDestination {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const stored = this.#db
+        .prepare(
+          "SELECT connector_instance_id, storage_epoch FROM local_device_delivery_destination WHERE source_instance_id = ?"
+        )
+        .get(input.sourceInstanceId);
+      const sameConnection = isRecord(stored) && stored.connector_instance_id === input.connectorInstanceId;
+      const sameStorage = isRecord(stored) && readOrderInteger(stored.storage_epoch) === input.storageEpoch;
+      let destination: DeliveryDestination = "same";
+      if (input.storageEpoch === "unread" && (sameConnection || !stored)) {
+        destination = "unverified";
+      } else if (!(sameConnection && sameStorage)) {
+        this.clearDeliveredRecords(input);
+        destination = stored ? "moved" : "same";
+        this.#db
+          .prepare(
+            `INSERT INTO local_device_delivery_destination (source_instance_id, connector_instance_id, storage_epoch)
+             VALUES (?, ?, ?)
+             ON CONFLICT(source_instance_id) DO UPDATE SET
+               connector_instance_id = excluded.connector_instance_id,
+               storage_epoch = excluded.storage_epoch`
+          )
+          .run(
+            input.sourceInstanceId,
+            input.connectorInstanceId,
+            input.storageEpoch === "unread" ? null : input.storageEpoch
+          );
+      }
+      this.#db.exec("COMMIT");
+      return destination;
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  /**
+   * Drop every position that was not acknowledged. It says how far an earlier
+   * server had the source; another one needs the scan that leads up to it.
+   */
+  dropWaitingPositions(input: { sourceInstanceId: string }): void {
+    this.#db
+      .prepare(
+        `DELETE FROM local_device_outbox
+          WHERE source_instance_id = ? AND kind IN ('checkpoint', 'terminal_run_commit') AND status != 'succeeded'`
+      )
+      .run(input.sourceInstanceId);
+  }
+
+  /**
+   * Forget what was delivered, once a committed position says where the next
+   * scan starts. Records in a waiting batch stay, so a newer batch still waits
+   * for that one.
+   */
+  clearDeliveredRecords(input: { sourceInstanceId: string }): void {
+    this.#db
+      .prepare("DELETE FROM local_device_delivered_record WHERE source_instance_id = ? AND waiting_batch_id IS NULL")
+      .run(input.sourceInstanceId);
+  }
+
+  #rememberDeliveredContent(sourceInstanceId: string, batchId: string, payload: unknown): void {
+    const upsert = this.#db.prepare(
+      `INSERT INTO local_device_delivered_record (source_instance_id, record_digest, content_digest, delete_delivered)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(source_instance_id, record_digest) DO UPDATE SET
+         content_digest = excluded.content_digest,
+         delete_delivered = max(delete_delivered, excluded.delete_delivered),
+         waiting_batch_id = nullif(waiting_batch_id, ?)`
+    );
+    for (const record of batchRecords(payload)) {
+      const digests = recordDeliveryDigests(record);
+      upsert.run(sourceInstanceId, digests.record, digests.content, record.op === "delete" ? 1 : 0, batchId);
+    }
+  }
+
+  /**
+   * Note that a newer batch may replace what the server holds for its records.
+   * When one of them is in an older batch that still waits, this batch must not
+   * overtake that one: a delete sent late would remove the record sent after it.
+   */
+  #markRecordsWaiting(sourceInstanceId: string, batchId: string, payload: unknown): void {
+    const waiting = this.#db.prepare(
+      `SELECT 1 AS found FROM local_device_delivered_record
+        WHERE source_instance_id = ? AND record_digest = ? AND waiting_batch_id IS NOT NULL AND waiting_batch_id != ?`
+    );
+    const mark = this.#db.prepare(
+      `INSERT INTO local_device_delivered_record (source_instance_id, record_digest, waiting_batch_id)
+       VALUES (?, ?, ?)
+       ON CONFLICT(source_instance_id, record_digest) DO UPDATE SET waiting_batch_id = excluded.waiting_batch_id`
+    );
+    let repeatsWaitingRecord = false;
+    for (const record of batchRecords(payload)) {
+      const { record: recordDigest } = recordDeliveryDigests(record);
+      repeatsWaitingRecord ||= Boolean(waiting.get(sourceInstanceId, recordDigest, batchId));
+      mark.run(sourceInstanceId, recordDigest, batchId);
+    }
+    if (repeatsWaitingRecord) {
+      this.#db.prepare("UPDATE local_device_outbox SET after_earlier_batches = 1 WHERE id = ?").run(batchId);
     }
   }
 
@@ -1290,15 +1469,16 @@ export class LocalDeviceOutbox {
     return digests;
   }
 
-  countOpenGaps(input: { sourceInstanceId: string }): number {
+  countOpenGaps(input: { reason?: string; sourceInstanceId: string }): number {
     const row = this.#db
       .prepare(
         `SELECT COUNT(*) AS total FROM local_device_outbox
           WHERE source_instance_id = ?
             AND kind = 'gap'
-            AND status IN ('ready', 'leased', 'succeeded')`
+            AND status IN ('ready', 'leased', 'succeeded')
+            AND (? IS NULL OR json_extract(payload_json, '$.reason') = ?)`
       )
-      .get(input.sourceInstanceId);
+      .get(input.sourceInstanceId, input.reason ?? null, input.reason ?? null);
     return isRecord(row) ? numberFrom(row.total) : 0;
   }
 
@@ -1525,7 +1705,7 @@ export class LocalDeviceOutbox {
     this.#applySchemaV5();
     this.#applySchemaV6();
     if (version < CURRENT_SCHEMA_VERSION) {
-      this.#db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION}`);
+      this.#applySchemaV7();
     }
   }
 
@@ -1681,6 +1861,72 @@ export class LocalDeviceOutbox {
     }
   }
 
+  /**
+   * Schema v7 — the content the server last acknowledged for each record since
+   * the source's last committed position (see {@link deliveryStatus}).
+   *
+   * It starts empty. The retained rows do not name the server storage they were
+   * delivered to, and the connection may have moved or its server been restored
+   * since, so the first scan after the upgrade sends those records once more.
+   * Batches that still wait are noted, so that no later batch overtakes them.
+   * An older collector would send batches without recording them here, and
+   * refuses the file instead.
+   */
+  #applySchemaV7(): void {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      // Another process may have migrated the file while this one waited.
+      if (this.#schemaVersion() < 7) {
+        this.#db.exec(`
+          CREATE TABLE IF NOT EXISTS local_device_delivered_record (
+            source_instance_id TEXT NOT NULL,
+            record_digest BLOB NOT NULL,
+            content_digest BLOB,
+            delete_delivered INTEGER NOT NULL DEFAULT 0,
+            waiting_batch_id TEXT,
+            PRIMARY KEY (source_instance_id, record_digest)
+          ) WITHOUT ROWID;
+          CREATE TABLE IF NOT EXISTS local_device_delivery_destination (
+            source_instance_id TEXT PRIMARY KEY,
+            connector_instance_id TEXT,
+            storage_epoch INTEGER
+          );
+        `);
+        const columns = this.#db.prepare("PRAGMA table_info(local_device_outbox)").all();
+        if (!columns.some((column) => column.name === "after_earlier_batches")) {
+          this.#db.exec("ALTER TABLE local_device_outbox ADD COLUMN after_earlier_batches INTEGER NOT NULL DEFAULT 0");
+        }
+        this.#markUnsentBatchesWaiting();
+        this.#db.exec("PRAGMA user_version = 7");
+      }
+      this.#db.exec("COMMIT");
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  /** Note which batch each record is still waiting in, oldest batch first. */
+  #markUnsentBatchesWaiting(): void {
+    // One payload at a time: together the retained payloads can be hundreds of megabytes.
+    const readPayload = this.#db.prepare("SELECT payload_json FROM local_device_outbox WHERE id = ?");
+    const batches = this.#db
+      .prepare(
+        `SELECT id, source_instance_id FROM local_device_outbox
+          WHERE kind = 'record_batch' AND status != 'succeeded' ORDER BY rowid`
+      )
+      .all();
+    for (const batch of batches) {
+      const id = String(batch.id);
+      const row = readPayload.get(id);
+      this.#markRecordsWaiting(
+        String(batch.source_instance_id),
+        id,
+        parseJsonOrNull(isRecord(row) ? row.payload_json : null)
+      );
+    }
+  }
+
   /** Schema v5 — latest acknowledged coverage survives outbox pruning. */
   #applySchemaV5(): void {
     this.#db.exec(`
@@ -1707,6 +1953,7 @@ export class LocalDeviceOutbox {
             WHERE status = 'ready'
               AND source_instance_id = ?
               AND next_attempt_at <= ?
+              AND ${NO_EARLIER_BATCH_TO_WAIT_FOR}
               ${kindClause}
             ORDER BY insert_order
             LIMIT ?`
@@ -1719,6 +1966,7 @@ export class LocalDeviceOutbox {
         `SELECT *, rowid AS insert_order FROM local_device_outbox
           WHERE status = 'ready'
             AND next_attempt_at <= ?
+            AND ${NO_EARLIER_BATCH_TO_WAIT_FOR}
             ${kindClause}
           ORDER BY source_instance_id, insert_order
           LIMIT ?`
@@ -1826,6 +2074,41 @@ function distinctRecordStreams(payload: unknown): string[] {
     }
   }
   return [...streams];
+}
+
+type BatchRecord = Parameters<typeof recordDeliveryDigests>[0];
+
+/** The readable records of a record batch payload. A record without a stream or key names nothing to compare. */
+function batchRecords(payload: unknown): BatchRecord[] {
+  if (!(isRecord(payload) && Array.isArray(payload.records))) {
+    return [];
+  }
+  return payload.records.filter(
+    (record): record is BatchRecord =>
+      isRecord(record) && typeof record.stream === "string" && typeof record.record_key === "string"
+  );
+}
+
+/**
+ * A batch that repeats a waiting record goes out after every earlier batch. A
+ * dead letter holds it too: that batch can be sent again later, and would then
+ * replace or delete the newer content.
+ */
+const NO_EARLIER_BATCH_TO_WAIT_FOR = `(after_earlier_batches = 0 OR NOT EXISTS (
+  SELECT 1 FROM local_device_outbox AS earlier
+   WHERE earlier.source_instance_id = local_device_outbox.source_instance_id
+     AND earlier.kind = 'record_batch'
+     AND earlier.status != 'succeeded'
+     AND earlier.rowid < local_device_outbox.rowid
+))`;
+
+/** An unreadable row proves nothing, so its records are sent again. */
+function parseJsonOrNull(json: unknown): unknown {
+  try {
+    return typeof json === "string" ? JSON.parse(json) : null;
+  } catch {
+    return null;
+  }
 }
 
 function rowToItem(rowLike: unknown): LocalDeviceOutboxItem {

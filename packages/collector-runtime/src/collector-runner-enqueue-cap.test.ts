@@ -19,7 +19,7 @@ const CAP_SETTING = "PDPP_COLLECTOR_MAX_ENQUEUED_BATCHES_PER_RUN";
 const CAP_SETTING_ERROR = /PDPP_COLLECTOR_MAX_ENQUEUED_BATCHES_PER_RUN must be a positive integer/u;
 const STATE_READ_REACHED = /fixture reached state read after scan admission/u;
 
-test("only a larger configured enqueue cap lets a run past an acknowledged scan-budget gap", async (t) => {
+test("an acknowledged scan-budget gap lets the next run scan with any configured enqueue cap", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "collector-enqueue-cap-"));
   const previous = process.env[CAP_SETTING];
   t.after(async () => {
@@ -78,29 +78,19 @@ test("only a larger configured enqueue cap lets a run past an acknowledged scan-
     deviceId: "fixture",
     deviceToken: "",
     executionRoot: root,
+    // Each stopped run leaves a failure report that the next run tries to send first.
+    outboxPolicy: { maxRetryAfterMs: 1, retryBackoffMs: 1 },
     queuePath,
     sourceInstanceId,
   };
 
   delete process.env[CAP_SETTING];
-  assert.equal((await runCollectorConnector(config)).skippedScanForBacklog, true);
+  await assert.rejects(runCollectorConnector(config), STATE_READ_REACHED);
   process.env[CAP_SETTING] = String(recordedCap - 1);
-  assert.equal((await runCollectorConnector(config)).skippedScanForBacklog, true);
-  process.env[CAP_SETTING] = String(recordedCap);
-  assert.equal((await runCollectorConnector(config)).skippedScanForBacklog, true);
-  assert.equal(stateRead.mock.callCount(), 0);
-
+  await assert.rejects(runCollectorConnector(config), STATE_READ_REACHED);
   process.env[CAP_SETTING] = String(recordedCap + 1);
   await assert.rejects(runCollectorConnector(config), STATE_READ_REACHED);
-  process.env[CAP_SETTING] = String(recordedCap);
-  await assert.rejects(
-    runCollectorConnector({
-      ...config,
-      outboxPolicy: { maxEnqueuedBatchesPerRun: recordedCap + 1 },
-    }),
-    STATE_READ_REACHED
-  );
-  assert.equal(stateRead.mock.callCount(), 2);
+  assert.equal(stateRead.mock.callCount(), 3);
 
   const heartbeats = heartbeat.mock.callCount();
   for (const invalid of ["", "0", "-1", "1.5", "not-a-number", "9007199254740992"]) {

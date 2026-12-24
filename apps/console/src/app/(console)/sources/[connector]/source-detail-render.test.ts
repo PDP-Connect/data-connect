@@ -901,6 +901,35 @@ test("queued upload progress never claims that pending work is currently being s
   assert.equal(actionable.querySelector('[data-testid="diagnostics-background-drain"]'), null);
 });
 
+test("a source whose import stopped at the per-run limit says more history is still to come", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(24, true);
+  const [device] = base.sourceInstances;
+  assert.ok(device);
+  const text = (heartbeatStatus: string, reasons: string[]) => {
+    const model = {
+      ...base,
+      sourceInstances: [{
+        ...device,
+        last_heartbeat_status: heartbeatStatus,
+        local_collector_gaps: { last_updated_at: NOW.toISOString(), pending_count: reasons.length, reasons },
+      }],
+    };
+    const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
+    return visibleOutsideDetails(new JSDOM(html));
+  };
+
+  const continuing = text("retrying", ["policy_budget"]);
+  assert.match(continuing, /More history is still to come/);
+  assert.match(continuing, /Each run sends the next part/);
+  // A collector that reports itself stopped may be one that does not continue.
+  const stopped = text("blocked", ["policy_budget"]);
+  assert.match(stopped, /More history is still to come/);
+  assert.doesNotMatch(stopped, /Each run sends the next part/);
+  assert.doesNotMatch(text("healthy", []), /More history/);
+  assert.doesNotMatch(text("retrying", ["connector_child_failure"]), /More history/);
+});
+
 test("a recovery retry floor does not promise an automatic dispatch", async () => {
   const { ConnectionRecoverySummary } = await import("./connection-diagnostics.tsx");
   const model = buildRecoveryDemoModel(16, true);
