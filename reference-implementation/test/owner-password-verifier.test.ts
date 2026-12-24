@@ -18,6 +18,7 @@ import {
   ownerPasswordLength,
   verifyOwnerPassword,
 } from "../server/owner-password-verifier.ts";
+import { giveAdminRecoveryCode } from "../server/people-admin-reset.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import {
   createOwnerPasswordVerifierStore,
@@ -25,6 +26,7 @@ import {
   setOwnerPassword,
 } from "../server/stores/owner-password-verifier-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { Browser } from "./helpers/people/browser.ts";
@@ -121,6 +123,45 @@ test("SQLite stores only the verifier and imports the legacy password file once"
     closeDb();
     await rm(dir, { force: true, recursive: true });
   }
+});
+
+/** The server's settings held the owner's password and a one-time code was printed; then a password is set in the app. */
+async function verifyFirstPasswordEndsOneTimeCode(): Promise<void> {
+  const people = createPeopleStore();
+  const owner = await people.adoptInstallOwner("owner_local");
+  await giveAdminRecoveryCode(people, owner, "one-time-code-hash");
+  assert.equal(await people.holdsRecoveryCode(owner, "one-time-code-hash"), true);
+
+  const store = createOwnerPasswordVerifierStore();
+  assert.equal(await store.writeIfMissing(await createOwnerPasswordVerifier("claimed owner password")), true);
+
+  assert.equal(await people.holdsRecoveryCode(owner, "one-time-code-hash"), false, "the earlier code no longer works");
+}
+
+test("SQLite: a password set in the app ends an unused one-time code", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pdpp-owner-password-code-"));
+  initDb(join(dir, "pdpp.sqlite"));
+  try {
+    await verifyFirstPasswordEndsOneTimeCode();
+  } finally {
+    closeDb();
+    await rm(dir, { force: true, recursive: true });
+  }
+});
+
+test("Postgres: a password set in the app ends an unused one-time code", { skip: !TEST_POSTGRES_URL }, async () => {
+  assert.ok(TEST_POSTGRES_URL);
+  const databaseName = `pdpp_test_owner_password_code_${crypto.randomBytes(4).toString("hex")}_1`;
+  await withTemporaryPostgresDatabase({ connectionString: TEST_POSTGRES_URL, databaseName }, async (databaseUrl) => {
+    await initDb(":memory:");
+    try {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      await verifyFirstPasswordEndsOneTimeCode();
+    } finally {
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
 });
 
 test("SQLite fences owner login session issuance against password rotation", async () => {

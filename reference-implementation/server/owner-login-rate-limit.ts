@@ -18,8 +18,8 @@ import { isThisDeviceHost } from "./this-device-host.ts";
  *   - Every attempt counts against the connection's own peer. When a proxy
  *     reports a visitor's address, the attempt also counts against that visitor,
  *     at the smaller remote allowance. The report only ever ADDS a limit: the
- *     server cannot know how many proxies stand in front of it or who wrote the
- *     report, so the peer's total applies whatever the report says.
+ *     server cannot know how many proxies stand in front of it, so the peer's
+ *     total applies whatever the report says.
  *   - Remote visitors that connect without a proxy each have their own peer, so
  *     together they also stay within the local total.
  *   - With several people, attempts also count against the sign-in name, until

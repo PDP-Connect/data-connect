@@ -66,6 +66,7 @@ export interface OwnerPasswordVerifierStore {
   read: () => Promise<OwnerPasswordVerifier | null>;
   readVersioned: (subjectId?: string) => Promise<{ verifier: OwnerPasswordVerifier; revision: string } | null>;
   write: (verifier: OwnerPasswordVerifier) => Promise<void>;
+  /** The owner's first password kept here. It ends a one-time code given while the server's settings held the password. */
   writeIfMissing: (verifier: OwnerPasswordVerifier) => Promise<boolean>;
   writeAndRevokeAccess: (
     verifier: OwnerPasswordVerifier,
@@ -339,7 +340,7 @@ export function createOwnerPasswordVerifierStore(
           const result = await client.query(
             `INSERT INTO people(person_id, subject_id, name, verifier_json, is_admin, created_at)
              VALUES($1, $2, 'Admin', $3, 1, $4)
-             ON CONFLICT(subject_id) DO UPDATE SET verifier_json = EXCLUDED.verifier_json
+             ON CONFLICT(subject_id) DO UPDATE SET verifier_json = EXCLUDED.verifier_json, recovery_code_hash = NULL
                WHERE people.verifier_json IS NULL`,
             [newPersonId(), ownerSubjectId, serialized, now]
           );
@@ -352,7 +353,7 @@ export function createOwnerPasswordVerifierStore(
             .prepare(
               `INSERT INTO people(person_id, subject_id, name, verifier_json, is_admin, created_at)
            VALUES(?, ?, 'Admin', ?, 1, ?)
-           ON CONFLICT(subject_id) DO UPDATE SET verifier_json = excluded.verifier_json
+           ON CONFLICT(subject_id) DO UPDATE SET verifier_json = excluded.verifier_json, recovery_code_hash = NULL
              WHERE people.verifier_json IS NULL`
             )
             .run(newPersonId(), ownerSubjectId, serialized, now).changes === 1
