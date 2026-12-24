@@ -973,9 +973,17 @@ describe("reference stack staging contract", () => {
         "minimumReleaseAge: 2880",
         "minimumReleaseAgeExclude:",
         "  - fresh-package@1.0.0",
+        "patchedDependencies:",
+        "  portable-archive: patches/portable-archive.patch",
         "",
       ].join("\n")
     )
+    mkdirSync(join(project, "patches"))
+    const patchPath = join(project, "patches", "portable-archive.patch")
+    writeFileSync(patchPath, "old patch")
+    const hashWithOldPatch = sourceInputHash(project)
+    writeFileSync(patchPath, "new patch")
+    expect(sourceInputHash(project)).not.toBe(hashWithOldPatch)
     const resolvedLock = [
       "lockfileVersion: '9.0'",
       "importers:",
@@ -1063,6 +1071,14 @@ fs.writeFileSync(${JSON.stringify(invocationsPath)}, JSON.stringify(invocations)
     expect(stageWorkspace.minimumReleaseAgeExclude).toEqual([
       "fresh-package@1.0.0",
     ])
+    // A patched package runs the same code in the app, so the stage gets the
+    // setting and the patch file it names.
+    expect(stageWorkspace.patchedDependencies).toEqual({
+      "portable-archive": "patches/portable-archive.patch",
+    })
+    expect(
+      readFileSync(join(stage, "patches", "portable-archive.patch"), "utf8")
+    ).toBe("new patch")
     // The rebuild runs the install scripts of the native packages on purpose.
     const rebuild = invocations.find(
       invocation => invocation.args[0] === "rebuild"

@@ -62,6 +62,8 @@ COPY vendor/data-connectors-legacy-installer-*.tgz vendor/
 # @opendatalabs/data-connectors-tools is vendored the same way
 # (see vendor/data-connectors-tools.md).
 COPY vendor/data-connectors-tools-*.tgz vendor/
+# pnpm-workspace.yaml names these patches, so the install needs them.
+COPY patches/ patches/
 
 # --frozen-lockfile installs exactly what pnpm-lock.yaml records, including
 # devDependencies (the vendored @opendatalabs/data-connectors-tools tarball).

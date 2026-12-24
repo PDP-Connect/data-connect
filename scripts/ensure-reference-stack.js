@@ -161,6 +161,15 @@ function walkFiles(
   return output
 }
 
+// The patch files pnpm-workspace.yaml applies to installed packages, relative to
+// the project root.
+function workspacePatchFiles(projectRoot) {
+  const workspacePath = join(projectRoot, "pnpm-workspace.yaml")
+  if (!existsSync(workspacePath)) return []
+  const { patchedDependencies } = load(readFileSync(workspacePath, "utf8")) ?? {}
+  return Object.values(patchedDependencies ?? {})
+}
+
 function sourceInputFiles(projectRoot) {
   const roots = [
     join(projectRoot, "reference-implementation"),
@@ -175,6 +184,7 @@ function sourceInputFiles(projectRoot) {
     join(projectRoot, "package.json"),
     join(projectRoot, "pnpm-lock.yaml"),
     join(projectRoot, "pnpm-workspace.yaml"),
+    ...workspacePatchFiles(projectRoot).map(file => join(projectRoot, file)),
     // The recipe itself is a behavior-affecting input: changing it must
     // invalidate any cache built under the old recipe.
     join(projectRoot, "scripts", "ensure-reference-stack.js"),
@@ -579,6 +589,7 @@ function copyRebuiltPackages(fromModules, toModules) {
 //    out. The bundler copies the tree into the app and the layout code below
 //    (prunes, native paths, the no-symlink check) reads node_modules/<name>.
 //  - the workspace overrides, so a pinned transitive range stays pinned.
+//  - the workspace's patches, so a patched package runs the same code here.
 //  - every local package overridden to its staged copy. Vendored tarballs and
 //    packages name each other loosely (`*`), and with no workspace to link
 //    them, pnpm would fetch the published copy of the same name instead.
@@ -614,6 +625,9 @@ export function createStagedWorkspaceYaml(projectRoot) {
         ])
       ),
     },
+    ...(workspace.patchedDependencies && {
+      patchedDependencies: workspace.patchedDependencies,
+    }),
     allowBuilds: Object.fromEntries(
       REBUILT_PACKAGES.map(packageName => [packageName, true])
     ),
@@ -732,6 +746,10 @@ export function installStagedDependencies(projectRoot, stageRoot, nodeBinary) {
     join(stageRoot, "pnpm-workspace.yaml"),
     createStagedWorkspaceYaml(projectRoot)
   )
+  for (const patchFile of workspacePatchFiles(projectRoot)) {
+    mkdirSync(dirname(join(stageRoot, patchFile)), { recursive: true })
+    copyFileSync(join(projectRoot, patchFile), join(stageRoot, patchFile))
+  }
   // Seed the stage with the workspace's already-resolved versions instead of
   // letting pnpm re-resolve semver ranges against the live registry: the
   // cache's source-input hash does not otherwise change when a transitive

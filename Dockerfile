@@ -95,6 +95,8 @@ COPY reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz reference
 # The reference implementation depends on @opendatalabs/data-connectors-tools
 # through a vendored tarball (see vendor/data-connectors-tools.md).
 COPY vendor/data-connectors-tools-*.tgz vendor/
+# pnpm-workspace.yaml names these patches, so the install needs them.
+COPY patches/ patches/
 
 # --frozen-lockfile installs exactly what pnpm-lock.yaml records. --prod leaves
 # devDependencies (including the excluded polyfill-connectors tarball) out.
