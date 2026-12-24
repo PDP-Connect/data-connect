@@ -31,10 +31,18 @@ import {
 } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
+import { markAllRenamedRecords } from "../server/records-renamed-notice.ts";
 import { ingestRecord as ingestRecordUntyped } from "../server/records.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { installCollectionProfiles, readCollectionProfileFixture } from "./helpers/installed-collection-profiles.ts";
+
+/** Reconcile, then date renamed records, in the order startServer does them. */
+async function reconcileAtStartUp(options: Parameters<typeof reconcilePolyfillManifests>[0]) {
+  const summary = await reconcilePolyfillManifests(options);
+  await markAllRenamedRecords();
+  return summary;
+}
 
 const REGEXP_1 = /seed-flip/;
 const REGEXP_2 = /2 record/;
@@ -275,7 +283,7 @@ test(
     // 3. Run reconciliation. Persisted matches the reference-fixture
     //    fingerprint → narrow transition → invalidate.
     const lines: string[] = [];
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: (line) => lines.push(line),
       manifestsDir,
@@ -322,7 +330,7 @@ test(
       "seed-flip.json": referenceFixtureManifest(),
     });
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -362,7 +370,7 @@ test(
       "seed-flip.json": referenceFixtureManifest(),
     });
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -396,7 +404,7 @@ test(
       "seed-flip.json": referenceFixtureManifest(),
     });
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -428,7 +436,7 @@ test(
     // Empty reference-fixtures dir (mimics a polyfill-only connector).
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -457,11 +465,8 @@ test(
 // (`connector_instances.record_identity_generation`) -- with zero
 // awareness of what "generation" means for any given connector.
 //
-// Critically, invalidation is PER INSTANCE, never connector-wide: only
-// instances whose checkpoint is behind the shipped generation are touched
-// (via deleteAllRecordsForConnector's instanceIdFilter); sibling instances
-// of the same connector type that are already caught up are left
-// completely untouched, including their data.
+// A raised generation clears nothing: the instances behind it are dated (`records_renamed_at`) and advanced, and the
+// others are left as they are.
 
 const GENERATION_CONNECTOR_ID = "generation-fixture";
 const GENERATION_STORAGE_CONNECTOR_ID = "generation-fixture";
@@ -548,7 +553,7 @@ function recordIdentityGeneration(connectorInstanceId: string): number {
 }
 
 test(
-  "reconciliation invalidates prior-generation records for an instance behind the shipped manifest's declared record_identity.generation",
+  "a raised record_identity.generation clears nothing and advances the instance behind it",
   withTmpDb(async ({ dir }) => {
     await registerConnector(generationManifestV1());
     await seedGenerationInstance("cin_gen_solo", "solo@example.com");
@@ -563,35 +568,29 @@ test(
     const manifestsDir = writeManifestsDir(dir, "polyfill", { "generation-fixture.json": generationManifestV2() });
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
-    const lines: string[] = [];
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
-      log: (line) => lines.push(line),
+      log: () => {
+        /* intentionally empty */
+      },
       manifestsDir,
       referenceFixturesDir,
     });
 
-    assert.equal(
-      recordCount(GENERATION_STORAGE_CONNECTOR_ID),
-      0,
-      "old-generation records are invalidated, not left to duplicate"
-    );
-    assert.equal(summary.invalidatedConnectors, 1);
-    assert.equal(summary.invalidatedRecords, 2);
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2, "the earlier records stay");
+    assert.equal(summary.invalidatedConnectors, 0);
+    assert.equal(summary.invalidatedRecords, 0);
     assert.equal(summary.updated, 1, "manifest was re-registered to v0.2.0");
     assert.equal(summary.errors, 0);
     assert.equal(recordIdentityGeneration("cin_gen_solo"), 1, "instance checkpoint advances to the shipped generation");
 
     const persisted = await mustGetConnectorManifest(GENERATION_CONNECTOR_ID);
     assert.equal(persisted.version, "0.2.0");
-
-    const invalidationLine = lines.find((line) => line.includes("invalidated"));
-    assert.ok(invalidationLine, "reconciliation emits an invalidation log line for the generation transition");
   })
 );
 
 test(
-  "reconciliation with two instances of the same connector invalidates ONLY the instance behind the declared generation; the caught-up sibling and its data survive untouched",
+  "with two instances of one connector, only the one behind the declared generation is advanced; neither loses records",
   withTmpDb(async ({ dir }) => {
     // cin_gen_behind is created under manifest v1 (declared generation 0
     // implicitly) and ingests data under the OLD scheme.
@@ -603,12 +602,11 @@ test(
     });
 
     // The connector's manifest is bumped to v2 (generation 1) and
-    // reconciled once, invalidating cin_gen_behind and advancing its
-    // checkpoint to 1.
+    // reconciled once, advancing cin_gen_behind's checkpoint to 1.
     const manifestsDirV2 = writeManifestsDir(dir, "polyfill-v2", {
       "generation-fixture.json": generationManifestV2(),
     });
-    await reconcilePolyfillManifests({
+    await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -616,7 +614,7 @@ test(
       manifestsDir: manifestsDirV2,
       referenceFixturesDir: writeManifestsDir(dir, "reference-v2", {}),
     });
-    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 0, "cin_gen_behind's old-generation data is gone");
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2, "cin_gen_behind keeps its earlier records");
     assert.equal(recordIdentityGeneration("cin_gen_behind"), 1);
 
     // cin_gen_caught_up is created AFTER the manifest is already at
@@ -638,7 +636,7 @@ test(
         stream: "items",
       }
     );
-    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 1, "baseline: only the caught-up instance has data");
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 3, "two earlier records and one of the new one");
 
     // An UNRELATED manifest edit (a new description) bumps content but not
     // the declared generation. Reconciliation fires (manifest changed) and
@@ -647,7 +645,7 @@ test(
     // touched again either.
     const evolved = generationManifestV2({ display_name: "Generation fixture connector (v2, copy revised)" });
     const manifestsDirV3 = writeManifestsDir(dir, "polyfill-v3", { "generation-fixture.json": evolved });
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -665,8 +663,8 @@ test(
     assert.equal(summary.invalidatedRecords, 0);
     assert.equal(
       recordCount(GENERATION_STORAGE_CONNECTOR_ID),
-      1,
-      "the caught-up instance's current-generation record survives untouched"
+      3,
+      "all records survive"
     );
     assert.equal(recordIdentityGeneration("cin_gen_behind"), 1, "already-reconciled sibling checkpoint is unchanged");
     assert.equal(recordIdentityGeneration("cin_gen_caught_up"), 1, "caught-up instance checkpoint is unchanged");
@@ -682,7 +680,7 @@ test(
         stream: "items",
       }
     );
-    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 2, "caught-up instance remains fully collectable");
+    assert.equal(recordCount(GENERATION_STORAGE_CONNECTOR_ID), 4, "caught-up instance remains fully collectable");
   })
 );
 
@@ -711,7 +709,7 @@ test(
     });
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -746,7 +744,7 @@ test(
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {
       "seed-flip.json": referenceFixtureManifest(),
     });
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -788,7 +786,7 @@ test(
     });
     const lines: string[] = [];
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: (line) => lines.push(line),
       manifestsDir,
@@ -845,7 +843,7 @@ test(
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {
       "seed-flip.json": referenceFixtureManifest(),
     });
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -888,7 +886,7 @@ test(
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
     const lines: string[] = [];
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: (line) => lines.push(line),
       manifestsDir,
@@ -923,7 +921,7 @@ test(
     });
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       includeUnlisted: true,
       manifestsDir,
@@ -944,7 +942,7 @@ test(
         capabilities: { public_listing: { tier: "development" } },
       }),
     });
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       includeUnlisted: true,
       manifestsDir,
@@ -976,7 +974,7 @@ test(
     const manifestsDir = writeManifestsDir(dir, "polyfill", { "seed-flip.json": hiddenManifest });
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -999,7 +997,7 @@ test(
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
     const lines: string[] = [];
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: false,
       log: (line) => lines.push(line),
       manifestsDir,
@@ -1028,7 +1026,7 @@ test(
     // biome-ignore lint/suspicious/noImplicitAnyLet: Fixture accumulator is intentionally inferred from runtime test data.
     let summary;
     try {
-      summary = await reconcilePolyfillManifests({
+      summary = await reconcileAtStartUp({
         enabled: true,
         log: (line) => lines.push(line),
         manifestsDir,
@@ -1058,7 +1056,7 @@ test(
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
     const lines: string[] = [];
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: (line) => lines.push(line),
       manifestsDir,
@@ -1080,7 +1078,7 @@ test(
     const manifestsDir = writeManifestsDir(dir, "polyfill", { "seed-flip.json": shippedPolyfillManifest() });
     const referenceFixturesDir = writeManifestsDir(dir, "reference", {});
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: () => {
         /* intentionally empty */
@@ -1101,7 +1099,7 @@ test(
     const { store } = await installCollectionProfiles(join(dir, "installs"), [installed as Record<string, unknown>]);
     await registerConnector({ ...installed, display_name: "Stale persisted name" });
 
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       installStore: store,
       log: () => {
@@ -1125,7 +1123,7 @@ test(
     writeFileSync(join(records[0]?.root ?? "", "dist", "collection-profile.mjs"), "tampered\n");
 
     const lines: string[] = [];
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       installStore: store,
       log: (line) => lines.push(line),
@@ -1153,7 +1151,7 @@ test(
     writeFileSync(join(manifestsDir, "seed-flip.json"), text);
 
     const lines: string[] = [];
-    const summary = await reconcilePolyfillManifests({
+    const summary = await reconcileAtStartUp({
       enabled: true,
       log: (line) => lines.push(line),
       manifestsDir,
