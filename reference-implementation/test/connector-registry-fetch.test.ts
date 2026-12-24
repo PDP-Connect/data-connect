@@ -15,6 +15,7 @@ import { type AddressInfo, connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before, beforeEach } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { installPinnedArtifact, isRegistryUnreachable, type PackageSource } from "../server/connector-install/index.ts";
 import { createRegistryFetch, environmentProxy, type RegistryFetchOptions } from "../server/connector-install/registry-fetch.ts";
 import { codeToStatus } from "../server/routes/ref-error-status.ts";
@@ -351,7 +352,9 @@ test("abandoning a download closes the tunnel it was opening", { timeout: 5_000 
     closed = done;
   });
   const controller = new AbortController();
+  let tunnels = 0;
   const proxy = await proxyWith((socket) => {
+    tunnels += 1;
     // A plain proxy socket hears the other side hang up as "end".
     socket.once("end", () => closed?.());
     socket.once("close", () => closed?.());
@@ -360,6 +363,13 @@ test("abandoning a download closes the tunnel it was opening", { timeout: 5_000 
     socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
   }, { secure: false });
   t.after(() => proxy.close());
-  await assert.rejects(guarded({ proxyFor: () => proxy.url })(manifestUrl(), { signal: controller.signal }));
+  const twoAddresses = guarded({
+    isAllowedAddress: () => true,
+    proxyFor: () => proxy.url,
+    resolveDns: () => Promise.resolve([{ address: LOOPBACK }, { address: "127.0.0.2" }]),
+  });
+  await assert.rejects(twoAddresses(manifestUrl(), { signal: controller.signal }));
   await tunnelClosed;
+  await delay(40);
+  assert.equal(tunnels, 1, "the second address is not tried for an abandoned download");
 });

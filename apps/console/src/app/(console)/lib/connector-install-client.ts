@@ -159,6 +159,7 @@ async function fetchInstallCatalog(boundedCatalog: boolean, retryToken?: string,
   fetchedAt: string | null;
   fresh: boolean;
   loading?: true;
+  refusal?: ConnectorDownloadRefusal;
   setupAvailability?: ConnectorInstallSnapshot["setupAvailability"];
   skipped: number;
 }> {
@@ -170,7 +171,7 @@ async function fetchInstallCatalog(boundedCatalog: boolean, retryToken?: string,
   const payload = await connectorInstallFetch(`/v1/owner/connector-install/catalog${query ? `?${query}` : ""}`);
   const parsed = parseConnectorInstallCatalogResponse(payload);
   warnSkippedCatalogEntries(parsed.skipped);
-  return { entries: [...parsed.data], fetchedAt: parsed.fetchedAt, fresh: parsed.fresh, loading: parsed.loading, setupAvailability: parsed.setupAvailability, skipped: parsed.skipped };
+  return { entries: [...parsed.data], fetchedAt: parsed.fetchedAt, fresh: parsed.fresh, loading: parsed.loading, refusal: parsed.refusal, setupAvailability: parsed.setupAvailability, skipped: parsed.skipped };
 }
 
 async function fetchInstallStatus(): Promise<ConnectorInstallStatus[]> {
@@ -223,7 +224,7 @@ async function readInstallCatalog(boundedCatalog: boolean, retryToken?: string, 
     return {
       catalog: catalog.entries,
       ...(catalog.loading ? { catalogLoading: true } : {}),
-      ...(catalog.fresh ? {} : { catalogNotFresh: { fetchedAt: catalog.fetchedAt } }),
+      ...(catalog.fresh ? {} : { catalogNotFresh: { fetchedAt: catalog.fetchedAt, ...(catalog.refusal ? { refusal: catalog.refusal } : {}) } }),
       ...(catalog.setupAvailability ? { setupAvailability: catalog.setupAvailability } : {}),
       ...(catalog.skipped > 0 ? { skippedEntries: catalog.skipped } : {}),
     };

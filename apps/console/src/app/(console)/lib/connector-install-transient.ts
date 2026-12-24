@@ -9,7 +9,7 @@ export const downloadRefusalCopy: Record<ConnectorDownloadRefusal, string> = {
     "DataConnect stopped this download because your network points ghcr.io to an address that isn’t public. A VPN, ad blocker or sign-in page can cause this. Turn it off or try another network, then try again.",
   download_proxy_sign_in:
     "DataConnect stopped this download because your network’s proxy asks for a sign-in, and DataConnect doesn’t send one. Try a network or proxy that needs no sign-in.",
-  download_refused: "DataConnect stopped this download because it was sent somewhere it shouldn’t go.",
+  download_refused: "DataConnect stopped this download because it was sent somewhere it shouldn’t go. A VPN or ad blocker can cause this. Turn it off or try another network, then try again.",
 };
 
 /** The refusal a server error code names, or null for any other code. */

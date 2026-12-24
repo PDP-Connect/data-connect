@@ -179,6 +179,6 @@ export const updateFailureDetails = {
   },
   download_address_refused: { note: downloadRefusalCopy.download_address_refused, retry: true, checks: false },
   download_proxy_sign_in: { note: downloadRefusalCopy.download_proxy_sign_in, retry: true, checks: false },
-  download_refused: { note: downloadRefusalCopy.download_refused, retry: false, checks: false },
+  download_refused: { note: downloadRefusalCopy.download_refused, retry: true, checks: false },
   unknown: { note: "DataConnect couldn’t determine what went wrong.", retry: true, checks: true },
 } satisfies Record<ConnectorUpdateFailure, { note: string; retry: boolean; checks: boolean }>;

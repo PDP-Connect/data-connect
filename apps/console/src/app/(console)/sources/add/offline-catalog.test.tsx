@@ -68,6 +68,8 @@ test("a list that is the kept copy shows one status and a check action", () => {
   assert.match(html, /data-testid="add-source-not-fresh"/);
   assert.match(html, /Showing the last available list\..*Check again/);
   assert.doesNotMatch(html, /2026-11-20|T15:04|registry_unreachable|503|ghcr/);
+  const refused = render(<AddSourceList model={model} notFresh={{ fetchedAt: FETCHED_AT, refusal: "download_address_refused" }} query="" />);
+  assert.match(refused, /Showing the last available list\. DataConnect stopped this download because your network points .*Check again/);
   const fresh = render(<AddSourceList model={model} query="" />);
   assert.doesNotMatch(fresh, /add-source-not-fresh/);
 });

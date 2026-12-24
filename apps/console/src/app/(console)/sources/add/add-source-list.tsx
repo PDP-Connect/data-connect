@@ -8,6 +8,7 @@ import { useAddSourceSearch } from "./use-add-source-search.ts";
 import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useEffect, useRef } from "react";
+import type { CatalogNotFresh } from "../../lib/connector-install-contract.ts";
 import { downloadRefusalCopy } from "../../lib/connector-install-transient.ts";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
 import {
@@ -163,7 +164,7 @@ export function AddSourceList({
   retryToken,
 }: {
   model: AddSourceListModel;
-  notFresh?: { readonly fetchedAt: string | null } | null;
+  notFresh?: CatalogNotFresh | null;
   query: string;
   retryToken?: string;
 }) {
@@ -201,7 +202,7 @@ export function AddSourceList({
         </BoundedLoading>
       ) : notFresh ? (
         <div className="rr-g-buttons" data-testid="add-source-not-fresh">
-          <p className="rr-g-second" role="status">{ADD_SOURCE_COPY.stale}</p>
+          <p className="rr-g-second" role="status">{ADD_SOURCE_COPY.stale}{notFresh.refusal ? ` ${downloadRefusalCopy[notFresh.refusal]}` : ""}</p>
           <RetrySourceSetup tone="plain" />
         </div>
       ) : model.catalogTransientlyUnavailable ? <AddSourceLoadFailed reason={model.catalogUnavailableReason} /> : null}

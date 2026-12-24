@@ -31,6 +31,7 @@
 import type { ConnectorCatalogEntry, ConnectorCatalogView, ConnectorInstallRecord, UnattendedSwap } from "./index.ts";
 import { ConnectorUpdateReleaseChangedError, isRegistryUnreachable, UnattendedSwapRefusedError } from "./index.ts";
 import { DirectoryLockBusyError } from "./directory-lock.ts";
+import { ConnectorDownloadRefused } from "./registry-fetch.ts";
 import {
   AutoUpdateStateUnreadableError,
   isSkippedDigest,
@@ -81,10 +82,11 @@ const INSTALL_BUSY = /installation is in progress/i;
 
 /**
  * A condition of the moment, not a fact about the release: another install or catalog refresh holds its lock, or the
- * registry could not be asked. The round ends quietly and the next one tries again; nothing is remembered.
+ * registry could not be asked, or a download check stopped it on this network. The round ends quietly and the next one tries again; nothing is remembered.
  */
 function isPassingCondition(error: unknown): boolean {
-  return error instanceof DirectoryLockBusyError || (error instanceof Error && INSTALL_BUSY.test(error.message)) || isRegistryUnreachable(error);
+  return error instanceof DirectoryLockBusyError || error instanceof ConnectorDownloadRefused ||
+    (error instanceof Error && INSTALL_BUSY.test(error.message)) || isRegistryUnreachable(error);
 }
 
 function latestOf(entries: readonly ConnectorCatalogEntry[], connectorId: string): ConnectorCatalogEntry | undefined {

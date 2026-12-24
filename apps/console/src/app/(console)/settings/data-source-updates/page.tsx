@@ -42,6 +42,7 @@ export default async function DataSourcePackagesPage() {
     rows = buildPackageRows({ ...read, formatDate: (iso) => personDate(iso, zone, language) });
     if (read.catalogUnavailableReason === "transient_busy") catalogNotice = packagesCopy.catalogBusy;
     else if (read.catalogUnavailableReason && read.catalogUnavailableReason !== "registry_unreachable") catalogNotice = downloadRefusalCopy[read.catalogUnavailableReason];
+    else if (read.catalogNotFresh?.refusal) catalogNotice = downloadRefusalCopy[read.catalogNotFresh.refusal];
     else if (read.catalogNotFresh || read.catalogUnavailableReason === "registry_unreachable") catalogNotice = packagesCopy.catalogUnavailable;
     else if (read.packageInventoryIncomplete) catalogNotice = packagesCopy.readFailed;
   }

@@ -64,7 +64,7 @@ import {
   type LocalConnectorSourceStore,
   readConfinedFile,
 } from "./local-source.ts";
-import { ConnectorDownloadRefused, downloadOperation, registryFetch } from "./registry-fetch.ts";
+import { ConnectorDownloadRefused, type DownloadRefusalCode, downloadOperation, registryFetch } from "./registry-fetch.ts";
 import { nowIso } from "../utc-timestamp.ts";
 
 const CORE_MODULE = "@opendatalabs/data-connectors-tools/installer-core";
@@ -134,6 +134,8 @@ export interface ConnectorCatalogView {
   readonly entries: readonly ConnectorCatalogEntry[];
   readonly fetchedAt: string | null;
   readonly fresh: boolean;
+  /** Why the last refresh was stopped, when one of the download checks stopped it. */
+  readonly refused?: DownloadRefusalCode;
 }
 
 /**
@@ -1337,6 +1339,12 @@ export function createConnectorInstallService(options: {
   const retryQuietMs = options.catalogRetryQuietMs ?? CATALOG_RETRY_QUIET_MS;
   let quietUntil = 0;
   let registryReachFailure: unknown;
+  const keptView = ({ entries, fetchedAt }: Pick<ConnectorCatalogView, "entries" | "fetchedAt">): ConnectorCatalogView => ({
+    entries,
+    fetchedAt,
+    fresh: false,
+    ...(registryReachFailure instanceof ConnectorDownloadRefused ? { refused: registryReachFailure.code } : {}),
+  });
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One catalog read owns the rollback floor, freshness and fallback decisions.
   const loadCatalog = async (requireFresh: boolean, bounded = false, signal?: AbortSignal): Promise<ConnectorCatalogView> => {
     const generation = currentStorageGeneration();
@@ -1357,10 +1365,10 @@ export function createConnectorInstallService(options: {
           : previousHighWater;
       const kept = keptWithinHighWater(keptSnapshot, previousHighWater);
       if (bounded && !requireFresh && kept) {
-        catalogViewFallback = { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false };
+        catalogViewFallback = keptView(kept);
       }
       if (!requireFresh && kept && Date.now() < quietUntil) {
-        return { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false };
+        return keptView(kept);
       }
       let loaded: readonly ConnectorCatalogEntry[] | ConnectorCatalogSnapshot;
       const waitMs = bounded || (kept && !requireFresh) ? fallbackWaitMs : null;
@@ -1389,7 +1397,7 @@ export function createConnectorInstallService(options: {
             "[connector-install] Connector catalog refresh failed; serving the last verified copy.",
             error
           );
-          return { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false };
+          return keptView(kept);
         }
         throw error;
       }
@@ -1537,7 +1545,7 @@ export function createConnectorInstallService(options: {
         () => undefined,
       ).finally(() => { displayRefresh = undefined; });
     }
-    return { ...cached.view, fresh: false };
+    return keptView(cached.view);
   };
   const releaseCatalogView = (read: Promise<ConnectorCatalogView>): void => {
     if (catalogViewRefresh === read) {

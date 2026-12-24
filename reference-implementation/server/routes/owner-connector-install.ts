@@ -255,6 +255,7 @@ export function mountOwnerConnectorInstall(
         data: view.entries.map(projectCatalogEntry),
         ...(view.fetchedAt ? { fetched_at: view.fetchedAt } : {}),
         fresh: view.fresh,
+        ...(view.refused ? { refused: view.refused } : {}),
         object: "connector_install_catalog",
         ...(options.setupAvailability ? { setup_availability: options.setupAvailability() } : {}),
       });

@@ -193,6 +193,7 @@ test("a refused connection to the registry serves the kept catalog, and without 
   const refusal = new ConnectorDownloadRefused("ghcr.io resolves to 10.0.0.7", "connector_download_address_refused");
   let refuse = true;
   const service = createConnectorInstallService({
+    catalogRetryQuietMs: 0,
     catalogTtlMs: 0,
     catalogLoader: async () => {
       if (refuse) throw refusal;
@@ -205,7 +206,9 @@ test("a refused connection to the registry serves the kept catalog, and without 
     refuse = false;
     const good = await service.catalogView!();
     refuse = true;
-    assert.deepEqual(await service.catalogView!(), { ...good, fresh: false });
+    assert.deepEqual(await service.catalogView!(), { ...good, fresh: false, refused: "connector_download_address_refused" });
+    refuse = false;
+    assert.deepEqual((await service.catalogView!({ retryToken: "again" })).refused, undefined, "a good refresh forgets the refusal");
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }

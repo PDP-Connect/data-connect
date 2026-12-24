@@ -145,10 +145,17 @@ const dialingFor = new AsyncLocalStorage<AbortSignal>();
 function tunnelThrough(proxy: URL, tlsOptions: tls.ConnectionOptions, waitMs: number): ReturnType<typeof buildConnector> {
   const proxyHost = proxy.hostname.replace(IPV6_BRACKETS, "");
   const secureProxy = proxy.protocol === "https:";
-  return (options, callback) => {
+  return (options, done) => {
+    // The dialer tries its next address from inside this callback; bound, that attempt still sees the request's signal.
+    const callback = AsyncLocalStorage.bind(done);
     const port = options.port || "443";
     const authority = `${isIPv6(options.hostname) ? `[${options.hostname}]` : options.hostname}:${port}`;
     const signal = dialingFor.getStore();
+    if (signal?.aborted) {
+      // The dialer goes on to the next address after an abandoned one.
+      callback(new Error("The download was abandoned."), null);
+      return;
+    }
     const request = (secureProxy ? https : http).request({
       // Not the global agent: with the environment switch on, that one would proxy this request again.
       agent: false,
