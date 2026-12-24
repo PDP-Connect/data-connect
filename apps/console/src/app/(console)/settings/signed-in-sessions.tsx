@@ -14,6 +14,7 @@ import { revokeAllOwnerSessionsAction, revokeOtherOwnerSessionsAction, revokeOwn
 import type { OwnerSessionView } from "./owner-sessions-data.ts";
 import { buildSignedInModel } from "./signed-in-model.ts";
 import { Button } from "../components/button.tsx";
+import { requestOwnerAccountRecheck } from "../components/owner-account-recheck.ts";
 import { useDesktopWebview } from "../components/use-desktop-webview.ts";
 export function SignedInSessions({ sessions, practice = false }: { sessions: OwnerSessionView[]; practice?: boolean }) {
   const router = useRouter();
@@ -31,7 +32,12 @@ export function SignedInSessions({ sessions, practice = false }: { sessions: Own
     setBusy(true); setError(null);
     try {
       const result = await (confirm === "others" ? revokeOtherOwnerSessionsAction() : confirm === "all" ? revokeAllOwnerSessionsAction() : revokeOwnerSessionAction(confirm));
-      if (result.ok) { setConfirm(null); router.refresh(); }
+      if (result.ok) {
+        setConfirm(null);
+        // Signing devices out ends the sign-in marks of all browsers. The account answer gives this one a new mark.
+        if (confirm !== "all") requestOwnerAccountRecheck();
+        router.refresh();
+      }
       else setError(result.message ?? "Sign out failed");
     } catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }

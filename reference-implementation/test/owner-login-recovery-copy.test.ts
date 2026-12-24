@@ -25,6 +25,7 @@ for (const source of ["desktop", "env", "app"] as const) test(`login recovery hi
   try {
   const auth = createOwnerAuthPlaceholder({
     instanceIdentity: () => ephemeralIdentity,
+    loginRateLimit: { max: 1, maxLocal: 1 },
     peopleStore,
     ...(source === "app" ? { passwordVerifier: await createOwnerPasswordVerifier("test-only-not-a-real-password") } : { password: "test-only-not-a-real-password", passwordManagedByDesktop: source === "desktop" }),
     sessionStore: createMemoryOwnerSessionStore(),
@@ -41,24 +42,36 @@ for (const source of ["desktop", "env", "app"] as const) test(`login recovery hi
   await get({ headers: { accept: "text/html" }, query: {} }, response, () => response);
   // A password DataConnect keeps can be reset from the Forgot password page, so the hint links there.
   const expected = source === "desktop" ? /Open DataConnect on this computer, then go to Settings and choose My sign-in\./
-    : source === "app" ? /Forgot it\? <a href="\/owner\/recover">See the ways back in<\/a>/ : /Forgot it\? The password is set where DataConnect was installed\. Change it there\./;
+    : source === "app" ? /Forgot it\? <a href="\/owner\/recover">See the ways back in<\/a>/ : /Forgot it\? The password is set where DataConnect was installed\. Change it there\. <a href="\/owner\/recover">See the ways back in<\/a>/;
   assert.match(html, expected);
   assert.ok(html.indexOf('id="hosted-ui-password"') < html.search(source === "desktop" ? /Open DataConnect on this computer/ : /Forgot it/));
   const csrf = html.match(/name="_csrf" value="([^"]+)"/)?.[1]; assert.ok(csrf);
   const cookies = headers.get("Set-Cookie");
   const cookie = (Array.isArray(cookies) ? cookies : [cookies]).filter(Boolean).map(value => value?.split(';')[0]).join('; ');
-  await post({ headers: { accept: "text/html", "content-type": "application/x-www-form-urlencoded", cookie }, body: { password: "incorrect", _csrf: csrf } }, response, () => response);
+  const submit = () => post({ headers: { accept: "text/html", "content-type": "application/x-www-form-urlencoded", cookie }, body: { password: "incorrect", _csrf: csrf } }, response, () => response);
+  await submit();
   assert.match(html, /That password did not work/);
   assert.match(html, expected);
+  // At the limit the page names the ways in that stay open.
+  await submit();
+  const others = {
+    app: "sign in from a browser you signed in with before, or use your recovery code, or set a new password on the computer the server runs on.",
+    desktop: "sign in from a browser you signed in with before, or open DataConnect on the computer it runs on.",
+    env: "sign in from a browser you signed in with before, or get a one-time code on the computer the server runs on.",
+  };
+  assert.match(html, /Too many attempts\. Try again in about \d+ seconds\./);
+  assert.ok(html.includes(`You can also ${others[source]}`));
   } finally {
     closeDb();
   }
 });
 
-// One person: the Forgot password? page knows who forgot, so it offers the recovery code only for a password
-// DataConnect keeps and only when they have a code, and the form refuses a code for any other, by the same rule.
+// One person: the Forgot password? page knows who forgot, so its form follows from where their password is kept: a
+// code and a new password for one DataConnect keeps, a one-time code for one in the server's settings, and no form for
+// the desktop app's. Anyone can open the page, so it is the same whether or not they have a code.
 // "app, no code": a password DataConnect keeps, added after joining through the sign-in service, so never given a code.
-for (const variant of ["desktop", "env", "app", "app, no code"] as const) test(`the Forgot password? page offers a recovery code only when the form accepts one (${variant})`, async () => {
+const codePages = new Set<string>();
+for (const variant of ["desktop", "env", "app", "app, no code"] as const) test(`the Forgot password? page offers the code form that fits where the password is kept (${variant})`, async () => {
   const source = variant === "app, no code" ? "app" : variant;
   const routes = new Map<string, Handler>();
   initDb(":memory:");
@@ -94,16 +107,20 @@ for (const variant of ["desktop", "env", "app", "app, no code"] as const) test(`
       assert.doesNotMatch(html, /can’t be reached again|If you can’t get back in/u);
       const guide = readFileSync(new URL("../../deploy/docker/README.md", import.meta.url), "utf8");
       assert.match(guide, /^## Lost password$/mu, "the link lands on a section that exists");
+    } else if (source === "env") {
+      assert.match(html, /If you run this server<\/h2>\s*<p[^>]*>On the computer it runs on, you can change the password in the server’s settings, or get a one-time code for this page\./u);
+      assert.doesNotMatch(html, /can’t be reached again|If you can’t get back in/u);
     } else {
       assert.match(html, /<summary>If you can’t get back in<\/summary>/u);
     }
-    if (variant === "app") {
+    if (source === "app") {
       assert.match(html, /Use your recovery code/u);
       assert.match(html, /action="\/owner\/recover"/u);
-    } else if (variant === "app, no code") {
-      assert.doesNotMatch(html, /Use your recovery code|action="\/owner\/recover"/u, "no code, so no code form");
+      codePages.add(html.replace(/name="_csrf" value="[^"]+"/u, ""));
+      assert.equal(codePages.size, 1, "the page does not tell whether there is a code");
     } else {
-      assert.doesNotMatch(html, /recovery code|action="\/owner\/recover"/iu, "a password kept elsewhere is not offered a recovery code");
+      assert.doesNotMatch(html, /recovery code|name="newPassword"/iu, "a password kept elsewhere is not replaced here");
+      assert.equal(/action="\/owner\/recover"/u.test(html) && /Use a one-time code/u.test(html), source === "env");
       assert.match(html, source === "desktop" ? /Open DataConnect on this computer, then go to Settings and choose My sign-in\./u : /Forgot it\? The password is set where DataConnect was installed\. Change it there\./u);
     }
     assert.doesNotMatch(html, /Sign in with|manages this DataConnect|whoever installed|Let an admin/u, "no sign-in service and no admin help here");
@@ -178,8 +195,8 @@ test("the wrong-browser help offer follows the recovery form after the install p
     }
 
     await check("app", true, true);
-    await check("env", false, false);
-    // The general form can be shown for a different code holder, but that does not make this link's person eligible.
+    await check("env", false, true);
+    // The general form is shown for others too, but that does not make this link's person eligible.
     await peopleStore.setRecoveryCodeHash(helper.subjectId, "unrelated-stored-fixture-marker");
     await check("env", false, true);
   } finally {

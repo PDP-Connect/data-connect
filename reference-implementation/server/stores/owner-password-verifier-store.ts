@@ -99,6 +99,8 @@ export interface OwnerPasswordVerifierStore {
     /** The revision of the password the reset was decided on (`readPersonVerifierRevision`); null when they had none. */
     readonly expectedRevision: string | null;
     readonly signInName?: string | undefined;
+    /** Replaces the person's recovery code, in the same write as the password. */
+    readonly recoveryCodeHash?: string | undefined;
   }) => Promise<"written" | "changed" | "sign_in_name_taken">;
 }
 
@@ -114,6 +116,10 @@ export async function setOwnerPassword(
 
 interface VerifierRow {
   verifier_json: string;
+}
+
+interface SignInStateRow extends VerifierRow {
+  known_browser_revision: number | string;
 }
 
 export function ownerPasswordVerifierRevision(serializedVerifier: string): string {
@@ -227,6 +233,27 @@ export async function readPersonVerifierRevision(subjectId: string): Promise<str
       ).rows[0]
     : getDb().prepare("SELECT verifier_json FROM people WHERE subject_id = ?").get<VerifierRow>(subjectId);
   return row ? revisionOf(row) : null;
+}
+
+/** The person a sign-in is for, as the people store gave them. */
+export type SignInPerson = Pick<PersonRecord, "subjectId">;
+
+/**
+ * What a person's sign-ins are bound to: their stored password, and how often they signed browsers out. For nobody
+ * (null) it does the same read and finds nothing, so both take the same time.
+ */
+export async function readPersonSignInState(
+  person: SignInPerson | null
+): Promise<{ readonly knownBrowserRevision: number; readonly verifierRevision: string | null }> {
+  const subjectId = person?.subjectId ?? "";
+  const columns = "SELECT verifier_json, known_browser_revision FROM people WHERE subject_id =";
+  const row = isPostgresStorageBackend()
+    ? (await postgresQuery<SignInStateRow>(`${columns} $1`, [subjectId])).rows[0]
+    : getDb().prepare(`${columns} ?`).get<SignInStateRow>(subjectId);
+  return {
+    knownBrowserRevision: Number(row?.known_browser_revision ?? 0),
+    verifierRevision: row ? revisionOf(row) : null,
+  };
 }
 
 export function createOwnerPasswordVerifierStore(
@@ -426,7 +453,7 @@ export function createOwnerPasswordVerifierStore(
           .immediate()
       );
     },
-    async resetAdminCredential({ person, verifier, firstPassword, expectedRevision, signInName }): Promise<"written" | "changed" | "sign_in_name_taken"> {
+    async resetAdminCredential({ person, verifier, firstPassword, expectedRevision, signInName, recoveryCodeHash = null }): Promise<"written" | "changed" | "sign_in_name_taken"> {
       const serialized = JSON.stringify(parseOwnerPasswordVerifier(verifier));
       const now = Math.floor(Date.now() / 1000);
       const verifierState = firstPassword ? "IS NULL" : "IS NOT NULL";
@@ -442,9 +469,9 @@ export function createOwnerPasswordVerifierStore(
             ).rows[0];
             if (!current || revisionOf(current) !== expectedRevision) return "changed" as const;
             const update = await client.query(
-              `UPDATE people SET verifier_json = $1, sign_in_name = COALESCE(sign_in_name, $3)
+              `UPDATE people SET verifier_json = $1, sign_in_name = COALESCE(sign_in_name, $3), recovery_code_hash = COALESCE($4, recovery_code_hash)
                WHERE subject_id = $2 AND ${ACTIVE_ADMIN} AND verifier_json ${verifierState} RETURNING person_id`,
-              [serialized, person.subjectId, name]
+              [serialized, person.subjectId, name, recoveryCodeHash]
             );
             if (update.rows.length !== 1) return "changed" as const;
             await client.query(
@@ -467,10 +494,10 @@ export function createOwnerPasswordVerifierStore(
               if (!current || revisionOf(current) !== expectedRevision) return "changed";
               const update = database
                 .prepare(
-                  `UPDATE people SET verifier_json = ?, sign_in_name = COALESCE(sign_in_name, ?)
+                  `UPDATE people SET verifier_json = ?, sign_in_name = COALESCE(sign_in_name, ?), recovery_code_hash = COALESCE(?, recovery_code_hash)
                    WHERE subject_id = ? AND ${ACTIVE_ADMIN} AND verifier_json ${verifierState}`
                 )
-                .run(serialized, name, person.subjectId);
+                .run(serialized, name, recoveryCodeHash, person.subjectId);
               if (update.changes !== 1) return "changed";
               database
                 .prepare("UPDATE owner_sessions SET revoked_at = ? WHERE subject_id = ? AND revoked_at IS NULL")

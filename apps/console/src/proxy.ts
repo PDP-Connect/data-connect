@@ -7,16 +7,14 @@ import { SERVICE_CHALLENGE_PATH } from "pdpp-reference-implementation/reachabili
 import { resolveReferenceTopology } from "pdpp-reference-implementation/reference-topology";
 import { normalizeDashboardReturnTo } from "@/app/(console)/lib/return-to.ts";
 import { proxyReferenceRequest, proxyServiceChallenge } from "./app/reference-proxy.ts";
-import { isAllowedConsoleHostFor, isAllowedConsoleRequestHost } from "./lib/console-host.ts";
+import { HOST_NOT_ALLOWED, isAllowedConsoleHostFor, isAllowedConsoleRequestHost } from "./lib/console-host.ts";
 import { markIfFromElsewhere } from "./lib/forward-incoming-request.ts";
+import { bodyFits, bodyTooLargeResponse, ORDINARY_BODY_MAX_BYTES } from "./lib/request-body.ts";
 
 export { isAllowedConsoleHostFor };
 
 const referenceTopology = resolveReferenceTopology();
 const AS_PROXY_TARGET = referenceTopology.asInternalUrl;
-
-const HOST_NOT_ALLOWED =
-  "Host not allowed. If you run this server, add this address to PDPP_TRUSTED_HOSTS where it is installed, then restart it.";
 
 function isAllowedConsoleHost(request: NextRequest): boolean {
   return isAllowedConsoleRequestHost(request.headers.get("host") ?? request.nextUrl.host);
@@ -106,9 +104,13 @@ function resolveReferenceProxyTarget(pathname: string): string | null {
   return null;
 }
 
-export default function proxy(request: NextRequest) {
+export default async function proxy(request: NextRequest) {
   if (!isAllowedConsoleHost(request)) {
     return new NextResponse(HOST_NOT_ALLOWED, { status: 403 });
+  }
+
+  if (!(await bodyFits(request, ORDINARY_BODY_MAX_BYTES))) {
+    return bodyTooLargeResponse(ORDINARY_BODY_MAX_BYTES);
   }
 
   // PAR and pending approvals still use the AS consent shell. The console
@@ -231,7 +233,9 @@ export const config = {
     "/agent-connect",
     "/agent-connect/:path*",
     "/introspect",
-    "/_ref/:path*",
+    // Uploads and record batches have large bodies. Next would keep a copy of
+    // each, so their own route handlers pass them on (src/lib/request-body.ts).
+    "/_ref/((?!device-exporters/|connectors/[^/]+/manual-upload-(?:validation-preview|staged-artifact|draft-connection)$).*)",
     "/neko",
     "/neko/:path*",
     "/owner/:path*",
@@ -242,6 +246,5 @@ export const config = {
     "/__pdpp/:path*",
     "/connectors",
     "/connectors/:path*",
-    "/v1/:path*",
   ],
 };

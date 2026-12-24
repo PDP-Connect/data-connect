@@ -144,7 +144,7 @@ NGINX
 docker run --detach --name "$CORE_CONTAINER" "${LOG_BOUND[@]}" \
   --network "$NETWORK" --network-alias core \
   --publish "127.0.0.1:${SMOKE_PORT}:3000" \
-  --env PDPP_BIND_HOST=0.0.0.0 \
+  --env PDPP_BIND_HOST=127.0.0.1 \
   --env "PDPP_REFERENCE_ORIGIN=$ORIGIN" \
   --env "PDPP_TRUSTED_HOSTS=localhost,127.0.0.1,$TUNNEL_HOST" \
   --env "PDPP_CORE_SMOKE_OWNER_PASSWORD=$OWNER_PASSWORD" \
@@ -155,7 +155,8 @@ docker run --detach --name "$CORE_CONTAINER" "${LOG_BOUND[@]}" \
 
 # The disposable TLS ingress stands in for the public Cloudflare tunnel. It
 # forwards to the Core container on the same private network; the Core run
-# command above keeps the documented tunnel origin and trusted-host settings.
+# command above keeps the documented tunnel origin, trusted-host and loopback
+# settings, as deploy/docker/README.md describes for a proxy in its own container.
 docker run --detach --name "$PROXY_CONTAINER" --log-driver none \
   --network "$NETWORK" --network-alias "$TUNNEL_HOST" --network-alias "$CIMD_HOST" \
   --volume "$TEMP_ROOT/nginx.conf:/etc/nginx/nginx.conf:ro" \

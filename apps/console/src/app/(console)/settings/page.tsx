@@ -30,6 +30,13 @@ export const metadata: Metadata = {
   title: "Settings",
 }
 
+/** The count covers data sources only. Nothing here checks for a newer DataConnect. */
+function dataSourceUpdateWords(updates: number | null): string {
+  if (updates === null) return "Could not check data sources"
+  if (updates === 0) return "data sources up to date"
+  return `${updates} data source ${updates === 1 ? "update" : "updates"} available`
+}
+
 export default async function SettingsPage({ searchParams }: { searchParams?: Promise<{ demo?: string }> }) {
   const demo = (await searchParams)?.demo
   const practice = settingsPracticeFor(demo)
@@ -70,7 +77,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
             <Row href="/settings/how-people-sign-in" name="How people sign in" second="Set up a sign-in service for invited people" />
             {managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />}
             <Row href="/settings/storage" name="Storage" second="Space used by each person" />
-            <Row href="/settings/data-source-updates" name="Updates" second={`DataConnect ${identity.version} · ${updates === null ? "Could not check" : updates ? `${updates} available` : "all up to date"}`} />
+            <Row href="/settings/data-source-updates" name="Updates" second={`DataConnect ${identity.version} · ${dataSourceUpdateWords(updates)}`} />
 
             <Row href="/settings/troubleshooting" name="Troubleshooting" second="Check server health and find what went wrong" />
             {managedDesktopHost && inDesktopApp ? <>{practice ? <Row href="/settings/this-computer" name="This computer" second="Keeps running when the window is closed" /> : <ThisComputerRow />}<Row href="/settings/recovery-code" name="Recovery code" /></> : null}

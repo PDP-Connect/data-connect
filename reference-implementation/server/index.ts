@@ -4079,7 +4079,8 @@ function envPositiveInt(readEnv: boolean, name: string): number | undefined {
   return Number(raw.trim());
 }
 
-function resolveOwnerAuthLoginRateLimit(
+/** Exported for its test: how the sign-in limit reads the server's settings. */
+export function resolveOwnerAuthLoginRateLimit(
   opts: ServerOpts,
   readOwnerAuthEnv: boolean
 ):
@@ -10628,6 +10629,7 @@ async function startServerOwned(
     onManualUploadValidationTask: opts.onManualUploadValidationTask,
     ownerAuthForceSecureCookies: opts.ownerAuthForceSecureCookies,
     ownerAuthLoginRateLimit: opts.ownerAuthLoginRateLimit,
+    trustedProxies: opts.trustedProxies,
     ownerAuthPassword: opts.ownerAuthPassword,
     ownerPasswordManagedByDesktop: opts.ownerPasswordManagedByDesktop,
     ownerAuthPasswordVerifier: ownerPasswordVerifier,

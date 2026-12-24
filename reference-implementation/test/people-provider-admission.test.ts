@@ -315,7 +315,7 @@ function mountRosterFixture(people: ReturnType<typeof createPeopleStore>, enable
 		// In-memory role facts stand in for the already-established reader. No tokens, cookies, sign-in or provider.
 		readSession: async ({ reader }) => ({ sub: reader.subjectId, iat: 0, exp: Number.MAX_SAFE_INTEGER }),
 		credentialSourceFor: () => "app",
-		csrfAuthorized: unused, ensureCsrfToken: unused, findPersonToSignIn: unused, finishSignIn: unused,
+		csrfAuthorized: unused, ensureCsrfToken: unused, findPersonToSignIn: unused, finishSignIn: unused, markKnownBrowser: unused, countWrongRecoveryCode: unused,
 		hasOutsideAddress: false, loginRateLimiter: { check: unused, recordSuccess: unused },
 		instanceIdentity: unused, passwordMatches: unused, providerName: "", providerSignInLabel: unused,
 		// The roster reads whether an install-owner password exists; this fixture has none.

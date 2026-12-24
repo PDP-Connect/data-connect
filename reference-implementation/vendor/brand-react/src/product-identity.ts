@@ -14,5 +14,6 @@ export const DATACONNECT_PRODUCT_IDENTITY: ProductIdentity = Object.freeze({
   description: "Your personal data and the apps that can use it, in one place you control.",
   name: "DataConnect",
   protocolName: "PDPP",
+  // Set by scripts/product-version.mjs at a release; do not edit by hand.
   version: "0.7.63",
 })

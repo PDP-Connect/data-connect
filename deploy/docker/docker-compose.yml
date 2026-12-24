@@ -34,11 +34,12 @@ services:
       PDPP_REFERENCE_ORIGIN: ${PDPP_REFERENCE_ORIGIN:-http://localhost:7662}
       # Mark this as hosted so an unclaimed instance requires the setup wizard.
       # Only the console port is published below; AS/RS ports stay private.
-      # Keep loopback behind a proxy or tunnel too: with 0.0.0.0 the server
-      # ignores the HTTPS address the console passes on, and its sign-in cookies
-      # are not marked Secure. Keep local and proxy hosts in the allowlist.
+      # Keep loopback behind a proxy or tunnel too. Keep local and proxy hosts
+      # in the allowlist.
       PDPP_BIND_HOST: ${PDPP_BIND_HOST:-127.0.0.1}
       PDPP_TRUSTED_HOSTS: ${PDPP_TRUSTED_HOSTS:-localhost,127.0.0.1}
+      # Without a value here, Compose sets it only when .env does.
+      PDPP_TRUSTED_PROXIES:
       PDPP_CONNECTOR_ENVIRONMENT_POLICY: ${PDPP_CONNECTOR_ENVIRONMENT_POLICY:-}
       # Postgres is the storage backend; the runtime selects it because this
       # database URL is present. Credentials live on the compose-private

@@ -687,6 +687,8 @@ export interface PeopleWorldOptions {
 	 * theirs, no sign-in name. The first-invite check runs against this.
 	 */
 	readonly soloOwner?: boolean;
+	/** The sign-in limit, for a test that uses it up. */
+	readonly signInLimit?: { readonly max: number; readonly maxLocal: number };
 	/** The push store the server uses, so a test can see whose subscriptions it reads. */
 	readonly webPushSubscriptionStore?: WebPushSubscriptionStore;
 	/** A provider-authorization double and the connector keys it serves, for the callback route. */
@@ -821,6 +823,7 @@ export async function startPeopleWorld(
 					...(options.providerAuth.exchanger ? { providerAuthExchanger: options.providerAuth.exchanger } : {}),
 				}
 			: {}),
+		...(options.signInLimit ? { ownerAuthLoginRateLimit: options.signInLimit } : {}),
 		...(options.reachability ? { reachability: options.reachability } : {}),
 		...(options.configuredPublicAddress ? { configuredPublicAddress: options.configuredPublicAddress } : {}),
 		...(options.connectorInstallService ? { connectorInstallService: options.connectorInstallService } : {}),

@@ -43,7 +43,7 @@ import { adminName, ADMIN_HELP_SETTING_LABEL, FORGOT_PASSWORD_WORDS } from "./fo
 import type { InstanceIdentity } from "./instance-identity.ts";
 import { renderCsrfHiddenField } from "./owner-csrf.ts";
 import { recoveryKitScope } from "./routes/owner-recovery-kit.ts";
-import type { OwnerLoginRateLimiter } from "./owner-login-rate-limit.ts";
+import type { SignInLimiter } from "./owner-auth.ts";
 import {
 	isBlockedOwnerPassword,
 	OWNER_PASSWORD_TOO_COMMON_MESSAGE,
@@ -162,7 +162,11 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	 * (see `startServer`), so no route has to answer "unavailable" to an admin.
 	 */
 	readonly instanceIdentity: () => InstanceIdentity;
-	readonly loginRateLimiter: OwnerLoginRateLimiter;
+	readonly loginRateLimiter: SignInLimiter;
+	/** Counts a wrong recovery code, apart from sign-in attempts. Returns the seconds to wait once there were too many. */
+	readonly countWrongRecoveryCode: (req: R) => number | null;
+	/** Mark this browser as one the person signed in with, under the password they have now. */
+	readonly markKnownBrowser: (req: R, res: S, person: PersonRecord) => Promise<void>;
 	readonly passwordMatches: (
 		person: PersonRecord,
 		submitted: string,
@@ -349,16 +353,17 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	/**
 	 * The ways back in this page offers, each only when it can work, by the one rule (`passwordKeptByDataConnect`)
 	 * that the recovery-code form and the service's "Set a new password" also use. With one person, it is known who
-	 * forgot: each way is offered only if it works for them: the recovery code only when they have one, and the
-	 * service only when it is also linked to them. With several, the name is typed on the form, so the page cannot
-	 * know who forgot: the recovery code is offered when someone has one (the form decides for the named person by
-	 * the same rule), and the service way says when it works, without saying who has a link.
+	 * forgot: each way is offered only if it works for them, the service only when it is also linked to them. With
+	 * several, the name is typed on the form, so the page cannot know who forgot: the service way says when it works,
+	 * without saying who has a link. The code form follows only from where passwords are kept. Whether anyone has a
+	 * code is not said, because anyone can open this page.
 	 */
 	async function waysBackIn(req: R): Promise<{
-		code: boolean;
+		/** Whose codes the form takes: of a password DataConnect keeps (a new one is set), of the server's settings, or both. */
+		code: "app" | "env" | "both" | null;
 		service: { label: string; known: boolean } | null;
 		elsewhere: "desktop" | "env" | null;
-		onServer: boolean;
+		onServer: "app" | "env" | null;
 	}> {
 		const several = await deps.signInNameRequired();
 		// With one person, the one who can sign in; none when that person is paused or removed. With several, every
@@ -370,9 +375,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		// The one rule decides each offer: a way is shown only if it can work for the person, or, with several, for
 		// someone. With several, the page says neither who nor how many.
 		const replaceable = candidates.filter((person) => canRecoverWithCode(deps.credentialSourceFor(person)));
-		// A code works only for someone who has one: a person who joined through the service and added a password
-		// later was never given a code, though the service way can still work for them.
-		const hasCodeWay = candidates.some(hasUsableRecoveryCode);
+		const fromEnvironment = candidates.some((person) => deps.credentialSourceFor(person) === "env");
 		const label = replaceable.length > 0 ? await deps.providerSignInLabel(req) : undefined;
 		let service: { label: string; known: boolean } | null = null;
 		if (label !== undefined) {
@@ -386,11 +389,12 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		}
 		const soleSource = sole ? deps.credentialSourceFor(sole) : null;
 		return {
-			code: hasCodeWay,
+			code: replaceable.length === 0 ? (fromEnvironment ? "env" : null) : fromEnvironment ? "both" : "app",
 			service,
 			elsewhere: soleSource === "desktop" || soleSource === "env" ? soleSource : null,
-			// The `reset-owner-password` command replaces this password, so nothing is lost with it.
-			onServer: soleSource === "app",
+			// The `reset-owner-password` command replaces a password DataConnect keeps, and gives a one-time code for one in
+			// the server's settings, so nothing is lost with either.
+			onServer: soleSource === "app" ? "app" : fromEnvironment ? "env" : null,
 		};
 	}
 
@@ -407,16 +411,17 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const codeWay = ways.code
 			? `<form class="hosted-ui-surface" method="POST" action="/owner/recover">
   <div class="hosted-ui-intro hosted-ui-recovery-intro">
-    <h2 class="pdpp-heading">${words.recoveryCode}</h2>
-    <p class="pdpp-body">${words.recoverWithCode}</p>
+    <h2 class="pdpp-heading">${ways.code === "env" ? words.oneTimeCode : words.recoveryCode}</h2>
+    <p class="pdpp-body">${ways.code === "env" ? words.signInWithCode : words.recoverWithCode}</p>${ways.code === "both" ? `
+    <p class="pdpp-body">${words.oneTimeCodeHere}</p>` : ""}
   </div>
   ${renderCsrfHiddenField(csrf)}
   ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
   ${askName ? '<div class="hosted-ui-field"><label for="r-name">Sign-in name</label><input id="r-name" name="signInName" autocapitalize="none" autocomplete="username" required /></div>' : ""}
-  <div class="hosted-ui-field"><label for="r-code">Recovery code</label><input id="r-code" name="recoveryCode" autocomplete="off" required /></div>
-  ${renderNewPasswordField({ id: "r-pw", label: "New password", name: "newPassword" })}
+  <div class="hosted-ui-field"><label for="r-code">${ways.code === "env" ? "One-time code" : "Recovery code"}</label><input id="r-code" name="recoveryCode" autocomplete="off" required /></div>
+  ${ways.code === "env" ? `<div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary">Use code</button></div>` : `${renderNewPasswordField({ id: "r-pw", label: "New password", name: "newPassword", required: ways.code === "app" })}
   <p id="r-effect" class="pdpp-body">${words.resetEffect}</p>
-  <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary" aria-describedby="r-effect">Set new password</button></div>
+  <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary" aria-describedby="r-effect">${ways.code === "both" ? "Continue" : "Set new password"}</button></div>`}
 </form>`
 			: problem
 				? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>`
@@ -436,7 +441,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const lastWay = ways.onServer
 			? `<section class="hosted-ui-intro hosted-ui-recovery-intro">
 <h2 class="pdpp-heading">${words.runThisServer}</h2>
-<p class="pdpp-body">${words.resetOnServer} <a href="${words.resetOnServerGuideHref}" rel="noreferrer" target="_blank">${words.resetOnServerGuide}</a>.</p>
+<p class="pdpp-body">${ways.onServer === "env" ? words.codeOnServer : words.resetOnServer} <a href="${words.resetOnServerGuideHref}" rel="noreferrer" target="_blank">${words.resetOnServerGuide}</a>.</p>
 </section>`
 			: `<details class="hosted-ui-details"><summary>${words.cantGetBackIn}</summary>${
 				askName ? `<p class="pdpp-body">${words.askWhoRunsServer}</p><p class="pdpp-body">${words.ifThatIsNotPossible} ` : '<p class="pdpp-body">'
@@ -492,23 +497,9 @@ ${lastWay}`,
 		if (!deps.csrfAuthorized(req, res)) return;
 		const askName = await deps.signInNameRequired();
 		const signInName = askName ? field(req, "signInName").trim() : "";
-		// Same throttle as sign-in, by address and by name: a recovery code is guessed like a password.
-		const retryAfter = deps.loginRateLimiter.check(
-			req as never,
-			signInName || undefined,
-		);
-		if (retryAfter !== null) {
-			res.setHeader("Retry-After", String(retryAfter));
-			error(
-				res,
-				429,
-				"owner_login_rate_limited",
-				"Too many attempts. Retry after the indicated delay.",
-			);
-			return;
-		}
 		const newPassword = field(req, "newPassword");
-		if (Array.from(newPassword).length < OWNER_PASSWORD_MIN_LENGTH) {
+		// An empty one is judged after the code: someone whose password is in the server's settings sends none.
+		if (newPassword && Array.from(newPassword).length < OWNER_PASSWORD_MIN_LENGTH) {
 			error(res, 400, "owner_password_too_short", NEW_PASSWORD_TOO_SHORT);
 			return;
 		}
@@ -521,34 +512,57 @@ ${lastWay}`,
 			);
 			return;
 		}
-		// The new verifier costs the same for every request, so a wrong name, a
-		// wrong code and a right code take the same time.
-		const newVerifier = await createOwnerPasswordVerifier(newPassword);
+		// The code decides first. It has 100 random bits, so a right one is always accepted, however many wrong ones the
+		// server was sent: this stays a way in while sign-in is limited. Wrong ones are counted, and only a right one
+		// costs the work of a new password. The code is looked up for an unknown name too, so both take the same time.
 		const person = await deps.findPersonToSignIn(signInName);
+		const recoveryCodeHash = hashRecoveryCode(field(req, "recoveryCode"));
+		const isRight = await deps.people.holdsRecoveryCode(person, recoveryCodeHash);
+		if (isRight && person !== null && deps.credentialSourceFor(person) === "env" && (await deps.people.spendRecoveryCode(person, recoveryCodeHash))) {
+			// The server's settings hold this password, so there is none to set. The code gives this browser its own
+			// sign-in attempts; it signs nobody in.
+			await deps.markKnownBrowser(req, res, person);
+			res.setHeader("Cache-Control", "no-store");
+			if (wantsHtml(req)) {
+				res.setHeader("Location", "/owner/login");
+				res.status(303).end();
+				return;
+			}
+			res.status(200).setHeader("Content-Type", "application/json").json({ object: "owner_recovery_sign_in" });
+			return;
+		}
+		if (isRight && person !== null && canRecoverWithCode(deps.credentialSourceFor(person)) && !newPassword) {
+			if (wantsHtml(req)) await recoverForm(req, res, 400, NEW_PASSWORD_TOO_SHORT);
+			else error(res, 400, "owner_password_too_short", NEW_PASSWORD_TOO_SHORT);
+			return;
+		}
 		const newCode = generateRecoveryCode();
 		const recovered =
+			isRight &&
 			person !== null &&
 			canRecoverWithCode(deps.credentialSourceFor(person)) &&
 			(await deps.people.recoverPassword({
 				newRecoveryCodeHash: hashRecoveryCode(newCode),
-				newVerifier,
+				newVerifier: await createOwnerPasswordVerifier(newPassword),
 				personId: person.personId,
-				recoveryCodeHash: hashRecoveryCode(field(req, "recoveryCode")),
+				recoveryCodeHash,
 			}));
 		if (!recovered) {
+			const retryAfter = deps.countWrongRecoveryCode(req);
+			if (retryAfter !== null) res.setHeader("Retry-After", String(retryAfter));
+			const status = retryAfter === null ? 401 : 429;
 			if (wantsHtml(req)) {
-				await recoverForm(req, res, 401, FORGOT_PASSWORD_WORDS.recoveryCodeFailed);
+				await recoverForm(req, res, status, FORGOT_PASSWORD_WORDS.recoveryCodeFailed);
 				return;
 			}
-			error(
-				res,
-				401,
-				"owner_recovery_invalid",
-				FORGOT_PASSWORD_WORDS.recoveryCodeFailed,
-			);
+			if (retryAfter === null) {
+				error(res, status, "owner_recovery_invalid", FORGOT_PASSWORD_WORDS.recoveryCodeFailed);
+				return;
+			}
+			error(res, status, "owner_login_rate_limited", "Too many attempts. Retry after the indicated delay.");
 			return;
 		}
-		deps.loginRateLimiter.recordSuccess(req as never, signInName || undefined);
+		await deps.markKnownBrowser(req, res, person);
 		showNewCode(req, res, newCode);
 	});
 
@@ -656,7 +670,7 @@ ${lastWay}`,
 			);
 			return;
 		}
-		const retryAfter = deps.loginRateLimiter.check(req as never);
+		const retryAfter = await deps.loginRateLimiter.check(req as never, { person });
 		if (retryAfter !== null) {
 			res.setHeader("Retry-After", String(retryAfter));
 			error(
@@ -679,7 +693,7 @@ ${lastWay}`,
 			);
 			return;
 		}
-		deps.loginRateLimiter.recordSuccess(req as never);
+		await deps.loginRateLimiter.recordSuccess(req as never, { person });
 		const code = generateRecoveryCode();
 		await deps.people.setRecoveryCodeHash(
 			person.subjectId,
@@ -1202,7 +1216,7 @@ ${lastWay}`,
 		// Turning help on gives an admin a way in, so it takes the person's password, as a new recovery code does.
 		// Turning it off only takes that way away, so a signed-in session is enough.
 		if (on) {
-			const retryAfter = deps.loginRateLimiter.check(req as never);
+			const retryAfter = await deps.loginRateLimiter.check(req as never, { person });
 			if (retryAfter !== null) {
 				res.setHeader("Retry-After", String(retryAfter));
 				error(res, 429, "owner_login_rate_limited", "Too many attempts. Retry after the indicated delay.");
@@ -1212,7 +1226,7 @@ ${lastWay}`,
 				error(res, 401, "owner_password_invalid", "Current password is incorrect.");
 				return;
 			}
-			deps.loginRateLimiter.recordSuccess(req as never);
+			await deps.loginRateLimiter.recordSuccess(req as never, { person });
 		}
 		// A link will work only in this browser: it keeps the secret, the server keeps its hash and the address the
 		// browser used (its Origin), so a link is made where that secret is sent.
@@ -1325,7 +1339,10 @@ ${lastWay}`,
 			await unavailableHelpLink(res, used);
 			return;
 		}
-		// No session is made here, for anyone: the person signs in with the password they just chose.
+		// No session is made here, for anyone: the person signs in with the password they just chose. The new password
+		// ended the marks of their browsers, so this one, the only browser the link works in, gets a new one.
+		const person = await deps.people.findBySubject(link.subjectId);
+		if (person) await deps.markKnownBrowser(req, res, person);
 		res.status(200).json({ object: "sign_in_help_used", signInName: used.signInName });
 	});
 

@@ -1,10 +1,20 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { request as httpRequest } from "node:http";
-import { isIP } from "node:net";
+import { type IncomingMessage, request as httpRequest } from "node:http";
+import { Readable } from "node:stream";
 import { SERVICE_CHALLENGE_PATH } from "pdpp-reference-implementation/reachability-service-challenge";
+import { CLIENT_ADDRESSES_HEADER } from "pdpp-reference-implementation/request-locality";
+import { HOST_NOT_ALLOWED, isAllowedConsoleRequestHost } from "../lib/console-host.ts";
 import { markIfFromElsewhere } from "../lib/forward-incoming-request.ts";
+import {
+  bodyTooLargeResponse,
+  maxBodyBytes,
+  ORDINARY_BODY_MAX_BYTES,
+  readBodyWithin,
+  statedBodyBytes,
+  streamBodyWithin,
+} from "../lib/request-body.ts";
 import { preparingRecordsNote, referenceIsStarting } from "./(console)/lib/reference-ready.ts";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +24,7 @@ type ReferenceTarget = "as" | "rs";
 
 const HOP_BY_HOP_HEADERS = new Set([
   "connection",
+  "expect",
   "keep-alive",
   "proxy-authenticate",
   "proxy-authorization",
@@ -24,10 +35,6 @@ const HOP_BY_HOP_HEADERS = new Set([
 ]);
 const TRAILING_COLON_RE = /:$/;
 const STARTUP_RETRY_AFTER_SECONDS = "2";
-const ACTIVE_TUNNEL_PROVIDER_ENV = "PDPP_ACTIVE_TUNNEL_PROVIDER";
-const CLOUDFLARE_TUNNEL_PROVIDER_ID = "cloudflare_tunnel";
-const NGROK_PROVIDER_ID = "ngrok";
-const OWNER_LOGIN_TUNNEL_CLIENT_IP_HEADER = "x-pdpp-owner-login-tunnel-client-ip";
 
 interface CatchAllRouteContext {
   params: Promise<{
@@ -47,59 +54,21 @@ function forwardedProto(request: Request, url: URL): string {
   return request.headers.get("x-forwarded-proto") || url.protocol.replace(TRAILING_COLON_RE, "");
 }
 
-function activeTunnelProvider(): string {
-  return process.env[ACTIVE_TUNNEL_PROVIDER_ENV]?.trim() ?? "";
-}
-
-function validIpLiteral(value: string | null): string | null {
-  const trimmed = value?.trim() ?? "";
-  if (!trimmed || isIP(trimmed) === 0) {
-    return null;
-  }
-  return trimmed;
-}
-
-function lastForwardedForEntry(value: string | null): string | null {
-  const last = value
-    ?.split(",")
-    .map(entry => entry.trim())
-    .filter(Boolean)
-    .at(-1);
-  return validIpLiteral(last ?? null);
-}
-
-function tunnelClientIp(request: Request): string | null {
-  switch (activeTunnelProvider()) {
-    case CLOUDFLARE_TUNNEL_PROVIDER_ID:
-      return validIpLiteral(request.headers.get("cf-connecting-ip"));
-    case NGROK_PROVIDER_ID:
-      // ngrok documents that it appends the real client IP to X-Forwarded-For.
-      // Earlier entries can be client-supplied, so only the last entry is usable.
-      return lastForwardedForEntry(request.headers.get("x-forwarded-for"));
-    default:
-      return null;
-  }
-}
-
-export function buildProxyHeaders(request: Request, url: URL, path: readonly string[] = []): Headers {
+export function buildProxyHeaders(request: Request, url: URL): Headers {
   const headers = new Headers(request.headers);
   for (const header of HOP_BY_HOP_HEADERS) {
     headers.delete(header);
   }
-  headers.delete(OWNER_LOGIN_TUNNEL_CLIENT_IP_HEADER);
   headers.delete("host");
   headers.delete("content-length");
   headers.set("x-forwarded-host", request.headers.get("x-forwarded-host") || request.headers.get("host") || url.host);
   headers.set("x-forwarded-proto", forwardedProto(request, url));
-  headers.set("x-forwarded-for", request.headers.get("x-forwarded-for") || "127.0.0.1");
+  // Next fills this in with the connection's own address when no proxy did.
+  const clientAddresses = request.headers.get("x-forwarded-for") || "127.0.0.1";
+  headers.set("x-forwarded-for", clientAddresses);
+  headers.set(CLIENT_ADDRESSES_HEADER, clientAddresses);
   // X-Forwarded-Host above replaces Host when the client sent one; the mark keeps Host's verdict.
   markIfFromElsewhere(headers, request.headers, request.method);
-  if (path.join("/") === "owner/login") {
-    const clientIp = tunnelClientIp(request);
-    if (clientIp) {
-      headers.set(OWNER_LOGIN_TUNNEL_CLIENT_IP_HEADER, clientIp);
-    }
-  }
   return headers;
 }
 
@@ -201,12 +170,23 @@ export async function proxyReferenceRequest(
   const sourceUrl = new URL(request.url);
   const upstreamUrl = targetUrl(target, path, sourceUrl);
   const method = request.method.toUpperCase();
-  const body = method === "GET" || method === "HEAD" ? undefined : await request.arrayBuffer();
+  let body: ArrayBuffer | undefined;
+  if (method !== "GET" && method !== "HEAD") {
+    const maxBytes = maxBodyBytes(upstreamUrl.pathname, request.headers);
+    if (maxBytes > ORDINARY_BODY_MAX_BYTES) {
+      return streamToReference(request, target, upstreamUrl, maxBytes);
+    }
+    const read = await readBodyWithin(request, maxBytes);
+    if (!read) {
+      return bodyTooLargeResponse(maxBytes);
+    }
+    body = read;
+  }
 
   try {
     const upstream = await fetch(upstreamUrl, {
       body,
-      headers: buildProxyHeaders(request, sourceUrl, path),
+      headers: buildProxyHeaders(request, sourceUrl),
       method,
       redirect: "manual",
     });
@@ -218,6 +198,54 @@ export async function proxyReferenceRequest(
   } catch (error) {
     return unavailableResponse(request, target, error);
   }
+}
+
+function streamedResponse(upstream: IncomingMessage): Response {
+  const headers = new Headers();
+  for (const [name, values] of Object.entries(upstream.headersDistinct)) {
+    if (!HOP_BY_HOP_HEADERS.has(name)) {
+      for (const value of values ?? []) {
+        headers.append(name, value);
+      }
+    }
+  }
+  const status = upstream.statusCode ?? 502;
+  const empty = status === 204 || status === 304;
+  if (empty) {
+    upstream.resume();
+  }
+  return new Response(empty ? null : (Readable.toWeb(upstream) as ReadableStream<Uint8Array>), { headers, status });
+}
+
+// Passes a large body on as it arrives. fetch() is not used here because it ends
+// an exchange that has no answer after five minutes, and a large upload takes longer.
+function streamToReference(
+  request: Request,
+  target: ReferenceTarget,
+  upstreamUrl: URL,
+  maxBytes: number
+): Promise<Response> {
+  const headers = buildProxyHeaders(request, new URL(request.url));
+  const stated = statedBodyBytes(request.headers);
+  if (stated !== null) {
+    headers.set("content-length", String(stated));
+  }
+  return new Promise((resolve) => {
+    const upstream = httpRequest(upstreamUrl, { headers: Object.fromEntries(headers), method: request.method });
+    request.signal.addEventListener("abort", () => upstream.destroy());
+    upstream.on("response", (response) => resolve(streamedResponse(response)));
+    // After an answer these change nothing: the promise is settled.
+    upstream.on("error", (error) => resolve(unavailableResponse(request, target, error)));
+    streamBodyWithin(request, upstream, maxBytes).then(
+      (complete) => {
+        if (!complete) {
+          resolve(bodyTooLargeResponse(maxBytes));
+          upstream.destroy();
+        }
+      },
+      (error) => upstream.destroy(error instanceof Error ? error : new Error(String(error)))
+    );
+  });
 }
 
 const SERVICE_CHALLENGE_MAX_BYTES = 4096;
@@ -271,4 +299,17 @@ export async function proxyReferenceCatchAll(
 ): Promise<Response> {
   const { path = [] } = await context.params;
   return proxyReferenceRequest(request, target, [...prefix, ...path]);
+}
+
+/** For addresses outside the matcher of `src/proxy.ts`, which checks the Host of every other one. */
+export function proxyReferenceCatchAllForAllowedHost(
+  request: Request,
+  target: ReferenceTarget,
+  prefix: readonly string[],
+  context: CatchAllRouteContext
+): Promise<Response> {
+  if (!isAllowedConsoleRequestHost(request.headers.get("host") ?? new URL(request.url).host)) {
+    return Promise.resolve(new Response(HOST_NOT_ALLOWED, { status: 403 }));
+  }
+  return proxyReferenceCatchAll(request, target, prefix, context);
 }

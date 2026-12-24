@@ -21,7 +21,8 @@ import {
   markConnectorLifecycleUninstalled,
 } from "../server/connector-lifecycle-lock.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { startServer } from "../server/index.ts";
+import { resolveOwnerAuthLoginRateLimit, startServer } from "../server/index.ts";
+import { CLIENT_ADDRESSES_HEADER } from "../server/request-locality.ts";
 import { ownerPasswordManagedByDesktop } from "../server/owner-password-owner-set.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -1057,6 +1058,43 @@ test("owner-auth placeholder: the legitimate owner is never permanently stranded
       // at the unit level; this proves it end to end through /owner/login).
       const secondLogin = await login(asUrl, TEST_PASSWORD);
       assert.equal(secondLogin.status, 302, "owner can sign in again without hitting a stale throttle");
+    }
+  );
+});
+
+test("the sign-in limit passes over the proxies in PDPP_TRUSTED_PROXIES", async (t) => {
+  const trustedProxies = "127.0.0.1,::1,198.51.100.0/24";
+  const previous = process.env.PDPP_TRUSTED_PROXIES;
+  process.env.PDPP_TRUSTED_PROXIES = trustedProxies;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PDPP_TRUSTED_PROXIES;
+    else process.env.PDPP_TRUSTED_PROXIES = previous;
+  });
+  const fromEnvironment = resolveOwnerAuthLoginRateLimit({}, true);
+  assert.equal(fromEnvironment && fromEnvironment.trustedProxies, trustedProxies);
+
+  await withServer(
+    { ownerAuthLoginRateLimit: { max: 2, maxLocal: 50 }, ownerAuthPassword: TEST_PASSWORD, trustedProxies },
+    async ({ asUrl }) => {
+      const guess = async (visitor: string, proxy: string) => {
+        const response = await fetch(`${asUrl}/owner/login`, {
+          body: JSON.stringify({ password: "wrong" }),
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            [CLIENT_ADDRESSES_HEADER]: `${visitor}, ${proxy}`,
+          },
+          method: "POST",
+          redirect: "manual",
+        });
+        await response.text();
+        return response.status;
+      };
+      // One visitor stays one visitor whichever proxy the request came through.
+      assert.equal(await guess("203.0.113.1", "198.51.100.1"), 401);
+      assert.equal(await guess("203.0.113.1", "198.51.100.2"), 401);
+      assert.equal(await guess("203.0.113.1", "198.51.100.3"), 429);
+      assert.equal(await guess("203.0.113.2", "198.51.100.3"), 401);
     }
   );
 });

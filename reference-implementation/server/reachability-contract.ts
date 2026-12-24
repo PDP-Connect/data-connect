@@ -25,6 +25,7 @@ export interface ReachabilityEnv {
   readonly PDPP_REFERENCE_ORIGIN?: string | undefined
   readonly PDPP_TRUSTED_HOSTS?: string | undefined
   readonly PDPP_TRUSTED_PROXIES?: string | undefined
+  readonly [name: string]: string | undefined
 }
 
 export interface ReachabilityContractOverrides {
@@ -83,6 +84,8 @@ export interface ReachabilityRequestContext {
    * Absent on a request that never passed through `evaluateReachabilityRequest`.
    */
   readonly reachableFromOutside?: boolean
+  /** Whether the browser is on https (see `browserIsOnHttps`), so its cookies can be `Secure`. */
+  readonly browserOnHttps?: boolean
 }
 
 export { REACHABILITY_REQUEST_CONTEXT }
@@ -97,7 +100,7 @@ interface TrustedHostPattern {
   readonly wildcard: boolean
 }
 
-interface TrustedProxy {
+export interface TrustedProxy {
   readonly address: string
   readonly prefixLength: number
   readonly type: "ipv4" | "ipv6"
@@ -285,7 +288,7 @@ function parseTrustedProxy(rawValue: string): TrustedProxy {
   }
 }
 
-function parseTrustedProxies(rawValue: string | null): readonly TrustedProxy[] {
+export function parseTrustedProxies(rawValue: string | null): readonly TrustedProxy[] {
   if (!rawValue) {
     return []
   }
@@ -399,7 +402,10 @@ function isTrustedProxyPeer(
   req: ReachabilityRequest,
   trustedProxies: readonly TrustedProxy[]
 ): boolean {
-  const rawPeer = peerAddress(req)
+  return isTrustedProxyAddress(peerAddress(req), trustedProxies)
+}
+
+export function isTrustedProxyAddress(rawPeer: string | null, trustedProxies: readonly TrustedProxy[]): boolean {
   if (!rawPeer || trustedProxies.length === 0) {
     return false
   }
@@ -646,6 +652,41 @@ function isPrivateOrLoopbackOriginHost(hostname: string): boolean {
   }
 }
 
+const HTTPS_DEFAULT_PORT = 443
+
+function namesHttpsOrigin(request: ParsedHost, value: string): boolean {
+  const origin = URL.parse(value)
+  return (
+    origin?.protocol === "https:" &&
+    normalizeHostname(stripBrackets(origin.hostname)) === request.hostname &&
+    Number(origin.port || HTTPS_DEFAULT_PORT) === Number(request.port ?? HTTPS_DEFAULT_PORT)
+  )
+}
+
+/**
+ * Whether the browser that sent this request is on https: the request came for
+ * the server's https address, or a proxy says the browser used https. Only for
+ * choosing `Secure` on cookies in the answer to this request, where the word of
+ * any sender is enough, because the answer goes to that sender alone.
+ *
+ * Reads the headers as they arrived, so call it before
+ * `discardUntrustedForwardedHeaders`.
+ */
+export function browserIsOnHttps(
+  req: ReachabilityRequest,
+  contract: ReachabilityContract,
+  publishedOrigins: readonly string[]
+): boolean {
+  if (headerValue(req, "x-forwarded-proto")?.split(",")[0]?.trim() === "https") {
+    return true
+  }
+  const request = parseRequestHost(headerValue(req, "x-forwarded-host") ?? headerValue(req, "host"))
+  return (
+    request !== null &&
+    [contract.referenceOrigin, ...publishedOrigins].some((origin) => origin !== null && namesHttpsOrigin(request, origin))
+  )
+}
+
 /**
  * Which of the published origins of the routes this server holds the request
  * arrived for: the request host (or the forwarded host from a trusted proxy)
@@ -656,8 +697,6 @@ function isPrivateOrLoopbackOriginHost(hostname: string): boolean {
  * A configured reference origin outranks every held route, so this answers
  * null whenever one is set.
  */
-const HTTPS_DEFAULT_PORT = 443
-
 export function publishedOriginForRequest(
   req: ReachabilityRequest,
   contract: ReachabilityContract,
@@ -671,17 +710,8 @@ export function publishedOriginForRequest(
   if (!request) {
     return null
   }
-  for (const value of publishedOrigins) {
-    const origin = URL.parse(value)
-    if (
-      origin?.protocol === "https:" &&
-      normalizeHostname(stripBrackets(origin.hostname)) === request.hostname &&
-      Number(origin.port || HTTPS_DEFAULT_PORT) === Number(request.port ?? HTTPS_DEFAULT_PORT)
-    ) {
-      return origin.origin
-    }
-  }
-  return null
+  const held = publishedOrigins.find((value) => namesHttpsOrigin(request, value))
+  return held === undefined ? null : new URL(held).origin
 }
 
 export function isAllowedMcpOrigin(
@@ -781,14 +811,17 @@ export function evaluateReachabilityRequest(
 ): ReachabilityResponseDecision | null {
   const outside = reachableFromOutside()
   const provenLocal = isProvenLocalRequest(req, outside)
+  const origins = publishedOrigins?.() ?? []
+  const browserOnHttps = browserIsOnHttps(req, contract, origins)
   discardUntrustedForwardedHeaders(req, contract)
-  const publishedOrigin = publishedOrigins ? publishedOriginForRequest(req, contract, publishedOrigins()) : null
+  const publishedOrigin = publishedOriginForRequest(req, contract, origins)
   attachReachabilityRequestContext(req, {
     hosted,
     referenceOrigin: contract.referenceOrigin,
     provenLocal,
     publishedOrigin,
     reachableFromOutside: outside,
+    browserOnHttps,
   })
   if (hosted && !publishedOrigin && !isAllowedRequestHost(req, contract)) {
     return {

@@ -1302,7 +1302,9 @@ CREATE TABLE IF NOT EXISTS people (
   sign_in_help_revision      INTEGER NOT NULL DEFAULT 0,
   sign_in_help_notice_link_id TEXT,
   sign_in_help_device_hash   TEXT,
-  sign_in_help_origin        TEXT
+  sign_in_help_origin        TEXT,
+  -- Goes up when the person signs browsers out. The marks of known browsers (known-browser.ts) are bound to it.
+  known_browser_revision     INTEGER NOT NULL DEFAULT 0
 );
 
 -- A pause has no deletion date. Removal starts the seven-day retention window.
@@ -7460,6 +7462,7 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   );
   addColumnIfMissing(raw, "people", "sign_in_help_device_hash", "TEXT");
   addColumnIfMissing(raw, "people", "sign_in_help_origin", "TEXT");
+  addColumnIfMissing(raw, "people", "known_browser_revision", "INTEGER NOT NULL DEFAULT 0");
   // Existing names: the install owner's placeholder is the default (the person the install was adopted with, or
   // before adoption its earliest person, while still called "Admin"). A person with no password of their own who
   // signs in through a service was made by an invitation, whose name an admin typed ('invite'). Everyone else is

@@ -594,6 +594,10 @@ export interface PeopleStore {
 	 * person's sessions and owner tokens in the same transaction.
 	 */
 	recoverPassword: (input: RecoverPasswordInput) => Promise<boolean>;
+	/** Whether this is the recovery code of this person, who can still act. It uses nothing up. Nobody (null) is looked up too. */
+	holdsRecoveryCode: (person: PersonRecord | null, recoveryCodeHash: string) => Promise<boolean>;
+	/** Uses up this person's recovery code and changes nothing else. False when it is not theirs, or already used. */
+	spendRecoveryCode: (person: PersonRecord, recoveryCodeHash: string) => Promise<boolean>;
 	/**
 	 * Runs `body` in one transaction that excludes every other writer of the
 	 * tables the operation reads (PostgreSQL: table locks; SQLite: the database
@@ -1627,6 +1631,20 @@ export function createPeopleStore(): PeopleStore {
 					return true;
 				})
 				.immediate();
+		},
+		async holdsRecoveryCode(person, recoveryCodeHash) {
+			const row = await first(
+				`SELECT 1 AS found FROM people WHERE person_id = ? AND recovery_code_hash = ? AND ${ACTIVE_PERSON}`,
+				[person?.personId ?? "", recoveryCodeHash],
+			);
+			return row !== undefined;
+		},
+		async spendRecoveryCode(person, recoveryCodeHash) {
+			const spent = await run(
+				`UPDATE people SET recovery_code_hash = NULL WHERE person_id = ? AND recovery_code_hash = ? AND ${ACTIVE_PERSON}`,
+				[person.personId, recoveryCodeHash],
+			);
+			return spent === 1;
 		},
 		async withPeopleWriteFence(lockTables, body) {
 			if (isPostgresStorageBackend()) {

@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { startServer } from "../server/index.ts";
 import {
   createOwnerPasswordVerifier,
   OWNER_PASSWORD_MIN_LENGTH,
@@ -22,7 +25,9 @@ import {
   setOwnerPassword,
 } from "../server/stores/owner-password-verifier-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
+import { closeTestServer } from "./helpers/close-test-server.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { Browser } from "./helpers/people/browser.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -203,3 +208,115 @@ test(
     });
   }
 );
+
+/*
+ * An owner whose password is in the server's settings (`PDPP_OWNER_PASSWORD`)
+ * always has a way in: a one-time code from the server's own command line. The
+ * whole walk runs here: sign-in is limited, the owner changes the setting and
+ * starts the server again, sign-in is limited again, and the code still works.
+ */
+const LIMIT = { max: 2, maxLocal: 6 };
+const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
+const FIRST = "the first password in the settings";
+const SECOND = "the second password in the settings";
+const WRONG_CODE = "AAAA-AAAA-AAAA-AAAA-AAAA";
+let visitors = 0;
+
+/** `pdpp reset-owner-password` in a process of its own, on the running server's storage. */
+function resetCommand(environment: Record<string, string>): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      process.execPath,
+      ["--import", "tsx", join(PACKAGE, "cli", "index.ts"), "reset-owner-password"],
+      { cwd: PACKAGE, env: { ...process.env, ...environment } },
+      (error, stdout, stderr) => (error ? reject(new Error(`${stdout}${stderr}`)) : resolve(stdout))
+    );
+  });
+}
+
+async function walk(t: TestContext, databaseUrl: string | null): Promise<void> {
+  const directory = await mkdtemp(join(tmpdir(), "pdpp-environment-owner-"));
+  const dataDirectory = process.env.PDPP_DATA_DIR;
+  process.env.PDPP_DATA_DIR = directory;
+  const dbPath = databaseUrl ? ":memory:" : join(directory, "owner.sqlite");
+  let server: Awaited<ReturnType<typeof startServer>> | null = null;
+  const stop = async () => {
+    if (server) await closeTestServer(server);
+    server = null;
+    await closePostgresStorage();
+    closeDb();
+  };
+  t.after(async () => {
+    await stop();
+    if (dataDirectory === undefined) delete process.env.PDPP_DATA_DIR;
+    else process.env.PDPP_DATA_DIR = dataDirectory;
+    await rm(directory, { force: true, recursive: true });
+  });
+  const start = async (password: string) => {
+    server = await startServer({
+      asPort: 0,
+      dbPath,
+      ownerAuthLoginRateLimit: LIMIT,
+      ownerAuthPassword: password,
+      quiet: true,
+      rsPort: 0,
+      storageBackend: databaseUrl ? "postgres" : "sqlite",
+      ...(databaseUrl ? { databaseUrl } : {}),
+    });
+    return `http://localhost:${server.asPort}`;
+  };
+  const newBrowser = (asUrl: string, marks: Iterable<readonly [string, string]> = []) => {
+    visitors += 1;
+    return new Browser(asUrl, `203.0.113.${visitors}`, marks);
+  };
+  /** Tries from new visitors, until the server refuses one it never saw before. */
+  const exhaust = async (attempt: () => Promise<number>) => {
+    for (let n = 0; n <= LIMIT.maxLocal; n += 1) if ((await attempt()) === 429) return;
+    assert.fail("the total was never used up");
+  };
+
+  let asUrl = await start(FIRST);
+  const known = newBrowser(asUrl);
+  assert.equal(await known.signIn("", FIRST), 302);
+  await exhaust(() => newBrowser(asUrl).signIn("", "wrong"));
+  assert.equal(await newBrowser(asUrl, known.marks).signIn("", FIRST), 302, "a known browser still signs in");
+
+  // The owner changes the setting and starts the server again. That ends the marks.
+  await stop();
+  asUrl = await start(SECOND);
+  await exhaust(() => newBrowser(asUrl).signIn("", "wrong"));
+  assert.equal(await newBrowser(asUrl, known.marks).signIn("", SECOND), 429);
+  const recover = async (browser: Browser, recoveryCode: string) => await browser.send("/owner/recover", { recoveryCode });
+  await exhaust(async () => (await recover(newBrowser(asUrl), WRONG_CODE)).status);
+
+  const printed = await resetCommand({
+    DATABASE_URL: "",
+    PDPP_DATABASE_URL: databaseUrl ?? "",
+    PDPP_DB_PATH: databaseUrl ? "" : dbPath,
+    PDPP_OWNER_PASSWORD: SECOND,
+  });
+  const code = /One-time code: (\S+)/u.exec(printed)?.[1] ?? "";
+  assert.ok(code, printed);
+
+  const owner = newBrowser(asUrl);
+  const used = await recover(owner, code);
+  assert.equal(used.status, 200);
+  assert.deepEqual(used.body, { object: "owner_recovery_sign_in" });
+  assert.equal((await owner.send("/owner/sessions")).status, 401, "the code signs nobody in");
+  assert.equal(await owner.signIn("", FIRST), 401, "and changes no password");
+  assert.equal(await owner.signIn("", SECOND), 302);
+  assert.equal(await newBrowser(asUrl).signIn("", SECOND), 429, "control: sign-in is still limited for others");
+  assert.equal((await recover(newBrowser(asUrl), code)).status, 429, "a code works once");
+}
+
+test("an owner whose password is in the settings signs in with a one-time code while sign-in is limited (SQLite)", { skip: TEST_POSTGRES_URL !== null }, async (t) => {
+  await walk(t, null);
+});
+
+test("an owner whose password is in the settings signs in with a one-time code while sign-in is limited (PostgreSQL)", { skip: TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async (t) => {
+  assert.ok(TEST_POSTGRES_URL);
+  await withTemporaryPostgresDatabase(
+    { closeConnections: closePostgresStorage, connectionString: TEST_POSTGRES_URL, databaseName: `pdpp_test_environment_owner_${crypto.randomBytes(4).toString("hex")}_1` },
+    async (databaseUrl) => await walk(t, databaseUrl)
+  );
+});

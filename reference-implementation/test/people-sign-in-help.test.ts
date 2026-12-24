@@ -216,6 +216,13 @@ test("a link sets B's new password once, ends B's sessions and tokens, and gives
 	assert.equal(used.status, 200);
 	assert.equal(used.body?.signInName, SIGN_IN_NAMES.B);
 	assert.deepEqual(used.cookies.filter((cookie) => cookie.startsWith(`${OWNER_SESSION_COOKIE_NAME}=`)), [], "using the link signs nobody in");
+	// The new password ended the marks of B's browsers. This browser has one again, and it is good: no other is given.
+	const marks = (cookies: string[]) => [...new Set(cookies.filter((cookie) => cookie.startsWith("pdpp_known_browser_")).map((cookie) => cookie.split(";", 1)[0]))];
+	assert.equal(marks(used.cookies).length, 1);
+	const accountView = async (cookie: string) => marks((await call(cookie, "/owner/sessions?view=account")).cookies).length;
+	const signedIn = await signInB();
+	assert.equal(await accountView(signedIn), 1, "control: a browser without a mark is given one");
+	assert.equal(await accountView(`${signedIn}; ${marks(used.cookies)[0]}`), 0);
 
 	const again = await spendLink(token);
 	assert.equal(again.status, 404, "a used link is refused");
@@ -438,8 +445,8 @@ test("an expired link is refused, and a backup restore cancels an unused one", a
 test("with several people, the Forgot password page lists every way back in", async () => {
 	const page = await fetch(`${world.asUrl}/owner/recover`, { headers: { Accept: "text/html" } });
 	const html = await page.text();
-	// Nobody here was given a recovery code, so that way is not offered (#1404: only to someone who has one).
-	assert.ok(!html.includes("Use your recovery code"), "no recovery-code way without a code holder");
+	// Nobody here was given a recovery code. Anyone can open this page, so it does not tell that.
+	assert.ok(html.includes("Use your recovery code"), "the recovery-code way is there without a code holder too");
 	// Every way's heading is drawn the same size: a bare <h2> is larger than the others (sweep row 11).
 	const headings = [...html.matchAll(/<h2([^>]*)>([^<]*)<\/h2>/gu)].map((match) => `${match[1]?.trim()}|${match[2]}`);
 	assert.ok(headings.includes('class="pdpp-heading"|Ask an admin'), `the admin way is a sized heading: ${headings.join(", ")}`);

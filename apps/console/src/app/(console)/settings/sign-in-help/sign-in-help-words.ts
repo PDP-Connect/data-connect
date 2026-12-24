@@ -47,7 +47,10 @@ export function helpOnSentences({ hasRecoveryCode }: { readonly hasRecoveryCode:
 export function settingOn(state: { readonly hasRecoveryCode: boolean }): string {
   return `On. ${helpOnSentences(state)}`;
 }
-export const SETTING_OFF = "Off. Only your recovery code, or a device that is still signed in, gets you back in.";
+/** Names the recovery code only once the person has one: many servers never offer it. */
+export function settingOff({ hasRecoveryCode }: { readonly hasRecoveryCode: boolean }): string {
+  return hasRecoveryCode ? "Off. Only your recovery code, or a device that is still signed in, gets you back in." : "Off.";
+}
 /** Under the switch while it is off. */
 export const SETTING_OFF_DETAIL =
   "If you lose your password, an admin can make a one-use link that lets you choose a new one. The link works only in this browser, for whoever is using it. Turn this on only in a browser that is yours alone.";

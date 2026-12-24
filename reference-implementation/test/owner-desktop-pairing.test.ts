@@ -390,7 +390,7 @@ test("desktop pairing: redeem rejects a malformed body with 400 invalid_request"
   });
 });
 
-test("desktop pairing: bad codes are throttled with a JSON 429 and Retry-After; a good code clears it", async () => {
+test("desktop pairing: bad codes are throttled with a JSON 429 and Retry-After; a good code uses up no try", async () => {
   await withServer(
     {
       ownerAuthLoginRateLimit: { max: 3, maxLocal: 3, windowMs: 60_000 },
@@ -402,7 +402,7 @@ test("desktop pairing: bad codes are throttled with a JSON 429 and Retry-After; 
       const { body: pairing } = await createPairing(asUrl, cookie);
       assert.equal((await redeem(asUrl, { code: "AAAA-AAAA-AAAA" })).status, 401);
       assert.equal((await redeem(asUrl, { code: pairing.code })).status, 200, "the right code still works");
-      for (let i = 0; i < 3; i++) assert.equal((await redeem(asUrl, { code: "AAAA-AAAA-AAAA" })).status, 401);
+      for (let i = 0; i < 2; i++) assert.equal((await redeem(asUrl, { code: "AAAA-AAAA-AAAA" })).status, 401);
       const throttled = await redeem(asUrl, { code: "AAAA-AAAA-AAAA" });
       assert.equal(throttled.status, 429);
       assert.ok(Number(throttled.retryAfter) > 0);

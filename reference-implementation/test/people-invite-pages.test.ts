@@ -86,7 +86,7 @@ test("the hosted sign-in page for several people explains recovery inline", asyn
   assert.doesNotMatch(html, /whoever installed DataConnect|Change it there/u);
 });
 
-test("the Forgot password? page lists the recovery code, then what is lost, and no way it cannot do", async () => {
+test("the Forgot password? page lists the recovery code, then the server's own way, and no way it cannot do", async () => {
   const page = browser();
   const response = await page.send("/owner/recover");
   assert.equal(response.status, 200);
@@ -97,7 +97,7 @@ test("the Forgot password? page lists the recovery code, then what is lost, and 
   assert.doesNotMatch(html, /choose Change password|If you still have a device signed in/u);
   const device = html.indexOf("A device that is still signed in keeps working.");
   const code = html.indexOf("Use your recovery code");
-  const lost = html.indexOf("If you can’t get back in");
+  const lost = html.indexOf("If you run this server");
   assert.ok(device > -1 && code > device && lost > code, "the ways come in that order");
   assert.match(html, /<label for="r-code">Recovery code<\/label>/u);
   // The recovery-code way, as ruled: what to do above the form, the new password's rule under its field, and what a
@@ -106,8 +106,8 @@ test("the Forgot password? page lists the recovery code, then what is lost, and 
   const field = html.indexOf('id="r-pw"');
   const rule = html.indexOf('<span id="r-pw-hint">At least 15 characters.</span>');
   const effect = html.indexOf("This signs you out on every device and ends access for your scripts and tools. Apps you approved keep their access; you can end that under Apps.");
-  const button = html.indexOf(">Set new password</button>");
-  assert.ok(instruction > code && rule > instruction && effect > rule && button > effect && lost > button, "instruction, rule, effect, button, what is lost");
+  const button = html.indexOf(">Continue</button>");
+  assert.ok(instruction > code && rule > instruction && effect > rule && button > effect && lost > button, "instruction, rule, effect, button, the server's own way");
   assert.ok(field > instruction && field < rule, "the rule is under the new password");
   assert.equal(html.match(/every device/gu)?.length, 1, "what a reset does is said once");
   assert.equal(html.match(/Enter (?:your|the) recovery code/gu)?.length, 1, "the recovery code is asked for once");
@@ -120,16 +120,13 @@ test("the Forgot password? page lists the recovery code, then what is lost, and 
   };
   assert.equal(describedBy(/<input id="r-pw"[^>]*>/u), "At least 15 characters.");
   assert.equal(
-    describedBy(/<button type="submit"[^>]*>Set new password<\/button>/u),
+    describedBy(/<button type="submit"[^>]*>Continue<\/button>/u),
     "This signs you out on every device and ends access for your scripts and tools. Apps you approved keep their access; you can end that under Apps.",
   );
-  assert.match(html, /<details class="hosted-ui-details"><summary>If you can’t get back in<\/summary>/u);
-  // The server's own guide has a way back for an admin, so the page names that before it says what is lost.
-  assert.match(
-    html,
-    /<p class="pdpp-body">Ask the person who runs this server first\. If you are an admin, they can set a new password for you there\. Your records, connections and app approvals stay\.<\/p><p class="pdpp-body">If that is not possible: Your records, connections and app approvals here can’t be reached again\./u,
-  );
-  assert.match(html, /Your records, connections and app approvals here can’t be reached again\. Sources you connect again will bring back what those services still keep\. Files you uploaded and history a service no longer keeps are gone\./u);
+  // The admin's password is in the server's settings and B's is kept here: one form takes both kinds of code.
+  assert.match(html, /If your password is set where DataConnect was installed, enter the one-time code from there and leave the new password empty\./u);
+  assert.doesNotMatch(html, /<input id="r-pw"[^>]* required/u);
+  assert.doesNotMatch(html, /can’t be reached again/u, "the server can always give a way back in");
   // The recovery code is the only way this page can submit. Admin help requires an admin to send a link.
   assert.doesNotMatch(html, /Sign in with/u);
   const forms = html.match(/<form\b[^>]*>/gu) ?? [];
@@ -155,7 +152,7 @@ test("a wrong recovery code shows the same page with the words and the error", a
   const after = await failed.text();
   assert.match(after, /That recovery code did not work\./u);
   assert.match(after, /<h1[^>]*>Forgot password\?<\/h1>/u);
-  assert.match(after, /If you can’t get back in/u);
+  assert.match(after, /If you run this server/u);
 });
 
 test("the rendered sign-in form signs a person in, and a form with the wrong field name gets the 403", async () => {
