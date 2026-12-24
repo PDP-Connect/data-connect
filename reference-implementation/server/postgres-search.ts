@@ -1272,7 +1272,7 @@ async function insertSemanticRows(
  * (`applySemanticEntriesWithClient`/`applySemanticEntriesSync` in
  * search-semantic.ts) — that caller already owns a version-gated
  * transaction around this call, so no per-row check happens here. Backfill
- * (`rebuildSemanticIndexForStream`) MUST use `postgresSemanticIndexInsertManyGuarded`
+ * (`indexChangedSemanticRecords`) MUST use `postgresSemanticIndexInsertManyGuarded`
  * instead, since it has no such enclosing transaction of its own and reads
  * each row on its own schedule, well before this insert runs.
  */
@@ -1290,7 +1290,7 @@ export function postgresSemanticIndexInsertMany({
 
 /**
  * Version-guarded semantic insert for the BACKFILL path
- * (`rebuildSemanticIndexForStream`). Every `entries[]` row MUST carry the
+ * (`indexChangedSemanticRecords`). Every `entries[]` row MUST carry the
  * `records.version` its source text was read at (a backfill page read,
  * taken well before this insert runs, with embedding computed in between —
  * unlocked). Re-checks that version is STILL current and the row still
@@ -1479,7 +1479,7 @@ export async function postgresSemanticIndexDeleteWithClient(
  * pathological anyway is cancelled by Postgres instead of holding a
  * connection open indefinitely.
  *
- * Already chunked by construction: the caller (`rebuildSemanticIndexForStream`)
+ * Already chunked by construction: the caller (`indexChangedSemanticRecords`)
  * pages 500 rows at a time and each page is its own statement, so no
  * transaction spans pages and the keyset cursor only advances past a page
  * that committed.

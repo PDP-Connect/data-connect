@@ -272,6 +272,20 @@ if (POSTGRES_URL) {
         max_version BIGINT NOT NULL DEFAULT 0,
         PRIMARY KEY(connector_instance_id, stream)
       );
+      CREATE TABLE IF NOT EXISTS search_index_dirty (
+        connector_instance_id TEXT NOT NULL,
+        connector_id TEXT NOT NULL,
+        stream TEXT NOT NULL,
+        dirty INTEGER NOT NULL DEFAULT 1,
+        needs_full_check INTEGER NOT NULL DEFAULT 0,
+        full_check_revision BIGINT NOT NULL DEFAULT 0,
+        marked_at TEXT NOT NULL,
+        revision BIGINT NOT NULL DEFAULT 0,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at TEXT,
+        operator_parked INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(connector_instance_id, stream)
+      );
     `);
   }
 
@@ -305,6 +319,7 @@ if (POSTGRES_URL) {
       await pool.query("DELETE FROM record_changes WHERE connector_instance_id = $1", [connectorInstanceId]);
       await pool.query("DELETE FROM records WHERE connector_instance_id = $1", [connectorInstanceId]);
       await pool.query("DELETE FROM version_counter WHERE connector_instance_id = $1", [connectorInstanceId]);
+      await pool.query("DELETE FROM search_index_dirty WHERE connector_instance_id = $1", [connectorInstanceId]);
       await pool.end();
     }
   }

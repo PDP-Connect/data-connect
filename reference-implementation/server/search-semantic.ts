@@ -355,7 +355,7 @@ interface SemanticIndexEntry {
   vector: SemanticVector;
   /**
    * The `records.version` this entry's source text was read at — set only
-   * by the backfill path (`rebuildSemanticIndexForStream`), which re-checks
+   * by the backfill path (`indexChangedSemanticRecords`), which re-checks
    * it immediately before writing so a row a concurrent delete/newer-write
    * has since superseded is skipped rather than resurrected/overwritten.
    * Unset (undefined) for the live per-record ingest CAS path, which is

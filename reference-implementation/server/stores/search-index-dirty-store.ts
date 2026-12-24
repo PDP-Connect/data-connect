@@ -85,7 +85,7 @@ export async function markSearchIndexDirtyPostgres(
   // not marked_at, is the reconcile clear's CAS token.
   await client.query(
     `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check, full_check_revision)
-     VALUES ($1, $2, $3, 1, $4, 1, 0, $5, $5)
+     VALUES ($1, $2, $3, 1, $4, 1, 0, $5::integer, $5::integer)
      ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
        connector_id = excluded.connector_id,
        dirty = 1,

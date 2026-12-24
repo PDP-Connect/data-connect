@@ -142,7 +142,7 @@ test("semantic backfill does NOT hold one instance fence through the whole rebui
   // severely in production — several connector instances' rebuilds could
   // occupy the whole GLOBAL admission pool for that duration, starving
   // completely unrelated live ingest. The fence now covers ONLY each page's
-  // bounded, version-CAS'd durable write (see rebuildSemanticIndexForStream),
+  // bounded, version-CAS'd durable write (see indexChangedSemanticRecords),
   // never the scan or the embedding call. This test proves a same-instance
   // write is free to proceed WHILE an embed for that same instance is still
   // in flight (the opposite of the old "A stays fenced until its later
@@ -317,7 +317,7 @@ test("direct ingest queued before semantic backfill is repaired by the later per
 // loop just re-observes the same saturation and eventually times out too.
 // The only fix that passes this is shrinking what a rebuild holds the
 // fence for down to O(one page's durable write) — see
-// rebuildSemanticIndexForStream in search-semantic.ts and
+// indexChangedSemanticRecords in search-semantic.ts and
 // rebuildLexicalIndexForStream in search.ts, both of which now hold
 // withConnectorInstanceWrite only around their own bounded write, never
 // across the scan/embed phase a "long rebuild" spends most of its time in.

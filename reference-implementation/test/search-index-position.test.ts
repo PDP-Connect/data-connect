@@ -148,7 +148,7 @@ for (const [step, stopAt, pagesLeft] of [
       assert.equal(count(seen, "before-progress-upsert"), 0, "no pass from the first record");
       assert.ok(count(seen, "after-page-publish") <= pagesLeft, seen.join());
       assert.equal(finishedFields(), '["prose","subject"]');
-      assert.equal(store.entries(INSTANCE).length, 12);
+      assert.equal((await store.entries(INSTANCE)).length, 12);
       assert.equal(await queuedScope(INSTANCE), undefined);
     });
   });
@@ -193,6 +193,6 @@ test("a record saved at the end of a rebuild does not cost the rebuild", options
     assert.equal(begun, 1);
     assert.equal(finishedFields(), '["prose"]');
     assert.equal(await queuedScope(INSTANCE), undefined);
-    assert.equal(store.entries(INSTANCE).length, 10, "one entry for each record");
+    assert.equal((await store.entries(INSTANCE)).length, 10, "one entry for each record");
   });
 });
