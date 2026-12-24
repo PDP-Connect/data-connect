@@ -707,6 +707,7 @@ fn run_supervisor(
 ) {
     let mut restart_count = 0;
     let mut readiness_reported = false;
+    let mut previous_exit = PREVIOUS_EXIT_OTHER;
 
     // A dead leader can still own live descendants. Revoke the durable
     // lease only after cleanup has confirmed the entire process tree exited.
@@ -746,7 +747,7 @@ fn run_supervisor(
         }
 
         emit(&spec, &sink, LifecycleState::Starting);
-        let spawned = match spawn_process(&spec, port) {
+        let spawned = match spawn_process(&spec, port, previous_exit) {
             Ok(spawned) => spawned,
             Err(error) => {
                 if !schedule_restart(
@@ -800,12 +801,14 @@ fn run_supervisor(
                     readiness_reported = true;
                 }
                 if monitor_ready_process(&spec, &state, &sink, &mut restart_count) {
+                    previous_exit = PREVIOUS_EXIT_SELF;
                     continue;
                 }
                 state.finish();
                 return;
             }
             ReadinessOutcome::Exited(status) => {
+                previous_exit = PREVIOUS_EXIT_SELF;
                 if let Err(error) = stop_current_child(&spec, &state) {
                     let _ = ready_sender.send(Err(format!("failed to clean up {}: {error}", spec.label)));
                     log::error!("[{}] failed to clean up exited process tree: {error}", spec.label);
@@ -824,6 +827,7 @@ fn run_supervisor(
                 format!("{} exited before readiness ({status})", spec.label)
             }
             ReadinessOutcome::Failed(message) => {
+                previous_exit = PREVIOUS_EXIT_OTHER;
                 log::error!("[{}] {}", spec.label, message);
                 match stop_current_child(&spec, &state) {
                     Ok(Some(status)) => emit(
@@ -992,6 +996,15 @@ struct SpawnedProcess {
 /// stdin reaches EOF. `scripts/parent-lifeline.mjs` reads it.
 const PARENT_LIFELINE_ENV: &str = "PDPP_PARENT_LIFELINE";
 const PARENT_LIFELINE_STDIN: &str = "stdin";
+
+/// Tells a sidecar how the one before it ended. The server uses it to tell a
+/// crash from a close, and holds back the source whose sync crashed it.
+const PREVIOUS_EXIT_ENV: &str = "PDPP_PREVIOUS_EXIT";
+/// It ended while the app still wanted it running.
+const PREVIOUS_EXIT_SELF: &str = "self";
+/// Anything else: the app stopped it, or this is the first start since the
+/// app opened and nothing here saw how the last one ended.
+const PREVIOUS_EXIT_OTHER: &str = "other";
 
 const OUTPUT_TAIL_LINES: usize = 40;
 const OUTPUT_LINE_MAX_BYTES: usize = 8 * 1024;
@@ -1351,7 +1364,11 @@ fn read_bounded_output_line(reader: &mut impl BufRead) -> io::Result<Option<Stri
     }
 }
 
-fn spawn_process(spec: &ProcessSpec, port: u16) -> Result<SpawnedProcess, SupervisorError> {
+fn spawn_process(
+    spec: &ProcessSpec,
+    port: u16,
+    previous_exit: &str,
+) -> Result<SpawnedProcess, SupervisorError> {
     let mut command = Command::new(&spec.program);
     command
         .args(&spec.args)
@@ -1384,6 +1401,7 @@ fn spawn_process(spec: &ProcessSpec, port: u16) -> Result<SpawnedProcess, Superv
     // After the loop, so it is set whether or not the environment is cleared
     // and cannot be overridden by the spec.
     command.env(PARENT_LIFELINE_ENV, PARENT_LIFELINE_STDIN);
+    command.env(PREVIOUS_EXIT_ENV, previous_exit);
 
     #[cfg(unix)]
     if spec.process_group {
@@ -2351,7 +2369,7 @@ mod tests {
         );
         spec.process_group = false;
         let state = SupervisorState::new();
-        let spawned = spawn_process(&spec, 0).unwrap();
+        let spawned = spawn_process(&spec, 0, PREVIOUS_EXIT_OTHER).unwrap();
         state.child.lock().unwrap().replace(spawned.child);
 
         let ReadinessOutcome::Exited(status) =
@@ -2436,7 +2454,7 @@ process.stdin.resume();"#,
             OsString::from(PARENT_LIFELINE_ENV),
             OsString::from("disabled"),
         );
-        let mut spawned = spawn_process(&spec, 0).unwrap();
+        let mut spawned = spawn_process(&spec, 0, PREVIOUS_EXIT_OTHER).unwrap();
 
         let first_line = spawned
             .stdout_lines
@@ -2471,7 +2489,7 @@ process.stdin.resume();"#,
             },
         );
         spec.process_group = false;
-        let mut spawned = spawn_process(&spec, 0).unwrap();
+        let mut spawned = spawn_process(&spec, 0, PREVIOUS_EXIT_OTHER).unwrap();
         spawned
             .stdout_lines
             .recv_timeout(Duration::from_secs(10))
@@ -2621,7 +2639,7 @@ process.exit(23);"#,
         );
         spec.process_group = false;
         let state = SupervisorState::new();
-        let spawned = spawn_process(&spec, 0).unwrap();
+        let spawned = spawn_process(&spec, 0, PREVIOUS_EXIT_OTHER).unwrap();
         state.child.lock().unwrap().replace(spawned.child);
         let ReadinessOutcome::Exited(status) =
             wait_for_readiness(&spec.readiness, 0, &state, &spawned.stdout_lines)
@@ -3352,6 +3370,55 @@ if (!fs.existsSync(identity)) {{
     }
 
     #[test]
+    fn each_start_says_whether_the_last_child_ended_by_itself() {
+        let report = NamedTempFile::new().unwrap();
+        // Ends before it is ready, hangs until the app stops it, ends after
+        // it was ready, then stays up until the app closes.
+        let script = node_script(&format!(
+            r#"const fs = require('node:fs');
+const report = {:?};
+fs.appendFileSync(report, process.env.PDPP_PREVIOUS_EXIT + '\n');
+const start = fs.readFileSync(report, 'utf8').split('\n').length - 1;
+if (start === 1) process.exit(3);
+if (start !== 2) console.log('READY');
+if (start === 3) setTimeout(() => process.exit(4), 50);
+setInterval(() => {{}}, 1000);
+"#,
+            report.path().to_string_lossy()
+        ));
+        let sink = Arc::new(RecordingSink::default());
+        let mut spec = base_spec(
+            script.path(),
+            Readiness::StdoutMarker {
+                marker: "READY".to_string(),
+                deadline: Duration::from_secs(2),
+            },
+        );
+        spec.restart = RestartPolicy::Bounded {
+            max: 5,
+            backoff: Duration::from_millis(20),
+        };
+        let handle = Supervisor::new(spec, ArcSink(Arc::clone(&sink)))
+            .start()
+            .unwrap();
+        let starts = || fs::read_to_string(report.path()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline
+            && states(&sink)
+                .iter()
+                .filter(|event| matches!(event, LifecycleState::Ready))
+                .count()
+                < 2
+        {
+            thread::sleep(Duration::from_millis(20));
+        }
+        handle.stop().unwrap();
+
+        // The app stopped the last one itself, so nothing started after it.
+        assert_eq!(starts(), "other\nself\nother\nself\n");
+    }
+
+    #[test]
     fn bounded_restart_recovers_after_one_real_child_crash() {
         let marker = NamedTempFile::new().unwrap();
         fs::remove_file(marker.path()).unwrap();
@@ -3546,7 +3613,14 @@ setInterval(() => {}, 1000);
         let object = environment.as_object().unwrap();
         for key in object.keys() {
             assert!(
-                ["ALLOWED", "PORT", "REPORT_PATH", PARENT_LIFELINE_ENV].contains(&key.as_str())
+                [
+                    "ALLOWED",
+                    "PORT",
+                    "REPORT_PATH",
+                    PARENT_LIFELINE_ENV,
+                    PREVIOUS_EXIT_ENV
+                ]
+                .contains(&key.as_str())
                     || is_windows_runtime_environment_key(OsStr::new(key)),
                 "unexpected child environment variable: {key}"
             );
