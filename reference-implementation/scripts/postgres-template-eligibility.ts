@@ -70,6 +70,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Run-summary reads of seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
   "test/run-ingest-wait-fact.test.ts",
   "test/run-records-not-updated.test.ts",
+  "test/orphaned-record-check.test.ts",
   // Checks the limits a write sets on its connection; Postgres is a fixture, not the schema-bootstrap subject.
   "test/postgres-transaction-write-hold.test.ts",
   "test/web-push-key-config-postgres.test.ts",

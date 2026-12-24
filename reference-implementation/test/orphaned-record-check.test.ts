@@ -21,7 +21,13 @@ import test from "node:test";
 import { systemScope } from "../server/person-scope.ts";
 import { checkOrphanedRecordsAtBoot, findOrphanedRecords } from "../lib/orphaned-record-check.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 // The owner-facing consequence the strand message must state — not merely a
 // count, which would leave a reader unaware the data is unreachable.
@@ -212,4 +218,58 @@ test("the boot log lists the affected connectors, deduped, alongside the capped 
       "each itemised group carries its connector too"
     );
   });
+});
+
+test("PostgreSQL reports the same, and nothing for a source whose records are all deleted", {
+  skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
+}, async () => {
+  assert.ok(POSTGRES_URL);
+  await withTemporaryPostgresDatabase(
+    { closeConnections: closePostgresStorage, connectionString: POSTGRES_URL, databaseName: `pdpp_test_orphans_${process.pid}` },
+    async (databaseUrl) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      const empty = await findOrphanedRecords(systemScope("test"));
+      assert.deepEqual(empty, { groups: [], orphanedInstanceCount: 0, orphanedRecordCount: 0, truncated: false });
+
+      await postgresQuery(
+        "INSERT INTO connectors (connector_id, manifest, created_at) VALUES ('gmail', '{}', '2026-08-01T00:00:00.000Z')"
+      );
+      await postgresQuery(
+        `INSERT INTO connector_instances
+           (connector_instance_id, owner_subject_id, connector_id, display_name, status,
+            source_kind, source_binding_key, source_binding_json, created_at, updated_at)
+         VALUES ('cin_live', 'owner_test', 'gmail', 'gmail', 'active', 'account', 'account:cin_live',
+                 '{"kind":"account"}', '2026-08-01T00:00:00.000Z', '2026-08-01T00:00:00.000Z')`
+      );
+      const records: [string, string, string, string, boolean][] = [
+        ["cin_a_deleted", "gmail", "messages", "k1", true],
+        ["cin_gone", "amazon", "orders", "k1", false],
+        ["cin_gone", "amazon", "orders", "k2", false],
+        ["cin_gone", "amazon", "order_items", "k3", false],
+        ["cin_gone", "amazon", "orders", "k4", true],
+        ["cin_live", "gmail", "messages", "k1", false],
+        ["cin_mixed", "amazon", "orders", "k1", false],
+        ["cin_mixed", "gmail", "messages", "k2", false],
+        ["cin_z_deleted", "gmail", "messages", "k1", true],
+      ];
+      for (const [instance, connector, stream, key, deleted] of records) {
+        await postgresQuery(
+          `INSERT INTO records
+             (connector_id, connector_instance_id, stream, record_key, primary_key_text, record_json, emitted_at, semantic_time, version, deleted)
+           VALUES ($1, $2, $3, $4, $4, '{}', '2026-08-01T00:00:00.000Z', '', 1, $5)`,
+          [connector, instance, stream, key, deleted]
+        );
+      }
+      assert.deepEqual(await findOrphanedRecords(systemScope("test")), {
+        groups: [
+          { connectorId: "amazon", connectorInstanceId: "cin_gone", liveRecords: 3, streams: 2 },
+          { connectorId: "mixed", connectorInstanceId: "cin_mixed", liveRecords: 2, streams: 2 },
+        ],
+        orphanedInstanceCount: 2,
+        orphanedRecordCount: 5,
+        truncated: false,
+      });
+      assert.equal((await findOrphanedRecords(systemScope("test"), 1)).truncated, true);
+    }
+  );
 });

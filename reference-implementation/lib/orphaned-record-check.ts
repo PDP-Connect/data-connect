@@ -115,34 +115,45 @@ GROUP BY r.connector_instance_id
 ORDER BY live_records DESC, r.connector_instance_id ASC
 LIMIT ?`;
 
-// Postgres shape differs from SQLite's deliberately, for cost. The natural
-// `LEFT JOIN ... GROUP BY` over `records` makes the planner hash-anti-join and
-// then SORT every live row: measured at 49s on a real 5.6M-row instance, which
-// would stall boot (this check runs before HTTP routes mount). Resolving the
-// tiny DISTINCT orphan-id set FIRST, then aggregating per id through
-// `idx_pg_records_canonical_count (connector_instance_id, deleted, stream)`,
-// reads the same numbers in ~5s because the per-id aggregates touch only the
-// stranded rows. Same result, different access path.
-const ORPHAN_GROUPS_SQL_POSTGRES = `
-WITH orphan_ids AS (
-  SELECT DISTINCT r.connector_instance_id
-  FROM records r
-  WHERE NOT EXISTS (
-    SELECT 1 FROM connector_instances ci
-    WHERE ci.connector_instance_id = r.connector_instance_id
-  )
-)
-SELECT o.connector_instance_id AS connector_instance_id,
-       (SELECT CASE WHEN COUNT(DISTINCT x.connector_id) = 1 THEN MIN(x.connector_id) ELSE 'mixed' END
-          FROM records x
-         WHERE x.connector_instance_id = o.connector_instance_id AND NOT x.deleted) AS connector_id,
-       (SELECT COUNT(*) FROM records x
-         WHERE x.connector_instance_id = o.connector_instance_id AND NOT x.deleted) AS live_records,
-       (SELECT COUNT(DISTINCT x.stream) FROM records x
-         WHERE x.connector_instance_id = o.connector_instance_id AND NOT x.deleted) AS streams
-FROM orphan_ids o
-ORDER BY live_records DESC, o.connector_instance_id ASC
-LIMIT $1`;
+// Postgres shape differs from SQLite's deliberately, for cost: this check runs before
+// the server answers, and `records` can hold many millions of rows. Postgres has no
+// skip scan, so the recursion does one: each step reads the next id from an index that
+// starts with `connector_instance_id`. Each count then reads only the rows of a
+// stranded id, through an index too. Counting, not `EXISTS`: for an id whose rows are
+// all deleted the planner expects a quick hit and reads the whole table instead.
+const ORPHAN_COUNTS_CTE_POSTGRES = `
+WITH RECURSIVE ids AS (
+  (SELECT connector_instance_id FROM records ORDER BY connector_instance_id LIMIT 1)
+  UNION ALL
+  SELECT (SELECT r.connector_instance_id FROM records r
+           WHERE r.connector_instance_id > ids.connector_instance_id
+           ORDER BY r.connector_instance_id LIMIT 1)
+    FROM ids
+   WHERE ids.connector_instance_id IS NOT NULL
+),
+orphans AS MATERIALIZED (
+  SELECT ids.connector_instance_id,
+         (SELECT COUNT(*) FROM records x
+           WHERE x.connector_instance_id = ids.connector_instance_id AND NOT x.deleted) AS live_records
+    FROM ids
+   WHERE ids.connector_instance_id IS NOT NULL
+     AND NOT EXISTS (
+       SELECT 1 FROM connector_instances ci
+        WHERE ci.connector_instance_id = ids.connector_instance_id
+     )
+)`;
+
+const ORPHAN_GROUPS_SQL_POSTGRES = `${ORPHAN_COUNTS_CTE_POSTGRES}
+SELECT o.connector_instance_id,
+       CASE WHEN COUNT(DISTINCT x.connector_id) = 1 THEN MIN(x.connector_id) ELSE 'mixed' END AS connector_id,
+       o.live_records,
+       COUNT(DISTINCT x.stream) AS streams
+  FROM orphans o
+  JOIN records x ON x.connector_instance_id = o.connector_instance_id AND NOT x.deleted
+ WHERE o.live_records > 0
+ GROUP BY o.connector_instance_id, o.live_records
+ ORDER BY o.live_records DESC, o.connector_instance_id ASC
+ LIMIT $1`;
 
 const ORPHAN_TOTALS_SQL_SQLITE = `
 SELECT COUNT(*) AS live_records,
@@ -153,25 +164,10 @@ LEFT JOIN connector_instances ci
 WHERE r.deleted = 0
   AND ci.connector_instance_id IS NULL`;
 
-// Same orphan-id-first shape as the groups query above, for the same reason.
-const ORPHAN_TOTALS_SQL_POSTGRES = `
-WITH orphan_ids AS (
-  SELECT DISTINCT r.connector_instance_id
-  FROM records r
-  WHERE NOT EXISTS (
-    SELECT 1 FROM connector_instances ci
-    WHERE ci.connector_instance_id = r.connector_instance_id
-  )
-)
-SELECT COALESCE(SUM(
-         (SELECT COUNT(*) FROM records x
-           WHERE x.connector_instance_id = o.connector_instance_id AND NOT x.deleted)
-       ), 0) AS live_records,
-       COUNT(*) FILTER (WHERE EXISTS (
-         SELECT 1 FROM records x
-          WHERE x.connector_instance_id = o.connector_instance_id AND NOT x.deleted
-       )) AS instances
-FROM orphan_ids o`;
+const ORPHAN_TOTALS_SQL_POSTGRES = `${ORPHAN_COUNTS_CTE_POSTGRES}
+SELECT COALESCE(SUM(live_records), 0) AS live_records,
+       COUNT(*) FILTER (WHERE live_records > 0) AS instances
+  FROM orphans`;
   return { ORPHAN_GROUPS_SQL_POSTGRES, ORPHAN_GROUPS_SQL_SQLITE, ORPHAN_TOTALS_SQL_POSTGRES, ORPHAN_TOTALS_SQL_SQLITE };
 }
 

@@ -149,7 +149,7 @@ test("SQLite: a password set in the app ends an unused one-time code", async () 
   }
 });
 
-test("Postgres: a password set in the app ends an unused one-time code", { skip: !TEST_POSTGRES_URL }, async () => {
+test("Postgres: a password set in the app ends an unused one-time code", { skip: TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
   assert.ok(TEST_POSTGRES_URL);
   const databaseName = `pdpp_test_owner_password_code_${crypto.randomBytes(4).toString("hex")}_1`;
   await withTemporaryPostgresDatabase({ connectionString: TEST_POSTGRES_URL, databaseName }, async (databaseUrl) => {
@@ -350,7 +350,7 @@ async function walk(t: TestContext, databaseUrl: string | null): Promise<void> {
   assert.equal((await recover(newBrowser(asUrl), code)).status, 429, "a code works once");
 }
 
-test("an owner whose password is in the settings signs in with a one-time code while sign-in is limited (SQLite)", { skip: TEST_POSTGRES_URL !== null }, async (t) => {
+test("an owner whose password is in the settings signs in with a one-time code while sign-in is limited (SQLite)", { skip: TEST_POSTGRES_URL ? "the PostgreSQL profile runs the PostgreSQL case" : false }, async (t) => {
   await walk(t, null);
 });
 

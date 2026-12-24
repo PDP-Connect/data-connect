@@ -510,7 +510,7 @@ test("one household browser switches from A to B without retaining A's data or a
   await pageA.goForward({ waitUntil: "networkidle" })
   await assertCurrentPrivateView(pageA, "b mailbox")
   await originalAllow.click()
-  await expect(approvalPage.getByRole("heading", { level: 1 })).toContainText(/no longer|nothing was shared/i)
+  await expect(approvalPage.getByRole("heading", { level: 1 })).toContainText(/expired or was already answered/i)
   expect(new URL(approvalPage.url()).pathname).toBe("/consent")
 
   const approvalB = await context.newPage()
