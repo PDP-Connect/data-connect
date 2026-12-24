@@ -13,6 +13,7 @@
  *   - each status lists exactly the runs the unfiltered list shows with it, whatever their ends look like;
  *   - a page after a cursor decides the owner once, and another person still gets nothing from it;
  *   - no read goes through the list of ended runs again for each event, however long that list is;
+ *   - whether a run ended another way is checked once per run, not on each of its events;
  *   - the newest-first scan is not compiled (PostgreSQL's JIT), which cost half a second per read.
  */
 
@@ -228,6 +229,31 @@ test("one connection's runs are found by status without reading its whole histor
             // In an expression a subplan reads "(hashed SubPlan 1)" when it is built once, "(SubPlan 1)" when it is not.
             assert.doesNotMatch(plan, /(?<!hashed )SubPlan \d+\)/u, `${text}\n${plan}`);
           }
+        });
+
+        await t.test("whether a run ended another way is checked once per run, not once per event", async () => {
+          const first = await runs(BUSY, { limit: 5 });
+          const sent = await capture("spine_events ended", async () => {
+            await runs(BUSY, { limit: 5, status: "cancelled" });
+            await runs(BUSY, { cursor: first.nextCursor, limit: 5, status: "cancelled" });
+          });
+          assert.ok(sent.length >= 2, "the first page and a page after a cursor were read");
+          const checks: number[] = [];
+          for (const { params, text } of sent) {
+            const plan = await withPostgresTransaction(async (client) => {
+              // Index lookups only, so the plan counts the checks: one loop is one check.
+              await client.query("SET LOCAL enable_hashjoin = off");
+              await client.query("SET LOCAL enable_mergejoin = off");
+              const explained = await client.query<{ "QUERY PLAN": string }>(`EXPLAIN (ANALYZE, TIMING OFF) ${text}`, params);
+              return explained.rows.map((row) => row["QUERY PLAN"]).join("\n");
+            });
+            const loops = [...plan.matchAll(/on spine_events ended .*loops=(\d+)/gu)].map((found) => Number(found[1]));
+            assert.ok(loops.length > 0, `the plan reads the ended runs\n${plan}`);
+            checks.push(...loops);
+          }
+          // Each run has two events, so a check per event would make about 12,000.
+          assert.ok(Math.max(...checks) > 1, "at least one read checks more than one run");
+          assert.ok(Math.max(...checks) <= NEWER_SUCCESSES + 1, `checks per read: ${checks.join(", ")}`);
         });
 
         await t.test("the newest-first scan runs with JIT off, for one connection and for the whole list", async () => {

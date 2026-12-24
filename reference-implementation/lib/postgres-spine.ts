@@ -1292,10 +1292,11 @@ function hasOnlyFirstPageRecentFilters(filters: SpineCorrelationFilters): boolea
 }
 
 interface RecentCorrelationScanRow {
-  readonly id: string;
-  readonly last_at: string;
+  /** Null on the one row that says rows were read and no id among them is wanted. */
+  readonly id: string | null;
+  readonly last_at: string | null;
   readonly scanned: number;
-  readonly oldest_at: string;
+  readonly oldest_at: string | null;
   readonly boundary: string | null;
 }
 
@@ -1333,23 +1334,24 @@ async function scanRecentCorrelationRows(
          WHERE ${column} IS NOT NULL${scope.sql}
          ORDER BY occurred_at DESC, event_seq DESC
          LIMIT $1
-       ), newest AS (
+       ), ids AS (
          SELECT id, MAX(occurred_at) AS last_at FROM batch GROUP BY id
+       ), newest AS (
+         SELECT id, last_at FROM ids${scope.idSql ? ` WHERE ${scope.idSql("ids.id")}` : ""}
        ), cutoff AS (
          SELECT last_at FROM newest ORDER BY last_at DESC OFFSET $2 LIMIT 1
        ), span AS (
          SELECT COUNT(*)::int AS scanned, MIN(occurred_at) AS oldest_at FROM batch
        )
        SELECT newest.id, newest.last_at, span.scanned, span.oldest_at, (SELECT last_at FROM cutoff) AS boundary
-       FROM newest CROSS JOIN span
-       WHERE newest.last_at >= COALESCE((SELECT last_at FROM cutoff), newest.last_at)`,
+       FROM span LEFT JOIN newest ON newest.last_at >= COALESCE((SELECT last_at FROM cutoff), newest.last_at)`,
       [width, limit, ...scope.params]
     );
     const first = result.rows[0];
     if (!first) {
       return [];
     }
-    found = result.rows.map((row) => row.id);
+    found = result.rows.flatMap((row) => row.id ?? []);
     // Every row was read, or fewer rows exist than the width: nothing older can change the answer.
     if (width === null || first.scanned < width) {
       return found;
@@ -1398,10 +1400,13 @@ async function recentCorrelationAggregates(
     return [];
   }
   const aggregate = await postgresQuery<CorrelationAggregateRow>(
-    `SELECT ${column} AS id, MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at, COUNT(*)::int AS event_count
-     FROM spine_events
-     WHERE ${column} ${after ? "IS NOT NULL" : "= ANY($1::text[])"}${scope.sql}
-     GROUP BY ${column}${after ? ` HAVING ${afterCursorPredicate(column, `$${scope.params.length + 3}`, "$1")}` : ""}
+    `SELECT id, first_at, last_at, event_count
+     FROM (
+       SELECT ${column} AS id, MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at, COUNT(*)::int AS event_count
+       FROM spine_events
+       WHERE ${column} ${after ? "IS NOT NULL" : "= ANY($1::text[])"}${scope.sql}
+       GROUP BY ${column}${after ? ` HAVING ${afterCursorPredicate(column, `$${scope.params.length + 3}`, "$1")}` : ""}
+     ) AS ids${scope.idSql ? ` WHERE ${scope.idSql("ids.id")}` : ""}
      ORDER BY last_at DESC, id ASC
      LIMIT $2`,
     [after ? after.id : candidates, limit + 1, ...scope.params, ...(after ? [after.lastAt] : [])]
@@ -1414,6 +1419,11 @@ async function recentCorrelationAggregates(
  * values of their own first).
  */
 interface RecentScanScope {
+  /**
+   * A condition on an id, checked once per id after its rows are grouped. In `sql` it would be checked on every event:
+   * 1.3 million times, 20 s, on a connection with 66,000 runs.
+   */
+  readonly idSql?: (id: string) => string;
   readonly sql: string;
   readonly params: QueryParameter[];
 }
@@ -1468,11 +1478,12 @@ async function connectionScanScope(column: CorrelationColumn, filters: SpineCorr
     params.push(filters.sourceId);
     parts.push(`source_id = $${params.length + 2}`);
   }
+  const sql = parts.map((part) => ` AND ${part}`).join("");
   if (column === "run_id" && filters.status) {
-    params.push(String(filters.status));
-    parts.push(endedOtherwisePredicate("$3", `$${params.length + 2}`));
+    const statusParam = `$${params.push(String(filters.status)) + 2}`;
+    return { idSql: (id) => endedOtherwisePredicate(id, "$3", statusParam), params, sql };
   }
-  return { params, sql: parts.map((part) => ` AND ${part}`).join("") };
+  return { params, sql };
 }
 
 /**
@@ -1483,11 +1494,11 @@ async function connectionScanScope(column: CorrelationColumn, filters: SpineCorr
  * its summary decides (projectSummaryStatus). Runs ended only by `run.abandoned` stay in too: the three types named
  * here are the ones idx_pg_spine_events_terminal_instance_seq covers.
  */
-function endedOtherwisePredicate(instanceParam: string, statusParam: string): string {
-  // NOT EXISTS, not NOT IN: PostgreSQL reads a NOT IN list too long for its memory again for every event.
+function endedOtherwisePredicate(runId: string, instanceParam: string, statusParam: string): string {
+  // NOT EXISTS, not NOT IN: PostgreSQL reads a NOT IN list too long for its memory again for every run.
   return `NOT EXISTS (
     SELECT 1 FROM spine_events ended
-    WHERE ended.run_id = spine_events.run_id AND ended.connector_instance_id = ${instanceParam}
+    WHERE ended.run_id = ${runId} AND ended.connector_instance_id = ${instanceParam}
       AND ended.event_type = ANY (ARRAY['run.completed', 'run.failed', 'run.cancelled'])
       AND ended.status NOT IN ('', 'unknown', ${statusParam})
       AND NOT EXISTS (
