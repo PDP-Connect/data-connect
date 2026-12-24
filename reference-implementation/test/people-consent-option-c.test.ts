@@ -371,6 +371,26 @@ test("a request for one person's account and one they do not have opens for that
   });
 });
 
+test("a request for a source this server does not have says so in plain words and how to go on", async () => {
+  await freshWorld(async (world) => {
+    const source = "https://registry.pdpp.dev/connectors/not-added-here";
+    const { request_uri } = await initiateGrant({
+      authorization_details: [{
+        access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization",
+        source: { id: source, kind: "connector" },
+        streams: [{ fields: ["id"], name: "messages" }],
+        type: "https://pdpp.dev/data-access",
+      }],
+      client_id: "longview-a",
+    } as Parameters<typeof initiateGrant>[0]);
+    const page = await actAs(world, personActor(world, "A")).as("/consent?request_uri=" + encodeURIComponent(String(request_uri)), { headers: { Accept: "text/html" } });
+    assert.equal(page.status, 200);
+    assert.match(page.text, /data-consent-refusal="unmet"/u);
+    assert.ok(page.text.includes(`It asks for a data source this server doesn’t have: ${source}. If you can add it under Data sources, do that, then start again from the app.`));
+    assert.doesNotMatch(page.text, /Unknown source|\{ id/u, "no code on the page");
+  });
+});
+
 test("optional data from an account the person does not have is left out, and the rest can be allowed", async () => {
   await freshWorld(async (world) => {
     const stream = (name: string, necessity: string, connectionId?: string) => ({

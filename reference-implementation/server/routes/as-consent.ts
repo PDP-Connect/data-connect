@@ -35,7 +35,7 @@ import { executeAsConsentDecision } from "../../operations/as-consent-decision/i
 import { approvalNotConfirmed, isApprovalConfirmed } from "../approval-confirmation.ts";
 import type { AsConsentExchangeConsumeResult } from "../../operations/as-consent-exchange/index.ts";
 import { executeAsConsentExchange } from "../../operations/as-consent-exchange/index.ts";
-import { isDamagedPendingRequestError, isOwnerOnlyRefusal, type PendingConsentAccessOptions } from "../auth.ts";
+import { isDamagedPendingRequestError, isOwnerOnlyRefusal, ownerRefusalReason, type PendingConsentAccessOptions } from "../auth.ts";
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
 import { resolveExactGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
@@ -946,7 +946,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
         if (requestUri) {
           res.send(
             renderUnmetRequestHtml(
-              (err as Error).message,
+              ownerRefusalReason(err as Error),
               requestUri,
               ctx.ownerAuth.ensureCsrfToken(req, res),
               ctx.ownerAuth.csrfFieldName,
@@ -1080,7 +1080,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
             const requestUri = await resolveConsentReviewRequestUri(req).catch(() => null);
             if (requestUri) {
               res.send(renderUnmetRequestHtml(
-                err.message,
+                ownerRefusalReason(err),
                 requestUri,
                 ctx.ownerAuth.ensureCsrfToken(req, res),
                 ctx.ownerAuth.csrfFieldName,
