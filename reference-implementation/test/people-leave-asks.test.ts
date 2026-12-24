@@ -169,10 +169,13 @@ for (const action of ["pause", "remove"] as const) {
 		};
 		assert.deepEqual(review.grants.map((grant) => [grant.grant_id, grant.disposition_required]), [[grantId, true]]);
 		const list = (await (await send(`/_ref/app-access?include=endings&client_id=${clientId}`, cookie)).json()) as {
-			data: { lifecycle_by_grant?: Record<string, { ended_by?: "server" }> }[];
+			data: { lifecycle_by_grant?: Record<string, { ended_by?: "server"; ended_reason?: "person_access_ended" }> }[];
 		};
-		const endedBy = list.data.find((entry) => entry.lifecycle_by_grant?.[grantId])?.lifecycle_by_grant?.[grantId]?.ended_by;
-		assert.equal(approvalEndingReason(endedBy ?? null), "This server ended this access.");
+		const lifecycle = list.data.find((entry) => entry.lifecycle_by_grant?.[grantId])?.lifecycle_by_grant?.[grantId];
+		assert.equal(
+			approvalEndingReason(lifecycle?.ended_by ?? null, null, lifecycle?.ended_reason),
+			"This server ended this access because the person it belonged to no longer has access to this server.",
+		);
 	});
 }
 

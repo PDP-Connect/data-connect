@@ -135,8 +135,8 @@ async function issueByEveryRoute(spec: StorageSpec): Promise<Issued> {
   };
 }
 
-const tokensOf = ({ grantId: _grantId, refreshToken: _refreshToken, ...tokens }: Issued): Record<string, string> =>
-  tokens;
+const tokensOf = (issued: Issued): Record<string, string> =>
+  Object.fromEntries(Object.entries(issued).filter(([name]) => name !== "grantId" && name !== "refreshToken"));
 
 scenario("no table holds a token this server issued, and its stored id is no token", async (spec) => {
   const issued = await issueByEveryRoute(spec);

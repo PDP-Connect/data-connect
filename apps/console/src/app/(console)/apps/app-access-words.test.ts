@@ -13,7 +13,7 @@ test("grant ending words distinguish recorded causes and do not invent a legacy 
   assert.equal(approvalEndingReason("owner"), "You ended this access.");
   assert.equal(approvalEndingReason("client", "Example App"), "Example App ended this access.");
   assert.equal(approvalEndingReason("client"), "This app ended this access.");
-  assert.equal(approvalEndingReason("server"), "This server ended this access.");
+  assert.equal(approvalEndingReason("server"), "This server ended this access. It did not record why.");
   assert.equal(approvalEndingReason("expired"), "This access reached its end date.");
   assert.equal(approvalEndingReason(null), "This access was ended. This server did not record why.");
 });
@@ -27,6 +27,12 @@ test("the app page says who ended the access last, and says so when nobody recor
   assert.equal(appEndingLine("Daybook", "3 days ago", [ending(older.at, "expired")]), "This access reached its end date 3 days ago.");
   assert.equal(appEndingLine("Daybook", "3 days ago", [ending(older.at, null)]), "It ended 3 days ago. DataConnect did not record why.");
   assert.equal(appEndingLine("Daybook", "3 days ago", []), "It ended 3 days ago.");
+  const byServer = (serverReason: "client_security_changed" | "person_access_ended" | "approval_not_completed" | null) =>
+    appEndingLine("Daybook", "3 days ago", [{ ...ending(older.at, "server"), serverReason }]);
+  assert.equal(byServer("client_security_changed"), "This server ended this access 3 days ago because Daybook changed its security details, such as its keys or return addresses.");
+  assert.equal(byServer("person_access_ended"), "This server ended this access 3 days ago because the person it belonged to no longer has access to this server.");
+  assert.equal(byServer("approval_not_completed"), "This server ended this access 3 days ago because the approval could not be completed.");
+  assert.equal(byServer(null), "This server ended this access 3 days ago. It did not record why.");
 });
 
 test("an existing stop is not told as an owner action; current owner removal still is", async () => {

@@ -44,6 +44,7 @@ export const gettingReadyCopy = {
   checking: (name: string) => `Checking that ${name} is ready…`,
   failure: {
     "download-failed": (name: string) => `Couldn’t download support for ${name}.`,
+    "download-refused": (name: string) => `Couldn’t download support for ${name}.`,
     "install-failed": (name: string) => `Couldn’t install support for ${name}.`,
     "disk-space": () => installFailureCopy.diskSpace,
     "release-changed": () => installFailureCopy.releaseChanged,

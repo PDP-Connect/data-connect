@@ -63,10 +63,8 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
     const ids = new Set(related.flatMap(item => item.grantIds));
     const clients = [...new Set(related.flatMap(item => item.clientIds))];
     if (ids.size && clients.length) {
-      const page = await listAppAccess(undefined, { include: "endings", client_id: clients }).catch(() => {
-        deletionStatusUnavailable = true;
-        return null;
-      });
+      const page = await listAppAccess(undefined, { include: "endings", client_id: clients }).catch(() => null);
+      deletionStatusUnavailable = page === null;
       for (const item of page?.data ?? []) {
         for (const [grantId, lifecycle] of Object.entries(item.lifecycle_by_grant ?? {})) {
           if (!ids.has(grantId)) continue;

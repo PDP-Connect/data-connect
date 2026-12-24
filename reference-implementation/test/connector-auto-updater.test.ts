@@ -15,6 +15,7 @@ import { type AutoUpdateRound, type AutoUpdaterDeps, createAutoUpdater, FIRST_SY
 import { AutoUpdateStateUnreadableError, type ConnectorAutoUpdateState, type HeldUpdate, type SkippedDigest, type SwapIntent } from "../server/connector-install/auto-update-state.ts";
 import { ownersOfSources, settledRunsOfConnector } from "../server/connector-auto-update-runtime.ts";
 import { DirectoryLockBusyError } from "../server/connector-install/directory-lock.ts";
+import { ConnectorDownloadRefused } from "../server/connector-install/registry-fetch.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
   type ConnectorCatalogEntry,
@@ -673,6 +674,7 @@ test("a rollback that finds the install lock busy waits for the next round, and 
 
 for (const [name, busy] of [
   ["the catalog refresh lock is busy", () => new DirectoryLockBusyError(".connector-catalog.lock", "Another connector catalog refresh is in progress.")],
+  ["a download check stopped it", () => new ConnectorDownloadRefused("the proxy needs a sign-in", "connector_download_proxy_sign_in")],
   ["the registry cannot be reached", () => Object.assign(new TypeError("fetch failed"), {})],
 ] as const) {
   test(`an install that fails because ${name} is tried again next round and says nothing meanwhile`, () =>

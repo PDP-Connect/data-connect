@@ -2825,6 +2825,8 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       ALTER TABLE pdpp_lifecycle_grants ADD COLUMN IF NOT EXISTS completed_recorded_at TEXT;
       -- Who ended the grant. A grant that ended before this column has no recorded cause.
       ALTER TABLE pdpp_lifecycle_grants ADD COLUMN IF NOT EXISTS ended_by TEXT CHECK (ended_by IN ('owner', 'client', 'server'));
+      -- Why this server ended it. An earlier server ending has no recorded reason.
+      ALTER TABLE pdpp_lifecycle_grants ADD COLUMN IF NOT EXISTS ended_reason TEXT CHECK (ended_reason IN ('client_security_changed', 'person_access_ended', 'approval_not_completed'));
       -- When the owner answered that the app may keep the data. A deletion instruction, now or later, takes its place.
       ALTER TABLE pdpp_lifecycle_grants ADD COLUMN IF NOT EXISTS owner_kept_at TEXT;
       ${POSTGRES_GRANT_FIRST_ENDING_SCHEMA}

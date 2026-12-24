@@ -10,6 +10,8 @@ import type { GrantSummary } from "../lib/ref-client.ts";
 export interface AppEnding {
   readonly at: string | null;
   readonly cause: "owner" | "client" | "server" | "expired" | null;
+  /** Why this server ended it, when it recorded that. */
+  readonly serverReason?: NonNullable<GrantSummary["lifecycle"]>["ended_reason"];
   readonly deletionAsked: boolean;
   readonly disposition?: "keep" | "delete" | null;
 }
@@ -22,6 +24,7 @@ export function grantAppEnding(lifecycle: GrantSummary["lifecycle"]): AppEnding 
   return {
     at: lifecycle.ended_at ?? null,
     cause: lifecycle.read_state === "expired" ? "expired" : lifecycle.ended_by ?? null,
+    serverReason: lifecycle.ended_reason ?? null,
     deletionAsked,
     disposition: lifecycle.disposition ?? null,
   };
@@ -43,7 +46,10 @@ export function appEndingLine(app: string, relative: string, endings: readonly A
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   if (!latest) return `It ended ${relative}.`;
   if (latest.cause === null) return `It ended ${relative}. DataConnect did not record why.`;
-  return `${approvalEndingReason(latest.cause, app).slice(0, -1)} ${relative}.`;
+  const words = approvalEndingReason(latest.cause, app, latest.serverReason);
+  // A server ending says when before it says why.
+  if (latest.cause === "server") return words.replace("ended this access", `ended this access ${relative}`);
+  return `${words.slice(0, -1)} ${relative}.`;
 }
 
 /** The owner's durable request, separate from what the app has reported about it. */

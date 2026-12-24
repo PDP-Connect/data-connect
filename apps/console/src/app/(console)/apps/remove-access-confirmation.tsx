@@ -80,7 +80,7 @@ export function RemoveAccessConfirmation({
   const [choice, setChoice] = useState<EndingDisposition | null>(null);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
-  const focus = useInlineRemovalFocus(onCancel, submitting, returnFocus);
+  const { sentenceRef, cancel, onKeyDown } = useInlineRemovalFocus(onCancel, submitting, returnFocus);
   async function remove(formData: FormData) {
     if (submitting.current) return;
     submitting.current = true;
@@ -95,8 +95,8 @@ export function RemoveAccessConfirmation({
     }
   }
   return (
-    <div aria-labelledby={id} className="col-span-full rounded-control border border-border-strong p-3" onKeyDown={focus.onKeyDown} role="alertdialog">
-      <p className="rr-g-text-body font-semibold text-foreground" id={id} ref={focus.sentenceRef} tabIndex={-1}>
+    <div aria-labelledby={id} className="col-span-full rounded-control border border-border-strong p-3" onKeyDown={onKeyDown} role="alertdialog">
+      <p className="rr-g-text-body font-semibold text-foreground" id={id} ref={sentenceRef} tabIndex={-1}>
         {sentence}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
@@ -111,7 +111,7 @@ export function RemoveAccessConfirmation({
             {submitLabel}
           </PendingButton>
         </form>
-        <Button tone="outlined" disabled={busy} onClick={focus.cancel} type="button">
+        <Button tone="outlined" disabled={busy} onClick={cancel} type="button">
           Cancel
         </Button>
       </div>
@@ -253,7 +253,7 @@ export function ReviewAppRemoval({
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
-  const focus = useInlineRemovalFocus(onCancel, submitting, returnFocus);
+  const { sentenceRef, cancel, onKeyDown } = useInlineRemovalFocus(onCancel, submitting, returnFocus);
   const clientKey = JSON.stringify([...new Set(clientIds)]);
   useEffect(() => {
     let current = true;
@@ -337,8 +337,8 @@ export function ReviewAppRemoval({
   const states = { active: "Can read now", expired: "Expired", revoked: "Removed", unknown: "State unknown" };
   const stages = { offered: "Delete request already recorded", recorded: "Delete request recorded", sent: "Delete request already sent", receipt_reported: "App reported receiving the delete request" };
   return (
-    <div aria-labelledby={id} className="rr-g-stack" onKeyDown={focus.onKeyDown} role="alertdialog">
-      <p id={id} ref={focus.sentenceRef} tabIndex={-1}><strong>{sentence}</strong></p>
+    <div aria-labelledby={id} className="rr-g-stack" onKeyDown={onKeyDown} role="alertdialog">
+      <p id={id} ref={sentenceRef} tabIndex={-1}><strong>{sentence}</strong></p>
       {notice ? <p role="alert">{notice}</p> : null}
       {loadFailed ? <><p role="alert">{REVIEW_FAILED}</p><Button type="button" tone="outlined" onClick={() => readAgain(null)}>Try again</Button></> : null}
       {!reviews && !loadFailed ? <p role="status">Reading access…</p> : null}
@@ -370,7 +370,7 @@ export function ReviewAppRemoval({
       </fieldset>
       <div className="rr-g-buttons">
         <Button data-ending-submit="" type="button" disabled={busy || !ready} tone="danger" onClick={() => void submit()}>{busy ? "Working…" : submitLabel}</Button>
-        <Button type="button" tone="outlined" disabled={busy} onClick={focus.cancel}>Cancel</Button>
+        <Button type="button" tone="outlined" disabled={busy} onClick={cancel}>Cancel</Button>
       </div>
     </div>
   );

@@ -85,7 +85,8 @@ test("a stored grant that no longer matches its check value is refused, and one 
   const invalid = (error: unknown) => (error as { code?: string }).code === "authorization_state.unsupported_legacy_shape";
   assert.throws(() => requirePersistedGrantState(widened()), invalid);
   assert.ok(requirePersistedGrantState({ ...persistedRow(), grant_digest: null }).grant);
-  const { grant_digest: _unread, ...without } = persistedRow();
+  const without: Omit<ReturnType<typeof persistedRow>, "grant_digest"> & { grant_digest?: unknown } = persistedRow();
+  delete without.grant_digest;
   assert.throws(() => requirePersistedGrantState(without), invalid, "a query that forgets the value must not pass");
   // PostgreSQL gives the members back in another order.
   const members = Object.entries(JSON.parse(persistedRow().grant_json) as object).reverse();

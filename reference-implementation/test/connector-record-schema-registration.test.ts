@@ -55,7 +55,8 @@ test("a new declaration may not name a time field that holds no date; an install
 
 test("a new connector that brings no declaration of its own is held to the same time field rule", async () => {
   initDb(":memory:");
-  const { source_declaration: _declaration, ...offered } = manifest({});
+  const offered: Omit<ReturnType<typeof manifest>, "source_declaration"> & { source_declaration?: unknown } = manifest({});
+  delete offered.source_declaration;
   const [stream] = offered.streams;
   const withTime = (played: object) =>
     Object.assign(stream as object, { consent_time_field: "played", schema: schema({ properties: { id: { type: "string" }, played } }) });

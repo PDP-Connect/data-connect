@@ -8,6 +8,8 @@ import { useAddSourceSearch } from "./use-add-source-search.ts";
 import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useEffect, useRef } from "react";
+import type { CatalogNotFresh } from "../../lib/connector-install-contract.ts";
+import { downloadRefusalCopy } from "../../lib/connector-install-transient.ts";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
 import {
   ADD_SOURCE_COPY,
@@ -162,7 +164,7 @@ export function AddSourceList({
   retryToken,
 }: {
   model: AddSourceListModel;
-  notFresh?: { readonly fetchedAt: string | null } | null;
+  notFresh?: CatalogNotFresh | null;
   query: string;
   retryToken?: string;
 }) {
@@ -200,7 +202,7 @@ export function AddSourceList({
         </BoundedLoading>
       ) : notFresh ? (
         <div className="rr-g-buttons" data-testid="add-source-not-fresh">
-          <p className="rr-g-second" role="status">{ADD_SOURCE_COPY.stale}</p>
+          <p className="rr-g-second" role="status">{ADD_SOURCE_COPY.stale}{notFresh.refusal ? ` ${downloadRefusalCopy[notFresh.refusal]}` : ""}</p>
           <RetrySourceSetup tone="plain" />
         </div>
       ) : model.catalogTransientlyUnavailable ? <AddSourceLoadFailed reason={model.catalogUnavailableReason} /> : null}
@@ -281,14 +283,15 @@ export function AddSourceList({
 export function AddSourceLoadFailed({ onRetry, reason, retryToken }: { onRetry?: () => void; reason?: AddSourceListModel["catalogUnavailableReason"]; retryToken?: string }) {
   useConsumeCatalogRetry(retryToken);
   const words = reason === "registry_unreachable" ? ADD_SOURCE_COPY.catalogUnreachable
-    : reason === "transient_busy" ? ADD_SOURCE_COPY.catalogBusy : ADD_SOURCE_COPY.loadFailed;
+    : reason === "transient_busy" ? ADD_SOURCE_COPY.catalogBusy
+    : reason ? downloadRefusalCopy[reason] : ADD_SOURCE_COPY.loadFailed;
   return (
     <div className="rr-g-stack" data-testid="add-source-load-failed">
       <p className="rr-g-second" role="alert">{words}</p>
       <div className="rr-g-buttons">
         {onRetry ? (
           <Button onClick={onRetry} tone="outlined" type="button">{ADD_SOURCE_COPY.retry}</Button>
-        ) : <RetrySourceSetup label={ADD_SOURCE_COPY.retry} retryCatalog={reason === "registry_unreachable"} />}
+        ) : <RetrySourceSetup label={ADD_SOURCE_COPY.retry} retryCatalog={reason !== undefined && reason !== "transient_busy"} />}
       </div>
     </div>
   );

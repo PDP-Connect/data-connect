@@ -133,7 +133,7 @@ function mountKind(
           // The name an app gives itself is not stated as a fact here, so the sentence says "This app".
           return { ...entry, lifecycle: lifecycle && {
             ...lifecycle,
-            ending_reason: lifecycle.ended_at === null ? null : approvalEndingReason(cause),
+            ending_reason: lifecycle.ended_at === null ? null : approvalEndingReason(cause, null, lifecycle.ended_reason),
             ...(lifecycle.erasure && { statements: approvalDeletionReceiptWords(approvalSentenceName(null), lifecycle.erasure) }),
           } || null };
         }),

@@ -245,3 +245,28 @@ test("a request without dashboard access never reaches the install call", async 
   }
   assert.equal(request.mock.callCount(), 0);
 });
+
+const REFUSALS = [
+  ["connector_download_address_refused", "download_address_refused",
+    "DataConnect stopped this download because your network points ghcr.io to an address that isn’t public. A VPN, ad blocker or sign-in page can cause this. Turn it off or try another network, then try again."],
+  ["connector_download_proxy_sign_in", "download_proxy_sign_in",
+    "DataConnect stopped this download because your network’s proxy asks for a sign-in, and DataConnect doesn’t send one. Try a network or proxy that needs no sign-in."],
+  ["connector_download_refused", "download_refused",
+    "DataConnect stopped this download because it was sent somewhere it shouldn’t go. A VPN or ad blocker can cause this. Turn it off or try another network, then try again."],
+] as const;
+
+test("adding, updating and listing all say what a refused download was", async (t) => {
+  let code: string = REFUSALS[0][0];
+  t.mock.method(globalThis, "fetch", async (input: string | URL) => String(input).endsWith("/status")
+    ? Response.json(connectorInstallStatusFixture)
+    : Response.json({ error: { code, message: "ghcr.io resolves to 10.0.0.7" } }, { status: 502 }));
+  const { installConnectorAction, updateConnectorAction } = await actions;
+  const { getConnectorInstallSnapshot } = await import("../../lib/connector-install-client.ts");
+  for (const [sent, reason, sentence] of REFUSALS) {
+    code = sent;
+    assert.deepEqual(await installConnectorAction("github", installed.digest), { message: sentence, ok: false, refused: true });
+    const update = await updateConnectorAction("github", installed.digest);
+    assert.equal(update.ok === false && update.reason, reason);
+    assert.equal((await getConnectorInstallSnapshot({ allowUnknownStatus: true }).catch((error) => error))?.catalogUnavailableReason, reason);
+  }
+});

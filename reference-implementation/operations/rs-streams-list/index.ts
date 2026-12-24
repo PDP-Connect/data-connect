@@ -133,7 +133,10 @@ function oneEntryPerStream(summaries: readonly StreamSummary[]): StreamSummary[]
       entries.set(key, summary);
       continue;
     }
-    const { connection_id: _connection, connector_instance_id: _alias, display_name: _label, ...stream } = earlier;
+    const stream = { ...earlier };
+    delete stream.connection_id;
+    delete stream.connector_instance_id;
+    delete stream.display_name;
     entries.set(key, {
       ...stream,
       last_updated: laterOf(earlier.last_updated, summary.last_updated),

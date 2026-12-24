@@ -6,7 +6,7 @@ import test from "node:test";
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 test("the app details keep rendering when the batched deletion-status read fails", () => {
   const source = read("./page.tsx");
-  assert.match(source, /include: "endings", client_id: clients[\s\S]*?\.catch\(\(\) => \{\s*deletionStatusUnavailable = true;\s*return null;/);
+  assert.match(source, /include: "endings", client_id: clients[\s\S]*?\.catch\(\(\) => null\);\s*deletionStatusUnavailable = page === null;/);
   assert.match(source, /<AppPage[^>]*deletionStatusUnavailable=\{deletionStatusUnavailable\}/);
 });
 

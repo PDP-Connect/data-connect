@@ -36,12 +36,17 @@ export interface RequestSeen {
 export interface PublishedArtifact {
   readonly declarationBytes: Buffer;
   readonly declarationDigest: string;
+  /** The digest of the signature bundle a client meets first. */
+  readonly firstSignatureDigest: string;
   readonly entry: ConnectorCatalogEntry;
 }
 
 export interface TlsOciRegistry {
   readonly authority: string;
+  /** Manifests are denied with these words in the registry's error body; null serves them again. */
+  answerManifestsWith: (message: string | null) => void;
   readonly ca: Buffer;
+  readonly certificate: { readonly cert: Buffer; readonly key: Buffer };
   readonly cdnOrigin: string;
   close: () => Promise<void>;
   /** TLS connections accepted so far. */
@@ -49,7 +54,11 @@ export interface TlsOciRegistry {
   /** Close every open connection, so the next request needs a new one. */
   dropConnections: () => Promise<void>;
   readonly port: number;
-  publish: (options?: { readonly connectorKey?: string; readonly fieldSchema?: unknown }) => Promise<PublishedArtifact>;
+  publish: (options?: {
+    readonly connectorKey?: string;
+    readonly fieldSchema?: unknown;
+    readonly secondSignature?: boolean;
+  }) => Promise<PublishedArtifact>;
   /** Where the next blob redirects point; the default is this server under `cdn.test`. */
   redirectBlobsTo: (location: ((digest: string) => string) | null) => void;
   readonly requests: RequestSeen[];
@@ -95,7 +104,7 @@ function certificates(directory: string): { ca: Buffer; cert: Buffer; key: Buffe
   openssl("req", ...key, "-subj", "/CN=registry.test", "-keyout", file("server.key"), "-out", file("server.csr"));
   writeFileSync(
     file("server.ext"),
-    "subjectAltName=DNS:registry.test,DNS:cdn.test,DNS:internal.test\nextendedKeyUsage=serverAuth\n"
+    "subjectAltName=DNS:registry.test,DNS:cdn.test,DNS:internal.test,DNS:localhost\nextendedKeyUsage=serverAuth\n"
   );
   openssl(
     "x509", "-req", "-days", "2", "-in", file("server.csr"), "-CA", file("ca.pem"), "-CAkey", file("ca.key"),
@@ -123,6 +132,7 @@ export async function startTlsOciRegistry(
   const manifests = new Map<string, Buffer>();
   const requests: RequestSeen[] = [];
   let redirect: ((digest: string) => string) | null = null;
+  let manifestMessage: string | null = null;
   let authority = "";
   let cdnOrigin = "";
 
@@ -171,6 +181,9 @@ export async function startTlsOciRegistry(
       return send(404, json({ errors: [{ code: "NOT_FOUND" }] }));
     }
     const [, kind, reference] = match as unknown as [string, string, string];
+    if (kind === "manifests" && manifestMessage !== null) {
+      return send(403, json({ errors: [{ code: "DENIED", message: manifestMessage }] }));
+    }
     if (kind === "manifests") {
       const bytes = manifests.get(reference);
       return bytes
@@ -192,8 +205,12 @@ export async function startTlsOciRegistry(
   cdnOrigin = `https://cdn.test:${port}`;
 
   return {
+    answerManifestsWith(message) {
+      manifestMessage = message;
+    },
     authority,
     ca: tls.ca,
+    certificate: { cert: tls.cert, key: tls.key },
     cdnOrigin,
     close: () =>
       new Promise<void>((done) => {
@@ -207,7 +224,7 @@ export async function startTlsOciRegistry(
       await new Promise<void>((done) => setTimeout(done, 50));
     },
     port,
-    publish({ connectorKey = "registry-fixture", fieldSchema = { type: "string" } } = {}) {
+    publish({ connectorKey = "registry-fixture", fieldSchema = { type: "string" }, secondSignature = false } = {}) {
       const version = "1.0.0";
       const source = { id: `https://registry.pdpp.dev/sources/${connectorKey}`, display: { name: "Registry fixture" } };
       const stream = {
@@ -264,32 +281,34 @@ export async function startTlsOciRegistry(
       const bundleType = "application/vnd.dev.sigstore.bundle.v0.3+json";
       const statement = json({ subject: [{ digest: { sha256: digest.slice("sha256:".length) } }] });
       const bundleBytes = json({ dsseEnvelope: { payload: statement.toString("base64") } });
-      const signature = json({
-        schemaVersion: 2,
-        mediaType: "application/vnd.oci.image.manifest.v1+json",
-        artifactType: bundleType,
-        layers: [blob(bundleBytes, bundleType)],
-        subject: { digest },
-      });
-      manifests.set(sha(signature), signature);
+      // Signature candidates are tried in order, so a second one listed first is the one a client meets first.
+      const signatureFor = (bytes: Buffer) => {
+        const layer = blob(bytes, bundleType);
+        const signature = json({
+          schemaVersion: 2,
+          mediaType: "application/vnd.oci.image.manifest.v1+json",
+          artifactType: bundleType,
+          layers: [layer],
+          subject: { digest },
+        });
+        manifests.set(sha(signature), signature);
+        const listed = { artifactType: bundleType, digest: sha(signature), mediaType: "application/vnd.oci.image.manifest.v1+json", size: signature.length };
+        return { layer, listed };
+      };
+      const signed = signatureFor(bundleBytes);
+      const first = secondSignature ? signatureFor(json({ dsseEnvelope: { payload: statement.toString("base64") }, other: true })) : null;
       manifests.set(
         digest.replace(":", "-"),
         json({
           schemaVersion: 2,
           mediaType: "application/vnd.oci.image.index.v1+json",
-          manifests: [
-            {
-              artifactType: bundleType,
-              digest: sha(signature),
-              mediaType: "application/vnd.oci.image.manifest.v1+json",
-              size: signature.length,
-            },
-          ],
+          manifests: [...(first ? [first.listed] : []), signed.listed],
         })
       );
       return Promise.resolve({
         declarationBytes,
         declarationDigest: sha(declarationBytes),
+        firstSignatureDigest: (first ?? signed).layer.digest,
         entry: {
           config_digest: config.digest,
           connector_id: connectorKey,

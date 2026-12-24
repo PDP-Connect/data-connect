@@ -85,6 +85,7 @@ export const UNEXERCISED_COLUMNS: Readonly<Record<string, string>> = {
 	"owner_device_auth.token_id": "set when a device authorization is approved and issues a token; the world's request is pending",
 	"pdpp_lifecycle_grants.ending": "set when a grant ends (grant-lifecycle-storage.ts); the world's grants stay in force",
 	"pdpp_lifecycle_grants.ended_by": "set when a grant ends (grant-lifecycle-storage.ts); the world's grants stay in force",
+	"pdpp_lifecycle_grants.ended_reason": "set when this server ends a grant (grant-lifecycle-storage.ts); the world's grants stay in force",
 	"record_changes.erased_kept_fields":
 		"set only when the owner deletes a record, to the date fields kept from it; the world's records are not deleted",
 	"records.erased_kept_fields": "set only when the owner deletes a record, to the date fields kept from it; the world's records are not deleted",

@@ -771,6 +771,7 @@ export const approvalEndingWords = {
 export function approvalEndingReason(
   cause: "owner" | "client" | "server" | "expired" | null,
   clientName?: string | null,
+  serverReason?: "client_security_changed" | "person_access_ended" | "approval_not_completed" | null,
 ): string {
   switch (cause) {
     case "owner":
@@ -778,7 +779,16 @@ export function approvalEndingReason(
     case "client":
       return `${approvalSentenceName(clientName ?? null)} ended this access.`;
     case "server":
-      return "This server ended this access.";
+      switch (serverReason) {
+        case "client_security_changed":
+          return `This server ended this access because ${approvalSentenceName(clientName, "middle")} changed its security details, such as its keys or return addresses.`;
+        case "person_access_ended":
+          return "This server ended this access because the person it belonged to no longer has access to this server.";
+        case "approval_not_completed":
+          return "This server ended this access because the approval could not be completed.";
+        default:
+          return "This server ended this access. It did not record why.";
+      }
     case "expired":
       return "This access reached its end date.";
     default:

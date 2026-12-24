@@ -263,6 +263,7 @@ test("an owner reads each recorded deletion stage of their own grants, and never
       read_state: "revoked",
       ended_at: at(1),
       ended_by: null,
+      ended_reason: null,
       disposition: "delete",
       erasure: {
         instruction_id: "i-kept", requested_at: at(1), effective_at: at(1), sent_at: at(2), receipt_reported_at: at(3),

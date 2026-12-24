@@ -16,10 +16,14 @@
  * connector, which is worse than a missing label. Identity, digest and tier
  * fields stay strict.
  */
+import { downloadRefusalReason } from "./connector-install-transient.ts";
 
 export type ConnectorInstallTier = "supported" | "preview" | "development";
 
-export type ConnectorUpdateFailure = "registry" | "server" | "busy" | "verification" | "no_target" | "not_installed" | "release_changed" | "source_identity" | "source_collision" | "unknown";
+/** A download one of the server's checks stopped; the person's remedy differs for each. */
+export type ConnectorDownloadRefusal = "download_address_refused" | "download_proxy_sign_in" | "download_refused";
+
+export type ConnectorUpdateFailure = ConnectorDownloadRefusal | "registry" | "server" | "busy" | "verification" | "no_target" | "not_installed" | "release_changed" | "source_identity" | "source_collision" | "unknown";
 
 export type ConnectorUpdateResult =
   | { ok: true; version: string }
@@ -101,6 +105,7 @@ export interface ConnectorInstallCatalogResponse {
   /** False when the registry could not be reached and the server sent its kept copy. */
   readonly fresh: boolean;
   readonly object: "connector_install_catalog";
+  readonly refusal?: ConnectorDownloadRefusal;
   readonly setupAvailability?: ConnectorSetupAvailability;
   /** Entries dropped because they failed validation; the rest are still usable. */
   readonly skipped: number;
@@ -113,12 +118,18 @@ export interface ConnectorInstallStatusResponse {
   readonly skipped: number;
 }
 
+/** The list is the server's kept copy. `refusal` says which download check stopped the last refresh, if one did. */
+export interface CatalogNotFresh {
+  readonly fetchedAt: string | null;
+  readonly refusal?: ConnectorDownloadRefusal;
+}
+
 export interface ConnectorInstallSnapshot {
   readonly catalog: readonly ConnectorInstallCatalogEntry[];
   readonly catalogLoading?: true;
   /** Set when the list is the server's kept copy, not a fresh fetch. */
-  readonly catalogNotFresh?: { readonly fetchedAt: string | null };
-  readonly catalogUnavailableReason?: "transient_busy" | "registry_unreachable";
+  readonly catalogNotFresh?: CatalogNotFresh;
+  readonly catalogUnavailableReason?: "transient_busy" | "registry_unreachable" | ConnectorDownloadRefusal;
   readonly localSources?: readonly ConnectorLocalSource[];
   /** Catalog and status entries that failed validation and were left out. */
   readonly skippedEntries?: number;
@@ -314,9 +325,11 @@ export function parseConnectorInstallCatalogResponse(payload: unknown): Connecto
     catalog_loading?: unknown;
     fetched_at?: unknown;
     fresh?: unknown;
+    refused?: unknown;
     setup_availability?: { browser?: unknown; credential_storage?: unknown } | null;
   };
   const availability = record.setup_availability;
+  const refusal = typeof record.refused === "string" ? downloadRefusalReason(record.refused) : null;
   return {
     data: entries,
     ...(record.catalog_loading === true ? { loading: true as const } : {}),
@@ -324,6 +337,7 @@ export function parseConnectorInstallCatalogResponse(payload: unknown): Connecto
     // A server that predates the field only ever sent fresh lists.
     fresh: record.fresh !== false,
     object: "connector_install_catalog",
+    ...(refusal ? { refusal } : {}),
     ...(typeof availability?.browser === "boolean" && typeof availability.credential_storage === "boolean"
       ? { setupAvailability: { browser: availability.browser, credentialStorage: availability.credential_storage } }
       : {}),
@@ -356,6 +370,7 @@ function readBatchFailure(value: unknown): ConnectorUpdateBatchFailure {
     case "registry": case "server": case "busy": case "verification": case "no_target": case "not_installed":
     case "release_changed": case "source_identity": case "source_collision": case "interrupted":
     case "not_started": case "not_allowed": case "sync_running": case "timeout":
+    case "download_address_refused": case "download_proxy_sign_in": case "download_refused":
       return value;
     default: return "unknown";
   }

@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { parseConnectorInstallCatalogResponse } from "../../lib/connector-install-contract.ts";
 import { isRegistryUnreachableCatalogError } from "../../lib/connector-install-transient.ts";
 import { buildAddSourceList } from "./add-source-list-model.ts";
-import { chase } from "./add-flow-fixtures.ts";
+import { chase, installed } from "./add-flow-fixtures.ts";
 import { AddSourceList } from "./add-source-list.tsx";
 
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
@@ -68,6 +68,8 @@ test("a list that is the kept copy shows one status and a check action", () => {
   assert.match(html, /data-testid="add-source-not-fresh"/);
   assert.match(html, /Showing the last available list\..*Check again/);
   assert.doesNotMatch(html, /2026-11-20|T15:04|registry_unreachable|503|ghcr/);
+  const refused = render(<AddSourceList model={model} notFresh={{ fetchedAt: FETCHED_AT, refusal: "download_address_refused" }} query="" />);
+  assert.match(refused, /Showing the last available list\. DataConnect stopped this download because your network points .*Check again/);
   const fresh = render(<AddSourceList model={model} query="" />);
   assert.doesNotMatch(fresh, /add-source-not-fresh/);
 });
@@ -126,4 +128,18 @@ test("the failed list explains when DataConnect cannot reach the service list", 
   assert.ok(html.includes("DataConnect needs the internet to add a data source. Check your connection, then try again."));
   assert.ok(html.includes("Try again"));
   assert.ok(!html.includes("Couldn’t reach the DataConnect service list"));
+});
+
+test("a refused catalog download says why and still lists what is installed", () => {
+  const model = buildAddSourceList({
+    catalog: [{ ...chase, connectorKey: "github", displayName: "GitHub" }],
+    existingAccountsUnavailable: false, catalogTransientlyUnavailable: true,
+    catalogUnavailableReason: "download_address_refused",
+    existingConnectionIds: {},
+    lifecycleFor: () => installed("github"),
+  });
+  const html = render(<AddSourceList model={model} query="" />);
+  assert.match(html, /your network points ghcr\.io to an address that isn’t public/);
+  assert.doesNotMatch(html, /couldn’t load the list/i);
+  assert.match(html, /GitHub/);
 });

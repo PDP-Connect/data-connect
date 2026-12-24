@@ -58,7 +58,8 @@ test("consent projection uses retained claims, revision and stream terms only", 
 test("an old review without a floor or declaration binding stays readable", () => {
   const [stream] = review.resolved_streams;
   assert.ok(stream);
-  const { required_fields: _omitted, ...legacy } = stream;
+  const legacy: Partial<typeof stream> = { ...stream };
+  delete legacy.required_fields;
   const evidence = projectGrantConsentEvidence({ ...input, raw: { ...review, resolved_streams: [legacy] } });
   assert.ok(evidence);
   assert.equal(evidence.review_digest, input.revision);
