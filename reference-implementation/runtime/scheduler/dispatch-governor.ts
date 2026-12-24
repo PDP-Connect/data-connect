@@ -1124,12 +1124,15 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     // A long history is read in parts. While the newest run says more is waiting, start the next part after the
     // source's own minimum interval instead of the schedule's next check. A failed or stopped run ends this (the
     // schedule and its back-off take over), and a source-pressure cooldown holds it like any other forward run. A
-    // source that slowed the last part down, is likely to need a person, or whose last runs were cut short waits for
-    // the schedule's check as well.
-    const pauseMs = historyPauseMs(refreshPolicyOf(schedule.manifest));
-    if (!eligible && !cooldownDefers && pauseMs !== null) {
+    // source that slowed the last part down, asked a person for something in it, or whose last runs were cut short waits
+    // for the schedule's check as well.
+    if (!(eligible || cooldownDefers)) {
       const history = await probeHistoryImport(key, schedule);
-      if (history?.state === "continuing" && !history.running && !history.slowedDown && !history.cutShortAgain && now - Math.max(history.endedAt, scheduleAnchor) >= pauseMs) {
+      const pauseMs = historyPauseMs(refreshPolicyOf(schedule.manifest));
+      const goesOn =
+        history?.state === "continuing" &&
+        !(history.running || history.askedPerson || history.slowedDown || history.cutShortAgain);
+      if (goesOn && now - Math.max(history.endedAt, scheduleAnchor) >= pauseMs) {
         eligible = true;
         // Details an earlier part left waiting take every second run, so neither they nor the history starve.
         recoveryOnly = !history.lastWasRecovery && (await probeNonPressureRecoverableCount(connectorId, key)) > 0;

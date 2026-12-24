@@ -17,8 +17,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import {
+	BrowserSurfaceLeaseManager,
+	DEFAULT_NEKO_PRIORITY_RANKS,
+} from "@opendatalabs/remote-surface/leases";
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { resolveCredentialFreeFixtureRunEnv } from "./helpers/credential-free-run-fixture.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
@@ -28,14 +33,15 @@ const PAUSE = 30 * MIN;
 const TOTAL = 50;
 const PER_RUN = 10;
 
-const manifestOf = (connector: string) =>
+const manifestOf = (connector: string, posture: string) =>
 	withFixtureSourceDeclaration(
 		{
 			capabilities: {
+				human_interaction: ["otp"],
 				refresh_policy: {
 					background_safe: true,
 					bot_detection_sensitivity: "low",
-					interaction_posture: "none",
+					interaction_posture: posture,
 					maximum_staleness_seconds: 7 * 86_400,
 					minimum_interval_seconds: PAUSE / 1000,
 					rate_limit_sensitivity: "low",
@@ -68,13 +74,23 @@ const manifestOf = (connector: string) =>
 	);
 
 /** What the stand-in does in its n-th run (from 1); it reads its next part when the run is not named. */
-type Turn = "crash" | "fail-stretch" | "hang" | "slow-down" | "stuck";
+type Turn =
+	| "ask-code"
+	| "ask-elsewhere"
+	| "crash"
+	| "fail-stretch"
+	| "hang"
+	| "slow-down"
+	| "stuck"
+	| "tell";
 
 /**
  * Reads PER_RUN items from its saved position, newest first, saves the position, and says so when more is left.
  * `hang`: sends its records and then nothing. `fail-stretch`: could not read the last item, and reports that.
  * `stuck`: says there is more without getting further. `crash`: exits before it did anything.
  * `slow-down`: reads its part, and says the source limited how fast it could read another stream.
+ * `ask-code`: asks for a code, and reads its part whatever the answer. `ask-elsewhere`: asks for an approval in another
+ * app, sees it given, and reads its part. `tell`: says it is waiting for the source, which needs nobody.
  */
 function writeStandIn(
 	dir: string,
@@ -91,8 +107,10 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const reads = ${JSON.stringify(readsPath)};
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
-createInterface({ input: process.stdin }).on("line", (line) => {
+let answered;
+createInterface({ input: process.stdin }).on("line", async (line) => {
   const start = JSON.parse(line);
+  if (start.type === "INTERACTION_RESPONSE") return answered(start);
   if (start.type !== "START") return;
   const nth = existsSync(reads) ? readFileSync(reads, "utf8").trim().split("\\n").length + 1 : 1;
   const turn = ${JSON.stringify(turns)}[nth] ?? ${JSON.stringify(always ?? null)};
@@ -103,6 +121,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (turn === "crash") read.length = 0;
   appendFileSync(reads, JSON.stringify(read) + "\\n");
   if (turn === "crash") process.exit(1);
+  if (turn === "ask-code") {
+    send({ type: "INTERACTION", kind: "otp", request_id: "code-" + nth, message: "Enter the code." });
+    await new Promise((resolve) => { answered = resolve; });
+  }
+  if (turn === "ask-elsewhere" || turn === "tell") {
+    const id = "assist-" + nth;
+    send({ type: "ASSISTANCE", assistance_request_id: id, message: "Waiting.", progress_posture: "blocked", response_contract: "none", owner_action: turn === "tell" ? "none" : "act_elsewhere" });
+    send({ type: "ASSISTANCE_STATUS", assistance_request_id: id, status: "resolved" });
+  }
   for (const n of read) {
     send({ type: "RECORD", stream: "items", key: "item-" + n, data: { id: "item-" + n }, emitted_at: "2026-01-01T00:00:00.000Z" });
   }
@@ -161,23 +188,62 @@ async function until(
 	}
 }
 
+/** A server that runs this source in a browser of its own: its scheduled runs then go through the run controller. */
+function managedBrowserFor(connector: string) {
+	const at = new Date().toISOString();
+	const profile = `${connector}:${makeDefaultAccountConnectorInstanceId("owner_local", connector)}`;
+	return {
+		browserSurfaceLeaseManager: new BrowserSurfaceLeaseManager({
+			config: {
+				defaultPriorityClass: "background",
+				idleTtlMs: DAY,
+				leaseWaitTimeoutMs: MIN,
+				managedConnectors: new Set([connector]),
+				priorityRanks: DEFAULT_NEKO_PRIORITY_RANKS,
+				staticCdpHttpUrl: "http://browser.invalid:9222",
+				staticProfileKey: profile,
+				staticStreamBaseUrl: "http://browser.invalid:6080",
+				surfaceCap: 1,
+				surfaceMode: "static",
+			},
+			initialSurfaces: [
+				{
+					backend: "neko",
+					cdp_url: "http://browser.invalid:9222",
+					connector_id: connector,
+					created_at: at,
+					health: "ready",
+					last_used_at: at,
+					profile_key: profile,
+					stream_base_url: "http://browser.invalid:6080",
+					surface_id: "surface",
+				},
+			],
+		}),
+		browserSurfaceReadinessProbe: {
+			probe: async () => ({ ok: true, pageTargetCount: 1 }) as const,
+		},
+	};
+}
+
 /** One install of DataConnect whose clock and scheduler ticks belong to the test. `restart` closes and opens it again. */
 async function install(
 	t: TestContext,
 	connector: string,
 	turns: Record<number, Turn>,
 	always?: Turn,
+	{ managedBrowser = false, posture = "none" } = {},
 ) {
 	t.mock.timers.enable({
 		apis: ["Date"],
 		now: Date.parse("2026-06-01T08:00:00.000Z"),
 	});
-	// Its own runs only: the connector process a test cut short reports its end when it is killed, into whatever is open then.
+	// Its own runs only, and no ticks that started nothing: the connector process a test cut short reports its end when it is killed, into whatever is open then.
 	const count = (where: string) =>
 		(
 			getDb()
 				.prepare(
-					`SELECT COUNT(*) AS n FROM run_history WHERE connector_id = ? ${where}`,
+					`SELECT COUNT(*) AS n FROM run_history WHERE connector_id = ? AND status <> 'skipped' ${where}`,
 				)
 				.get(connector) as { n: number }
 		).n;
@@ -185,9 +251,27 @@ async function install(
 	const dir = mkdtempSync(join(tmpdir(), "pdpp-history-import-"));
 	const standIn = writeStandIn(dir, turns, always);
 	const ticks = new Set<() => void>();
+	/** The codes a person was asked for and gave: only a run in a managed browser waits for one. */
+	const answered: string[] = [];
 	const open = () =>
 		startServer({
 			asPort: 0,
+			...(managedBrowser ? managedBrowserFor(connector) : {}),
+			onInteractionPending: (asked: {
+				interaction_id: string;
+				run_id: string;
+			}) =>
+				setImmediate(async () => {
+					await api(`/_ref/runs/${asked.run_id}/interaction`, {
+						body: {
+							data: { code: "123456" },
+							interaction_id: asked.interaction_id,
+							status: "success",
+						},
+						method: "POST",
+					});
+					answered.push(asked.interaction_id);
+				}),
 			connectionScopedRunEnvResolver: resolveCredentialFreeFixtureRunEnv,
 			connectorPathResolver: () => standIn.path,
 			dbPath: join(dir, "test.db"),
@@ -231,8 +315,12 @@ async function install(
 	const tickAll = () => {
 		for (const tick of [...ticks]) tick();
 	};
-	await api("/connectors", { body: manifestOf(connector), method: "POST" });
+	await api("/connectors", {
+		body: manifestOf(connector, posture),
+		method: "POST",
+	});
 	return {
+		answered,
 		/** Turns the daily schedule on, which starts the first run, and waits for that run. */
 		async connect() {
 			await api(`/_ref/connectors/${connector}/schedule`, {
@@ -273,6 +361,15 @@ async function install(
 				body.data.find((source) => source.connector_id === connector)
 					?.history_import?.state ?? null
 			);
+		},
+		/** The person presses Sync now. */
+		async syncNow() {
+			const target = settledRuns() + 1;
+			await api(`/_ref/connectors/${connector}/run`, {
+				body: {},
+				method: "POST",
+			});
+			await until("the run a person started", () => settledRuns() >= target);
 		},
 		reads: standIn.reads,
 		/** What each run stored about the history it left, oldest first; null for a run that left none. */
@@ -454,3 +551,58 @@ test("a part that takes DataConnect down with it is not started early again afte
 	assert.equal(source.saved(), TOTAL);
 	assert.equal(await source.page(), null);
 });
+
+test("a source that may ask for a code, and never does, is imported by itself", async (t) => {
+	const source = await install(t, "may-ask", { 2: "tell" }, undefined, {
+		posture: "otp_likely",
+	});
+	await source.connect();
+	await source.runsAfter(PAUSE, 4);
+	assert.deepEqual(source.reads(), [0, 1, 2, 3, 4].map(part));
+	assert.equal(source.saved(), TOTAL);
+	assert.equal(await source.page(), null);
+});
+
+test("a part that asks for a code when nobody is there is the last one until the person syncs", async (t) => {
+	const source = await install(t, "asks-nobody", { 2: "ask-code" }, undefined, {
+		posture: "otp_likely",
+	});
+	await source.connect();
+	await source.runsAfter(PAUSE);
+	await source.quietFor(3 * PAUSE);
+	await source.restart();
+	await source.quietFor(2 * DAY, DAY / 2);
+
+	await source.syncNow();
+	await source.runsAfter(PAUSE, 2);
+	assert.deepEqual(source.reads(), [0, 1, 2, 3, 4].map(part));
+	assert.equal(source.saved(), TOTAL);
+});
+
+for (const [what, turn, managedBrowser] of [
+	["a code in a managed browser", "ask-code", true],
+	["an approval in another app", "ask-elsewhere", false],
+] as const) {
+	test(`a part that asks for ${what} and gets it is followed by no early part, also after a restart, until one asks nothing`, async (t) => {
+		const source = await install(t, `gets-${turn}`, { 2: turn }, undefined, {
+			managedBrowser,
+			posture: "otp_likely",
+		});
+		await source.connect();
+		await source.runsAfter(PAUSE);
+		assert.deepEqual(source.answered, managedBrowser ? ["code-2"] : []);
+		assert.equal(await source.page(), "continuing", "the part itself is good");
+		await source.quietFor(3 * PAUSE);
+		await source.restart();
+		await source.quietFor(3 * PAUSE);
+
+		await source.runsAfter(DAY);
+		await source.runsAfter(PAUSE, 2);
+		assert.deepEqual(
+			source.reads(),
+			[0, 1, 2, 3, 4].map(part),
+			"the daily check read a part that asked nothing, and the rest came by itself",
+		);
+		assert.equal(source.saved(), TOTAL);
+	});
+}

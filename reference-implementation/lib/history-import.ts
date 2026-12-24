@@ -27,6 +27,8 @@ export interface HistoryContinuationFact {
 
 /** One run as this decision needs it. Rows come newest first, every trigger and every try, running rows included. */
 export interface HistoryImportRun {
+	/** The run asked a person for something, whether or not anybody answered. */
+	readonly askedPerson: boolean;
 	readonly completedAt: string | null;
 	readonly continuation: HistoryContinuationFact | null;
 	/** The run only fetched details an earlier run left; it says nothing about how far the history has come. */
@@ -36,6 +38,8 @@ export interface HistoryImportRun {
 }
 
 export interface HistoryImport {
+	/** The newest part, or a run for left-over details since, asked a person for something: the next part is not started early. */
+	readonly askedPerson: boolean;
 	/** DataConnect went down under this source's last runs, so the part itself may be the cause: it is not started early. */
 	readonly cutShortAgain: boolean;
 	/** When the newest finished run of any kind ended (ms since the epoch). */
@@ -75,23 +79,11 @@ export const HISTORY_DEFAULT_PAUSE_MS = 15 * 60_000;
 /** No part starts sooner than this after the last run ended, whatever a manifest says. */
 const HISTORY_MINIMUM_PAUSE_MS = 60_000;
 
-/** Sources whose sign-in is likely to ask a person for something: nobody expects that between two scheduled checks. */
-const NEEDS_PERSON_POSTURES: ReadonlySet<unknown> = new Set([
-	"manual_action_likely",
-	"otp_likely",
-]);
-
-/**
- * How long to wait after a run before the next part: the source's own minimum interval, or a cautious default. Null
- * when no part may start early, because the source is likely to need a person.
- */
-export function historyPauseMs(refreshPolicy: unknown): number | null {
-	const { interaction_posture: posture, minimum_interval_seconds: seconds } = (
+/** How long to wait after a run before the next part: the source's own minimum interval, or a cautious default. */
+export function historyPauseMs(refreshPolicy: unknown): number {
+	const { minimum_interval_seconds: seconds } = (
 		refreshPolicy && typeof refreshPolicy === "object" ? refreshPolicy : {}
-	) as { interaction_posture?: unknown; minimum_interval_seconds?: unknown };
-	if (NEEDS_PERSON_POSTURES.has(posture)) {
-		return null;
-	}
+	) as { minimum_interval_seconds?: unknown };
 	return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0
 		? Math.max(HISTORY_MINIMUM_PAUSE_MS, seconds * 1000)
 		: HISTORY_DEFAULT_PAUSE_MS;
@@ -216,7 +208,12 @@ export function historyImport(
 			HISTORY_NOTHING_NEW_RUNS,
 			(part) => part.moved && part.applied !== 0,
 		);
+	const sinceLatest = whole.slice(
+		0,
+		whole.findIndex((run) => !run.recoveryOnly) + 1,
+	);
 	return {
+		askedPerson: sinceLatest.some((run) => run.askedPerson),
 		cutShortAgain: heldBack,
 		endedAt,
 		lastWasRecovery: newest.recoveryOnly,

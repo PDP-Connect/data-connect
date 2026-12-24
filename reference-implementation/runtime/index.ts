@@ -3896,6 +3896,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   const continuedStreams = new Set<string | null>();
   // Written on the terminal event of a succeeded run that left history to read (lib/history-import.ts).
   let historyContinuation: HistoryContinuationFact | null = null;
+  // This run asked a person for something: an INTERACTION, or an ASSISTANCE that names an action for them.
+  let askedPerson = false;
   const durableDetailGaps: DurableDetailGap[] = [];
   // First-sighting idempotency for run.detail_gap_recorded: gap_ids already
   // emitted as `recorded` THIS run. Closes the resumed-run-stdout-replay edge
@@ -4254,6 +4256,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       state_streams_committed: stateStreamsCommitted,
       state_streams_staged: stateStreamsStaged,
       ...(historyContinuation ? { history_continuation: historyContinuation } : {}),
+      ...(askedPerson ? { asked_person: true } : {}),
       ...(collectionFacts ? { collection_facts: collectionFacts } : {}),
       ...(recoveryGapClosureFacts ? { recovery_gap_closure_facts: recoveryGapClosureFacts } : {}),
       // Final adaptive rate controller state: the last `collection_rate` progress
@@ -5928,6 +5931,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (openStructuredAssistance.has(assistanceRequestId)) {
         throw new Error(`Connector emitted duplicate ASSISTANCE.assistance_request_id: ${assistanceRequestId}`);
       }
+      askedPerson ||= assistanceMsg.owner_action !== "none";
       openStructuredAssistance.set(assistanceRequestId, {
         kind: (assistanceMsg.kind as string | undefined) || "assistance",
         owner_action: assistanceMsg.owner_action,
@@ -6911,6 +6915,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         terminateChild();
         throw new Error("Connector emitted INTERACTION while already waiting");
       }
+      askedPerson = true;
       pendingInteraction = msg;
       const pendingInteractionViolation = new Promise<InteractionResponse>((_, rejectWaiting) => {
         pendingInteractionViolationReject = rejectWaiting;

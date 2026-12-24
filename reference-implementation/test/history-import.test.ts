@@ -39,6 +39,7 @@ const PART = {
 
 function run(over: Partial<HistoryImportRun> = {}): HistoryImportRun {
 	return {
+		askedPerson: false,
 		completedAt: new Date(NOW - 20 * MIN).toISOString(),
 		continuation: PART,
 		recoveryOnly: false,
@@ -400,20 +401,33 @@ test("a slowed-down source is known by the ending of the reason, whatever a conn
 	}
 });
 
-test("a source that is likely to need a person gets no early start, whatever else it says", async () => {
-	for (const interaction_posture of ["otp_likely", "manual_action_likely"]) {
-		const policy = { background_safe: true, interaction_posture };
-		assert.equal(
-			(await dispatch(2 * MINIMUM, {}, undefined, policy)).eligible,
-			false,
-			interaction_posture,
-		);
-		assert.equal((await dispatch(DAY, {}, undefined, policy)).eligible, true);
-	}
-	const { eligible } = await dispatch(2 * MINIMUM, {}, undefined, {
-		interaction_posture: "credentials",
-	});
-	assert.equal(eligible, true, "a saved sign-in needs nobody");
+test("a source that may ask a person goes on early until a run does ask, and again after a part that did not", async () => {
+	const completedAt = new Date(NOW - 2 * MINIMUM).toISOString();
+	const quiet = run({ completedAt });
+	const asked = run({ askedPerson: true, completedAt });
+	const quietDetails = { ...details, completedAt };
+	const askedDetails = { ...quietDetails, askedPerson: true };
+	const eligible = async (ago: number, ...runs: HistoryImportRun[]) =>
+		(
+			await dispatch(ago, {}, runs, {
+				background_safe: true,
+				interaction_posture: "otp_likely",
+			})
+		).eligible;
+	assert.equal(await eligible(2 * MINIMUM, quiet), true);
+	assert.equal(await eligible(2 * MINIMUM, asked, quiet), false);
+	assert.equal(
+		await eligible(2 * MINIMUM, quietDetails, asked),
+		false,
+		"left-over details do not show that the next part needs nobody",
+	);
+	assert.equal(
+		await eligible(2 * MINIMUM, askedDetails, quiet),
+		false,
+		"a run for left-over details can ask as well",
+	);
+	assert.equal(await eligible(2 * MINIMUM, quiet, askedDetails, asked), true);
+	assert.equal(await eligible(DAY, asked), true, "the schedule goes on");
 });
 
 test("left-over details take every second run, so neither they nor the history starve", async () => {

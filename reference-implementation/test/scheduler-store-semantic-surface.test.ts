@@ -858,7 +858,7 @@ function historyImportRows(): [id: string, run: string, status: string, at: stri
   const [a, b, other] = HISTORY_IDS;
   return [
     ...Array.from({ length: HISTORY_IMPORT_ROWS }, (_, n): ReturnType<typeof historyImportRows>[number] => [a, `part-${n}`, "succeeded", at(n), at(n), null, part(n)]),
-    [a, "details", "succeeded", at(HISTORY_IMPORT_ROWS + 0), at(HISTORY_IMPORT_ROWS + 0), null, '{"recovery_only":true}'],
+    [a, "details", "succeeded", at(HISTORY_IMPORT_ROWS + 0), at(HISTORY_IMPORT_ROWS + 0), null, '{"asked_person":true,"recovery_only":true}'],
     [a, "cut", "failed", at(HISTORY_IMPORT_ROWS + 1), at(HISTORY_IMPORT_ROWS + 1), "controller_restarted", "{}"],
     [a, "going", "running", at(HISTORY_IMPORT_ROWS + 2), null, null, "{}"],
     ...Array.from({ length: 5 }, (_, n): ReturnType<typeof historyImportRows>[number] => [a, `tick-${n}`, "skipped", at(HISTORY_IMPORT_ROWS + 3 + n), at(HISTORY_IMPORT_ROWS + 3 + n), null, "{}"]),
@@ -876,12 +876,12 @@ async function assertHistoryImportRuns(store: SchedulerStore): Promise<void> {
   const first = rows.filter((row) => row.connectorInstanceId === HISTORY_IDS[0]);
   assert.equal(first.length, HISTORY_IMPORT_ROWS, "bounded per connection");
   assert.deepEqual(
-    first.slice(0, 4).map((row) => [row.status, row.terminalReason, row.recoveryOnly, row.continuation]),
+    first.slice(0, 4).map((row) => [row.status, row.terminalReason, row.recoveryOnly, row.askedPerson, row.continuation]),
     [
-      ["running", null, false, null],
-      ["failed", "controller_restarted", false, null],
-      ["succeeded", null, true, null],
-      ["succeeded", null, false, { applied: HISTORY_IMPORT_ROWS - 1, moved: true, slowedDown: false, streams: ["stream_x"] }],
+      ["running", null, false, false, null],
+      ["failed", "controller_restarted", false, false, null],
+      ["succeeded", null, true, true, null],
+      ["succeeded", null, false, false, { applied: HISTORY_IMPORT_ROWS - 1, moved: true, slowedDown: false, streams: ["stream_x"] }],
     ],
     "newest first, with the facts the decision needs"
   );

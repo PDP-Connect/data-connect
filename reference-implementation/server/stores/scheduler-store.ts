@@ -594,6 +594,7 @@ export function historyImportRunsSqliteQuery(scope: PersonScope, connectorInstan
   const person = sqlitePersonConnectionFilter(scope);
   const sql = `SELECT connector_instance_id, status, completed_at, COALESCE(terminal_reason, failure_reason) AS terminal_reason,
                  json_extract(facts_json, '$.history_continuation') AS history_continuation,
+                 json_extract(facts_json, '$.asked_person') AS asked_person,
                  json_extract(facts_json, '$.recovery_only') AS recovery_only
           FROM run_history
           WHERE connector_instance_id = ? AND status <> 'skipped' AND ${person.sql}
@@ -603,6 +604,7 @@ export function historyImportRunsSqliteQuery(scope: PersonScope, connectorInstan
 }
 
 interface HistoryImportRow extends Record<string, unknown> {
+  readonly asked_person: unknown;
   readonly completed_at: string | null;
   readonly connector_instance_id: string;
   readonly history_continuation: unknown;
@@ -612,12 +614,14 @@ interface HistoryImportRow extends Record<string, unknown> {
 }
 
 function rowToHistoryImportRun(row: HistoryImportRow): HistoryImportRunRecord {
+  // SQLite's JSON reader gives 1 for true; PostgreSQL gives the JSON value.
+  const yes = (value: unknown) => value === true || value === 1;
   return {
+    askedPerson: yes(row.asked_person),
     completedAt: row.completed_at,
     connectorInstanceId: row.connector_instance_id,
     continuation: readHistoryContinuation(parseJsonValue(row.history_continuation, null)),
-    // SQLite's JSON reader gives 1 for true; PostgreSQL gives the JSON value.
-    recoveryOnly: row.recovery_only === true || row.recovery_only === 1,
+    recoveryOnly: yes(row.recovery_only),
     status: row.status,
     terminalReason: row.terminal_reason,
   };
@@ -1741,6 +1745,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
            CROSS JOIN LATERAL (
              SELECT connector_instance_id, status, completed_at, COALESCE(terminal_reason, failure_reason) AS terminal_reason,
                     facts_json -> 'history_continuation' AS history_continuation,
+                    facts_json -> 'asked_person' AS asked_person,
                     facts_json -> 'recovery_only' AS recovery_only,
                     COALESCE(completed_at, started_at) AS ordered_at, id
              FROM run_history

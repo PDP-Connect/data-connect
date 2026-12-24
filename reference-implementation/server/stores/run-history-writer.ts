@@ -165,6 +165,7 @@ const FACTS_JSON_KEYS = [
   "known_gaps",
   // What a succeeded run left of a long history (lib/history-import.ts).
   "history_continuation",
+  "asked_person",
   "recovery_only",
   "collection_rate",
 ] as const;
