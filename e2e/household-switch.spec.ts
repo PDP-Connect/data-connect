@@ -320,8 +320,13 @@ async function saveExploreView(page: Page, query: string, name: string) {
 
 async function signOutFromConsole(page: Page) {
   await page.goto(`${BASE}/sources`)
-  await page.locator('details:visible:has(form[action="/owner/logout"]) > summary').click()
-  await page.getByRole("button", { name: "Sign out", exact: true }).click()
+  const signOut = page.getByRole("button", { name: "Sign out", exact: true })
+  // The menu is drawn again while the page finishes loading, which closes it; a person opens it again.
+  await expect(async () => {
+    if (!(await signOut.isVisible()))
+      await page.locator('details:visible:has(form[action="/owner/logout"]) > summary').click({ timeout: 2000 })
+    await signOut.click({ timeout: 2000 })
+  }).toPass({ timeout: 30_000 })
   await page.waitForURL(/owner\/login/)
 }
 
