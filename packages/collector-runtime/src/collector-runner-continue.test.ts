@@ -262,18 +262,20 @@ async function startFixture(t: TestContext) {
   const setSource = (records: readonly SourceRecord[]) => writeFile(sourcePath, JSON.stringify(records));
   const run = (overrides: Partial<CollectorRunConfig> = {}): Promise<CollectorRunResult> =>
     runCollectorConnector({ ...config(), ...overrides });
-  /** Run until one run reads to the end of the source. Stops early when a run gets nothing new to the server. */
+  /** Run until one run reads to the end of the source. Fails when a run sends nothing that this import had not sent yet. */
   const runToEnd = async (overrides: Partial<CollectorRunConfig> = {}): Promise<CollectorRunResult[]> => {
     const results: CollectorRunResult[] = [];
+    const sentAtStart = server.sent.length;
+    const sentRecords = () => new Set(keysOf(server.sent.slice(sentAtStart))).size;
     while (true) {
-      const known = server.records.size;
+      const known = sentRecords();
       // biome-ignore lint/performance/noAwaitInLoops: each run continues from the one before it.
       const result = await run(overrides);
       results.push(result);
       if (result.done) {
         return results;
       }
-      assert.ok(server.records.size > known, `run ${results.length} stopped without any new record at the server`);
+      assert.ok(sentRecords() > known, `run ${results.length} stopped without sending another record`);
     }
   };
   return { config, driverPath, queuePath, run, runToEnd, server, setSource };
@@ -391,7 +393,7 @@ function writeStuckInstall(queuePath: string, delivered: readonly SourceRecord[]
   db.close();
 }
 
-test("an installation already stopped at the limit recovers with no setting and does not send its acknowledged rows again", async (t) => {
+test("an installation already stopped at the limit recovers with no setting and sends its acknowledged rows once more", async (t) => {
   const { queuePath, runToEnd, server, setSource } = await startFixture(t);
   const source = history(8);
   const delivered = source.slice(0, LIMIT);
@@ -400,12 +402,12 @@ test("an installation already stopped at the limit recovers with no setting and 
   server.records = sourceContent(delivered);
   server.gaps.add("policy_budget");
 
-  // Retention keeps one acknowledged row, so the first run deletes most of the proof the queue file holds.
   await runToEnd({ autoPrune: { keepRecentCount: 1 } });
 
+  // The older queue file does not say which server took its rows, so nothing is passed by on its word.
   assert.deepEqual(
     keysOf(server.sent),
-    source.slice(LIMIT).map((record) => record.key)
+    source.map((record) => record.key)
   );
   assert.deepEqual(server.records, sourceContent(source));
   assert.deepEqual(server.state, { messages: "end-of-history" });

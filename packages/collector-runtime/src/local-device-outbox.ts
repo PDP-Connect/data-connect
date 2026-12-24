@@ -1843,10 +1843,12 @@ export class LocalDeviceOutbox {
    * Schema v7 — the content the server last acknowledged for each record since
    * the source's last committed position (see {@link deliveryStatus}).
    *
-   * The retained rows prove some of that already, so the migration reads them
-   * before any run can prune them. It does so once, in the transaction that
-   * raises the version: an older collector would send batches without recording
-   * them here, and refuses the file instead.
+   * It starts empty. The retained rows do not name the server storage they were
+   * delivered to, and the connection may have moved or its server been restored
+   * since, so the first scan after the upgrade sends those records once more.
+   * Batches that still wait are noted, so that no later batch overtakes them.
+   * An older collector would send batches without recording them here, and
+   * refuses the file instead.
    */
   #applySchemaV7(): void {
     this.#db.exec("BEGIN IMMEDIATE");
@@ -1872,7 +1874,7 @@ export class LocalDeviceOutbox {
         if (!columns.some((column) => column.name === "after_earlier_batches")) {
           this.#db.exec("ALTER TABLE local_device_outbox ADD COLUMN after_earlier_batches INTEGER NOT NULL DEFAULT 0");
         }
-        this.#rememberRetainedBatches();
+        this.#markUnsentBatchesWaiting();
         this.#db.exec("PRAGMA user_version = 7");
       }
       this.#db.exec("COMMIT");
@@ -1882,43 +1884,24 @@ export class LocalDeviceOutbox {
     }
   }
 
-  /** Take in each source's retained batches that are newer than its last committed position, oldest first. */
-  #rememberRetainedBatches(): void {
+  /** Note which batch each record is still waiting in, oldest batch first. */
+  #markUnsentBatchesWaiting(): void {
     // One payload at a time: together the retained payloads can be hundreds of megabytes.
-    const readPayload = this.#db.prepare("SELECT payload_json FROM local_device_outbox WHERE rowid = ?");
-    const payloadOf = (rowNumber: number): unknown => {
-      const row = readPayload.get(rowNumber);
-      return parseJsonOrNull(isRecord(row) ? row.payload_json : null);
-    };
-    const positionBySource = new Map<string, number>();
-    const commits = this.#db
-      .prepare(
-        `SELECT rowid AS row_number, source_instance_id FROM local_device_outbox
-          WHERE status = 'succeeded' AND kind IN ('checkpoint', 'terminal_run_commit')
-          ORDER BY rowid DESC`
-      )
-      .all();
-    for (const commit of commits) {
-      const source = String(commit.source_instance_id);
-      const rowNumber = numberFrom(commit.row_number);
-      if (!positionBySource.has(source) && commitsPosition(payloadOf(rowNumber))) {
-        positionBySource.set(source, rowNumber);
-      }
-    }
+    const readPayload = this.#db.prepare("SELECT payload_json FROM local_device_outbox WHERE id = ?");
     const batches = this.#db
       .prepare(
-        `SELECT rowid AS row_number, id, source_instance_id, status FROM local_device_outbox
-          WHERE kind = 'record_batch' ORDER BY rowid`
+        `SELECT id, source_instance_id FROM local_device_outbox
+          WHERE kind = 'record_batch' AND status != 'succeeded' ORDER BY rowid`
       )
       .all();
     for (const batch of batches) {
-      const source = String(batch.source_instance_id);
-      const rowNumber = numberFrom(batch.row_number);
-      if (batch.status !== "succeeded") {
-        this.#markRecordsWaiting(source, String(batch.id), payloadOf(rowNumber));
-      } else if (rowNumber > (positionBySource.get(source) ?? 0)) {
-        this.#rememberDeliveredContent(source, String(batch.id), payloadOf(rowNumber));
-      }
+      const id = String(batch.id);
+      const row = readPayload.get(id);
+      this.#markRecordsWaiting(
+        String(batch.source_instance_id),
+        id,
+        parseJsonOrNull(isRecord(row) ? row.payload_json : null)
+      );
     }
   }
 
@@ -2086,22 +2069,16 @@ function batchRecords(payload: unknown): BatchRecord[] {
 
 /**
  * A batch that repeats a waiting record goes out after every earlier batch. A
- * dead letter does not hold it: that keeps the position uncommitted, so a later
- * scan compares the record again.
+ * dead letter holds it too: that batch can be sent again later, and would then
+ * replace or delete the newer content.
  */
 const NO_EARLIER_BATCH_TO_WAIT_FOR = `(after_earlier_batches = 0 OR NOT EXISTS (
   SELECT 1 FROM local_device_outbox AS earlier
    WHERE earlier.source_instance_id = local_device_outbox.source_instance_id
      AND earlier.kind = 'record_batch'
-     AND earlier.status IN ('ready', 'leased')
+     AND earlier.status != 'succeeded'
      AND earlier.rowid < local_device_outbox.rowid
 ))`;
-
-/** Whether an acknowledged checkpoint or terminal run commit moved the source's position. */
-function commitsPosition(payload: unknown): boolean {
-  const state = isRecord(payload) ? (payload.state ?? payload.state_delta) : null;
-  return isRecord(state) && Object.keys(state).length > 0;
-}
 
 /** An unreadable row proves nothing, so its records are sent again. */
 function parseJsonOrNull(json: unknown): unknown {

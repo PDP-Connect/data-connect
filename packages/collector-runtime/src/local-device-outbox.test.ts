@@ -374,7 +374,7 @@ test("a v5 outbox upgrades and keeps its receipt readable without an as-of", asy
   }
 });
 
-test("a v6 outbox upgrades and takes only batches after the last committed position as delivered", async (t) => {
+test("a v6 outbox upgrades, trusts no earlier delivery, and keeps the order of batches that still wait", async (t) => {
   const path = await tempOutboxPath(t);
   const record = (key: string, text: string): Parameters<typeof recordDeliveryDigests>[0] => ({
     data: { text },
@@ -383,19 +383,18 @@ test("a v6 outbox upgrades and takes only batches after the last committed posit
   });
   const removal = (key: string) => ({ data: {}, op: "delete" as const, record_key: key, stream: "notes" });
   const old = new LocalDeviceOutbox({ path });
-  const add = (id: string, kind: "checkpoint" | "record_batch", payload: unknown, sourceInstanceId = "source-1") =>
-    old.enqueue({ id, kind, payload, sourceInstanceId });
-  add("before", "record_batch", { records: [record("before-position", "a")] });
-  add("position", "checkpoint", { state: { cursor: "1" }, stream: "notes" });
-  add("delivered", "record_batch", {
-    records: [record("kept", "a"), record("edited", "a"), record("edited", "b"), record("queued", "a")],
-  });
-  add("deleted", "record_batch", { records: [removal("back"), record("back", "a"), removal("gone")] });
-  add("other", "record_batch", { records: [record("elsewhere", "a")] }, "source-2");
-  for (const item of old.claimReady({ holder: "worker", leaseMs: 60_000, limit: 10 })) {
-    old.acknowledge({ holder: "worker", id: item.id, leaseEpoch: item.lease_epoch });
-  }
-  add("waiting", "record_batch", { records: [record("queued", "b")] });
+  const add = (id: string, kind: "record_batch", payload: unknown) =>
+    old.enqueue({ id, kind, payload, sourceInstanceId: "source-1" });
+  add("delivered", "record_batch", { records: [record("kept", "a")] });
+  const [delivered] = old.claimReady({ holder: "worker", leaseMs: 60_000, limit: 1 });
+  assert.ok(delivered);
+  old.acknowledge({ holder: "worker", id: delivered.id, leaseEpoch: delivered.lease_epoch });
+  add("refused", "record_batch", { records: [removal("back")] });
+  const [refused] = old.claimReady({ holder: "worker", leaseMs: 60_000, limit: 1 });
+  assert.ok(refused);
+  old.deadLetter({ holder: "worker", id: refused.id, error: "refused", leaseEpoch: refused.lease_epoch });
+  add("newer", "record_batch", { records: [record("back", "a")] });
+  add("unrelated", "record_batch", { records: [record("other", "a")] });
   old.close();
   const raw = new DatabaseSync(path);
   try {
@@ -411,33 +410,32 @@ test("a v6 outbox upgrades and takes only batches after the last committed posit
 
   const upgraded = new LocalDeviceOutbox({ path });
   try {
-    const status = (key: string, text: string, sourceInstanceId = "source-1") =>
-      upgraded.deliveryStatus({ digests: recordDeliveryDigests(record(key, text)), sourceInstanceId });
-    assert.equal(status("kept", "a"), "same");
-    assert.equal(status("kept", "b"), "changed");
-    assert.equal(status("edited", "b"), "same", "the last delivered content counts");
-    assert.equal(status("edited", "a"), "changed");
-    assert.equal(status("queued", "a"), "changed", "a newer batch is still waiting");
-    assert.equal(status("queued", "b"), "changed", "a waiting batch is not delivered yet");
+    const status = (key: string, text: string) =>
+      upgraded.deliveryStatus({ digests: recordDeliveryDigests(record(key, text)), sourceInstanceId: "source-1" });
+    const send = () => {
+      const [item] = upgraded.claimReady({ holder: "worker", leaseMs: 60_000, limit: 1 });
+      if (item) {
+        upgraded.acknowledge({ holder: "worker", id: item.id, leaseEpoch: item.lease_epoch });
+      }
+      return item?.id;
+    };
+    assert.equal(status("kept", "a"), "new", "the file does not say which server holds it");
+    assert.equal(send(), "unrelated");
+    assert.equal(send(), undefined, "the newer record waits for the refused delete, which may be sent again");
+    assert.equal(upgraded.requeueDeadLetters({ sourceInstanceId: "source-1" }).requeued, 1);
+    assert.equal(send(), "refused");
+    assert.equal(send(), "newer", "the record that came back is what the server ends with");
     assert.equal(status("back", "a"), "same");
-    const removalStatus = (key: string) =>
-      upgraded.deliveryStatus({ digests: recordDeliveryDigests(removal(key)), sourceInstanceId: "source-1" });
-    assert.equal(removalStatus("back"), "changed_after_delete", "the record came back after its delivered delete");
-    assert.equal(removalStatus("gone"), "same");
-    assert.equal(removalStatus("kept"), "changed");
-    assert.equal(status("before-position", "a"), "new");
-    assert.equal(status("elsewhere", "a"), "new", "another source's delivery proves nothing here");
-    assert.equal(status("elsewhere", "a", "source-2"), "same");
+    assert.equal(status("back", "b"), "changed_after_delete");
 
     const bind = (connectorInstanceId: string | null, storageEpoch: number | null) =>
       upgraded.bindDeliveredRecords({ connectorInstanceId, sourceInstanceId: "source-1", storageEpoch });
     bind(null, null);
     bind("connection-1", 1);
     bind(null, null);
-    assert.equal(status("kept", "a"), "same", "a server that names no storage changes nothing");
+    assert.equal(status("back", "a"), "same", "a server that names no storage changes nothing");
     bind("connection-1", 2);
-    assert.equal(status("kept", "a"), "new", "a restored server may not hold it");
-    assert.equal(status("elsewhere", "a", "source-2"), "same");
+    assert.equal(status("back", "a"), "new", "a restored server may not hold it");
   } finally {
     upgraded.close();
   }
