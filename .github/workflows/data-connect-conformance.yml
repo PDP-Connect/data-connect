@@ -41,6 +41,18 @@ jobs:
         id: setup
         with:
           mode: measure
+      # The repository's own install path (pnpm version, store and installed-tree cache), as the test lanes use it. A kit test starts the product.
+      - name: Install DataConnect dependencies
+        id: dependencies
+        uses: ./.github/actions/reference-dependencies
+      # A restored tree skips the workspace prepare scripts; build them as client-tests.yml does.
+      - name: Build workspace packages
+        if: steps.dependencies.outputs.cache-hit == 'true'
+        run: |
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/read-core run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
       - id: plan
         name: Assemble, check and plan
         env:
