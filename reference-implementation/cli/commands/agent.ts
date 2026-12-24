@@ -346,7 +346,7 @@ async function runRequest(flags: CliFlags, cacheRoot: CacheRoot): Promise<void> 
         purpose_code: purposeCode,
         purpose_description: purposeText,
         source,
-        streams: streamNames.map((name) => ({ name })),
+        streams: streamNames.map((name) => ({ name, fields: ["*"] })),
         type: "https://pdpp.dev/data-access",
       },
     ],

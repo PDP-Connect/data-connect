@@ -17,6 +17,7 @@ export interface LocalDeviceRecordEnvelope {
   data: RecordData;
   device_id: string;
   emitted_at: string;
+  op?: "delete";
   record_key: string;
   source_instance_id: string;
   stream: string;
@@ -46,7 +47,7 @@ export interface LocalDeviceIngestBatchRequest {
   body_hash: string;
   connector_id: string;
   device_id: string;
-  records: Pick<LocalDeviceRecordEnvelope, "data" | "emitted_at" | "record_key" | "stream">[];
+  records: Pick<LocalDeviceRecordEnvelope, "data" | "emitted_at" | "op" | "record_key" | "stream">[];
   source_instance_id: string;
 }
 
@@ -135,6 +136,7 @@ export function buildLocalDeviceRecordEnvelope(input: BuildLocalDeviceRecordEnve
     connector_id: input.connectorId,
     data: toNormalizedRecordData(input.record.data),
     emitted_at: input.record.emitted_at,
+    ...(input.record.op === "delete" ? { op: "delete" as const } : {}),
     record_key: canonicalRecordKey(input.record.key),
     stream: input.record.stream,
   };
@@ -176,18 +178,22 @@ export function buildLocalDeviceIngestBatchRequest(
       throw new Error("batch deviceId must match every record envelope");
     }
   }
+  const records = input.records.map((record) => ({
+    data: record.data,
+    emitted_at: record.emitted_at,
+    ...(record.op === "delete" ? { op: record.op } : {}),
+    record_key: record.record_key,
+    stream: record.stream,
+  }));
   return {
     batch_id: input.batchId,
     batch_seq: input.batchSeq,
-    body_hash: hashCanonicalJson(input.records),
+    // The server rebuilds the envelope hash from the fields it knows, and `op` is not one of them. It also takes the hash of
+    // the records as sent, so a batch with a delete uses that one.
+    body_hash: hashCanonicalJson(records.some((record) => record.op === "delete") ? records : input.records),
     connector_id: input.connectorId,
     device_id: input.deviceId,
-    records: input.records.map((record) => ({
-      data: record.data,
-      emitted_at: record.emitted_at,
-      record_key: record.record_key,
-      stream: record.stream,
-    })),
+    records,
     source_instance_id: input.sourceInstanceId,
   };
 }

@@ -108,7 +108,7 @@ async function startGrantRequest(asUrl: string, params: { sourceId: string }) {
           purpose_code: "https://pdpp.dev/purpose/personalization",
           purpose_description: "Collection Profile conformance test grant",
           source: { id: params.sourceId, kind: "connector" },
-          streams: [{ name: "items" }],
+          streams: [{ fields: ["*"], name: "items" }],
           type: "https://pdpp.dev/data-access",
         },
       ],
@@ -1269,7 +1269,7 @@ rl.on('line', (line) => {
           schema: {
             properties: {
               id: { type: "string" },
-              source_updated_at: { type: "string" },
+              source_updated_at: { type: "string", format: "date-time" },
             },
             required: ["id", "source_updated_at"],
             type: "object",

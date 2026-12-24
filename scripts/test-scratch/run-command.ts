@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawn } from "node:child_process";
+import { removeSharedConsoleBuild } from "./console-build-output.mjs";
 import {
   allocateScratchOwnership,
   type CleanupHooks,
@@ -128,6 +129,7 @@ async function cleanupWithResult(
     return signalResult ?? (result.code === 0 ? { code: INFRASTRUCTURE_EXIT_CODE, signal: null } : result);
   }
   try {
+    await removeSharedConsoleBuild(ownership.allocation.root);
     await cleanupScratchOwnership(ownership, cleanupHooks);
     return (control && latchedSignalResult(control)) ?? result;
   } catch (error) {

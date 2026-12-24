@@ -10,6 +10,7 @@ import {
   getPendingConsent,
   getPendingConsentRowByApprovalId,
   getPersonalOwnerDeviceAuthorization,
+  initiateGrant,
   issueOwnerToken,
 } from "../../../server/auth.ts";
 import {
@@ -32,6 +33,7 @@ import {
   type PeopleWorld,
   type Person,
   type PersonId,
+  seedScheduledOwnerWaits,
   SIGN_IN_NAMES,
   signInAs,
 } from "./world.ts";
@@ -84,6 +86,8 @@ export interface IsolationRow {
 
 /** A family owns fixture selection, not a copy of the manifest's route list. */
 const FAMILIES = [
+  "/_ref/access-endings",
+  "/_ref/access-history-durability",
   "/_ref/app-access",
   "/_ref/app-history",
   "/_ref/cimd-client-documents",
@@ -115,6 +119,7 @@ const FAMILIES = [
   "/_ref/collection-profile",
   "/_ref/deployment",
   "/_ref/server-address",
+  "/_ref/source-declaration",
   "/_ref/fleet-health",
   "/_ref/dev",
   "/oauth",
@@ -252,6 +257,9 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string,
       trace_id: `people-isolation-app-history-trace-${historyFixtureKey}-${personId}`,
     });
   }
+  if (template === "/_ref/sync-history/scheduled-waits") {
+    await seedScheduledOwnerWaits(p);
+  }
   if (template === "/device" || template.startsWith("/device/")) {
     const pending = await client.as("/oauth/device_authorization", {
       body: { client_id: "pdpp_cli", login_hint: SIGN_IN_NAMES[personId] },
@@ -319,6 +327,38 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string,
       assert.ok(rows?.[0], "client fixture must include a real issued token");
       ids.tokenIdPublic = stringField(rows[0], "token_id_public");
     }
+  }
+  if (template === "/consent/account") {
+    // The question is only asked of a person with two accounts, about a request that names none.
+    const now = new Date().toISOString();
+    const second = `${p.connectionId}_second`;
+    await createRequestConnectorInstanceStore().upsert({
+      connectorId: p.connectorId,
+      connectorInstanceId: second,
+      createdAt: now,
+      displayName: `second mailbox of ${personId}`,
+      ownerSubjectId: p.subject,
+      sourceBinding: { kind: "test_account", label: second },
+      sourceBindingKey: second,
+      sourceKind: "account",
+      status: "active",
+      updatedAt: now,
+    });
+    const staged = await initiateGrant({
+      authorization_details: [
+        {
+          access_mode: "continuous",
+          purpose_code: "https://pdpp.dev/purpose/personalization",
+          purpose_description: `account question of ${personId}`,
+          source: { id: gmailManifest().source.id, kind: "connector" },
+          streams: [{ fields: ["id", "subject"], name: "messages" }],
+          type: "https://pdpp.dev/data-access",
+        },
+      ],
+      client_id: p.app.clientId,
+    });
+    ids.accountRequestUri = String(staged.request_uri);
+    needles.push(second, ids.accountRequestUri);
   }
   if (template.includes("grant-packages")) {
     const result = await createHostedMcpGrantPackage({
@@ -461,6 +501,10 @@ function request(
     query.set("connector_instance_id", select(p.connectionId));
     query.set("stream", "messages");
   }
+  if (template === "/_ref/source-declaration") {
+    query.set("connector_id", p.connectorId);
+    query.set("source", gmailManifest().source.id);
+  }
   if (template === "/_ref/records/timeline") {
     query.set("connector_id", p.connectorId);
     query.set("stream", "messages");
@@ -475,6 +519,9 @@ function request(
   if (template === "/_ref/search") {
     query.set("q", select(p.runs.finished));
   }
+  if (template === "/_ref/sync-history/scheduled-waits") {
+    query.set("connections", select(p.connectionId));
+  }
   if (["/v1/search", "/v1/search/hybrid", "/v1/search/semantic"].includes(template)) {
     // Both people seed the same searchable phrase. The response must include
     // the caller's own record while excluding the other person's markers.
@@ -482,6 +529,10 @@ function request(
   }
   if (template.startsWith("/_ref/clients")) {
     query.set("owner", "true");
+  }
+  if (template === "/_ref/access-endings/review") {
+    query.set("action", "disconnect_client");
+    query.set("client_id", value("appClientId"));
   }
   if (template === "/_ref/app-access/connect-questions") {
     query.set("client_id", value("appClientId"));
@@ -522,16 +573,11 @@ function request(
   if (template.includes("/state") && method === "PUT") {
     body = { state: { cursor: "isolation" } };
   }
-  if (template === "/_ref/app-access/remove") {
-    body = {
-      client_ids: [ids.appClientId],
-      source: {
-        kind: "connector",
-        id: p.connectorId,
-        connector_id: p.connectorId,
-        connection_id: select(p.connectionId),
-      },
-    };
+  if (template === "/_ref/access-endings") {
+    body = { action: "disconnect_client", client_id: value("appClientId"), dispositions: {} };
+  }
+  if (template === "/grants/:grantId/revoke") {
+    body = { pdpp_disposition: "keep" };
   }
   if (template === "/oauth/owner_bearer") {
     body = { client_id: "dataconnect-console" };
@@ -539,6 +585,9 @@ function request(
   // This backend registers a synthetic target without launching a browser.
   if (template === "/_ref/dev/playground/session") {
     body = { backend: "neko" };
+  }
+  if (template === "/consent/account") {
+    body = { account_0: select(p.connectionId), request_uri: select(ids.accountRequestUri ?? p.pendingConsent.requestUri) };
   }
   if (template === "/consent/review" || template === "/consent/approve" || template === "/consent/deny") {
     body = { request_uri: select(p.pendingConsent.requestUri) };
@@ -556,7 +605,7 @@ function request(
   if (template === "/consent") {
     query.set("request_uri", select(p.pendingConsent.requestUri));
   }
-  if (template === "/owner/me/name") {
+  if (template === "/owner/me/name" && method === "POST") {
     // The name is not a selector: whoever sends it, only the sender's own row may take it.
     body = { name: OWN_NAME_SENT };
   }
@@ -615,6 +664,7 @@ type OwnControlProof =
   | "counted-own-records"
   | "approved-own-request"
   | "denied-own-request"
+  | "recognized-own-ending-choice"
   | "recognized-own-terminal-run"
   | "named-own-self";
 
@@ -625,6 +675,7 @@ const CONTROL_EVIDENCE: Record<OwnControlProof, string> = {
   "shared-setup-plan": "the owner bearer received the shared setup plan, which contains no person's connection or enrollment data",
   "approved-own-request": "the caller approved their own pending request",
   "denied-own-request": "the caller's pending request was durably denied",
+  "recognized-own-ending-choice": "the caller’s own grant needs an explicit disposition; an absent app is refused",
   "recognized-own-terminal-run": "the caller's terminal run reports its terminal state",
   "bodyless-selected-id": "A's seeded id succeeded where an unknown id failed",
   "counted-own-records": "A's selected connection returned records where an unknown connection returned none",
@@ -711,6 +762,11 @@ async function proveOwnControl(
       mine.status === 409 &&
       (mine.body as { error?: { code?: string } } | null)?.error?.code === "run_already_terminal") {
     return "recognized-own-terminal-run";
+  }
+  if (key === "AS POST /_ref/access-endings" && mine.status === 400 && absent?.status === 404 &&
+      (mine.body as { error?: { code?: string } } | null)?.error?.code === "invalid_request" &&
+      own.ids.grantId && containsTarget(mine.text, own.ids.grantId)) {
+    return "recognized-own-ending-choice";
   }
   if (mine.status < 200 || mine.status >= 300) {
     return null;

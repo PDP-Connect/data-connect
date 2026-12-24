@@ -29,6 +29,7 @@
  *   - a column with no value at all.
  */
 
+import { grantDigest } from "../../../lib/grant-digest.ts";
 import {
 	ownedRows,
 	ownedRowsAddressed,
@@ -331,6 +332,9 @@ async function updateRow(
 	changes: ReadonlyMap<string, string>,
 	columns: readonly ColumnInfo[],
 ): Promise<void> {
+	const grant = table === "grants" ? changes.get("grant_json") : undefined;
+	// A stored grant is served only with its own digest (lib/grant-digest.ts), so a marked one gets a new digest.
+	if (grant !== undefined) changes = new Map([...changes, ["grant_digest", grantDigest(grant)]]);
 	const names = [...changes.keys()];
 	const sets = names
 		.map((name) => {

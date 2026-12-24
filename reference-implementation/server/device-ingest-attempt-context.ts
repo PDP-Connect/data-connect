@@ -10,6 +10,8 @@ import { createHash } from "node:crypto";
  * avoids a second, ambient manifest lookup while a batch is in flight.
  */
 export interface DeviceAttemptStreamFacts {
+  /** The stream is declared `append_only`: a stored record is never replaced. */
+  readonly appendOnly?: boolean;
   readonly consentTimeField: string | null;
   readonly cursorField: string | null;
   readonly eventTimeField?: string | null;

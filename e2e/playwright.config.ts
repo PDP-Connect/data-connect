@@ -14,6 +14,7 @@ export default defineConfig({
 	use: {
 		baseURL: process.env.E2E_BASE_URL ?? "http://127.0.0.1:1421",
 		trace: "retain-on-failure",
+		screenshot: "only-on-failure",
 		launchOptions: { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH },
 	},
 });

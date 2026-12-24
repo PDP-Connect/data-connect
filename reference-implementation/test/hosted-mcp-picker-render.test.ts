@@ -27,10 +27,12 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { approvalCopies, approvalBarPinned, approvalDurationChoiceLabels, approvalLabels, approvalSourceMatches, approvalSourceWords, approvalTypeCount, HOSTED_SINGLE_USE_TTL_MS, isApprovalOfferedKind, unverifiedAppWarning } from "@pdpp/display";
 
+import { redactSpineEventForPublic } from "../operations/ref-spine-events-page/index.ts";
 import { grantExpiryDateBounds } from "../server/hosted-mcp-grant-expiry.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import {
@@ -48,6 +50,7 @@ import {
   renderResultState,
   renderSurface,
 } from "../server/hosted-ui.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 import {
   ActiveBindingLookupError,
   buildConsentClientDisplay,
@@ -58,6 +61,8 @@ import {
   HOSTED_MCP_PICKER_PURPOSE_CODE,
   HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION,
   listHostedMcpPickerRows,
+  resolveHostedMcpPickerSnapshot,
+  computeHostedMcpPickerReviewDigest,
   resolvePendingSourceNames,
   renderHostedMcpSourceSelection,
   renderPurposeLines,
@@ -189,6 +194,61 @@ async function renderPicker(
     ...opts,
   });
 }
+
+test("picker snapshot binds the exact offered detail and its chosen language, omitting empty and unshown rows", async () => {
+  const account = { _display: "Example account", connectorInstanceId: "cin_detail" };
+  const connector = "https://example.test/source/notes";
+  const capsFor = (detail?: unknown) => makeCaps({
+    getConnectorManifest: () => Promise.resolve({
+      display_name: "Example source",
+      source_declaration: {
+        display: { default_language: "en" },
+        source: { id: connector, kind: "connector" },
+        streams: [{ name: "saved_tracks", display: detail === undefined ? {} : { detail } }],
+      },
+      streams: [
+        { name: "saved_tracks", description: "Engineering only" },
+        { name: "top_artists", display: { detail: "  " } },
+      ],
+    }),
+    listActiveBindingsForGrant: () => Promise.resolve([account]),
+    listRegisteredConnectorIds: () => Promise.resolve([connector]),
+  });
+  const caps = capsFor({ en: " A shown line. ", fr: "Une ligne affichée." });
+  const french = await resolveHostedMcpPickerSnapshot(caps, scopeFor("owner_local"), null, "fr");
+  const english = await resolveHostedMcpPickerSnapshot(caps, scopeFor("owner_local"), null, "en");
+  const exactId = `sources[${hostedMcpSourceKey({ connectorId: connector, connectionId: "cin_detail" })}].streams[saved_tracks].display.detail`;
+  assert.deepEqual(french.displayValues, [{ id: exactId, language: "fr", value: "Une ligne affichée." }]);
+  assert.deepEqual(english.displayValues, [{ id: exactId, language: "en", value: "A shown line." }]);
+  assert.notEqual(english.digest, french.digest);
+  const sameText = capsFor({ en: "Same line", fr: "Same line" });
+  assert.notEqual(
+    (await resolveHostedMcpPickerSnapshot(sameText, scopeFor("owner_local"), null, "en")).digest,
+    (await resolveHostedMcpPickerSnapshot(sameText, scopeFor("owner_local"), null, "fr")).digest,
+  );
+  const rendered = await renderHostedMcpSourceSelection(
+    "owner_local", { ...AUTHORIZE_QUERY, ui_locales: "fr" }, "csrf-token", "PDPP", caps, ui,
+  );
+  assert.match(rendered, /data-approval-stream-description[^>]*>Une ligne affichée\./u);
+  assert.ok(rendered.includes(`name="review_digest" value="${french.digest}"`));
+  const none = await resolveHostedMcpPickerSnapshot(capsFor(), scopeFor("owner_local"), null);
+  const blank = await resolveHostedMcpPickerSnapshot(capsFor(" "), scopeFor("owner_local"), null);
+  assert.deepEqual(none.displayValues, []);
+  assert.equal(none.digest, blank.digest);
+});
+
+test("hosted issuance digest keeps its old bytes without detail and covers shown detail when present", () => {
+  const terms = { authorizationDetails: [{ streams: [] }], clientId: "fixture-client" };
+  const legacyDigest = `sha256:${createHash("sha256").update(JSON.stringify(terms)).digest("base64url")}`;
+  assert.equal(computeHostedMcpPickerReviewDigest(terms), legacyDigest);
+  assert.equal(computeHostedMcpPickerReviewDigest({ ...terms, display_values: [] }), legacyDigest);
+  const detail = { id: "sources[fixture].streams[notes].display.detail", language: "en", value: "A shown line." };
+  assert.notEqual(computeHostedMcpPickerReviewDigest({ ...terms, display_values: [detail] }), legacyDigest);
+  const retained = { review_digest: computeHostedMcpPickerReviewDigest({ ...terms, display_values: [detail] }), display_values: [detail] };
+  assert.deepEqual(redactSpineEventForPublic({ object_id: "grant-a", object_type: "grant", data: retained }).data, retained);
+  const old = { review_digest: legacyDigest };
+  assert.deepEqual(redactSpineEventForPublic({ object_id: "grant-old", object_type: "grant", data: old }).data, old);
+});
 
 // A CIMD client whose self-described `client_display.name` ("ChatGPT")
 // differs from its verified origin identity ("https://chatgpt.com") — the
@@ -326,7 +386,16 @@ test("the source picker keeps its posted field names and values", async () => {
   ]);
   // "Pick a date" posts its day in its own field, bounded as the server bounds it.
   const bounds = grantExpiryDateBounds();
-  assert.match(html, new RegExp(`<input type="date" class="hosted-ui-end-date" name="grant_end_date" value="" min="${bounds.min}" max="${bounds.max}" aria-label="End date \\(UTC\\)"`));
+  const date = inputs.find(tag => attribute(tag, "name") === "grant_end_date");
+  assert.ok(date, "the date is posted from its own input");
+  assert.deepEqual(
+    ["type", "value", "min", "max", "aria-label"].map(name => attribute(date, name)),
+    ["date", "", bounds.min, bounds.max, "End date (UTC)"]
+  );
+  // The label is visible, as on the console; without scripts the browser's field stands under it and the
+  // scripted overlay face stays hidden.
+  assert.match(html, /<label class="hosted-ui-end-date-control"><span data-hosted-mcp-end-date-label>End date \(UTC\)<\/span>/);
+  assert.match(html, /data-hosted-mcp-end-date-display hidden/);
   assert.equal(namedInputs.some(([name]) => name === "access_mode" || name === "grant_expiry"), false);
   // Each radio names the pair the page script hashes; the server expands the same pair.
   assert.deepEqual(
@@ -384,7 +453,7 @@ test("redundant URL / placeholder connection labels never surface as owner-visib
   }
 
   // The three unnamed GitHub connections use numbers; Spotify keeps its saved name.
-  const connectionNames = [...html.matchAll(/<span class="hosted-ui-connection-name"><bdi>([^<]*)<\/bdi><\/span>/g)].map((m) =>
+  const connectionNames = [...html.matchAll(/<span class="hosted-ui-connection-name"[^>]*><bdi>([^<]*)<\/bdi><\/span>/g)].map((m) =>
     mustExist(m[1], "capture group must exist")
   );
   assert.deepEqual(
@@ -405,7 +474,7 @@ test("redundant URL / placeholder connection labels never surface as owner-visib
   }
 });
 
-test("picker rows distinguish filtered-out names when they have a sign-in or added date", async () => {
+test("picker rows distinguish filtered-out names by sign-in or account number", async () => {
   const caps = makeCaps({
     listActiveBindingsForGrant: async ({ connectorId }) => connectorId === GITHUB_ID ? [
       { ...BINDINGS[GITHUB_ID]![0]!, createdAt: "2026-03-03T12:00:00Z" },
@@ -418,12 +487,11 @@ test("picker rows distinguish filtered-out names when they have a sign-in or add
     ] : [],
   });
   const html = await renderPicker(caps);
-  const names = [...html.matchAll(/<span class="hosted-ui-connection-name"><bdi>([^<]*)<\/bdi><\/span>/g)].map(match => match[1]);
-  // The third GitHub data source has no name to tell it apart; under its service heading it is still an account.
-  assert.deepEqual(names, ["Account", "added Mar\u00a03", "practice@example.test"]);
+  const names = [...html.matchAll(/<span class="hosted-ui-connection-name"[^>]*><bdi>([^<]*)<\/bdi><\/span>/g)].map(match => match[1]);
+  assert.deepEqual(names, ["Account 1", "Account 2", "practice@example.test"]);
 });
 
-test("typing a date-only account label with a plain space still finds it in the filter", async () => {
+test("typing a numbered account label still finds it in the filter", async () => {
   const caps = makeCaps({
     listActiveBindingsForGrant: async ({ connectorId }) => connectorId === GITHUB_ID ? [
       { ...BINDINGS[GITHUB_ID]![0]!, createdAt: "2026-03-03T12:00:00Z" },
@@ -432,21 +500,21 @@ test("typing a date-only account label with a plain space still finds it in the 
   });
   const html = await renderPicker(caps);
   const filterTexts = [...html.matchAll(/data-filter-text="([^"]*)"/g)].map(match => match[1] ?? "");
-  assert.ok(filterTexts.some(text => text.includes("added mar")), "the date-only label is part of what the filter searches");
+  assert.ok(filterTexts.some(text => text.includes("account 1")), "the visible account number is part of what the filter searches");
   // Run the page's own needle line, so the typed text is read the way the page reads it.
   const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? "";
   const needleLine = /const needle = (query[^;]*);/.exec(script);
   assert.ok(needleLine, "the filter script reads the typed text into a needle");
   const needleOf = new Function("query", `return ${needleLine[1]};`) as (query: string) => string;
-  for (const typed of ["Mar 3", "added mar 3", "mar  3"]) {
+  for (const typed of ["Account 1", "account 1", "account  1"]) {
     assert.ok(
       filterTexts.some(text => text.includes(needleOf(typed))),
-      `typing "${typed}" finds the account added on March 3`,
+      `typing "${typed}" finds the first account`,
     );
   }
 });
 
-test("a filtered review keeps the account label it had in the picker", async () => {
+test("a filtered review keeps the account number it had in the source list", async () => {
   const bindings = ["cin_first1234", "cin_second5678", "cin_third9012"].map(connectorInstanceId => ({
     _display: "Work",
     connectorInstanceId,
@@ -467,7 +535,7 @@ test("a filtered review keeps the account label it had in the picker", async () 
   };
   const names = await resolvePendingSourceNames(pending, createConsentSourceNameLookup(caps), "owner_local");
   const reviewed = renderPendingGrantConsentHtml(pending, "request-uri", null, "_csrf", "PDPP", ui, names);
-  assert.match(reviewed.replace(/<[^>]+>/gu, " "), /Work · Account 2/);
+  assert.match(reviewed.replace(/<[^>]+>/gu, " "), /Spotify · Account 2/);
   assert.doesNotMatch(reviewed.replace(/<[^>]+>/gu, " "), /cond5678/);
 });
 
@@ -480,8 +548,7 @@ test("picker row meta never repeats a URL-shaped connector id as the technical k
   for (const meta of metas) {
     assert.equal(meta.includes("https"), false, "row meta must not echo a registry URL");
     assert.equal(meta.includes("/connectors/"), false, "row meta must not echo a registry URL path");
-    // server-consent.md item 2: "data types" is replaced by "types of data".
-    assert.match(meta, /\d+ types? of data/, "row meta still summarizes the count of data the owner holds");
+    assert.match(meta, /^0 of \d+ types? of data$/, "row meta counts selected types out of all offered, not held records");
     assert.equal(/\bstreams?\b/.test(meta), false, '"stream" is a protocol noun, not owner-facing copy');
   }
 });
@@ -884,7 +951,7 @@ test("an app without a verified domain says so, with a monogram and no logo", as
   const html = await renderPicker(makeCaps(), { client: PREREGISTERED_CLIENT });
 
   assert.ok(html.includes(unverifiedAppWarning), "an app without a domain remains unverified");
-  assert.doesNotMatch(html, /class="hosted-ui-client-trust"><bdi>[^<]*not verified/i);
+  assert.doesNotMatch(html, /data-approval-address><bdi>[^<]*not verified/i);
   const identity = html.match(/<section class="[^"]*hosted-ui-consent-identity[^"]*">[\s\S]*?<\/section>/)?.[0];
   assert.ok(identity, "the app identity section is present");
   assert.match(identity, /After you approve, you go back to client\.example/, "the return host stays with the app identity");
@@ -926,12 +993,22 @@ test("source choices render as plain rows, with monospace reserved for Details",
   assert.doesNotMatch(html, /\.hosted-ui-option-preview\s*\{[^}]*font-family:\s*var\(--font-mono\)/);
 });
 
-test("the duration control renders as plain rows with touch-sized options", () => {
-  // PAGE-RULES 3 and 7: this control uses hairline rows and 44px touch targets.
-  assert.match(HOSTED_UI_CSS, /\.hosted-ui-access-mode\s*\{[^}]*border:\s*0;[^}]*border-bottom:\s*1px solid var\(--border\);[^}]*background:\s*transparent;/);
-  assert.match(HOSTED_UI_CSS, /\.hosted-ui-access-mode-legend\s*\{[^}]*text-transform:\s*none;/);
-  assert.doesNotMatch(HOSTED_UI_CSS, /\.hosted-ui-access-mode-legend\s*\{[^}]*text-transform:\s*uppercase/);
-  assert.match(HOSTED_UI_CSS, /\.hosted-ui-access-mode-option\s*\{[^}]*min-height:\s*44px/);
+test("the duration control renders as a row of chips over a real radio group", async () => {
+  const html = await renderPicker();
+  // Chips like the console, but still radios: no-script use and accessibility keep the group.
+  assert.match(html, /\.hosted-ui-picker-duration \.hosted-ui-access-mode \{[^}]*display: flex;[^}]*flex-wrap: wrap;/);
+  assert.match(html, /\.hosted-ui-picker-duration \.hosted-ui-access-mode-option \{[^}]*border-radius: 999px;/);
+  assert.match(html, /\.hosted-ui-access-mode-option:has\(input:checked\)/);
+  assert.match(html, /\.hosted-ui-access-mode-option:has\(input:focus-visible\)/);
+  assert.equal((html.match(/<input type="radio" name="grant_duration"/g) ?? []).length, 5);
+  // An opened chooser row gives the count alone: the type preview hides while open.
+  assert.match(html, /\.hosted-ui-option-source\[open\] \.hosted-ui-option-preview \{\s*display: none;/);
+  // The account name comes before its count and preview. Choose data is a separate, keyboard-accessible control.
+  const row = html.match(/<summary[^>]*data-approval-source-head[^>]*>[\s\S]*?<\/summary>/)?.[0];
+  assert.ok(row, "the source has a labelled row");
+  assert.match(row, /hosted-ui-option-title[\s\S]*data-hosted-mcp-type-count[\s\S]*data-approval-type-preview/);
+  assert.match(row, /role="button" tabindex="0"[^>]*data-hosted-mcp-disclosure/);
+  assert.match(row, />Choose data<\/span>/);
 });
 
 // ── The H1 names the requester and the verb; the URL is not headline material ──
@@ -954,7 +1031,7 @@ test("H1 uses the resolved display name, never the client_id URL", async () => {
   // server-consent.md item 1: verified apps show only the tone-colored word.
   assert.match(
     html,
-    /<p><bdi>ChatGPT · verified at chatgpt\.com<\/bdi><\/p>/,
+    /<p[^>]*data-approval-claim[^>]*><bdi><bdi data-approval-claimed-name>ChatGPT<\/bdi> · verified at chatgpt\.com<\/bdi><\/p>/,
     "the trust line is concise and visually marked"
   );
   // The claim never widens past domain control. "Verified app" would be the
@@ -986,7 +1063,7 @@ test("H1 names no app for a client with no distinct origin identity", async () =
   const html = await renderPicker(makeCaps(), { client: PREREGISTERED_CLIENT });
   // A name the client gave about itself, with nothing verified, is not the headline: it is under Who is asking.
   assert.match(html, /<h1[^>]*>An app wants to read data from 4 data sources<\/h1>/, "H1 names no unverified app");
-  assert.match(html, /Says it is Demo App\./);
+  assert.match(html, /Says it is <bdi data-approval-claimed-name>Demo App<\/bdi>\./);
 });
 
 test("the approval surface follows the console wording and order", async () => {
@@ -1001,7 +1078,7 @@ test("the approval surface follows the console wording and order", async () => {
     },
   });
   const titleIndex = html.indexOf("<h1><bdi>ChatGPT</bdi> wants to read data from 4 data sources</h1>");
-  const trustIndex = html.indexOf('ChatGPT · verified at chatgpt.com');
+  const trustIndex = html.indexOf('<bdi data-approval-claimed-name>ChatGPT</bdi> · verified at chatgpt.com');
   const sourceIndex = html.indexOf(`>${approvalLabels.read}</h2>`);
   const allowIndex = html.indexOf('name="decision" value="allow"');
   const refuseIndex = html.indexOf('name="decision" value="cancel"');
@@ -1014,7 +1091,7 @@ test("the approval surface follows the console wording and order", async () => {
   // The decision buttons are pinned under the scrolling page, so the app's links end the page above them.
   assert.ok(sourceIndex < privacyIndex && privacyIndex < termsIndex, "policy links follow the source choices");
   const decisionText = html.slice(0, allowIndex).replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, " ").replace(/<[^>]+>/g, " ");
-  for (const fact of [approvalLabels.identity, approvalLabels.types, approvalLabels.duration, approvalCopies("ChatGPT")]) {
+  for (const fact of [approvalLabels.identity, approvalLabels.read, approvalLabels.duration, approvalCopies("ChatGPT")]) {
     assert.ok(decisionText.includes(fact), fact);
   }
 
@@ -1114,13 +1191,13 @@ test("picker asks how long as one list, with the same four words as the console"
   const durationIndex = html.indexOf('id="picker-duration-heading"');
   const controlIndex = html.indexOf("data-hosted-mcp-grant-duration");
   const sourceSelectionIndex = html.indexOf('aria-label="Data sources"');
-  const reviewSummaryIndex = html.indexOf("data-hosted-mcp-review-scope></div>");
+  const decisionBarIndex = html.indexOf("data-approval-bar=");
   assert.ok(durationIndex >= 0 && durationIndex < controlIndex, "the heading names the list");
   // The sentence under the lengths ("Until Mar 3, 2027.") is the person's own date, so the page's script writes
   // it; the markup holds an empty, hidden place for it, never a date of the server's.
   assert.match(html, /<p data-hosted-approval-duration hidden><\/p>/);
   assert.ok(controlIndex < sourceSelectionIndex, "the duration control precedes the source choices");
-  assert.ok(sourceSelectionIndex < reviewSummaryIndex, "the summary follows the source choices");
+  assert.ok(sourceSelectionIndex < decisionBarIndex, "the decision bar follows the source choices");
 });
 
 test("the bar is pinned while it takes at most a third of the window", () => {
@@ -1172,7 +1249,7 @@ test("no word on the picker says the grant is one use, single use or one time", 
 
 // ── FIX 5: resolved fields and time range are stated ──────────────────────────
 
-test("picker states the resolved field/time-range scope once, on the approval artifact", async () => {
+test("picker keeps the field and date controls beside their type", async () => {
   const html = await renderPicker();
   // server-consent.md item 2: this technical explanation stays in Details.
   assert.match(
@@ -1180,7 +1257,7 @@ test("picker states the resolved field/time-range scope once, on the approval ar
     /<details class="hosted-ui-details" data-approval-foot="technical"><summary>Technical details<\/summary>[\s\S]*Each type of data you check is shared in full unless you narrow it\./,
     "picker states the resolved field/time-range scope in Details"
   );
-  assert.match(html, /data-hosted-mcp-review[\s\S]*Types of data/);
+  assert.match(html, /data-hosted-mcp-stream-checkbox[\s\S]*?data-hosted-mcp-stream-scope/);
   // The old wording asserted an absence the server no longer has.
   assert.equal(html.includes("with no date limit"), false, "the unbuilt-feature phrasing must not survive");
 });
@@ -1310,12 +1387,13 @@ test("every source row emits a closed <details> tag with its summary inside it",
 // ── List reduction: filter above the threshold, one live decision summary ────
 
 /** Builds a caps fixture with `count` distinct connectors, each with 2 streams. */
-function makeWideCaps(count: number): ConsentPickerCapabilities {
+function makeWideCaps(count: number, brand?: { background_color: string }): ConsentPickerCapabilities {
   const ids = Array.from({ length: count }, (_, i) => `https://registry.pdpp.dev/connectors/src${i}`);
   const manifests: Record<string, FixtureManifest> = {};
   const bindings: Record<string, FixtureBinding[]> = {};
   for (const [i, id] of ids.entries()) {
     manifests[id] = {
+      ...(brand ? { brand } : {}),
       display_name: `Source ${i}`,
       source_declaration: { source: { id, kind: "connector" } },
       streams: [
@@ -1357,26 +1435,33 @@ test("the filter names what it searches, and is not a form field", async () => {
   // It must never post: this form's field set IS the grant. A stray `name`
   // would put the owner's search string into the authorization request.
   assert.equal(/\sname=/.test(tag[0]), false, "the filter must carry no name — it is not part of the decision");
-  assert.match(html, new RegExp(`for="hosted-mcp-filter">${approvalSourceWords.find}<`), "the filter is labelled for screen readers and sighted users alike");
+  assert.match(tag[0], new RegExp(`aria-label="${approvalSourceWords.find}"`), "the filter is labelled for screen readers");
+  assert.match(tag[0], new RegExp(`placeholder="${approvalSourceWords.find}"`), "the empty field says what it searches");
 });
 
-test("the picker renders one live decision summary, starting at nothing selected", async () => {
-  const html = await renderPicker();
-  // server-consent.md item 1: the page has one changing read summary above the buttons.
-  assert.match(
-    html,
-    /data-hosted-mcp-review-scope[^>]*><\/div>/,
-    "the review scope starts empty"
-  );
+test("the hosted picker passes a branded letter tile to the shared theme styles", async () => {
+  const html = await renderPicker(makeWideCaps(1, { background_color: "#222222" }));
+  assert.match(html, /pdpp-connector-icon--letter[^>]*style="--connector-letter-brand:#222222">S<\/span>/);
 });
 
-test("the decision summary updates from the selected records", async () => {
+test("the hosted picker uses a bundled glyph when a declared mark is unavailable as a file", async () => {
+  const caps = makeCaps({
+    getConnectorManifest: async id => {
+      const manifest = MANIFESTS[id];
+      return id === SPOTIFY_ID && manifest ? { ...manifest, brand: { icon: "missing.svg" } } : manifest ?? null;
+    },
+  });
+  const html = await renderPicker(caps);
+  const row = [...html.matchAll(/<summary[^>]*data-approval-source-head[^>]*>[\s\S]*?<\/summary>/g)]
+    .find(match => match[0].includes("<bdi>Spotify</bdi>"))?.[0];
+  assert.ok(row, "the Spotify account is offered");
+  assert.match(row, /hosted-ui-consent-source-glyph[^>]*><svg[\s\S]*?<\/svg>/);
+});
+
+test("the picker lists data types with their checkboxes", async () => {
   const html = await renderPicker();
-  // The summary uses the current checked inputs, and stays tied to its live region.
-  assert.match(html, /data-hosted-mcp-review[^>]*aria-live="polite"/, "the summary is announced to assistive technology");
-  const script = /<script>([\s\S]*)<\/script>/.exec(html);
-  assert.ok(script, "picker behavior script must render");
-  assert.match(script[1] ?? "", /for \(const selected of decision\.sources\)[\s\S]*addRow\(reviewScope/, "the decision populates the review");
+  assert.match(html, /data-hosted-mcp-stream-checkbox/);
+  assert.doesNotMatch(html, /<h2[^>]*>Types of data<\/h2>/);
 });
 
 test("consent source names resolve from their single connection id and fall back safely", async () => {
@@ -1434,8 +1519,12 @@ test("consent source names resolve from their single connection id and fall back
 
   const rawLookup = createConsentSourceNameLookup(makeCaps());
   const lookup = (source: Parameters<typeof rawLookup>[0]) => rawLookup(source, "owner_local");
-  assert.deepEqual(await lookup({ connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1" }), { name: "Spotify · Personal listening", accountLabel: "Personal listening" });
-  assert.equal(await lookup({ connectorId: SPOTIFY_ID, connectionId: "unknown" }), "Spotify");
+  const known = await lookup({ connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1" });
+  assert.equal(typeof known === "object" && known?.name, "Spotify · Personal listening");
+  assert.equal(typeof known === "object" && known?.accountLabel, "Personal listening");
+  assert.equal(typeof known === "object" && known?.icon?.kind, "inline_svg");
+  const unnamed = await lookup({ connectorId: SPOTIFY_ID, connectionId: "unknown" });
+  assert.equal(typeof unnamed === "object" && unnamed?.name, "Spotify");
   assert.equal(await lookup({ connectorId: "unknown-connector", connectionId: null }), null);
 });
 
@@ -1450,7 +1539,9 @@ test("batch consent renders both source names and keeps unresolved sources neutr
   } as Parameters<typeof renderPendingGrantConsentHtml>[0];
   const html = renderPendingGrantConsentHtml(pending, "request-uri", "csrf", "_csrf", "PDPP", ui, ["Spotify · Personal listening", null]);
   assert.match(html, /Spotify · Personal listening/);
-  assert.match(html, /data from 2 data sources/i);
+  assert.match(html, /<h1[^>]*>An app wants to read your data<\/h1>/);
+  assert.doesNotMatch(html, /data-approval-source-count/, "the count stands once, in the foot, not above the rows");
+  assert.match(html, /data-approval-summary><bdi>2 data sources/);
   assert.match(html, /github/i);
 });
 
@@ -1618,7 +1709,7 @@ test("N6 declaration field text wins and language maps fall back without guessin
  assert.equal(stream.fields.find(f=>f.name==="when")?.description,"the day assigned in your local time");
  assert.equal(stream.fields.find(f=>f.name==="name")?.label,"Schema name");
  assert.equal(stream.timeMeaning,"the day assigned in your local time");
- const html=await renderPicker(caps);assert.match(html,/Owner date/);assert.match(html,/Dates use: <bdi>the day assigned in your local time<\/bdi>/);assert.match(html,/Schema name meaning/);assert.match(html,/A stable identifier for this record/);assert.ok(!html.includes("Do not guess"));
+ const html=await renderPicker(caps);assert.match(html,/Owner date/);assert.match(html,/Dates use: <bdi data-authorship="manifest">the day assigned in your local time<\/bdi>/);assert.match(html,/Schema name meaning/);assert.match(html,/A stable identifier for this record/);assert.ok(!html.includes("Do not guess"));
 });
 test("N7 HTML isolates connector and account names",async()=>{
  const html=await renderPicker();assert.match(html,/<bdi>Spotify<\/bdi>/);assert.match(html,/<bdi>Personal listening<\/bdi>/);

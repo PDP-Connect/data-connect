@@ -11,9 +11,10 @@ const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8"
 test("every Explore row words its time from the one clock the page sends down", () => {
   const canvas = read("./explore-canvas.tsx");
   assert.doesNotMatch(canvas, /exploreRecordRow\(entry\)/);
-  assert.match(canvas, /RecordRow account=\{account\} entry=\{entry\} hideKind=\{kindChosen\} hideSource=\{singleSource\} language=\{language\} now=\{useExploreNow\(\)\}/);
+  assert.match(canvas, /return\s*<RecordRow\b(?=[^>]*\bentry=\{entry\})[^>]*\bnow=\{useExploreNow\(\)\}/);
   const page = read("./page.tsx");
   assert.match(page, /<ExploreClock now=\{now\}>/);
-  assert.match(page, /now: requestTime\(\)/);
+  assert.match(page, /const now = requestTime\(\)/);
+  assert.match(page, /return \{ connectorIcons, data, dayOffset, dayZone, kindTotal, now,/);
   assert.match(page, /const requestTime = \(\): number => Date\.now\(\);/);
 });

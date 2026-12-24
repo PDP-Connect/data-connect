@@ -68,6 +68,8 @@ export interface RecordMutationDriver {
 
 export function createMemoryRecordMutationDriver(): RecordMutationDriver {
   let live = new Map<string, LiveRow>();
+  /** Keys whose content an owner's delete erased. */
+  const ownerErased = new Set<string>();
   let changes: ChangeRow[] = [];
   let counter: number | null = null;
   let ingestFault: FaultHook | null = null;
@@ -81,8 +83,12 @@ export function createMemoryRecordMutationDriver(): RecordMutationDriver {
     // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
     async directDelete(key: string) {
       const current = live.get(key);
-      if (!current || current.deleted) {
+      if (!current || ownerErased.has(key)) {
         return 0;
+      }
+      if (current.deleted) {
+        ownerErased.add(key);
+        return 1;
       }
 
       const v = nextVersion();
@@ -97,6 +103,7 @@ export function createMemoryRecordMutationDriver(): RecordMutationDriver {
       live.set(key, nextLive);
       changes.push(nextChange);
       counter = v;
+      ownerErased.add(key);
       return 1;
     },
 
@@ -180,6 +187,7 @@ export function createMemoryRecordMutationDriver(): RecordMutationDriver {
     // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
     async setup() {
       live = new Map();
+      ownerErased.clear();
       changes = [];
       counter = null;
       ingestFault = null;

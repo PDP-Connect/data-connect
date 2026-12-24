@@ -4,7 +4,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { type ConnectorReadinessReason, READINESS_REASONS } from "../../lib/connector-readiness-contract.ts";
-import { acceptedFilesLine, accountCopy, addSourceBlockCopy, browserSetupBlock, fileRejectionCopy, isWrongFileKind, newServiceNote, notThisKindOfFile, uploadFileLabel, youChoseFile } from "./connect-copy.ts";
+import { acceptedFilesLine, accountCopy, addSourceBlockCopy, askSentence, browserSetupBlock, fileRejectionCopy, isWrongFileKind, newServiceNote, notThisKindOfFile, uploadFileLabel, youChoseFile } from "./connect-copy.ts";
+
+test("whom to ask is decided by who is reading", () => {
+  assert.equal(askSentence("member"), "Ask an admin.");
+  assert.equal(askSentence("admin"), "");
+  assert.equal(askSentence("unknown"), "If someone else runs this server, ask them.");
+});
 
 test("browser setup describes a pending catalog as a check in progress", () => {
   const block = browserSetupBlock("Example", "catalog_loading");

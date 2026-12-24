@@ -121,7 +121,9 @@ test("PDPP postViewport and viewer applyViewport share one injected transport po
       onEquivalent: () => {
         // The integration assertion only needs to observe the shared transport.
       },
-      post: () => transportCalls.push(next),
+      post: () => {
+        transportCalls.push(next);
+      },
     }),
     readViewport: (width, height) => ({
       ...viewport,

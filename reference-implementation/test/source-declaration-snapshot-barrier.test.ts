@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import { FIXTURE_PUBLISHER } from "./helpers/fixture-source-declaration.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -16,6 +17,7 @@ import {
   introspect,
   issueToken,
   parsePendingConsentRequestUri,
+  readSourceDeclarationForOwner,
   registerConnector,
   requireResolvedPersistedGrantState,
 } from "../server/auth.ts";
@@ -60,7 +62,7 @@ const INVALID_DECLARATION_RE = /Invalid SourceDeclaration/;
 const DECLARATION_METADATA_MISMATCH_RE = /snapshot metadata does not match its bytes/;
 const SNAPSHOT_SHAPE_RE = /snapshot shape is unsupported/;
 const SNAPSHOT_DERIVATION_RE = /not derivable from the retained declaration/;
-const INELIGIBLE_INSTANCE_RE = /does not exist|not found|not active|does not belong/;
+const INELIGIBLE_INSTANCE_RE = /No eligible instance for any requested stream|no eligible account/;
 const LEGACY_CONNECTION_ID_RE = /additional properties|Unsupported stream selection fields.*connection_id/;
 // Zero eligible instances degrades that stream out of the resolved set
 // rather than failing with the "found 0" message (fix/coverage-flush-ordering
@@ -71,7 +73,6 @@ const LEGACY_CONNECTION_ID_RE = /additional properties|Unsupported stream select
 // ambiguous case (>1 eligible instance, MULTIPLE_ACTIVE_INSTANCES_RE below)
 // is unchanged.
 const NO_ACTIVE_INSTANCE_RE = /No eligible instance for any requested stream/;
-const MULTIPLE_ACTIVE_INSTANCES_RE = /exactly one eligible instance.*found 2/;
 const MULTIPLE_LOCAL_BINDINGS_RE = /multiple local fulfillment bindings/;
 const PURPOSE_CODE_RE = /purpose_code/;
 const INVALID_TIME_RANGE_RE = /source\.selection\.invalid_time_range/;
@@ -82,6 +83,14 @@ const PROJECTED_DECLARATION_VERSION_RE = /^reference\.legacy-connector-projectio
 
 function loadNativeManifest(): Record<string, unknown> {
   return JSON.parse(readFileSync(new URL("../fixtures/seed-manifests/northstar-hr.json", import.meta.url), "utf8"));
+}
+
+/** Staging never tells the app what this server lacks; the owner's review does (Core 1212). */
+async function reviewNewRequest(request: Parameters<typeof initiateGrant>[0]): Promise<unknown> {
+  const started = await initiateGrant(request);
+  const deviceCode = parsePendingConsentRequestUri(started.request_uri);
+  assert.ok(deviceCode);
+  return getPendingConsent(deviceCode, { subjectId: "owner_local" });
 }
 
 async function seedActiveSpotifyInstance(connectorInstanceId: string, account: string): Promise<void> {
@@ -160,6 +169,10 @@ test("source declaration snapshot survives same-version replacement and deletion
       .prepare("SELECT manifest FROM connectors WHERE connector_id = ?")
       .get("spotify") as { manifest: string };
     const registeredManifest = JSON.parse(registeredManifestRow.manifest) as Record<string, unknown>;
+    assert.deepEqual(
+      await readSourceDeclarationForOwner({ id: driver.getRegisteredConnectorId(), kind: "connector" }, registeredManifest),
+      retained.source_declaration_snapshot.declaration
+    );
     const projectedDeclarationVersion = retained.source_declaration_snapshot.declaration_version;
     assert.match(projectedDeclarationVersion, PROJECTED_DECLARATION_VERSION_RE);
     assert.equal(retained.source_declaration_snapshot.snapshot_version, "reference.source-declaration-snapshot.v1");
@@ -241,6 +254,7 @@ test("source declaration snapshot survives same-version replacement and deletion
     assert.deepEqual(issuedStream.time_constraint, {
       field: "source_updated_at",
       since: "2026-01-01T00:00:00Z",
+      type: "date-time",
     });
     assert.deepEqual(approved.grant.source_declaration, {
       version: projectedDeclarationVersion,
@@ -273,16 +287,16 @@ test("source declaration snapshot survives same-version replacement and deletion
       const malformedGrant = structuredClone(approved.grant) as Record<string, unknown>;
       malformedGrant[mutation.field] = mutation.value;
       getDb()
-        .prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?")
+        .prepare("UPDATE grants SET grant_digest = NULL, grant_json = ? WHERE grant_id = ?")
         .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
       // biome-ignore lint/performance/noAwaitInLoops: each mutation must be restored before the next persisted-row probe.
       assert.equal((await introspect(approved.token)).active, false, `tampered ${mutation.field} must fail closed`);
     }
     getDb()
-      .prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?")
+      .prepare("UPDATE grants SET grant_digest = NULL, grant_json = ? WHERE grant_id = ?")
       .run(persistedGrantJson, approved.grant.grant_id);
 
-    getDb().prepare("UPDATE tokens SET client_id = ? WHERE token_id = ?").run("client_tampered", approved.token);
+    getDb().prepare("UPDATE tokens SET client_id = ? WHERE token_id = ?").run("client_tampered", accessTokenIdOf(approved.token));
     assert.equal(
       (await introspect(approved.token)).active,
       false,
@@ -290,7 +304,7 @@ test("source declaration snapshot survives same-version replacement and deletion
     );
     getDb()
       .prepare("UPDATE tokens SET client_id = ? WHERE token_id = ?")
-      .run(driver.getRegisteredClientId(), approved.token);
+      .run(driver.getRegisteredClientId(), accessTokenIdOf(approved.token));
 
     const tokenCountBefore = (
       getDb().prepare("SELECT COUNT(*) AS count FROM tokens WHERE grant_id = ?").get(approved.grant.grant_id) as {
@@ -320,6 +334,7 @@ test("source declaration snapshot survives same-version replacement and deletion
                        access_mode AS grant_access_mode,
                        expires_at AS grant_expires_at,
                        grant_json,
+                       grant_digest,
                        storage_binding_json
                 FROM grants
                 WHERE grant_id = ?`)
@@ -350,6 +365,7 @@ test("source declaration snapshot survives same-version replacement and deletion
       assert.deepEqual(data.resolved_streams[0]?.time_constraint, {
         field: "source_updated_at",
         since: "2026-01-01T00:00:00Z",
+        type: "date-time",
       });
     }
 
@@ -397,7 +413,7 @@ test("source declaration snapshot survives same-version replacement and deletion
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personalization",
           source: { id: driver.getRegisteredConnectorId(), kind: "connector" },
-          streams: [{ instance_ids: ["forged-instance"], name: "top_artists" }],
+          streams: [{ fields: ["*"], instance_ids: ["forged-instance"], name: "top_artists" }],
           type: "https://pdpp.dev/data-access",
         },
       ],
@@ -417,7 +433,7 @@ test("source declaration snapshot survives same-version replacement and deletion
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personalization",
               source: { id: driver.getRegisteredConnectorId(), kind: "connector" },
-              streams: [{ connection_id: "legacy-public-alias", name: "top_artists" }],
+              streams: [{ fields: ["*"], connection_id: "legacy-public-alias", name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -526,8 +542,9 @@ test("source-only grants resolve one local binding and reject ambiguous co-regis
         {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/custom_source_test",
+          purpose_description: "Use this data for custom source test.",
           source: { id: sourceId, kind: "connector" },
-          streams: [{ name: "items" }],
+          streams: [{ fields: ["*"], name: "items" }],
           type: "https://pdpp.dev/data-access",
         },
       ],
@@ -557,13 +574,14 @@ test("source-only grants resolve one local binding and reject ambiguous co-regis
     // Installation may share a current source; a source-only grant still needs an unambiguous local binding.
     await assert.rejects(
       () =>
-        initiateGrant({
+        reviewNewRequest({
           authorization_details: [
             {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/custom_source_test",
+              purpose_description: "Use this data for custom source test.",
               source: { id: sourceId, kind: "connector" },
-              streams: [{ name: "items" }],
+              streams: [{ fields: ["*"], name: "items" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -589,8 +607,9 @@ test("provider-native grant snapshots its trusted declaration and binds its loca
           {
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/financial_planning",
+            purpose_description: "Use this data for financial planning.",
             source: { id: sourceId, kind: "provider_native" },
-            streams: [{ name: "pay_statements" }],
+            streams: [{ fields: ["*"], name: "pay_statements" }],
             type: "https://pdpp.dev/data-access",
           },
         ],
@@ -604,6 +623,12 @@ test("provider-native grant snapshots its trusted declaration and binds its loca
       .prepare("SELECT params_json FROM pending_consents WHERE device_code = ?")
       .get(deviceCode) as { params_json: string };
     const pending = JSON.parse(pendingRow.params_json) as PendingPayload;
+    assert.deepEqual(
+      await readSourceDeclarationForOwner({ id: sourceId, kind: "provider_native" }, nativeManifest, {
+        nativeManifest, nativeManifestMode: "local_operator_provisioning",
+      }),
+      pending.source_declaration_snapshot.declaration
+    );
     assert.equal(pending.source_declaration_snapshot.declaration_version, "reference.native-config.northstar-hr.v1");
     assert.deepEqual(pending.source_declaration_snapshot.declaration.source, {
       id: sourceId,
@@ -669,8 +694,9 @@ test("provider-native grant snapshots its trusted declaration and binds its loca
           {
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/financial_planning",
+            purpose_description: "Use this data for financial planning.",
             source: { id: sourceId, kind: "provider_native" },
-            streams: [{ instance_ids: issuedStream.instance_ids, name: "pay_statements" }],
+            streams: [{ fields: ["*"], instance_ids: issuedStream.instance_ids, name: "pay_statements" }],
             type: "https://pdpp.dev/data-access",
           },
         ],
@@ -686,8 +712,9 @@ test("provider-native grant snapshots its trusted declaration and binds its loca
           {
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/financial_planning",
+            purpose_description: "Use this data for financial planning.",
             source: { id: sourceId, kind: "provider_native" },
-            streams: [{ instance_ids: ["forged-native-instance"], name: "pay_statements" }],
+            streams: [{ fields: ["*"], instance_ids: ["forged-native-instance"], name: "pay_statements" }],
             type: "https://pdpp.dev/data-access",
           },
         ],
@@ -724,17 +751,21 @@ test("grant approval requires an existing unambiguous instance while staging clo
     const multipleInstancesStarted = await driver.startPendingConsent();
     const multipleInstancesDeviceCode = parsePendingConsentRequestUri(multipleInstancesStarted.request_uri);
     assert.ok(multipleInstancesDeviceCode);
-    await assert.rejects(
-      () => getPendingConsent(multipleInstancesDeviceCode, { subjectId: "owner_local" }),
-      MULTIPLE_ACTIVE_INSTANCES_RE
-    );
+    // Several accounts and none named: the owner is asked which one, and there is nothing to approve until then.
+    const asked = (await getPendingConsent(multipleInstancesDeviceCode, {
+      finalizeReview: true,
+      subjectId: "owner_local",
+    })) as { accountChoice?: { questions: { instanceIds: string[] }[] }; reviewRevision?: string | null } | null;
+    assert.deepEqual([...(asked?.accountChoice?.questions[0]?.instanceIds ?? [])].sort(), ["cin_spotify_a", "cin_spotify_b"]);
+    assert.equal(asked?.reviewRevision, null);
+    await assert.rejects(() => approveGrant(multipleInstancesDeviceCode, "owner_local", {}));
 
     const source = { id: driver.getRegisteredConnectorId(), kind: "connector" };
     const base = {
       access_mode: "continuous",
       purpose_code: "https://pdpp.dev/purpose/personalization",
       source,
-      streams: [{ instance_ids: ["cin_spotify_a"], name: "top_artists" }],
+      streams: [{ fields: ["*"], instance_ids: ["cin_spotify_a"], name: "top_artists" }],
       type: "https://pdpp.dev/data-access",
     };
     const explicitlyBound = await initiateGrant({
@@ -760,6 +791,7 @@ test("grant approval requires an existing unambiguous instance while staging clo
               ...base,
               streams: [
                 {
+                  fields: ["id"],
                   instance_ids: ["cin_spotify_a"],
                   name: "top_artists",
                   time_range: { since: "2026-02-01T00:00:00Z", until: "2026-01-01T00:00:00Z" },
@@ -781,7 +813,7 @@ test("grant approval requires an existing unambiguous instance while staging clo
     assert.ok(topArtists);
     topArtists.primary_key = ["id", "name"];
     const declarationProbeStarted = await driver.startPendingConsent({
-      streams: [{ instance_ids: ["cin_spotify_a"], name: "top_artists" }],
+      streams: [{ fields: ["*"], instance_ids: ["cin_spotify_a"], name: "top_artists" }],
     });
     const declarationProbeDeviceCode = parsePendingConsentRequestUri(declarationProbeStarted.request_uri);
     assert.ok(declarationProbeDeviceCode);
@@ -799,12 +831,13 @@ test("grant approval requires an existing unambiguous instance while staging clo
     await registerConnector(compoundManifest);
     await assert.rejects(
       () =>
-        initiateGrant({
+        reviewNewRequest({
           authorization_details: [
             {
               ...base,
               streams: [
                 {
+                  fields: ["*"],
                   instance_ids: ["cin_spotify_a"],
                   name: "top_artists",
                   resources: ['["artist-1"]'],
@@ -832,8 +865,9 @@ test("private hosted wildcard expansion preserves the chosen instance across eve
         {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+          purpose_description: "Use this data for personal ai assistant.",
           source: { id: driver.getRegisteredConnectorId(), kind: "connector" },
-          streams: [{ instance_ids: ["cin_spotify_work"], name: "*" }],
+          streams: [{ fields: ["*"], instance_ids: ["cin_spotify_work"], name: "*" }],
           type: "https://pdpp.dev/data-access",
         },
       ],
@@ -856,9 +890,9 @@ test("private hosted wildcard expansion preserves the chosen instance across eve
       .prepare("SELECT package_json FROM grant_packages WHERE package_id = ?")
       .get(packageId) as { package_json: string };
     assert.equal((await introspect(result.token)).active, true);
-    getDb().prepare("UPDATE tokens SET subject_id = ? WHERE token_id = ?").run("owner_tampered", result.token);
+    getDb().prepare("UPDATE tokens SET subject_id = ? WHERE token_id = ?").run("owner_tampered", accessTokenIdOf(result.token as string));
     assert.equal((await introspect(result.token)).active, false, "package token binding mismatch must fail closed");
-    getDb().prepare("UPDATE tokens SET subject_id = ? WHERE token_id = ?").run("owner_local", result.token);
+    getDb().prepare("UPDATE tokens SET subject_id = ? WHERE token_id = ?").run("owner_local", accessTokenIdOf(result.token as string));
     const memberRow = getDb()
       .prepare(
         `SELECT gm.grant_id, gm.token_id, g.grant_json
@@ -871,7 +905,7 @@ test("private hosted wildcard expansion preserves the chosen instance across eve
     const foreignChildGrant = structuredClone(originalChildGrant);
     foreignChildGrant.subject = { id: "owner_foreign" };
     getDb()
-      .prepare("UPDATE grants SET subject_id = ?, grant_json = ? WHERE grant_id = ?")
+      .prepare("UPDATE grants SET grant_digest = NULL, subject_id = ?, grant_json = ? WHERE grant_id = ?")
       .run("owner_foreign", JSON.stringify(foreignChildGrant), memberRow.grant_id);
     getDb().prepare("UPDATE tokens SET subject_id = ? WHERE token_id = ?").run("owner_foreign", memberRow.token_id);
     const foreignMemberAccess = (await getGrantPackageAccess(packageId)) as { members?: unknown[] } | null;
@@ -881,7 +915,7 @@ test("private hosted wildcard expansion preserves the chosen instance across eve
       "a valid child bound to another subject cannot be exposed through this package"
     );
     getDb()
-      .prepare("UPDATE grants SET subject_id = ?, grant_json = ? WHERE grant_id = ?")
+      .prepare("UPDATE grants SET grant_digest = NULL, subject_id = ?, grant_json = ? WHERE grant_id = ?")
       .run("owner_local", JSON.stringify(originalChildGrant), memberRow.grant_id);
     getDb().prepare("UPDATE tokens SET subject_id = ? WHERE token_id = ?").run("owner_local", memberRow.token_id);
     assert.equal(
@@ -906,8 +940,9 @@ test("private hosted wildcard expansion preserves the chosen instance across eve
             {
               access_mode: "continuous",
               purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+              purpose_description: "Use this data for personal ai assistant.",
               source: { id: driver.getRegisteredConnectorId(), kind: "connector" },
-              streams: [{ connection_id: "cin_spotify_work", name: "*" }],
+              streams: [{ fields: ["*"], connection_id: "cin_spotify_work", name: "*" }],
               type: "https://pdpp.dev/data-access",
             },
           ],

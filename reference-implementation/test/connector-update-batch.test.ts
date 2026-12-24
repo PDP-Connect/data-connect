@@ -11,6 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { DirectoryLockBusyError } from "../server/connector-install/directory-lock.ts";
 import { createDbAutoUpdateStateStore } from "../server/connector-install/auto-update-state.ts";
 import { ConnectorNotInstalledError, ConnectorSyncRunningError, type ConnectorInstallRecord } from "../server/connector-install/index.ts";
+import { ConnectorDownloadRefused } from "../server/connector-install/registry-fetch.ts";
 import { createManualUpdateBatchRunner, type ManualUpdateRow } from "../server/connector-install/update-batch.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { mountOwnerConnectorInstall } from "../server/routes/owner-connector-install.ts";
@@ -294,6 +295,42 @@ test("a row for a data source with a sync running fails with its own reason, and
         const contract: { parseConnectorUpdateBatch: (body: unknown) => { rows: { reason?: string }[] } | null } =
           await import(`${consoleLib}/connector-install-contract.ts`);
         assert.deepEqual(contract.parseConnectorUpdateBatch({ data: batch, object: "connector_update_batch" })?.rows.map((row) => row.reason), ["sync_running"]);
+        break;
+      }
+      assert.ok(Date.now() < deadline, "the batch should end");
+      // biome-ignore lint/performance/noAwaitInLoops: Yield to the batch.
+      await delay(5);
+    }
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("a row whose download was refused keeps what was refused, stored and as the console reads it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-update-batch-refused-"));
+  closeDb();
+  initDb(join(dir, "pdpp.sqlite"));
+  try {
+    const store = createDbAutoUpdateStateStore().manualBatch;
+    assert.ok(store);
+    const runner = createManualUpdateBatchRunner(
+      store,
+      async () => { throw new ConnectorDownloadRefused("ghcr.io resolves to 10.0.0.7", "connector_download_address_refused"); },
+      () => { assert.fail("nothing changed"); },
+      async () => true,
+    );
+    await runner.start("person-a", [{ connector_id: "refused" }]);
+    const deadline = Date.now() + 2000;
+    for (;;) {
+      // biome-ignore lint/performance/noAwaitInLoops: Observe each durable result before testing completion.
+      const batch = await runner.read("person-a");
+      if (batch?.rows.every((row) => row.status === "failed")) {
+        assert.deepEqual(batch.rows.map((row) => row.reason), ["download_address_refused"]);
+        const consoleLib = ["..", "..", "apps", "console", "src", "app", "(console)", "lib"].join("/");
+        const contract: { parseConnectorUpdateBatch: (body: unknown) => { rows: { reason?: string }[] } | null } =
+          await import(`${consoleLib}/connector-install-contract.ts`);
+        assert.deepEqual(contract.parseConnectorUpdateBatch({ data: batch, object: "connector_update_batch" })?.rows.map((row) => row.reason), ["download_address_refused"]);
         break;
       }
       assert.ok(Date.now() < deadline, "the batch should end");

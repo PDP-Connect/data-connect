@@ -10,7 +10,6 @@ import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
-import { cleanupOwnedConsoleBuildAfterExit, createOwnedConsoleBuild } from "../../scripts/test-scratch/console-build-output.mjs";
 import { registerEphemeralOrigin, unregisterEphemeralOrigin } from "../scripts/hermetic/guard.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
@@ -21,7 +20,7 @@ import {
   makeDefaultAccountConnectorInstanceId,
 } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
-import { requireConsoleBuild } from "./helpers/console-build.ts";
+import { ensureConsoleBuild, releaseConsoleBuild, waitForConsoleReady } from "./helpers/console-build.ts";
 
 const TOP_REGEX_0 = /<input type="hidden" name="_csrf" value="([^"]+)"\s*\/>/;
 const TOP_REGEX_1 = /Longview/;
@@ -76,9 +75,6 @@ const ingestRecord = ingestRecordUntyped as unknown as (
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
-const REPO_ROOT = join(REFERENCE_IMPL_DIR, "..");
-const CONSOLE_DIR = join(REPO_ROOT, "apps/console");
-let ownedConsoleBuild: Awaited<ReturnType<typeof createOwnedConsoleBuild>> | null = null;
 const OWNER_PASSWORD = "pdpp-owner-dev-password";
 const SPOTIFY_CONNECTOR_ID = "https://registry.pdpp.dev/connectors/spotify";
 const spotifyConnectorKeyLookup = canonicalConnectorKey(SPOTIFY_CONNECTOR_ID);
@@ -94,11 +90,10 @@ const HREF_ATTRIBUTE_PATTERN = /href="([^"]+)"/g;
 const WORK_RECORD_NAME_RE = /Nils Frahm \(work\)/;
 const PERSONAL_RECORD_NAME_RE = /Nils Frahm \(personal\)/;
 
-let consoleBuildPromise: Promise<ReturnType<typeof requireConsoleBuild>> | null = null;
 let consoleConsumerExitObserved = true;
 
 after(async () => {
-  await cleanupOwnedConsoleBuildAfterExit(ownedConsoleBuild, consoleConsumerExitObserved);
+  await releaseConsoleBuild(consoleConsumerExitObserved);
 });
 
 async function closeServer(server: ClosableServer) {
@@ -124,37 +119,6 @@ async function closeServer(server: ClosableServer) {
     });
 
   await Promise.allSettled([closeWithTimeout(server.asServer), closeWithTimeout(server.rsServer)]);
-}
-
-function runCommand(command: string, args: string[], opts: Record<string, unknown> = {}) {
-  return new Promise<string>((resolve, reject) => {
-    const child = spawn(command, args, {
-      ...opts,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let output = "";
-
-    child.stdout.on("data", (chunk) => {
-      output += chunk.toString();
-    });
-    child.stderr.on("data", (chunk) => {
-      output += chunk.toString();
-    });
-
-    child.on("error", reject);
-    child.on("exit", (code, signal) => {
-      if (code === 0) {
-        resolve(output);
-        return;
-      }
-      reject(
-        new Error(
-          `Command failed: ${command} ${args.join(" ")}\n` +
-            `exit=${code ?? "null"} signal=${signal ?? "none"}\n${output}`
-        )
-      );
-    });
-  });
 }
 
 async function materializeDefaultSpotifyConnection() {
@@ -246,42 +210,6 @@ async function startPublicOriginTrap() {
   };
 }
 
-async function waitForConsoleReady(
-  child: ChildProcessByStdio<null, Readable, Readable>,
-  getOutput: () => string,
-  timeoutMs = 20_000
-): Promise<void> {
-  const ready = /Ready in \d+/i;
-  if (ready.test(getOutput())) return;
-  await new Promise<void>((resolve, reject) => {
-    // Exception: the owned Console child can fail to start; this deadline bounds that real process failure.
-    const timer = setTimeout(() => finish(new Error(`Console did not report ready within ${timeoutMs}ms`)), timeoutMs);
-    const onData = () => {
-      if (ready.test(getOutput())) finish();
-    };
-    const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
-      finish(new Error(`Console exited before ready (code=${code}, signal=${signal})`));
-    const onError = (error: Error) => finish(new Error(`Console failed before ready: ${error.message}`));
-    const finish = (error?: Error) => {
-      clearTimeout(timer);
-      child.stdout.off("data", onData);
-      child.stderr.off("data", onData);
-      child.off("exit", onExit);
-      child.off("error", onError);
-      if (error) reject(error);
-      else resolve();
-    };
-    child.stdout.on("data", onData);
-    child.stderr.on("data", onData);
-    child.once("exit", onExit);
-    child.once("error", onError);
-    if (child.exitCode !== null || child.signalCode !== null) {
-      onExit(child.exitCode, child.signalCode);
-    }
-    if (ready.test(getOutput())) finish();
-  });
-}
-
 interface StartWebServerOptions {
   asUrl: string;
   rsUrl: string;
@@ -289,7 +217,7 @@ interface StartWebServerOptions {
 }
 
 async function startWebServer({ webOrigin, asUrl, rsUrl }: StartWebServerOptions) {
-  const consoleBuildPaths = await ensureConsoleBuild();
+  const { distDir, paths: consoleBuildPaths } = await ensureConsoleBuild();
   const webUrl = new URL(webOrigin);
   const port = Number.parseInt(webUrl.port, 10);
   const host = webUrl.hostname;
@@ -297,7 +225,7 @@ async function startWebServer({ webOrigin, asUrl, rsUrl }: StartWebServerOptions
     cwd: dirname(consoleBuildPaths.standaloneServerPath),
     env: {
       ...process.env,
-      ...(ownedConsoleBuild ? { PDPP_TEST_NEXT_DIST_DIR: ownedConsoleBuild.distDir } : {}),
+      ...(distDir ? { PDPP_TEST_NEXT_DIST_DIR: distDir } : {}),
       HOSTNAME: host,
       NEXT_TELEMETRY_DISABLED: "1",
       PDPP_AS_URL: asUrl,
@@ -366,35 +294,6 @@ async function stopChildProcess(child: ChildProcessByStdio<null, Readable, Reada
     child.once("exit", () => finish(true));
     child.kill("SIGTERM");
   });
-}
-
-async function ensureConsoleBuild(): Promise<ReturnType<typeof requireConsoleBuild>> {
-  if (!consoleBuildPromise) {
-    consoleBuildPromise = (async () => {
-      if (process.env.CI === "true") {
-        // CI's shard runner owns the shared build. Keep the helper's shard-specific error.
-        return requireConsoleBuild(REPO_ROOT);
-      }
-
-      try {
-        return requireConsoleBuild(REPO_ROOT);
-      } catch {
-        // Reuse a complete shared/developer build; otherwise build privately.
-      }
-
-      ownedConsoleBuild = await createOwnedConsoleBuild(CONSOLE_DIR);
-      await runCommand("pnpm", ["--dir", "apps/console", "run", "build"], {
-        cwd: REPO_ROOT,
-        env: {
-          ...process.env,
-          PDPP_TEST_NEXT_DIST_DIR: ownedConsoleBuild.distDir,
-          NEXT_TELEMETRY_DISABLED: "1",
-        },
-      });
-      return requireConsoleBuild(REPO_ROOT, ownedConsoleBuild.distDir);
-    })();
-  }
-  return consoleBuildPromise;
 }
 
 function extractCookie(resp: Response) {
@@ -846,7 +745,7 @@ test("composed browser origin carries metadata, owner session, console, device f
             purpose_description: "Review top artists",
             retention: { max_duration: "P30D", on_expiry: "delete" },
             source: { id: SPOTIFY_CONNECTOR_ID, kind: "connector" },
-            streams: [{ instance_ids: [SPOTIFY_DEFAULT_CONNECTION_ID], name: "top_artists" }],
+            streams: [{ fields: ["*"], instance_ids: [SPOTIFY_DEFAULT_CONNECTION_ID], name: "top_artists" }],
             type: "https://pdpp.dev/data-access",
           },
         ],

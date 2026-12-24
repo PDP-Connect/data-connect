@@ -45,6 +45,7 @@ let failingGrant: string | null = null;
 
 mock.module(new URL("../../../lib/ref-client.ts", import.meta.url).href, {
   namedExports: {
+    listAppAccess: async () => ({ data: [] }),
     getGrantPackage: async () => ({
       approved_at: "2026-11-01T00:00:00Z",
       children: [{ added_at: "2026-11-01T00:00:00Z", grant_id: "grant_54", grant_status: "revoked", member_status: "revoked", object: "grant_package_child", revoked_at: null, source: null }],

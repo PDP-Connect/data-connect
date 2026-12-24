@@ -9,7 +9,7 @@
 	},
 	"connector_key": "github",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/github",
-	"version": "0.7.11",
+	"version": "0.7.13",
 	"display_name": "GitHub",
 	"brand": {
 		"icon": "icon.svg",
@@ -1127,6 +1127,7 @@
 		"github_pinned_item_missing_identity": "We skipped a pinned repository whose identity was unavailable",
 		"pr_detail_fetch_failed": "We saved these pull requests but couldn't load every detail",
 		"pr_search_cap_truncated": "There were more results than the service will return, so the oldest couldn't be collected",
-		"starred_entry_missing_repo": "We skipped a starred entry whose repository was unavailable"
+		"starred_entry_missing_repo": "We skipped a starred entry whose repository was unavailable",
+		"stream_collection_failed": "We couldn’t read all of this GitHub data. Other available data was saved, and we’ll retry this part."
 	}
 }

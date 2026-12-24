@@ -462,3 +462,18 @@ test("a full disk shows the reason and offers retry without exposing diagnostics
   assert.match(html, />Try again</);
   assert.doesNotMatch(html, /private\/path/);
 });
+
+test("getting ready: a refused download says what was refused and offers a retry", async () => {
+  const reason = "DataConnect stopped this download because it was sent somewhere it shouldn’t go.";
+  const outcome = await getServiceReady(
+    deps({ check: async () => ({ state: "waiting" }), install: async () => ({ message: reason, ok: false, refused: true }) })
+  );
+  assert.deepEqual(outcome, { kind: "download-refused", reason });
+  const { GettingReadyBody } = await bodyModule;
+  const html = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry: () => undefined, view: outcome as never }));
+  const text = visibleText(html).replace(/\s+/g, " ");
+  assert.match(text, /Couldn’t download support for Amazon\./);
+  assert.match(text, /sent somewhere it shouldn’t go/);
+  assert.match(html, />Try again</);
+  assert.deepEqual(bannedCopyProblems(html), []);
+});

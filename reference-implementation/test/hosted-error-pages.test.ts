@@ -106,6 +106,13 @@ test("the error page carries the instance brand, not the protocol's", () => {
   assert.equal(/<h1[^>]*>PDPP/.test(html), false, "PDPP does not headline the owner's error page");
 });
 
+test("an interrupted submission sends the owner back to the requesting app", () => {
+  const html = render("interrupted");
+  assert.match(html, /This request could not be completed\./);
+  assert.match(html, /Go back to the app that asked and try again\./);
+  assert.doesNotMatch(html, /Back to Apps/);
+});
+
 test("a stale review offers a way back, not a dead end", () => {
   // The empty picker used to be a hard dead end. An error page must not
   // become the new one.

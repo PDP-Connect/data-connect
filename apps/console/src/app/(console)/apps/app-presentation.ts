@@ -1,8 +1,87 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { approvalDeletionReceiptWords, approvalEndingReason, approvalEndingWords, approvalSentenceName } from "@pdpp/display";
 import { personDate, type PersonZone } from "../history/day-cut.ts";
 import type { AppAccess } from "./app-access.ts";
+import type { GrantSummary } from "../lib/ref-client.ts";
+
+/** One ended permission of an app: when, on whose action, and whether the person already asked for the data to go. */
+export interface AppEnding {
+  readonly at: string | null;
+  readonly cause: "owner" | "client" | "server" | "expired" | null;
+  /** Why this server ended it, when it recorded that. */
+  readonly serverReason?: NonNullable<GrantSummary["lifecycle"]>["ended_reason"];
+  readonly deletionAsked: boolean;
+  readonly disposition?: "keep" | "delete" | null;
+}
+
+/** Older persisted answers can outlive the evidence of when access ended. */
+export function grantAppEnding(lifecycle: GrantSummary["lifecycle"]): AppEnding | null {
+  if (!lifecycle) return null;
+  const deletionAsked = Boolean(lifecycle.erasure) || lifecycle.disposition === "delete";
+  if (!lifecycle.ended_at && !lifecycle.disposition && !deletionAsked) return null;
+  return {
+    at: lifecycle.ended_at ?? null,
+    cause: lifecycle.read_state === "expired" ? "expired" : lifecycle.ended_by ?? null,
+    serverReason: lifecycle.ended_reason ?? null,
+    deletionAsked,
+    disposition: lifecycle.disposition ?? null,
+  };
+}
+
+export function unknownAppEndingLines(app: string, endings: readonly AppEnding[]): readonly string[] {
+  const unknown = endings.filter(ending => ending.at === null);
+  if (unknown.length === 0) return [];
+  return [
+    "The time this access ended is not known.",
+    ...(unknown.some(ending => ending.disposition === "keep" && !ending.deletionAsked) ? [approvalEndingWords.kept(app)] : []),
+    ...(unknown.some(ending => ending.deletionAsked) ? [`You asked ${app} to delete the data it already has.`] : []),
+  ];
+}
+
+/** When and why the app's access ended, from its latest ending. "relative" is a phrase such as "3 days ago". */
+export function appEndingLine(app: string, relative: string, endings: readonly AppEnding[]): string {
+  const [latest] = endings.filter((ending): ending is AppEnding & { at: string } => ending.at !== null)
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  if (!latest) return `It ended ${relative}.`;
+  if (latest.cause === null) return `It ended ${relative}. DataConnect did not record why.`;
+  const words = approvalEndingReason(latest.cause, app, latest.serverReason);
+  // A server ending says when before it says why.
+  if (latest.cause === "server") return words.replace("ended this access", `ended this access ${relative}`);
+  return `${words.slice(0, -1)} ${relative}.`;
+}
+
+/** The owner's durable request, separate from what the app has reported about it. */
+export function grantDeletionReceiptLines(row: Pick<GrantSummary, "lifecycle">, formatTime: (iso: string) => string): readonly string[] {
+  const receipt = row.lifecycle?.erasure;
+  return receipt?.instruction_id ? approvalDeletionReceiptWords(approvalSentenceName(null), receipt, formatTime) : [];
+}
+
+/** Words for what the app has actually reported, not a promise of deletion. */
+export function grantDeletionLine(row: Pick<GrantSummary, "lifecycle">, formatDate: (iso: string) => string): string | null {
+  const evidence = row.lifecycle?.erasure;
+  if (!evidence || (!evidence.requested_at && !evidence.instruction_id)) return null;
+  const exception = [...(evidence.exceptions ?? [])].sort((a, b) =>
+    timestamp(b.received_at ?? b.reported_at ?? null) - timestamp(a.received_at ?? a.reported_at ?? null))[0];
+  if (exception) {
+    const retained = exception.retained_until;
+    const end = retained && retained.kind !== "unknown"
+      ? (retained.kind === "date" && /[Tt]/.test(retained.value) ? formatDate(retained.value) : retained.value)
+      : null;
+    const sentence = end ? `The app says it keeps some data until ${end}.` : "The app says it keeps some data.";
+    return exception.retention_basis ? `${sentence} Reason: ${exception.retention_basis}.` : sentence;
+  }
+  const completed = evidence.completion_reported_at;
+  if (completed) return `The app says it deleted the data on ${formatDate(completed)}.`;
+  if (evidence.completion_recorded_at) return "The app says it deleted the data.";
+  if (evidence.receipt_reported_at || evidence.receipt_recorded_at) {
+    return evidence.deletion_due_by ? `The app confirmed the request. It must delete by ${formatDate(evidence.deletion_due_by)}.` : "The app confirmed the request.";
+  }
+  if (evidence.sent_at) return "The app has been told to delete. It has not confirmed.";
+  return "Deletion requested. The app has not asked for it yet.";
+}
+
 
 export interface AppPresentationInput {
   readonly hrefId: string;
@@ -117,13 +196,16 @@ export interface AppConnectionRow {
   readonly technicalHref: string;
   readonly words: string;
   readonly activeGrantIds: readonly string[] | null;
+  /** Every permission of this registration the page knows, so a removal can tell when a new one has arrived. */
+  readonly shownGrantIds: readonly string[];
+  readonly deletionLines?: readonly string[];
 }
 
 /** Preserve the presentation order while making any registration available to an in-progress removal. */
 export function projectAppConnections(
   app: AppAccess,
   apps: readonly AppAccess[],
-  { demo, zone, language, now }: { demo?: string; zone: PersonZone; language: string; now: number },
+  { demo, zone, language, now, deletionByGrant }: { demo?: string; zone: PersonZone; language: string; now: number; deletionByGrant?: ReadonlyMap<string, string | readonly string[]> },
 ): AppConnectionRow[] {
   const related = app.presentationIdentity ? apps.filter((item) => item.presentationIdentity === app.presentationIdentity) : [];
   const [group] = presentAppRegistrations(related);
@@ -153,8 +235,12 @@ export function projectAppConnections(
         lastRead: single ? registration.lastRead : (connection?.lastRead ?? registration.lastRead),
         primaryConnectedAt,
       }, zone, language, now),
+      ...(deletionByGrant ? {
+        deletionLines: [...new Set((connection?.allGrantIds ?? (single ? registration.grantIds : connection?.grantIds ?? [])).flatMap(id => deletionByGrant.get(id) ?? []))],
+      } : {}),
       activeGrantIds: connection?.inForce && (!isEarlier || connection.clientId === removableEarlierClient)
         ? connection.grantIds : null,
+      shownGrantIds: connection?.allGrantIds ?? [],
     }));
   });
 }

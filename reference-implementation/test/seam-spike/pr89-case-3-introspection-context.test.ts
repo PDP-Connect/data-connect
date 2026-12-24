@@ -111,6 +111,7 @@ test("authenticated HTTP introspection resolves context and rejects the fixed mu
     assert.deepEqual(approvedStream?.time_constraint, {
       field: "observed_at",
       since: "2026-01-01T00:00:00Z",
+      type: "date-time",
       until: "2026-04-01T00:00:00Z",
     });
     assert.deepEqual(approvedStream?.resources, ["artist:42"]);

@@ -11,6 +11,7 @@ import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { readAddSourceCatalog } from "../../sources/add/add-source-catalog-read.ts";
 import { getConnectorUpdateBatch } from "../../lib/connector-install-client.ts";
+import { downloadRefusalCopy } from "../../lib/connector-install-transient.ts";
 import { PackageTable } from "../packages/package-table.tsx";
 import { buildPackageRows, packagesCopy } from "../packages/package-rows-model.ts";
 import { requireAdminConsolePage } from "../admin-page-guard.ts";
@@ -18,6 +19,8 @@ import { settingsTrail } from "../settings-trail.ts"
 import { personDate, personLanguage } from "../../history/day-cut.ts";
 import { readPersonLanguage, readPersonZone } from "../../history/server-day.ts";
 import { AutoUpdateSwitch } from "./auto-update-switch.tsx";
+import { Row, RowGroup } from "../../components/row.tsx";
+import { getProductIdentity } from "../../lib/product-identity.ts";
 
 export const metadata: Metadata = { title: packagesCopy.heading };
 export const dynamic = "force-dynamic";
@@ -38,6 +41,8 @@ export default async function DataSourcePackagesPage() {
     autoUpdateEnabled = read.autoUpdate?.enabled ?? null;
     rows = buildPackageRows({ ...read, formatDate: (iso) => personDate(iso, zone, language) });
     if (read.catalogUnavailableReason === "transient_busy") catalogNotice = packagesCopy.catalogBusy;
+    else if (read.catalogUnavailableReason && read.catalogUnavailableReason !== "registry_unreachable") catalogNotice = downloadRefusalCopy[read.catalogUnavailableReason];
+    else if (read.catalogNotFresh?.refusal) catalogNotice = downloadRefusalCopy[read.catalogNotFresh.refusal];
     else if (read.catalogNotFresh || read.catalogUnavailableReason === "registry_unreachable") catalogNotice = packagesCopy.catalogUnavailable;
     else if (read.packageInventoryIncomplete) catalogNotice = packagesCopy.readFailed;
   }
@@ -53,6 +58,7 @@ export default async function DataSourcePackagesPage() {
             {error ? <SupportCopy kind="load_failed" /> : null}
           </div>
         ) : null}
+        <RowGroup><Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${getProductIdentity().version}`} second="See the latest version" /></RowGroup>
         {autoUpdateEnabled === null ? null : <AutoUpdateSwitch enabled={autoUpdateEnabled} />}
         {initialBatch || (!error && (rows.length > 0 || !catalogNotice))
           ? <PackageTable initialBatch={initialBatch} rows={rows} />

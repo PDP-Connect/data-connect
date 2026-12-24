@@ -73,10 +73,23 @@ const refClient = await import("../lib/ref-client.ts");
 mock.module("../lib/ref-client.ts", {
   namedExports: { ...refClient, listOwnerIssuedClients: async () => ({ data: [], has_more: false }) },
 });
-const { AppsGroups } = await import("./apps-groups.tsx");
+const { AppsForSource, AppsGroups } = await import("./apps-groups.tsx");
 const { PendingApprovalRow } = await import("./pending-approval-row.tsx");
 const { buildAppPractice } = await import("./app-practice.ts");
 const { appsReadingConnection, groupGrantAccessByApp } = await import("./app-access.ts");
+test("source-filtered Apps includes full-access readers instead of an empty message", () => {
+  const view = render(React.createElement(AppsForSource, {
+    apps: [],
+    fullAccess: { id: "full-access", heading: "Full access", rows: [{ id: "tool", title: "My tool" }] },
+    fullAccessKnown: true,
+    language: "en-US",
+    now: Date.now(),
+    sourceName: "Mail",
+  }));
+  assert.ok(view.getByText("My tool"));
+  assert.equal(view.queryByText("No app can read your data yet."), null);
+});
+
 type Registration = import("../lib/ref-client.ts").AppAccess;
 
 /** A raw registration shaped like the one the Apps page loads, as in the reference implementation's app-access read. */
@@ -175,10 +188,37 @@ test("bulk removal starts empty and names exactly the chosen apps", async () => 
   const question = view.getByRole("alertdialog");
   const chosen = [ticks[0]!,ticks[2]!].map(tick=>apps.find(app=>app.hrefId===(tick as HTMLInputElement).value)!);
   for (const app of chosen) { assert.ok(question.textContent?.includes(app.name)); }
-  assert.equal(question.querySelectorAll("li").length,2);
+  assert.equal(question.querySelectorAll("li:not([data-ending-terms] li)").length,2);
   assert.equal(calls.length,0);
-  await React.act(async()=>fireEvent.click(question.querySelector("button")!));
-  assert.deepEqual(calls,[{client_ids:chosen.flatMap(app=>app.clientIds)}]);
+  const submit=question.querySelector<HTMLButtonElement>("button[data-ending-submit]")!;
+  assert.equal(submit.disabled,true,"no answer about the data, no removal");
+  fireEvent.click(question.querySelector('[data-ending-choice="delete"]')!);
+  await React.act(async()=>fireEvent.click(submit));
+  assert.deepEqual(calls,[{client_ids:chosen.flatMap(app=>app.clientIds),shown_grant_ids:chosen.flatMap(app=>app.grantIds),pdpp_disposition:"delete"}]);
+});
+test("a keep-or-delete answer never carries over to a different set of apps", () => {
+  const { apps } = buildAppPractice("forty-eight");
+  const view = render(React.createElement(AppsGroups, { now: Date.now(), apps }));
+  fireEvent.click(view.getByRole("button", { name: NOT_READ_LATELY_RE }));
+  fireEvent.click(view.getByRole("button", { name: "Choose apps to remove" }));
+  const ticks = view.getAllByRole("checkbox");
+  const ask = (count: number) => {
+    fireEvent.click(view.getByRole("button", { name: `Remove access for ${count} apps` }));
+    const question = view.getByRole("alertdialog");
+    assert.equal(question.querySelectorAll("input:checked").length, 0, "nothing is chosen for the person");
+    assert.equal(question.querySelector<HTMLButtonElement>("button[data-ending-submit]")?.disabled, true);
+    fireEvent.click(question.querySelector('[data-ending-choice="delete"]')!);
+    assert.equal(question.querySelector<HTMLButtonElement>("button[data-ending-submit]")?.disabled, false);
+    return question;
+  };
+  fireEvent.click(ticks[0]!);
+  const first = ask(1);
+  fireEvent.click([...first.querySelectorAll("button")].find((button) => button.textContent === "Cancel")!);
+  fireEvent.click(ticks[1]!);
+  ask(2);
+  fireEvent.click(ticks[2]!);
+  assert.equal(view.queryByRole("alertdialog"), null, "changing the apps closes the question");
+  ask(3);
 });
 test("unused registrations grouped under a recent sibling can still be removed", () => {
   const { apps } = buildAppPractice("one");
@@ -255,7 +295,8 @@ test("partial failure names remaining access and retry always reopens the named 
   const failed=apps.find(app=>app.hrefId===(ticks[0] as HTMLInputElement).value)!;
   response={ok:false,message:"Some access could not be removed.",failedGrantIds:failed.grantIds};
   fireEvent.click(view.getByRole("button",{name:"Remove access for 2 apps"}));
-  await React.act(async()=>fireEvent.click(view.getByRole("alertdialog").querySelector("button")!));
+  fireEvent.click(view.getByRole("alertdialog").querySelector('[data-ending-choice="keep"]')!);
+  await React.act(async()=>fireEvent.click(view.getByRole("alertdialog").querySelector("button[data-ending-submit]")!));
   assert.ok(view.getByRole("alert").textContent?.includes(failed.name));
   const question=view.getByRole("alertdialog");
   const cancel=[...question.querySelectorAll("button")].find(button=>button.textContent==="Cancel")!;
@@ -304,6 +345,7 @@ test("No longer have access is folded by default and shows at most three when op
   const gone = Array.from({ length: 5 }, (_, index) => ({ ...apps[0]!, hrefId: `gone-${index}`, presentationIdentity: `fixture.stopped.${index}`, name: `Gone ${index}`, state: "stopped" as const, stoppedReason: "removed" as const, stoppedAt: `2026-12-0${index + 1}T00:00:00Z` }));
   const view = render(React.createElement(AppsGroups, { now: Date.now(), apps: [...apps, ...gone] }));
   assert.equal(view.queryByText("Gone 4"), null);
+  assert.equal(view.queryByRole("heading", { name: "No longer have access" }), null);
   fireEvent.click(view.getByRole("button", { name: /5 apps no longer have access/ }));
   assert.equal(view.container.querySelectorAll('a[href^="/apps/gone-"]').length, 3);
   assert.ok(view.getByText("Gone 4"));

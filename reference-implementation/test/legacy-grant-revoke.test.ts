@@ -98,9 +98,10 @@ for (const sourcePresent of [true, false])
         verification_challenge: null,
       })
       assert.throws(() =>
-        requirePersistedGrantState({ grant_json: JSON.stringify(grant) })
+        requirePersistedGrantState({ grant_digest: null, grant_json: JSON.stringify(grant) })
       )
       const app = express()
+      app.use(express.json())
       const routeApp = {
         post: (path: string, _contract: unknown, ...handlers: unknown[]) => {
           ;(app.post as (...args: unknown[]) => unknown)(path, ...handlers)
@@ -130,7 +131,11 @@ for (const sourcePresent of [true, false])
         assert.ok(address && typeof address !== "string")
         const response = await fetch(
           `http://127.0.0.1:${address.port}/grants/${id}/revoke`,
-          { method: "POST", headers: { authorization: "Bearer owner" } }
+          {
+            method: "POST",
+            headers: { authorization: "Bearer owner", "content-type": "application/json" },
+            body: JSON.stringify({ pdpp_disposition: "keep" }),
+          }
         )
         assert.equal(response.status, 200, await response.text())
       } finally {

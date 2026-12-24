@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { countOfWords, countWords } from "../text/plain-words.ts";
+import { countOfWords, countWords, formatCount } from "../text/plain-words.ts";
 
 /**
  * How the two approval pages (the one the server draws and the one the console
@@ -33,6 +33,11 @@ export const approvalSourceWords = {
 /** "Library 2" sorts before "Library 10". */
 export function compareApprovalNames(a: string, b: string): number {
   return a.localeCompare(b, "en-US", { numeric: true });
+}
+
+/** Rows can share a connector without sharing a display name, for example an unnamed removed source. */
+export function approvalServiceGroupKey(connectorId: string, serviceName: string): string {
+  return JSON.stringify([connectorId, serviceName]);
 }
 
 /** Service name first, then the person's name for the account. */
@@ -77,6 +82,34 @@ export const approvalSourceMatchWords = { forms: { one: "data source matches", o
 /** "2 of 34 data sources match": what a search leaves showing. */
 export function approvalSourceMatches(shown: number, offered: number, language = "en-US"): string {
   return countOfWords(shown, offered, approvalSourceMatchWords.forms, language, approvalSourceMatchWords.tail);
+}
+
+/** Say “more” only when the search still shows a ticked source. Used in the hosted picker script too. */
+export function approvalHiddenTickedSummary(hiddenCount: number, shownCount: number): string {
+  if (hiddenCount === 0) return "";
+  const more = shownCount > 0 ? " more" : "";
+  return `${hiddenCount}${more} ticked, not shown.`;
+}
+
+/**
+ * The types a closed chooser row names, as a list of labels separated by " · " (not a sentence):
+ * up to four, then "1 more" / "N more".
+ * An opened row shows the count alone, because the types are listed beneath it, so
+ * callers draw this only while the row is closed.
+ */
+export function approvalTypePreviewParts(labels: readonly string[], language = "en-US"): string[] {
+  const named = labels.map(label => label.trim()).filter(Boolean);
+  const preview = named.length <= 4 ? named : [...named.slice(0, 4), `${formatCount(named.length - 4, language)}\u00a0more`];
+  return preview.map((label, index) => index < preview.length - 1 ? `${label}\u00a0·` : label);
+}
+
+export function approvalTypePreview(labels: readonly string[], language = "en-US"): string {
+  return approvalTypePreviewParts(labels, language).join(" ");
+}
+
+/** A chooser row uses its account label within a service group, where there is one. */
+export function approvalAccountRowName(serviceName: string, grouped: boolean, accountLabel?: string | null): string {
+  return grouped ? accountLabel?.trim() || "Account" : serviceName;
 }
 
 export function approvalSourceSearchFrom(reviewing: boolean): number {

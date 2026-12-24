@@ -36,7 +36,7 @@ function parseNumber(token: string, percentOf = 1): number {
   if (text === "none") return 0;
   if (text.endsWith("%")) return (Number.parseFloat(text) / 100) * percentOf;
   const value = Number(text);
-  if (Number.isNaN(value)) throw new Error(`Not a number in a colour: "${token}"`);
+  if (Number.isNaN(value)) throw new Error(`Not a number in a color: "${token}"`);
   return value;
 }
 
@@ -62,7 +62,7 @@ function parseOklch(body: string): Rgba {
 
 function parseHex(hex: string): Rgba {
   const digits = hex.length === 3 || hex.length === 4 ? [...hex].map((digit) => digit + digit).join("") : hex;
-  if (digits.length !== 6 && digits.length !== 8) throw new Error(`Not a hex colour: "#${hex}"`);
+  if (digits.length !== 6 && digits.length !== 8) throw new Error(`Not a hex color: "#${hex}"`);
   const channel = (index: number) => srgbToLinear(Number.parseInt(digits.slice(index, index + 2), 16) / 255);
   return { a: digits.length === 8 ? Number.parseInt(digits.slice(6, 8), 16) / 255 : 1, b: channel(4), g: channel(2), r: channel(0) };
 }
@@ -75,7 +75,7 @@ export function parseColor(css: string): Rgba {
   if (oklch) return parseOklch(oklch[1] as string);
   const hex = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(text);
   if (hex) return parseHex(hex[1] as string);
-  throw new Error(`Unsupported colour: "${css}"`);
+  throw new Error(`Unsupported color: "${css}"`);
 }
 
 /**
@@ -93,7 +93,7 @@ export function relativeLuminance(colour: Rgba): number {
 
 /** WCAG contrast ratio, 1..21. Both colours must be opaque (composite first). */
 export function contrastRatio(a: Rgba, b: Rgba): number {
-  if (a.a < 1 || b.a < 1) throw new Error("contrastRatio needs opaque colours; use compositeOver first");
+  if (a.a < 1 || b.a < 1) throw new Error("contrastRatio needs opaque colors; use compositeOver first");
   const [high, low] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x) as [number, number];
   return (high + 0.05) / (low + 0.05);
 }

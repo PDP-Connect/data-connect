@@ -34,6 +34,7 @@
  *     reference-implementation/test/auth-consent-device-postgres-path.test.js
  */
 
+import { accessTokenIdOf, deriveTokenAuditId } from "../lib/access-token-id.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -41,7 +42,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { deriveDeviceAuditId, deriveTokenAuditId } from "../lib/postgres-spine.ts";
+import { deriveDeviceAuditId } from "../lib/postgres-spine.ts";
 import {
   type AuthorizationDecisionFaultHook,
   approveGrant,
@@ -336,7 +337,7 @@ if (POSTGRES_URL) {
       "SELECT status, subject_id, token_id FROM owner_device_auth WHERE device_code = $1",
       [initiated.device_code]
     );
-    assert.deepEqual(row.rows[0], { status: "approved", subject_id: "owner_A", token_id: ownerA.access_token });
+    assert.deepEqual(row.rows[0], { status: "approved", subject_id: "owner_A", token_id: accessTokenIdOf(ownerA.access_token as string) });
   });
 
   test("owner device authorization: mixed concurrent subjects produce one postgres owner token", async () => {
@@ -367,11 +368,11 @@ if (POSTGRES_URL) {
     assert.deepEqual(row.rows[0], {
       status: "approved",
       subject_id: approvals[0]?.subject_id as string,
-      token_id: approvals[0]?.access_token as string,
+      token_id: accessTokenIdOf(approvals[0]?.access_token as string),
     });
     const tokenRows = await postgresQuery<{ count: string }>(
       "SELECT COUNT(*)::text AS count FROM tokens WHERE token_id = $1",
-      [approvals[0]?.access_token]
+      [accessTokenIdOf(approvals[0]?.access_token as string)]
     );
     assert.equal(tokenRows.rows[0]?.count, "1", "claimed token is stored once");
   });
@@ -562,12 +563,12 @@ if (POSTGRES_URL) {
 
     const tamperedGrant = structuredClone(grantJson);
     tamperedGrant.client = { client_id: "client_tampered" };
-    await postgresQuery("UPDATE grants SET grant_json = $1::jsonb WHERE grant_id = $2", [
+    await postgresQuery("UPDATE grants SET grant_digest = NULL, grant_json = $1::jsonb WHERE grant_id = $2", [
       JSON.stringify(tamperedGrant),
       approved.grant.grant_id,
     ]);
     assert.equal((await introspect(approved.token)).active, false, "Postgres grant-column mismatch must fail closed");
-    await postgresQuery("UPDATE grants SET grant_json = $1::jsonb WHERE grant_id = $2", [
+    await postgresQuery("UPDATE grants SET grant_digest = NULL, grant_json = $1::jsonb WHERE grant_id = $2", [
       JSON.stringify(grantJson),
       approved.grant.grant_id,
     ]);
@@ -618,6 +619,7 @@ if (POSTGRES_URL) {
         {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+          purpose_description: "Use this data for personal ai assistant.",
           source: { id: manifest.connector_id, kind: "connector" },
           streams: [{ instance_ids: [POSTGRES_AUTH_INSTANCE_ID], name: "top_artists", view: "basic" }],
           type: "https://pdpp.dev/data-access",
@@ -683,7 +685,7 @@ if (POSTGRES_URL) {
               COUNT(redeemed_at)::text AS redeemed_count
          FROM consent_exchange_codes
         WHERE token_id = $1`,
-      [approved.token]
+      [accessTokenIdOf(approved.token)]
     );
     assert.deepEqual(stored.rows[0], { count: "1", redeemed_count: "1" });
 
@@ -775,6 +777,7 @@ if (POSTGRES_URL) {
         {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+          purpose_description: "Use this data for personal ai assistant.",
           source: { id: manifest.connector_id, kind: "connector" },
           streams: [{ instance_ids: [POSTGRES_AUTH_INSTANCE_ID], name: "top_artists", view: "basic" }],
           type: "https://pdpp.dev/data-access",
@@ -806,7 +809,7 @@ if (POSTGRES_URL) {
   async function driftPostgresTokenSubject(token: string): Promise<void> {
     const changed = await postgresQuery("UPDATE tokens SET subject_id = $1 WHERE token_id = $2", [
       "owner_injected_inconsistent_binding",
-      token,
+      accessTokenIdOf(token),
     ]);
     assert.equal(changed.rowCount, 1);
   }
@@ -814,7 +817,7 @@ if (POSTGRES_URL) {
   async function postgresRedeemedAt(token: string): Promise<string | null> {
     const stored = await postgresQuery<{ redeemed_at: string | null }>(
       "SELECT redeemed_at FROM consent_exchange_codes WHERE token_id = $1",
-      [token]
+      [accessTokenIdOf(token)]
     );
     assert.equal(stored.rows.length, 1);
     return stored.rows[0]?.redeemed_at ?? null;
@@ -844,6 +847,7 @@ if (POSTGRES_URL) {
         {
           access_mode: "continuous",
           purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+          purpose_description: "Use this data for personal ai assistant.",
           source: { id: manifest.connector_id, kind: "connector" },
           streams: [{ instance_ids: [POSTGRES_AUTH_INSTANCE_ID], name: "top_artists", view: "basic" }],
           type: "https://pdpp.dev/data-access",

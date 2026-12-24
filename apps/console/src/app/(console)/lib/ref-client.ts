@@ -20,11 +20,12 @@ import { redirectToOwnerLogin } from "./login-redirect.ts";
 import { getAsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { isCredentialRefusal, refErrorCode } from "./static-secret-refusal.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
+export { readEarlyFeatures, saveEarlyFeature } from "./app-config-client.ts";
 import { viewerOwnsRun } from "./viewer-owns-run.ts";
 import type { SameWifiPauseReason } from "./same-wifi-paused.ts";
-import type { AppAccess, RemoveAppAccessInput, RemoveAppAccessResult } from "pdpp-reference-implementation/app-access";
+import type { AppAccess } from "pdpp-reference-implementation/app-access";
 export type {
-  AppAccess, AppAccessSource, AppAccessSourceIdentity, RemoveAppAccessInput, RemoveAppAccessResult,
+  AppAccess, AppAccessSource, AppAccessSourceIdentity,
 } from "pdpp-reference-implementation/app-access";
 
 export interface SourceObject {
@@ -324,7 +325,30 @@ export interface TraceSummary {
   trace_id: string;
 }
 
+export interface GrantDeletionException {
+  readonly reported_at?: string;
+  readonly received_at?: string;
+  readonly retained_until?: { readonly kind: "date" | "event"; readonly value: string } | { readonly kind: "unknown" } | null;
+  readonly retention_basis?: string | null;
+  readonly retention_scope?: string | null;
+}
+
+export interface GrantDeletionEvidence {
+  readonly instruction_id?: string;
+  readonly requested_at?: string;
+  readonly effective_at?: string | null;
+  readonly sent_at?: string | null;
+  readonly receipt_reported_at?: string | null;
+  readonly completion_reported_at?: string | null;
+  readonly receipt_recorded_at?: string | null;
+  readonly completion_recorded_at?: string | null;
+  readonly deletion_due_by?: string | null;
+  readonly exceptions?: readonly GrantDeletionException[];
+  readonly latest_stage?: "requested" | "sent" | "receipt_reported" | "exception_reported" | "completion_reported";
+}
+
 export interface GrantSummary {
+  lifecycle?: { read_state?: "active" | "expired" | "revoked" | "unknown"; ended_at?: string | null; ended_by?: "owner" | "client" | "server" | null; ended_reason?: "client_security_changed" | "person_access_ended" | "approval_not_completed" | null; disposition?: EndingDisposition | null; statements?: readonly string[]; erasure?: GrantDeletionEvidence | null } | null;
   client?: {
     client_id: string;
     client_name: string | null;
@@ -747,6 +771,7 @@ export interface RefConnectorSummary {
   connection_health: RefConnectionHealthSnapshot;
   connection_id: string;
   connection_added_at?: string | null;
+  connection_has_sibling?: boolean;
   connection_account_identity?: string | null;
   connection_account_label?: string;
   connector_display_name?: string;
@@ -785,6 +810,11 @@ export interface RefConnectorSummary {
   freshness: Record<string, unknown>;
   last_device_sync_at?: string | null;
   older_record_kinds?: readonly { readonly stream: string; readonly record_count: number }[];
+  /**
+   * An update changed how the source names its records, and this source has records from before it.
+   * `deleted_record_count` of those were deleted by the person and may come back.
+   */
+  records_renamed?: { readonly deleted_record_count: number };
   last_run: RefConnectorRunSummary | null;
   last_successful_run: RefConnectorRunSummary | null;
   scheduled_failure_streak?: number | null;
@@ -932,6 +962,8 @@ export interface RefConnectorIdentitySummary {
   viewer_is_run_owner?: boolean;
   connection_id: string;
   connection_account_label?: string | undefined;
+  connection_added_at?: string | null;
+  connection_has_sibling?: boolean;
   connector_display_name: string;
   connector_id: string;
   connector_instance_id: string;
@@ -1836,16 +1868,58 @@ export async function listGrants(opts: ListQuery = {}): Promise<ListResponse<Gra
   )) as ListResponse<GrantSummary>;
 }
 
-export async function listAppAccess(signal?: AbortSignal): Promise<ListResponse<AppAccess>> {
-  return (await refFetch("/_ref/app-access", undefined, { signal })) as ListResponse<AppAccess>;
+export async function getAccessHistoryDurability(): Promise<{ backend: "sqlite" | "postgres"; detected_restore_paths: string[]; statement: string[] }> {
+  return await refFetch("/_ref/access-history-durability") as { backend: "sqlite" | "postgres"; detected_restore_paths: string[]; statement: string[] };
 }
 
-export async function removeAppAccess(input: RemoveAppAccessInput): Promise<RemoveAppAccessResult> {
-  return (await refFetch("/_ref/app-access/remove", undefined, {
+export type AppAccessWithEndings = AppAccess & {
+  lifecycle_by_grant?: Record<string, GrantSummary["lifecycle"]>;
+};
+export async function listAppAccess(
+  signal?: AbortSignal,
+  options?: { include: "endings"; client_id: readonly string[] }
+): Promise<ListResponse<AppAccessWithEndings>> {
+  return (await refFetch("/_ref/app-access", options, { signal })) as ListResponse<AppAccessWithEndings>;
+}
+
+/** Whether the app may keep the data it has or must delete it. The server refuses an ending without one. */
+export type EndingDisposition = "keep" | "delete";
+
+export interface AccessEndingGrant {
+  grant_id: string;
+  source_id: string | null;
+  issued_at: string;
+  access_mode: string;
+  read_state: "active" | "expired" | "revoked" | "unknown";
+  ended_at: string | null;
+  effect: "end" | "record";
+  disposition_required: boolean;
+  disposition?: EndingDisposition | null;
+  stage: "offered" | "recorded" | "sent" | "receipt_reported";
+  warning?: string;
+  statements?: readonly string[];
+  options: Record<EndingDisposition, { statements: readonly string[] }>;
+}
+
+export type EndAccessInput = { dispositions: Record<string, EndingDisposition> } & (
+  | { action: "disconnect_client"; client_id: string }
+  | { action: "revoke"; grant_ids: readonly string[] }
+);
+export type EndAccessResult = { complete: boolean; grants: readonly {
+  grant_id: string; state: "recorded"; ended: boolean; disposition: EndingDisposition;
+  instruction?: { instruction_id: string; accepted_at: string; effective_at: string | null };
+}[] };
+
+export async function reviewAccessEnding(clientId: string): Promise<{ grants: readonly AccessEndingGrant[] }> {
+  return await refFetch("/_ref/access-endings/review", { action: "disconnect_client", client_id: clientId }) as { grants: readonly AccessEndingGrant[] };
+}
+
+export async function endAccess(input: EndAccessInput): Promise<EndAccessResult> {
+  return await refFetch("/_ref/access-endings", undefined, {
     body: JSON.stringify(input),
     headers: { "content-type": "application/json" },
     method: "POST",
-  })) as RemoveAppAccessResult;
+  }) as EndAccessResult;
 }
 
 export async function listRuns(opts: ListQuery = {}): Promise<ListResponse<RunSummary>> {
@@ -1853,6 +1927,12 @@ export async function listRuns(opts: ListQuery = {}): Promise<ListResponse<RunSu
     "/_ref/runs",
     opts as Record<string, string | number | undefined>
   )) as ListResponse<RunSummary>;
+}
+
+export async function scheduledOwnerWaitConnections(connectionIds: readonly string[]): Promise<readonly string[]> {
+  if (!connectionIds.length) return [];
+  const result = await refFetch("/_ref/sync-history/scheduled-waits", { connections: connectionIds.join(",") }) as { connection_ids?: unknown };
+  return Array.isArray(result.connection_ids) ? result.connection_ids.filter((value): value is string => typeof value === "string") : [];
 }
 
 export async function getWebPushConfig(): Promise<WebPushConfig> {
@@ -3337,7 +3417,8 @@ export interface ConsentApprovalReview {
     allStreamsCount?: number | null;
     fieldCounts?: Readonly<Record<string, number>>;
     streamLabels: Readonly<Record<string, string | null>>;
-    accounts?: readonly (string | { name: string | null; accountLabel?: string } | null)[];
+    timeTerms?: Readonly<Record<string, { contentMayExceed?: boolean; meaning?: string | null; undatedPossible?: boolean }>>;
+    accounts?: readonly (string | { name: string | null; accountLabel?: string; connectionId?: string | null; presentationName?: string } | null)[];
   };
   kind: "consent";
   object: "approval_review";
@@ -3445,6 +3526,8 @@ export async function getPendingApprovalReview(approvalId: string): Promise<Appr
 
 /** Operator-issued OAuth client (one per dashboard-issued bearer). */
 export interface OwnerIssuedClient {
+  /** Live, subject-scoped owner bearers. The identifiers are public revoke handles. */
+  full_access_tokens?: readonly { id: string; createdAt: string }[];
   active_token_count: number;
   client_id: string;
   client_name: string | null;
@@ -3562,13 +3645,24 @@ export async function createCimdClientDocument(input: CreateCimdClientDocumentIn
   })) as CimdClientDocument;
 }
 
-export async function deleteCimdClientDocument(documentId: string): Promise<{
+/** Every permission the removal of a hosted client document would end or has to ask about. */
+export async function reviewCimdClientDocumentRemoval(documentId: string): Promise<{ grants: readonly AccessEndingGrant[] }> {
+  return (await refFetch("/_ref/access-endings/review", {
+    action: "disconnect_client",
+    document_id: documentId,
+  })) as { grants: readonly AccessEndingGrant[] };
+}
+
+/** `dispositions` is keep or delete for each permission the review lists; the server refuses the delete without them. */
+export async function deleteCimdClientDocument(documentId: string, dispositions: Record<string, EndingDisposition>): Promise<{
   client_id: string;
   deleted: true;
   document_id: string;
   object: "cimd_client_metadata_document_deletion";
 }> {
   return (await refFetch(`/_ref/cimd-client-documents/${encodeURIComponent(documentId)}`, undefined, {
+    body: JSON.stringify({ dispositions }),
+    headers: { "content-type": "application/json" },
     method: "DELETE",
   })) as {
     client_id: string;
@@ -3766,53 +3860,6 @@ export interface CumulativeClientAccess {
   subject_id: string;
 }
 
-export interface GrantPackageRevokeResult {
-  not_revoked_child_count: number;
-  not_revoked_child_grants: {
-    error: {
-      code: string;
-      message: string;
-    };
-    grant_id: string;
-  }[];
-  object: "grant_package_revoke_result";
-  package_id: string;
-  revoked_at: string | null;
-  revoked_child_count: number;
-  revoked_child_grants: string[];
-  status: string;
-}
-
-export class GrantPackageRevokePartialFailureError extends Error {
-  readonly result: GrantPackageRevokeResult;
-
-  constructor(result: GrantPackageRevokeResult, cause?: unknown) {
-    super(formatGrantPackageRevokePartialFailure(result), { cause });
-    this.name = "GrantPackageRevokePartialFailureError";
-    this.result = result;
-  }
-}
-
-function parseGrantPackageRevokeResult(bodyText: string): GrantPackageRevokeResult | null {
-  try {
-    const parsed = JSON.parse(bodyText) as Partial<GrantPackageRevokeResult>;
-    if (parsed.object !== "grant_package_revoke_result" || parsed.status !== "partial_failure") {
-      return null;
-    }
-    return parsed as GrantPackageRevokeResult;
-  } catch {
-    return null;
-  }
-}
-
-function formatGrantPackageRevokePartialFailure(result: GrantPackageRevokeResult): string {
-  const failed = joinList(result.not_revoked_child_grants.map((entry) => `${entry.grant_id} (${entry.error.code})`), DEFAULT_LANGUAGE);
-  const failedSummary = failed || "unknown source authorization";
-  const revoked = countWords(result.revoked_child_count, { one: "source authorization", other: "source authorizations" }, DEFAULT_LANGUAGE);
-  const remaining = formatCount(result.not_revoked_child_count, DEFAULT_LANGUAGE);
-  return `Partial revoke: ${revoked} revoked; ${remaining} not revoked: ${failedSummary}. Access remains active.`;
-}
-
 export async function listGrantPackages(): Promise<ListResponse<GrantPackageSummary>> {
   return (await refFetch("/_ref/grant-packages")) as ListResponse<GrantPackageSummary>;
 }
@@ -3879,28 +3926,6 @@ export async function getCumulativeClientAccess(packageId: string): Promise<Cumu
   } catch (err) {
     if (err instanceof RefNotFoundError) {
       return null;
-    }
-    throw err;
-  }
-}
-
-export async function revokeGrantPackage(packageId: string): Promise<GrantPackageRevokeResult> {
-  try {
-    return (await refFetch(`/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, undefined, {
-      body: "{}",
-      headers: { "content-type": "application/json" },
-      method: "POST",
-    })) as GrantPackageRevokeResult;
-  } catch (err) {
-    if (err instanceof RefRequestError) {
-      const result = parseGrantPackageRevokeResult(err.bodyText);
-      if (result) {
-        // GrantPackageRevokePartialFailureError threads `err` through to
-        // Error's native `cause` (see its constructor above); Biome's
-        // syntactic check doesn't look inside a custom class to see that.
-        // biome-ignore lint/style/useErrorCause: see comment above.
-        throw new GrantPackageRevokePartialFailureError(result, err);
-      }
     }
     throw err;
   }

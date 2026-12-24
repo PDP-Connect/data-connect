@@ -1,0 +1,62 @@
+name: DataConnect conformance setup
+description: Install the exact public suite used for measurement or offline join.
+inputs:
+  mode:
+    description: measure or join
+    required: true
+outputs:
+  suite:
+    description: Suite package directory
+    value: ${{ steps.fetch.outputs.suite }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: "24.22.1"
+        package-manager-cache: false
+    - id: fetch
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+      run: |
+        set -euo pipefail
+        . conformance/suite-pins.sh
+        [[ "$PDPP_SUITE_REPO" == PDP-Connect/pdpp ]]
+        case "$MODE" in
+          measure) ref="$PDPP_SUITE_COMMIT" ;;
+          join) ref="$PDPP_SUITE_JOIN_COMMIT" ;;
+          *) exit 64 ;;
+        esac
+        [[ "$ref" =~ ^[a-f0-9]{40}$ ]]
+        log="$RUNNER_TEMP/dc-suite-setup.log"
+        : > "$log"
+        retry() {
+          local attempt delay
+          for attempt in 1 2 3; do
+            if "$@" >>"$log" 2>&1; then return 0; fi
+            echo "Suite setup attempt $attempt failed" >>"$log"
+            if [[ "$attempt" == 3 ]]; then return 1; fi
+            if [[ "$attempt" == 1 ]]; then delay=5; else delay=15; fi
+            sleep "$delay"
+          done
+        }
+        fetch_suite() {
+          checkout="$(mktemp -d "$RUNNER_TEMP/dc-suite.XXXXXX")" || return
+          git -C "$checkout" init -q &&
+          git -C "$checkout" fetch --depth=1 "https://github.com/$PDPP_SUITE_REPO.git" "$ref" &&
+          git -C "$checkout" checkout --detach FETCH_HEAD || return
+          if [[ "$(git -C "$checkout" rev-parse HEAD)" != "$ref" ]]; then
+            echo "Fetched suite HEAD does not match pinned commit $ref" >&2
+            return 1
+          fi
+        }
+        install_suite() {
+          (cd "$checkout" && corepack pnpm install --frozen-lockfile --filter '@pdpp/conformance-suite...')
+        }
+        if ! retry fetch_suite || ! retry install_suite; then
+          tail -n 30 "$log" >&2
+          echo "Could not fetch and install the exact public suite" >&2
+          exit 1
+        fi
+        printf 'suite=%s/packages/conformance-suite\n' "$checkout" >> "$GITHUB_OUTPUT"

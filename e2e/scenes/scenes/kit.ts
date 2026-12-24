@@ -55,10 +55,6 @@ export const skip = (stream: string, reason: string, message: string): SceneMess
 export const failedDone = (code: string, message: string, records = 0, retryable = false): SceneMessage =>
   ({ error: { code, message, retryable }, records_emitted: records, status: "failed", type: "DONE" }) as SceneMessage
 
-/** DONE that claims every requested stream was fully collected (the scene connector fills in START's scope). */
-export const doneCovered = (records: number): SceneMessage =>
-  ({ coverage: "_all_collected", records_emitted: records, status: "succeeded", type: "DONE" }) as unknown as SceneMessage
-
 export const hold: SceneMessage = { type: "_hold" }
 
 /** A first-sync page scene for one connection named "a". */
@@ -74,13 +70,13 @@ export function firstSync<const I extends string>(id: I, title: string, steps: S
 }
 
 /** A source-status scene: the Data sources list and the source's own page. */
-export function sourceRow<const I extends string>(id: I, title: string, steps: SceneStep[], listExpect: string, pageExpect = listExpect, extraPages: Scene["pages"] = []): Scene & { id: I } {
+export function sourceRow<const I extends string>(id: I, title: string, steps: SceneStep[], listExpect: string, pageExpect = listExpect, extraPages: Scene["pages"] = [], sourceAbsent: readonly string[] = []): Scene & { id: I } {
   return defineScene({
     id,
     journey: "source-status",
     pages: [
       { expect: listExpect, name: "sources", path: "/data-sources" },
-      { expect: pageExpect, name: "source", path: "/data-sources/{conn:a}" },
+      { absent: sourceAbsent, expect: pageExpect, name: "source", path: "/data-sources/{conn:a}" },
       ...extraPages,
     ],
     steps,

@@ -17,6 +17,7 @@
  * live owner sessions and bearers.
  */
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 import { OWNER_BEARER_CACHE_ID_HEADER } from "../server/owner-session-constants.ts";
 import assert from "node:assert/strict";
@@ -194,9 +195,10 @@ async function issueStandaloneAppBearer(isPostgres: boolean): Promise<string> {
     grant_id: STANDALONE_APP_GRANT_ID,
     issued_at: issuedAt,
     purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+    purpose_description: "Use this data for personal ai assistant.",
     source: { id: "https://sources.example/records/test", kind: "connector" },
     source_declaration: { version: "session-binding-test-v1" },
-    streams: [{ fields: ["id"], instance_ids: ["test-instance"], name: "records" }],
+    streams: [{ fields: ["id"], required_fields: ["id"], instance_ids: ["test-instance"], name: "records" }],
     subject: { id: SUBJECT },
     version: "0.1.0",
   };
@@ -233,7 +235,7 @@ async function ownerSessionHash(token: string, isPostgres: boolean): Promise<str
     const row = (
       await postgresQuery<{ owner_session_id_hash: string | null }>(
         "SELECT owner_session_id_hash FROM tokens WHERE token_id = $1",
-        [token]
+        [accessTokenIdOf(token)]
       )
     ).rows[0];
     assert.ok(row, "the bearer row exists");
@@ -241,7 +243,7 @@ async function ownerSessionHash(token: string, isPostgres: boolean): Promise<str
   }
   const row = getDb()
     .prepare("SELECT owner_session_id_hash FROM tokens WHERE token_id = ?")
-    .get<{ owner_session_id_hash: string | null }>(token);
+    .get<{ owner_session_id_hash: string | null }>(accessTokenIdOf(token));
   assert.ok(row, "the bearer row exists");
   return row.owner_session_id_hash;
 }
@@ -298,7 +300,7 @@ async function assertAuthenticatedConsoleBindingBoundary(asUrl: string, server: 
 
   const appGrantBearer = await issueStandaloneAppBearer(isPostgres);
   const revokeAttempt = await fetch(`${asUrl}/grants/${STANDALONE_APP_GRANT_ID}/revoke`, {
-    body: JSON.stringify({}),
+    body: JSON.stringify({ pdpp_disposition: "keep" }),
     headers: { Authorization: `Bearer ${unboundConsole}`, "Content-Type": "application/json" },
     method: "POST",
   });
@@ -595,6 +597,9 @@ test(
             ["DataConnect connector runtime", "DataConnect console"],
             `after ${i + 1} starts x (1 console mint + ${runsPerStart} runtime mints)`
           );
+          const bearers = await getOwnerSessionStore().listOwnerBearers(SUBJECT, nowSeconds());
+          assert.equal(bearers.find((bearer) => bearer.clientId === RUNTIME_CLIENT)?.internal, true);
+          assert.ok(bearers.some((bearer) => bearer.clientId === CONSOLE_CLIENT && bearer.internal === undefined));
           assert.deepEqual(
             getDb().prepare("SELECT DISTINCT client_id FROM tokens ORDER BY client_id").all(),
             [{ client_id: RUNTIME_CLIENT }, { client_id: CONSOLE_CLIENT }],
@@ -646,7 +651,7 @@ async function revokeInSettings(token: string): Promise<void> {
 function setExpiry(token: string, secondsFromNow: number): void {
   getDb()
     .prepare("UPDATE tokens SET expires_at = ? WHERE token_id = ?")
-    .run(new Date(Date.now() + secondsFromNow * 1000).toISOString(), token);
+    .run(new Date(Date.now() + secondsFromNow * 1000).toISOString(), accessTokenIdOf(token));
 }
 
 test(
@@ -663,7 +668,7 @@ test(
 
       const otherSubject = "owner_other";
       const othersBearer = await issueOwnerToken(otherSubject, { clientId: CONSOLE_CLIENT });
-      const othersRow = () => getDb().prepare("SELECT * FROM tokens WHERE token_id = ?").get(othersBearer);
+      const othersRow = () => getDb().prepare("SELECT * FROM tokens WHERE token_id = ?").get(accessTokenIdOf(othersBearer));
       const othersRowBefore = othersRow();
       const mine = await approveAs(CONSOLE_CLIENT);
       assert.notEqual(mine.access_token, othersBearer, "another subject's bearer is not returned");
@@ -802,6 +807,11 @@ test(
       // A person approving a request through the device flow, for contrast.
       const device = await initiateOwnerDeviceAuthorization("pdpp_cli");
       await approveOwnerDeviceAuthorization(device.user_code, scopeFor(SUBJECT));
+
+      const bearer = (await getOwnerSessionStore().listOwnerBearers(SUBJECT, nowSeconds()))
+        .find((entry) => entry.clientId === CONSOLE_CLIENT);
+      assert.ok(bearer);
+      assert.equal(bearer.internal, undefined, "session authority alone leaves the bearer visible in inventory");
 
       assert.deepEqual(spineEvents("request.submitted", CONSOLE_CLIENT), [], "no submitted record for a request nobody decided");
       const [approval, ...more] = getDb()
@@ -1140,7 +1150,7 @@ if (POSTGRES_URL) {
       assert.equal(await isActive(afterRevoke), true);
       await postgresQuery("UPDATE tokens SET expires_at = $1 WHERE token_id = $2", [
         new Date(Date.now() + 100 * DAY_SECONDS * 1000).toISOString(),
-        afterRevoke,
+        accessTokenIdOf(afterRevoke),
       ]);
       const device = await initiateOwnerDeviceAuthorization(CONSOLE_CLIENT);
       const fresh = await approveOwnerDeviceAuthorization(device.user_code, scopeFor(SUBJECT));

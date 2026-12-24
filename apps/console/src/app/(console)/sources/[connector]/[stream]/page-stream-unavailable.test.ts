@@ -70,7 +70,7 @@ const PARTIAL_WARNING_BEFORE_EMPTY_STATE_RE = /partialReadMessage[\s\S]*?page\.d
 // the page-local `record-row.tsx`: the record name and second classes are what
 // the narrow-width record-row rules in grammar.css reach.
 const STREAM_RECORD_ROW_USE_RE = /<StreamRecordRow[\s\S]*?href=\{recordHref\(r\.id\)\}/;
-const EXPLORE_PRESENTATION_USE_RE = /const row = exploreRecordRow\(\{ connectionDisplayName, displayAt, preview, stream \}, now, zone, language\)/;
+const EXPLORE_PRESENTATION_USE_RE = /const row = exploreRecordRow\(\{ connectionDisplayName, displayAt, preview, stream \}, now, zone, language, ROW_TITLE_MAX_CHARS\)/;
 const RECORD_TITLE_LINK_RE = /aria-label=\{`Open \$\{row\.title\}[^`]*`\}/;
 const IDENTITY_IN_RECORD_LINK_RE = /RecordIdentity/;
 const EXPLORE_ROW_TITLE_RE = /name=\{<span className="rr-g-record-name">\{row\.title\}<\/span>\}/;

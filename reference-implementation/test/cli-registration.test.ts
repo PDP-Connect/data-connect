@@ -103,6 +103,8 @@ describe("PDPP CLI smoke", () => {
 
         assert.ok(typeof result.json.client_id === "string" && result.json.client_id.startsWith("cli_"));
         assert.equal(result.json.client_name, "Dynamic Longview");
+        assert.equal(result.json.policy_uri, "https://longview.example/privacy");
+        assert.equal(result.json.tos_uri, "https://longview.example/terms");
         assert.equal(result.json.token_endpoint_auth_method, "none");
         assert.deepEqual(result.json.redirect_uris, ["https://longview.example/callback"]);
         assert.ok(typeof result.json.request_id === "string" && result.json.request_id.startsWith("req_"));
@@ -591,6 +593,7 @@ describe("PDPP CLI smoke", () => {
           selection: {
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/financial_planning",
+            purpose_description: "Use this data for financial planning.",
             streams: [{ name: "pay_statements" }, { name: "equity_grants" }],
             type: "https://pdpp.dev/data-access",
           },
@@ -632,6 +635,7 @@ describe("PDPP CLI smoke", () => {
           selection: {
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/financial_planning",
+            purpose_description: "Use this data for financial planning.",
             streams: [{ name: "pay_statements" }],
             type: "https://pdpp.dev/data-access",
           },
@@ -669,6 +673,7 @@ describe("PDPP CLI smoke", () => {
           selection: {
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/financial_planning",
+            purpose_description: "Use this data for financial planning.",
             streams: [{ name: "pay_statements" }],
             type: "https://pdpp.dev/data-access",
           },
@@ -705,6 +710,7 @@ describe("PDPP CLI smoke", () => {
           selection: {
             access_mode: "continuous",
             purpose_code: "https://pdpp.dev/purpose/financial_planning",
+            purpose_description: "Use this data for financial planning.",
             streams: [{ name: "pay_statements" }],
             type: "https://pdpp.dev/data-access",
           },
@@ -739,6 +745,7 @@ describe("PDPP CLI smoke", () => {
           expires_at: null,
           grant_id: "grt_test",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
+          purpose_description: "Use this data for financial planning.",
           source: { id: "northstar_hr", kind: "provider_native" },
           streams: [{ name: "pay_statements" }, { name: "equity_grants" }],
           subject: { id: "employee_1" },
@@ -778,6 +785,7 @@ describe("PDPP CLI smoke", () => {
           expires_at: null,
           grant_id: "grt_test",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
+          purpose_description: "Use this data for financial planning.",
           source: {
             connector_id: "northstar_hr_native",
           },
@@ -814,6 +822,7 @@ describe("PDPP CLI smoke", () => {
             debug_context: "should_not_be_accepted",
           },
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
+          purpose_description: "Use this data for financial planning.",
           source: { id: "northstar_hr_native", kind: "connector" },
           streams: [{ name: "pay_statements" }],
           subject: { id: "employee_1" },
@@ -849,6 +858,7 @@ describe("PDPP CLI smoke", () => {
               connector_id: "other_storage_connector",
             },
             purpose_code: "https://pdpp.dev/purpose/financial_planning",
+            purpose_description: "Use this data for financial planning.",
             source: { id: "northstar_hr_native", kind: "connector" },
             streams: [{ name: "pay_statements" }],
             subject: { id: "employee_1" },

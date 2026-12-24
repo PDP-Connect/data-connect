@@ -21,13 +21,13 @@ import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
-
 import { createCimdDocument, seedPreRegisteredClients } from "../server/auth.ts"
 import { closeDb, getDb } from "../server/db.ts"
 import { startServer } from "../server/index.ts"
 import { basicIntrospectionAuthorization } from "../server/introspection-http.ts"
 import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts"
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts"
+import { accessTokenFor } from "../server/stores/access-token-store.ts";
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "./helpers/introspection-test-credentials.ts"
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
@@ -111,7 +111,7 @@ function detail(sourceId: string, stream: string): Record<string, unknown> {
     purpose_code: "https://pdpp.dev/purpose/personalization",
     purpose_description: "CIMD batch reliance record",
     source: { id: sourceId },
-    streams: [{ name: stream }],
+    streams: [{ fields: ["*"], name: stream }],
     type: "https://pdpp.dev/data-access",
   }
 }
@@ -121,18 +121,18 @@ function detail(sourceId: string, stream: string): Record<string, unknown> {
  * package token, whose introspection is the `mcp_package` shape and carries no
  * reliance record; the per-child client tokens live on the member rows.
  */
-async function childTokenIds(packageId: string, backend: "postgres" | "sqlite"): Promise<string[]> {
+async function childTokens(packageId: string, backend: "postgres" | "sqlite"): Promise<string[]> {
   if (backend === "postgres") {
     const result = await postgresQuery<{ token_id: string }>(
       "SELECT token_id FROM grant_package_members WHERE package_id = $1 ORDER BY grant_id",
       [packageId]
     )
-    return result.rows.map(row => row.token_id)
+    return Promise.all(result.rows.map(row => accessTokenFor(row.token_id)))
   }
   const rows = getDb()
     .prepare("SELECT token_id FROM grant_package_members WHERE package_id = ? ORDER BY grant_id")
     .all(packageId) as { token_id: string }[]
-  return rows.map(row => row.token_id)
+  return Promise.all(rows.map(row => accessTokenFor(row.token_id)))
 }
 
 /**
@@ -230,7 +230,7 @@ async function assertBatchChildGrantRetainsTrustSignal(backend: "postgres" | "sq
     const reviewedPage = await fetch(consentUrl, { headers: { Accept: "text/html" } })
     const reviewedHtml = await reviewedPage.text()
     assert.equal(reviewedPage.status, 200, reviewedHtml)
-    assert.match(reviewedHtml, /CIMD Batch Client · set up on this server/)
+    assert.match(reviewedHtml, /<bdi data-approval-claimed-name>CIMD Batch Client<\/bdi> · set up on this server/)
 
     const reviewClient = (review.body.approval_review as Record<string, unknown> | undefined)?.client
     assert.deepEqual(
@@ -253,7 +253,7 @@ async function assertBatchChildGrantRetainsTrustSignal(backend: "postgres" | "sq
       : getDb().prepare("SELECT json_extract(grant_json, '$.client.client_display.name') AS name FROM grants WHERE client_id=?").all(cimdClientId) as { name: string }[]
     assert.deepEqual(names.map(row => row.name), ["CIMD Batch Client", "CIMD Batch Client"])
 
-    const tokenIds = await childTokenIds(approved.body.package_id as string, backend)
+    const tokenIds = await childTokens(approved.body.package_id as string, backend)
     assert.equal(tokenIds.length, 2, "each child grant carries its own token")
 
     for (const tokenId of tokenIds) {

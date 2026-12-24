@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
+import { askSentence, keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
 import { Row, RowGroup } from "../components/row.tsx";
 import { SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "../connect/remote-access.ts";
 import type { ServerAddress } from "../connect/server-address.ts";
@@ -19,7 +19,7 @@ export function ServerRemoteAccess({ serverAddress }: { serverAddress: ServerAdd
         <Text as="p">To reach DataConnect from another device, or to connect an assistant that runs on the internet, give this server an address the internet can reach.</Text>
       ) : null}
       {serverAddress.kind === "public" ? null : (
-        <RowGroup note={loopback ? "If someone else runs this server, ask them." : undefined}>
+        <RowGroup note={loopback ? askSentence("unknown") : undefined}>
           <Row external href={keyStorageSetupGuide} name="Server setup guide" />
         </RowGroup>
       )}

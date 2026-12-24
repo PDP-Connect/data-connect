@@ -117,6 +117,7 @@ function rewriteEnvelope(envelope: unknown, connectorKey: string, batchId: unkno
     connector_id: connectorKey,
     data: envelope.data,
     emitted_at: envelope.emitted_at,
+    ...(envelope.op === "delete" ? { op: "delete" } : {}),
     record_key: envelope.record_key,
     stream: envelope.stream,
   };

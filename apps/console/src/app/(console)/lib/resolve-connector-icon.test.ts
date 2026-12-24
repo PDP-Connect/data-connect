@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import { connectorIconIdentityKeys } from "./connector-icon-identity.ts";
-import corpus from "./connector-icons/sanitized-assets.json" with { type: "json" };
+import corpus from "@pdpp/brand-react/connector-icon-corpus" with { type: "json" };
 import { resolveConnectorIcon, resolveSourceIcon, withDistinctMarks } from "./resolve-connector-icon.ts";
 
 // The repository test harness transpiles source JSX with the classic runtime.
@@ -62,7 +62,8 @@ test("ConnectorMark keeps the first-letter fallback for an unknown connector ID"
     createElement(ConnectorMark, { connectorId: "unknown-connector", name: "Example Source" })
   );
   assert.equal(markup.includes("<svg"), false);
-  assert.ok(markup.includes('data-initials="E"'));
+  assert.match(markup, /pdpp-monogram[^>]*>E<\/span>/u);
+  assert.match(markup, /pdpp-connector-icon--list/u);
 });
 
 test("preserves first-party registry aliases without borrowing brands from unrelated URLs", () => {

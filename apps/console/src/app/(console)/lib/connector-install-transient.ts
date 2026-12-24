@@ -1,7 +1,23 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ConnectorUpdateFailure } from "./connector-install-contract.ts";
+import type { ConnectorDownloadRefusal, ConnectorUpdateFailure } from "./connector-install-contract.ts";
+
+/** One sentence for each refused download, the same wherever a person meets it. */
+export const downloadRefusalCopy: Record<ConnectorDownloadRefusal, string> = {
+  download_address_refused:
+    "DataConnect stopped this download because your network points ghcr.io to an address that isn’t public. A VPN, ad blocker or sign-in page can cause this. Turn it off or try another network, then try again.",
+  download_proxy_sign_in:
+    "DataConnect stopped this download because your network’s proxy asks for a sign-in, and DataConnect doesn’t send one. Try a network or proxy that needs no sign-in.",
+  download_refused: "DataConnect stopped this download because it was sent somewhere it shouldn’t go. A VPN or ad blocker can cause this. Turn it off or try another network, then try again.",
+};
+
+/** The refusal a server error code names, or null for any other code. */
+export function downloadRefusalReason(code: string | null): ConnectorDownloadRefusal | null {
+  if (code === "connector_download_address_refused") return "download_address_refused";
+  if (code === "connector_download_proxy_sign_in") return "download_proxy_sign_in";
+  return code === "connector_download_refused" ? "download_refused" : null;
+}
 
 interface ResourceServerHttpErrorLike {
   readonly body?: unknown;
@@ -66,6 +82,8 @@ export function isConnectorInstallRouteUnavailableError(err: unknown): boolean {
 // arrive as messages, so only recognize strings the installer actually sends.
 export function connectorUpdateFailure(err: unknown): ConnectorUpdateFailure {
   if (err instanceof Error && err.name === "ReferenceServerUnreachableError") return "server";
+  const { refusal } = (err ?? {}) as { refusal?: ConnectorDownloadRefusal };
+  if (refusal) return refusal;
   const response = err as ResourceServerHttpErrorLike | null | undefined;
   if (response?.path !== "/v1/owner/connector-install/update") return "unknown";
   if (response.status === 503) return "registry";

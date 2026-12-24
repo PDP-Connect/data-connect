@@ -12,7 +12,7 @@
  */
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import { connectionAccountLabels, approvalBreadth, approvalHeldDataDisclosure, approvalHeadlineName, approvalRetention, approvalSentenceName, approvalSelectionLimits, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
+import { approvalBreadth, approvalHeldDataDisclosure, approvalHeadlineName, approvalRetention, approvalSentenceName, approvalSelectionLimits, approvalTimeLimits, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
 import type {
   ConsentReviewFacts,
   ConsentScreenModel,
@@ -90,19 +90,6 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
   const sourceName = nameSource(artifact.source) || display?.sourceName || "this data source";
   const accountIds = [...new Set(artifact.resolved_streams.flatMap((stream) => stream.instance_ids))];
   const groups = accountIds.length > 1 ? accountIds : [null];
-  const savedAccounts = accountIds.map((id, index) => {
-    const stored = display?.accounts?.[index];
-    const label = typeof stored === "string" ? stored : stored?.name;
-    const prefix = `${display?.sourceName || sourceName} · `;
-    return {
-      id,
-      service: artifact.source.id,
-      serviceName: sourceName,
-      displayName: label?.startsWith(prefix) ? label.slice(prefix.length) : null,
-      accountLabel: typeof stored === "object" ? stored?.accountLabel : undefined,
-    };
-  });
-  const fallback = connectionAccountLabels(savedAccounts.filter(account => account.accountLabel === undefined));
   const limits: Record<string, string> = {};
   const sources: ConsentSourceModel[] = groups.map((account, position) => {
     const key = account ? `${artifact.source.id}#${account}` : artifact.source.id;
@@ -111,18 +98,41 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       : artifact.resolved_streams
     ).map((stream) => {
       const model = streamModel(key, stream, display);
-      limits[model.id] = approvalSelectionLimits(stream, display?.fieldCounts?.[stream.name]);
+      limits[model.id] = [
+        approvalSelectionLimits(stream, display?.fieldCounts?.[stream.name]),
+        ...approvalTimeLimits(stream.time_constraint, {
+          ...display?.timeTerms?.[stream.name],
+          continuous: artifact.access_mode === "continuous",
+        }),
+      ].filter(Boolean).join(" ");
       return model;
     });
-    const accountLabel = savedAccounts[position]?.accountLabel ?? fallback.get(account ?? accountIds[0] ?? "") ?? "";
+    const connectionId = account ?? accountIds[0] ?? null;
+    // Join the label to its account by id, never by position: display order
+    // need not match stream order. Legacy entries carrying no id at all keep
+    // the positional join only for a single account group, where position
+    // cannot name the wrong account; with several groups and no id match,
+    // the label is dropped instead of guessed.
+    const accounts = display?.accounts ?? [];
+    const byId = accounts.find((entry) => typeof entry === "object" && entry !== null && entry.connectionId === connectionId) ?? null;
+    const positional = accounts[position];
+    const stored = byId ?? (groups.length === 1 && !(typeof positional === "object" && positional !== null && positional.connectionId) ? positional : null);
+    const savedName = typeof stored === "string" ? stored : stored?.name;
+    const savedLabel = typeof stored === "object" ? stored?.accountLabel : undefined;
+    const prefix = `${display?.sourceName || sourceName} · `;
+    // The request lists only the accounts it covers. Only use a label supplied by the server.
+    const accountLabel = savedLabel || (savedName?.startsWith(prefix) ? savedName.slice(prefix.length) : "");
+    const presentationName = (typeof stored === "object" ? stored?.presentationName : undefined)
+      || (accountLabel ? `${sourceName} · ${accountLabel}` : sourceName);
     return {
       account: accountLabel,
       accountLabel,
-      connectionId: account ?? accountIds[0] ?? null,
+      connectionId,
       connectorId: artifact.source.id,
       icon: connectorIcons[artifact.source.id] ?? null,
       id: key,
       name: sourceName,
+      presentationName,
       selectionValue: key,
       streams,
     };

@@ -9,7 +9,7 @@
 	},
 	"connector_key": "apple-photos",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/apple-photos",
-	"version": "0.1.35",
+	"version": "0.1.38",
 	"display_name": "Apple Photos",
 	"brand": {
 		"icon": "icon.svg",
@@ -143,9 +143,12 @@
 			},
 			"coverage_strategy": "snapshot_import_receipt",
 			"freshness_strategy": "manual_as_of"
-			}
-		],
+		}
+	],
 	"reason_display_messages": {
+		"photo_blob_upload_incomplete": "Some photos could not be uploaded. Retry to upload their bytes.",
+		"photo_blob_upload_needs_attention": "Some photos were rejected during upload and need attention before you retry.",
+		"photo_file_read_incomplete": "Some photo files could not be read. Retry to import them.",
 		"export_not_found": "We couldn't find an export to import",
 		"source_incomplete": "Some files weren't imported because their file type isn't supported"
 	}

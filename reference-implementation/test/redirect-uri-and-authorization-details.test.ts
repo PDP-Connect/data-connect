@@ -61,7 +61,7 @@ test("buildHostedMcpAuthorizationDetailsForConnector: wildcard continuous read d
       purpose_description:
         "Provide selected personal data as context to this MCP client acting as your personal AI agent.",
       source: { id: "amazon", kind: "connector" },
-      streams: [{ name: "*" }],
+      streams: [{ fields: ["*"], name: "*" }],
       type: "https://pdpp.dev/data-access",
     },
   ]);

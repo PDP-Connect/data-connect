@@ -86,7 +86,6 @@ if (POSTGRES_URL) {
           const reindexableIndexes = [
             "idx_pg_lexical_search_document",
             "idx_pg_lexical_search_scope_document",
-            "idx_pg_semantic_search_scope",
             "idx_pg_semantic_search_embedding_hnsw",
           ];
           const presentIndexes = await postgresQuery<{ relname: string }>(

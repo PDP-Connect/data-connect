@@ -43,6 +43,11 @@ function isoDate(daysAgo: number, hoursAgo = 0): string {
   return d.toISOString();
 }
 
+/** A time in an append-only stream. Every run sends the same data for the same id, so it does not move with the clock. */
+function eventDate(daysAgo: number, hoursAgo = 0): string {
+  return new Date(Date.UTC(2026, 0, 15 - daysAgo, 18 - hoursAgo)).toISOString();
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
@@ -235,7 +240,7 @@ const SPOTIFY_RECENTLY_PLAYED = [
     context_type: "album",
     duration_ms: 238_000,
     id: "play_1",
-    played_at: isoDate(0, 1),
+    played_at: eventDate(0, 1),
     track_id: "spotify:track:4cluDES4hQEUhmXj6TXkSo",
     track_name: "Creep",
   },
@@ -244,7 +249,7 @@ const SPOTIFY_RECENTLY_PLAYED = [
     context_type: "playlist",
     duration_ms: 200_000,
     id: "play_2",
-    played_at: isoDate(0, 2),
+    played_at: eventDate(0, 2),
     track_id: "spotify:track:2374M0fQpWi3dLnB54qaLX",
     track_name: "Blinding Lights",
   },
@@ -253,7 +258,7 @@ const SPOTIFY_RECENTLY_PLAYED = [
     context_type: "radio",
     duration_ms: 198_000,
     id: "play_3",
-    played_at: isoDate(0, 4),
+    played_at: eventDate(0, 4),
     track_id: "spotify:track:6rqhFgbbKwnb9MLmUQDhG6",
     track_name: "God's Plan",
   },
@@ -262,7 +267,7 @@ const SPOTIFY_RECENTLY_PLAYED = [
     context_type: "album",
     duration_ms: 177_000,
     id: "play_4",
-    played_at: isoDate(1),
+    played_at: eventDate(1),
     track_id: "spotify:track:1dGr1c8CrMLDpV6mPbImSI",
     track_name: "HUMBLE.",
   },
@@ -271,7 +276,7 @@ const SPOTIFY_RECENTLY_PLAYED = [
     context_type: "playlist",
     duration_ms: 219_000,
     id: "play_5",
-    played_at: isoDate(1, 3),
+    played_at: eventDate(1, 3),
     track_id: "spotify:track:7KXjTSCq5nL1LoYtL7XAwS",
     track_name: "Shake It Off",
   },
@@ -397,7 +402,7 @@ const REDDIT_POSTS = [
     score: 892,
     selftext:
       "After 30 days of work, I finally have a working prototype of a personal data portability protocol. It uses OAuth 2.0 with Rich Authorization Requests (RFC 9396) and a flat relational stream model inspired by Airbyte...",
-    source_created_at: isoDate(14),
+    source_created_at: eventDate(14),
     subreddit: "programming",
     title: "I built a personal data portability protocol in 30 days",
     upvote_ratio: 0.97,
@@ -409,7 +414,7 @@ const REDDIT_POSTS = [
     num_comments: 287,
     score: 2341,
     selftext: "",
-    source_created_at: isoDate(30),
+    source_created_at: eventDate(30),
     subreddit: "netsec",
     title: "TIL that most OAuth implementations get token revocation completely wrong",
     upvote_ratio: 0.95,
@@ -421,7 +426,7 @@ const REDDIT_POSTS = [
     num_comments: 89,
     score: 445,
     selftext: "I've been thinking about this a lot. So much of our data is locked into platforms...",
-    source_created_at: isoDate(45),
+    source_created_at: eventDate(45),
     subreddit: "selfhosted",
     title: "Ask HN-style: What data do you wish you could access from the platforms you use?",
     upvote_ratio: 0.91,
@@ -433,7 +438,7 @@ const REDDIT_POSTS = [
     num_comments: 203,
     score: 1230,
     selftext: "Started with a Raspberry Pi, now running a full Proxmox cluster...",
-    source_created_at: isoDate(60),
+    source_created_at: eventDate(60),
     subreddit: "homelab",
     title: "My homelab setup: 3 years of iteration",
     upvote_ratio: 0.98,
@@ -448,7 +453,7 @@ const REDDIT_COMMENTS = [
     post_id: "reddit:post:abc123",
     post_title: "I built a personal data portability protocol in 30 days",
     score: 234,
-    source_created_at: isoDate(14),
+    source_created_at: eventDate(14),
     subreddit: "programming",
   },
   {
@@ -457,7 +462,7 @@ const REDDIT_COMMENTS = [
     post_id: "reddit:post:def456",
     post_title: "TIL that most OAuth implementations get token revocation completely wrong",
     score: 456,
-    source_created_at: isoDate(30),
+    source_created_at: eventDate(30),
     subreddit: "netsec",
   },
   {
@@ -466,7 +471,7 @@ const REDDIT_COMMENTS = [
     post_id: "reddit:post:ghi789",
     post_title: "Ask HN-style: What data do you wish you could access?",
     score: 89,
-    source_created_at: isoDate(45),
+    source_created_at: eventDate(45),
     subreddit: "selfhosted",
   },
   {
@@ -475,7 +480,7 @@ const REDDIT_COMMENTS = [
     post_id: "reddit:post:jkl012",
     post_title: "My homelab setup: 3 years of iteration",
     score: 123,
-    source_created_at: isoDate(60),
+    source_created_at: eventDate(60),
     subreddit: "homelab",
   },
   {
@@ -484,7 +489,7 @@ const REDDIT_COMMENTS = [
     post_id: "reddit:post:abc123",
     post_title: "I built a personal data portability protocol in 30 days",
     score: 178,
-    source_created_at: isoDate(13),
+    source_created_at: eventDate(13),
     subreddit: "programming",
   },
 ];

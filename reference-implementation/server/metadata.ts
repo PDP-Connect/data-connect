@@ -16,6 +16,12 @@ import { validateProviderNativeDiscoveryMetadata } from "@pdpp/reference-contrac
 import { getReachabilityRequestContext } from "./reachability-contract.ts";
 import { isThisDeviceHost } from "./this-device-host.ts";
 
+/**
+ * The granularity, in seconds, to which a client-token `freshness` entry truncates `last_success_at`. Core requires
+ * the resource server to declare it in its protected resource metadata (at least 3600).
+ */
+export const RS_FRESHNESS_GRANULARITY_SECONDS = 3600;
+
 // Lightweight Express-like accessors. We don't import express types
 // directly here because the helper is also called from Fastify and
 // from tests that fabricate a tiny shim — the structural duck type
@@ -812,6 +818,8 @@ export interface ProtectedResourceMetadataInput {
   authorizationServers: readonly string[];
   capabilities?: Record<string, unknown> | null;
   discoveryHints?: ProtectedResourceDiscoveryHints | null;
+  /** Set by the Core resource server, which attaches `freshness` to client replies; the hosted MCP resource does not. */
+  freshnessGranularitySeconds?: number;
   ownerAgentOnboarding?: ProtectedResourceOwnerAgentOnboarding | null;
   providerConnectVersion: string;
   queryBase: string;
@@ -830,6 +838,7 @@ export interface ProtectedResourceMetadata {
   pdpp_agent_discovery?: ProtectedResourceAgentDiscovery;
   pdpp_core_query_base: string;
   pdpp_discovery_hints?: ProtectedResourceDiscoveryHints;
+  pdpp_freshness_granularity_seconds?: number;
   pdpp_owner_agent_onboarding?: ProtectedResourceOwnerAgentOnboarding;
   pdpp_provider_connect_version: string;
   pdpp_self_export_supported: boolean;
@@ -852,11 +861,12 @@ export function buildProtectedResourceMetadata({
   ownerAgentOnboarding,
   capabilities,
   discoveryHints,
+  freshnessGranularitySeconds,
 }: ProtectedResourceMetadataInput): ProtectedResourceMetadata {
   const metadata: ProtectedResourceMetadata = {
     authorization_servers: authorizationServers,
     bearer_methods_supported: ["header"],
-    pdpp_core_query_base: queryBase,
+    pdpp_core_query_base: new URL(queryBase, resource).pathname,
     pdpp_provider_connect_version: providerConnectVersion,
     pdpp_self_export_supported: selfExportSupported,
     pdpp_token_kinds_supported: tokenKindsSupported,
@@ -865,6 +875,9 @@ export function buildProtectedResourceMetadata({
   };
   if (discoveryHints) {
     metadata.pdpp_discovery_hints = discoveryHints;
+  }
+  if (freshnessGranularitySeconds !== undefined) {
+    metadata.pdpp_freshness_granularity_seconds = freshnessGranularitySeconds;
   }
   if (agentDiscovery) {
     metadata.pdpp_agent_discovery = agentDiscovery;
@@ -1349,6 +1362,8 @@ export interface AuthorizationServerMetadataInput {
   codeChallengeMethodsSupported?: readonly string[] | null;
   deviceAuthorizationEndpoint?: string | null;
   deviceAuthorizationProfilesSupported?: readonly Record<string, unknown>[] | null;
+  revocationEndpoint?: string;
+  grantLifecycleEndpoint?: string;
   grantTypesSupported?: readonly string[] | null;
   introspectionEndpoint: string;
   issuer: string;
@@ -1375,12 +1390,21 @@ export interface AuthorizationServerMetadata {
   authorization_response_iss_parameter_supported?: true;
   client_id_metadata_document_supported?: true;
   code_challenge_methods_supported?: readonly string[];
+  ui_locales_supported?: readonly string[];
   device_authorization_endpoint?: string;
   grant_types_supported?: readonly string[];
   introspection_endpoint: string;
   issuer: string;
+  /** RFC 9396 Section 10: the detail types the authorization endpoint accepts. */
+  authorization_details_types_supported?: readonly string[];
+  /** The same list under the name earlier first-party readers use; kept for them. */
   pdpp_authorization_details_types_supported?: readonly string[];
   pdpp_device_authorization_profiles_supported?: readonly Record<string, unknown>[];
+  /** Where an app asks what became of its grants and reports what it did with the data. */
+  revocation_endpoint?: string;
+  revocation_endpoint_auth_methods_supported?: readonly string[];
+  revocation_endpoint_auth_signing_alg_values_supported?: readonly string[];
+  pdpp_grant_lifecycle_endpoint?: string;
   pdpp_pre_registered_public_clients?: readonly AuthorizationServerPublicClient[];
   pdpp_provider_connect_capabilities: Record<string, unknown>;
   pdpp_registration_modes_supported?: readonly string[];
@@ -1410,6 +1434,8 @@ export function buildAuthorizationServerMetadata({
   deviceAuthorizationEndpoint,
   deviceAuthorizationProfilesSupported,
   agentConnectEndpoint,
+  grantLifecycleEndpoint,
+  revocationEndpoint,
   grantTypesSupported,
   responseTypesSupported,
 }: AuthorizationServerMetadataInput): AuthorizationServerMetadata {
@@ -1439,11 +1465,13 @@ export function buildAuthorizationServerMetadata({
   }
 
   if (authorizationDetailsTypesSupported?.length) {
+    metadata.authorization_details_types_supported = authorizationDetailsTypesSupported;
     metadata.pdpp_authorization_details_types_supported = authorizationDetailsTypesSupported;
   }
 
   if (authorizationEndpoint) {
     metadata.authorization_endpoint = authorizationEndpoint;
+    metadata.ui_locales_supported = ["en"];
     // RFC 9207: every authorization response redirect carries `iss`
     // (server/authorization-response.ts), so say so wherever the
     // authorization endpoint is advertised.
@@ -1469,6 +1497,19 @@ export function buildAuthorizationServerMetadata({
   }
   if (deviceAuthorizationProfilesSupported?.length) {
     metadata.pdpp_device_authorization_profiles_supported = deviceAuthorizationProfilesSupported;
+  }
+  if (revocationEndpoint) {
+    // An app identifies itself here as it does at the token endpoint. RFC 8414 defaults to a client password otherwise.
+    metadata.revocation_endpoint = revocationEndpoint;
+    if (tokenEndpointAuthMethodsSupported?.length) {
+      metadata.revocation_endpoint_auth_methods_supported = tokenEndpointAuthMethodsSupported;
+    }
+    if (tokenEndpointAuthSigningAlgValuesSupported?.length) {
+      metadata.revocation_endpoint_auth_signing_alg_values_supported = tokenEndpointAuthSigningAlgValuesSupported;
+    }
+  }
+  if (grantLifecycleEndpoint) {
+    metadata.pdpp_grant_lifecycle_endpoint = grantLifecycleEndpoint;
   }
   if (agentConnectEndpoint) {
     metadata.agent_connect_endpoint = agentConnectEndpoint;

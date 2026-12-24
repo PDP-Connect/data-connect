@@ -138,8 +138,9 @@ export function ConnectionDiagnostics({
 }: ConnectionDiagnosticsProps) {
   const hasDeviceLocalRemediation = hasPrimaryOwnerLocalDeviceRemediation(renderedVerdict);
   return (
+    <div className="rr-g-group-gap">
     <Section
-      description="Technical detail for troubleshooting. Anything nothing has measured yet reads &quot;not measured&quot;, never a guess."
+      description="Technical detail for troubleshooting."
       title="Diagnostics"
     >
       {renderedVerdict ? <RenderedVerdictSummary verdict={renderedVerdict} /> : null}
@@ -155,7 +156,7 @@ export function ConnectionDiagnostics({
         />
       ) : null}
       <details
-        className="group border-border/70 border-y"
+        className={`group border-border/70 border-b ${renderedVerdict && !showRecoverySummary ? "" : "border-t"}`}
         data-testid="diagnostics-details"
         open={hasDeviceLocalRemediation || undefined}
       >
@@ -197,6 +198,7 @@ export function ConnectionDiagnostics({
         </div>
       </details>
     </Section>
+    </div>
   );
 }
 
@@ -253,14 +255,6 @@ export function ConnectionDeviceRecoverySteps({ connectionHealth, localDevicePro
     sourceInstanceId={recoverySourceInstanceId(sourceInstances, connectionId)}
     verdictRemediation={primaryOwnerActionRemediation(renderedVerdict)}
   />;
-}
-
-export function hasDeviceRecoverySteps({ connectionHealth, localDeviceProgress, renderedVerdict, sourceInstances, connectionId, connectorId, providerOrigin }: Pick<ConnectionDiagnosticsProps, "connectionHealth" | "localDeviceProgress" | "renderedVerdict" | "sourceInstances" | "connectionId" | "connectorId" | "providerOrigin">): boolean {
-  const remediation = primaryOwnerActionRemediation(renderedVerdict);
-  if (!remediation) return Boolean(summarizeOutboxStallRemediation(connectionHealth, localDeviceProgress));
-  return remediation.commands.some((command) => substituteCommandTemplate(command.command_template, {
-    connectionId, connectorId, providerUrl: providerOrigin, sourceInstanceId: recoverySourceInstanceId(sourceInstances, connectionId),
-  }) !== null);
 }
 
 function recoveryTimeLabel(value: string | null, person: PersonDateSettings): string | null {
@@ -432,17 +426,8 @@ function sourceBadgeVocabulary(status: RenderedSourceStatus, pill: RefRenderedVe
 
 function RenderedVerdictSummary({ verdict }: { verdict: RefRenderedVerdict }) {
   const primaryAction = primaryRequiredAction(verdict);
-  const status = deriveRenderedSourceStatus(verdict, false);
   return (
     <div className="mb-3 flex flex-col gap-2 border-border/70 border-y px-3 py-3" data-testid="rendered-verdict">
-      <p className="pdpp-caption flex flex-wrap items-center gap-1.5 text-muted-foreground">
-        <span>Status:</span>
-        <span title={verdict.forward_statement}>
-          <StatusBadge status={status.kind} vocabulary={sourceBadgeVocabulary(status, verdict.pill)} />
-        </span>
-        <span aria-hidden>·</span>
-        <span data-testid="rendered-verdict-channel">{verdict.channel}</span>
-      </p>
       <p className="pdpp-caption text-muted-foreground" data-testid="rendered-verdict-forward">
         {verdict.forward_statement}
       </p>
@@ -453,7 +438,7 @@ function RenderedVerdictSummary({ verdict }: { verdict: RefRenderedVerdict }) {
         <ul className="flex flex-col gap-1" data-testid="rendered-verdict-annotations">
           {verdict.annotations.map((annotation) => (
             <li className="pdpp-caption text-muted-foreground" key={`${annotation.kind}:${annotation.text}`}>
-              <span className="text-foreground">{annotation.kind.replaceAll("_", " ")}:</span> {annotation.text}
+              <span className="text-foreground">{annotation.kind.replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase())}:</span> {annotation.text}
             </li>
           ))}
         </ul>

@@ -17,10 +17,11 @@
  * back on the same decision rather than the dashboard.
  */
 
+import { approvalHeldDataDisclosure, approvalRetention } from "@pdpp/display";
 import type { Metadata } from "next";
 import { getReferencePublicOrigin } from "@/app/(console)/lib/owner-token.ts";
 import { verifyDashboardSession } from "@/app/(console)/lib/verify-session.ts";
-import { ConsentScreen, ConsentUnavailable, ConsentFinished } from "@/components/consent-screen/consent-screen-client.tsx";
+import { ConsentScreen, ConsentUnavailable, ConsentFinished, ConsentInterrupted } from "@/components/consent-screen/consent-screen-client.tsx";
 import { loadGrantConnectorManifests } from "@/app/(console)/apps/load-grant-connector-manifests.ts";
 import { withConsentStreamPresentation } from "@/components/consent-screen/consent-stream-presentation.ts";
 import { resolveConsentDemoState } from "@/components/consent-screen/consent-screen-demo.ts";
@@ -64,9 +65,8 @@ export default async function ConsentPage({
   }
   if (demo) {
     const { buildConsentDemoModel } = await import("@/components/consent-screen/consent-screen-demo.ts");
-    const { buildHostedMcpHeldDataDisclosure } = await import("../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts");
     const basicDemoModel = buildConsentDemoModel(demo);
-    const demoModel = { ...basicDemoModel, afterGrant: buildHostedMcpHeldDataDisclosure(basicDemoModel.client.name) };
+    const demoModel = { ...basicDemoModel, afterGrant: approvalHeldDataDisclosure(basicDemoModel.client.name, approvalRetention(basicDemoModel.client.name, null)) };
     async function acceptDemoAction(): Promise<ConsentActionResult> {
       "use server";
       return demo === "picker-error" ? {ok:false,message:"This request has expired. Go back to the app and connect again."} : { ok: true, redirectUrl: "" };
@@ -109,6 +109,10 @@ export default async function ConsentPage({
   await verifyDashboardSession(challenge ? `/consent?challenge=${encodeURIComponent(challenge)}` : "/consent");
 
   if (!challenge) return <ConsentUnavailable kind="unavailable" />;
+  if (params.problem === "interrupted") {
+    const address = await getReferencePublicOrigin();
+    return <ConsentInterrupted address={address ?? undefined} />;
+  }
   const model = await loadChallenge(challenge);
   // The AS collapses an unknown, expired and already-answered challenge into one 404, so this page cannot tell them
   // apart. It says one plain thing for all three, and offers no link back: nothing here has verified one.

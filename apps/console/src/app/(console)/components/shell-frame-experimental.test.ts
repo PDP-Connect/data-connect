@@ -42,7 +42,7 @@ test("the menu places every moved entry beside its task without Advanced", async
   }
   const html = renderToStaticMarkup(createElement(RecordroomShell, null, "page"));
   assert.equal(html.includes(">Advanced<"), false);
-  for (const label of ["Server checks", "Collectors on your devices", "Webhooks"]) {
+  for (const label of ["Troubleshooting", "Collectors on your devices", "Webhooks"]) {
     assert.equal(html.includes(`>${label}<`), false, label);
   }
 });

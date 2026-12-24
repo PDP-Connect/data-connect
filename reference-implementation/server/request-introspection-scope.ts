@@ -25,8 +25,18 @@ interface ScopedTokenInfo {
   [key: string]: unknown;
 }
 
+/** One moment on the wall clock, which tokens' limits use, and on a clock that a change of the computer's time does not move. */
+interface Moment {
+  readonly elapsedMs: number;
+  readonly wallMs: number;
+}
+
+type Clock = () => Moment;
+
+const systemClock: Clock = () => ({ elapsedMs: performance.now(), wallMs: Date.now() });
+
 interface MemoEntry {
-  readonly fetchedAtMs: number;
+  readonly askedAt: Moment;
   readonly info: Promise<ScopedTokenInfo>;
 }
 
@@ -43,27 +53,51 @@ export function runInIntrospectionScope<T>(fn: () => T): T {
 export async function introspectOncePerScope<T extends ScopedTokenInfo>(
   token: string,
   introspect: (token: string) => Promise<T>,
-  nowMs: () => number = Date.now
+  clock: Clock = systemClock
 ): Promise<T> {
   const scope = scopeStorage.getStore();
   if (!scope) {
-    return introspect(token);
+    return introspectWithinLifetime(token, introspect, clock);
   }
-  let entry = scope.get(token) as { fetchedAtMs: number; info: Promise<T> } | undefined;
+  let entry = scope.get(token) as { askedAt: Moment; info: Promise<T> } | undefined;
   // A revocation reaches a running assistant request within 60 seconds, as the spec allows; the next request always re-checks.
-  if (!entry || isStale(entry.fetchedAtMs, await entry.info, nowMs())) {
-    entry = { fetchedAtMs: nowMs(), info: introspect(token) };
+  if (!entry || isStale(entry.askedAt, await entry.info, clock())) {
+    entry = { askedAt: clock(), info: introspectWithinLifetime(token, introspect, clock) };
     scope.set(token, entry);
   }
   // Each caller mutates its own copy (`active`, `inactive_reason`).
   return structuredClone(await entry.info);
 }
 
-// `exp` and `cache_expires_at` are seconds, as `createRemoteIntrospector` reads them.
-function isStale(fetchedAtMs: number, info: ScopedTokenInfo, nowMs: number): boolean {
-  const nowSeconds = nowMs / 1000;
+/**
+ * An answer that took so long that its lifetime ended on the way is never used (Core §10, delayed responses). The token
+ * is asked about once more; if that answer comes too late as well, the token counts as inactive.
+ */
+async function introspectWithinLifetime<T extends ScopedTokenInfo>(
+  token: string,
+  introspect: (token: string) => Promise<T>,
+  clock: Clock
+): Promise<T> {
+  const ask = async () => {
+    const askedAt = clock();
+    const info = await introspect(token);
+    return { info, late: info.active === true && isStale(askedAt, info, clock()) };
+  };
+  const first = await ask();
+  const { info, late } = first.late ? await ask() : first;
+  return late ? { ...info, active: false } : info;
+}
+
+/**
+ * Setting the computer's clock back gives an answer no extra time (Core "Lifecycle durability": a clock discontinuity must
+ * not restart its lifetime), so the age is the longer of the two clocks' and a limit is also reached by that age.
+ * `exp` and `cache_expires_at` are seconds, as `createRemoteIntrospector` reads them.
+ */
+function isStale(askedAt: Moment, info: ScopedTokenInfo, now: Moment): boolean {
+  const ageMs = Math.max(now.wallMs - askedAt.wallMs, now.elapsedMs - askedAt.elapsedMs);
+  const reachedSeconds = (askedAt.wallMs + ageMs) / 1000;
   return (
-    nowMs - fetchedAtMs >= MAX_POSITIVE_CACHE_MS ||
-    [info.exp, info.cache_expires_at].some((limit) => typeof limit === "number" && limit <= nowSeconds)
+    ageMs >= MAX_POSITIVE_CACHE_MS ||
+    [info.exp, info.cache_expires_at].some((limit) => typeof limit === "number" && limit <= reachedSeconds)
   );
 }

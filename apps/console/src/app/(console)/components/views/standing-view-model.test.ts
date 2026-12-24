@@ -5,6 +5,8 @@ import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { JSDOM } from "jsdom";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type {
@@ -20,12 +22,13 @@ import type {
 } from "../../lib/ref-client.ts";
 import { buildSyncsViewModel } from "../../syncs/syncs-model.ts";
 import { sourceStatusWords } from "../../lib/source-status-words.ts";
+import { sourceLastSyncAge } from "../../lib/schedule-words.ts";
 import { toSourcesView } from "../../sources/sources-view-model.ts";
 import { joinHuman } from "../../lib/join-human.ts";
 import { buildDemoInputs, type DemoScenario } from "./standing-demo-data.ts";
 import { homeActivityLine } from "./home-activity.ts";
 import { newRecordsBadge } from "./home-copy.ts";
-import { StandingOverview } from "./standing-overview.tsx";
+import { NeedsBlock, StandingOverview } from "./standing-overview.tsx";
 import {
   APPS_NOT_READ,
   buildHomeViewModel,
@@ -555,6 +558,33 @@ test("Home answers first run, one or many needs, and no need", () => {
       false,
     );
   }
+});
+
+test("Home Data sources uses the Data sources row's last-sync age at three ages", () => {
+  for (const [elapsed, expected] of [
+    [10_000, "Last synced just now"],
+    [2 * 3_600_000, "Last synced 2 hours ago"],
+    [2 * 86_400_000, "Last synced 2 days ago"],
+  ] as const) {
+    const at = new Date(NOW.getTime() - elapsed).toISOString();
+    const source = statusSource(20, "Existing fixture source", { last_device_sync_at: at });
+    const data = buildHomeViewModel({ ...base({ sourcePage: { kind: "ok", sources: [source], hasMore: false } }), language: "en-US" });
+    const [row] = data.dataSources;
+    assert.ok(row);
+    const display = sourceLastSyncAge(at, NOW.getTime(), PERSON);
+    assert.ok(display);
+    assert.equal(row.status.words, display.text);
+    assert.equal(row.status.words, expected);
+  }
+});
+
+test("Home Data sources uses the Data sources age for an older date in a language whose dates have periods", () => {
+  const at = new Date(NOW.getTime() - 40 * 86_400_000).toISOString();
+  const source = statusSource(20, "Existing fixture source", { last_device_sync_at: at });
+  const data = buildHomeViewModel({ ...base({ sourcePage: { kind: "ok", sources: [source], hasMore: false } }), language: "de-DE" });
+  const [row] = data.dataSources;
+  assert.ok(row);
+  assert.equal(row.status.words, sourceLastSyncAge(at, NOW.getTime(), { language: "de-DE", zone: 0 })?.text);
 });
 
 test("the row-22 never-synced state does not create an alarm on Home", () => {
@@ -1193,6 +1223,13 @@ test("a failed source in Needs you says what happens next, with the same cause s
   assert.equal(need.status?.words, "Steam was not available.");
   assert.equal(need.actionLabel, "Try again");
   assert.equal(data.needs.length, 1);
+  const noop = () => undefined;
+  const router = { refresh: noop } as NonNullable<React.ContextType<typeof AppRouterContext>>;
+  const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: router },
+    React.createElement(NeedsBlock, { data })));
+  const { document } = new JSDOM(html).window;
+  assert.equal(document.querySelector('button[aria-label="Try again for Steam"]')?.textContent, "Try again");
+  assert.ok(![...document.querySelectorAll("a")].some((link) => link.textContent?.trim() === "Try again"));
 });
 
 // Risk: Home offered Update to an invited member, whose press the server refuses (Dot, #1479; the design lead's ruling 13).
@@ -1223,16 +1260,15 @@ test("the first-run logo row shows only services this install’s catalog offers
   assert.deepEqual(buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [] } })), language: "en-US" }).offeredSources, []);
 });
 
-test("Home does not claim the totals could not be checked when they came from a complete source read", () => {
+test("Home tracks a rejected summary separately from the source record count", () => {
   const complete = buildHomeViewModel({ ...(base({ summary: null, summaryFailed: true })), language: "en-US" });
   assert.equal(complete.recordCount, "0");
   assert.equal(complete.warning, false);
   assert.equal(complete.summaryError, true);
-  assert.equal(complete.summaryShown, true, "a complete source read leaves a summary on screen");
   const paged = buildHomeViewModel({ ...(base({ summary: null, summaryFailed: true, sourcePage: { hasMore: true, kind: "ok", sources: [] } })), language: "en-US" });
   assert.equal(paged.recordCount, null);
-  assert.equal(paged.warning, true);
-  assert.equal(paged.summaryShown, false, "with no total there is no summary to call stale");
+  assert.equal(paged.warning, false);
+  assert.equal(paged.summaryError, true);
 });
 
 // Round 11 (F1): an empty Data sources list never contradicts the count or the Needs you rows.
@@ -1342,14 +1378,14 @@ test("Home never names apps from opaque or URL identifiers and stopped access is
   }
 });
 
-test("Home groups record totals using the request language", () => {
+test("Home formats the record total but omits the counts subtitle for one source", () => {
   const source = statusSource(19, "Library", { total_records: 12_345, total_records_state: "known", stream_records: [] });
   const data = buildHomeViewModel({
     ...base({ sourcePage: { kind: "ok", hasMore: false, sources: [source] } }),
     language: "de-DE",
   });
   assert.equal(data.recordCount, "12.345");
-  assert.equal(data.subtitle, "1 data source · 12.345 records");
+  assert.equal(data.subtitle, null);
 });
 
 test("pending Home records use available sizing counts without changing displayed facts", () => {
@@ -1495,7 +1531,20 @@ test("Home names the first two sources in a group, then how many more", () => {
   assert.equal(data.needs[0]?.detail, "Ava’s messages, Old books, and 2 more");
 });
 
-test("Home omits a saved caption only when its inventory proves a single live account", () => {
+test("Home uses the viewer's added date to name a source with an off-page sibling", () => {
+  const source = statusSource(4, "Gmail", {
+    connection_added_at: "2026-11-24T02:00:00Z",
+    connection_has_sibling: true,
+  });
+  const home = buildHomeViewModel({
+    ...base({ sourcePage: { hasMore: true, kind: "ok", sources: [source] } }),
+    language: "en-US",
+    zone: "America/Chicago",
+  });
+  assert.equal(home.needs.find(need => need.kind === "source")?.name, "Gmail, added Nov\u00a023");
+});
+
+test("Home keeps the saved account name regardless of inventory size", () => {
   const office = statusSource(20, "Parcel service - Office", {
     connection_id: "parcel-office",
     connector_id: "parcel",
@@ -1506,10 +1555,10 @@ test("Home omits a saved caption only when its inventory proves a single live ac
   const model = (sources: RefConnectorSummary[], hasMore: boolean) => buildHomeViewModel(
     { ...base({ sourcePage: { hasMore, kind: "ok", sources } }), language: "en-US" },
   );
-  assert.equal(model([office], false).dataSources[0]?.name, "Parcel service");
-  assert.equal(model([office], true).dataSources[0]?.name, "Parcel service - Office");
+  assert.equal(model([office], false).dataSources[0]?.name, "Parcel service · Office");
+  assert.equal(model([office], true).dataSources[0]?.name, "Parcel service · Office");
   assert.deepEqual(new Set(model([office, other], false).dataSources.map(row => row.name)),
-    new Set(["Parcel service - Home", "Parcel service - Office"]));
+    new Set(["Parcel service · Home", "Parcel service · Office"]));
 });
 
 test("Home distinguishes collector accounts in the same Needs you group", () => {
@@ -1521,7 +1570,37 @@ test("Home distinguishes collector accounts in the same Needs you group", () => 
       source_kind: "local_device",
     }));
   const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
-  assert.match(data.needs.find((need) => need.kind === "group")?.detail ?? "", /Parcel service - Laptop and Parcel service - Office|Parcel service - Office and Parcel service - Laptop/);
+  assert.match(data.needs.find((need) => need.kind === "group")?.detail ?? "", /Parcel service · Laptop and Parcel service · Office|Parcel service · Office and Parcel service · Laptop/);
+});
+
+test("Home keeps device names and the oldest copy date while sync totals are refreshed", () => {
+  const collector = (name: string, lastIngestAt: string, lastDeviceSyncAt: string | null) =>
+    statusSource(8, name, {
+      last_device_sync_at: lastDeviceSyncAt,
+      local_device_progress: {
+        last_heartbeat_at: SUCCESS,
+        last_heartbeat_status: "blocked",
+        last_ingest_at: lastIngestAt,
+        records_pending: 1,
+        source_count: 1,
+      },
+      source_kind: "local_device",
+    });
+  const laptop = collector("Travel laptop", "2026-11-09T12:00:00Z", SUCCESS);
+  const office = collector("Office computer", "2026-11-10T12:00:00Z", null);
+  const home = collector("Home computer", SUCCESS, SUCCESS);
+  const model = (sources: RefConnectorSummary[]) => buildHomeViewModel({
+    ...base({ sourcePage: { hasMore: false, kind: "ok", sources } }),
+    language: "en-US",
+  }).needs.find((need) => need.kind === "group");
+
+  for (const sources of [[home, office, laptop], [{ ...laptop, last_device_sync_at: null }, home, office]]) {
+    const group = model(sources);
+    assert.ok(group?.kind === "group");
+    assert.deepEqual(group.items.map((item) => item.name), ["Travel laptop", "Office computer", "Home computer"]);
+    assert.equal(group.syncNote, "Oldest: Nov 9");
+    assert.equal(group.items[0]?.syncNote, "Last synced Nov 9");
+  }
 });
 
 test("the sources summary counts only what was read, and drops what it cannot back", () => {
@@ -1656,15 +1735,30 @@ test("a need from 3 days ago leads Home as a row, and the quiet line stays away"
   assert.equal(home.olderNeeds, null);
 });
 
-test("needs from 20 and 95 days ago fold into one quiet line with the right count, linking to the Data sources list", () => {
+test("older reinstall needs link to the Data sources group and count recent members too", () => {
   const home = homeOf([needSince(ago(3), "Library"), needSince(ago(20), "Orders"), needSince(ago(95), "Photos")]);
   assert.deepEqual(home.needs.map((need) => need.name), ["Library"], "only this week’s need is a row");
-  assert.deepEqual(home.olderNeeds, [{ href: "/sources", line: "2 data sources have been waiting more than a week" }]);
+  assert.deepEqual(home.olderNeeds, [{ href: "/sources?need=install#older-source-needs", line: "3 data sources need installing again." }]);
 
   const onlyOld = homeOf([needSince(ago(95), "Photos")]);
   assert.equal(onlyOld.needsVisible, false, "no recent need: Needs you is not shown");
   assert.equal(onlyOld.olderNeeds?.[0]?.line, "1 data source has been waiting more than a week");
   assert.equal(onlyOld.needingSources.length, 1, "the full group stays counted for the Data sources list");
+});
+
+test("the reinstall heading counts only sources that belong to the destination group", () => {
+  const active = [needSince(ago(20), "Orders"), needSince(ago(95), "Photos")];
+  const unfinished = needSince(ago(25), "Library", { total_records: 0, total_records_state: "known_zero" });
+  const home = homeOf([...active, unfinished]);
+
+  assert.equal(home.needingSources.length, 3, "Home can see the unfinished source");
+  assert.deepEqual(home.olderNeeds, [
+    { href: "/sources?need=install#older-source-needs", line: "2 data sources need installing again." },
+    { href: "/sources#older-source-needs", line: "1 data source has been waiting more than a week" },
+  ]);
+  assert.deepEqual(homeOf([active[0]!, unfinished]).olderNeeds, [
+    { href: "/sources#older-source-needs", line: "2 data sources have been waiting more than a week" },
+  ], "a single eligible source cannot open a group");
 });
 
 test("a need is recent for exactly seven days, and a request is dated by when it was made", () => {
@@ -1673,7 +1767,7 @@ test("a need is recent for exactly seven days, and a request is dated by when it
   const home = homeOf([needSince(ago(20), "Orders")], { approvals: [approval("a-new", "Atlas", ago(1)), approval("a-old", "Northstar", ago(10))] });
   assert.deepEqual(home.needs.map((need) => need.kind), ["approval"]);
   assert.deepEqual(home.olderNeeds, [
-    { href: "/sources", line: "1 data source has been waiting more than a week" },
+    { href: "/sources#older-source-needs", line: "1 data source has been waiting more than a week" },
     { href: "/apps", line: "1 request has been waiting more than a week" },
   ], "one line per kind, each linking to the page that lists that kind, so the request can be reached");
   const requestOnly = homeOf([], { approvals: [approval("a-old", "Northstar", ago(10))] });
@@ -1740,7 +1834,7 @@ test("with no app read today the subtitle omits source counts when the page was 
   const line = (records: { partial: boolean; records: number; sources: number } | null) =>
     homeActivityLine({ apps, records, counts: "34 data sources", now: NOW.getTime(), offset: 0, clock: null, person: PERSON });
   assert.equal(line({ partial: false, records: 12, sources: 6 }), "12 new records today from 6 data sources.");
-  assert.equal(line({ partial: false, records: 1, sources: 1 }), "1 new record today from 1 data source.");
+  assert.equal(line({ partial: false, records: 1, sources: 1 }), "1 new record today.");
   assert.equal(line({ partial: true, records: 33, sources: 4 }), "At least 33 new records today.");
   assert.equal(line({ partial: true, records: 33, sources: 1 }), "At least 33 new records today.");
   assert.equal(line({ partial: true, records: 1, sources: 1 }), "At least 1 new record today.");
@@ -1810,7 +1904,7 @@ test("a read dated in the future is not the newest activity, in either clock mod
 test("phone order: subtitle, recent needs, new records, apps, the quiet line, then the Data sources line", () => {
   const home = homeOf([needSince(ago(2), "Library"), needSince(ago(40), "Orders"), statusSource(20, "Spotify")]);
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", activitySlot: "ChatGPT read your Slack 34 minutes ago.", data: home, now: NOW.getTime(), timezoneOffset: 0 }));
-  const places = ["ChatGPT read your Slack 34 minutes ago.", "Needs you", "New in your data", "Apps that can read your data", "1 data source has been waiting more than a week", "Data sources"].map((text) => html.indexOf(text));
+  const places = ["ChatGPT read your Slack 34 minutes ago.", "Needs you", "New in your data", "Apps that can read your data", "2 data sources need installing again.", "Data sources"].map((text) => html.indexOf(text));
   assert.ok(places.every((at) => at >= 0), `every part is on the page: ${places.join(",")}`);
   assert.deepEqual([...places].sort((left, right) => left - right), places, "the page is one column on a phone, so this document order is the phone order");
   assert.equal(html.match(/>Data sources</g)?.length, 1, "one Data sources line, since needs are listed on its page");
@@ -1875,5 +1969,24 @@ test("Home offers Update for a stop only an update fixes to an admin, and to nob
     const model = home(permission);
     assert.equal(model.needs.find((need) => need.name === "Steam"), undefined, `not under Needs you: ${JSON.stringify(permission)}`);
     assert.doesNotMatch(JSON.stringify(model), /"actionLabel":"Update"/);
+  }
+});
+
+// Risk: Home's empty state showed the server-checks headline and its link to a
+// member, who cannot act on either; an omitted permission must mean no.
+test("Home's empty state shows the server-checks headline only to an admin", () => {
+  const headline = "A server check needs attention";
+  const render = (permission: { viewerCanSeeServerChecks?: boolean }) => renderToStaticMarkup(React.createElement(StandingOverview, {
+    language: "en-US",
+    data: buildHomeViewModel({ ...(base({ serverChecksHeadline: headline })), language: "en-US", ...permission }),
+  }));
+  const admin = render({ viewerCanSeeServerChecks: true });
+  assert.match(admin, /A server check needs attention/);
+  assert.match(admin, /Check server status/);
+  for (const permission of [{ viewerCanSeeServerChecks: false }, {}]) {
+    const member = render(permission);
+    assert.doesNotMatch(member, /A server check needs attention/, JSON.stringify(permission));
+    assert.doesNotMatch(member, /Check server status/, JSON.stringify(permission));
+    assert.match(member, /No data sources yet/, JSON.stringify(permission));
   }
 });

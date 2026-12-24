@@ -93,12 +93,6 @@ export interface BrowserSurfaceReplacementLedger {
   terminate: (input: ReplacementTerminalInput) => ReplacementReceipt;
 }
 
-export interface ReplacementReceiptStore {
-  append: (receipt: ReplacementReceipt) => Promise<ReplacementReceipt>;
-  findPendingForSurface: (surfaceId: string) => Promise<ReplacementReceipt | null>;
-  list: () => Promise<readonly ReplacementReceipt[]>;
-}
-
 // The derived key describes the transition, not the observer that noticed it.
 // run_id is added to the receipt after key derivation for audit attribution.
 type StartIdentity = Pick<ReplacementReceipt, "connection_id" | "profile_key" | "cause"> &

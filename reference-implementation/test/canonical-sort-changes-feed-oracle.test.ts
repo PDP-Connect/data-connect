@@ -56,6 +56,7 @@ test("validateCanonicalSort rejects a non-cursor field, a missing cursor field, 
 
 test("rejectListOnlyParamsForChangesFeed passes a bare changes feed and rejects list-only params", () => {
   assert.doesNotThrow(() => rejectListOnlyParamsForChangesFeed({ changes_since: "x" }));
+  assert.doesNotThrow(() => rejectListOnlyParamsForChangesFeed({ changes_since: "x", order: "desc" }));
   assert.throws(
     () => rejectListOnlyParamsForChangesFeed({ count: "exact", sort: "a" }),
     (err: unknown) => {
@@ -68,11 +69,13 @@ test("rejectListOnlyParamsForChangesFeed passes a bare changes feed and rejects 
   );
   // A single offending param uses the singular "is".
   assert.throws(
-    () => rejectListOnlyParamsForChangesFeed({ order: "asc" }),
+    () => rejectListOnlyParamsForChangesFeed({ window: "exact" }),
     (err: unknown) => {
       assert.ok(isQueryError(err));
-      assert.ok(err.message.includes("order is not supported with changes_since"));
+      assert.ok(err.message.includes("window is not supported with changes_since"));
       return true;
     }
   );
+  // `order` is a list parameter of Core and gives the direction of a change session too.
+  assert.equal(rejectListOnlyParamsForChangesFeed({ order: "asc" }), undefined);
 });

@@ -35,22 +35,22 @@ import {
   withNativeHarness,
 } from "./cli.fixture.ts";
 
-const TOP_LEVEL_REGEX_3 = /Grant is malformed or no longer valid/;
+const TOP_LEVEL_REGEX_3 = /Fresh consent is required/;
 const TOP_LEVEL_REGEX_55 = /is not scoped to stream saved_tracks/;
 const TOP_LEVEL_REGEX_59 = /view and fields are mutually exclusive/;
 const TOP_LEVEL_REGEX_60 = /view and fields are mutually exclusive/;
-const TOP_LEVEL_REGEX_61 = /Invalid or expired token/;
+const TOP_LEVEL_REGEX_61 = /Fresh consent is required/;
 const TOP_LEVEL_REGEX_62 = /Request ID: (req_[A-Za-z0-9_]+)/;
 const TOP_LEVEL_REGEX_63 = /Reference trace ID: (trc_[A-Za-z0-9_]+)/;
-const TOP_LEVEL_REGEX_64 = /Invalid or expired token/;
-const TOP_LEVEL_REGEX_65 = /Invalid or expired token/;
+const TOP_LEVEL_REGEX_64 = /Fresh consent is required/;
+const TOP_LEVEL_REGEX_65 = /Fresh consent is required/;
 const TOP_LEVEL_REGEX_66 = /Request ID: (req_[A-Za-z0-9_]+)/;
 const TOP_LEVEL_REGEX_67 = /Reference trace ID: (trc_[A-Za-z0-9_]+)/;
-const TOP_LEVEL_REGEX_68 = /Invalid or expired token/;
+const TOP_LEVEL_REGEX_68 = /Fresh consent is required/;
 const TOP_LEVEL_REGEX_69 = /Request ID: (req_[A-Za-z0-9_]+)/;
 const TOP_LEVEL_REGEX_70 = /Reference trace ID: (trc_[A-Za-z0-9_]+)/;
-const TOP_LEVEL_REGEX_71 = /Invalid or expired token/;
-const TOP_LEVEL_REGEX_72 = /Invalid or expired token/;
+const TOP_LEVEL_REGEX_71 = /Fresh consent is required/;
+const TOP_LEVEL_REGEX_72 = /Fresh consent is required/;
 const TOP_LEVEL_REGEX_73 = /Request ID: (req_[A-Za-z0-9_]+)/;
 const TOP_LEVEL_REGEX_74 = /Reference trace ID: (trc_[A-Za-z0-9_]+)/;
 const TOP_LEVEL_REGEX_CLIENT_FILTER_UNSUPPORTED =
@@ -109,7 +109,7 @@ async function withMalformedPolyfillClientGrant(fn: (ctx: MalformedPolyfillClien
       purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
       purpose_description: "Recommend concerts and nearby live events",
       source: { id: spotifyManifest.connector_id, kind: "connector" },
-      streams: [{ name: "top_artists" }],
+      streams: [{ fields: ["*"], name: "top_artists" }],
     });
 
     const missingConnectorId = "missing_spotify_connector";
@@ -122,7 +122,7 @@ async function withMalformedPolyfillClientGrant(fn: (ctx: MalformedPolyfillClien
     getDb()
       .prepare(`
       UPDATE grants
-      SET grant_json = ?,
+      SET grant_digest = NULL, grant_json = ?,
           storage_binding_json = ?
       WHERE grant_id = ?
     `)
@@ -211,7 +211,7 @@ function assertMalformedPolyfillClientArtifacts({
     `malformed source '${missingConnectorId}' must not be trusted for ${label}`
   );
   const rejectedEventError = asRecord(rejectedEventData.error);
-  assert.equal(rejectedEventError.code, "grant_invalid");
+  assert.equal(rejectedEventError.code, "authorization_state.unsupported_legacy_shape");
   assert.match(String(rejectedEventError.message ?? ""), TOP_LEVEL_REGEX_3);
   if (streamId) {
     assert.equal(rejectedEvent.stream_id, streamId);
@@ -270,7 +270,7 @@ describe("PDPP CLI smoke", () => {
         purpose_code: "https://pdpp.dev/purpose/personalization",
         purpose_description: "Maintain grant-scoped state through the CLI timeline reader",
         source: { id: spotifyManifest.connector_id, kind: "connector" },
-        streams: [{ name: "top_artists" }],
+        streams: [{ fields: ["*"], name: "top_artists" }],
       });
 
       const updateResp = await fetch(
@@ -520,7 +520,7 @@ describe("PDPP CLI smoke", () => {
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
           purpose_description: "Support compensation planning and verification",
           source: { id: nativeManifest.provider_id, kind: "provider_native" },
-          streams: [{ name: "pay_statements" }],
+          streams: [{ fields: ["*"], name: "pay_statements" }],
         });
 
         const rejectedResp = await fetch(`${rsUrl}/v1/streams/pay_statements/records?view=summary&fields=id`, {
@@ -627,7 +627,7 @@ describe("PDPP CLI smoke", () => {
       assert.ok(requestId.startsWith("req_"));
       assert.ok(traceId.startsWith("trc_"));
       const rejectedBody = asRecord(await rejectedResp.json());
-      assert.equal(asRecord(rejectedBody.error).code, "authentication_error");
+      assert.equal(asRecord(rejectedBody.error).code, "authorization_state.unsupported_legacy_shape");
       assert.match(String(asRecord(rejectedBody.error).message ?? ""), TOP_LEVEL_REGEX_64);
 
       const timeline = await runCli([
@@ -763,7 +763,7 @@ describe("PDPP CLI smoke", () => {
           assert.equal(rejectedResp.status, 401);
           const rejectedBody = asRecord(await rejectedResp.json());
           const rejectedError = asRecord(rejectedBody.error);
-          assert.equal(rejectedError.code, "authentication_error");
+          assert.equal(rejectedError.code, "authorization_state.unsupported_legacy_shape");
           assert.match(String(rejectedError.message ?? ""), TOP_LEVEL_REGEX_71);
           return {
             requestId: rejectedResp.headers.get("Request-Id"),
@@ -796,7 +796,7 @@ describe("PDPP CLI smoke", () => {
     for await (const scenario of scenarios) {
       await withMalformedPolyfillClientGrant(async ({ asUrl, rsUrl, approved, visibleRecord, missingConnectorId }) => {
         const failure = await scenario.trigger({ approved, rsUrl, visibleRecord });
-        assert.match(failure.stderr || "Invalid or expired token", TOP_LEVEL_REGEX_72);
+        assert.match(failure.stderr || "Fresh consent is required", TOP_LEVEL_REGEX_72);
         const requestId = failure.requestId || failure.stderr?.match(TOP_LEVEL_REGEX_73)?.[1];
         const traceId = failure.traceId || failure.stderr?.match(TOP_LEVEL_REGEX_74)?.[1];
         assert.ok(requestId, `malformed polyfill client ${scenario.label} should surface a request id`);
@@ -917,6 +917,7 @@ describe("PDPP CLI smoke", () => {
         source: { id: spotifyManifest.connector_id, kind: "connector" },
         streams: [
           {
+            fields: ["*"],
             name: "top_artists",
             resources: ["spotify:artist:0C0XlULifJtAgn6ZNCW2eu", "spotify:artist:1Xyo4u8uXC1ZmMpatF05PJ"],
           },
@@ -1139,6 +1140,7 @@ describe("PDPP CLI smoke", () => {
         source: { id: spotifyManifest.connector_id, kind: "connector" },
         streams: [
           {
+            fields: ["*"],
             name: "top_artists",
             time_range: { since },
           },

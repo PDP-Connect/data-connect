@@ -22,10 +22,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { registerConnector } from "../server/auth.ts";
-import { closeDb, initDb } from "../server/db.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { ingestRecord, queryRecords } from "../server/records.ts";
+import { sortInstant } from "../server/sort-instant.ts";
 import {
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
@@ -117,9 +118,13 @@ async function seedConnection(store: InstanceStore, stream: string, rows: Json[]
   for (const data of rows) {
     await ingestRecord(binding, { data, emitted_at: now, key: String(data.id), stream } as never);
   }
-  const grant = { streams: [{ fields: FIELDS[stream], instance_ids: [instanceId], name: stream }] };
-  return (params: Json) =>
-    queryRecords(binding, stream, grant as never, params as never, manifest as never) as unknown as Promise<ListPage>;
+  const sortField = stream === DATED ? "updated_at" : "rank";
+  return (params: Json, keyOrder = false) => {
+    const grant = { streams: [{
+      fields: FIELDS[stream], instance_ids: [instanceId], name: stream, ...(keyOrder ? {} : { sort_field: sortField }),
+    }] };
+    return queryRecords(binding, stream, grant as never, params as never, manifest as never) as unknown as Promise<ListPage>;
+  };
 }
 
 async function pageIds(read: (params: Json) => Promise<ListPage>, order: Order, limit: number): Promise<string[]> {
@@ -258,10 +263,59 @@ CASES.push([
   },
 ]);
 
+// The text order of these values is not their time order: offsets differ, one
+// has a fraction, and two name no instant at all. A value that names no instant
+// sorts after every one that does, like a missing value (Core §8).
+const INSTANT_ROWS: Json[] = [
+  { id: "i05", updated_at: "2026-01-02T00:00:00.5Z" },
+  { id: "i04", updated_at: "2026-01-02T00:00:00Z" },
+  { id: "i07" },
+  { id: "i02", updated_at: "2026-01-02T01:00:00+05:00" },
+  { id: "i08", updated_at: "sometime" },
+  { id: "i01", updated_at: "2026-01-01T18:00:00Z" },
+  { id: "i06", updated_at: "2026-01-01T23:30:00-05:00" },
+  { id: "i03", updated_at: "2026-01-02T03:00:00+03:00" },
+  { id: "i09", updated_at: "2026-02-30T00:00:00Z" },
+];
+const INSTANT_PRESENT_ASC = ["i01", "i02", "i03", "i04", "i05", "i06"];
+const INSTANT_MISSING_ASC = ["i07", "i08", "i09"];
+
+CASES.push([
+  "client without a sort field pages by canonical key, rejects an old field-order cursor",
+  async (store) => {
+    const ids = ["10", "9", "\uE000", "\u{10000}"];
+    const rows = ids.map((id, index) => ({ id, updated_at: `2026-01-0${4-index}T00:00:00Z` }));
+    const read = await seedConnection(store, DATED, rows);
+    const noSort = (params: Json) => read(params, true);
+    assert.deepEqual(await pageIds(noSort, "asc", 2), ids);
+    assert.deepEqual(await pageIds(noSort, "desc", 2), [...ids].reverse());
+    assert.deepEqual((await noSort({ limit: 100 })).data.map(row => String(row.id)), [...ids].reverse());
+    assert.deepEqual(await pageIds(read, "asc", 2), [...ids].reverse());
+    const old = await read({ limit: 2, order: "asc" });
+    assert.equal(typeof old.next_cursor, "string");
+    await assert.rejects(noSort({ limit: 2, order: "asc", cursor: old.next_cursor }), { code: "invalid_cursor" });
+  },
+]);
+
+const SQLITE_CASES: Array<[string, Case]> = [
+  [
+    "dated: records sort by the instant their value names, and pages agree with the unpaged order",
+    async (store) => {
+      const read = await seedConnection(store, DATED, INSTANT_ROWS);
+      for (const order of ["asc", "desc"] as const) {
+        const [expected] = acceptedOrders(INSTANT_PRESENT_ASC, INSTANT_MISSING_ASC, order);
+        for (const limit of [100, ...LIMITS]) {
+          assert.deepEqual(await pageIds(read, order, limit), expected, `${order} limit=${limit}`);
+        }
+      }
+    },
+  ],
+];
+
 test("single-connection list pages through the null-cursor group on SQLite (memory-default)", async (t) => {
   initDb(":memory:");
   try {
-    for (const [name, run] of CASES) {
+    for (const [name, run] of [...CASES, ...SQLITE_CASES]) {
       await t.test(name, () => run(createSqliteConnectorInstanceStore()));
     }
   } finally {
@@ -299,3 +353,32 @@ if (POSTGRES_URL) {
     // skipped: no PostgreSQL test database in this profile
   });
 }
+
+test("a page in date order computes each record's date key once on SQLite", async () => {
+  // Every page reads the whole stream, so a key computed at each use makes a large stream several times slower.
+  initDb(":memory:");
+  try {
+    const rows = Array.from({ length: 40 }, (_, index) => ({
+      id: `r${String(index).padStart(2, "0")}`,
+      updated_at: `2026-09-01T00:${String(index % 20).padStart(2, "0")}:00+0${index % 3}:00`,
+    }));
+    const read = await seedConnection(createSqliteConnectorInstanceStore() as unknown as InstanceStore, DATED, rows);
+    let computed = 0;
+    getDb().function("pdpp_sort_instant", { deterministic: true }, (at: unknown) => {
+      computed += 1;
+      return sortInstant(at) ?? null;
+    });
+    const first = await read({ limit: 10, order: "desc" });
+    assert.equal(computed, rows.length, "first page");
+    computed = 0;
+    const second = await read({ cursor: first.next_cursor, limit: 10, order: "desc" });
+    assert.equal(computed, rows.length, "page after a cursor");
+    const expected = [...rows].sort((left, right) => {
+      const byDate = Date.parse(right.updated_at) - Date.parse(left.updated_at);
+      return byDate || (left.id < right.id ? 1 : -1);
+    });
+    assert.deepEqual([...first.data, ...second.data].map(({ id }) => id), expected.slice(0, 20).map(({ id }) => id));
+  } finally {
+    closeDb();
+  }
+});

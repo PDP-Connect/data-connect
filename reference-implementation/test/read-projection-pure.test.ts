@@ -18,7 +18,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { normalizeProjectionFields, projectRecordEnvelope } from "../operations/read-projection.ts";
+import { changeEligibilityFields, normalizeProjectionFields, projectRecordEnvelope } from "../operations/read-projection.ts";
 
 // ---------------------------------------------------------------------------
 // normalizeProjectionFields
@@ -119,4 +119,41 @@ test("projectRecordEnvelope: only a complete tombstone shape bypasses projection
     projectRecordEnvelope({ data: { a: 1, b: 2 }, deleted: true, id: "r1", object: "record" }, ["a"]),
     { data: { a: 1 }, deleted: true, id: "r1", object: "record" }
   );
+});
+
+// ---------------------------------------------------------------------------
+// changeEligibilityFields: a changes session reports a change in any granted
+// field, even one outside the requested subset; `fields` only shapes delivery.
+// ---------------------------------------------------------------------------
+
+const CLIENT_GRANT = { fields: ["a", "b"], instance_ids: ["cin_1"], required_fields: ["id"] };
+
+test("changeEligibilityFields: client grant eligibility is frozen granted plus frozen required, not the requested subset", () => {
+  assert.deepEqual(changeEligibilityFields(CLIENT_GRANT, ["a", "id"]), ["a", "b", "id"]);
+});
+
+test("changeEligibilityFields: a granted field outside the subset changes eligibility while delivery stays the subset", () => {
+  const eligibility = changeEligibilityFields(CLIENT_GRANT, ["a", "id"]);
+  const before = projectRecordEnvelope({ data: { a: 1, b: 1, id: "r1" } }, eligibility);
+  const after = projectRecordEnvelope({ data: { a: 1, b: 2, id: "r1" } }, eligibility);
+  assert.notDeepEqual(before.data, after.data, "change in granted-but-unrequested b is eligible");
+  assert.deepEqual(projectRecordEnvelope(after, ["a", "id"]).data, { a: 1, id: "r1" }, "only the subset is delivered");
+});
+
+test("changeEligibilityFields: a change outside the grant does not change eligibility", () => {
+  const eligibility = changeEligibilityFields(CLIENT_GRANT, ["a", "id"]);
+  const before = projectRecordEnvelope({ data: { a: 1, b: 1, id: "r1", secret: 1 } }, eligibility);
+  const after = projectRecordEnvelope({ data: { a: 1, b: 1, id: "r1", secret: 2 } }, eligibility);
+  assert.deepEqual(before.data, after.data);
+});
+
+test("changeEligibilityFields: owner read keeps the effective request projection as eligibility", () => {
+  assert.deepEqual(changeEligibilityFields({ fields: ["a", "b"] }, ["a"]), ["a"]);
+  assert.equal(changeEligibilityFields(null, null), null);
+});
+
+test("projectRecordEnvelope: a stored null in a delivered field is sent as null", () => {
+  const out = projectRecordEnvelope({ data: { a: null, b: 2, id: "r1" } }, ["a", "id"]);
+  assert.deepEqual(out.data, { a: null, id: "r1" });
+  assert.ok(Object.hasOwn(out.data, "a"));
 });

@@ -3,9 +3,9 @@
 
 import Link from "next/link";
 import { HouseholdDetail, HouseholdPrivacy } from "../components/household-privacy.tsx";
+import { TryAgain } from "../components/try-again.tsx";
 
 const overview = [
-  "DataConnect keeps a copy of the records it syncs. Where that copy is stored depends on your setup.",
   "Apps can read records covered by the access you approve. Removing an approval stops the app from using it to read more records. It does not delete copies an app already has.",
 ] as const;
 
@@ -14,10 +14,10 @@ const sections = [
     id: "storage",
     title: "Storage and deletion",
     paragraphs: [
-      "DataConnect stores your synced records, the data sources you connected, the apps you approved, and a history of sign-ins and of what apps read.",
+      "DataConnect keeps a list of the data sources you connected and the apps you approved, and a history of sign-ins and of what apps read.",
       "The desktop server uses your computer’s protected storage for the key that unlocks your records when it can. Otherwise it saves the key in its app folder. Saved browser sign-ins and logs are stored separately.",
-      "A separate server can use a database file or a database service.",
       "DataConnect encrypts some saved sign-in details. Your server can unlock them when it needs them.",
+      "Disconnecting a data source stops future syncs and keeps the records already saved. Deleting the data source removes its records and schedule and keeps its activity and sync history. Wait for an active sync to finish before deleting.",
       "After deleting the records, DataConnect tries to clear the saved browser sign-in. If the app stops first, that sign-in can remain.",
       "The recovery kit restores keys. It does not contain a backup of your records.",
     ],
@@ -34,7 +34,7 @@ const sections = [
   },
 ] as const;
 
-export function PrivacyContent({ builtInDesktopServer = false }: { builtInDesktopServer?: boolean }) {
+export function PrivacyContent({ builtInDesktopServer = false, durabilityStatements, durabilityUnavailable = false }: { builtInDesktopServer?: boolean; durabilityStatements?: readonly string[]; durabilityUnavailable?: boolean }) {
   return (
     <>
       <div className="rr-g-prose" data-testid="privacy-overview">
@@ -57,7 +57,7 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
         <h2>Where your records are stored</h2>
         {builtInDesktopServer ? (
           <p>
-            The built-in desktop server stores your records in an encrypted database on the computer that runs it.
+            DataConnect stores your records in an encrypted database on the computer it runs on.
             DataConnect can unlock it while it runs.
           </p>
         ) : (
@@ -67,16 +67,12 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
               that runs it. DataConnect can unlock it while it runs.
             </p>
             <p>
-              If your server uses its own database, your records are stored in the database configured for your server.
+              If you use a separate server, it stores the records it syncs in a configured database file or database service.
               That database may run on a separate computer. Its protection depends on how it is set up.
               The person running it manages disk and backup encryption for a database service.
             </p>
           </>
         )}
-      </section>
-      <section className="rr-g-prose" id="deleting-records">
-        <h2>Disconnecting and deleting data</h2>
-        <p>Disconnecting a data source stops future syncs and keeps the records already saved. Deleting the data source removes its records and schedule and keeps its activity and sync history. Wait for an active sync to finish before deleting.</p>
       </section>
       <section className="rr-g-prose" id="remote-access">
         <h2>Access from other devices</h2>
@@ -100,6 +96,14 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
         <h2>Syncing records</h2>
         <p>DataConnect contacts the services you choose to sync your records. The software and websites it uses can also contact other services.</p>
       </section>
+      {durabilityUnavailable || durabilityStatements?.length ? (
+        <section className="rr-g-prose" id="restore-backup">
+          <h2>If you restore a backup</h2>
+          {durabilityUnavailable
+            ? <p role="alert">Couldn’t read what a restored backup does to ended access. <TryAgain /></p>
+            : durabilityStatements?.map((line) => <p key={line}>{line}</p>)}
+        </section>
+      ) : null}
       {sections.map((section) => (
         <section className="rr-g-prose" id={section.id} key={section.id}>
           <h2>{section.title}</h2>

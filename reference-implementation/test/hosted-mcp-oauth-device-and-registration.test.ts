@@ -421,7 +421,7 @@ test("/mcp challenges expired grants as invalid tokens", async () => {
     const expiredGrantId = mustExist(expired.grantId, "authorization code flow must issue a grant id");
     const expiredAt = new Date(Date.now() - 60_000).toISOString();
     getDb()
-      .prepare("UPDATE grants SET expires_at = ?, grant_json = json_set(grant_json, '$.expires_at', ?) WHERE grant_id = ?")
+      .prepare("UPDATE grants SET grant_digest = NULL, expires_at = ?, grant_json = json_set(grant_json, '$.expires_at', ?) WHERE grant_id = ?")
       .run(expiredAt, expiredAt, expiredGrantId);
     getDb().prepare("UPDATE tokens SET expires_at = ? WHERE grant_id = ?").run(expiredAt, expiredGrantId);
 

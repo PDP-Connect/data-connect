@@ -25,6 +25,8 @@ import {
   RefClientEventSubscriptionsNotFoundError,
 } from "../../operations/ref-client-event-subscriptions-get/index.ts";
 import { executeRefClientEventSubscriptionsList } from "../../operations/ref-client-event-subscriptions-list/index.ts";
+import { accessHistoryDurability } from "../access-history-durability.ts";
+import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { type PersonScope, ownPersonScope } from "../person-scope.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type {
@@ -128,22 +130,6 @@ export interface GrantPackageListPage {
   readonly next_cursor: string | null;
 }
 
-export interface GrantPackageRevokeFailure {
-  readonly error: {
-    readonly code: string;
-    readonly message: string;
-  };
-  readonly grant_id: string;
-}
-
-export interface GrantPackageRevokeResult {
-  readonly not_revoked_child_grants: readonly GrantPackageRevokeFailure[];
-  readonly package_id: string;
-  readonly revoked_at: string | null;
-  readonly revoked_child_grants: readonly string[];
-  readonly status: "revoked" | "partial_failure";
-}
-
 export interface MountRefGrantsContext {
   // grant-packages substrate
   readonly countGrantPackagesForOwner: (scope: PersonScope) => Promise<number> | number;
@@ -167,7 +153,6 @@ export interface MountRefGrantsContext {
   readonly pdppError: PdppErrorFn;
   readonly requireOwnerSession: MiddlewareHandler;
   readonly requireReadAuthority: MiddlewareHandler;
-  readonly revokeGrantPackage: (id: string, opts: { request_id?: string }) => Promise<GrantPackageRevokeResult>;
 }
 
 // Preserves the original inline validation, error codes, and defaults.
@@ -205,6 +190,9 @@ function parseGrantPackageListQuery(query: Readonly<Record<string, unknown>>): {
 
 // GET /_ref/grant-packages
 export function mountRefGrantPackagesList(app: AppLike, ctx: MountRefGrantsContext): void {
+  app.get("/_ref/access-history-durability", ctx.requireOwnerSession, (_req: RouteRequest, res: RouteResponse) =>
+    res.json(accessHistoryDurability(isPostgresStorageBackend() ? "postgres" : "sqlite")));
+
   app.get("/_ref/grant-packages", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const page = await ctx.listGrantPackagesForOwner({ ...parseGrantPackageListQuery(req.query), scope: ownPersonScope(req) });
@@ -347,57 +335,6 @@ export function mountRefGrantPackagesCumulative(app: AppLike, ctx: MountRefGrant
           root_package_id: view.root_package_id,
           subject_id: view.subject_id,
         });
-      } catch (err) {
-        ctx.handleError(res, err);
-      }
-    }
-  );
-}
-
-// POST /_ref/grant-packages/:id/revoke
-export function mountRefGrantPackagesRevoke(app: AppLike, ctx: MountRefGrantsContext): void {
-  app.post(
-    "/_ref/grant-packages/:id/revoke",
-    ctx.requireOwnerSession,
-    ctx.requireReadAuthority,
-    async (req: RouteRequest, res: RouteResponse) => {
-      try {
-        // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-        const id = req.params.id ?? "";
-        const pkg = await ctx.getGrantPackageForOwner(id, ownPersonScope(req));
-        if (!pkg) {
-          ctx.pdppError(res, 404, "not_found", `grant package not found: ${id}`);
-          return;
-        }
-        // Deliberately the PERSISTED status, not the reported one. `status`
-        // is now a derived lifecycle that reads 'expired' once the deadline
-        // passes (see server/grant-lifecycle.ts), but an expired package has
-        // not been revoked and must stay revokable: revocation is durable and
-        // still cascades to child grants, tokens, and members. Only a real
-        // prior revocation is `already_revoked`.
-        if (pkg.persisted_status !== "active") {
-          ctx.pdppError(res, 409, "already_revoked", `grant package ${id} is already ${pkg.persisted_status}`);
-          return;
-        }
-        const xRequestId = req.headers["x-request-id"];
-        const revokeOpts: { request_id?: string } = typeof xRequestId === "string" ? { request_id: xRequestId } : {};
-        const result = await ctx.revokeGrantPackage(id, revokeOpts);
-        const after = await ctx.getGrantPackageForOwner(id, ownPersonScope(req));
-        const body = {
-          not_revoked_child_count: result.not_revoked_child_grants.length,
-          not_revoked_child_grants: result.not_revoked_child_grants,
-          object: "grant_package_revoke_result",
-          package_id: id,
-          revoked_at: result.revoked_at ?? after?.revoked_at ?? null,
-          revoked_child_count: result.revoked_child_grants.length,
-          revoked_child_grants: result.revoked_child_grants,
-          status: result.status,
-        };
-        if (result.status === "partial_failure") {
-          res.status(500).json(body);
-          return;
-        }
-        res.json(body);
       } catch (err) {
         ctx.handleError(res, err);
       }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { writeFile } from "node:fs/promises";
+import { accessTokenIdOf } from "../../lib/access-token-id.ts";
 import { getDb } from "../../server/db.ts";
 import { replay, startPermanentAudienceFixture } from "../helpers/mcp-existing-client-session.ts";
 
@@ -14,7 +15,7 @@ const fixture = await startPermanentAudienceFixture(dbPath);
 try {
   const db = getDb();
   const subjectFor = (token: string): string => {
-    const row = db.prepare("SELECT subject_id FROM tokens WHERE token_id = ?").get(token) as
+    const row = db.prepare("SELECT subject_id FROM tokens WHERE token_id = ?").get(accessTokenIdOf(token)) as
       | { subject_id: string }
       | undefined;
     if (!row?.subject_id) throw new Error(`expected token subject for ${token}`);

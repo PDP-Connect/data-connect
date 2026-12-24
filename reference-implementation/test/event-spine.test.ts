@@ -83,7 +83,7 @@ function fakeEchoAdmitRunConnection(): (input: {
 
 const REGEXP_1 = /Nothing was shared/;
 const REGEXP_2 = /view and fields are mutually exclusive/;
-const REGEXP_3 = /Unknown field: not_a_real_field/;
+const REGEXP_3 = /Fields are not in this grant: not_a_real_field\./;
 const REGEXP_4 = /Unknown connector: missing_spotify_connector/;
 const REGEXP_5 = /Unknown connector: missing_spotify_connector/;
 const REGEXP_6 = /is not scoped to stream recently_played/;
@@ -107,7 +107,7 @@ const REGEXP_15 = /denied the request/;
  * other untyped-boundary read in this migration.
  */
 interface TestSpineEventData {
-  error?: { code: string; message: string };
+  error?: { code: string; message: string; http_status?: number };
   source?: { kind: string; id: string };
   [key: string]: unknown;
 }
@@ -1484,7 +1484,7 @@ test("event spine", async (t) => {
       const rejectedResp = await fetch(`${rsUrl}/v1/streams/saved_tracks/records?fields=id,not_a_real_field`, {
         headers: { Authorization: `Bearer ${approval.token}` },
       });
-      assert.equal(rejectedResp.status, 400);
+      assert.equal(rejectedResp.status, 403);
       const requestId = rejectedResp.headers.get("Request-Id");
       const traceId = rejectedResp.headers.get("PDPP-Reference-Trace-Id");
       assert.ok(requestId?.startsWith("req_"));
@@ -1514,7 +1514,7 @@ test("event spine", async (t) => {
         assert.equal(rejected.data.query_shape, "record_list");
         assert.equal(rejected.data.source?.kind, "connector");
         assert.equal(rejected.data.source?.id, spotifyManifest.connector_id);
-        assert.equal(rejected.data.error?.code, "unknown_field");
+        assert.equal(rejected.data.error?.code, "field_not_granted");
         assert.match(rejected.data.error?.message || "", REGEXP_3);
         assert.ok(!("connector_id" in (rejected.data || {})));
       }
@@ -1533,7 +1533,7 @@ test("event spine", async (t) => {
               purpose_code: "https://pdpp.dev/purpose/financial_planning",
               purpose_description: "Support compensation planning and verification",
               source: { id: nativeManifest.provider_id, kind: "provider_native" },
-              streams: [{ name: "pay_statements" }],
+              streams: [{ fields: ["*"], name: "pay_statements" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -1646,7 +1646,7 @@ test("event spine", async (t) => {
                 purpose_code: "https://pdpp.dev/purpose/financial_planning",
                 purpose_description: "Trace auth-gate failures for native client reads",
                 source: { id: nativeManifest.provider_id, kind: "provider_native" },
-                streams: [{ name: "pay_statements" }],
+                streams: [{ fields: ["*"], name: "pay_statements" }],
                 type: "https://pdpp.dev/data-access",
               },
             ],
@@ -1706,7 +1706,8 @@ test("event spine", async (t) => {
           assert.equal(rejected.stream_id, null);
           assert.equal(rejected.data.query_shape, "stream_list");
           assert.equal(rejected.data.auth_gate, true);
-          assert.equal(rejected.data.error?.code, "grant_invalid");
+          assert.equal(rejected.data.error?.code, "authorization_state.unsupported_legacy_shape");
+          assert.equal(rejected.data.error?.http_status, 401);
         }
       });
     }
@@ -1949,7 +1950,7 @@ test("event spine", async (t) => {
               purpose_code: "https://pdpp.dev/purpose/personalization",
               purpose_description: "Maintain grant-scoped state for trace inspection",
               source: { id: spotifyManifest.connector_id, kind: "connector" },
-              streams: [{ name: "top_artists" }],
+              streams: [{ fields: ["*"], name: "top_artists" }],
               type: "https://pdpp.dev/data-access",
             },
           ],

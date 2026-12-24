@@ -17,6 +17,22 @@
     border-radius: 25%;
   }
 
+  .pdpp-connector-icon--subject,
+  .pdpp-connector-icon--list {
+    border-radius: 26%;
+    box-shadow: var(--shadow-tile);
+  }
+
+  .pdpp-connector-icon--subject {
+    width: 40px;
+    height: 40px;
+  }
+
+  .pdpp-connector-icon--list {
+    width: 28px;
+    height: 28px;
+  }
+
   /* Artwork that reaches its viewBox edge is drawn whole; the tile still clips. */
   .pdpp-connector-icon > svg {
     width: 60%;
@@ -29,6 +45,24 @@
   .pdpp-connector-icon > svg:not([fill]) {
     fill: currentcolor;
   }
+}
+
+.pdpp-connector-icon--letter {
+  background-color: var(--connector-letter-brand, var(--foreground));
+  color: var(--background);
+}
+
+/* Dark is the data-theme attribute, not color-scheme, so light-dark() would
+   never switch here. One mid-grey tile with a dark initial on every page,
+   whether or not that page loaded the manifest's optional tile colour. */
+[data-theme="dark"] .pdpp-connector-icon--letter {
+  background-color: var(--muted-foreground);
+}
+
+.pdpp-connector-icon--branded {
+  /* A tile can have a readable glyph and still disappear into the page. */
+  outline: 1px solid light-dark(transparent, var(--control-border, var(--muted-foreground)));
+  outline-offset: -1px;
 }
 
 /* The shared Monogram owns its initials and hue. Only its enclosing tile's

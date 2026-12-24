@@ -267,6 +267,7 @@ test("example client completes the current reference flow on the inline-approval
       sourceKind: "connector",
       streamName: firstStream(spotifyManifest),
     });
+    assert.deepEqual(parRequest.authorization_details[0]?.streams, [{ name: firstStream(spotifyManifest), fields: ["*"] }]);
     const staged = await stageParRequest({ asUrl, request: parRequest });
     assert.equal(typeof staged.request_uri, "string");
     assert.ok(staged.request_uri.length > 0);

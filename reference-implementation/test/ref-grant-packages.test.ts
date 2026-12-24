@@ -17,7 +17,7 @@
  *      includes secret fields.
  *   3. `GET /_ref/grant-packages/:id` returns a typed `not_found` 404
  *      envelope for unknown ids.
- *   4. `POST /_ref/grant-packages/:id/revoke` revokes every child,
+ *   4. `POST /_ref/access-endings` with every child's id revokes every child,
  *      flips the package to `revoked`, and names every revoked child in
  *      the revoke-result envelope.
  *   5. The same revoke endpoint returns `409 already_revoked` on a
@@ -31,6 +31,7 @@
 
 import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
+import { endPackage } from "./helpers/end-package.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -173,20 +174,9 @@ interface ErrorEnvelope {
   readonly error: { readonly code?: string } | string;
 }
 
-interface RevokeResultChildError {
-  readonly error: { readonly code: string };
-  readonly grant_id: string;
-}
-
-interface RevokeResult {
-  readonly not_revoked_child_count: number;
-  readonly not_revoked_child_grants: readonly RevokeResultChildError[];
-  readonly object: string;
-  readonly package_id: string;
-  readonly revoked_at: string | null;
-  readonly revoked_child_count: number;
-  readonly revoked_child_grants: readonly string[];
-  readonly status: string;
+interface EndingResult {
+  readonly complete: boolean;
+  readonly grants: readonly { readonly disposition: string | null; readonly ended: boolean; readonly grant_id: string }[];
 }
 
 interface GrantSpineRow {
@@ -509,7 +499,7 @@ test("GET /_ref/grant-packages/:id returns typed not_found for an unknown id", a
   }
 });
 
-test("POST /_ref/grant-packages/:id/revoke cascades revocation; second call returns 409 already_revoked", async () => {
+test("ending a whole package revokes every child and the package; a second call changes nothing", async () => {
   const server = await startTestServer();
   const asUrl = `http://localhost:${server.asPort}`;
 
@@ -523,21 +513,11 @@ test("POST /_ref/grant-packages/:id/revoke cascades revocation; second call retu
       connectorIds: [spotify.connector_id, github.connector_id],
     });
 
-    const revoke = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
-      body: "{}",
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-    });
+    const revoke = await endPackage(asUrl, packageId);
     assert.equal(revoke.status, 200);
-    const revokeResult = revoke.body as RevokeResult;
-    assert.equal(revokeResult.object, "grant_package_revoke_result");
-    assert.equal(revokeResult.package_id, packageId);
-    assert.equal(revokeResult.status, "revoked");
-    assert.ok(revokeResult.revoked_at);
-    assert.equal(revokeResult.revoked_child_count, 2);
-    assert.equal(revokeResult.not_revoked_child_count, 0);
-    assert.equal(revokeResult.revoked_child_grants.length, 2);
-    assert.deepEqual(revokeResult.not_revoked_child_grants, []);
+    const revokeResult = (await revoke.json()) as EndingResult;
+    assert.equal(revokeResult.complete, true);
+    assert.deepEqual(revokeResult.grants.map((grant) => [grant.ended, grant.disposition]), [[true, "keep"], [true, "keep"]]);
     assertNoSecretMaterial(revokeResult);
 
     // Detail now shows revoked status on the package row and on every
@@ -553,21 +533,16 @@ test("POST /_ref/grant-packages/:id/revoke cascades revocation; second call retu
       assert.ok(child.revoked_at, "revoked member must carry a revoked_at");
     }
 
-    const again = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
-      body: "{}",
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-    });
-    assert.equal(again.status, 409);
-    const againBody = again.body as ErrorEnvelope;
-    const againErrorCode = typeof againBody.error === "string" ? againBody.error : againBody.error.code;
-    assert.equal(againErrorCode ?? againBody.error, "already_revoked");
+    // Asking again is safe: everything is already ended and answered.
+    const again = await endPackage(asUrl, packageId);
+    assert.equal(again.status, 200);
+    assert.equal(((await again.json()) as EndingResult).complete, true);
   } finally {
     await closeServer(server);
   }
 });
 
-test("POST /_ref/grant-packages/:id/revoke surfaces partial child failure without reporting success", async () => {
+test("a child that cannot be written leaves the whole package as it was", async () => {
   const server = await startTestServer();
   const asUrl = `http://localhost:${server.asPort}`;
 
@@ -597,70 +572,36 @@ test("POST /_ref/grant-packages/:id/revoke surfaces partial child failure withou
     assert.equal(typeof brokenToken, "string");
 
     // Fail the real storage transaction for one child, after its token
-    // updates, so the test also checks rollback and partial-result reporting.
+    // updates, so the test also checks that nothing of the ending is kept.
     const quotedId = getDb().prepare("SELECT quote(?) AS id").get<{ id: string }>(brokenChild.grant_id);
     assert.ok(quotedId);
     getDb().exec(`CREATE TRIGGER fail_one_child_revoke BEFORE UPDATE OF status ON grants
       WHEN OLD.grant_id = ${quotedId.id} AND NEW.status = 'revoked'
       BEGIN SELECT RAISE(ABORT, 'injected child revoke failure'); END`);
 
-    const revoke = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
-      body: "{}",
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-    });
+    const revoke = await endPackage(asUrl, packageId);
     assert.equal(revoke.status, 500);
-    const revokeResult = revoke.body as RevokeResult;
-    assert.equal(revokeResult.object, "grant_package_revoke_result");
-    assert.equal(revokeResult.package_id, packageId);
-    assert.equal(revokeResult.status, "partial_failure");
-    assert.equal(revokeResult.revoked_at, null);
-    assert.deepEqual(revokeResult.revoked_child_grants, [healthyChild.grant_id]);
-    assert.equal(revokeResult.revoked_child_count, 1);
-    assert.equal(revokeResult.not_revoked_child_count, 1);
-    const [notRevokedChild] = revokeResult.not_revoked_child_grants;
-    assert.ok(notRevokedChild);
-    assert.equal(notRevokedChild.grant_id, brokenChild.grant_id);
-    assert.equal(notRevokedChild.error.code, "SQLITE_CONSTRAINT_TRIGGER");
-    assertNoSecretMaterial(revokeResult);
 
     const detail = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}`);
     assert.equal(detail.status, 200);
     const activeDetail = detail.body as GrantPackageDetail;
     assert.equal(activeDetail.status, "active");
     const childrenByGrant = new Map(activeDetail.children.map((child) => [child.grant_id, child]));
-    const healthyChildRow = childrenByGrant.get(healthyChild.grant_id);
-    const brokenChildRow = childrenByGrant.get(brokenChild.grant_id);
-    assert.ok(healthyChildRow);
-    assert.ok(brokenChildRow);
-    assert.equal(healthyChildRow.grant_status, "revoked");
-    assert.equal(healthyChildRow.member_status, "revoked");
-    assert.equal(brokenChildRow.grant_status, "active");
-    assert.equal(brokenChildRow.member_status, "active");
+    for (const grantId of [healthyChild.grant_id, brokenChild.grant_id]) {
+      assert.equal(childrenByGrant.get(grantId)?.grant_status, "active");
+      assert.equal(childrenByGrant.get(grantId)?.member_status, "active");
+    }
     const access = await getGrantPackageAccess(packageId);
     assert.ok(access && Array.isArray(access.members));
-    assert.deepEqual(
-      access.members.map((member) => member.grant_id),
-      [brokenChild.grant_id]
-    );
-    assert.equal((await introspect(healthyToken)).active, false);
+    assert.equal(access.members.length, 2);
+    assert.equal((await introspect(healthyToken)).active, true);
     assert.equal((await introspect(brokenToken)).active, true);
-    const healthyTokens = getDb()
-      .prepare("SELECT COUNT(*) AS total, SUM(revoked) AS revoked FROM tokens WHERE grant_id = ?")
-      .get<{ total: number; revoked: number }>(healthyChild.grant_id);
-    assert.ok(healthyTokens && healthyTokens.total > 0);
-    assert.equal(healthyTokens.revoked, healthyTokens.total);
-    const tokenCounts = getDb()
-      .prepare("SELECT COUNT(*) AS total, SUM(revoked) AS revoked FROM tokens WHERE grant_id = ?")
-      .get<{ total: number; revoked: number }>(brokenChild.grant_id);
-    assert.ok(tokenCounts && tokenCounts.total > 0);
-    assert.equal(tokenCounts.revoked, 0, "the failed child transaction rolls back token revocation");
   } finally {
     await closeServer(server);
   }
 });
 
-test("package revoke still revokes an invalid stored child grant", async () => {
+test("ending a package still revokes an invalid stored child grant", async () => {
   const server = await startTestServer();
   const asUrl = `http://localhost:${server.asPort}`;
   try {
@@ -681,18 +622,12 @@ test("package revoke still revokes an invalid stored child grant", async () => {
     assert.equal(typeof token, "string");
     assert.equal((await introspect(token)).active, true);
     getDb()
-      .prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?")
+      .prepare("UPDATE grants SET grant_digest = NULL, grant_json = ? WHERE grant_id = ?")
       .run('{"not":"a valid persisted grant"}', child.grant_id);
-    const revoke = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
-      body: "{}",
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-    });
+    const revoke = await endPackage(asUrl, packageId);
     assert.equal(revoke.status, 200);
-    const result = revoke.body as RevokeResult;
-    assert.equal(result.status, "revoked");
-    assert.ok(result.revoked_child_grants.includes(child.grant_id));
-    assert.deepEqual(result.not_revoked_child_grants, []);
+    const result = (await revoke.json()) as EndingResult;
+    assert.ok(result.grants.some((grant) => grant.grant_id === child.grant_id && grant.ended));
     assert.equal((await introspect(token)).active, false);
     const tokens = getDb()
       .prepare("SELECT COUNT(*) AS total, SUM(revoked) AS revoked FROM tokens WHERE grant_id = ?")

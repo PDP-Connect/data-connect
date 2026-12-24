@@ -15,7 +15,10 @@ const SIGNED_IN = await mintReadAuthority("person_session", "owner_local");
 import {
 	type ConsentSourceNameLookup,
 	type ConsentUiRenderer,
+	consentDisplayAccounts,
 	createConsentSourceNameLookup,
+	renderPendingGrantConsentHtml,
+	resolvePendingSourceNames,
 	type PendingGrant,
 } from "../server/routes/as-consent-ui-helpers.ts";
 
@@ -89,11 +92,82 @@ const SINGLE_PENDING = {
 	},
 } as unknown as PendingGrant;
 
-/** The account line under each source row, keyed by the row's frozen account ids ("" when it has none). */
+test("review shows untagged source text and only tags a time meaning when its language is known", async () => {
+	for (const meaningLanguage of ["fr", null]) {
+		const pending = structuredClone(PENDING);
+		assert.ok(pending.review?.version === "reference.approval-review.v1");
+		pending.review.resolved_streams = [{
+			...pending.review.resolved_streams[0]!,
+			time_constraint: { field: "saved_at", since: "2026-01-01" },
+		}];
+		pending.consentDisplay = {
+			sourceName: "Declared & source",
+			sourceNameLanguage: null,
+			streamLabels: {},
+			allStreamsCount: null,
+			timeTerms: { saved_tracks: { meaning: "Ajouté & conservé", meaningLanguage } },
+		};
+		const response = await invoke(mount(async () => "Distinct account", pending), "GET /consent", "html");
+		const html = String(response.body);
+		assert.equal(response.statusCode, 200);
+		assert.match(html, /data-approval-declaration-label data-authorship="manifest">Declared &amp; source<\/bdi>/u);
+		if (meaningLanguage) {
+			assert.match(html, /<bdi lang="fr">Ajouté &amp; conservé<\/bdi>/u);
+		} else {
+			assert.match(html, /Counted by [^<]+: Ajouté &amp; conservé\./u);
+		}
+	}
+});
+
+test("picker marks client field minima without adding a second lock or changing no-minimum fields", () => {
+	const appName = "Example & App";
+	function render(necessity: "required" | "optional", hasMinimum: boolean, schemaRequired = false) {
+		const streams = [{ name: "saved_tracks", fields: ["title", "artist"], necessity }];
+		const pending = {
+			request: {
+				client: { client_display: { name: appName }, client_id: "example-client" },
+				selection: { access_mode: "one_time", streams },
+				source_binding: { id: "spotify", kind: "connector" },
+			},
+			resolvedStreams: streams,
+			consentDisplay: {
+				requestedMinimums: hasMinimum ? [{ stream: "saved_tracks", fields: ["title"] }] : [],
+				requiredFields: { saved_tracks: schemaRequired ? ["title"] : [] },
+				streamLabels: {},
+			},
+		} as unknown as PendingGrant;
+		const html = renderPendingGrantConsentHtml(pending, "request-uri", null, "_csrf", "PDPP", consentUi);
+		return {
+			field: html.match(/<label class="hosted-ui-narrow-field"><input[^>]+value="title"[^>]*>[^]*?<\/label>/u)?.[0] ?? "",
+			postCopies: html.match(/<input type="hidden" name="narrow_fields_[^"]+" value="title"/gu)?.length ?? 0,
+		};
+	}
+	const required = render("required", true);
+	assert.match(required.field, /checked disabled/u);
+	assert.match(required.field, /Example &amp; App needs this field\./u);
+	assert.equal(required.postCopies, 1);
+
+	const optional = render("optional", true);
+	assert.match(optional.field, /Without this field, Example &amp; App gets none of these records\./u);
+	assert.doesNotMatch(optional.field, /disabled/u);
+	assert.equal(optional.postCopies, 0);
+
+	const noMinimum = render("required", false);
+	assert.match(noMinimum.field, /checked/u);
+	assert.doesNotMatch(noMinimum.field, /disabled|needs this field|Without this field/u);
+	assert.equal(noMinimum.postCopies, 0);
+
+	const overlap = render("required", true, true);
+	assert.equal(overlap.field.match(/disabled/gu)?.length, 1);
+	assert.equal(overlap.field.match(/class="pdpp-caption"/gu)?.length, 1);
+	assert.equal(overlap.postCopies, 1);
+});
+
+/** The full name on each source row, keyed by that row’s frozen account ids. */
 function accountLines(html: string): Record<string, string> {
 	const lines: Record<string, string> = {};
 	for (const row of html.replace(/<\/?bdi>/gu, "").matchAll(/data-account-ids="([^"]*)">([\s\S]*?)<\/div><\/div>/gu)) {
-		lines[row[1]!] = row[2]!.match(/<span class="hosted-ui-consent-account">([^<]*)<\/span>/u)?.[1] ?? "";
+		lines[row[1]!] = row[2]!.match(/<bdi data-approval-reviewed-source-name>([^<]*)/u)?.[1] ?? "";
 	}
 	return lines;
 }
@@ -375,20 +449,73 @@ test("reviewed accounts with the same display name are told apart as the console
 	const seen: Array<string | null> = [];
 	const app = mount(async ({ connectionId }) => {
 		seen.push(connectionId);
-		return "Spotify · Listening";
+		return {
+			name: "Spotify · Listening",
+			presentationName: connectionId === "first-account" ? "Spotify · Account 1" : "Spotify · Account 2",
+		};
 	}, pending);
 	const response = await invoke(app, "GET /consent", "html");
 	const html = (String(response.body)).replace(/<\/?bdi>/gu, "");
 	// Same label under one service: a stable number for each account.
 	assert.deepEqual(accountLines(html), {
-		"first-account": "Listening · Account 1",
-		"second-account": "Listening · Account 2",
+		"first-account": "Spotify · Account 1",
+		"second-account": "Spotify · Account 2",
 	});
 	assert.deepEqual(seen, ["first-account", "second-account"]);
 	assert.match(
 		html,
-		/What it can read[\s\S]*Spotify[\s\S]*Listening/,
+		/What it can read[\s\S]*Spotify · Account 1/,
 	);
+});
+
+test("a review requesting only the second of three unnamed Steam accounts preserves its number or uses the service", async () => {
+	const pending = structuredClone(PENDING);
+	assert.ok(pending.review?.version === "reference.approval-review.v1");
+	pending.review.source.id = "steam";
+	pending.review.resolved_streams[0]!.instance_ids = ["cin_steam_second"];
+	const bindings = ["first", "second", "third"].map((name, index) => ({
+		connectorInstanceId: `cin_steam_${name}`,
+		createdAt: `2026-12-0${index + 1}T00:00:00Z`,
+		displayName: "Steam",
+	}));
+	const caps = {
+		canonicalConnectorKey: (id: string) => id,
+		getConnectorManifest: async () => ({
+			display_name: "Steam",
+			source_declaration: { source: { id: "steam", kind: "connector" } },
+		}),
+		listActiveBindingsForGrant: async () => [...bindings].reverse(),
+		projectBindingForWire: (binding: (typeof bindings)[number]) => ({
+			connection_id: binding.connectorInstanceId,
+			display_name: binding.displayName,
+		}),
+	} as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
+	const lookup = createConsentSourceNameLookup(caps);
+	for (const scenario of ["inventory", "unavailable", "subset", "renamed"] as const) {
+		if (scenario === "subset") {
+			pending.review.resolved_streams[0]!.instance_ids = ["cin_steam_second", "cin_steam_third"];
+		}
+		if (scenario === "renamed") {
+			bindings.splice(2);
+			bindings[0]!.displayName = "Steam - Home";
+			pending.review.resolved_streams[0]!.instance_ids = ["cin_steam_first", "cin_steam_second"];
+		}
+		const unavailable = scenario === "unavailable" || scenario === "subset";
+		const response = await invoke(
+			mount(unavailable ? async () => ({ name: "Steam" }) : lookup, pending),
+			"GET /consent",
+			"html",
+		);
+		assert.equal(response.statusCode, 200);
+		const lines = accountLines(String(response.body));
+		const expected = {
+			inventory: { cin_steam_second: "Steam · Account 2" },
+			unavailable: { cin_steam_second: "Steam" },
+			subset: { cin_steam_second: "Steam", cin_steam_third: "Steam" },
+			renamed: { cin_steam_first: "Steam · Home", cin_steam_second: "Steam" },
+		};
+		assert.deepEqual(lines, expected[scenario], scenario);
+	}
 });
 
 test("final default page labels one account without a name as the console does", async () => {
@@ -420,8 +547,8 @@ test("final default page labels one account without a name as the console does",
 		);
 		assert.equal(response.statusCode, 200);
 		const html = String(response.body).replace(/<\/?bdi>/gu, "");
-		// No line for one unnamed account, including a failed lookup.
-		assert.deepEqual(accountLines(html), { cin_spotify_1: "" }, scenario);
+		// One unnamed account shows the service, including after a failed lookup.
+		assert.deepEqual(accountLines(html), { cin_spotify_1: "Spotify" }, scenario);
 		assertNoFullAccountId(html, ["cin_spotify_1"], scenario);
 	}
 });
@@ -470,15 +597,15 @@ test("final default page groups each account with only its frozen kinds and limi
 		assert.ok(first);
 		assert.ok(second);
 		const expected = {
-			distinct: ["First listening", "Second listening"],
-			same: ["Listening · Account 1", "Listening · Account 2"],
-			throws: ["Account 1", "Account 2"],
+			distinct: ["Spotify · First listening", "Spotify · Second listening"],
+			same: ["Spotify · Listening", "Spotify · Listening"],
+			throws: ["Spotify", "Spotify"],
 		}[scenario]!;
 		assert.deepEqual(accountLines(html), { "first-account": expected[0], "second-account": expected[1] }, scenario);
 		assert.match(first, /Saved tracks/);
 		assert.doesNotMatch(first, /Playlists|playlist-second-only|Fields: Title/);
 		assert.match(first, /Fields: Artist/);
-		assert.match(first, /From Jan\u00a01,\u00a02026 onward/);
+		assert.match(first, /From Jan\u00a01,\u00a02026 \(included\) onward/);
 		assert.match(second, /Playlists/);
 		assert.match(second, /Fields: Title/);
 		assert.doesNotMatch(second, /Saved tracks|Fields: Artist|2026-01-01/);
@@ -494,7 +621,9 @@ test("final default page shows the number of specific records and keeps their id
   const response = await invoke(mount(undefined, pending), "GET /consent", "html");
   const html = String(response.body);
   assert.match(html, /Only 2 specific records/);
-  assert.doesNotMatch(html, /playlist-one|playlist-two/);
+  const [, facts = ""] = html.match(/<details class="hosted-ui-details" data-approval-final-facts>([\s\S]*?)<\/details>/) ?? [];
+  assert.match(facts, /Only these records: <bdi>playlist-one, playlist-two<\/bdi>/);
+  assert.doesNotMatch(html.replace(facts, ""), /playlist-one|playlist-two/);
   assert.match(html, /Technical details/);
 });
 
@@ -508,7 +637,9 @@ test("multi-account final groups named without a service part are told apart by 
 	const response = await invoke(
 		mount(
 			async ({ connectionId }) =>
-				connectionId === "first-account" ? "Work Listening" : "Work  Listening",
+				connectionId === "first-account"
+					? { name: "Work Listening", presentationName: "Work Listening · Account 1" }
+					: { name: "Work  Listening", presentationName: "Work  Listening · Account 2" },
 			pending,
 		),
 		"GET /consent",
@@ -527,7 +658,7 @@ test("multi-account final groups named without a service part are told apart by 
 	);
 	assert.ok(first);
 	assert.ok(second);
-	// A saved name without " · " names the source; the accounts are then told apart by a stable number.
+	// The existing account numbers survive even when the older name field has no service prefix.
 	assert.match(first, /Work Listening · Account 1/);
 	assert.match(second, /Work {2}Listening · Account 2/);
 	assert.match(first, /Saved tracks/);
@@ -581,7 +712,7 @@ test("one requested account shows its name, and a number when another connection
 			);
 			assert.equal(response.statusCode, 200);
 			const html = (String(response.body)).replace(/<\/?bdi>/gu, "");
-			const expected = { one: "Work Listening", same: "Work Listening · Account 1", lookalike: "Work Listening · Account 1", throws: "" }[scenario];
+			const expected = { one: "Spotify · Work Listening", same: "Spotify · Account 1", lookalike: "Spotify · Account 1", throws: "Spotify" }[scenario];
 			assert.deepEqual(Object.values(accountLines(html)), [expected], scenario);
 			assertNoFullAccountId(html, ["cin_spotify_1", "cin_spotify_2"], scenario);
 		}
@@ -707,9 +838,9 @@ test("a manifest names a frozen source only when both id and kind match", async 
   pending.batch = true;
   pending.review = {...structuredClone(REVIEW), version:"reference.batch-approval-review.v1", approved_source_indexes:[0,1], source_narrowing:{}, sources:[0,1].map(index=>({...structuredClone(REVIEW),index,resolved_streams:[{name:"saved_tracks",fields:[],instance_ids:[`account-${index}`]}]}))} as unknown as NonNullable<PendingGrant["review"]>;
   const {renderPendingGrantConsentHtml} = await import("../server/routes/as-consent-ui-helpers.ts");
-  const html = (renderPendingGrantConsentHtml(pending,"request-uri",null,"csrf","DataConnect",consentUi,["Spotify","Spotify"])).replace(/<\/?bdi>/gu, "");
-  const rows = [...html.matchAll(/class="hosted-ui-consent-account">([^<]*)</gu)].map(row => row[1]);
-  assert.deepEqual(rows, ["Account 1", "Account 2"]);
+  const html = (renderPendingGrantConsentHtml(pending,"request-uri",null,"csrf","DataConnect",consentUi,[{name:"Spotify",presentationName:"Spotify · Account 1"},{name:"Spotify",presentationName:"Spotify · Account 2"}])).replace(/<\/?bdi>/gu, "");
+  const rows = [...html.matchAll(/<bdi data-approval-reviewed-source-name>([^<]*)</gu)].map(row => row[1]);
+  assert.deepEqual(rows, ["Spotify · Account 1", "Spotify · Account 2"]);
  });
 
  test("missing display projections always pass a frozen source-name fallback", async () => {
@@ -745,6 +876,29 @@ test("review name lookup reads accounts under the canonical storage key", async 
  assert.equal(typeof result==="object"?result?.name:result,"Amazon · owner@example.com");
 });
 
+test("the retained service name formats account labels only on a frozen review", async () => {
+ const sourceId = "spotify";
+ const retained = "Listening archive";
+ const caps = {
+  canonicalConnectorKey: (id: string) => id,
+  getConnectorManifest: async () => ({
+   display_name: "Current catalog name",
+   source_declaration: { source: { id: sourceId, kind: "connector" } },
+  }),
+  listActiveBindingsForGrant: async () => [{ connectorInstanceId: "cin_spotify_1" }],
+  projectBindingForWire: () => ({
+   connection_id: "cin_spotify_1",
+   display_name: `${retained} - Household`,
+  }),
+ } as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
+ const lookup = createConsentSourceNameLookup(caps);
+ const consentDisplay = { sourceName: retained, streamLabels: {}, allStreamsCount: null };
+ const names = await Promise.all([SINGLE_PENDING, PENDING].map(pending =>
+  resolvePendingSourceNames({ ...pending, consentDisplay }, lookup, "owner_local")));
+ const presentation = names.map(([name]) => typeof name === "object" ? name?.presentationName : undefined);
+ assert.deepEqual(presentation, ["Current catalog name · Household", "Listening archive · Household"]);
+});
+
 test("final review uses plain check marks and a required associated confirmation", async () => {
  const {renderPendingGrantConsentHtml}=await import("../server/routes/as-consent-ui-helpers.ts");
  const pending=structuredClone(PENDING);
@@ -760,7 +914,7 @@ test("final review uses plain check marks and a required associated confirmation
  assert.doesNotMatch(html,/class="hosted-ui-client-mark"|data:image\/svg/);
  assert.doesNotMatch(html,/App website ·/);
  assert.ok(html.includes(unverifiedAppWarning));
- assert.doesNotMatch(html,/class="hosted-ui-client-trust">[^<]*not verified/i);
+ assert.doesNotMatch(html,/data-approval-address>[^<]*not verified/i);
  assert.match(html,/Spotify[\s\S]*owner@example.com/);
 });
 
@@ -968,7 +1122,9 @@ test("both multi-source Allow controls follow the app, accounts, chosen types, d
       .replace(/<details\b[\s\S]*?<\/details>/gu, "").replace(/<[^>]*>/gu, " ");
     const expected = [client.client_display.name, approvalLabels.duration,
       approvalDuration("continuous", final ? frozen.expires_at : null), approvalLabels.after, approvalCopies("This app"),
-      approvalLabels.read, "Spotify", "Personal", "Saved tracks",
+      // #1769: the initial page's one source list is "Choose data sources" (types under each source);
+      // the final reviewed page still heads that list with approvalLabels.read ("What it can read").
+      final ? approvalLabels.read : "Choose data sources", "Spotify", "Personal", "Saved tracks",
       "Fields: Artist", "1 specific record", "Jan\u00a01,\u00a02026", "Work", "Playlists"];
     let previous = -1;
     for (const fact of expected) {
@@ -1046,4 +1202,18 @@ test("the server page states the app's purpose as the console does, falling back
   assert.ok(facts(described).includes(`<p class="pdpp-caption">${approvalPurpose(app, "Plan your week.")}</p>`), facts(described));
   assert.doesNotMatch(facts(described), /data_access|It says it will/);
   assert.doesNotMatch(facts(described), /example-client says/, "the claimed name is not the subject of the purpose sentence");
+});
+
+test("a source carrying no connection id is emitted with a null id, never a positional or first-account id", () => {
+	const accounts = consentDisplayAccounts([
+		{ name: "Spotify", accountLabel: "Backup" },
+		"Spotify",
+		{ name: "Spotify", accountLabel: "Primary", connectionId: "cin_primary" },
+		null,
+	]);
+	assert.deepEqual(
+		accounts?.map((account) => account.connectionId),
+		[null, null, "cin_primary", null],
+	);
+	assert.equal(consentDisplayAccounts(undefined), undefined);
 });

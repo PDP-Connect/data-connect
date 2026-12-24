@@ -408,12 +408,15 @@ export async function prepareOauthCodeFlow({
   asUrl,
   accessMode = "continuous",
   client,
+  instanceIds,
   manifest,
   mcpResource,
 }: {
   asUrl: string;
   accessMode?: "continuous" | "single_use";
   client: RegisteredClient;
+  /** The accounts that the app names in its request, on every stream. */
+  instanceIds?: string[];
   manifest: ConnectorManifest;
   mcpResource?: string | undefined;
 }): Promise<{ code: string; verifier: string }> {
@@ -435,7 +438,19 @@ export async function prepareOauthCodeFlow({
   }
   authorizeUrl.searchParams.set(
     "authorization_details",
-    JSON.stringify(hostedMcpAuthorizationDetails(manifest, accessMode))
+    JSON.stringify(
+      hostedMcpAuthorizationDetails(manifest, accessMode).map((detail) =>
+        instanceIds
+          ? {
+              ...detail,
+              streams: (detail.streams as Record<string, unknown>[]).map((stream) => ({
+                ...stream,
+                instance_ids: instanceIds,
+              })),
+            }
+          : detail
+      )
+    )
   );
 
   const authorizeResp = await fetch(authorizeUrl, { redirect: "manual" });
@@ -519,7 +534,7 @@ export function hostedMcpAuthorizationDetails(
       purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
       purpose_description: "Use PDPP data through hosted MCP.",
       source: { id: publicSourceIdForManifest(manifest), kind: "connector" },
-      streams: [{ name: "*" }],
+      streams: [{ fields: ["*"], name: "*" }],
       type: "https://pdpp.dev/data-access",
     },
   ];
@@ -551,6 +566,8 @@ interface MultiSourcePackageFlowResult {
   accessToken: string;
   packageId: string;
   refreshToken: string | null;
+  /** The whole token reply the app received. */
+  reply: Record<string, unknown>;
   state: string;
   verifier: string;
 }
@@ -659,6 +676,7 @@ export async function completeMultiSourcePackageFlow({
     accessToken: stringField(body, "access_token"),
     packageId: stringField(body, "grant_package_id"),
     refreshToken: (body.refresh_token as string | undefined) || null,
+    reply: body,
     state,
     verifier,
   };

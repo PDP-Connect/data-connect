@@ -32,6 +32,8 @@ import { personDate } from "./history/day-cut.ts";
 import { COULD_NOT_LOAD_PAGE, parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
 import { ListPage } from "./components/page-kinds.tsx";
 import { AppsBlock, AppsPending, HomeSummaryFeedback, StandingOverview } from "./components/views/standing-overview.tsx";
+import { getWebPushConfig } from "./lib/ref-client.ts";
+import { WebPushSettings } from "./components/web-push-settings.tsx";
 import {
   buildHomeViewModel,
   APPS_NOT_READ,
@@ -115,7 +117,12 @@ function listFallback<T>(): ListResponse<T> {
   return { data: [], has_more: false, object: "list" };
 }
 
-/** Everything the Apps section shows. Home paints before these finish, so they are read on their own. */
+async function WaitingSyncNotificationOffer() {
+  // An optional offer can never keep Needs you from rendering.
+  const config = await getWebPushConfig().catch(() => null);
+  return config?.enabled ? <WebPushSettings config={config} subscriptions={[]} offerOnWait /> : null;
+}
+
 async function readHomeApps(
   ds: typeof liveDashboardDataSource,
   approvals: Promise<ListResponse<PendingApproval>>,
@@ -206,6 +213,9 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
     serverUnreachable: summary.unreachable === true && approvals.unreachable === true && (sourcePage.unreachable === true || sourceResult.kind === "unreachable"),
   }));
 
+  // One admin read: updating connectors for everyone and acting on the
+  // server checks are both the admin's, so both gates take its answer.
+  const isAdmin = await personMayChangeInstall();
   return {
     apps,
     ...(deferSummary ? { summaryRead } : {}),
@@ -215,7 +225,8 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
       now,
       reloadHref: reloadHref(params),
       updateReadyFor: await readUpdateReadyFor(sourceRead.sources, () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true })),
-      viewerCanUpdateConnectors: await personMayChangeInstall(),
+      viewerCanUpdateConnectors: isAdmin,
+      viewerCanSeeServerChecks: isAdmin,
     },
   };
 }
@@ -227,19 +238,19 @@ type HomeRecordsRead =
   | { kind: "choices-unavailable" }
   | { kind: "ready"; entries: Awaited<ReturnType<typeof presentTimelineRecords>>; failed: boolean; hasMore: boolean; hiddenKinds: readonly HiddenTodayKind[] };
 
-async function readHomeRecords(timeline: Promise<HomeTimeline>, sources: HomeInputs["sourcePage"]["sources"]): Promise<HomeRecordsRead> {
+async function readHomeRecords(timeline: Promise<HomeTimeline>, sources: HomeInputs["sourcePage"]["sources"], formatSourceDate: (date: string) => string): Promise<HomeRecordsRead> {
   const [choices, settled] = await Promise.all([readTodayKindChoices(), timeline]);
   const today = todayHomeInputs(choices);
   if (today.todayChoicesUnavailable) return { kind: "choices-unavailable" };
   if (settled.kind === "error") throw settled.error;
   const page = settled.read.value;
   const recent = page === null ? { value: [], issue: settled.read.issue }
-    : await safeRead("recent_records", () => presentTimelineRecords(page.data, sources, liveDashboardDataSource), []);
+    : await safeRead("recent_records", () => presentTimelineRecords(page.data, sources, liveDashboardDataSource, formatSourceDate), []);
   return { kind: "ready", entries: recent.value, failed: recent.issue !== null, hasMore: page?.has_more ?? false, hiddenKinds: today.hiddenTodayKinds };
 }
 
-function HomeRecentRecords({ read, sources, language, now, timezoneOffset, timeZone }: { read: Extract<HomeRecordsRead, { kind: "ready" }>; sources: HomeInputs["sourcePage"]["sources"]; language: string; now: number; timezoneOffset: number | null; timeZone?: string }) {
-  return <NewRecords entries={read.entries} failed={read.failed} hiddenKinds={read.hiddenKinds} language={language} now={now} sources={historySourcesOf(sources)} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
+function HomeRecentRecords({ read, sources, language, now, timezoneOffset, timeZone }: { read: Extract<HomeRecordsRead, { kind: "ready" }>; sources: ReturnType<typeof historySourcesOf>; language: string; now: number; timezoneOffset: number | null; timeZone?: string }) {
+  return <NewRecords entries={read.entries} failed={read.failed} hiddenKinds={read.hiddenKinds} language={language} now={now} sources={sources} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
 }
 
 /** The Apps section, rendered once its reads finish. Home's first paint does not wait for it. */
@@ -257,9 +268,8 @@ async function HomeOfferedSources() {
   return <div className="rr-g-buttons">{offered.value.map((source) => <ConnectorMark key={source.connectorKey} connectorId={source.connectorKey} name={source.displayName} />)}</div>;
 }
 
-async function HomeSummaryRegion({ read, hasRecordTotal, deploymentHref, reloadHref }: {
+async function HomeSummaryRegion({ read, deploymentHref, reloadHref }: {
   read: Promise<DatasetRead>;
-  hasRecordTotal: boolean;
   deploymentHref: string;
   reloadHref: string;
 }) {
@@ -267,7 +277,7 @@ async function HomeSummaryRegion({ read, hasRecordTotal, deploymentHref, reloadH
   const summary: HomeSummaryRead = result.issue === null
     ? { status: "read", value: result.value }
     : { status: "failed" };
-  return <HomeSummaryFeedback data={{ ...homeSummaryFeedback(summary, hasRecordTotal), deploymentHref, reloadHref }} />;
+  return <HomeSummaryFeedback data={{ ...homeSummaryFeedback(summary), deploymentHref, reloadHref }} />;
 }
 
 function HomePending() {
@@ -300,7 +310,7 @@ function RecordsPending({ rows }: { rows: number }) {
 
 async function HomeRecordsRegion({ records, sources, now, timezoneOffset, timeZone }: {
   records: Promise<HomeRecordsRead>;
-  sources: HomeInputs["sourcePage"]["sources"];
+  sources: ReturnType<typeof historySourcesOf>;
   now: number;
   timezoneOffset: number | null;
   timeZone?: string;
@@ -386,19 +396,21 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   const invited = setup && await readIsInvitedPerson("/");
   // The empty state says nothing needs the person only when the server checks
   // pass, so read that headline before drawing it. Other Home states make no
-  // readiness claim and do not pay for the diagnostics read.
-  if (!setup && (data.firstRun || data.noSources) && !data.needsVisible) {
+  // readiness claim and do not pay for the diagnostics read. A member cannot
+  // act on the server checks, so Home neither reads nor shows them the headline.
+  if (!setup && (data.firstRun || data.noSources) && !data.needsVisible && inputs.viewerCanSeeServerChecks) {
     inputs = { ...inputs, serverChecksHeadline: await readServerChecksHeadline(language) };
     data = buildHomeViewModel({ ...inputs, language, zone, offset, clock });
   }
   const showsRecords = !notice && !data.firstRun && !data.noSources;
   // Started once the source list is known (record labels need it); the records section and the subtitle share it.
-  const recordsRead = showsRecords ? readHomeRecords(timeline, inputs.sourcePage.sources) : null;
+  const formatSourceDate = (date: string) => personDate(date, zone, language, inputs.now.getTime());
+  const recordsRead = showsRecords ? readHomeRecords(timeline, inputs.sourcePage.sources, formatSourceDate) : null;
   void recordsRead?.catch(() => {});
   const recordsSlot = recordsRead === null ? undefined : (
     <div className="rr-g-group rr-home-records">
       <Suspense fallback={<RecordsPending rows={data.recordPlaceholderRows} />}>
-        <HomeRecordsRegion records={recordsRead} sources={inputs.sourcePage.sources} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />
+        <HomeRecordsRegion records={recordsRead} sources={historySourcesOf(inputs.sourcePage.sources, formatSourceDate)} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />
       </Suspense>
     </div>
   );
@@ -411,7 +423,7 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
     <DayCut />
     <StayOnNotice />
     {notice ? null : <Suspense fallback={null}><HomeSignInHelpNotice /></Suspense>}
-    {setup ? <HomeSetup data={data} invited={invited} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} language={language} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} hasRecordTotal={data.recordCount !== null} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending appsHref={data.appsHref} />}><HomeApps apps={appsRead!} inputs={inputs} language={language} zone={zone} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />}
+    {setup ? <HomeSetup data={data} invited={invited} offeredSourcesSlot={notice ? undefined : <Suspense fallback={null}><HomeOfferedSources /></Suspense>} /> : <StandingOverview data={data} notificationOffer={<Suspense fallback={null}><WaitingSyncNotificationOffer /></Suspense>} language={language} notice={notice} recordsSlot={recordsSlot} activitySlot={activitySlot} summarySlot={summaryRead ? <Suspense fallback={null}><HomeSummaryRegion read={summaryRead} deploymentHref={data.deploymentHref} reloadHref={data.reloadHref} /></Suspense> : undefined} appsSlot={appsAfterPaint ? <Suspense fallback={<AppsPending />}><HomeApps apps={appsRead!} inputs={inputs} language={language} zone={zone} offset={offset} clock={clock} /></Suspense> : undefined} now={inputs.now.getTime()} timezoneOffset={timezoneOffset} timeZone={clock?.timeZone} />}
   </>;
 }
 
@@ -422,14 +434,15 @@ export default async function DashboardPage({
 }) {
   const params = await searchParams;
   const demoValue = typeof params.demo === "string" ? params.demo : undefined;
-  const demo = process.env.NODE_ENV !== "production" && demoValue ? demoValue : undefined;
-  const timeline: Promise<HomeTimeline> = demo ? Promise.resolve({ kind: "data", read: { value: null, issue: null } })
+  const development = process.env.NODE_ENV !== "production";
+  const demoInputs = development ? demoValue : undefined;
+  const timeline: Promise<HomeTimeline> = demoInputs ? Promise.resolve({ kind: "data", read: { value: null, issue: null } })
     : safeRead<Awaited<ReturnType<typeof liveDashboardDataSource.listExploreTimeline>> | null>("recent_records", () => liveDashboardDataSource.listExploreTimeline({ limit: HOME_RECORD_SAMPLE + 1 }), null)
       .then(read => ({ kind: "data" as const, read }), error => ({ kind: "error" as const, error }));
   const contextRead = (async () => {
-    if (demo) {
+    if (demoInputs) {
       const { buildDemoInputs, isDemoScenario } = await import("./components/views/standing-demo-data.ts");
-      const scenario = isDemoScenario(demo) ? demo : "calm";
+      const scenario = isDemoScenario(demoInputs) ? demoInputs : "calm";
       return { inputs: buildDemoInputs(scenario, HREFS), notice: `Seeded demo · ${scenario} state · fictional data`, apps: null };
     }
     return { ...(await loadHomeInputs(params)), notice: undefined };

@@ -77,6 +77,7 @@ function snapshot() {
     display: { name: "GitHub" },
     source: SOURCE,
     source_sensitivity: "sensitive",
+    declaration: declaration(),
     streams: declaration().streams,
   } as unknown as Parameters<typeof materializeCoreResolvedGrant>[0]["snapshot"];
 }
@@ -93,7 +94,7 @@ function resolvedStreams() {
   ] as unknown as Parameters<typeof materializeCoreResolvedGrant>[0]["resolvedStreams"];
 }
 
-function grantWith(expiresAt: string | null) {
+function grantWith(expiresAt: string | null, retainedSnapshot = snapshot()) {
   return materializeCoreResolvedGrant({
     accessMode: "continuous",
     clientId: "research-app",
@@ -102,10 +103,23 @@ function grantWith(expiresAt: string | null) {
     issuedAt: "2026-08-11T12:00:00Z",
     purposeCode: "https://pdpp.dev/purpose/research",
     resolvedStreams: resolvedStreams(),
-    snapshot: snapshot(),
+    snapshot: retainedSnapshot,
     subjectId: "owner-1",
   });
 }
+
+test("materialized grant freezes the retained cursor when it is already granted", () => {
+  const retained = snapshot();
+  const withCursor = {
+    ...retained,
+    declaration: {
+      ...retained.declaration,
+      streams: retained.declaration.streams.map(stream => ({ ...stream, cursor_field: "updated_at" })),
+    },
+  };
+  assert.equal((grantWith(null, withCursor).streams[0] as { sort_field?: string }).sort_field, "updated_at");
+  assert.equal((grantWith(null).streams[0] as { sort_field?: string }).sort_field, undefined);
+});
 
 // --- 1. expires_at is absent-only ---------------------------------------
 

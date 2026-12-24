@@ -42,6 +42,11 @@ export const BY_OWNER_COLUMN: Readonly<Record<string, string>> = {
   device_exporters: "owner_subject_id",
   grant_packages: "subject_id",
   grants: "subject_id",
+  pdpp_lifecycle_grants: "subject_id",
+  pdpp_lifecycle_retained_reports: "subject_id",
+  pdpp_lifecycle_credentials: "subject_id",
+  pdpp_lifecycle_credential_grants: "subject_id",
+  pdpp_lifecycle_recovery_codes: "subject_id",
   manual_import_sets: "owner_subject_id",
   manual_upload_artifacts: "owner_subject_id",
   oauth_refresh_tokens: "subject_id",
@@ -108,6 +113,7 @@ export const BY_CONNECTION: Readonly<Record<string, string>> = {
 };
 
 export const BY_OTHER_KEY: Readonly<Record<string, string>> = {
+  access_token_aliases: "token_id -> tokens.subject_id",
   agent_connect_attempts:
     "grant_id -> grants.subject_id, once the person approves; before that the row is reached only by its polling code",
   browser_surface_replacement_selection_override_audit_outbox:
@@ -183,30 +189,17 @@ export const INSTALL_WIDE: Readonly<Record<string, string>> = {
   people_invites: "invitations an admin issued to join the install",
   people_sign_in_help_links:
     "one-use links an admin made for a person who turned on admin help; read only by the two people named on the row (people-sign-in-help.ts), admin-only to make",
+  pdpp_lifecycle_client_assertions: "one-use ids of the signed statements apps have signed in with, kept until each expires",
   pairwise_identity_deployment: "pairwise identifier keys",
   pairwise_identity_issuer_migrations: "pairwise identifier key migrations",
   pairwise_identity_legacy_backfills: "pairwise identifier backfill state",
   pairwise_identity_root_keys: "pairwise identifier root keys",
   pairwise_trusted_client_sectors: "trusted app sectors",
   postgres_derived_index_maintenance_receipts: "PostgreSQL index maintenance log",
+  postgres_relation_key_probe_memory: "relationship index check that timed out, kept across restarts; install-wide, no person data",
   provider_app_config: "provider app credentials the install uses",
   semantic_hnsw_index_build: "PostgreSQL vector index build state",
   source_webhook_events:
     "duplicate check for inbound webhooks: source id, event id and body hash only; the run receipt carries the owner",
   storage_migration_ledger: "schema migration log",
 };
-
-/** Tables whose rows belong to a person and that a person filter applies to directly. */
-export function personalTableOwnerPath(
-  table: string
-): { readonly column: string; readonly via: "owner" | "connection" } | null {
-  const ownerColumn = BY_OWNER_COLUMN[table];
-  if (ownerColumn) {
-    return { column: ownerColumn, via: "owner" };
-  }
-  const connectionColumn = BY_CONNECTION[table];
-  if (connectionColumn) {
-    return { column: connectionColumn, via: "connection" };
-  }
-  return null;
-}

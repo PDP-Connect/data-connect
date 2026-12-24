@@ -9,7 +9,7 @@
 	},
 	"connector_key": "amazon",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/amazon",
-	"version": "0.2.39",
+	"version": "0.2.44",
 	"display_name": "Amazon",
 	"brand": {
 		"icon": "icon.svg",
@@ -266,13 +266,48 @@
 						"type": ["string", "null"]
 					},
 					"unit_price": {
-						"type": ["string", "null"]
+						"type": ["string", "null"],
+						"description": "Price of one counted unit, as shown or derived exactly from the line total; null when the page gives no way to derive it without guessing, and for items sold by weight."
 					},
 					"unit_price_cents": {
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency_field": "currency",
 						"type": ["integer", "null"]
 					},
+					"line_total": {
+						"type": ["string", "null"],
+						"description": "Amount paid for the whole line, as shown or implied by unit price times quantity; null when unknown."
+					},
+					"line_total_cents": {
+						"x_pdpp_role": "amount",
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency_field": "currency",
+						"type": ["integer", "null"]
+					},
+					"price_per_weight_unit": {
+						"type": ["string", "null"],
+						"description": "Price per weight_unit for items sold by weight; null otherwise."
+					},
+					"price_per_weight_unit_cents": {
+						"x_pdpp_type": "currency_minor_units",
+						"x_pdpp_currency_field": "currency",
+						"type": ["integer", "null"]
+					},
+					"weight_quantity": {
+						"type": ["number", "null"],
+						"description": "Weight bought (for example 1.5) for items sold by weight; null otherwise."
+					},
+					"weight_unit": {
+						"type": ["string", "null"],
+						"description": "Unit weight_quantity is in: lb, oz, kg or g; null otherwise."
+					},
+					"currency": {
+						"type": ["string", "null"],
+						"description": "ISO 4217 currency of the item prices, from the Amazon store; null when unknown."
+					},
 					"quantity": {
-						"type": "integer"
+						"type": "integer",
+						"description": "Counted units bought. An item sold by weight is one unit; its weight is in weight_quantity and weight_unit."
 					},
 					"seller": {
 						"type": ["string", "null"],
@@ -314,6 +349,7 @@
 				"range_filters": {
 					"order_date": ["gte", "gt", "lte", "lt"],
 					"unit_price_cents": ["gte", "gt", "lte", "lt"],
+					"line_total_cents": ["gte", "gt", "lte", "lt"],
 					"quantity": ["gte", "gt", "lte", "lt"]
 				},
 				"aggregations": {
@@ -389,23 +425,23 @@
 		}
 	],
 	"reason_display_messages": {
-		"amazon_empty_history_after_prior_orders": "Amazon reported no order history for a year in which we previously collected orders. Your stored orders are retained and untouched. We stopped this run instead of recording an empty history, because a page showing no orders can't prove those orders are gone",
+		"amazon_empty_history_after_prior_orders": "Amazon showed no orders for a year that had orders before, so this run stopped and kept your stored orders",
 		"empty_first_page_without_diagnostics": "The first page came back empty and we couldn't tell why",
 		"item_count_shortfall": "An order lists more items than we could save",
 		"list_page_order_id_not_found": "We skipped some order cards on this page because we couldn't find their order IDs",
 		"empty_first_page_without_terminal_signal": "The first page came back empty with no sign it was really the end",
 		"list_page_navigation_failed": "We couldn't load an orders page, so we stopped before advancing",
-		"list_page_readiness_timeout": "The orders page took too long to load. Try again.",
+		"list_page_readiness_timeout": "The orders page took too long to load, so try again.",
 		"list_page_shape_check_failed": "The page didn't look like we expected",
 		"no_orders_text": "This account shows no orders to import",
-		"older_pages_deferred_page_budget": "We stopped after reading a set number of pages for one year, so some older orders from that year haven't been collected yet. Nothing was lost — that year stays open so a later run can finish it",
+		"older_pages_deferred_page_budget": "Some older orders from one year are not collected yet, and a later run will finish them",
 		"pagination_exhausted": "We reached the end of the available pages",
 		"profile_page_read_failed": "We couldn't read the page to get your account profile",
 		"renderer_diagnostics_failed": "We couldn't inspect an empty orders page, so we stopped before advancing",
 		"selector_drift": "The page layout changed and we couldn't find what we needed",
 		"source_auth_or_challenge": "We need you to sign in or pass a verification check to continue",
 		"unparseable_order_date": "We skipped some orders because their dates couldn't be read",
-		"amazon_no_orders_on_store": "This Amazon account shows no orders on the store we read. If you shop on another Amazon store, pick that store and connect again",
-		"amazon_stopped_early": "Amazon stopped showing older orders part way. We kept the orders read so far; connect again later to read the rest"
+		"amazon_no_orders_on_store": "This Amazon account shows no orders on the store we read, so pick the store where you shop and connect again",
+		"amazon_stopped_early": "Amazon stopped showing older orders part way, so connect again later to read the rest"
 	}
 }

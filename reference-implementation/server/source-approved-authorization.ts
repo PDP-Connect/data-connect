@@ -3,7 +3,6 @@
 
 import type {
   ResolvedGrant,
-  ResolvedGrantStream,
   SourceDeclaration,
   SourceDeclarationStream,
 } from "@pdpp/reference-contract/public/source";
@@ -26,6 +25,7 @@ export type ApprovedAuthorizationFailureCode =
   | "auth.field_duplicate"
   | "auth.time_constraint_invalid"
   | "auth.time_field_changed"
+  | "auth.sort_field_invalid"
   | "auth.resources_empty"
   | "auth.resource_duplicate"
   | "auth.unknown_member"
@@ -44,8 +44,12 @@ export interface ApprovedAuthorizationStream {
   fields: string[];
   instance_ids: string[];
   name: string;
+  /** Core `required_fields`: the frozen consent floor, a subset of `fields`; absent on a grant stored before it. */
+  required_fields?: string[];
   resources?: string[];
-  time_constraint?: { field: string; since?: string; until?: string };
+  /** Frozen at issuance: declared cursor_field when date/date-time and granted; absent otherwise / on old grants. */
+  sort_field?: string;
+  time_constraint?: { field: string; since?: string; type?: "date" | "date-time"; until?: string };
 }
 
 export interface ApprovedAuthorization {
@@ -56,6 +60,8 @@ export interface ApprovedAuthorization {
 
 export interface GrantedAuthorizationDetail {
   access_mode: "continuous" | "single_use";
+  /** The whole grant, present in a token reply's element (Core "Client-visible authorization result"). */
+  grant?: Record<string, unknown>;
   purpose_code: string;
   purpose_description?: string;
   retention?: { max_duration: string; on_expiry: "anonymize" | "delete" };
@@ -67,6 +73,7 @@ export interface GrantedAuthorizationDetail {
 
 const RAR_DETAIL_KEYS = new Set([
   "access_mode",
+  "grant",
   "purpose_code",
   "purpose_description",
   "retention",
@@ -75,8 +82,8 @@ const RAR_DETAIL_KEYS = new Set([
   "streams",
   "type",
 ]);
-const STREAM_KEYS = new Set(["fields", "instance_ids", "name", "resources", "time_constraint"]);
-const TIME_CONSTRAINT_KEYS = new Set(["field", "since", "until"]);
+const STREAM_KEYS = new Set(["fields", "instance_ids", "name", "required_fields", "resources", "sort_field", "time_constraint"]);
+const TIME_CONSTRAINT_KEYS = new Set(["field", "since", "type", "until"]);
 
 function fail(code: ApprovedAuthorizationFailureCode, message: string): never {
   throw new ApprovedAuthorizationError(code, message);
@@ -192,14 +199,68 @@ function requireTimeConstraint(
       fail("auth.time_constraint_invalid", "time_constraint bounds must be ISO-8601 instants");
     }
   }
-  if (isNonEmptyString(since) && isNonEmptyString(until) && Date.parse(since) > Date.parse(until)) {
-    fail("auth.time_constraint_invalid", "time_constraint.since must not follow until");
+  if (isNonEmptyString(since) && isNonEmptyString(until) && Date.parse(since) >= Date.parse(until)) {
+    fail("auth.time_constraint_invalid", "time_constraint.since must be before until");
+  }
+  // Core: the AS sets `type` at issuance from the field's format in the retained declaration.
+  const fieldFormat = (declarationStream.schema.properties as Record<string, { format?: string }> | undefined)?.[
+    value.field
+  ]?.format;
+  const type = fieldFormat === "date" ? "date" : "date-time";
+  if (value.type !== undefined && value.type !== type) {
+    fail("auth.time_constraint_invalid", "time_constraint.type does not match the field's format");
   }
   return {
     field: value.field,
+    type,
     ...(isNonEmptyString(since) ? { since } : {}),
     ...(isNonEmptyString(until) ? { until } : {}),
   };
+}
+
+/** `required_fields` is optional here (a grant stored before it existed has none); when present it is unique and inside `fields`. */
+function requireRequiredFields(value: unknown, fields: string[], streamName: string): string[] | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!(Array.isArray(value) && value.every(isNonEmptyString)) || new Set(value).size !== value.length) {
+    fail("auth.field_duplicate", `Stream '${streamName}' required_fields must be unique non-empty field names`);
+  }
+  const granted = new Set(fields);
+  if (!value.every((field) => granted.has(field))) {
+    fail("auth.field_empty", `Stream '${streamName}' required_fields must all be in its fields`);
+  }
+  return [...value];
+}
+
+/**
+ * Frozen sort_field: when present it must be the retained declaration's
+ * cursor_field, of date/date-time format, inside granted fields. Absent on
+ * an old grant: derive it from the retained declaration the same way
+ * issuance would, so old grants keep their sort; absent and ineligible
+ * stays absent.
+ */
+function requireSortField(
+  value: unknown,
+  fields: string[],
+  declarationStream: SourceDeclarationStream
+): string | undefined {
+  const cursor = (declarationStream as { cursor_field?: unknown }).cursor_field;
+  const format =
+    typeof cursor === "string"
+      ? (declarationStream.schema.properties as Record<string, { format?: string }> | undefined)?.[cursor]?.format
+      : undefined;
+  const eligible =
+    typeof cursor === "string" && fields.includes(cursor) && (format === "date" || format === "date-time")
+      ? cursor
+      : undefined;
+  if (value === undefined) {
+    return eligible;
+  }
+  if (!isNonEmptyString(value) || value !== eligible) {
+    fail("auth.sort_field_invalid", "sort_field does not match the retained SourceDeclaration");
+  }
+  return value;
 }
 
 function requireAuthorizationStream(value: unknown, declaration: SourceDeclaration): ApprovedAuthorizationStream {
@@ -232,13 +293,17 @@ function requireAuthorizationStream(value: unknown, declaration: SourceDeclarati
     },
     `Stream '${value.name}' fields`
   );
+  const requiredFields = requireRequiredFields(value.required_fields, fields, value.name);
   const resources = requireCanonicalResources(value.resources, declarationStream);
   const timeConstraint = requireTimeConstraint(value.time_constraint, declarationStream);
+  const sortField = requireSortField(value.sort_field, fields, declarationStream);
   return {
     fields,
     instance_ids: instanceIds,
     name: value.name,
+    ...(requiredFields ? { required_fields: requiredFields } : {}),
     ...(resources ? { resources } : {}),
+    ...(sortField ? { sort_field: sortField } : {}),
     ...(timeConstraint ? { time_constraint: timeConstraint } : {}),
   };
 }
@@ -299,6 +364,10 @@ function requireGrantedPolicy(value: JsonObject): void {
   if (value.type !== "https://pdpp.dev/data-access" || !isNonEmptyString(value.purpose_code)) {
     sourceFail("Granted authorization detail has invalid type or purpose_code");
   }
+  // Core "Client-visible authorization result": a token reply's element carries the whole grant beside the flat members.
+  if (value.grant !== undefined && !isObject(value.grant)) {
+    sourceFail("Granted authorization detail has an invalid grant");
+  }
   if (value.purpose_description !== undefined && !isNonEmptyString(value.purpose_description)) {
     sourceFail("Granted authorization detail has an invalid purpose_description");
   }
@@ -336,7 +405,10 @@ export function parseGrantedAuthorizationDetail(
   const declaration = retainedDeclaration(retainedDeclarationInput);
   const authorization = requireAuthorizationRights(detail, declaration);
   requireSourceMetadataMatch(detail, declaration);
-  return { authorization, detail: structuredClone(detail) as unknown as GrantedAuthorizationDetail };
+  // `grant` belongs to the replies the AS gives a client; a detail read from elsewhere never carries one through.
+  const parsed = structuredClone(detail);
+  delete parsed.grant;
+  return { authorization, detail: parsed as unknown as GrantedAuthorizationDetail };
 }
 
 export function buildGrantedAuthorizationDetail(value: unknown): GrantedAuthorizationDetail {
@@ -390,21 +462,10 @@ export function requireApprovedAuthorizationNarrowing(
     if (
       !(limit && isSubset(stream.instance_ids, limit.instance_ids) && isSubset(stream.fields, limit.fields)) ||
       (limit.resources && !(stream.resources && isSubset(stream.resources, limit.resources))) ||
-      !isTimeConstraintNarrower(stream.time_constraint, limit.time_constraint)
+      !isTimeConstraintNarrower(stream.time_constraint, limit.time_constraint) ||
+      (stream.sort_field !== undefined && stream.sort_field !== limit.sort_field)
     ) {
       fail("auth.widened", `Approved stream '${stream.name}' exceeds the requested authorization`);
     }
   }
-}
-
-export function approvedAuthorizationFromStreams(
-  sourceId: string,
-  accessMode: ApprovedAuthorization["access_mode"],
-  streams: readonly ResolvedGrantStream[]
-): ApprovedAuthorization {
-  return {
-    access_mode: accessMode,
-    source_id: sourceId,
-    streams: streams.map((stream) => structuredClone(stream)),
-  };
 }

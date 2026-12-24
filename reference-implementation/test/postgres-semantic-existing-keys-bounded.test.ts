@@ -21,8 +21,9 @@ import test from "node:test";
 
 // biome-ignore lint/correctness/noUnresolvedImports: the test runner resolves this runtime fixture import outside Biome static resolution.
 import pg from "pg";
-import { postgresListExistingSemanticKeysForRecords } from "../server/postgres-search.ts";
+import { POSTGRES_EXISTING_SEMANTIC_KEYS_SQL, postgresListExistingSemanticKeysForRecords } from "../server/postgres-search.ts";
 import { bootstrapPostgresSchema, closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
+import { SEMANTIC_C_KEY_INDEX } from "../server/postgres-semantic-key-index.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -174,20 +175,25 @@ test("postgresListExistingSemanticKeysForRecords: scope_key is an INDEX CONDITIO
 
       const pool = new pg.Pool({ connectionString: url });
       try {
+        // Plan against an analyzed connection that holds many rows. When PostgreSQL 16 expects about
+        // one row for the connection, the scope and record conditions save nothing and it keeps only
+        // connector_instance_id in the Index Cond, which says nothing about a real connection.
+        await pool.query(
+          `INSERT INTO semantic_search_blob (connector_id, connector_instance_id, scope_key, record_key, embedding)
+           SELECT $1, $2, $3, 'r' || n, '[0.1, 0.2]' FROM generate_series(1, 2000) n`,
+          [CONNECTOR_ID, CONNECTOR_INSTANCE_ID, scopeKeyFor("content")]
+        );
+        await pool.query("ANALYZE semantic_search_blob");
         const plan = await pool.query(
-          `EXPLAIN SELECT scope_key, record_key
-               FROM semantic_search_blob
-              WHERE connector_id = $1
-                AND connector_instance_id = $2
-                AND scope_key = ANY($3)
-                AND record_key = ANY($4)`,
+          `EXPLAIN ${POSTGRES_EXISTING_SEMANTIC_KEYS_SQL}`,
           [CONNECTOR_ID, CONNECTOR_INSTANCE_ID, [scopeKeyFor("content")], ["rec_00000"]]
         );
         const text = plan.rows.map((r: Record<string, string>) => r["QUERY PLAN"]).join("\n");
         const indexCond = text.split("\n").find((l) => l.includes("Index Cond")) ?? "";
+        assert.ok(text.includes(`using ${SEMANTIC_C_KEY_INDEX} on semantic_search_blob`), `the semantic key index serves the lookup. Plan was:\n${text}`);
         assert.ok(
-          indexCond.includes("scope_key"),
-          `scope_key must be part of the Index Cond, or Postgres scans every row for the instance. Plan was:\n${text}`
+          ["connector_instance_id", "scope_key", "record_key"].every((column) => indexCond.includes(column)),
+          `scope_key and record_key must be part of the Index Cond, or Postgres scans every row for the instance. Plan was:\n${text}`
         );
       } finally {
         await pool.end();

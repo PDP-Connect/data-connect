@@ -9,7 +9,7 @@
 	},
 	"connector_key": "meta",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/meta",
-	"version": "0.4.50",
+	"version": "0.4.55",
 	"display_name": "Instagram (Meta)",
 	"brand": {
 		"icon": "icon.svg",
@@ -202,7 +202,7 @@
 				"type": "object",
 				"properties": {
 					"liker_ordinal": {
-						"type": "integer"
+						"type": "string"
 					},
 					"post_id": {
 						"type": "string"

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 import "./helpers/configured-console-origin.ts";
 import { withReauthoredFixtureDeclaration } from "./helpers/fixture-source-declaration.ts";
 import assert from "node:assert/strict";
@@ -14,6 +15,7 @@ import test, { mock } from "node:test";
 import { buildLocalDeviceRecordEnvelope } from "@pdpp/collector-runtime";
 import { buildLocalDeviceIngestBatchRequest } from "@pdpp/collector-runtime/local-device-envelope";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
+import { serveMutableCodexMessages } from "./helpers/mutable-codex-messages.ts";
 import { registerConnector } from "../server/auth.ts";
 import { COLLECTOR_PROTOCOL_VERSION } from "../server/collector-protocol.ts";
 import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
@@ -39,6 +41,8 @@ import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { isSearchIndexScopeDirty } from "../server/stores/search-index-dirty-store.ts";
 import { systemScope } from "../server/person-scope.ts";
+
+serveMutableCodexMessages();
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const PROTOCOL_HEADERS = { "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION };
@@ -914,12 +918,13 @@ test("device ingest preserves op and rejects unsupported op or malformed data be
       ["null-upsert-data", { data: null }],
       ["missing-upsert-data", {}],
       ["null-delete-data", { data: null, op: "delete" }],
-      ["nonempty-delete-data", { data: { ignored: true }, op: "delete" }],
+      ["delete-data-without-key-field", { data: { ignored: true }, op: "delete" }],
+      ["empty-delete-data", { data: {}, op: "delete" }],
       ["identity-mismatch", { data: { id: "private-data-sentinel" } }],
     ];
     assert.notEqual(
       bodyHash([{ data: { id: "same-key" }, op: "upsert", record_key: "same-key", stream: "messages" }]),
-      bodyHash([{ data: {}, op: "delete", record_key: "same-key", stream: "messages" }]),
+      bodyHash([{ data: { id: "same-key" }, op: "delete", record_key: "same-key", stream: "messages" }]),
       "op is part of the canonical body hash"
     );
 
@@ -1244,6 +1249,41 @@ test("device ingest verifies the shipped durable collector envelope hash", async
   });
 });
 
+test("a record the collector reports as deleted is deleted on the server", async () => {
+  await withServer(async ({ asUrl }) => {
+    const device = await enrollDevice(asUrl, "collector-delete");
+    const send = async (batchSeq: number, op?: "delete") => {
+      const identity = {
+        batchId: `batch-collector-delete-${batchSeq}`,
+        batchSeq,
+        connectorId: device.connector_id,
+        deviceId: device.device_id,
+        sourceInstanceId: device.source_instance_id,
+      };
+      const record = {
+        data: op ? { id: "gone" } : { id: "gone", value: "kept until deleted" },
+        emitted_at: `2026-07-16T00:00:0${batchSeq}.000Z`,
+        key: "gone",
+        ...(op ? { op } : {}),
+        stream: "messages",
+        type: "RECORD" as const,
+      };
+      const response = await postJson(
+        `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/ingest-batches`,
+        buildLocalDeviceIngestBatchRequest({ ...identity, records: [buildLocalDeviceRecordEnvelope({ ...identity, record })] }),
+        authHeaders(device.device_token)
+      );
+      assert.equal(response.status, 201, JSON.stringify(response.body));
+      return selectRow<{ deleted: number }>(
+        "SELECT deleted FROM records WHERE connector_instance_id = ? AND stream = 'messages' AND record_key = 'gone'",
+        device.connector_instance_id
+      ).deleted;
+    };
+    assert.equal(await send(1), 0);
+    assert.equal(await send(2, "delete"), 1);
+  });
+});
+
 test("unknown reservation-store failures use the fixed device retry envelope", async () => {
   __setDeviceIngestStoreFaultHookForTest((point: string) => {
     if (point === "before-get-batch-outcome") {
@@ -1298,7 +1338,7 @@ test("duplicate upsert/delete resumes a sticky cursor and leaves only the tombst
           stream: "messages",
         },
         {
-          data: {},
+          data: { id: "same-key" },
           emitted_at: "2026-07-16T00:00:01.000Z",
           op: "delete",
           record_key: "same-key",
@@ -1701,7 +1741,7 @@ test("device exporter routes enroll, heartbeat, ingest idempotently, isolate sou
         `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at)
        VALUES(?, NULL, ?, NULL, 'owner', ?)`
       )
-      .run("owner-token-for-device-route-test", "owner_ref", "2999-01-01T00:00:00.000Z");
+      .run(accessTokenIdOf("owner-token-for-device-route-test"), "owner_ref", "2999-01-01T00:00:00.000Z");
     const ownerTokenRejected = await postJson(
       `${asUrl}/_ref/device-exporters/${encodeURIComponent(first.device_id)}/heartbeat`,
       { source_instances: [{ source_instance_id: first.source_instance_id }] },
@@ -1883,7 +1923,7 @@ test("self-revoke rejects an owner session and any other unauthenticated caller"
         `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at)
        VALUES(?, NULL, ?, NULL, 'owner', ?)`
       )
-      .run("owner-token-for-self-revoke-test", "owner_ref", "2999-01-01T00:00:00.000Z");
+      .run(accessTokenIdOf("owner-token-for-self-revoke-test"), "owner_ref", "2999-01-01T00:00:00.000Z");
     const ownerTokenRejected = await postJson(
       `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/self-revoke`,
       {},

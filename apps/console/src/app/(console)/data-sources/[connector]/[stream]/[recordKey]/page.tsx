@@ -52,10 +52,8 @@ import {
   type StreamMetadata,
   type StreamRecord,
 } from "../../../../lib/rs-client.ts";
-import {
-  connectorInstanceIdForConnection,
-  resolveConnectionForRecordsRoute,
-} from "../../../../sources/connection-route.ts";
+import { connectorInstanceIdForConnection } from "../../../../sources/connection-id.ts";
+import { resolveConnectionForRecordsRoute } from "../../../../sources/connection-route.ts";
 import { connectionDisplayName } from "../../../../lib/connection-display-name.ts";
 import {
   buildRelatedLinks,
@@ -476,6 +474,7 @@ export default async function RecordDetailPage({
     />
   ) : null;
 
+  const authoredHeading = humanRecordTitle(formattedChildBody?.title.split(/\r?\n/u, 1)[0]);
   return (
     <RecordroomShellWithPalette>
       {technical ? <TechnicalPage intro="Ids and raw values for whoever is helping you with a problem." title="Technical details for this record" trail={navTrail("/data-sources", { href: `${streamHref}/${encodeURIComponent(recordId)}`, label: detailPreview.title ?? "Record" }, { label: "Technical details" })}>
@@ -494,7 +493,8 @@ export default async function RecordDetailPage({
         streamRecordsHref={streamHref}
       />
       </TechnicalPage> : <RecordPage
-        title={formattedChildBody ? humanRecordTitle(formattedChildBody.title)?.slice(0, 80) ?? detailPreview.title ?? "Record" : detailPreview.title ?? "Record"}
+        title={authoredHeading ?? detailPreview.title ?? "Record"}
+        recordTitle={Boolean(authoredHeading) || detailPreview.recordTitle}
         origin={updatedAt}
         sender={detail.actors.get(detail.senderField ?? "")?.undeclared
           ? detail.senderField !== detail.titleSenderField ? sender : undefined

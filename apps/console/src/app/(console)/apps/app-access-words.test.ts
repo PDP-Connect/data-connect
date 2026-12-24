@@ -8,6 +8,41 @@ import { test } from "node:test";
 
 const TECHNICAL_APP_NAMES = /groupGrantAccessByApp\(registrations,\s*now,\s*\[\],\s*sourceNames\)/;
 
+test("grant ending words distinguish recorded causes and do not invent a legacy cause", async () => {
+  const { approvalEndingReason } = await import("@pdpp/display");
+  assert.equal(approvalEndingReason("owner"), "You ended this access.");
+  assert.equal(approvalEndingReason("client", "Example App"), "Example App ended this access.");
+  assert.equal(approvalEndingReason("client"), "This app ended this access.");
+  assert.equal(approvalEndingReason("server"), "This server ended this access. It did not record why.");
+  assert.equal(approvalEndingReason("expired"), "This access reached its end date.");
+  assert.equal(approvalEndingReason(null), "This access was ended. This server did not record why.");
+});
+
+test("the app page says who ended the access last, and says so when nobody recorded it", async () => {
+  const { appEndingLine } = await import("./app-presentation.ts");
+  const ending = (at: string, cause: "owner" | "client" | "server" | "expired" | null) => ({ at, cause, deletionAsked: false });
+  const older = ending("2026-01-01T00:00:00Z", "owner");
+  assert.equal(appEndingLine("Daybook", "3 days ago", [older, ending("2026-02-01T00:00:00Z", "client")]), "Daybook ended this access 3 days ago.");
+  assert.equal(appEndingLine("Daybook", "3 days ago", [older]), "You ended this access 3 days ago.");
+  assert.equal(appEndingLine("Daybook", "3 days ago", [ending(older.at, "expired")]), "This access reached its end date 3 days ago.");
+  assert.equal(appEndingLine("Daybook", "3 days ago", [ending(older.at, null)]), "It ended 3 days ago. DataConnect did not record why.");
+  assert.equal(appEndingLine("Daybook", "3 days ago", []), "It ended 3 days ago.");
+  const byServer = (serverReason: "client_security_changed" | "person_access_ended" | "approval_not_completed" | null) =>
+    appEndingLine("Daybook", "3 days ago", [{ ...ending(older.at, "server"), serverReason }]);
+  assert.equal(byServer("client_security_changed"), "This server ended this access 3 days ago because Daybook changed its security details, such as its keys or return addresses.");
+  assert.equal(byServer("person_access_ended"), "This server ended this access 3 days ago because the person it belonged to no longer has access to this server.");
+  assert.equal(byServer("approval_not_completed"), "This server ended this access 3 days ago because the approval could not be completed.");
+  assert.equal(byServer(null), "This server ended this access 3 days ago. It did not record why.");
+});
+
+test("an existing stop is not told as an owner action; current owner removal still is", async () => {
+  const list = await readFile(new URL("./app-rows.tsx", import.meta.url), "utf8");
+  const page = await readFile(new URL("./[grantId]/app-page.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(list, /stoppedReason/);
+  assert.doesNotMatch(page, /stoppedReason/);
+  assert.match(page, /justRemoved\s*\? ` You removed it/);
+});
+
 test("Connect's technical app list uses the same data-source names as Apps", async () => {
   const connect = await readFile(new URL("../connect-an-app/technical/page.tsx", import.meta.url), "utf8");
   assert.match(connect, TECHNICAL_APP_NAMES);

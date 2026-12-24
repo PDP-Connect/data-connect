@@ -139,6 +139,8 @@ function WaysList({ ways, label, disabled, onTurnOn, onCheckAgain }: { ways: Way
   );
 }
 
+export type RemoteAccessCheckStatus = "checking" | "complete" | "unavailable";
+
 export function RemoteAccessSetting({
   assistantName,
   assistantReach,
@@ -149,6 +151,7 @@ export function RemoteAccessSetting({
   canOpenPasswordWindow = canOpenOwnerPasswordWindowAction,
   openPasswordWindow = requestOwnerPasswordWindowAction,
   frame,
+  onCheckStatus,
 }: {
   assistantName?: string;
   /** Set when the assistant being connected runs on the internet: only ways that give an internet address are offered. */
@@ -165,13 +168,16 @@ export function RemoteAccessSetting({
   frame?: { title: string; trail: readonly Crumb[] };
   canOpenPasswordWindow?: typeof canOpenOwnerPasswordWindowAction;
   openPasswordWindow?: typeof requestOwnerPasswordWindowAction;
+  onCheckStatus?: (status: RemoteAccessCheckStatus) => void;
 }) {
   const dates = usePersonDate();
   const [answer, setAnswer] = useState<StateAnswer | null>(null);
   const [ways, setWays] = useState<WaysAnswer | null>(null);
+  const [waysFailed, setWaysFailed] = useState(false);
   const [host, setHost] = useState<Host>({ known: false, reason: "loading" });
   const [capabilities, setCapabilities] = useState<Capabilities>({});
   const [capabilitiesRead, setCapabilitiesRead] = useState(false);
+  const [detailsUnavailable, setDetailsUnavailable] = useState(false);
   // The last read that was answered with an error, or got no answer at all (the service is restarting or down).
   const [readError, setReadError] = useState<DisplayError | null>(null);
   const [noAnswer, setNoAnswer] = useState(false);
@@ -198,6 +204,7 @@ export function RemoteAccessSetting({
   // The list of ways asks the library to look at this computer, so it is read when the page enters Off and
   // after an owner action, never on the poll.
   const waysCurrent = useRef(false);
+  const waysRequest = useRef(0);
   const sectionRef = useRef<HTMLElement>(null);
   const { openWindow } = usePasswordWindow(openPasswordWindow, () => sectionRef.current?.scrollIntoView?.());
 
@@ -217,10 +224,15 @@ export function RemoteAccessSetting({
     landed.current = ticket;
     setReadAt(Date.now());
     if (hostRead?.ok) setHost(hostRead.data as Host);
+    else if (technical) setHost({ known: false, reason: "read-failed" });
     if (capabilityRead?.ok) {
       setCapabilities(capabilityRead.data as Capabilities);
       setCapabilitiesRead(true);
+    } else if (technical) {
+      setCapabilities({});
+      setCapabilitiesRead(false);
     }
+    if (technical) setDetailsUnavailable(!hostRead?.ok || !capabilityRead?.ok);
     if (!stateRead || (!stateRead.ok && gotNoAnswer(stateRead.code))) {
       setNoAnswer(true);
       setReadError(null);
@@ -237,24 +249,34 @@ export function RemoteAccessSetting({
       return;
     }
     setReadError(null);
-    const data = stateRead.data as { passwordSet?: boolean | null; route?: RouteSnapshot | null; exposure?: StateAnswer["exposure"] };
+    const data = stateRead.data as { passwordSet?: boolean | null; route?: RouteSnapshot | null; exposure?: StateAnswer["exposure"]; exposurePending?: boolean };
     const next: StateAnswer = {
       passwordSet: data.passwordSet ?? null,
       route: data.route ?? null,
       stayOn: stayOnOf(stateRead.data),
       ...(data.exposure ? { exposure: data.exposure } : {}),
+      ...(data.exposurePending === true ? { exposurePending: true } : {}),
     };
     answerNow.current = next;
     setAnswer(next);
     const off = next.route === null || next.route.status === "off";
-    if (!off) waysCurrent.current = false;
-    else if (!waysCurrent.current && next.passwordSet !== false) {
+    if (!off) {
+      waysCurrent.current = false;
+      waysRequest.current++;
+    } else if (!waysCurrent.current && next.passwordSet !== false) {
       waysCurrent.current = true;
+      const requestId = ++waysRequest.current;
       const waysRead = await settle("/ways");
-      if (mounted.current && waysRead?.ok) setWays(waysRead.data as WaysAnswer);
-      else waysCurrent.current = false;
+      if (!mounted.current || requestId !== waysRequest.current) return;
+      if (waysRead?.ok) {
+        setWays(waysRead.data as WaysAnswer);
+        setWaysFailed(false);
+      } else {
+        waysCurrent.current = false;
+        setWaysFailed(true);
+      }
     }
-  }, [request]);
+  }, [request, technical]);
 
   // The poll: fast while the route moves or waits for the owner, slow otherwise.
   useEffect(() => {
@@ -279,6 +301,20 @@ export function RemoteAccessSetting({
     const timer = setTimeout(() => setReadAt(Date.now()), remaining);
     return () => clearTimeout(timer);
   }, [validUntil]);
+
+  const stayOn = stayOnForDisplay(answer);
+  const route = answer?.route;
+  const cleanupUnconfirmed = route?.cleanup.state === "unconfirmed";
+  const changingAddress = cleanupUnconfirmed ? route.cleanup.next?.retrying === true : route &&
+    (route.status === "starting" || route.status === "stopping" || (route.status === "down" && route.down?.retrying));
+  const checking = gettingReady || !answer || answer.exposurePending || stayOn?.state === "checking" || changingAddress;
+  const exposure = answer?.exposure ?? route?.exposure;
+  const exposureUnconfirmed = cleanupUnconfirmed || exposure === "unknown" || stayOn?.state === "cleanup-unconfirmed";
+  const checkFailed = readError || noAnswer || detailsUnavailable || (!checking && exposureUnconfirmed);
+  const checkStatus = checkFailed ? "unavailable" : checking ? "checking" : "complete";
+  useEffect(() => {
+    onCheckStatus?.(checkStatus);
+  }, [onCheckStatus, checkStatus]);
 
   const reportedPlatform = capabilities["host.platform"];
   const reportedName =
@@ -334,6 +370,7 @@ export function RemoteAccessSetting({
       current && (current.route === null || route.revision >= current.route.revision) ? { ...current, route } : current
     );
     waysCurrent.current = false;
+    waysRequest.current++;
   }
   async function refresh() {
     await read().catch(() => undefined);
@@ -341,7 +378,9 @@ export function RemoteAccessSetting({
 
   /** The owner asks for a fresh look at this computer's ways. */
   const checkAgain = () => {
+    setWaysFailed(false);
     waysCurrent.current = false;
+    waysRequest.current++;
     void refresh();
   };
   const turnOn = (way: WayRow) =>
@@ -434,7 +473,6 @@ export function RemoteAccessSetting({
   const hostReasonShown = !host.known && host.reason !== "loading" && !desktopControlsAbsent;
   const lanPaused = host.known && Boolean(host.value.lanPaused);
   const lanPauseReason = readSameWifiPauseReason(host.known ? host.value.lanPaused : undefined);
-  const stayOn = stayOnForDisplay(answer);
   const waiting = busy || noAnswer;
   const step = answer?.route?.step ?? null;
   const retryRevision = answer?.route?.status === "down" ? answer.route.revision : null;
@@ -557,16 +595,23 @@ export function RemoteAccessSetting({
               )
             ) : view.passwordMissing || !platformConfirmed ? null : (
               <div className="grid gap-4">
-                <p className="rr-g-text-body text-muted-foreground">
-                  Choose whether to use DataConnect from your phone or with {assistantName ?? "an app"}.
-                </p>
+                {assistantName ? null : (
+                  <p className="rr-g-text-body text-muted-foreground">
+                    Choose whether to use DataConnect from your phone or with an app.
+                  </p>
+                )}
                 {view.guidance ? (
                   <p className="rr-g-text-body" role="status">
                     {view.guidance}
                   </p>
                 ) : null}
-                {ways === null ? (
-                  <BoundedLoading>
+                {waysFailed ? (
+                  <div className="rr-g-stack">
+                    <p className="rr-g-text-body" role="status">Couldn’t check how to turn on remote access.</p>
+                    <Button onClick={checkAgain} tone="outlined">{CHECK_AGAIN}</Button>
+                  </div>
+                ) : ways === null ? (
+                  assistantName ? null : <BoundedLoading>
                     <p className="rr-g-text-body text-muted-foreground" role="status">
                       Checking this computer…
                     </p>
@@ -644,15 +689,31 @@ export function RemoteAccessSetting({
             <ErrorNotice error={error} />
           </RecoveryContext.Provider>
         ) : null}
+        {technical && !error ? (
+          noAnswer ? <p role="status">{DATACONNECT_NOT_RUNNING}</p>
+            : detailsUnavailable ? <p role="status">DataConnect couldn’t read remote access details.</p>
+            : checkStatus === "checking" ? <p role="status">Checking remote access…</p>
+            : null
+        ) : null}
+        {technical && !checking && !readError && !noAnswer && exposureUnconfirmed ? (
+          <p role="status">
+            DataConnect couldn’t confirm whether a remote access address is open.{" "}
+            <a className="underline" href="/settings/remote-access">Open Remote access</a>.
+          </p>
+        ) : null}
         {technical ? (
           <Diagnostics label="Remote access details">
             <RemoteAccessFiles request={request} />
-            {Object.entries(capabilities).map(([id, observation]) => (
-              <p key={id}>
-                {technicalCapabilityLabel(id) ?? id}:{" "}
-                {observation.known ? (enumLabel(observation.value) ?? String(observation.value)) : <>Not known. Code: <code>{observation.reason}</code></>}
-              </p>
-            ))}
+            {Object.entries(capabilities).map(([id, observation]) => {
+              const label = technicalCapabilityLabel(id);
+              if (!label) return null;
+              return (
+                <p key={id}>
+                  {label}:{" "}
+                  {observation.known ? (enumLabel(observation.value) ?? String(observation.value)) : <>Not known. Code: <code>{observation.reason}</code></>}
+                </p>
+              );
+            })}
             {host.known ? (
               <>
                 <p>
@@ -691,7 +752,7 @@ export function RemoteAccessSetting({
                 </div>
               </>
             ) : (
-              <p>Not known on this install.</p>
+              <p>Remote access host settings: {host.reason === "read-failed" ? "Could not read." : "Not known on this install."}</p>
             )}
           </Diagnostics>
         ) : null}

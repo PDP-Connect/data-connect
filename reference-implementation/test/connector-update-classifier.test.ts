@@ -71,6 +71,28 @@ test("a declaration-only edit of real amazon 0.2.18 (stream label and detail, re
   assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), after), { action: "auto" });
 });
 
+test("a public listing tier change alone does not hold an update to an existing connector", () => {
+  const withTier = (tier: string) => edited("amazon-0.2.18", (m) => {
+    m.capabilities = { ...m.capabilities, public_listing: { tier } };
+  });
+  const before = withTier("supported");
+  for (const tier of ["preview", "development"]) {
+    assert.deepEqual(classifyUpdate(before, withTier(tier)), { action: "auto" });
+  }
+  assert.deepEqual(classifyUpdate(before, withTier("unrecognized-tier")), {
+    action: "hold",
+    kinds: [],
+    reason: "unknown",
+  });
+  const withOtherListingChange = withTier("development");
+  withOtherListingChange.capabilities!.public_listing = { tier: "development", other: true };
+  assert.deepEqual(classifyUpdate(before, withOtherListingChange), {
+    action: "hold",
+    kinds: [],
+    reason: "unknown",
+  });
+});
+
 test("a field added to a stream of real amazon 0.2.18 keeps every grant's access, so it installs on its own", () => {
   const after = edited("amazon-0.2.18", (m) => {
     streamAt(m, 0).schema.properties.gift_note = { type: ["string", "null"] };

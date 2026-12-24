@@ -467,12 +467,11 @@ test("records list rejects when sort and order disagree", async () => {
   });
 });
 
-test("records changes_since rejects list-only sort, count, and order params", async () => {
+test("records changes_since rejects list-only sort and count params", async () => {
   await withDb(async () => {
     for (const params of [
       { changes_since: "beginning", sort: "-received_at" },
       { changes_since: "beginning", count: "exact" },
-      { changes_since: "beginning", order: "asc" },
     ]) {
       // biome-ignore lint/performance/noAwaitInLoops: ordered setup is intentionally sequential because each iteration advances shared test state.
       await assert.rejects(

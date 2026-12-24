@@ -11,6 +11,7 @@ import {
   hasActiveBrowserSurface,
   hasAvailableBrowserSurfaceAttachment,
   hasResolvedBrowserSurfaceAssistance,
+  pendingCodeAssistance,
   requiresBrowserSurfaceAssistance,
 } from "./run-assistance.ts";
 
@@ -41,6 +42,22 @@ function event(event_type: string, data: Record<string, unknown>): SpineEvent {
     version: "1",
   };
 }
+
+test("only the current inline security-code prompt gets a code form", () => {
+  const requested = event("run.assistance_requested", {
+    assistance_id: "code", kind: "otp", message: "Enter the code",
+    owner_action: "provide_value", progress_posture: "blocked", response_contract: "response_required",
+  });
+  assert.equal(pendingCodeAssistance(getCurrentRunAssistance([requested]))?.id, "code");
+  const resolved = event("run.assistance_resolved", { assistance_id: "code" });
+  assert.equal(pendingCodeAssistance(getCurrentRunAssistance([requested, resolved])), null);
+  const browser = event("run.assistance_requested", { ...requested.data,
+    owner_action: "operate_attachment", attachments: [{ kind: "browser_surface" }],
+  });
+  assert.equal(pendingCodeAssistance(getCurrentRunAssistance([browser])), null);
+  const passive = event("run.assistance_requested", { ...requested.data, response_contract: "none" });
+  assert.equal(pendingCodeAssistance(getCurrentRunAssistance([passive])), null);
+});
 
 test("stored legacy sign-in instructions hide private values and email addresses", () => {
   const current = getCurrentRunAssistance([

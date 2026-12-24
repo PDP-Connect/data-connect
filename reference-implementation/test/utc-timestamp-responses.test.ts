@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 
 import { issueOwnerToken } from "../server/auth.ts";
 import { getDb } from "../server/db.ts";
@@ -39,16 +40,16 @@ test("tokens.created_at leaves the client-token and owner-session APIs as the sa
   assert.equal(registration.status, 201);
   const token = await issueOwnerToken(owner.subject, { clientId });
   const freshRow = world.backend === "postgres"
-    ? (await postgresQuery<{ created_at: string }>("SELECT created_at FROM tokens WHERE token_id = $1", [token])).rows[0]
-    : getDb().prepare("SELECT created_at FROM tokens WHERE token_id = ?").get<{ created_at: string }>(token);
+    ? (await postgresQuery<{ created_at: string }>("SELECT created_at FROM tokens WHERE token_id = $1", [accessTokenIdOf(token)])).rows[0]
+    : getDb().prepare("SELECT created_at FROM tokens WHERE token_id = ?").get<{ created_at: string }>(accessTokenIdOf(token));
   assert.equal(readStoredTime(freshRow?.created_at).kind, "instant", "the issuing writer stores a zoned timestamp");
   const url = `${world.asUrl}/_ref/clients/${encodeURIComponent(clientId)}/tokens?owner=true`;
 
   for (const [stamp, expected] of timeValues) {
     if (world.backend === "postgres") {
-      await postgresQuery("UPDATE tokens SET created_at = $1 WHERE token_id = $2", [stamp, token]);
+      await postgresQuery("UPDATE tokens SET created_at = $1 WHERE token_id = $2", [stamp, accessTokenIdOf(token)]);
     } else {
-      getDb().prepare("UPDATE tokens SET created_at = ? WHERE token_id = ?").run(stamp, token);
+      getDb().prepare("UPDATE tokens SET created_at = ? WHERE token_id = ?").run(stamp, accessTokenIdOf(token));
     }
 
     const foreignTokens = await fetch(url, {

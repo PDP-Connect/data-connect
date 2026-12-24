@@ -329,6 +329,7 @@ function createStore(rows: RowBackend): AutoUpdateStateStore {
           "busy", "interrupted", "no_target", "not_installed", "registry", "release_changed",
           "source_collision", "source_identity", "unknown", "verification",
           "not_started", "not_allowed", "sync_running", "timeout",
+          "download_address_refused", "download_proxy_sign_in", "download_refused",
         ]);
         if (
           !Number.isSafeInteger(row.version) || row.version < 1 ||

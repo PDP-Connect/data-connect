@@ -1,3 +1,5 @@
+import { syntaxRefusal } from "./syntax-before-grant.ts";
+import { blobFetchUrl } from "./blob-fetch-url.ts";
 import { isThisDeviceHost } from "./this-device-host.ts";
 import { formatConnectionDisplayName } from "@pdpp/display";
 import { resolvePersistentWebPushConfig } from "./web-push-key-config.ts";
@@ -104,6 +106,7 @@ import {
   listVerifiedActiveConnectors,
   reconcileConnectorUninstalls,
 } from "./connector-install/index.ts";
+import { sealClientEventToken } from "./client-event-tokens.ts";
 import { removeConnectorActivation } from "./connector-install/activation-authority.ts";
 import { listConnectorDefinitionFacts, listConnectorDefinitionRemovals, manifestProviderIdentityGroup, removeConnectorDefinition } from "./connector-definition-store.ts";
 import { installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
@@ -149,12 +152,15 @@ import {
   getPersonalOwnerDeviceAuthorization,
   adoptLegacyCimdDocuments,
   buildPendingConsentRequestUri,
+  canDeclinePendingConsent,
   canReadPendingConsent,
   readPendingConsentForRegistration,
   configureNativeManifest,
   consumeConsentExchangeCode,
   countGrantPackagesForOwner,
+  announceGrantRevoked,
   authenticateOAuthTokenClient,
+  oauthClientMustAuthenticate,
   createCimdDocument,
   createConsentExchangeCode,
   createHostedMcpGrantPackage,
@@ -162,7 +168,9 @@ import {
   deleteRegisteredClient,
   connectorDeclarationDigest,
   exchangeGrantScopedDeviceCode,
+  approveLifecycleRecovery,
   exchangeOAuthAuthorizationCode,
+  readPendingLifecycleRecovery,
   exchangeOAuthRefreshToken,
   getAcceptedDeclarationDigest,
   getCimdDocument,
@@ -173,11 +181,13 @@ import {
   getGrantPackageForOwner,
   getManifestForStorageBinding,
   introspect,
+  introspectPackageMembers,
   issueOAuthAuthorizationCodeForDeviceCode,
   pendingOAuthReturnHost,
   readDeniedOAuthResponse,
   issueOAuthAuthorizationCodeForPackageDeviceCode,
   listActiveTokensForOwnerClient,
+  listCimdDocumentClientIds,
   listCimdDocuments,
   listGrantPackagesForOwner,
   listOwnerIssuedClients,
@@ -185,6 +195,7 @@ import {
   normalizeConnectorManifestForStorage,
   registerConnector,
   registerDynamicClient,
+  readSourceDeclarationForOwner,
   requireGrantContractAgainstManifest,
   requireResolvedPersistedGrantState,
   resolveOAuthClient,
@@ -193,6 +204,7 @@ import {
   revokeGrant,
   revokeGrantPackage,
   revokeOwnerClientTokenByPublicId,
+  claimPushedAuthorizationRequest,
   seedPreRegisteredClients,
   stageOAuthAuthorizationCodeRequest,
   updateRegisteredClientName,
@@ -237,7 +249,7 @@ import {
   setConnectorSummaryReconcileObservationSink,
 } from "./connector-summary-read-model.ts";
 import { createConnectorSummaryReconcileObservationSink } from "./connector-summary-reconcile-observability.ts";
-import { closeDb, getDb, initDb } from "./db.ts";
+import { closeDb, flushSqliteCommits, getDb, initDb } from "./db.ts";
 import {
   collectDeploymentDiagnostics,
   probeDiskHeadroom,
@@ -258,9 +270,9 @@ import {
   buildConnectorSchemaItem,
   buildStreamMetadataEntry,
   getConnectorFreshnessEvidence,
-  getStreamFreshnessEvidenceByStream,
-  listSubjectVisibleStreamSummaries,
+  listOwnerStreamInstanceIds,
 } from "./connector-schema-builder.ts";
+import { grantReadScope, readRsFreshness } from "./rs-freshness.ts";
 import {
   encodeHostedMcpSelection,
   encodeHostedMcpStreamSelection,
@@ -310,6 +322,7 @@ import {
 } from "./metadata.ts";
 import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts";
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import { endLeaverAccess } from "./people-leave-access.ts";
 import {
   type PersonScope,
   personScopeFromBearer,
@@ -320,6 +333,7 @@ import {
   personScopeForConnectionOwner,
   detachFromRequest,
   systemScope,
+  ownPersonScope,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
 import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, isMintedReadAuthority, openInstanceSession, ownDataOwner, readAuthorityMiddleware, readOpenPersonRole, resolveReadAuthority } from "./read-authority.ts";
@@ -354,7 +368,9 @@ import {
 } from "./reachability-contract.ts";
 import { createPackageRsClient, createRsClient } from "./package-rs-client.ts";
 import { reconcilePolyfillManifests } from "./polyfill-manifest-reconcile.ts";
+import { markAllRenamedRecords } from "./records-renamed-notice.ts";
 import { postgresPersistContentAddressedBlob } from "./postgres-records.ts";
+import { ownerDeleteHoldsKey } from "./record-erasure.ts";
 import {
   closePostgresStorage,
   collectPhysicalFootprint,
@@ -464,6 +480,10 @@ import { mountAsConsent } from "./routes/as-consent.ts";
 import { createConsentSourceNameLookup, type ConsentPickerCapabilities } from "./routes/as-consent-ui-helpers.ts";
 import { mountAsDcr } from "./routes/as-dcr.ts";
 import { mountAsDeviceUi } from "./routes/as-device-ui.ts";
+import { grantLifecycleDependencies } from "./stores/grant-lifecycle-operation.ts";
+import { mountAsGrantLifecycle } from "./routes/as-grant-lifecycle.ts";
+import { mountAsTokenRevocation } from "./routes/as-token-revocation.ts";
+import { revokePresentedToken } from "./stores/token-revocation.ts";
 import { buildApplyGrantRevokeSideEffects, mountAsGrantRevoke } from "./routes/as-grant-revoke.ts";
 import { mountAsDeviceAuthorization, mountAsIntrospect, mountAsToken } from "./routes/as-oauth.ts";
 import { mountAsPar } from "./routes/as-par.ts";
@@ -595,7 +615,6 @@ import {
   mountRefGrantPackagesCumulative,
   mountRefGrantPackagesGet,
   mountRefGrantPackagesList,
-  mountRefGrantPackagesRevoke,
 } from "./routes/ref-grants.ts";
 import {
   type ManualUploadDraftSourceBinding,
@@ -624,8 +643,12 @@ import { mountRefRunObservations } from "./routes/ref-run-observations.ts";
 import { mountRefRunStatus } from "./routes/ref-run-status.ts";
 import { mountRefGrants, mountRefRuns, mountRefTraces } from "./routes/ref-spine-correlations.ts";
 import { mountRefAppHistory } from "./routes/ref-app-history.ts";
+import { mountRefLifecycleTokenDisable } from "./routes/ref-lifecycle-token-disable.ts";
+import { disableLifecycleTokenForOwner, disableLifecycleTokensOfGrant, readOwnerGrantLifecycles } from "./stores/grant-lifecycle-storage.ts";
 import { mountRefSyncHistory } from "./routes/ref-sync-history.ts";
+import { mountRefAccessEndings } from "./routes/ref-access-endings.ts";
 import { mountRefAppAccess } from "./routes/ref-app-access.ts";
+import { listOwnerGrantsForEnding } from "./stores/owner-ending-storage.ts";
 import { mountRefGrantTimeline, mountRefRunTimeline, mountRefTraceTimeline } from "./routes/ref-spine-timelines.ts";
 import { mountRefStaticSecretCredentialCapture } from "./routes/ref-static-secret-credentials.ts";
 import {
@@ -689,6 +712,7 @@ import {
 import { describeErrorForLog, pairwiseBindingLogHooks, writePairwiseDiagnostic } from "./pairwise-as-logging.ts";
 import { awaitStartCleanup, createStartOwner, type StartOwner } from "./start-cancellation.ts";
 import {
+  alignPairwiseAuthorityVersionsWithCurrent,
   describePairwiseIssuerMismatch,
   PairwiseAsIdentityContextSlot,
   resolvePairwiseDeploymentIssuer,
@@ -698,6 +722,7 @@ import { requireSourceDeclaration } from "./source-declaration.ts";
 import type { AcceptedSourceDeclarationRevisionStore } from "./source-declaration-trust/revision-store.ts";
 import {
   enforceSourceReadRequest,
+  projectPackageIntrospectionWireContext,
   projectSourceIntrospectionWireContext,
   SourceIntrospectionContextError,
 } from "./source-introspection-context.ts";
@@ -819,11 +844,13 @@ interface ResLike {
   getHeader: (name: string) => unknown;
   json: (body: unknown) => ResLike;
   locals?: Record<string, unknown>;
+  log?: { error?: (fields: Record<string, unknown>, message: string) => void };
   raw?: {
     on?: (...args: unknown[]) => void;
     off?: (...args: unknown[]) => void;
     removeListener?: (...args: unknown[]) => void;
   };
+  readonly requestPath?: string;
   send?: (body?: unknown) => ResLike;
   setHeader: (name: string, value: unknown) => ResLike | undefined;
   status: (code: number) => ResLike;
@@ -1323,7 +1350,7 @@ const DB_PATH = process.env.PDPP_DB_PATH || process.env.DB_PATH || ":memory:";
 // carries the product name.
 const PDPP_PROVIDER_NAME =
   process.env.PDPP_INSTANCE_NAME || process.env.PDPP_PROVIDER_NAME || DATACONNECT_PRODUCT_IDENTITY.name;
-const PDPP_PROVIDER_CONNECT_VERSION = process.env.PDPP_PROVIDER_CONNECT_VERSION || "draft-2026-04-16";
+const PDPP_PROVIDER_CONNECT_VERSION = process.env.PDPP_PROVIDER_CONNECT_VERSION || "0.1";
 const PDPP_ENABLE_DYNAMIC_CLIENT_REGISTRATION = process.env.PDPP_ENABLE_DYNAMIC_CLIENT_REGISTRATION !== "0";
 const PDPP_DCR_INITIAL_ACCESS_TOKENS = (process.env.PDPP_DCR_INITIAL_ACCESS_TOKENS || "")
   .split(",")
@@ -2005,13 +2032,55 @@ async function ensureReferenceConnectorCatalogEntry(
   exec(referenceQueries.authConnectorsInsertIfAbsent, [connectorKey, JSON.stringify(manifest), nowIso()]);
 }
 
+/** The first places in the code an error passed through, without its message. */
+function codeLocations(err: Error): string[] {
+  return (err.stack ?? "")
+    .split("\n")
+    .filter((line) => STACK_FRAME.test(line))
+    .slice(0, 5)
+    .map((line) => line.trim());
+}
+
+const STACK_FRAME = /^\s+at .*:\d+:\d+\)?$/u;
+/** This server's own error codes, as opposed to a driver's (`42P01`, `SQLITE_ERROR`, `ECONNREFUSED`). */
+const OWN_ERROR_CODE = /^[a-z][a-z0-9_.]*$/u;
+
+/** The routes that answer only the owner and the console; no app's token opens them. */
+const OWNER_ROUTE = /^\/(?:_ref|v1\/owner)\//u;
+
+/** An error this server wrote in its own words: no code of a driver's, and not a fault the language raised. */
+function isOwnSentence(err: ApiError): boolean {
+  return err.code === undefined && Object.getPrototypeOf(err) === Error.prototype;
+}
+
+/**
+ * What the caller is told about an error. An error this server did not raise as an answer (a storage driver's, a bug's)
+ * can name tables or quote stored values, so the caller gets Core's `api_error` and the request id, and the operator's
+ * log gets the error's class, its code and where it was thrown, under the same id. The owner also gets the text of an
+ * error this server wrote itself ("Connector is not installed."), because it says what to do next.
+ */
+function answerOf(res: ResLike, err: ApiError): { code: string; message: string; status: number } {
+  const own = typeof err.code === "string" && OWN_ERROR_CODE.test(err.code) ? err.code : undefined;
+  const status = (own && codeToStatus[own]) || 500;
+  if (status === 500) {
+    res.log?.error?.(
+      { ...describeErrorForLog(err), request_id: ensureRequestId(res), thrownAt: codeLocations(err) },
+      "request failed"
+    );
+  }
+  if (own) return { code: own, message: err.message, status };
+  const forOwner = OWNER_ROUTE.test(res.requestPath ?? "") && isOwnSentence(err);
+  return { code: "api_error", message: forOwner ? err.message : INTERNAL_ERROR_MESSAGE, status };
+}
+
+const INTERNAL_ERROR_MESSAGE = "The server could not complete the request.";
+
 function handleError(res: ResLike, error: Error) {
   const err = error as ApiError;
-  const code = err.code || "api_error";
-  const status = codeToStatus[code] || 500;
   if (err.request_id) {
     res.setHeader("Request-Id", err.request_id);
   }
+  const { code, message, status } = answerOf(res, err);
   if (err.trace_id) {
     setReferenceTraceId(res, err.trace_id);
   }
@@ -2026,7 +2095,7 @@ function handleError(res: ResLike, error: Error) {
     extras.active_run_id = err.active_run_id;
   }
   Object.assign(extras, recoveryAdmissionExtrasForWire(err), connectorNotInstalledExtrasForWire(err));
-  pdppError(res, status, code, err.message, err.param || null, extras);
+  pdppError(res, status, code, message, err.param || null, extras);
 }
 
 function createRequestAbortSignal(req: ReqLike | null | undefined, message: string) {
@@ -2135,7 +2204,7 @@ function validateRequestedQueryFieldParams(
   requestParams: Record<string, unknown>,
   manifestStream: { schema?: { properties?: Record<string, unknown> } } | null | undefined,
   readableFields: readonly string[] = [],
-  grantFields?: readonly string[]
+  grant?: { readonly fields: readonly string[]; readonly dropped: "omit" | "serve" }
 ): unknown[] {
   if (requestParams.fields !== null && requestParams.fields !== undefined) {
     const normalizedFields = normalizeFieldListParam(requestParams.fields);
@@ -2148,11 +2217,14 @@ function validateRequestedQueryFieldParams(
   }
 
   const allowedFields = new Set(Object.keys(manifestStream?.schema?.properties || {}));
-  const warnings = grantFields ? omitUnavailableGrantedFields(requestParams, allowedFields, grantFields) : [];
+  // A field the grant holds stays readable when the stream stops declaring it (Core: never re-validate a grant against
+  // the current declaration). A frozen 0.2.0 grant omits it with a warning instead.
+  const omits = grant?.dropped === "omit";
+  const warnings = omits ? omitUnavailableGrantedFields(requestParams, allowedFields, grant.fields) : [];
 
-  if (allowedFields.size && Array.isArray(requestParams.fields)) {
+  if (manifestStream && Array.isArray(requestParams.fields)) {
     const unknownFields = (requestParams.fields as string[]).filter(
-      (field: string) => !allowedFields.has(field) && !grantFields?.includes(field)
+      (field: string) => !allowedFields.has(field) && !grant?.fields.includes(field)
     );
     if (unknownFields.length) {
       const err = new Error(unknownFieldMessage(unknownFields, readableFields)) as Error & { code: string };
@@ -2161,7 +2233,7 @@ function validateRequestedQueryFieldParams(
     }
   }
 
-  if (allowedFields.size && !grantFields && requestParams.filter && typeof requestParams.filter === "object") {
+  if (allowedFields.size && !omits && requestParams.filter && typeof requestParams.filter === "object") {
     const unknownFilterFields = Object.keys(requestParams.filter).filter((field: string) => !allowedFields.has(field));
     if (unknownFilterFields.length) {
       const err = new Error(unknownFieldMessage(unknownFilterFields, readableFields)) as Error & { code: string };
@@ -2319,8 +2391,7 @@ async function rejectQuery(
     setReferenceTraceId(res, context.traceId);
   }
   await emitQueryRejected(context, req, err);
-  const code = err.code || "api_error";
-  const status = codeToStatus[code] || 500;
+  const { code, message, status } = answerOf(res, err);
   const extras: Record<string, unknown> = {};
   if (Array.isArray(err.available_connections)) {
     extras.available_connections = err.available_connections;
@@ -2328,7 +2399,7 @@ async function rejectQuery(
   if (typeof err.retry_with === "string") {
     extras.retry_with = err.retry_with;
   }
-  return pdppError(res, status, code, err.message, param || err.param || null, extras);
+  return pdppError(res, status, code, message, param || err.param || null, extras);
 }
 
 function buildStateContext(
@@ -2417,7 +2488,8 @@ async function rejectState(res: ResLike, req: ReqLike, context: StateContext, er
       message: err.message,
     },
   });
-  return pdppError(res, status, code, err.message);
+  const answer = answerOf(res, err);
+  return pdppError(res, answer.status, answer.code, answer.message);
 }
 
 function buildMutationContext(
@@ -2520,7 +2592,8 @@ async function rejectMutation(res: ResLike, req: ReqLike, context: MutationConte
       message: err.message,
     },
   });
-  return pdppError(res, status, code, err.message);
+  const answer = answerOf(res, err);
+  return pdppError(res, answer.status, answer.code, answer.message);
 }
 
 // ─── Auth middleware ─────────────────────────────────────────────────────────
@@ -2556,6 +2629,19 @@ async function requireTokenWithIntrospection(
       // explicit instance handles). The token stays valid, so no
       // invalid_token challenge.
       const denial = grantDenialForContextError(error.code, req.params.stream, requestedConnection);
+      // Syntax comes first (Core "Query model"): a malformed request is 400 whether or not the stream is granted.
+      const malformed = denial ? syntaxRefusal((res as { locals?: Record<string, unknown> }).locals, info) : null;
+      if (malformed) {
+        if (info.trace_id) {
+          setReferenceTraceId(res, info.trace_id);
+        }
+        await emitAuthGateQueryRejection(req, res, info, {
+          code: malformed.code,
+          message: malformed.message,
+          sourceDescriptor: buildClientSourceDescriptor(info),
+        });
+        return pdppError(res, 400, malformed.code, malformed.message, malformed.param);
+      }
       if (denial) {
         if (info.trace_id) {
           setReferenceTraceId(res, info.trace_id);
@@ -2572,9 +2658,18 @@ async function requireTokenWithIntrospection(
     }
   }
   if (!info.active) {
-    setProtectedResourceMetadataChallenge(res, { tokenRejected: true });
+    const invalidGrant = info.inactive_reason === "grant_invalid";
+    const unsupportedGrantVersion = info.inactive_reason === "unsupported_grant_version";
+    if (!invalidGrant && !unsupportedGrantVersion) {
+      setProtectedResourceMetadataChallenge(res, { tokenRejected: true });
+    }
     if (info.trace_id) {
       setReferenceTraceId(res, info.trace_id);
+    }
+    if (unsupportedGrantVersion) {
+      const message = "The grant version is not supported by this server";
+      await emitAuthGateQueryRejection(req, res, info, { code: "unsupported_version", message, status: 400 });
+      return pdppError(res, 400, "unsupported_version", message);
     }
     const gateErrMsg =
       info.inactive_reason === "grant_revoked"
@@ -2585,13 +2680,15 @@ async function requireTokenWithIntrospection(
           : // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
             info.inactive_reason === "grant_invalid"
             ? "Grant is malformed or no longer valid"
-            : "Invalid or expired token";
+            : // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
+              info.inactive_reason === "authorization_state.unsupported_legacy_shape"
+              ? "Fresh consent is required"
+              : "Invalid or expired token";
     await emitAuthGateQueryRejection(req, res, info, {
       code: info.inactive_reason || "authentication_error",
       message: gateErrMsg,
-      // The token is rejected, so the recorded status is the 401 sent below
-      // even where the internal code (grant_invalid) maps to 403.
-      status: 401,
+      // A malformed grant is a 403 permission refusal; other inactive tokens are 401.
+      status: invalidGrant ? 403 : 401,
     });
     if (info.inactive_reason === "grant_revoked") {
       return pdppError(res, 401, "grant_revoked", "Grant has been revoked");
@@ -2599,11 +2696,8 @@ async function requireTokenWithIntrospection(
     if (info.inactive_reason === "grant_expired") {
       return pdppError(res, 401, "grant_expired", "Grant has expired");
     }
-    if (info.inactive_reason === "grant_invalid") {
-      return pdppError(res, 401, "authentication_error", "Invalid or expired token");
-    }
-    if (info.inactive_reason?.startsWith("context.")) {
-      return pdppError(res, 401, info.inactive_reason, "Token introspection failed closed");
+    if (invalidGrant) {
+      return pdppError(res, 403, "grant_invalid", gateErrMsg);
     }
     if (info.inactive_reason === "authorization_state.unsupported_legacy_shape") {
       return pdppError(res, 401, info.inactive_reason, "Fresh consent is required");
@@ -2689,6 +2783,52 @@ function requireOwner(req: ReqLike, res: ResLike, next: () => void) {
 function requireClient(req: ReqLike, res: ResLike, next: () => void) {
   if (req.tokenInfo?.pdpp_token_kind !== "client") {
     return pdppError(res, 403, "permission_error", "Client token required");
+  }
+  next();
+}
+
+const CORE_VERSION_REFUSAL_LOCAL = "pdpp.coreVersionRefusal";
+const CORE_API_VERSION = "0.1";
+// RFC 9110 5.6.2 token: Core's PDPP-Version value must be one.
+const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+// First half of Core version negotiation, run before authentication. A
+// supported or absent version selects 0.1 and tags every later response,
+// including the 401. An unsupported or invalid one selects nothing; it is
+// parked on res.locals for rejectUnsupportedCoreVersion, because Core says
+// version validation does not override the authentication requirements.
+function negotiateCoreVersion(req: ReqLike, res: ResLike, next: () => void) {
+  // The answer is one person's data for one token and one version, so no cache may keep it for a later request.
+  res.setHeader("Cache-Control", "private, no-store");
+  const requestedVersion = req.headers?.["pdpp-version"];
+  // Core: `0.1.0`, `v0.1` and the earlier date `2026-04-06` are not aliases
+  // for `0.1`, so they are refused like any other unsupported identifier.
+  if (requestedVersion === undefined || requestedVersion === CORE_API_VERSION) {
+    res.setHeader("PDPP-Version", CORE_API_VERSION);
+    return next();
+  }
+  if (res.locals) {
+    // An empty, quoted, listed or repeated field is not one HTTP token:
+    // invalid_request. Any other token names a contract this RS lacks.
+    res.locals[CORE_VERSION_REFUSAL_LOCAL] = HTTP_TOKEN.test(String(requestedVersion))
+      ? {
+          code: "unsupported_version",
+          message: `PDPP-Version '${requestedVersion}' is not supported. Send ${CORE_API_VERSION}, or omit the header.`,
+        }
+      : {
+          code: "invalid_request",
+          message: "PDPP-Version must be one HTTP token naming a supported contract.",
+        };
+  }
+  next();
+}
+
+// Second half, run after the route's authentication middleware: only a
+// request that is otherwise admissible reaches the version-field 400.
+function rejectUnsupportedCoreVersion(_req: ReqLike, res: ResLike, next: () => void) {
+  const refusal = res.locals?.[CORE_VERSION_REFUSAL_LOCAL] as { code: string; message: string } | undefined;
+  if (refusal) {
+    return pdppError(res, 400, refusal.code, refusal.message, "PDPP-Version");
   }
   next();
 }
@@ -4042,14 +4182,19 @@ async function resolveGrantManifest(tokenInfo: TokenInfo | null | undefined, opt
     const errMsg = `Unknown source: ${source?.id || storageBinding?.connector_id || "unknown"}`;
     throw Object.assign(new Error(errMsg), { code: "not_found" });
   }
-  requireGrantContractAgainstManifest(
-    tokenInfo?.grant ? (tokenInfo.grant as Record<string, unknown>) : undefined,
-    manifest
-  );
+  try {
+    requireGrantContractAgainstManifest(
+      tokenInfo?.grant ? (tokenInfo.grant as Record<string, unknown>) : undefined,
+      manifest
+    );
+  } catch (error: unknown) {
+    if ((error as { code?: unknown } | null)?.code === "grant_invalid") throw buildGrantInvalidError();
+    throw error;
+  }
   return { manifest, source, storageBinding };
 }
 
-async function resolveRegisteredConnectorManifest(connectorId: string) {
+async function findRegisteredConnectorManifest(connectorId: string) {
   // The installed signed artifact is the production source of truth. Core may
   // skip manifest-table persistence, so OAuth and other routes must resolve
   // its active, integrity-checked manifest before falling back to the table.
@@ -4057,7 +4202,11 @@ async function resolveRegisteredConnectorManifest(connectorId: string) {
   if (activeInstall.status === "active") {
     return activeInstall.record.manifest;
   }
-  const manifest = await getConnectorManifest(connectorId);
+  return getConnectorManifest(connectorId);
+}
+
+async function resolveRegisteredConnectorManifest(connectorId: string) {
+  const manifest = await findRegisteredConnectorManifest(connectorId);
   if (!manifest) {
     throw Object.assign(new Error(`Unknown connector: ${connectorId}`), {
       code: "not_found",
@@ -4226,7 +4375,7 @@ export async function resolveGrantScopedStateGrant(connectorId: string, grantId:
                 client_id AS grant_client_id,
                 access_mode AS grant_access_mode,
                 expires_at AS grant_expires_at,
-                grant_json::text AS grant_json,
+                grant_json::text AS grant_json, grant_digest,
                 storage_binding_json::text AS storage_binding_json,
                 trace_id, scenario_id
          FROM grants
@@ -4320,7 +4469,11 @@ interface DecorateBlobRefOptions {
 
 type MaybeAsync<T> = T | Promise<T>;
 
-function decorateBlobRefValue(blobRef: unknown, options: DecorateBlobRefOptions = {}): MaybeAsync<unknown> {
+function decorateBlobRefValue(
+  blobRef: unknown,
+  options: DecorateBlobRefOptions = {},
+  instanceId: string | null = null
+): MaybeAsync<unknown> {
   if (!blobRef || typeof blobRef !== "object") {
     return blobRef;
   }
@@ -4331,7 +4484,7 @@ function decorateBlobRefValue(blobRef: unknown, options: DecorateBlobRefOptions 
   const blobId = ref.blob_id;
   const decorated: Record<string, unknown> = {
     ...ref,
-    fetch_url: `/v1/blobs/${encodeURIComponent(blobId)}`,
+    fetch_url: blobFetchUrl(blobId, instanceId),
   };
   if (!options.withBlobSize) {
     return decorated;
@@ -4345,25 +4498,41 @@ function decorateBlobRefValue(blobRef: unknown, options: DecorateBlobRefOptions 
   });
 }
 
-function decorateRecordBlobRefs(record: unknown, options: DecorateBlobRefOptions = {}): MaybeAsync<unknown> {
+/** The stored id of the instance a record row belongs to. The client projection turns it into the app's handle. */
+function recordInstanceId(rec: Record<string, unknown>): string | null {
+  for (const key of ["connection_id", "connector_instance_id", "instance_id"]) {
+    const value = rec[key];
+    if (typeof value === "string" && value.length > 0) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function decorateRecordBlobRefs(
+  record: unknown,
+  options: DecorateBlobRefOptions = {},
+  inheritedInstanceId: string | null = null
+): MaybeAsync<unknown> {
   if (!record || typeof record !== "object") {
     return record;
   }
   const rec = record as Record<string, unknown>;
+  const instanceId = recordInstanceId(rec) ?? inheritedInstanceId;
   const next: Record<string, unknown> = { ...rec };
   if (rec.data && typeof rec.data === "object" && !Array.isArray(rec.data)) {
     const data = rec.data as Record<string, unknown>;
     if (data.blob_ref) {
-      const decoratedRef = decorateBlobRefValue(data.blob_ref, options);
+      const decoratedRef = decorateBlobRefValue(data.blob_ref, options, instanceId);
       if (decoratedRef instanceof Promise) {
         const withData = decoratedRef.then((blob_ref) => ({ ...data, blob_ref }));
-        return withData.then((decoratedData) => decorateRecordExpanded(rec, next, decoratedData, options));
+        return withData.then((decoratedData) => decorateRecordExpanded(rec, next, decoratedData, options, instanceId));
       }
       next.data = { ...data, blob_ref: decoratedRef };
-      return decorateRecordExpanded(rec, next, next.data, options);
+      return decorateRecordExpanded(rec, next, next.data, options, instanceId);
     }
   }
-  return decorateRecordExpanded(rec, next, next.data, options);
+  return decorateRecordExpanded(rec, next, next.data, options, instanceId);
 }
 
 /**
@@ -4377,7 +4546,8 @@ function decorateRecordExpanded(
   rec: Record<string, unknown>,
   next: Record<string, unknown>,
   resolvedData: unknown,
-  options: DecorateBlobRefOptions
+  options: DecorateBlobRefOptions,
+  instanceId: string | null
 ): MaybeAsync<unknown> {
   next.data = resolvedData;
   if (!(rec.expanded && typeof rec.expanded === "object" && !Array.isArray(rec.expanded))) {
@@ -4386,13 +4556,13 @@ function decorateRecordExpanded(
   const entries = Object.entries(rec.expanded as Record<string, unknown>).map(([name, value]) => {
     if (value && typeof value === "object" && Array.isArray((value as Record<string, unknown>).data)) {
       const v = value as Record<string, unknown>;
-      const decoratedItems = (v.data as unknown[]).map((item) => decorateRecordBlobRefs(item, options));
+      const decoratedItems = (v.data as unknown[]).map((item) => decorateRecordBlobRefs(item, options, instanceId));
       if (decoratedItems.some((item) => item instanceof Promise)) {
         return Promise.all(decoratedItems).then((data) => [name, { ...v, data }] as const);
       }
       return [name, { ...v, data: decoratedItems }] as const;
     }
-    const decorated = decorateRecordBlobRefs(value, options);
+    const decorated = decorateRecordBlobRefs(value, options, instanceId);
     if (decorated instanceof Promise) {
       return decorated.then((resolved) => [name, resolved] as const);
     }
@@ -4477,15 +4647,14 @@ function buildNextLink(
     return null;
   }
 
-  // Strip cursor/changes_since from the original request before re-stamping
-  // so a relayed link replaces the previous cursor instead of compounding.
+  // The link replaces the cursor of the original request. It keeps that request's `changes_since`: a page cursor
+  // is good only with the one its session began with (Core "List records").
   const reqUrl = (req as Record<string, unknown> | undefined)?.url;
   const rawUrl = typeof reqUrl === "string" && reqUrl ? reqUrl : path;
   const queryStart = rawUrl.indexOf("?");
   const queryPart = queryStart >= 0 ? rawUrl.slice(queryStart + 1) : "";
   const sanitized = new URLSearchParams(queryPart);
   sanitized.delete("cursor");
-  sanitized.delete("changes_since");
   if (nextCursor) {
     sanitized.set("cursor", nextCursor);
   }
@@ -4640,6 +4809,14 @@ async function persistContentAddressedBlobWithinFence({
     // transaction as the insert below, mirroring the Postgres arm's
     // in-transaction call.
     assertSqliteConnectorInstanceWritableWithinTransaction(connectorInstanceId);
+    // A file for a record the owner deleted is not stored; the upload is answered as if it were, so the sync goes on.
+    const held = getOne<{ deleted: number; erased_kept_fields: string | null }>(
+      referenceQueries.recordsIngestGetCurrentRecordState,
+      [connectorInstanceId, stream, recordKey]
+    );
+    if (ownerDeleteHoldsKey(held)) {
+      return { mime_type: mimeType, size_bytes: sizeBytes };
+    }
     const blobResult = exec(referenceQueries.blobsInsertBlob, [
       blobId,
       connectorId,
@@ -4689,18 +4866,20 @@ async function persistContentAddressedBlobWithinFence({
   };
 }
 
+/**
+ * The `freshness` array of one stream's metadata (Core, "Freshness metadata"): one entry for each instance the
+ * token's scope covers for the stream. A client token's entries are its grant's instances (stored ids here; the
+ * client projection turns them into the app's handles) and carry no failure time; an owner token's entries are the
+ * instances of the stream in the owner's scope. Null when the scope names no instance.
+ */
 async function getVisibleStreamFreshness({
   tokenInfo,
-  source,
   storageBinding,
   stream,
-  manifest,
 }: {
   tokenInfo: TokenInfo | null | undefined;
-  source: { kind?: string; id?: string } | null | undefined;
   storageBinding: StorageBinding;
   stream: string;
-  manifest: Record<string, unknown>;
 }) {
   const grant =
     tokenInfo?.pdpp_token_kind === "owner"
@@ -4712,26 +4891,20 @@ async function getVisibleStreamFreshness({
       code: "grant_stream_not_allowed",
     }) as unknown as ApiError;
   }
-  const summaries = await listSubjectVisibleStreamSummaries({
-    grant: grant
-      ? {
-          ...grant,
-          streams: grantStreams.filter((entry) => entry.name === stream),
-        }
-      : null,
-    manifest,
-    person: personScopeFromBearer(tokenInfo),
-    source,
-    storageBinding,
-  });
-  const summary = summaries.find((entry) => entry.name === stream);
-  const freshnessFor = await getStreamFreshnessEvidenceByStream({
-    grant: grant ? { ...grant, streams: grantStreams.filter((entry) => entry.name === stream) } : null,
-    manifest,
-    person: personScopeFromBearer(tokenInfo),
-    storageBinding,
-  });
-  return buildConnectorAwareFreshness(freshnessFor(stream), (summary?.last_updated as string | null | undefined) || null);
+  const person = personScopeFromBearer(tokenInfo);
+  const connectorId = (storageBinding as { connector_id?: string | null } | null | undefined)?.connector_id ?? null;
+  if (grant) {
+    const entry = grantStreams.find((candidate) => candidate.name === stream);
+    const granted = entry?.instance_ids;
+    const instanceIds = Array.isArray(granted) ? (granted as string[]) : [];
+    return instanceIds.length === 0
+      ? null
+      : readRsFreshness({ audience: "client", connectorId, instanceIds, person, stream: grantReadScope(stream, entry) });
+  }
+  const instanceIds = await listOwnerStreamInstanceIds({ person, storageBinding, streamName: stream });
+  return instanceIds.length === 0
+    ? null
+    : readRsFreshness({ audience: "owner", connectorId, instanceIds, person, stream: { name: stream } });
 }
 
 // ─── AS App ─────────────────────────────────────────────────────────────────
@@ -4932,6 +5105,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
     ...(opts.logger === null ? {} : { logger: opts.logger }),
     ...(testStartupPhaseProfilingEnabled() ? { __startupProfileNameForTest: "as" as const } : {}),
   });
+  // An ended access, a delete request, a used code or a new token is on the disk before the reply that confirms it
+  // (Core, Lifecycle durability). Reads and introspection confirm nothing new, so they don't wait.
+  app.fastify.addHook("onSend", async (request) => {
+    if (request.method !== "GET" && request.method !== "HEAD" && request.routeOptions.url !== "/introspect") {
+      await flushSqliteCommits();
+    }
+  });
   const reachabilityContract = opts.reachabilityContract ?? parseReachabilityContract();
   const hosted = opts.ownerExposurePosture?.hosted ?? reachabilityContractIsHosted(reachabilityContract);
   const publishedOrigins = resolvePublishedOrigins(opts);
@@ -5020,6 +5200,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     ...(opts.onPersonAccessChanged ? { onPersonAccessChanged: opts.onPersonAccessChanged } : {}),
     onPersonAdminAccessLost: async (subjectId) => { await localPlayground?.releaseLocalAdmin(subjectId); },
     providerName,
+    endLeaverAccess,
     // Same resolver as OAuth metadata: PDPP_REFERENCE_ORIGIN on a hosted server,
     // otherwise the configured public URL, then the request.
     resolvePublicOrigin: (req) =>
@@ -5392,7 +5573,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
               purpose_code: "https://pdpp.dev/purpose/personal_assistant",
               purpose_description: "Delegate scoped personal data access to a local PDPP CLI client.",
               source: configuredSource,
-              streams: [{ name: "*" }],
+              streams: [{ fields: ["*"], name: "*" }],
               type: "https://pdpp.dev/data-access",
             },
           ],
@@ -5466,12 +5647,20 @@ export function buildAsApp(opts: ServerOpts = {}) {
 
   // DCR register/delete routes — extracted to routes/as-dcr.ts per
   // openspec/changes/split-reference-server-by-route-family.
+  // For the app removals below: what one ended grant triggers, as when the owner ends access directly.
+  const applyEndedGrantSideEffects = buildApplyGrantRevokeSideEffects({
+    getDeliveryWorker: () => ({ tick: () => getDefaultDeliveryWorker().tick().then(() => undefined) }),
+    getStore: getDefaultClientEventSubscriptionStore,
+  });
+  const warnOnAccessEnding = (err: unknown, message: string) => app.fastify.log.warn({ err }, message);
+  const removalHooks = { applyRevokeSideEffects: applyEndedGrantSideEffects, warn: warnOnAccessEnding };
+
   mountAsDcr(app, {
     createTraceContext,
     dcrEnabled: dynamicClientRegistrationEnabled,
-    deleteRegisteredClient: deleteRegisteredClient as unknown as Parameters<
-      typeof mountAsDcr
-    >[1]["deleteRegisteredClient"],
+    deleteRegisteredClient: (async (clientId: string, context: Parameters<typeof deleteRegisteredClient>[1]) => {
+      await deleteRegisteredClient(clientId, { ...context, ...removalHooks });
+    }) as unknown as Parameters<typeof mountAsDcr>[1]["deleteRegisteredClient"],
     emitSpineEvent: emitSpineEvent as unknown as Parameters<typeof mountAsDcr>[1]["emitSpineEvent"],
     oauthError: (res, status, code, message) => oauthError(res as ResLike, status, code, message),
     ownerPersonScope: ownerPersonScope as unknown as Parameters<typeof mountAsDcr>[1]["ownerPersonScope"],
@@ -5614,6 +5803,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     stageOAuthAuthorizationCodeRequest: stageOAuthAuthorizationCodeRequest as unknown as Parameters<
       typeof mountAsAuthorize
     >[1]["stageOAuthAuthorizationCodeRequest"],
+    claimPushedAuthorizationRequest,
   });
   // POST /oauth/device_authorization and POST /oauth/token extracted to
   // `server/routes/as-oauth.ts` per OpenSpec change
@@ -5700,11 +5890,17 @@ export function buildAsApp(opts: ServerOpts = {}) {
       exchangeOAuthAuthorizationCode({
         ...args,
         ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
+        ...(opts.pairwiseBindingProducer
+          ? { projectClientGrant: (info) => opts.pairwiseBindingProducer?.clientGrant(info) ?? Promise.resolve(null) }
+          : {}),
       }),
     exchangeOAuthRefreshToken: (args: Parameters<typeof exchangeOAuthRefreshToken>[0]) =>
       exchangeOAuthRefreshToken({
         ...args,
         ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
+        ...(opts.pairwiseBindingProducer
+          ? { projectClientGrant: (info) => opts.pairwiseBindingProducer?.clientGrant(info) ?? Promise.resolve(null) }
+          : {}),
       }),
     oauthError,
     resolveBaseUrl: (req: unknown) => {
@@ -5731,6 +5927,55 @@ export function buildAsApp(opts: ServerOpts = {}) {
     setReferenceTraceId,
   };
   mountAsToken(app, asTokenContext as unknown as Parameters<typeof mountAsToken>[1]);
+
+  const applyLifecycleEndingSideEffects = buildApplyGrantRevokeSideEffects({
+    getDeliveryWorker: () => ({ tick: () => getDefaultDeliveryWorker().tick().then(() => undefined) }),
+    getStore: getDefaultClientEventSubscriptionStore,
+  });
+  // Core: an assertion for these operations names the AS issuer, and nothing else, as its audience.
+  const lifecycleClientAuthentication = (req: unknown) => {
+    const issuer = resolveAsIssuer(req as Parameters<typeof resolveAsIssuer>[0]);
+    const clientOptions = {
+      baseUrl: issuer,
+      ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
+    };
+    return {
+      authenticateConfidentialClient: ({ clientAssertion, clientAssertionType, clientId }: {
+        readonly clientAssertion?: string;
+        readonly clientAssertionType?: string;
+        readonly clientId?: string;
+      }) =>
+        authenticateOAuthTokenClient({
+          ...clientOptions,
+          audiences: [issuer],
+          clientAssertion,
+          clientAssertionType,
+          clientId,
+          lifecycleIssuer: issuer,
+        }),
+      clientMustAuthenticate: (clientId: string) => oauthClientMustAuthenticate(clientId, clientOptions),
+    };
+  };
+  mountAsGrantLifecycle(app, {
+    dependenciesFor: (_headers, req) =>
+      grantLifecycleDependencies({
+        ...lifecycleClientAuthentication(req),
+        onGrantEnded: async (grantId) => {
+          await announceGrantRevoked(grantId);
+          await applyLifecycleEndingSideEffects(grantId);
+        },
+      }),
+  });
+  mountAsTokenRevocation(app, {
+    revoke: (request, requestTimeMs, req) =>
+      revokePresentedToken(request, requestTimeMs, {
+        ...lifecycleClientAuthentication(req),
+        onGrantEnded: async (grantId) => {
+          await applyLifecycleEndingSideEffects(grantId);
+        },
+        warn: (err, message) => app.fastify.log.warn({ err }, message),
+      }),
+  });
 
   // GET /device, POST /device/approve, POST /device/deny extracted to
   // `server/routes/as-device-ui.ts` per OpenSpec change
@@ -5803,9 +6048,16 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // The spec's carrier for per-app instance handles is this response: the RS enforces only from it.
     introspect: async (token) => {
       const info = await introspect(token, tokenIntrospectionOptions);
-      return projectSourceIntrospectionWireContext(
-        opts.pairwiseBindingProducer ? await opts.pairwiseBindingProducer.attach(info) : info
-      );
+      const withBindings = async (answer: typeof info) =>
+        opts.pairwiseBindingProducer ? await opts.pairwiseBindingProducer.attach(answer) : answer;
+      if (info.active && info.pdpp_token_kind === "mcp_package") {
+        const members: unknown[] = [];
+        for (const member of await introspectPackageMembers(info)) {
+          members.push(await withBindings(member));
+        }
+        return projectPackageIntrospectionWireContext(info, members);
+      }
+      return projectSourceIntrospectionWireContext(await withBindings(info));
     },
     pdppError,
     resolveAudience: () => {
@@ -5827,12 +6079,21 @@ export function buildAsApp(opts: ServerOpts = {}) {
     canonicalConnectorKey,
     handleError,
     listSpineCorrelations: (kind: string, filters: Record<string, unknown>, subjectId: string) => listSpineCorrelations(kind, { ...filters, subjectId }),
+    readOwnerGrantLifecycles,
     requireReadAuthority,
     requireOwnerSession: ownerAuth.requireOwnerSession,
   };
   mountRefTraces(app, refSpineCorrelationsContext as unknown as Parameters<typeof mountRefTraces>[1]);
   mountRefGrants(app, refSpineCorrelationsContext as unknown as Parameters<typeof mountRefGrants>[1]);
   mountRefRuns(app, refSpineCorrelationsContext as unknown as Parameters<typeof mountRefRuns>[1]);
+  mountRefLifecycleTokenDisable(app as unknown as Parameters<typeof mountRefLifecycleTokenDisable>[0], {
+    disableLifecycleToken: disableLifecycleTokenForOwner,
+    disableLifecycleTokensOfGrant,
+    handleError,
+    pdppError,
+    requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
+  } as unknown as Parameters<typeof mountRefLifecycleTokenDisable>[1]);
 
   mountRefAppHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, ownerSubjectId: getOwnerSubjectId, pdppError, handleError } as unknown as Parameters<typeof mountRefAppHistory>[1]);
 
@@ -5846,15 +6107,21 @@ export function buildAsApp(opts: ServerOpts = {}) {
     list: listAppAccess,
     listRegisteredConnectorManifests,
     warn: (err: unknown, message: string) => app.fastify.log.warn({ err }, message),
-    endAccess: endAppAccess,
-    getPackage: getGrantPackageForOwner,
-    applyRevokeSideEffects: buildApplyGrantRevokeSideEffects({
-      getDeliveryWorker: () => ({ tick: () => getDefaultDeliveryWorker().tick().then(() => undefined) }),
-      getStore: getDefaultClientEventSubscriptionStore,
-    }),
     pdppError,
     handleError,
   } as unknown as Parameters<typeof mountRefAppAccess>[1]);
+  mountRefAccessEndings(app, {
+    requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
+    ownerScope: ownPersonScope,
+    listOwnerGrants: listOwnerGrantsForEnding,
+    documentClientIds: listCimdDocumentClientIds,
+    warn: warnOnAccessEnding,
+    endAccess: endAppAccess,
+    applyRevokeSideEffects: applyEndedGrantSideEffects,
+    pdppError,
+    handleError,
+  } as unknown as Parameters<typeof mountRefAccessEndings>[1]);
 
   // ────────────────────────────────────────────────────────────────────────
   // /_ref/grant-packages — operator visibility for hosted-MCP grant packages
@@ -5881,7 +6148,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     pdppError,
     requireReadAuthority,
     requireOwnerSession: ownerAuth.requireOwnerSession,
-    revokeGrantPackage,
   };
   mountRefGrantPackagesList(app, refGrantsContext as unknown as Parameters<typeof mountRefGrantPackagesList>[1]);
   mountRefGrantPackagesCount(app, refGrantsContext as unknown as Parameters<typeof mountRefGrantPackagesCount>[1]);
@@ -5890,7 +6156,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     app,
     refGrantsContext as unknown as Parameters<typeof mountRefGrantPackagesCumulative>[1]
   );
-  mountRefGrantPackagesRevoke(app, refGrantsContext as unknown as Parameters<typeof mountRefGrantPackagesRevoke>[1]);
   mountRefEventSubscriptionsList(
     app,
     refGrantsContext as unknown as Parameters<typeof mountRefEventSubscriptionsList>[1]
@@ -6027,7 +6292,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     },
     collectRecordsTimelineEntries,
     createCimdDocument,
-    deleteCimdDocument,
+    deleteCimdDocument: (documentId: string, opts: Parameters<typeof deleteCimdDocument>[1]) =>
+      deleteCimdDocument(documentId, { ...opts, ...removalHooks }),
     getCimdDocument,
     getMcpResource: () => {
       const base = appResourceBase();
@@ -6139,6 +6405,68 @@ export function buildAsApp(opts: ServerOpts = {}) {
       res.json({ object: "collection_profile_support", ...REFERENCE_COLLECTION_PROFILE_SUPPORT });
     }
   );
+  // Owner-only declaration readback: select only a source represented by
+  // this person's real connections, then use the consent declaration selector.
+  app.get(
+    "/_ref/source-declaration",
+    ownerAuth.requireOwnerSession,
+    requireReadAuthority,
+    async (req: ReqLike, res: ResLike) => {
+      try {
+        if (req.readAuthority?.access !== "own_data") {
+          return pdppError(res, 403, "permission_error", "Owner session required");
+        }
+        const bearer = req.headers?.authorization;
+        if (bearer !== undefined) {
+          if (typeof bearer !== "string" || !bearer.startsWith("Bearer ")) return pdppError(res, 403, "permission_error", "Owner token required");
+          const identity = await introspect(bearer.slice(7), tokenIntrospectionOptions);
+          if (!identity.active || identity.pdpp_token_kind !== "owner" || identity.subject_id !== ownDataOwner(req)) {
+            return pdppError(res, 403, "permission_error", "Owner token required");
+          }
+        }
+        const sourceId = resolveSingleConnectorIdQueryValue(req.query?.source);
+        const alias = resolveSingleConnectorIdQueryValue(req.query?.connector_id);
+        if (!sourceId || !alias) return pdppError(res, 404, "not_found", "Source not found");
+        const key = canonicalConnectorKey(alias) ?? alias;
+        const native = resolveNativeManifest(opts);
+        const nativeBinding = resolveNativeStorageBinding(opts);
+        const owner = ownDataOwner(req);
+        const isNative = native && nativeBinding?.connector_id === key && configuredNativeSourceId(opts) === sourceId;
+        if (!(await listOwnerVisibleConnectorInstances(owner, key)).length) {
+          return pdppError(res, 404, "not_found", "Source not found");
+        }
+        if (isNative && native) {
+          const accepted = opts.acceptedProviderNativeRevision;
+          if (accepted && accepted.sourceId !== sourceId) return pdppError(res, 404, "not_found", "Source not found");
+          const declaration = await readSourceDeclarationForOwner(
+            { kind: "provider_native", id: sourceId },
+            native,
+            accepted
+              ? {
+                  nativeManifest: native,
+                  nativeManifestMode: "fulfillment_only",
+                  acceptedRevisionReference: accepted.acceptedRevisionReference,
+                  acceptedRevisionStore: accepted.revisionStore,
+                }
+              : { nativeManifest: native, nativeManifestMode: "local_operator_provisioning" }
+          );
+          return res.json({ declaration });
+        }
+        const manifest = await resolveRegisteredConnectorManifest(key);
+        if (!manifest) return pdppError(res, 404, "not_found", "Source not found");
+        const declared = buildSourceDescriptor((manifest.source_declaration as { source?: { id?: string; kind?: string } } | undefined)?.source ?? null);
+        if (declared ? (declared.kind !== "connector" || declared.id !== sourceId)
+          : (sourceId !== key && sourceId !== manifest.manifest_uri)) {
+          return pdppError(res, 404, "not_found", "Source not found");
+        }
+        const declaration = await readSourceDeclarationForOwner({ kind: "connector", id: sourceId }, manifest);
+        return res.json({ declaration });
+      } catch (error) {
+        return handleError(res, error as Error);
+      }
+    }
+  );
+
   // Owner-only diagnostic read of a run's OBSERVATION record (Collection Profile 0.2.0 Section 5.10).
   mountRefRunObservations(app, {
     createRequestConnectorInstanceStore,
@@ -7517,6 +7845,33 @@ export function buildAsApp(opts: ServerOpts = {}) {
     resolveBaseUrl: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl),
     setReferenceTraceId,
+    // The standard (RFC 9126) request shape: judged like a request at the authorization endpoint.
+    authenticateOAuthTokenClient: (args: Parameters<typeof authenticateOAuthTokenClient>[0]) =>
+      authenticateOAuthTokenClient({
+        ...args,
+        ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
+      }),
+    getRegisteredClient: (clientId: string, correlation: { requestId: string | null; traceId: string | null }) =>
+      resolveOAuthClient(clientId, {
+        ...(explicitAsBaseUrl ? { baseUrl: explicitAsBaseUrl } : {}),
+        ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
+        onCimdTransportFailure,
+        requestId: correlation.requestId,
+        traceId: correlation.traceId,
+      }),
+    oauthError: (res: unknown, status: number, code: string, message: string) =>
+      oauthError(res as ResLike, status, code, message, null, null),
+    parseRequestUri: (requestUri: string) => consentStore.parseRequestUri(requestUri),
+    resolveClientAssertionAudiences: (req: unknown) => {
+      const explicitIssuer =
+        opts.asIssuer ||
+        opts.asPublicUrl ||
+        (opts.ignoreAmbientPublicUrls ? null : process.env.AS_ISSUER || process.env.AS_PUBLIC_URL);
+      const origins = [explicitIssuer || resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], null), ...publishedOrigins()];
+      return [...new Set(origins.map((origin) => origin.replace(/\/+$/, "")))];
+    },
+    resolveIssuer: resolveAsIssuer,
+    stageOAuthAuthorizationCodeRequest,
   } as unknown as Parameters<typeof mountAsPar>[1]);
 
   // Consent route family (GET /consent, POST /consent/approve, POST /consent/deny,
@@ -7527,6 +7882,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountAsConsent(app, {
     agentConnectAttemptStore,
     buildPendingConsentRequestUri,
+    canDeclinePendingConsent,
     canReadPendingConsent,
     consentStore,
     consentUi,
@@ -7536,6 +7892,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     handleError,
     issueOAuthAuthorizationCodeForDeviceCode,
     issueOAuthAuthorizationCodeForPackageDeviceCode,
+    lifecycleRecovery: { approve: approveLifecycleRecovery, read: readPendingLifecycleRecovery },
     ownerAuth,
     pdppError,
     providerName,
@@ -7770,6 +8127,7 @@ function createOwnerConnectorInstallService(
 }
 
 function buildRsApp(opts: ServerOpts = {}) {
+  const instanceIdentity = opts.instanceIdentity ?? createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"));
   const rsPurgeBrowserProfile = createOwnerBrowserProfilePurger(opts);
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
@@ -7874,7 +8232,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   };
 
   app.use(((
-    req: ReqLike & { headers: Record<string, string | string[] | undefined> },
+    req: ReqLike,
     res: ResLike & { locals: Record<string, unknown> },
     next: () => void
   ) => {
@@ -7883,18 +8241,6 @@ function buildRsApp(opts: ServerOpts = {}) {
       (req as ReqLike & { get: (name: string) => string | undefined }).get("Request-Id") || generateSpineId("req")
     );
     setReferenceRevisionHeader(res, referenceRevision);
-    // PDPP-Version negotiation
-    const requestedVersion = req.headers["pdpp-version"];
-    const CURRENT_VERSION = "2026-04-06";
-    if (requestedVersion && requestedVersion !== CURRENT_VERSION) {
-      return pdppError(
-        res,
-        400,
-        "unsupported_version",
-        `PDPP-Version '${requestedVersion}' is not supported. Current: ${CURRENT_VERSION}`
-      );
-    }
-    res.setHeader("PDPP-Version", CURRENT_VERSION);
     const metadataUrl = resolveTrustedProtectedResourceMetadataUrl(
       req as Parameters<typeof resolveTrustedProtectedResourceMetadataUrl>[0],
       trustedResourceBase(req),
@@ -8035,6 +8381,7 @@ function buildRsApp(opts: ServerOpts = {}) {
           batchId: batch.batchId,
         });
     },
+    negotiateCoreVersion,
     pdppError,
     persistContentAddressedBlob,
     putSyncState,
@@ -8045,6 +8392,7 @@ function buildRsApp(opts: ServerOpts = {}) {
       ).recordRecordProvenance?.(record),
     rejectMutation,
     rejectState,
+    rejectUnsupportedCoreVersion,
     requireClient,
     requireCoreEndpointToken,
     requireBlobUploadAuth,
@@ -8218,6 +8566,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     buildSourceDescriptor,
     buildStreamMetadataEntry,
     canonicalConnectorKey,
+    clientEventTokenKey: () => instanceIdentity().clientEventTokenKey(),
     countSearchIndexDirtyScopes: countDirtySearchIndexScopes,
     createBlobStore,
     decorateRecordBlobRefs,
@@ -8237,10 +8586,12 @@ function buildRsApp(opts: ServerOpts = {}) {
     listAllStreams,
     listRegisteredConnectorIds,
     listStreamsAcrossBindings,
+    negotiateCoreVersion,
     opts,
     projectBindingForWire,
     queryRecordsAcrossBindings,
     rejectQuery,
+    rejectUnsupportedCoreVersion,
     requireCoreEndpointToken,
     requireToken,
     resolveGrantManifest: (tokenInfo: unknown, options: unknown) =>
@@ -10080,7 +10431,13 @@ async function startServerOwned(
           status: "active",
           subjectId: row.subject_id,
           subscriptionId: row.subscription_id,
-        }))
+        })),
+        (sub, { connectorInstanceId, stream }, version) =>
+          sealClientEventToken(
+            instanceIdentity().clientEventTokenKey(),
+            { connectorInstanceId, grantId: sub.grantId, stream, subjectId: sub.subjectId ?? null },
+            version
+          )
       );
       const now = new Date().toISOString();
       for (const ev of events) {
@@ -10142,6 +10499,8 @@ async function startServerOwned(
   const pairwiseBindingProducer = createPairwiseBindingProducer({
     context: pairwiseIdentity,
     declaredSource: (connectorId) => declaredSourceForConnector(connectorId, nativeConfig?.nativeManifest),
+    alignAuthorityVersions: () =>
+      alignPairwiseAuthorityVersionsWithCurrent(systemScope("pairwise authority repair after a source id move")),
     getInstance: async (connectorInstanceId) => (await createRequestConnectorInstanceStore().get(connectorInstanceId)) ?? null,
     listInstanceOwners: async () => {
       const sql = "SELECT DISTINCT owner_subject_id FROM connector_instances";
@@ -10399,6 +10758,7 @@ async function startServerOwned(
   reachabilitySettled = true;
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.reachabilitySetup);
   const rsApp = buildRsApp({
+    instanceIdentity,
     publishedOrigins,
     reachableFromOutside,
     recoveryOwnerAuth: recoveryAuthBridge.current,
@@ -10503,16 +10863,20 @@ async function startServerOwned(
   // Start it only after both protocol listeners bind. Retrieval backfill waits
   // for this step so a manifest correction cannot race an index rebuild using
   // the previous declaration.
-  const manifestReconciliationDone = nativeConfig?.nativeManifest
-    ? Promise.resolve()
-    : schedulePolyfillManifestReconciliation({
-        enabled: reconcilePolyfillManifestsEnabled,
-        logger,
-        ...(opts.polyfillManifestsDir === undefined ? {} : { manifestsDir: opts.polyfillManifestsDir }),
-        ...(opts.reconcilePolyfillManifestsImpl === undefined
-          ? {}
-          : { reconcile: opts.reconcilePolyfillManifestsImpl }),
-      });
+  // Then date the records an update renamed. This is the one start-up call, and it runs whether or not manifests are
+  // reconciled: the desktop app reconciles none, and an install there may have stopped before it marked.
+  const manifestReconciliationDone = (
+    nativeConfig?.nativeManifest
+      ? Promise.resolve()
+      : schedulePolyfillManifestReconciliation({
+          enabled: reconcilePolyfillManifestsEnabled,
+          logger,
+          ...(opts.polyfillManifestsDir === undefined ? {} : { manifestsDir: opts.polyfillManifestsDir }),
+          ...(opts.reconcilePolyfillManifestsImpl === undefined
+            ? {}
+            : { reconcile: opts.reconcilePolyfillManifestsImpl }),
+        })
+  ).then(() => markAllRenamedRecords((message) => logger.warn(message), findRegisteredConnectorManifest));
 
   // The first relationship-key index pass waits for manifest reconciliation, so the declared set is the installed one.
   const postgresRelationKeyIndexMaintenanceDone = manifestReconciliationDone

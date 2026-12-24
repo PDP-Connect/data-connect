@@ -287,7 +287,7 @@ test("hostedMcpSourceKey matches the dedupe key parseHostedMcpStreamSelections u
 
 test("buildHostedMcpAuthorizationDetailForConnector omits instance_ids when none is selected", () => {
   const detail = buildHostedMcpAuthorizationDetailForConnector("gmail", ["messages"], "continuous", null);
-  assert.deepEqual(detail.streams, [{ name: "messages" }]);
+  assert.deepEqual(detail.streams, [{ fields: ["*"], name: "messages" }]);
   for (const stream of detail.streams) {
     assert.equal("instance_ids" in stream, false, "unpinned stream entry must not carry instance_ids");
   }
@@ -301,8 +301,8 @@ test("buildHostedMcpAuthorizationDetailForConnector pins instance_ids onto every
     "cin_work"
   );
   assert.deepEqual(detail.streams, [
-    { instance_ids: ["cin_work"], name: "messages" },
-    { instance_ids: ["cin_work"], name: "threads" },
+    { fields: ["*"], instance_ids: ["cin_work"], name: "messages" },
+    { fields: ["*"], instance_ids: ["cin_work"], name: "threads" },
   ]);
 });
 
@@ -310,15 +310,15 @@ test("buildHostedMcpAuthorizationDetailForConnector pins the wildcard stream ent
   // A wildcard pinned to a connection is intentionally valid: the runtime
   // narrows the binding to the connection, then expands streams under it.
   const detail = buildHostedMcpAuthorizationDetailForConnector("gmail", null, "continuous", "cin_personal");
-  assert.deepEqual(detail.streams, [{ instance_ids: ["cin_personal"], name: "*" }]);
+  assert.deepEqual(detail.streams, [{ fields: ["*"], instance_ids: ["cin_personal"], name: "*" }]);
 });
 
 test("buildHostedMcpAuthorizationDetailForConnector treats blank/whitespace connectionId as unpinned", () => {
   assert.deepEqual(buildHostedMcpAuthorizationDetailForConnector("gmail", ["messages"], "continuous", "   ").streams, [
-    { name: "messages" },
+    { fields: ["*"], name: "messages" },
   ]);
   assert.deepEqual(buildHostedMcpAuthorizationDetailForConnector("gmail", ["messages"], "continuous", "").streams, [
-    { name: "messages" },
+    { fields: ["*"], name: "messages" },
   ]);
 });
 

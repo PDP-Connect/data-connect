@@ -162,7 +162,7 @@ test("requireRegisteredRedirectUri: RFC-8252 loopback match ignores the port but
 interface HostedMcpAuthorizationDetailsEntry {
   access_mode: string;
   source: { kind: string; id: string };
-  streams: Array<{ name: string }>;
+  streams: Array<{ fields: string[]; name: string }>;
   type: string;
 }
 
@@ -180,5 +180,5 @@ test("buildHostedMcpAuthorizationDetailsForConnector: wildcard-stream continuous
   assert.equal(entry.type, "https://pdpp.dev/data-access");
   assert.deepEqual(entry.source, { id: "gmail", kind: "connector" });
   assert.equal(entry.access_mode, "continuous");
-  assert.deepEqual(entry.streams, [{ name: "*" }], "wildcard stream selection");
+  assert.deepEqual(entry.streams, [{ fields: ["*"], name: "*" }], "wildcard stream selection");
 });

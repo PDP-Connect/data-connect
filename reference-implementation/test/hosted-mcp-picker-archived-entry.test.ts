@@ -198,7 +198,8 @@ onBothStores("the chooser lists an archived entry that holds records; choosing i
     const rows = model.sources.filter((row) => row.connectorId === connectorId);
     const archivedRow = rows.find((row) => row.connectionId === ARCHIVED_ID);
     assert.ok(archivedRow, `the chooser lists the archived entry that holds records (rows: ${JSON.stringify(rows.map((row) => row.connectionId))})`);
-    assert.ok(String(archivedRow.account).startsWith(ARCHIVED_SOURCE_SENTENCE), "under the same sentence as Data sources");
+    assert.ok(String(archivedRow.archiveNote).startsWith(ARCHIVED_SOURCE_SENTENCE), "under the same sentence as Data sources");
+    assert.deepEqual(archivedRow.streams.map((stream) => stream.name), ["top_artists"], "an archived entry offers only the types it holds records of");
     assert.equal(rows.some((row) => row.connectionId === EMPTY_ARCHIVED_ID), false, "an archived entry with no records is not listed");
     assert.ok(rows.some((row) => row.connectionId === liveId), "the live data source is still listed");
 
@@ -317,16 +318,16 @@ onBothStores("after recovery, all archived entries with saved records are offere
     const [firstTwin, secondTwin] = twins.map((id) => mustExist(rows.find((row) => row.connectionId === id), id));
     assert.ok(firstTwin && secondTwin);
     assert.deepEqual([firstTwin.name, firstTwin.account], [secondTwin.name, secondTwin.account]);
-    assert.match(String(secondTwin.account), /^Saved from a data source that was removed\. 1 record, saved /u);
+    assert.match(String(secondTwin.archiveNote), /^Saved from a data source that was removed\. 1 record, saved /u);
     const told = rows.find((row) => row.connectionId === different);
     assert.equal(told?.name, "Spotify", "named by its service; it had no account");
-    assert.match(String(told?.account), /^Saved from a data source that was removed\. 2 records, saved [A-Z][a-z]{2}\u00a0\d{1,2}(,\u00a0\d{4})?\.$/u, "its line says what it saved and when");
+    assert.match(String(told?.archiveNote), /^Saved from a data source that was removed\. 2 records, saved [A-Z][a-z]{2}\u00a0\d{1,2}(,\u00a0\d{4})?\.$/u, "its line says what it saved and when");
 
     // The final confirmation of the page without script names the chosen entry as the chooser did, with its line under
     // it, so two archived entries of one service never look the same on the last step.
     const confirmation = await confirmationAfterChoosing(asUrl, client, connectorId, different);
     assert.ok(
-      confirmation.includes(`<bdi>Spotify</bdi><span class="hosted-ui-consent-account"><bdi>${told?.account}</bdi></span>`),
+      confirmation.includes(`<bdi data-approval-reviewed-source-name>Spotify</bdi><span class="hosted-ui-consent-account"><bdi>${told?.archiveNote}</bdi></span>`),
       `the confirmation shows the entry's name with its line under it (page: ${confirmation.slice(confirmation.indexOf("hosted-ui-consent-kinds"), confirmation.indexOf("hosted-ui-consent-kinds") + 900)})`,
     );
   } finally {

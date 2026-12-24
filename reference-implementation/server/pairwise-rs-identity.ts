@@ -7,6 +7,7 @@ import {
 	validatePairwiseInstanceBindings,
 } from "./pairwise-identity.ts";
 import type { ResponseRecord } from "./records.ts";
+import { blobFetchUrl } from "./blob-fetch-url.ts";
 
 type IdentityError = Error & { code: string; param?: string };
 
@@ -353,15 +354,23 @@ export function safePairwiseDetailError(value: unknown): Error & {
 	if (code === "unknown_field" && unknownField) {
 		return Object.assign(new Error(unknownField[0]), { code });
 	}
+	// A `fields` request outside the grant: the message names only the names the caller sent (Core `field_not_granted`).
+	const ungranted = /^Fields are not in this grant: [^\s,]{1,128}(?:, [^\s,]{1,128})*\.$/.exec(message);
+	if (code === "field_not_granted" && source?.param === "fields" && ungranted) {
+		return Object.assign(new Error(ungranted[0]), { code, param: "fields" });
+	}
 	if (code === "stream_not_declared" || code === "invalid_expand") {
 		const message = code === "stream_not_declared"
 			? "The requested stream is not declared"
 			: "The record expansion request is invalid";
 		return Object.assign(new Error(message), { code });
 	}
+	if (code === "authorization_state.unsupported_legacy_shape") {
+		return Object.assign(new Error("Fresh consent is required"), { code });
+	}
 	if (code === "grant_invalid") {
 		return Object.assign(
-			new Error("Authenticated instance bindings are invalid"),
+			new Error("Grant is malformed or no longer valid"),
 			{
 				code,
 			},
@@ -384,9 +393,7 @@ export function safePairwiseDetailError(value: unknown): Error & {
 	if (code === "field_not_found" || code === "field_not_granted") {
 		return Object.assign(
 			new Error("The requested record field is not available"),
-			{
-				code,
-			},
+			code === "field_not_granted" && source?.param === "fields" ? { code, param: "fields" } : { code },
 		);
 	}
 	return Object.assign(new Error("Record detail request failed"), {
@@ -551,6 +558,8 @@ export function projectPairwiseDetailRecord(
 			entries.push([key, rebuilt]);
 		} else if (member === "screen") {
 			if (typeof item === "string" && !holdsStoredId(item, internalId)) entries.push([key, item]);
+		} else if (key === "data") {
+			entries.push([key, withBlobInstanceHandle(item, handle)]);
 		} else {
 			entries.push([key, item]);
 		}
@@ -558,6 +567,20 @@ export function projectPairwiseDetailRecord(
 	const projected: Record<string, unknown> = Object.fromEntries(entries);
 	if (!Object.hasOwn(projected, "instance_id")) projected.instance_id = handle;
 	return projected;
+}
+
+/**
+ * The server writes `fetch_url` onto a record's `blob_ref` with the stored instance id in it. An app is given its own
+ * handle there, like everywhere else. The rest of `data` is the application's and is left as it is.
+ */
+function withBlobInstanceHandle(data: unknown, handle: string): unknown {
+	if (!data || typeof data !== "object" || Array.isArray(data)) return data;
+	const record = data as Record<string, unknown>;
+	const ref = record.blob_ref;
+	if (!ref || typeof ref !== "object" || Array.isArray(ref)) return data;
+	const blobRef = ref as Record<string, unknown>;
+	if (typeof blobRef.blob_id !== "string" || typeof blobRef.fetch_url !== "string") return data;
+	return { ...record, blob_ref: { ...blobRef, fetch_url: blobFetchUrl(blobRef.blob_id, handle) } };
 }
 
 /**

@@ -10,7 +10,7 @@ export function HistoryDateFilter({ date }: { date?: string }) {
     <>
       <Button
         aria-expanded={open}
-        className="rr-x-datechip__trigger"
+        className="rr-g-history-date-trigger"
         tone="link"
         type="button"
         onClick={() => setOpen(!open)}

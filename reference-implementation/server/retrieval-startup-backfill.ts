@@ -95,6 +95,7 @@ export async function runRetrievalStartupBackfill({
           log: (message?: unknown) => logBackfillProgress(logger, message),
           manifest,
           signal,
+          useStartupProof: true,
         });
       }
       logger.info({ connectorId }, "retrieval startup backfill connector completed");

@@ -12,6 +12,7 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { accessTokenIdOf } from "../lib/access-token-id.ts";
 
 import { createConsentExchangeCode } from "../server/auth.ts";
 import { introspectionHeaders } from "./helpers/introspection.ts";
@@ -394,7 +395,7 @@ test("AS POST /oauth/token", async (t) => {
 	);
 	assert.notEqual(tokens[0], tokens[1], "each approved code issued its own token");
 	for (const token of tokens) {
-		const rows = await db.all("SELECT subject_id, client_id FROM tokens WHERE token_id = ?", [token]);
+		const rows = await db.all("SELECT subject_id, client_id FROM tokens WHERE token_id = ?", [accessTokenIdOf(token)]);
 		assert.deepEqual(rows, [{ client_id: "pdpp_cli", subject_id: A.subject }], "the token issued belongs to A");
 	}
 	t.diagnostic(`People protocol backend: ${world.backend}`);

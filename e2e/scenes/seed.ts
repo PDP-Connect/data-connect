@@ -566,7 +566,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
       : undefined
     const pushed = must<{ request_uri?: unknown }>(
       await call(request, "POST", `${origin}/oauth/par`, {
-        authorization_details: [{ access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", source: { id: sourceId, kind: "connector" }, streams: step.streams.map(name => ({ name, instance_ids: instanceIds })), type: "https://pdpp.dev/data-access" }],
+        authorization_details: [{ access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", source: { id: sourceId, kind: "connector" }, streams: step.streams.map(name => ({ name, fields: ["*"], instance_ids: instanceIds })), type: "https://pdpp.dev/data-access" }],
         client_id: client.client_id,
       }, options),
       `The app's request for ${step.source}`,
@@ -607,7 +607,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
         streams: entry.streams.map(name => {
           const instances = entry.accounts?.map(as => connections[as])
           const time_range = entry.since ? { since: entry.since } : undefined
-          return { name, instance_ids: instances, time_range }
+          return { name, fields: ["*"], instance_ids: instances, time_range }
         }),
         type: "https://pdpp.dev/data-access",
       })
@@ -652,7 +652,10 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
   async function revokeGrant(name: string) {
     const clientId = clients[name]
     if (!clientId) throw new SceneError("scene", `Unknown grant "${name}"`, "Add it with a grant step first")
-    must(await call(request, "POST", `${stack.asUrl}/_ref/app-access/remove`, { client_ids: [clientId] }), "Removing the app's access", "")
+    const action = "disconnect_client"
+    const review = must(await call(request, "GET", `${stack.asUrl}/_ref/access-endings/review?action=${action}&client_id=${encodeURIComponent(clientId)}`), "Reading the app's access", "")
+    const dispositions = Object.fromEntries((review.grants as { grant_id: string }[]).map((grant) => [grant.grant_id, "keep"]))
+    must(await call(request, "POST", `${stack.asUrl}/_ref/access-endings`, { action, client_id: clientId, dispositions }), "Removing the app's access", "")
   }
 
   const invites: Record<string, string> = {}
@@ -734,12 +737,14 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
     }
     else if ("form" in step) await form(step.form)
     else if ("grant" in step) await grant(step.grant)
-    else if ("enableDeveloperMode" in step) {
+    else if ("enableEarlyFeature" in step) {
       const page = await context.newPage()
       try {
-        await page.goto(`${stack.baseUrl}/settings/for-developers`, { waitUntil: "networkidle" })
-        const developerMode = page.getByRole("switch", { name: /Experimental data sources/ })
-        if ((await developerMode.getAttribute("aria-checked")) !== "true") await developerMode.click()
+        await page.goto(`${stack.baseUrl}/settings`, { waitUntil: "networkidle" })
+        const feature = page.getByRole("switch", { name: step.enableEarlyFeature })
+        if ((await feature.getAttribute("aria-checked")) !== "true") await feature.click()
+        // The switch shows on only after the server saved it; wait for that before the scene goes on.
+        await page.getByRole("switch", { checked: true, name: step.enableEarlyFeature }).waitFor()
       } finally {
         await page.close()
       }

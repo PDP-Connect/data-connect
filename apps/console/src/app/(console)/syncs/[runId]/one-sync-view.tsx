@@ -17,14 +17,19 @@ import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.ts
 import { resolveSyncCause, STOPPED_SYNC, SIGN_IN_PAGE_UNEXPECTED_HEADING, SIGN_IN_PAGE_BROWSER_UNAVAILABLE } from "../../lib/sync-cause.ts";
 import { setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
 import { RunInteractionForm } from "./interaction-form.tsx";
+import { pendingCodeAssistance } from "../../lib/run-assistance.ts";
+import { RunCodeEntry } from "./pending-run-code.tsx";
 import { CUT_OFF_BY_CLOSE, firstSyncWords, syncingSentence, WAITING_FOR_SAVE } from "../../lib/source-status-words.ts";
 import { currentStateBeyond, durationWords, notCopiedRowSecond, oneSyncHeading, oneSyncSections, oneSyncSentence, runCountFact, runCountPhrase, storedSourceCountSentence, type OneSyncModel } from "./one-sync-model.ts";
+const LATER_SYNC_CAN_RETRY = "A later sync can try to copy these records again.";
+
 /** Keep the default clock read out of the render body. */
 function clockNow(): number { return Date.now(); }
 export function OneSyncView({ model, offset, zone = offset, language, now = clockNow(), practice = false }: { model: OneSyncModel; offset: number; zone?: PersonZone; language: string; now?: number; practice?: boolean }) {
   const m = model; const took = durationWords(m.started,m.completed,language);
   const heading = oneSyncHeading(m, zone, language, now);
   const runActive = m.outcome === "syncing" || m.outcome === "needs_you";
+  const code = m.outcome === "needs_you" ? pendingCodeAssistance(m.assistance) : null;
   const current = m.currentSource;
   const sameRun = current?.lastRunId === m.id;
   const sourceAnswer = current?.currentAnswer;
@@ -66,7 +71,10 @@ export function OneSyncView({ model, offset, zone = offset, language, now = cloc
   // A source's distinct next step can still add context to a cut-off run. Another running sync's progress cannot.
   const otherRunIsActive = !sameRun && sourceAnswer?.row === 11;
   const showCurrentLine = sameRun || (!runActive && !(otherRunIsActive && (m.outcome === "interrupted" || m.outcome === "finished")));
-  const nowLine = showCurrentLine ? current?.currentState?.replace(/^Now: /, "") : undefined;
+  // The data source's setup state is said on the data source's page, not on a page about one sync: neither its
+  // line nor its Continue setup step appears here.
+  const sourceSetup = sourceAnswer?.action?.kind === "continue_setup";
+  const nowLine = showCurrentLine && !sourceSetup ? current?.currentState?.replace(/^Now: /, "") : undefined;
   const nowBeyond = nowLine ? currentStateBeyond(m.outcome, said, nowLine, sameRun) : null;
   const copiedFact = runCountFact(m.outcome, m.total, language);
   // A failed sync's total is its own line unless the rows above already add up to it: the rows that copied and the rows that need the person.
@@ -83,22 +91,55 @@ export function OneSyncView({ model, offset, zone = offset, language, now = cloc
       {unexpectedSignIn && viewerIsRunOwner && m.updateSignInHref ? <p>Changed your {m.name} password? <Link href={m.updateSignInHref}>Update sign-in</Link></p> : null}
       {setAsideSentence && m.knownGaps === undefined && m.outcome === "finished" ? <p data-testid="set-aside-items">{setAsideSentence}</p> : null}
       {!unexpectedSignIn && nowBeyond && m.outcome !== "needs_you" && !(m.outcome === "finished" && (ownerGap || sections.incomplete || sections.stillToCome.length > 0 || sections.brought.some(row => row.gap === "automatic_retry"))) ? <p>{nowBeyond}</p> : null}
-      {!unexpectedSignIn && answer?.action && m.retryHref && m.outcome !== "needs_you" && m.outcome !== "finished" ? <div>{answer.action.kind === "sync_now" && m.connection ? <SyncNowButton connectionId={m.connection} connectorId={m.connector} displayName={m.name} idleLabel={answer.action.label} retryOlderItems={answer.action.retryOlderItems} initialRunning={false} variant="default" /> : <Link className={buttonClass({ tone: "filled" })} href={m.retryHref}>{answer.action.label}</Link>}</div> : null}
+      {!unexpectedSignIn && !sourceSetup && answer?.action && m.retryHref && m.outcome !== "needs_you" && m.outcome !== "finished" ? <div>{answer.action.kind === "sync_now" && m.connection ? <SyncNowButton connectionId={m.connection} connectorId={m.connector} displayName={m.name} idleLabel={answer.action.label} retryOlderItems={answer.action.retryOlderItems} initialRunning={false} variant="default" /> : <Link className={buttonClass({ tone: "filled" })} href={m.retryHref}>{answer.action.label}</Link>}</div> : null}
       {m.outcome === "syncing" ? <div><StopCopying name={m.name} runId={m.id} preview={practice} /></div> : null}
-      {m.outcome === "needs_you" ? <div><Link className={buttonClass({ size: "large", tone: "filled" })} href={`/sync-history/${encodeURIComponent(m.id)}/stream`}>{answer?.action?.label ?? "Continue"}</Link></div> : null}
+      {code && !unexpectedSignIn ? <RunCodeEntry assistance={code} preview={practice} runId={m.id} /> : null}
+      {m.outcome === "needs_you" && !code ? <div><Link className={buttonClass({ size: "large", tone: "filled" })} href={`/sync-history/${encodeURIComponent(m.id)}/stream`}>{answer?.action?.label ?? "Continue"}</Link></div> : null}
       {!unexpectedSignIn && m.assistance?.kind === "credentials" && m.assistance.responseContract === "response_required" && m.assistance.ownerAction === "provide_value" ? <RunInteractionForm fields={m.assistance.fields} interactionId={m.assistance.id} kind={m.assistance.kind} message={m.assistance.message} runId={m.id} serviceName={m.name} heading={false} preview={practice} /> : null}
     </div>}
     technical={`/sync-history/${encodeURIComponent(m.id)}/technical${practice ? "?demo=technical" : ""}`}
     title={heading.title}
     sourceHeading={{ under: heading.under }}
     intro={heading.time}
-    trail={navTrail("/sync-history")}
+    trail={navTrail("/sync-history", { label: heading.title })}
   >
     {sections.needsYou.length ? <RowGroup label={NEEDS_YOU}>{sections.needsYou.map(row => <Row key={row.kind ?? "records"} name={row.name} second={[row.reason, row.count > 0 ? runCountPhrase(m.outcome, row.count, language) : null].filter(Boolean).join(" ") || undefined} action={m.retryHref && row.action ? <Link className={buttonClass({ tone: "outlined" })} href={m.retryHref}>{row.action}</Link> : undefined} />)}</RowGroup> : null}
-    {sections.brought.length ? <RowGroup label="What it copied">{sections.brought.map(row => <Row href={`/data-sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(row.kind ?? "")}`} key={row.kind} name={row.name} time={runCountPhrase(m.outcome,row.count,language)} second={row.gap === "automatic_retry" ? m.retryArmed ? "More is still being copied." : "There is more to copy. Sync again to get it." : row.gap === "not_retried" ? (setAsideItemsSentence(row.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true) ?? "Some could not be copied.") : undefined} />)}</RowGroup> : null}
+    {sections.brought.length ? <RowGroup label="What it copied">{sections.brought.map(row => {
+      let second: string | undefined;
+      if (row.gap === "automatic_retry") {
+        second = m.retryArmed ? "More is still being copied." : "There is more to copy. Sync again to get it.";
+      } else if (row.gap === "not_retried") {
+        const setAside = setAsideItemsSentence(row.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true);
+        second = setAside ?? (m.outcome === "finished" && row.canRetryOnLaterSync
+          ? [row.reason, LATER_SYNC_CAN_RETRY].filter(Boolean).join(" ")
+          : "Some could not be copied.");
+      }
+      return <Row
+        href={`/data-sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(row.kind ?? "")}`}
+        key={row.kind}
+        name={row.name}
+        second={second}
+        time={runCountPhrase(m.outcome, row.count, language)}
+      />;
+    })}</RowGroup> : null}
     {copiedFact && (rejectionWarning === null || (m.total ?? 0) > 0) && (m.outcome === "failed" ? !totalIsShown : !sections.brought.length && !(sections.needsYou.length || sections.stillToCome.length || sections.notCopied.length)) ? <p>{copiedFact}</p> : null}
     {sections.stillToCome.length ? <RowGroup label="Still to come">{sections.stillToCome.map(row => <Row key={row.kind ?? "records"} name={row.name} second={m.retryArmed ? "DataConnect will keep trying on its own." : "Sync again to get it."} />)}</RowGroup> : null}
-    {sections.notCopied.length ? <RowGroup label="Not copied this time">{sections.notCopied.map(row => <Row key={row.kind ?? "records"} name={row.kind === null ? "Some records" : row.name} second={notCopiedRowSecond(m.outcome, row, setAsideItemsSentence(row.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true), said)} action={m.retryHref && row.canRetry ? <Link className={buttonClass({ tone: "outlined" })} href={m.retryHref}>Try again</Link> : undefined} />)}</RowGroup> : null}
+    {sections.notCopied.length ? <RowGroup label="Not copied this time">{sections.notCopied.map(row => {
+      const setAside = setAsideItemsSentence(row.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true);
+      const reason = notCopiedRowSecond(m.outcome, row, setAside, said);
+      const retryHref = row.canRetry ? m.retryHref : null;
+      const next = m.outcome === "finished" && !retryHref && !setAside
+        ? row.canRetryOnLaterSync
+          ? LATER_SYNC_CAN_RETRY
+          : "DataConnect doesn’t know whether another sync can copy these records."
+        : null;
+      return <Row
+        key={row.kind ?? "records"}
+        name={row.kind === null ? "Some records" : row.name}
+        second={[reason, next].filter(Boolean).join(" ") || undefined}
+        action={retryHref ? <Link className={buttonClass({ tone: "outlined" })} href={retryHref}>Try again</Link> : undefined}
+      />;
+    })}</RowGroup> : null}
     {sourceHref ? <RowGroup><Row href={sourceHref} name={`Open ${m.name}`} /></RowGroup> : null}
   </ThingPage>;
 }

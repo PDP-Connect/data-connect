@@ -11,11 +11,14 @@
  * Spec: openspec/changes/add-postgres-runtime-storage/
  */
 
+import { frozenSortField, usesRecordKeyOrder } from "./record-query-helpers.ts";
 import { appendPostgresBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { placementSqlFor, postgresPlacementMode } from "./explore-timeline-substrate.ts";
 import { requireCursorPlacement, type PlacementMode } from "../operations/rs-explore-timeline/index.ts";
+import { changeEligibilityFields, projectionRequiredFields } from "../operations/read-projection.ts";
 import { recordPlacement } from "../vendor/display/src/record/record-placement.ts";
 import { createHash } from "node:crypto";
+import type { PoolClient } from "pg";
 import {
   buildLimitClampedWarning,
   clampRecordsPageLimit,
@@ -25,6 +28,7 @@ import {
 } from "./connection-id-request.ts";
 import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
 import { assertConnectorInstanceWritableStatus, assertPostgresConnectionOwnerMayWrite } from "./connector-instance-admission.ts";
+import { isAppendOnlyStream } from "./append-only-records.ts";
 import { crashPoint } from "./crash-point.ts";
 import {
   type ConnectorInstanceWriteOwnership,
@@ -32,7 +36,8 @@ import {
 } from "./connector-instance-write-coordinator.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { assertConnectorManifestStreamSubsetWithClient } from "./connector-manifest-write-fence.ts";
-import { assertGrantedManifestReadAuthority, assertManifestReadAuthority } from "./manifest-read-authority.ts";
+import { assertManifestReadAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
+import { semanticScopeByteBounds } from "./postgres-semantic-key-index.ts";
 import {
   type BulkChunkBudget,
   isPostgresStorageBackend,
@@ -48,7 +53,7 @@ import { postgresRecordJsonTextExpression } from "./relation-key-index-declarati
 import {
   assertExpansionInstanceAuthorized,
   assertNonEmptyJsonField,
-  assertRecordIdentity,
+  recordIdentityError,
   buildEffectiveFilter,
   normalizeExpandRequest,
   normalizePrimaryKey,
@@ -63,12 +68,42 @@ import {
   normalizeWindowSelector,
 } from "./record-field-window.ts";
 import {
+  LINK_LIMIT,
+  type LinkTarget,
+  linksExpired,
+  linksToSwitched,
+  linkTargets,
+  type StreamCounter,
+  switchedKeys,
+  targetHeads,
+} from "./change-links.ts";
+import {
+  type ChangesPageLimits,
+  type ChangesStart,
+  type ChangesWindow,
+  type ChangesWindowRead,
+  changesWindowPage,
+  NARROW_CHANGE_WINDOW,
+} from "./records-change-session.ts";
+import {
   compileRequestFilters,
+  INSTANT_KEY_SCALE,
+  LEAP_SECOND_DAYS,
   nonNullSchemaTypes,
+  parseTimeBound,
   passesRequestFilters,
   passesTimeConstraint,
   rejectFiltersWithChangesFeed,
 } from "./record-filters.ts";
+import { reportInvalidRecordTime } from "./invalid-record-time.ts";
+import {
+  EXPIRED_HISTORY_MESSAGE,
+  erasedKeptFields,
+  OWNER_HELD_ROW_SQL,
+  ownerDeleteHoldsKey,
+  passedFiltersAtHorizon,
+} from "./record-erasure.ts";
+import { type ErasedSize, postgresOwnerDeleteHolds } from "./stores/record-erasure-store.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import {
   firstCopiedAtNow,
@@ -78,7 +113,7 @@ import {
   resolveStorageConnectorId,
   resolveStorageConnectorInstanceId,
 } from "./storage-utils.ts";
-import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNamesOfScope } from "./readable-fields.ts";
+import { readableFieldNamesOfScope, ungrantedFieldsError } from "./readable-fields.ts";
 import { createPostgresConnectorInstanceStore } from "./stores/connector-instance-store.ts";
 import { advancePostgresDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { applyRetainedSizeDeltaWithin } from "./retained-size-read-model.ts";
@@ -121,6 +156,7 @@ interface ManifestStream {
   name?: string;
   primary_key?: string | string[];
   schema?: { required?: string[]; properties?: Record<string, FieldSchema> };
+  semantics?: string;
 }
 
 interface FieldSchema {
@@ -139,8 +175,10 @@ interface StreamGrant {
   filter_fields?: Record<string, FilterField>;
   fields?: string[] | null;
   instance_ids?: string[];
+  required_fields?: string[];
   name: string;
   resources?: string[];
+  sort_field?: string;
   time_constraint?: { field: string; since?: string; until?: string } | null;
 }
 
@@ -157,6 +195,7 @@ interface PgRow {
   __fk?: string | null;
   __rn?: number;
   binding_inserted?: boolean;
+  erased_kept_fields?: string | null;
   blob_inserted?: boolean;
   retained_size_applied?: boolean;
   blob_bytes?: number | string;
@@ -213,9 +252,11 @@ interface PgRow {
 }
 
 interface EffectiveFilter {
+  // Delivery projection in `fields`; `eligibilityFields` decides whether a change is reported.
+  eligibilityFields?: string[] | null;
   fields?: string[] | null;
   resources?: string[] | null;
-  timeConstraint?: { field: string; since?: string; until?: string } | null;
+  timeConstraint?: { field: string; since?: string; type?: "date" | "date-time"; until?: string } | null;
   timeConstraintField?: string | null;
 }
 
@@ -269,9 +310,22 @@ interface RecordSnapshot {
   deleted: boolean;
   deleted_at: string | null;
   emitted_at: string;
+  /** Set when an owner's delete erased this version (record-erasure.ts). */
+  erasedKept: ReadonlySet<string> | null;
   record_key: string;
   version: number;
 }
+
+/** What an owner's delete tells the erasure that runs inside its transaction. */
+interface ContentErasureFacts {
+  consentTimeField: unknown;
+  /** Absent when no delete entry is appended, because the source had already deleted the record. */
+  deleteVersion?: number;
+  primaryKey: readonly string[];
+  primaryKeyText: string | null;
+}
+
+export type PostgresContentErasure = (client: PoolClient, facts: ContentErasureFacts) => Promise<ErasedSize>;
 
 interface PgQueryError extends Error {
   code?: string;
@@ -290,6 +344,10 @@ interface IngestRecord {
 interface IngestOptions {
   attemptContext?: DeviceAttemptContext | null;
   deviceReservation?: JsonObject & { inputIndex: number };
+  /** Set only by the owner's delete: erase the record's content in the same transaction. */
+  eraseContent?: PostgresContentErasure;
+  /** The key was read back from storage (delete by id); skip the producer identity guard. */
+  keyIsStored?: boolean;
   /** See RecordIngestOptions.requireConnectionAdmission in server/records.ts. */
   requireConnectionAdmission?: boolean;
   /** See RecordIngestOptions.runId in server/records.ts. */
@@ -299,6 +357,8 @@ interface IngestOptions {
 interface IngestOutcome {
   accepted: boolean;
   changed: boolean;
+  /** An append-only stream kept the record it already had; the data sent differs from it. */
+  conflict?: true;
   retainedSizeDelta?: JsonObject;
   /** The size delta committed with the write; the caller must not add it again. */
   retainedSizeDeltaApplied?: boolean;
@@ -307,7 +367,7 @@ interface IngestOutcome {
 }
 
 interface DurableIngestOutcome {
-  kind: "noop" | "changed";
+  kind: "noop" | "changed" | "conflict";
   op?: "upsert" | "delete";
   retainedSizeDelta?: JsonObject;
   retainedSizeDeltaApplied?: boolean;
@@ -416,21 +476,6 @@ function validateWindowKind(value: unknown): void {
   }
 }
 
-function rejectListOnlyParamsForChangesFeed(requestParams: QueryRequestParams): void {
-  const unsupported: string[] = [];
-  for (const key of ["sort", "count", "order", "window"]) {
-    if (requestParams[key] !== null && requestParams[key] !== undefined && requestParams[key] !== "") {
-      unsupported.push(key);
-    }
-  }
-  if (!unsupported.length) {
-    return;
-  }
-  throw invalidQueryError(
-    `${unsupported.join(", ")} ${unsupported.length === 1 ? "is" : "are"} not supported with changes_since`,
-    "invalid_request"
-  );
-}
 
 /**
  * Validate the canonical `sort` parameter against the manifest stream's
@@ -443,7 +488,11 @@ function rejectListOnlyParamsForChangesFeed(requestParams: QueryRequestParams): 
  * Returns `null` when no `sort` is supplied, or
  *   `{ field, direction: 'ASC' | 'DESC' }`.
  */
-function validateCanonicalSort(value: unknown, manifestStream: ManifestStream | null): ResolvedSort | null {
+function validateCanonicalSort(
+  value: unknown,
+  manifestStream: ManifestStream | null,
+  grantStream?: StreamGrant | null
+): ResolvedSort | null {
   if (value === null || value === undefined || value === "") {
     return null;
   }
@@ -455,8 +504,8 @@ function validateCanonicalSort(value: unknown, manifestStream: ManifestStream | 
   if (entries.length === 0) {
     return null;
   }
-  const cursorField = manifestStream?.cursor_field || null;
-  const sortableFields = cursorField ? new Set([cursorField]) : new Set();
+  const cursorField = frozenSortField(manifestStream, grantStream);
+  const sortableFields = cursorField ? new Set([cursorField]) : new Set<string>();
   let resolved: ResolvedSort | null = null;
   for (const entry of entries) {
     const direction = entry.startsWith("-") ? "DESC" : "ASC";
@@ -607,11 +656,9 @@ function fieldsFor(
   if (Array.isArray(requestFields)) {
     if (effective) {
       const grantedFields = effective;
-      const unauthorized = requestFields.filter((field) => !grantedFields.includes(field));
-      if (unauthorized.length > 0) {
-        const err: PgQueryError = new Error(fieldsNotInGrantMessage(grantFieldNames(streamGrant)));
-        err.code = "field_not_granted";
-        throw err;
+      const refusal = ungrantedFieldsError(requestFields, grantedFields);
+      if (refusal) {
+        throw refusal;
       }
       effective = requestFields.filter((field) => grantedFields.includes(field));
     } else {
@@ -622,11 +669,9 @@ function fieldsFor(
     const seen = new Set(effective);
     // `fields` is the public projection. A resolved client grant has its
     // own `instance_ids` property and freezes that projection at grant
-    // resolution. Filtering and record identity are computed separately, so
-    // current manifest requirements cannot add response fields. Owner grants
-    // omit `instance_ids` and retain the current-manifest projection.
-    const projectionRequiredFields = Object.hasOwn(streamGrant, "instance_ids") ? [] : requiredFields;
-    for (const required of projectionRequiredFields) {
+    // resolution, with its `required_fields`. Filtering and record identity are computed separately, so current
+    // manifest requirements cannot add response fields. Owner grants carry neither and use the current manifest.
+    for (const required of projectionRequiredFields(streamGrant, requiredFields)) {
       if (!seen.has(required)) {
         effective.push(required);
         seen.add(required);
@@ -688,6 +733,7 @@ function semanticTimeValue(data: unknown, manifestStream: ManifestStream | null)
 const manifestStreamCache = new Map<string, ManifestStream | null>();
 
 function manifestStreamFromFacts(facts: {
+  appendOnly?: boolean;
   consentTimeField?: string | null;
   cursorField?: string | null;
   eventTimeField?: string | null;
@@ -698,6 +744,7 @@ function manifestStreamFromFacts(facts: {
     ...(facts.cursorField ? { cursor_field: facts.cursorField } : {}),
     ...(facts.eventTimeField ? { event_time_field: facts.eventTimeField } : {}),
     ...(facts.primaryKey ? { primary_key: facts.primaryKey } : {}),
+    ...(facts.appendOnly ? { semantics: "append_only" } : {}),
   };
 }
 
@@ -1154,7 +1201,7 @@ function deletedResponseRecord({
   identity = null,
 }: {
   stream: string;
-  row: PgRow;
+  row: Pick<PgRow, "deleted_at" | "emitted_at" | "record_key">;
   identity?: RecordIdentity | null;
 }): ResponseRecord {
   const record: ResponseRecord = {
@@ -1166,6 +1213,20 @@ function deletedResponseRecord({
     removal: "deleted",
     stream,
   };
+  decorateRecordWithConnectionIdentity(record, identity);
+  return record;
+}
+
+function leftQueryResponseRecord({
+  stream,
+  recordKey,
+  identity,
+}: {
+  stream: string;
+  recordKey: string;
+  identity: RecordIdentity | null;
+}): ResponseRecord {
+  const record: ResponseRecord = { deleted: true, id: recordKey, object: "record", removal: "left_query", stream };
   decorateRecordWithConnectionIdentity(record, identity);
   return record;
 }
@@ -1229,8 +1290,13 @@ function buildRangeFilterClauses(
   const operators = filter.operators ?? {};
   const cast = postgresRangeCastForField(filter.fieldSchema);
   const fieldExpr = jsonStringExpr(filter.field);
-  const lhs = `${fieldExpr}::${cast}`;
+  const instantCast = cast === "timestamptz" || cast === "date";
+  const lhs = instantCast ? postgresInstantExpr(fieldExpr) : `${fieldExpr}::${cast}`;
   const clauses = [`record_json ? ${postgresJsonKeyLiteral(filter.field)}`, `${fieldExpr} IS NOT NULL`];
+  // A date-only field must not admit a date-time as the same calendar day.
+  if (cast === "date") {
+    clauses.push(`${fieldExpr} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`);
+  }
   for (const op of ["gte", "gt", "lte", "lt"]) {
     if (!Object.hasOwn(operators, op)) {
       continue;
@@ -1238,7 +1304,8 @@ function buildRangeFilterClauses(
     const operator = { gt: ">", gte: ">=", lt: "<", lte: "<=" }[op];
     const value = Object.hasOwn(rawOperatorMap, op) ? rawOperatorMap[op] : operators[op];
     params.push(value);
-    clauses.push(`${lhs} ${operator} $${params.length}::${cast}`);
+    const bound = instantCast ? postgresInstantExpr(`$${params.length}::text`) : `$${params.length}::${cast}`;
+    clauses.push(`${lhs} ${operator} ${bound}`);
   }
   return clauses;
 }
@@ -1281,18 +1348,45 @@ export function __buildPostgresFilterClauseForTest(
   };
 }
 
+/** The digits of a second below the millisecond in a stored field, as `subMillisecondDigits` reads them. Ordered as bytes. */
+function postgresInstantDigitsExpr(field: string): string {
+  return `(rtrim(coalesce(substring(${postgresTopLevelJsonExpr(field)} from ':[0-9]{2}[.][0-9]{3}([0-9]+)'), ''), '0') COLLATE "C")`;
+}
+
+/**
+ * Compare a stored field with a grant bound. The JavaScript reader reads the bound, so it is never read a second way in
+ * SQL. Only a bound with digits below a millisecond needs them compared: `(key, digits)` against its own pair. A bound it
+ * cannot read is refused: `requireTimeConstraint` throws first for a stored grant, and this throws if one ever gets here.
+ */
+function grantTimeClause(field: string, timeExpr: string, operator: ">=" | "<", bound: string | null, params: unknown[]): string {
+  const read = parseTimeBound(bound);
+  if (read === null) {
+    throw Object.assign(new Error("Grant time_constraint is malformed"), { code: "grant_invalid" });
+  }
+  const key = `$${params.push(read.key.toString())}::numeric`;
+  return read.digits === ""
+    ? `${timeExpr} ${operator} ${key}`
+    : `(${timeExpr}, ${postgresInstantDigitsExpr(field)}) ${operator} (${key}, $${params.push(read.digits)}::text)`;
+}
+
+function appendGrantTimeClauses(
+  whereParts: string[],
+  params: unknown[],
+  timeConstraint: NonNullable<EffectiveFilter["timeConstraint"]>
+): void {
+  const grantTimeExpr = postgresGrantTimeExpr(timeConstraint.field, timeConstraint.type);
+  whereParts.push(`${grantTimeExpr} IS NOT NULL`);
+  if (timeConstraint.since !== undefined) {
+    whereParts.push(grantTimeClause(timeConstraint.field, grantTimeExpr, ">=", timeConstraint.since, params));
+  }
+  if (timeConstraint.until !== undefined) {
+    whereParts.push(grantTimeClause(timeConstraint.field, grantTimeExpr, "<", timeConstraint.until, params));
+  }
+}
+
 export function appendGrantVisibilityClauses(whereParts: string[], params: unknown[], effective: EffectiveFilter): void {
   if (effective.timeConstraint) {
-    const grantTimeExpr = postgresGrantTimeExpr(effective.timeConstraint.field);
-    whereParts.push(`${grantTimeExpr} IS NOT NULL`);
-    if (effective.timeConstraint.since !== null && effective.timeConstraint.since !== undefined) {
-      params.push(new Date(effective.timeConstraint.since).toISOString());
-      whereParts.push(`${grantTimeExpr} >= $${params.length}::timestamptz`);
-    }
-    if (effective.timeConstraint.until !== null && effective.timeConstraint.until !== undefined) {
-      params.push(new Date(effective.timeConstraint.until).toISOString());
-      whereParts.push(`${grantTimeExpr} < $${params.length}::timestamptz`);
-    }
+    appendGrantTimeClauses(whereParts, params, effective.timeConstraint);
   }
 
   if (effective.resources && effective.resources.length > 0) {
@@ -1335,7 +1429,7 @@ async function getPostgresSnapshotAtVersion(
     return null;
   }
   const result = await client.query(
-    `SELECT version, record_json::text AS record_json, emitted_at, deleted, deleted_at
+    `SELECT version, record_json::text AS record_json, emitted_at, deleted, deleted_at, erased_kept_fields
        FROM record_changes
       WHERE connector_instance_id = $1
         AND stream = $2
@@ -1354,6 +1448,7 @@ async function getPostgresSnapshotAtVersion(
     deleted: row.deleted === true,
     deleted_at: row.deleted_at ?? null,
     emitted_at: row.emitted_at,
+    erasedKept: erasedKeptFields(row.erased_kept_fields),
     record_key: recordKey,
     version: Number(row.version),
   };
@@ -1366,27 +1461,15 @@ function nonEmptyJsonField(field: unknown): string | null {
   return field;
 }
 
-function recordOrderExpressions(manifestStream: ManifestStream | null): { cursorSql: string; primarySql: string } {
+function recordOrderExpressions(
+  manifestStream: ManifestStream | null, keyOrder = false
+): { cursorSql: string; primarySql: string } {
+  if (keyOrder) return { cursorSql: "NULL::text", primarySql: 'record_key COLLATE "C"' };
   const cursorField = nonEmptyJsonField(manifestStream?.cursor_field);
   return {
     cursorSql: cursorField ? "cursor_value" : "emitted_at",
     primarySql: "primary_key_text",
   };
-}
-
-function rejectExpandWithChangesSince(requestParams: QueryRequestParams): void {
-  if (requestParams.changes_since === null || requestParams.changes_since === undefined) {
-    return;
-  }
-  if (
-    (requestParams.expand === null || requestParams.expand === undefined) &&
-    (requestParams.expand_limit === null || requestParams.expand_limit === undefined)
-  ) {
-    return;
-  }
-  const err: PgQueryError = new Error("expand is not supported with changes_since");
-  err.code = "invalid_expand";
-  throw err;
 }
 
 function jsonStringExpr(field: string): string {
@@ -1403,10 +1486,97 @@ function postgresJsonKeyLiteral(field: string): string {
   return `'${field.replace(/'/g, "''")}'`;
 }
 
-export function postgresGrantTimeExpr(field: string): string {
+/**
+ * A stored date or date-time as an instant, decided the way `parseDateValue` (record-filters.ts) decides it and the
+ * same in every database session time zone. The value is trimmed of ASCII whitespace; it must be an ISO date, or an
+ * ISO date-time with a time of day, that names a day that exists; anything else is NULL, so the row is withheld. A
+ * date is the UTC midnight of that day, a time with no zone is UTC, "Z" or an offset (at most 15:59) is exact, and
+ * fractions are cut to milliseconds. A plain `text::timestamptz` would read a zoneless value in the session's zone
+ * and would also accept "infinity" and "March 3, 2026", which the in-process reader withholds.
+ */
+export function postgresInstantExpr(textExpr: string): string {
+  // Trimmed, and cut to three fraction digits before any cast: Postgres would otherwise round "...59.9999999" up
+  // to the next second, where the in-process reader keeps the milliseconds.
+  const trimmed = `regexp_replace(btrim(${textExpr}, E' \\t\\n\\r\\f\\x0B'), '([.][0-9]{3})[0-9]*', E'\\\\1')`;
+  const time = "[Tt ]([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9]([.][0-9]+)?)?";
+  const zone = "(Z|z|[+-](0[0-9]|1[0-5])(:?[0-5][0-9])?)";
+  const shape = `^[0-9]{4}-[0-9]{2}-[0-9]{2}(${time}${zone}?)?$`;
+  const zoned = `^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9:.]+${zone}$`;
+  return `(CASE WHEN ${trimmed} ~ '${shape}' THEN
+    CASE WHEN ${trimmed} ~ '${zoned}' THEN
+      CASE WHEN pg_input_is_valid(${trimmed}, 'timestamp with time zone') THEN date_trunc('milliseconds', (${trimmed})::timestamptz) END
+    ELSE
+      CASE WHEN pg_input_is_valid(${trimmed}, 'timestamp') THEN (date_trunc('milliseconds', (${trimmed})::timestamp) AT TIME ZONE 'UTC') END
+    END
+  END)`;
+}
+
+/**
+ * A stored value or bound as an instant key, the number `parseInstantKey` (record-filters.ts) computes: epoch
+ * milliseconds times INSTANT_KEY_SCALE, with a valid leap second (23:59:60.fff UTC on a day in LEAP_SECOND_DAYS) in the
+ * slots between `:59.999` and the next minute. `timestamptz` cannot hold second 60, so the leap second is read as
+ * second 59 and moved. `type` is the grant's frozen type: a `date` value must be a full-date, a `date-time` value must
+ * carry a time of day. Anything else is NULL, so the row is withheld.
+ */
+export function postgresInstantKeyExpr(textExpr: string, type?: "date" | "date-time"): string {
+  const t = `regexp_replace(btrim(${textExpr}, E' \\t\\n\\r\\f\\x0B'), '([.][0-9]{3})[0-9]*', E'\\\\1')`;
+  const typeGate =
+    type === "date"
+      ? `${t} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`
+      : type === "date-time"
+        ? `${t} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ]'`
+        : type === undefined
+          ? "TRUE"
+          : "FALSE"; // a type that is neither is an unreadable constraint; `requireTimeConstraint` refuses it first
+  const base = postgresInstantExpr(`regexp_replace(${t}, ':60', ':59')`);
+  // The leap second read as second 59 is `23:59:59` UTC on a listed day; no other value is a valid `:60`. Compared as
+  // timestamps, not text: the text of a timestamp changes with the session DateStyle.
+  const leapSeconds = LEAP_SECOND_DAYS.map((day) => `timestamp '${day} 23:59:59'`).join(", ");
+  const wholeSecondMs = `(extract(epoch from date_trunc('second', ${base})) * 1000)`;
+  // Year 0000 is accepted by PostgreSQL and by no other reader here.
+  return `(CASE WHEN ${typeGate} AND ${t} !~ '^0000' THEN
+    CASE WHEN ${t} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:60' THEN
+      CASE WHEN date_trunc('second', ${base} AT TIME ZONE 'UTC') IN (${leapSeconds})
+      THEN (${wholeSecondMs} + 999) * ${INSTANT_KEY_SCALE}
+        + rpad(coalesce(substring(${t} from ':60[.]([0-9]{1,3})'), '0'), 3, '0')::int + 1
+      END
+    ELSE round(extract(epoch from ${base}) * 1000) * ${INSTANT_KEY_SCALE}
+    END
+  END)`;
+}
+
+/**
+ * A stored field as a `timestamptz` instant (`postgresInstantExpr`), for a caller that does arithmetic on it. It reads
+ * no leap second and checks no type; a grant's visibility uses `postgresGrantTimeExpr`, which returns an instant key.
+ */
+export function postgresGrantInstantExpr(field: string): string {
+  const literal = field.replace(/'/g, "''");
+  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' THEN ${postgresInstantExpr(postgresTopLevelJsonExpr(field))} END)`;
+}
+
+export function postgresGrantTimeExpr(field: string, type?: "date" | "date-time"): string {
   const literal = field.replace(/'/g, "''");
   const value = postgresTopLevelJsonExpr(field);
-  return `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'string' AND pg_input_is_valid(${value}, 'timestamp with time zone') THEN ${value}::timestamptz END)`;
+  // A numeric epoch reads as in record-filters.ts: seconds below 1e12, milliseconds at or above, cut to the
+  // millisecond; within a day of the epoch is the "no date" sentinel, and a number is never a `date` full-date.
+  // A wholly-numeric string is the same epoch as the number would be, as at ingest. The value goes through
+  // double precision before truncating, as the JS/SQLite/runtime readers truncate a double, so a fractional
+  // epoch just below a bound rounds the same way everywhere; a magnitude a double cannot hold is NULL
+  // (withheld, as a non-finite JS number is), never a cast error that fails the whole read.
+  const trimmed = `btrim(${value}, E' \\t\\n\\r\\f\\x0B')`;
+  const numericText = `(CASE WHEN jsonb_typeof(record_json->'${literal}') = 'number' THEN (record_json->'${literal}')::text WHEN jsonb_typeof(record_json->'${literal}') = 'string' AND length(${trimmed}) <= 1000 AND ${trimmed} ~ '^[+-]?[0-9]+([.][0-9]+)?$' THEN ${trimmed} END)`;
+  const numeric = `(${numericText})::numeric`;
+  // Anything at or below 86400 (seconds) is the sentinel or earlier and withheld anyway; skipping it before the
+  // double cast also rules out float8 underflow on tiny values.
+  const numericDouble = `(CASE WHEN ${numeric} > 86400 AND ${numeric} <= 1.7976931348623157e308 THEN ${numeric}::double precision END)`;
+  // Truncate in double precision first: float8 -> numeric keeps only 15 significant digits, which would round
+  // 1772496000000 - 0.001 up to the bound, where JS Math.trunc stays below it.
+  const numericMs = `(trunc(CASE WHEN ${numericDouble} >= 1000000000000 THEN ${numericDouble} ELSE ${numericDouble} * 1000 END))::numeric`;
+  const numericKey =
+    type === "date"
+      ? "NULL"
+      : `(CASE WHEN ${numericDouble} > 0 AND ${numericMs} > ${24 * 60 * 60 * 1000} THEN ${numericMs} * ${INSTANT_KEY_SCALE} END)`;
+  return `(CASE WHEN ${numericText} IS NOT NULL THEN ${numericKey} WHEN jsonb_typeof(record_json->'${literal}') = 'string' THEN ${postgresInstantKeyExpr(value, type)} END)`;
 }
 
 function childResponseRecord({
@@ -1607,16 +1777,7 @@ async function hydratePostgresExpansion({
   const whereParts = ["connector_instance_id = $1", "stream = $2", "deleted = FALSE"];
 
   if (childEffective.timeConstraint) {
-    const grantTimeExpr = postgresGrantTimeExpr(childEffective.timeConstraint.field);
-    whereParts.push(`${grantTimeExpr} IS NOT NULL`);
-    if (childEffective.timeConstraint.since !== null && childEffective.timeConstraint.since !== undefined) {
-      params.push(new Date(childEffective.timeConstraint.since).toISOString());
-      whereParts.push(`${grantTimeExpr} >= $${params.length}::timestamptz`);
-    }
-    if (childEffective.timeConstraint.until !== null && childEffective.timeConstraint.until !== undefined) {
-      params.push(new Date(childEffective.timeConstraint.until).toISOString());
-      whereParts.push(`${grantTimeExpr} < $${params.length}::timestamptz`);
-    }
+    appendGrantTimeClauses(whereParts, params, childEffective.timeConstraint);
   }
 
   if (childEffective.resources && childEffective.resources.length > 0) {
@@ -2123,15 +2284,29 @@ export async function postgresIngestRecord(
     stream,
     attemptStreamFacts ? manifestStreamFromFacts(attemptStreamFacts) : null
   );
-  assertRecordIdentity(normalizePrimaryKey(identityManifestStream?.primary_key), key, data ?? null);
+  // A delete by stored id has only the key: there is no producer data to check,
+  // and a record stored before the guard tightened must stay deletable.
+  // Raised inside the write below, after it has seen whether the owner deleted this key: a copy of an owner-deleted
+  // record is ignored, not refused.
+  const identityError = options.keyIsStored
+    ? null
+    : recordIdentityError(normalizePrimaryKey(identityManifestStream?.primary_key), key, data ?? null);
+  const appendOnly = isAppendOnlyStream(identityManifestStream);
 
   const effectiveEmittedAt = emittedAt || nowIso();
   const changeHistoryLimit = getChangeHistoryLimit();
   let manifestStream: ManifestStream | null = null;
-  if (op !== "delete") {
+  if (op !== "delete" && !identityError) {
     manifestStream = attemptStreamFacts
       ? manifestStreamFromFacts(attemptStreamFacts)
       : await getCachedPostgresManifestStream(resolvedConnectorId, stream);
+    reportInvalidRecordTime({
+      connectorId: resolvedConnectorId,
+      data,
+      field: manifestStream?.consent_time_field,
+      recordKey,
+      stream,
+    });
   }
   const storedCursorValue = op === "delete" ? null : cursorValue(data ?? null, manifestStream);
   const storedPrimaryKeyText = op === "delete" ? recordKey : primaryKeyText(data ?? null, recordKey, manifestStream);
@@ -2169,6 +2344,8 @@ export async function postgresIngestRecord(
         `SELECT record_json,
               deleted,
               version,
+              erased_kept_fields,
+              primary_key_text,
               COALESCE(octet_length(record_json::text), 0)::bigint AS record_json_bytes,
               ($4::jsonb IS NOT DISTINCT FROM record_json) AS is_identical
        FROM records
@@ -2178,6 +2355,47 @@ export async function postgresIngestRecord(
       );
       const current = currentResult.rows[0] || null;
 
+      if (op !== "delete" && ownerDeleteHoldsKey(current)) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
+      if (identityError) {
+        throw identityError;
+      }
+      if (op === "delete" && options.eraseContent && current?.deleted && !ownerDeleteHoldsKey(current)) {
+        // The source deleted it and its content is still here. The owner's delete erases that, with no new version:
+        // apps were already told of the delete.
+        await markSearchIndexDirtyPostgres(
+          client,
+          { connectorId: resolvedConnectorId, connectorInstanceId, stream },
+          nowIso(),
+          false
+        );
+        const erasedOnly = await options.eraseContent(client, {
+          consentTimeField: identityManifestStream?.consent_time_field,
+          primaryKey: normalizePrimaryKey(identityManifestStream?.primary_key),
+          primaryKeyText: current.primary_key_text == null ? null : String(current.primary_key_text),
+        });
+        await applyRetainedSizeDeltaWithin(client, {
+          connectorId,
+          connectorInstanceId,
+          currentRecordJsonBytesDelta: 0,
+          recordCountDelta: 0,
+          recordHistoryCountDelta: 0,
+          recordHistoryJsonBytesDelta: erasedOnly.historyBytesDelta,
+          blobBytesDelta: -erasedOnly.blobBytes,
+          blobCountDelta: -erasedOnly.blobCount,
+          recordRejectionCountDelta: -erasedOnly.rejectionCount,
+          recordRejectionPayloadBytesDelta: -erasedOnly.rejectionBytes,
+          stream,
+        });
+        return finishDurableOutcome({
+          kind: "changed",
+          op,
+          retainedSizeDeltaApplied: true,
+          selfHeal: false,
+          version: Number(current.version),
+        });
+      }
       if (op === "delete" && (!current || current.deleted)) {
         return finishDurableOutcome({ kind: "noop" });
       }
@@ -2196,6 +2414,11 @@ export async function postgresIngestRecord(
               storedSemanticTime,
               stream,
             });
+      // The stored record of an append-only stream stays as it is: no version and no change-history row, so neither
+      // the changed-write path nor re-anchoring applies.
+      if (appendOnly && op !== "delete" && current && !current.deleted) {
+        return finishDurableOutcome({ kind: current.is_identical ? "noop" : "conflict" });
+      }
       if (ingestDisposition === "noop") {
         return finishDurableOutcome({ kind: "noop" });
       }
@@ -2232,7 +2455,16 @@ export async function postgresIngestRecord(
       );
       crashPoint("ingest:after-dirty-mark");
 
-      const insertedChangeJsonBytes = op === "delete" ? currentRecordJsonBytes : nextRecordJsonBytes;
+      // The delete is permanent: the content of the row and of every version goes in this same transaction.
+      const erased = await options.eraseContent?.(client, {
+        consentTimeField: identityManifestStream?.consent_time_field,
+        deleteVersion: nextVersion,
+        primaryKey: normalizePrimaryKey(identityManifestStream?.primary_key),
+        primaryKeyText: current?.primary_key_text == null ? null : String(current.primary_key_text),
+      });
+
+      const insertedChangeJsonBytes =
+        erased?.historyBytesDelta ?? (op === "delete" ? currentRecordJsonBytes : nextRecordJsonBytes);
       const { bytes: prunedBytesForDelta, rows: prunedRowsForDelta } = await prunePostgresRecordChanges({
         changeHistoryLimit,
         client,
@@ -2257,6 +2489,14 @@ export async function postgresIngestRecord(
         })(),
         recordHistoryCountDelta: 1 - prunedRowsForDelta,
         recordHistoryJsonBytesDelta: insertedChangeJsonBytes - prunedBytesForDelta,
+        ...(erased
+          ? {
+              blobBytesDelta: -erased.blobBytes,
+              blobCountDelta: -erased.blobCount,
+              recordRejectionCountDelta: -erased.rejectionCount,
+              recordRejectionPayloadBytesDelta: -erased.rejectionBytes,
+            }
+          : {}),
         stream,
       };
       // The size delta commits with the record it describes. If it cannot be applied, the rows are marked for a
@@ -2279,6 +2519,9 @@ export async function postgresIngestRecord(
   if (outcome.kind === "noop") {
     return { accepted: true, changed: false };
   }
+  if (outcome.kind === "conflict") {
+    return { accepted: true, changed: false, conflict: true };
+  }
   // Preserve the version allocated by the authoritative transaction until the
   // composition seam has emitted its after-commit notification.  HTTP callers
   // do not serialize this adapter result, but dropping the field here made
@@ -2297,17 +2540,18 @@ export async function postgresIngestRecord(
   return result;
 }
 
+/** The owner's delete of one record. A source's delete goes through `postgresIngestRecord` and erases nothing. */
 export function postgresDeleteRecord(
   storageTarget: StorageTarget,
   stream: string,
-  recordId: string
+  recordId: string,
+  eraseContent: PostgresContentErasure
 ): Promise<IngestOutcome> {
-  return postgresIngestRecord(storageTarget, {
-    data: {},
-    key: decodeKey(recordId),
-    op: "delete",
-    stream,
-  });
+  return postgresIngestRecord(
+    storageTarget,
+    { data: {}, key: decodeKey(recordId), op: "delete", stream },
+    { eraseContent, keyIsStored: true }
+  );
 }
 
 interface RecordListResponse extends JsonObject {
@@ -2319,70 +2563,62 @@ interface RecordListResponse extends JsonObject {
   object: "list";
 }
 
-async function visiblePostgresChange({
-  client,
-  row,
-  connectorInstanceId,
-  stream,
-  decodedVersion,
-  effective,
-  compiledFilters,
-  identity,
-}: {
-  client: PgClient;
-  row: PgRow;
-  connectorInstanceId: string;
-  stream: string;
-  decodedVersion: number;
-  effective: EffectiveFilter;
-  compiledFilters: Parameters<typeof passesRequestFilters>[1];
-  identity: RecordIdentity | null;
-}): Promise<ResponseRecord | null> {
-  const previous = await getPostgresSnapshotAtVersion(
-    client,
-    connectorInstanceId,
-    stream,
-    row.record_key,
-    decodedVersion
-  );
+/**
+ * What one changed record looks like to this read between `since` and `candidate.version`, or null when the read may
+ * not learn of the change. `retell` returns the current state even when its projection is what the caller last saw.
+ */
+async function visiblePostgresChange(
+  client: PgClient,
+  candidate: { key: string; retell: boolean; version: number },
+  stream: string,
+  since: number,
+  { compiledFilters, connectorInstanceId, effective, identity }: PreparedPostgresRecordRead
+): Promise<ResponseRecord | null> {
+  const previous = await getPostgresSnapshotAtVersion(client, connectorInstanceId, stream, candidate.key, since);
   const current = await getPostgresSnapshotAtVersion(
     client,
     connectorInstanceId,
     stream,
-    row.record_key,
-    Number(row.version)
+    candidate.key,
+    candidate.version
   );
-  const previousVisible = isVisiblePostgresSnapshot(previous, effective);
-  const currentVisible = isVisiblePostgresSnapshot(current, effective);
-  if (row.deleted) {
-    return previous && previousVisible && passesRequestFilters(previous.data, compiledFilters)
-      ? deletedResponseRecord({ identity, row, stream })
-      : null;
-  }
-  if (!(current && currentVisible && passesRequestFilters(current.data, compiledFilters))) {
-    if (
-      compiledFilters?.some((filter) => filter.kind === "client") &&
-      previous &&
-      previousVisible &&
-      passesRequestFilters(previous.data, compiledFilters)
-    ) {
-      return deletedResponseRecord({ identity, row: { ...row, deleted_at: row.emitted_at }, stream });
-    }
+  if (!current) {
     return null;
   }
+  // Whether this read held the record at the horizon, by the caller's grant and by its request filter.
+  const served =
+    !!previous && isVisiblePostgresSnapshot(previous, effective) && passedFiltersAtHorizon(previous, compiledFilters);
+  if (current.deleted) {
+    return served ? deletedResponseRecord({ identity, row: current, stream }) : null;
+  }
+  // An erased version that is not the delete entry means the owner deleted the record after this session's horizon.
+  // It cannot be judged by the filter any more; the session holds it back, and the next one reports the delete.
+  const matches = !!current.erasedKept || passesRequestFilters(current.data, compiledFilters);
+  if (!(isVisiblePostgresSnapshot(current, effective) && matches)) {
+    // The record still exists but left this read's window or filter. Core §4 "Visibility": one removal, without a time.
+    return served ? leftQueryResponseRecord({ identity, recordKey: candidate.key, stream }) : null;
+  }
   const fields = effective.fields ?? null;
-  const previousProjection =
-    previous && previousVisible && passesRequestFilters(previous.data, compiledFilters)
-      ? projectFields(previous.data, fields)
-      : null;
-  const currentProjection = projectFields(current.data, fields);
-  if (previousProjection && JSON.stringify(previousProjection) === JSON.stringify(currentProjection)) {
+  const eligibilityFields = effective.eligibilityFields === undefined ? fields : effective.eligibilityFields;
+  // An erased version compares as changed: what is left of it says nothing about what it held.
+  const unchanged =
+    !candidate.retell &&
+    served &&
+    !(previous.erasedKept || current.erasedKept) &&
+    JSON.stringify(projectFields(previous.data, eligibilityFields)) ===
+      JSON.stringify(projectFields(current.data, eligibilityFields));
+  if (unchanged) {
     return null;
   }
   return responseRecord({
     fields: null,
     identity,
-    row: { ...row, record_json: currentProjection },
+    row: {
+      emitted_at: current.emitted_at,
+      record_json: projectFields(current.data, fields),
+      record_key: candidate.key,
+      version: current.version,
+    },
     stream,
   });
 }
@@ -2415,16 +2651,16 @@ function postgresCursorExpired(message: string): PgQueryError {
 
 /**
  * Check one connection's change window against its stream's history inside
- * the caller's snapshot, and return the reset generation and the window's
- * horizon. `sessionMax` is null when a session starts (the horizon becomes
- * the current head) and the frozen horizon on a continued page.
+ * the caller's snapshot, and return the reset generation and the current
+ * head. `sessionMax` is null when a session starts, whose horizon is that
+ * head, and the frozen horizon on a continued page.
  */
 async function validatePostgresChangesWindow(
   client: PgClient,
   connectorInstanceId: string,
   stream: string,
-  window: { epoch: string | undefined; sessionMax: number | null; since: number }
-): Promise<{ epoch: string; max: number }> {
+  window: { epoch?: string | undefined; sessionMax: number | null; since: number }
+): Promise<{ epoch: string; head: number }> {
   const { since, sessionMax } = window;
   // A bulk reset deletes the stream's records, history and version counter and
   // advances the connection's reset generation in one transaction, so versions
@@ -2448,7 +2684,7 @@ async function validatePostgresChangesWindow(
   // needs no predecessor. A continued page is read at its frozen horizon; once
   // the floor passes that horizon the session expires.
   if ((since > 0 && since < changesFloor) || (sessionMax !== null && sessionMax < changesFloor)) {
-    throw postgresCursorExpired("changes_since cursor predates pruned change history; full re-sync required");
+    throw postgresCursorExpired(EXPIRED_HISTORY_MESSAGE);
   }
   // The counter only grows within a generation, so a token past the head names
   // versions this database never issued, as after restoring an older backup.
@@ -2457,88 +2693,7 @@ async function validatePostgresChangesWindow(
   if (Math.max(since, sessionMax ?? 0) > head) {
     throw postgresCursorExpired("changes_since cursor is ahead of the stream's history; full re-sync required");
   }
-  return { epoch, max: sessionMax ?? head };
-}
-
-async function queryPostgresChangesSince({
-  compiledFilters,
-  connectorInstanceId,
-  effective,
-  identity,
-  requestParams,
-  requestWarnings,
-  stream,
-}: {
-  compiledFilters: Parameters<typeof passesRequestFilters>[1];
-  connectorInstanceId: string;
-  effective: EffectiveFilter;
-  identity: RecordIdentity | null;
-  requestParams: QueryRequestParams;
-  requestWarnings: unknown[];
-  stream: string;
-}): Promise<RecordListResponse> {
-  rejectListOnlyParamsForChangesFeed(requestParams);
-  const changesSince = requestParams.changes_since;
-  const decoded = changesSince === "beginning" ? { v: 0 } : decodeCursor(changesSince ?? "");
-  const decodedVersion = decoded && typeof decoded.v === "number" ? decoded.v : null;
-  const tokenEpoch = decoded && "e" in decoded ? decoded.e : undefined;
-  if (
-    decodedVersion === null ||
-    !Number.isInteger(decodedVersion) ||
-    (tokenEpoch !== undefined && typeof tokenEpoch !== "string")
-  ) {
-    const err: PgQueryError = new Error("Malformed changes_since cursor");
-    err.code = "invalid_cursor";
-    throw err;
-  }
-  // One REPEATABLE READ snapshot covers the epoch, counter/floor, change groups
-  // and every predecessor/current snapshot lookup. Separate pool queries let a
-  // concurrent ingest prune a baseline and raise the floor between them: the
-  // reader would then drop a tombstone yet return a token at the new floor,
-  // which stays valid and so never repairs the loss.
-  const response = await withPostgresSnapshotRead(async (client): Promise<RecordListResponse> => {
-    const { epoch, max: sessionMax } = await validatePostgresChangesWindow(client, connectorInstanceId, stream, {
-      epoch: tokenEpoch as string | undefined,
-      sessionMax: null,
-      since: decodedVersion,
-    });
-    const rows = await client.query(
-      `SELECT DISTINCT ON (record_key)
-              record_key, record_json, deleted, deleted_at, emitted_at, version
-       FROM record_changes
-       WHERE connector_instance_id = $1 AND stream = $2
-         AND version > $3 AND version <= $4
-       ORDER BY record_key, version DESC`,
-      [connectorInstanceId, stream, decodedVersion, sessionMax]
-    );
-    const sorted = [...rows.rows].sort((a, b) => Number(a.version) - Number(b.version));
-    const visibleChanges: ResponseRecord[] = [];
-    await sorted.reduce(async (previous, row) => {
-      await previous;
-      const visible = await visiblePostgresChange({
-        client,
-        compiledFilters,
-        connectorInstanceId,
-        decodedVersion,
-        effective,
-        identity,
-        row,
-        stream,
-      });
-      if (visible) {
-        visibleChanges.push(visible);
-      }
-    }, Promise.resolve());
-    const response: RecordListResponse = {
-      data: visibleChanges,
-      has_more: false,
-      next_changes_since: encodeCursor({ e: epoch, v: sessionMax }),
-      object: "list",
-    };
-    return response;
-  });
-  attachRequestWarningsToResponse(response, requestWarnings);
-  return response;
+  return { epoch, head };
 }
 
 async function queryPostgresRecordPage({
@@ -2555,6 +2710,7 @@ async function queryPostgresRecordPage({
   fields,
   identity,
   limit,
+  keyOrder,
   manifest,
   manifestStream,
   order,
@@ -2579,6 +2735,7 @@ async function queryPostgresRecordPage({
   fields: string[] | null;
   identity: RecordIdentity | null;
   limit: number;
+  keyOrder: boolean;
   manifest: ConnectorManifest | null;
   manifestStream: ManifestStream | null;
   order: "asc" | "desc";
@@ -2596,6 +2753,11 @@ async function queryPostgresRecordPage({
       err.code = "invalid_cursor";
       throw err;
     }
+    if (keyOrder ? cursorPosition.key_order !== true : cursorPosition.key_order !== undefined) {
+      const err: PgQueryError = new Error("Malformed cursor");
+      err.code = "invalid_cursor";
+      throw err;
+    }
     if (placementMode) {
       requireCursorPlacement(cursorPosition, placementMode);
     } else if (cursorPosition.placementMode !== undefined) {
@@ -2603,6 +2765,11 @@ async function queryPostgresRecordPage({
       err.code = "invalid_cursor";
       throw err;
     }
+  }
+  if (keyOrder && cursorPosition && typeof cursorPosition.primary_key_text !== "string") {
+    const err: PgQueryError = new Error("Malformed cursor");
+    err.code = "invalid_cursor";
+    throw err;
   }
   // The seek selects rows strictly after a position in the ORDER BY below.
   // The null-cursor group comes after present rows in both directions (Core
@@ -2614,6 +2781,10 @@ async function queryPostgresRecordPage({
   // seek below has an OR that no index can bound.
   const orderedByEmittedAt = cursorSql === "emitted_at";
   function seekAfter(position: OrderPosition, params: unknown[]): string {
+    if (keyOrder) {
+      params.push(position.primary_key_text);
+      return ` AND ${primarySql} ${cmp} $${params.length}`;
+    }
     const cursorValue = position.cursor_value ?? null;
     if (orderedByEmittedAt && cursorValue !== null) {
       params.push(cursorValue, position.primary_key_text);
@@ -2661,7 +2832,7 @@ async function queryPostgresRecordPage({
     const params: unknown[] = [...(browseParams ?? countParams)];
     let where = countWhere + (browseWhere ? ` AND ${browseWhere}` : "");
     let keySql = primarySql;
-    let orderBy = `${cursorSql} ${dir}${nulls}, ${primarySql} ${dir}`;
+    let orderBy = keyOrder ? `${primarySql} ${dir}` : `${cursorSql} ${dir}${nulls}, ${primarySql} ${dir}`;
     if (group === undefined) {
       if (position) where += seekAfter(position, params);
     } else {
@@ -2767,6 +2938,7 @@ async function queryPostgresRecordPage({
       cursor_value: last.cursor_value ?? null,
       k: "pg:records",
       order,
+      ...(keyOrder && { key_order: true }),
       ...(placementMode && { placementMode }),
       primary_key_text: last.primary_key_text,
     });
@@ -2790,6 +2962,7 @@ interface PreparedPostgresRecordRead {
   fields: string[] | null;
   identity: RecordIdentity | null;
   limit: number;
+  keyOrder: boolean;
   manifestStream: ManifestStream | null;
   order: "asc" | "desc";
   primarySql: string;
@@ -2815,12 +2988,14 @@ async function preparePostgresRecordRead(
     requiredFieldsFor(manifestStream)
   ) as unknown as EffectiveFilter;
   effective.fields = fields;
+  effective.eligibilityFields = changeEligibilityFields(streamGrant, fields);
   const compiledFilters = compileRequestFilters(requestParams.filter, streamGrant, manifestStream ?? {});
-  const { cursorSql, primarySql } = recordOrderExpressions(manifestStream);
+  const keyOrder = usesRecordKeyOrder(manifestStream, streamGrant);
+  const { cursorSql, primarySql } = recordOrderExpressions(manifestStream, keyOrder);
 
   // Canonical contract enforcement: `count` and `sort` go through the same
   // validation discipline as the SQLite reference path, regardless of
-  // which branch (changes_since vs. paginated list) we end up taking.
+  // which kind of read we end up taking.
   // `sort` (sign-prefix over the advertised cursor field) controls
   // direction; legacy `order=` is honored only when `sort` is absent. If
   // both disagree we reject with `invalid_sort` rather than silently
@@ -2834,7 +3009,7 @@ async function preparePostgresRecordRead(
   // A valid `window=exact` produces `meta.window` to parity with SQLite via
   // computePostgresRecordWindow below.
   validateWindowKind(requestParams.window);
-  const resolvedSort = validateCanonicalSort(requestParams.sort, manifestStream);
+  const resolvedSort = validateCanonicalSort(requestParams.sort, manifestStream, streamGrant);
   const orderDirection = resolveListOrder(requestParams.order, resolvedSort);
   const order = orderDirection === "ASC" ? "asc" : "desc";
   const { limit, clamped: limitClamped, requested: requestedLimit } = clampRecordsPageLimit(requestParams.limit);
@@ -2845,7 +3020,6 @@ async function preparePostgresRecordRead(
   enforceConnectionNarrowing(requestParams, connectorInstanceId);
   const identity = await resolveRecordIdentityForBinding(connectorInstanceId, connectorId);
 
-  rejectExpandWithChangesSince(requestParams);
   // Resolve and validate expansions up front so misuse rejects before any
   // SQL runs. SQLite path does the same in records.ts#normalizeExpandRequest.
   const expansions = normalizeExpandRequest(
@@ -2865,6 +3039,7 @@ async function preparePostgresRecordRead(
     fields,
     identity,
     limit,
+    keyOrder,
     manifestStream,
     order,
     primarySql,
@@ -2881,20 +3056,6 @@ export async function postgresQueryRecords(
 ): Promise<RecordListResponse> {
   assertManifestReadAuthority(manifest, stream, { actor: "internal" });
   const read = await preparePostgresRecordRead(storageTarget, stream, grant, requestParams, manifest);
-  const { compiledFilters, connectorInstanceId, effective, identity, requestWarnings } = read;
-  if (requestParams.changes_since !== null && requestParams.changes_since !== undefined) {
-    rejectFiltersWithChangesFeed(compiledFilters);
-    return queryPostgresChangesSince({
-      compiledFilters,
-      connectorInstanceId,
-      effective,
-      identity,
-      requestParams,
-      requestWarnings,
-      stream,
-    });
-  }
-
   return (await queryPostgresRecordList(read, stream, requestParams, manifest)).response;
 }
 
@@ -2914,6 +3075,7 @@ async function queryPostgresRecordList(
     fields,
     identity,
     limit,
+    keyOrder,
     manifestStream,
     order,
     primarySql,
@@ -2938,7 +3100,7 @@ async function queryPostgresRecordList(
   const countParams = [...params];
   const browseWhere: string[] = [];
   if (browseTextRequested(requestParams)) appendPostgresBrowsePredicate(browseWhere, params, manifestStream, manifest?.streams ?? []);
-  const placementMode = browsePlacementRequested(requestParams) && after === undefined
+  const placementMode = !keyOrder && browsePlacementRequested(requestParams) && after === undefined
     ? await postgresPlacementMode()
     : undefined;
 
@@ -2955,6 +3117,7 @@ async function queryPostgresRecordList(
     fields,
     identity,
     limit,
+    keyOrder,
     manifest,
     manifestStream,
     order,
@@ -2970,18 +3133,14 @@ async function queryPostgresRecordList(
 //
 // records.ts merges these per-connection reads into one list. Every function
 // here takes and returns typed sort keys and window state, never a public
-// cursor string. The keys order only through postgresRankFanInKeys, which
-// evaluates the same ORDER BY as the list and change-window queries so text
-// collation matches them exactly.
+// cursor string. The record-page keys order only through postgresRankFanInKeys,
+// which evaluates the same ORDER BY as the list query so text collation
+// matches it exactly.
 
-/**
- * A PostgreSQL fan-in sort key: the list ORDER BY columns, plus the record key
- * as the final tie-break on change windows.
- */
+/** A PostgreSQL fan-in sort key: the list ORDER BY columns. */
 interface PostgresFanInKey {
   cursor_value: string | null;
   primary_key_text: string;
-  record_key?: string;
 }
 
 function postgresFanInKey(value: unknown): PostgresFanInKey | null {
@@ -2992,7 +3151,6 @@ function postgresFanInKey(value: unknown): PostgresFanInKey | null {
   return {
     cursor_value: key.cursor_value === null || key.cursor_value === undefined ? null : String(key.cursor_value),
     primary_key_text: String(key.primary_key_text ?? ""),
-    ...(key.record_key === undefined ? {} : { record_key: String(key.record_key) }),
   };
 }
 
@@ -3030,120 +3188,161 @@ export async function postgresReadFanInRecordsPage(
 }
 
 /**
- * Start one connection's change window for a fan-in session: check `since`
- * against the stream's history exactly as a single-connection feed does, and
- * return the reset generation and the current head, which becomes the
- * session horizon.
+ * Start one connection's change window: check `since` against the stream's
+ * history and return the reset generation and the current head, which becomes
+ * the session horizon.
  */
 export function postgresOpenFanInChangesWindow(
   connectorInstanceId: string,
   stream: string,
-  start: { epoch?: string; since: number }
-): Promise<{ epoch: string; max: number }> {
-  return withPostgresSnapshotRead((client) =>
-    validatePostgresChangesWindow(client, connectorInstanceId, stream, {
-      epoch: start.epoch,
-      sessionMax: null,
-      since: start.since,
-    })
+  start: ChangesStart,
+  links: readonly LinkTarget[] | null = null
+): Promise<{ epoch: string; head: number; heads?: Record<string, number> }> {
+  return withPostgresSnapshotRead(async (client) => {
+    const opened = await validatePostgresChangesWindow(client, connectorInstanceId, stream, { ...start, sessionMax: null });
+    if (!links) {
+      return opened;
+    }
+    return { ...opened, heads: targetHeads(links, start, await postgresTargetCounters(client, connectorInstanceId, links)) };
+  });
+}
+
+async function postgresTargetCounters(
+  client: PgClient,
+  connectorInstanceId: string,
+  links: readonly LinkTarget[]
+): Promise<Map<string, StreamCounter>> {
+  const { rows } = await client.query(
+    "SELECT stream, max_version, changes_floor FROM version_counter WHERE connector_instance_id = $1 AND stream = ANY($2)",
+    [connectorInstanceId, links.map(({ name }) => name)]
+  );
+  return new Map(
+    rows.map((row) => [String(row.stream), { floor: Number(row.changes_floor), head: Number(row.max_version) }])
   );
 }
 
-// PostgreSQL text that equals JavaScript's String(value) for a JSON scalar,
-// which is how cursor_value and primary_key_text are derived at ingest.
-// JavaScript prints a number in plain decimal from 1e-6 up to (not including)
-// 1e21 and as `1e-7` / `1e+21` outside that range. float8::text switches to
-// exponent form earlier (`1e-05`, `1e+15`) and pads the exponent, so it is
-// used only outside the plain range, with the exponent padding removed. Both
-// formats print the shortest digits that round-trip (extra_float_digits >= 1,
-// the default).
-function postgresJsonScalarText(expr: string): string {
-  const number = `((${expr}) #>> '{}')::numeric`;
-  const exponentForm = `regexp_replace(${number}::float8::text, 'e([+-])0*([0-9])', 'e\\1\\2')`;
-  return `CASE jsonb_typeof(${expr}) WHEN 'number' THEN CASE WHEN ${number} <> 0 AND (abs(${number}) < 0.000001 OR abs(${number}) >= 1e21) THEN ${exponentForm} ELSE ${number}::text END WHEN 'null' THEN NULL ELSE (${expr}) #>> '{}' END`;
+const LINK_SCAN_ROWS = 2000;
+
+/** The live records of a stream whose links are served in another form since the previous session (change-links.ts). */
+async function postgresRelinkedKeys(
+  client: PgClient,
+  stream: string,
+  window: ChangesWindow,
+  links: readonly LinkTarget[] | null,
+  { connectorInstanceId, effective }: PreparedPostgresRecordRead
+): Promise<Set<string>> {
+  const relinked = new Set<string>();
+  const { targets } = window;
+  if (!(links && targets && window.since > 0)) {
+    return relinked;
+  }
+  const heads = targetHeads(links, window, await postgresTargetCounters(client, connectorInstanceId, links));
+  const switched = new Map<string, Set<string>>();
+  for (const link of links) {
+    const from = targets[link.name] as number;
+    if (from === heads[link.name]) {
+      continue;
+    }
+    const { rows } = await client.query(
+      `SELECT c.record_key, c.version, c.deleted, ${link.timeConstraint ? "c.record_json::text" : "NULL::text"} AS record_json
+         FROM (SELECT DISTINCT record_key FROM record_changes
+                WHERE connector_instance_id = $1 AND stream = $2 AND version > $3 LIMIT $4) k
+         JOIN record_changes c
+           ON c.connector_instance_id = $1 AND c.stream = $2 AND c.record_key = k.record_key
+          AND c.version >= COALESCE((SELECT MAX(p.version) FROM record_changes p
+                                      WHERE p.connector_instance_id = $1 AND p.stream = $2
+                                        AND p.record_key = k.record_key AND p.version <= $3), 0)`,
+      [connectorInstanceId, link.name, from, LINK_LIMIT + 1]
+    );
+    const versions = rows.map((row) => ({
+      deleted: row.deleted === true,
+      json: typeof row.record_json === "string" ? row.record_json : null,
+      key: String(row.record_key),
+      version: Number(row.version),
+    }));
+    if (new Set(versions.map(({ key }) => key)).size > LINK_LIMIT) {
+      throw linksExpired("too many linked records changed since the changes_since cursor");
+    }
+    const keys = switchedKeys(link, from, versions);
+    if (keys.size > 0) {
+      switched.set(link.name, keys);
+    }
+  }
+  const fields = effective.eligibilityFields === undefined ? (effective.fields ?? null) : effective.eligibilityFields;
+  for (let after: string | null = null, more = switched.size > 0; more; ) {
+    const { rows } = await client.query(
+      `SELECT record_key, CASE WHEN record_json::text LIKE '%"record_id"%' THEN record_json::text END AS record_json
+         FROM records
+        WHERE connector_instance_id = $1 AND stream = $2 AND NOT deleted
+          AND ($3::text IS NULL OR record_key COLLATE "C" > $3)
+        ORDER BY record_key COLLATE "C" LIMIT $4`,
+      [connectorInstanceId, stream, after, LINK_SCAN_ROWS]
+    );
+    for (const row of rows) {
+      if (linksToSwitched(projectFields(filterRecordData(row.record_json), fields), switched)) {
+        relinked.add(String(row.record_key));
+      }
+    }
+    if (relinked.size > LINK_LIMIT) {
+      throw linksExpired("too many records link to records that changed since the changes_since cursor");
+    }
+    after = rows.length > 0 ? String(rows.at(-1)?.record_key) : null;
+    more = rows.length === LINK_SCAN_ROWS;
+  }
+  return relinked;
 }
 
 /**
- * Key-only candidates of one fan-in change window `(since, max]` in list
- * order, strictly after `after`. A record not written since the horizon is
- * read from `records` (its derived cursor_value/primary_key_text columns); one
- * written since is read from its latest record_changes row at or below the
- * horizon, deriving the same text. Tombstones have a null cursor (or their
- * emitted_at when the stream orders by it) and their record key, in both arms:
- * a deleted `records` row keeps its old cursor_value and primary_key_text, so
- * the arm must not use them, or a deletion would sort differently once the
- * record is written again after the horizon and moves to the history arm.
+ * The next records of one change window, by canonical record key in code point order; `relinked` names records to
+ * return although they need not have changed. A record changed after `since`
+ * always has a current row newer than `since`, so `records` names every candidate; its state at the horizon is its
+ * latest change at or below it. A session far behind the head walks the record keys (`idx_pg_records_key_order`). One
+ * close to it finds the few changed records by version first; `OFFSET 0` keeps that scan apart from the sort.
  */
-function buildPostgresChangeCandidatesSql(
+export function buildPostgresChangeCandidatesSql(
   connectorInstanceId: string,
   stream: string,
-  manifestStream: ManifestStream | null,
   order: "asc" | "desc",
-  window: { after: unknown; max: number; since: number },
-  limit: number
+  window: ChangesWindow,
+  head: number,
+  limit: number,
+  relinked: ReadonlySet<string> = new Set()
 ): { params: unknown[]; sql: string } {
-  const cursorField = nonEmptyJsonField(manifestStream?.cursor_field);
-  const primaryKeyFields = primaryKeyFieldsFor(manifestStream);
-  const fieldJson = (field: string) => `(c.record_json -> ${postgresJsonKeyLiteral(field)})`;
-  const horizonCursor = cursorField
-    ? `CASE WHEN c.deleted THEN NULL ELSE ${postgresJsonScalarText(fieldJson(cursorField))} END`
-    : "c.emitted_at";
-  const horizonKeyParts = primaryKeyFields.map(
-    (field) => `COALESCE(${postgresJsonScalarText(fieldJson(field))}, c.record_key)`
-  );
-  const horizonKey = horizonKeyParts.length
-    ? `CASE WHEN c.deleted THEN c.record_key ELSE ${horizonKeyParts.join(" || chr(1) || ")} END`
-    : "c.record_key";
-  const params: unknown[] = [connectorInstanceId, stream, window.since, window.max];
-  const dir = order === "asc" ? "ASC" : "DESC";
-  const cmp = order === "asc" ? ">" : "<";
+  const params: unknown[] = [connectorInstanceId, stream, window.since, window.max, window.retell ?? 0, limit];
+  const key = 'record_key COLLATE "C"';
   let seek = "";
-  const after = postgresFanInKey(window.after);
-  if (after) {
-    params.push(after.primary_key_text, after.record_key ?? "");
-    const keyParam = `$${params.length - 1}`;
-    const recordKeyParam = `$${params.length}`;
-    const tail = `(t.pk ${cmp} ${keyParam} OR (t.pk = ${keyParam} AND t.record_key ${cmp} ${recordKeyParam}))`;
-    if (after.cursor_value === null) {
-      seek = `AND t.cv IS NULL AND ${tail}`;
-    } else {
-      params.push(after.cursor_value);
-      const cursorParam = `$${params.length}`;
-      seek = `AND (t.cv IS NULL OR t.cv ${cmp} ${cursorParam} OR (t.cv = ${cursorParam} AND ${tail}))`;
-    }
+  if (window.after !== null) {
+    params.push(window.after);
+    seek = `${key} ${order === "asc" ? ">" : "<"} $7`;
   }
-  params.push(limit);
+  let named = "version > $3";
+  if (relinked.size > 0) {
+    params.push([...relinked]);
+    named = `(version > $3 OR record_key = ANY($${params.length}::text[]))`;
+  }
+  const changed = `SELECT record_key, version FROM records WHERE connector_instance_id = $1 AND stream = $2 AND ${named}`;
+  const next =
+    relinked.size > 0 || head - window.since <= NARROW_CHANGE_WINDOW
+      ? `SELECT record_key, version FROM (${changed} OFFSET 0) r ${seek && `WHERE ${seek}`}`
+      : `${changed} ${seek && `AND ${seek}`}`;
+  const history = `FROM record_changes c
+      WHERE c.connector_instance_id = $1 AND c.stream = $2 AND c.record_key = k.record_key`;
   const sql = `
-    SELECT t.record_key, t.state_version, t.deleted, t.deleted_at, t.emitted_at, t.cv, t.pk FROM (
-      SELECT record_key, version AS state_version, deleted, deleted_at, emitted_at,
-             ${cursorField ? "CASE WHEN deleted THEN NULL ELSE cursor_value END" : "emitted_at"} AS cv,
-             CASE WHEN deleted THEN record_key ELSE primary_key_text END AS pk
-        FROM records
-       WHERE connector_instance_id = $1 AND stream = $2 AND version > $3 AND version <= $4
-      UNION ALL
-      SELECT c.record_key, c.version AS state_version, c.deleted, c.deleted_at, c.emitted_at,
-             ${horizonCursor} AS cv, ${horizonKey} AS pk
-        FROM record_changes c
-       WHERE c.connector_instance_id = $1 AND c.stream = $2 AND c.version > $3 AND c.version <= $4
-         AND c.record_key IN (SELECT r.record_key FROM records r
-                               WHERE r.connector_instance_id = $1 AND r.stream = $2 AND r.version > $4)
-         AND c.version = (SELECT MAX(c2.version) FROM record_changes c2
-                           WHERE c2.connector_instance_id = $1 AND c2.stream = $2
-                             AND c2.record_key = c.record_key AND c2.version <= $4)
-    ) t
-    WHERE TRUE ${seek}
-    ORDER BY t.cv ${dir} NULLS LAST, t.pk ${dir}, t.record_key ${dir}
-    LIMIT $${params.length}`;
+    SELECT k.record_key,
+           CASE WHEN k.version <= $4 THEN k.version
+                ELSE (SELECT MAX(c.version) ${history} AND c.version > $3 AND c.version <= $4) END AS state_version,
+           (k.version > $4 AND EXISTS (SELECT 1 ${history} AND c.version > $4 AND c.deleted)) AS withheld,
+           EXISTS (SELECT 1 ${history} AND c.version > $3 AND c.version <= $5 AND c.deleted) AS retell
+      FROM (${next} ORDER BY ${key} ${order} LIMIT $6) k
+     ORDER BY k.record_key COLLATE "C" ${order}`;
   return { params, sql };
 }
 
 /**
- * One connection's changes in its frozen fan-in window `(since, max]`, in the
- * records-list order rather than version order. Inside one snapshot it
- * re-checks the window (reset generation, pruned history, head), reads at
- * most `limits.budget` key-only candidates after `window.after`, and hydrates
- * only those with visiblePostgresChange, the single-connection eligibility
- * rule. `frontier` is the last candidate examined.
+ * One read of one connection's change window `(since, max]` by record key.
+ * Inside one snapshot it re-checks the window (reset generation, pruned
+ * history, head), reads at most `limits.budget` key-only candidates after
+ * `window.after`, and hydrates only those.
  */
 export async function postgresReadFanInChangesWindow(
   storageTarget: StorageTarget,
@@ -3151,85 +3350,71 @@ export async function postgresReadFanInChangesWindow(
   grant: ConnectorGrant,
   requestParams: QueryRequestParams,
   manifest: ConnectorManifest | null,
-  window: { after: unknown; epoch: string; max: number; since: number },
-  take: number,
-  limits: { budget: number; payloadChars: number }
-): Promise<{
-  candidates: number;
-  examined: number;
-  frontier: unknown;
-  hasMore: boolean;
-  rows: Array<{ key: PostgresFanInKey; record: ResponseRecord }>;
-}> {
+  window: ChangesWindow,
+  limits: ChangesPageLimits
+): Promise<ChangesWindowRead<ResponseRecord>> {
   const read = await preparePostgresRecordRead(storageTarget, stream, grant, requestParams, manifest);
   rejectFiltersWithChangesFeed(read.compiledFilters);
   const { connectorInstanceId } = read;
-  const { params, sql } = buildPostgresChangeCandidatesSql(
-    connectorInstanceId,
-    stream,
-    read.manifestStream,
-    read.order,
-    window,
-    limits.budget
-  );
+  const links = linkTargets(read.manifestStream, manifest?.streams ?? [], grant.streams, connectorInstanceId);
+  // One REPEATABLE READ snapshot covers the epoch, counter/floor, candidates and every predecessor/current snapshot
+  // lookup. Separate pool queries let a concurrent ingest prune a baseline and raise the floor between them: the
+  // reader would then drop a tombstone yet return a token at the new floor, which stays valid and so never repairs
+  // the loss.
   return await withPostgresSnapshotRead(async (client) => {
-    await validatePostgresChangesWindow(client, connectorInstanceId, stream, {
-      epoch: window.epoch,
+    const { head } = await validatePostgresChangesWindow(client, connectorInstanceId, stream, {
+      ...window,
       sessionMax: window.max,
-      since: window.since,
     });
-    const candidates = (await client.query(sql, params)).rows as Array<
-      PgRow & { cv?: string | null; pk: string; state_version: number | string }
-    >;
-    const result = {
-      candidates: candidates.length,
-      examined: 0,
-      frontier: window.after,
-      hasMore: false,
-      rows: [] as Array<{ key: PostgresFanInKey; record: ResponseRecord }>,
-    };
-    let chars = 0;
-    for (const candidate of candidates) {
-      const key: PostgresFanInKey = {
-        cursor_value: candidate.cv ?? null,
-        primary_key_text: candidate.pk,
-        record_key: candidate.record_key,
+    const relinked = await postgresRelinkedKeys(client, stream, window, links, read);
+    const { params, sql } = buildPostgresChangeCandidatesSql(
+      connectorInstanceId,
+      stream,
+      read.order,
+      window,
+      head,
+      limits.budget,
+      relinked
+    );
+    const candidates = (await client.query(sql, params)).rows as unknown as Array<{
+      record_key: string;
+      retell: boolean;
+      state_version: number | string | null;
+      withheld: boolean;
+    }>;
+    const page = changesWindowPage<ResponseRecord>(window, limits, head);
+    for (const row of candidates) {
+      const candidate = {
+        key: row.record_key,
+        retell: row.retell || relinked.has(row.record_key),
+        // A relinked record need not have changed itself: its state is the one in force at the horizon.
+        version: row.state_version === null ? (relinked.has(row.record_key) ? window.max : null) : Number(row.state_version),
+        withheld: row.withheld,
       };
-      result.examined += 1;
-      const record = await visiblePostgresChange({
-        client,
-        compiledFilters: read.compiledFilters,
-        connectorInstanceId,
-        decodedVersion: window.since,
-        effective: read.effective,
-        identity: read.identity,
-        row: { ...candidate, version: candidate.state_version },
-        stream,
-      });
-      if (record) {
-        const size = JSON.stringify(record).length;
-        if (result.rows.length === take || (result.rows.length > 0 && chars + size > limits.payloadChars)) {
-          result.hasMore = true;
-          return result;
-        }
-        chars += size;
-        result.rows.push({ key, record });
+      const { version } = candidate;
+      const record =
+        version === null
+          ? null
+          : await visiblePostgresChange(client, { ...candidate, version }, stream, window.since, read);
+      if (!page.offer(candidate, record)) {
+        break;
       }
-      result.frontier = key;
     }
-    result.hasMore = candidates.length >= limits.budget;
-    return result;
+    return page.finish(candidates.length);
   });
 }
 
 /**
  * The PostgreSQL fan-in comparator: ranks keys under the ORDER BY the records
- * page and change windows use (cursor NULLS LAST, primary_key_text, then the
- * record key), evaluated by PostgreSQL so text collation matches the
- * per-connection reads exactly. Equal keys get equal ranks; records.ts breaks
+ * page uses (cursor NULLS LAST, then primary_key_text), evaluated by
+ * PostgreSQL so text collation matches the per-connection reads exactly. Equal keys get equal ranks; records.ts breaks
  * ties by connection.
  */
-export async function postgresRankFanInKeys(keys: readonly unknown[], order: "ASC" | "DESC"): Promise<number[]> {
+export async function postgresRankFanInKeys(
+  keys: readonly unknown[],
+  order: "ASC" | "DESC",
+  keyOrder = false
+): Promise<Array<{ key: number; value: number }>> {
   if (keys.length === 0) {
     return [];
   }
@@ -3237,18 +3422,18 @@ export async function postgresRankFanInKeys(keys: readonly unknown[], order: "AS
   const dir = order === "ASC" ? "ASC" : "DESC";
   const result = await postgresQuery(
     `SELECT (t.ord - 1)::int AS __rn,
-            dense_rank() OVER (ORDER BY t.cursor_value ${dir} NULLS LAST, t.primary_key_text ${dir}, t.record_key ${dir})::int AS __rank
-       FROM unnest($1::text[], $2::text[], $3::text[])
-            WITH ORDINALITY AS t(cursor_value, primary_key_text, record_key, ord)`,
+            dense_rank() OVER (ORDER BY t.cursor_value ${dir} NULLS LAST)::int AS __value,
+            dense_rank() OVER (ORDER BY t.cursor_value ${dir} NULLS LAST, ${keyOrder ? 't.primary_key_text COLLATE "C"' : "t.primary_key_text"} ${dir})::int AS __key
+       FROM unnest($1::text[], $2::text[])
+            WITH ORDINALITY AS t(cursor_value, primary_key_text, ord)`,
     [
       parsed.map((key) => key.cursor_value),
       parsed.map((key) => key.primary_key_text),
-      parsed.map((key) => key.record_key ?? ""),
     ]
   );
-  const ranks = new Array<number>(keys.length);
-  for (const row of result.rows as unknown as Array<{ __rank: number; __rn: number }>) {
-    ranks[Number(row.__rn)] = Number(row.__rank);
+  const ranks = new Array<{ key: number; value: number }>(keys.length);
+  for (const row of result.rows as unknown as Array<{ __key: number; __rn: number; __value: number }>) {
+    ranks[Number(row.__rn)] = { key: Number(row.__key), value: Number(row.__value) };
   }
   return ranks;
 }
@@ -3337,7 +3522,7 @@ async function computePostgresRecordWindow({
     // back UTC-normalized, so downstream new Date(...).toISOString() is correct.
     const validTimestamp = `pg_input_is_valid(${ctExpr}, 'timestamp with time zone')`;
     const boundsResult = await client.query(
-      `SELECT MIN((${ctExpr})::timestamptz) AS earliest, MAX((${ctExpr})::timestamptz) AS latest
+      `SELECT MIN(${postgresInstantExpr(ctExpr)}) AS earliest, MAX(${postgresInstantExpr(ctExpr)}) AS latest
          FROM records ${countWhere}
         AND ${ctExpr} IS NOT NULL AND ${ctExpr} <> '' AND ${validTimestamp}`,
       countParams
@@ -3743,10 +3928,10 @@ export async function postgresListStreams(
   grant: ConnectorGrant,
   manifest: ConnectorManifest | null = null
 ): Promise<JsonObject[]> {
-  assertGrantedManifestReadAuthority(manifest, grant, null);
+  const declaredStreams = declaredGrantedStreams(manifest, grant, null);
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
-  const entries = grant.streams.map((streamGrant) => ({
+  const entries = declaredStreams.map((streamGrant) => ({
     streamGrant,
     effective: buildEffectiveFilter(streamGrant, {}) as unknown as EffectiveFilter,
   }));
@@ -3869,18 +4054,14 @@ async function deletePostgresRecordTailForPair(
   connectorInstanceId: string,
   stream: string
 ): Promise<void> {
-  const semanticScopePrefix = `[${JSON.stringify(stream)},`
-    .replaceAll("\\", "\\\\")
-    .replaceAll("%", "\\%")
-    .replaceAll("_", "\\_");
   await client.query("DELETE FROM record_changes WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,
   ]);
-  await client.query("DELETE FROM records WHERE connector_instance_id = $1 AND stream = $2", [
-    connectorInstanceId,
-    stream,
-  ]);
+  await client.query(
+    `DELETE FROM records WHERE connector_instance_id = $1 AND stream = $2 AND NOT ${OWNER_HELD_ROW_SQL}`,
+    [connectorInstanceId, stream]
+  );
   await client.query("DELETE FROM version_counter WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,
@@ -3893,10 +4074,10 @@ async function deletePostgresRecordTailForPair(
     connectorInstanceId,
     stream,
   ]);
-  await client.query("DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key LIKE $2 ESCAPE '\\'", [
-    connectorInstanceId,
-    `${semanticScopePrefix}%`,
-  ]);
+  await client.query(
+    'DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key COLLATE "C" >= $2 AND scope_key COLLATE "C" < $3',
+    [connectorInstanceId, ...semanticScopeByteBounds(stream)],
+  );
   await client.query("DELETE FROM semantic_search_meta WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,
@@ -4004,6 +4185,18 @@ async function postgresPersistContentAddressedBlobWithinFence({
       // rationale. See harden-connector-instance-write-fence-transaction-native.
       if (requireConnectionAdmission) {
         await assertPostgresConnectorInstanceWritable(client, effectiveConnectorInstanceId);
+      }
+      // A file for a record the owner deleted is not stored; the write is answered as if it were, so the sync goes on.
+      if (await postgresOwnerDeleteHolds(client, effectiveConnectorInstanceId, stream, recordKey)) {
+        return {
+          binding_inserted: false,
+          blob_id: blobId,
+          blob_inserted: false,
+          mime_type: mimeType,
+          retained_size_applied: false,
+          sha256,
+          size_bytes: sizeBytes,
+        };
       }
       const blobInsert = await client.query(
         `INSERT INTO blobs

@@ -40,11 +40,13 @@ export const worldStateScenes = [
     id: "packages-install-verification",
     journey: "data-source-updates",
     // The server refuses a sync while the installed files do not verify, so the data source's page offers no
-    // Sync now to press; what stopped it and what to do are said on its technical page.
+    // Sync now to press; its main body says the files could not be checked and offers the reinstall button.
     pages: [{
-      expect: "verify the installed files for Steam",
-      name: "source-technical",
-      path: "/data-sources/{conn:a}/technical",
+      absent: ["Synced just now."],
+      also: ["Reinstall", "Last synced"],
+      expect: "DataConnect couldn’t check Steam’s files, so it can’t sync. Install it again.",
+      name: "source",
+      path: "/data-sources/{conn:a}",
     }],
     steps: [
       { catalog: [{ available: "0.1.25", connector: "steam", installed: "0.1.25" }] },
@@ -52,6 +54,29 @@ export const worldStateScenes = [
       { damageInstalledFiles: { connector: "steam", version: "0.1.25" } },
     ],
     title: "Steam needs reinstalling after its installed file changes",
+  }),
+  defineScene({
+    id: "server-added-source-about",
+    title: "A member sees who added their data source’s kind in About",
+    steps: [
+      { adminDisplayName: "Practice Admin", adminSignInName: "practice-admin" },
+      { invite: { as: "member", name: "Practice Member" } },
+      { accept: { invite: "member", password: "silver-orchard-example-2026", signInName: "practice-member" } },
+      { actAs: "member" },
+      steam("a", steamRun(2)),
+      {
+        store: "server-added definition",
+        why: "This member can sync a data source whose definition an admin added earlier.",
+        sql: ["INSERT OR REPLACE INTO connector_definition_origins (connector_id, origin) SELECT connector_id, 'added_on_server' FROM connector_instances WHERE connector_instance_id = '{conn:a}'"],
+      },
+    ],
+    pages: [{
+      also: [{ in: "About", text: "An admin added this kind of data source to this server. It is not from DataConnect’s own list." }],
+      expect: "Synced",
+      name: "source",
+      path: "/data-sources/{conn:a}",
+      signedInAs: "member",
+    }],
   }),
   defineScene({
     id: "packages-mixed",

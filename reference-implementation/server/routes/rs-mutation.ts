@@ -75,7 +75,9 @@ import {
 import {
   executeRecordsIngest,
   type IngestLineFailure,
+  type IngestLineResult,
   type InsertOrReplayRejectionInput,
+  lineOutcomeOf,
   parseLines as parseIngestLines,
   type RecordsIngestDependencies,
   RecordsIngestInvalidRequestError,
@@ -87,6 +89,8 @@ import {
 } from "../../operations/rs-records-ingest/index.ts";
 import { canonicalConnectorKey } from "../connector-key.ts";
 import { HOSTED_INGEST_MAX_LINE_BYTES } from "../hosted-ingest-limits.ts";
+import { type PairwiseReadToken, pairwiseOwnerReadMap, parsePairwiseReadSelector } from "../pairwise-rs-identity.ts";
+import { noteOwnerDelete, noteRecordsCleared } from "../records-renamed-notice.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
@@ -283,11 +287,15 @@ function batchOutcomeError(outcome: unknown): IngestLineFailure | null {
 function mapBatchIngestOutcomes(
   records: readonly Record<string, unknown>[],
   outcomes: readonly unknown[]
-): readonly (IngestLineFailure | null)[] {
+): readonly IngestLineResult[] {
   if (outcomes.length !== records.length) {
     throw new Error(`ingestRecords returned ${outcomes.length} results for ${records.length} records`);
   }
-  return outcomes.map(batchOutcomeError);
+  return outcomes.map((stored) => {
+    const failure = batchOutcomeError(stored);
+    const outcome = failure === null ? lineOutcomeOf(stored) : undefined;
+    return outcome ? { failure, outcome } : { failure };
+  });
 }
 
 interface TokenInfo {
@@ -521,6 +529,8 @@ export interface MountRsMutationContext {
     err: Error & { code?: string; trace_id?: string; scenario_id?: string }
   ) => Promise<unknown>;
   readonly requireClient: MiddlewareHandler;
+  readonly negotiateCoreVersion: MiddlewareHandler;
+  readonly rejectUnsupportedCoreVersion: MiddlewareHandler;
   readonly requireCoreEndpointToken: MiddlewareHandler;
   readonly requireOwner: MiddlewareHandler;
   // POST /v1/blobs auth: a live run-scoped upload credential for its bound
@@ -535,7 +545,7 @@ export interface MountRsMutationContext {
   // Capability: resolve the owner's connector instance namespace for storage routing
   readonly resolveOwnerConnectorNamespace: (
     req: RouteRequest,
-    connectorId: string,
+    connectorId: string | null,
     opts?: { allowStatuses?: readonly string[]; connectorInstanceId?: string | null }
   ) => Promise<ConnectorNamespaceLike>;
 
@@ -948,6 +958,38 @@ export function mountRsEventSubscriptions(app: AppLike, ctx: MountRsMutationCont
   );
 }
 
+interface OwnerDeleteTarget {
+  readonly connectorId: string | null;
+  readonly connectorInstanceId: string | null;
+  /** Why the request selects no account; thrown where the route reports a refused deletion. */
+  readonly refusal?: Error & { code?: string };
+}
+
+/**
+ * Which account an owner's delete acts on. `instance_id` (or `connection_id`, for a saved link) selects it by the
+ * handle that rows carry, by the same rule as a single-record read; the source then follows from the account. The
+ * stored-id alias `connector_instance_id` keeps working when neither is sent.
+ */
+async function resolveOwnerDeleteTarget(ctx: MountRsMutationContext, req: RouteRequest): Promise<OwnerDeleteTarget> {
+  const { connector_instance_id: storedIdAlias, ...query } = req.query;
+  const connectorId = canonicalizeConnectorId(ctx.resolveSingleConnectorIdQueryValue(query.connector_id));
+  const connectorInstanceId = ctx.resolveSingleConnectorIdQueryValue(storedIdAlias);
+  const namesAccount = Object.hasOwn(query, "instance_id") || Object.hasOwn(query, "connection_id");
+  if (!namesAccount && (connectorId || connectorInstanceId)) {
+    return { connectorId, connectorInstanceId };
+  }
+  try {
+    const { internalId } = parsePairwiseReadSelector(query, pairwiseOwnerReadMap(req.tokenInfo as PairwiseReadToken));
+    if (connectorInstanceId && connectorInstanceId !== internalId) {
+      throw Object.assign(new Error("Instance selectors must name the same instance"), { code: "invalid_request" });
+    }
+    const namespace = await ctx.resolveOwnerConnectorNamespace(req, connectorId, { connectorInstanceId: internalId });
+    return { connectorId: connectorId ?? namespace.connectorId, connectorInstanceId: internalId };
+  } catch (err) {
+    return { connectorId, connectorInstanceId: null, refusal: err as Error & { code?: string } };
+  }
+}
+
 // DELETE /v1/streams/:stream/records (polyfill mode only)
 //
 // Bulk-delete semantics live in the canonical `rs.records.delete_stream`
@@ -962,8 +1004,7 @@ export function mountRsRecordsDeleteStream(app: AppLike, ctx: MountRsMutationCon
     ctx.requireToken,
     ctx.requireOwner,
     async (req: RouteRequest, res: RouteResponse) => {
-      const connectorId = canonicalizeConnectorId(ctx.resolveSingleConnectorIdQueryValue(req.query.connector_id));
-      const connectorInstanceId = ctx.resolveSingleConnectorIdQueryValue(req.query.connector_instance_id);
+      const { connectorId, connectorInstanceId, refusal } = await resolveOwnerDeleteTarget(ctx, req);
       const mutationContext = ctx.buildMutationContext(req, res, {
         connectorId,
         connectorInstanceId,
@@ -972,6 +1013,9 @@ export function mountRsRecordsDeleteStream(app: AppLike, ctx: MountRsMutationCon
         streamId: req.params.stream ?? null,
       });
       try {
+        if (refusal) {
+          throw refusal;
+        }
         let storageNamespace: ConnectorNamespaceLike | null = null;
         const dependencies: RecordsDeleteStreamDependencies = {
           deleteAllRecords: async (cid: string, streamName: string) => {
@@ -1028,6 +1072,10 @@ export function mountRsRecordsDeleteStream(app: AppLike, ctx: MountRsMutationCon
         await ctx.emitMutationEvent(req, mutationContext, "mutation.completed", "succeeded", {
           deleted_record_count: output.deletedRecordCount,
         });
+        const clearedFrom = (storageNamespace as ConnectorNamespaceLike | null)?.connectorInstanceId;
+        if (clearedFrom) {
+          await noteRecordsCleared(clearedFrom);
+        }
         return res.status(204).end();
       } catch (err) {
         return await ctx.rejectMutation(
@@ -1045,6 +1093,10 @@ export function mountRsRecordsDeleteStream(app: AppLike, ctx: MountRsMutationCon
   );
 }
 
+/** For a record from before an update renamed the source's records: its delete is kept by ID, so it can return. */
+const RECORD_MAY_RETURN_WARNING =
+  "record_may_return: an update renamed this source's records after this one was imported; importing the same data again may add it back";
+
 // DELETE /v1/streams/:stream/records/:id (polyfill mode only, owner-authenticated)
 //
 // Single-delete semantics live in the canonical `rs.records.delete` operation
@@ -1053,13 +1105,14 @@ export function mountRsRecordsDeleteStream(app: AppLike, ctx: MountRsMutationCon
 export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext): void {
   app.delete(
     "/v1/streams/:stream/records/:id",
+    ctx.negotiateCoreVersion,
     ctx.requireToken,
     ctx.requireOwner,
+    ctx.rejectUnsupportedCoreVersion,
     async (req: RouteRequest, res: RouteResponse) => {
-      const connectorId = canonicalizeConnectorId(ctx.resolveSingleConnectorIdQueryValue(req.query.connector_id));
-      const connectorInstanceId = ctx.resolveSingleConnectorIdQueryValue(req.query.connector_instance_id);
+      const { connectorId, connectorInstanceId, refusal } = await resolveOwnerDeleteTarget(ctx, req);
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-      const requestedRecordId = decodeURIComponent(req.params.id ?? "");
+      const requestedRecordId = req.params.id ?? "";
       const mutationContext = ctx.buildMutationContext(req, res, {
         connectorId,
         connectorInstanceId,
@@ -1069,7 +1122,11 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
         streamId: req.params.stream ?? null,
       });
       try {
+        if (refusal) {
+          throw refusal;
+        }
         let storageNamespace: ConnectorNamespaceLike | null = null;
+        let connectorManifest: unknown = null;
         const dependencies: RecordsDeleteDependencies = {
           deleteRecord: async (cid: string, streamName: string, recordId: string) => {
             const namespace =
@@ -1077,15 +1134,18 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
               (await ctx.resolveOwnerConnectorNamespace(req, cid, {
                 connectorInstanceId,
               }));
-            // ctx.deleteRecord is untyped (.js host); it returns the deleted count.
-            return ctx.deleteRecord(
+            // ctx.deleteRecord is untyped (.js host): SQLite returns the deleted
+            // count, Postgres the write outcome.
+            const deleted = (await ctx.deleteRecord(
               ctx.storageTargetForConnectorNamespace(namespace),
               streamName,
               recordId
-            ) as Promise<number>;
+            )) as number | { changed: boolean };
+            return typeof deleted === "number" ? deleted : Number(deleted.changed);
           },
           hasManifestStream: async (cid: string, streamName: string) => {
             const manifest = await ctx.resolveRegisteredConnectorManifest(cid);
+            connectorManifest = manifest;
             const visible = Boolean((manifest.streams || []).find((stream) => stream.name === streamName));
             if (visible) {
               storageNamespace = await ctx.resolveOwnerConnectorNamespace(req, cid, {
@@ -1127,18 +1187,30 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
         await ctx.emitMutationEvent(req, mutationContext, "mutation.completed", "succeeded", {
           deleted_record_count: output.deletedRecordCount,
         });
+        const deletedFrom = (storageNamespace as ConnectorNamespaceLike | null)?.connectorInstanceId;
+        const mayReturn =
+          deletedFrom &&
+          (await noteOwnerDelete({
+            connectorInstanceId: deletedFrom,
+            manifest: connectorManifest,
+            stream: req.params.stream ?? "",
+            recordKey: requestedRecordId,
+          }));
+        // Core fixes the answer at 204 with no body, so the warning is a header.
+        if (mayReturn) {
+          res.setHeader("PDPP-Warning", RECORD_MAY_RETURN_WARNING);
+        }
         return res.status(204).end();
       } catch (err) {
-        return await ctx.rejectMutation(
-          res,
-          req,
-          mutationContext,
-          err as Error & {
-            code?: string;
-            trace_id?: string;
-            scenario_id?: string;
-          }
-        );
+        const error = err as Error & { code?: string; trace_id?: string; scenario_id?: string };
+        // Core has one code for a missing account selector on a single record, for a delete as for a read.
+        const refused =
+          error.code === "ambiguous_connector_instance"
+            ? Object.assign(new Error("instance_id is required when more than one record instance is available"), {
+                code: "invalid_request",
+              })
+            : error;
+        return await ctx.rejectMutation(res, req, mutationContext, refused);
       }
     }
   );
@@ -1272,7 +1344,7 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
                 cid: string,
                 cin: string | null,
                 records: readonly Record<string, unknown>[]
-              ): Promise<readonly (IngestLineFailure | null)[]> {
+              ): Promise<readonly IngestLineResult[]> {
                 const namespace = storageNamespace ?? (await resolveAdmittedNamespace(cid, cin));
                 // biome-ignore lint/suspicious/noUnnecessaryConditions: Express route params are nullable at runtime even though the local adapter type narrows them.
                 const streamName = req.params.stream ?? "";

@@ -1,5 +1,4 @@
 # Files in records-activity that still break "page-spacing", with how many places. Shrink-only: delete a line when its file is fixed, lower a count when one is; never add or raise.
-apps/console/src/app/(console)/activity/[traceId]/page.tsx 18
 apps/console/src/app/(console)/activity/activity-view.tsx 1
 apps/console/src/app/(console)/activity/day/read-day-rows.tsx 2
 apps/console/src/app/(console)/activity/technical-page.tsx 7

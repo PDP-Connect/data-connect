@@ -39,6 +39,8 @@ serves the last verified catalog kept on this computer with `fresh: false` and
 its original `fetched_at`. With a kept list, a refresh waits at most 12 seconds;
 after a reach failure, reads serve the kept list at once for 60 seconds.
 With no kept list, the route answers 503 `registry_unreachable`.
+A refresh that a download check stopped (`connector_download_…`, see below) falls back the same way,
+and the kept list then carries that code as `refused`. With no kept list, the route answers 502 with the code.
 
 Verification failures, including signature, shape and rollback failures, are errors.
 They never fall back to a kept or cached list and clear the in-memory copy, even
@@ -48,6 +50,15 @@ Install, update and manifest resolution always refresh or join a refresh already
 in flight, and never act on a list with `fresh: false`. The joined fetch may have
 started before the request. Install and update answer 503 `registry_unreachable`
 when the registry cannot be reached.
+
+Downloads use HTTPS only and connect only to public addresses, redirects included
+(PDPP Core section 5). A download that would do otherwise installs nothing and
+answers 502 with a message that says what was refused. The code is
+`connector_download_address_refused` when the registry's own name points to an address that is
+not public, `connector_download_proxy_sign_in` when a proxy needs a sign-in, and
+`connector_download_refused` otherwise.
+A proxy switched on with `NODE_USE_ENV_PROXY` is asked for the checked address; a
+proxy that needs a sign-in cannot be used.
 
 `GET /v1/owner/connector-install/status` returns:
 

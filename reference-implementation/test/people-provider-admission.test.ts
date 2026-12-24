@@ -310,6 +310,7 @@ function mountRosterFixture(people: ReturnType<typeof createPeopleStore>, enable
 	};
 	const unused = (): never => { throw new Error("The roster fixture must not run a sign-in action"); };
 	attachPeopleRoutes(app, {
+		endLeaverAccess: async () => null,
 		people, enabled,
 		// In-memory role facts stand in for the already-established reader. No tokens, cookies, sign-in or provider.
 		readSession: async ({ reader }) => ({ sub: reader.subjectId, iat: 0, exp: Number.MAX_SAFE_INTEGER }),

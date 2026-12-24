@@ -116,6 +116,7 @@ test("the empty state says nothing needs you only when the server checks pass", 
     inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
     inputs.summary = null;
     inputs.serverChecksHeadline = serverChecksHeadline;
+    inputs.viewerCanSeeServerChecks = true;
     const data = buildHomeViewModel({ ...inputs, language: "en-US" });
     assert.equal(data.noSources, true);
     assert.equal(data.needsVisible, false);

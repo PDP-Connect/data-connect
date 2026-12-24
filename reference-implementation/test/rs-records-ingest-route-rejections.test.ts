@@ -288,8 +288,10 @@ test("hosted route retains structured batch error code for receipt creation", as
 
   assert.deepEqual(response.body, {
     errors: [],
+    outcomes: ["rejected"],
     records_accepted: 0,
     records_attempted: 1,
+    records_conflicted: 0,
     records_rejected: 1,
     rejections: [{ code: "invalid_record_identity", input_index: 0, receipt_id: "rr_0_invalid_record_identity" }],
     stream: "items",

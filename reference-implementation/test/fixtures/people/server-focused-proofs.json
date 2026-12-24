@@ -4,6 +4,7 @@
   "AS GET /__pdpp/fonts/InterVariable-Italic.d6f1f6a172d9e588.ttf": "test/people-public-assets-isolation.test.ts",
   "AS GET /__pdpp/fonts/InterVariable.4989b125924991b9.ttf": "test/people-public-assets-isolation.test.ts",
   "AS GET /__pdpp/hosted-ui.css": "test/people-public-assets-isolation.test.ts",
+  "AS GET /_ref/access-history-durability": "test/people-access-history-durability.test.ts",
   "AS GET /connectors/:connectorId": "test/people-source-setup-isolation-a.test.ts",
   "AS DELETE /_ref/connectors/:connectorId/schedule": "test/people-source-setup-isolation-a.test.ts",
   "AS GET /_ref/connector-manifests": "test/people-source-setup-isolation-a.test.ts",
@@ -20,6 +21,7 @@
   "AS GET /_ref/sync-history": "test/people-misc-controls-a.test.ts",
   "AS GET /oauth/authorize": "test/people-protocol-control-isolation-a.test.ts",
   "AS GET /oauth/authorize/mcp-package": "test/people-protocol-control-isolation-a.test.ts",
+  "AS GET /owner/me/name": "test/people-name-rule.test.ts",
   "AS GET /owner/password": "test/people-own-account-controls-b.test.ts",
   "AS GET /owner/provider": "test/people-provider-policy-isolation-c.test.ts",
   "AS GET /owner/provider/admission": "test/people-provider-policy-isolation-b.test.ts",
@@ -76,6 +78,7 @@
   "AS POST /owner/invite/preview": "test/people-misc-controls-c.test.ts",
   "AS POST /owner/login": "test/people-own-account-controls-a.test.ts",
   "AS POST /owner/logout": "test/people-own-account-controls-a.test.ts",
+  "AS POST /owner/me/name/use-service": "test/people-name-rule.test.ts",
   "AS POST /owner/password/change": "test/people-own-account-controls-b.test.ts",
   "AS POST /owner/people/claim-unowned": "test/people-misc-controls-b.test.ts",
   "AS POST /owner/provider/admission": "test/people-provider-policy-isolation-b.test.ts",
@@ -100,5 +103,9 @@
   "AS POST /owner/sign-in-help": "test/people-own-account-controls-c.test.ts",
   "AS POST /owner/sign-in-help/notice/dismiss": "test/people-own-account-controls-c.test.ts",
   "AS POST /owner/sign-in-help/preview": "test/people-own-account-controls-c.test.ts",
-  "AS POST /owner/sign-in-help/use": "test/people-own-account-controls-c.test.ts"
+  "AS POST /owner/sign-in-help/use": "test/people-own-account-controls-c.test.ts",
+  "AS GET /_ref/source-declaration": "test/people-misc-controls-a.test.ts",
+  "AS POST /_ref/grants/lifecycle-token/disable": "test/people-protocol-credentials.test.ts",
+  "AS POST /oauth/grant-lifecycle": "test/people-protocol-credentials.test.ts",
+  "AS POST /oauth/revoke": "test/people-protocol-credentials.test.ts"
 }

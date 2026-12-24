@@ -32,12 +32,14 @@ import { codeToStatus, typeFor } from "../server/routes/ref-error-status.ts";
 // The authoritative code -> status contract. Kept in exact lockstep with
 // `codeToStatus` in server/routes/ref-error-status.ts.
 const EXPECTED_CODE_TO_STATUS = {
+  access_denied: 403,
   ambiguous_connection: 409,
   ambiguous_connector_instance: 400,
   ambiguous_schema_detail: 409,
   approval_conflict: 409,
   archive_reconnect_resume_failed: 502,
   authentication_error: 401,
+  "authorization_state.unsupported_legacy_shape": 401,
   blob_not_found: 404,
   // A blob was reclaimed by `deleteUnreferencedBlobsPostgres` inside the
   // publication window, so there is no row left to bind. 409 (not 500) because
@@ -50,6 +52,10 @@ const EXPECTED_CODE_TO_STATUS = {
   connection_not_found: 404,
   connection_run_active: 409,
   connection_tombstoned: 409,
+  // A connector download the registry sent somewhere it may not go.
+  connector_download_address_refused: 502,
+  connector_download_proxy_sign_in: 502,
+  connector_download_refused: 502,
   connector_in_use: 409,
   connector_source_identity_collision: 409,
   connector_source_identity_refused: 409,
@@ -138,6 +144,7 @@ const EXPECTED_CODE_TO_STATUS = {
   run_terminal: 503,
   source_webhook_event_conflict: 409,
   "source.authorization_details_invalid": 400,
+  stale_review: 409,
   static_secret_binding_invalid: 409,
   static_secret_draft_required: 409,
   static_secret_identity_ambiguous: 409,

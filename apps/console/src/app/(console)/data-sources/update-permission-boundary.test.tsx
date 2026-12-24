@@ -50,7 +50,7 @@ async function rows(permission: boolean | "unread") {
   (liveDashboardDataSource as { listConnectorSummaries: unknown }).listConnectorSummaries = async () => ({ object: "list", data: [stopped], has_more: false });
   const tree = await DataSourcesPage({ searchParams: Promise.resolve({}) });
   const props = findProps(tree, "instances");
-  assert.ok(props, `the page hands its rows to the list: ${JSON.stringify(tree, (key, value) => key === "_owner" || key === "_store" ? undefined : typeof value === "function" ? "fn" : value)?.slice(0, 600)}`);
+  assert.ok(props, `the page hands its rows to the list: ${JSON.stringify(tree, (key, value) => key === "_owner" || key === "_store" ? undefined : typeof value === "function" || (key === "type" && typeof value === "object") ? "fn" : value)?.slice(0, 600)}`);
   const [instance] = props.instances as { statusWords: { needsYou: boolean; action: { label: string } | null; words: string } }[];
   assert.ok(instance);
   return instance.statusWords;

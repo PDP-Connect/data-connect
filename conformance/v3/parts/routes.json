@@ -1,0 +1,259 @@
+{
+  "declarationAcceptance": {
+    "scope": "public",
+    "source": "repo:reference-implementation/server/auth.ts#L7682"
+  },
+  "routes": {
+    "clientRegister": {
+      "method": "POST",
+      "url": "{as}/oauth/register",
+      "as": "none",
+      "body": {
+        "client_name": "{client.name}",
+        "redirect_uris": [
+          "{client.redirectUri}"
+        ],
+        "grant_types": [
+          "authorization_code",
+          "refresh_token"
+        ],
+        "response_types": [
+          "code"
+        ],
+        "token_endpoint_auth_method": "none"
+      },
+      "returns": {
+        "clientId": "$.client_id"
+      }
+    },
+    "pushedRequest": {
+      "method": "POST",
+      "url": "{as}/oauth/par",
+      "as": "none",
+      "body": {
+        "client_id": "{clientId}",
+        "redirect_uri": "{redirectUri}",
+        "state": "{state}",
+        "code_challenge": "{codeChallenge}",
+        "code_challenge_method": "{codeChallengeMethod}",
+        "response_type": "{responseType}",
+        "authorization_details": "{authorizationDetails}"
+      }
+    },
+    "reviewRead": {
+      "method": "POST",
+      "url": "{as}/consent/review",
+      "as": "owner",
+      "headers": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "body": {
+        "request_uri": "{sessionId}",
+        "source_narrowing": {
+          "0": "{ownerNarrowing?}"
+        }
+      },
+      "returns": {
+        "artifact": "$.approval_review",
+        "streams": "$.approval_review.resolved_streams",
+        "source": "$.approval_review.source.id",
+        "reviewDigest": "$.approval_review_revision",
+        "sourceKind": "$.approval_review.source.kind",
+        "declarationVersion": "$.approval_review.source_declaration.version",
+        "accessMode": "$.approval_review.access_mode",
+        "purposeCode": "$.approval_review.purpose_code",
+        "purposeDescription": "$.approval_review.purpose_description",
+        "retention": "$.approval_review.retention",
+        "expiresAt": "$.approval_review.expires_at",
+        "clientDisplay": "$.approval_review.client.client_display",
+        "clientId": "$.approval_review.client.client_id",
+        "requesterLabel": "$.approval_review.client.client_display.name",
+        "clientClaims": "$.approval_review.client_claims.commitments"
+      }
+    },
+    "reviewDecision": {
+      "method": "POST",
+      "url": "{as}/consent/{decision}",
+      "as": "owner",
+      "headers": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "body": {
+        "request_uri": "{sessionId}",
+        "approval_review_revision": "{reviewDigest?}",
+        "confirm_reviewed_decision": "true"
+      }
+    },
+    "declarationRead": {
+      "method": "GET",
+      "url": "{as}/_ref/source-declaration?source={source}&connector_id={sourceAlias}",
+      "as": "owner",
+      "headers": {
+        "accept": "application/json"
+      },
+      "returns": {
+        "artifact": "$.declaration"
+      }
+    },
+    "tokenExchange": {
+      "method": "POST",
+      "url": "{as}/oauth/token",
+      "as": "none",
+      "headers": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "body": "grant_type=authorization_code&code={code}&client_id={clientId}&redirect_uri={redirectUri}&code_verifier={codeVerifier}"
+    },
+    "declarationSubmit": {
+      "method": "POST",
+      "url": "{as}/connectors",
+      "as": "owner",
+      "body": {
+        "protocol_version": "0.1.0",
+        "connector_id": "{sourceAlias}",
+        "source": {
+          "id": "{source}"
+        },
+        "connector_key": "{sourceAlias}",
+        "manifest_uri": "{source}",
+        "version": "{declaration.source.version}",
+        "display_name": "{declaration.source.name}",
+        "runtime_requirements": {
+          "bindings": {
+            "network": {
+              "required": false
+            }
+          }
+        },
+        "capabilities": {},
+        "profiles": "{declaration.presets?}",
+        "streams": {
+          "$each": "streams",
+          "as": "stream",
+          "body": {
+            "name": "{stream.name}",
+            "semantics": "mutable_state",
+            "schema": {
+              "type": "object",
+              "properties": "{stream.properties}",
+              "required": "{stream.required}"
+            },
+            "primary_key": "{stream.primaryKey}",
+            "cursor_field": "{stream.cursorField?}",
+            "consent_time_field": "{stream.consentTimeField?}",
+            "selection": "{stream.selection?}",
+            "coverage_strategy": "full_inventory",
+            "freshness_strategy": "manual_as_of",
+            "incremental": true,
+            "query": "{stream.query?}",
+            "relationships": "{stream.relationships?}",
+            "views": "{stream.views?}"
+          }
+        }
+      }
+    },
+    "ingest": {
+      "method": "POST",
+      "url": "{rs}/v1/ingest/{stream}?connector_id={sourceAlias}&collection_mode=full_refresh",
+      "as": "owner",
+      "headers": {
+        "content-type": "application/x-ndjson"
+      },
+      "body": {
+        "$lines": "records",
+        "as": "record",
+        "body": {
+          "type": "RECORD",
+          "stream": "{stream}",
+          "key": "{record.key}",
+          "data": "{record.data}",
+          "emitted_at": "{record.emittedAt}",
+          "op": "{record.op?}"
+        }
+      }
+    },
+    "ingestDelete": {
+      "method": "POST",
+      "url": "{rs}/v1/ingest/{stream}?connector_id={sourceAlias}&collection_mode=full_refresh",
+      "as": "owner",
+      "headers": {
+        "content-type": "application/x-ndjson"
+      },
+      "body": {
+        "type": "RECORD",
+        "stream": "{stream}",
+        "key": "{record.key}",
+        "emitted_at": "{record.emittedAt}",
+        "op": "delete"
+      }
+    },
+    "grantEnd": {
+      "method": "POST",
+      "url": "{as}/grants/{grantId}/revoke",
+      "as": "owner",
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "pdpp_disposition": "keep"
+      }
+    },
+    "blobUpload": {
+      "method": "POST",
+      "url": "{rs}/v1/blobs?connector_id={sourceAlias}&stream={stream}&record_key={record.key}&json_path={blob.path}&mime_type={blob.contentType}",
+      "as": "owner",
+      "headers": {
+        "content-type": "{blob.contentType}"
+      },
+      "bodyBytes": true
+    },
+    "recoveryReview": {
+      "method": "GET",
+      "url": "{as}/consent?request_uri={sessionId}",
+      "as": "owner",
+      "headers": {
+        "accept": "application/json"
+      },
+      "returns": {
+        "grantIds": "$.recovery.grants[*].grant_id",
+        "clientIds": "$.recovery.grants[*].client_id",
+        "sourceIds": "$.recovery.grants[*].source_id",
+        "issuedAts": "$.recovery.grants[*].issued_at",
+        "purposeDescriptions": "$.recovery.grants[*].purpose_description",
+        "purposeCodes": "$.recovery.grants[*].purpose_code",
+        "statement": "$.recovery.statement"
+      }
+    },
+    "recoveryApprove": {
+      "method": "POST",
+      "url": "{as}/consent/approve",
+      "as": "owner",
+      "headers": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "body": {
+        "request_uri": "{sessionId}",
+        "confirm_reviewed_decision": "true"
+      },
+      "returns": {
+        "redirectUri": "$.redirect_uri"
+      }
+    },
+    "tokenDisable": {
+      "method": "POST",
+      "url": "{as}/_ref/grants/lifecycle-token/disable",
+      "as": "owner",
+      "headers": {
+        "accept": "application/json",
+        "content-type": "application/json"
+      },
+      "body": {
+        "grant_id": "{grantId}",
+        "client_id": "{client.id}"
+      }
+    }
+  }
+}

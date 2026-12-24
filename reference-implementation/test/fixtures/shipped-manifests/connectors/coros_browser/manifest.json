@@ -9,7 +9,7 @@
 	},
 	"connector_key": "coros-browser",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/coros-browser",
-	"version": "0.1.10",
+	"version": "0.1.15",
 	"display_name": "COROS (Browser Sign-In)",
 	"brand": {
 		"icon": "icon.svg",
@@ -731,7 +731,7 @@
 		}
 	],
 	"reason_display_messages": {
-		"collection_interrupted": "COROS Training Hub stopped answering partway through, so some records are missing. The next run continues from where this one stopped.",
+		"collection_interrupted": "Some COROS records could not be imported. The next sync retries the incomplete period.",
 		"sign_in_required": "COROS Training Hub needs you to sign in again before this can continue.",
 		"source_limit_reached": "This run read as much COROS history as one run allows. The next run continues from where this one stopped.",
 		"source_unreadable": "COROS Training Hub answered with something this connector doesn't recognise, so nothing more was read. COROS may have changed its site; please report this rather than retrying."

@@ -10,7 +10,7 @@
  * remote media, while the direct-CDP canvas is sized by Remote Surface's assembled session. */
 "use client";
 
-import { interactionDoneLabel, interactionStepLabel } from "./interaction-step.ts";
+import { interactionDoneLabel, interactionInstruction, interactionStepLabel } from "./interaction-step.ts";
 import "./stream.css";
 import {
   assessNekoMediaSettle,
@@ -1484,6 +1484,11 @@ function LiveStreamSurface({
   const router = useRouter();
   const [open, setOpen] = useState(Boolean(previewState && !previewState.startsWith("card")));
   const [status, setStatus] = useState<ConnectionStatus>(previewState === "card-error" || previewState === "browser-trouble" ? classifyMintError(new Error(COULDNT_REACH_BROWSER)) : previewState ? LIVE : CONNECTING);
+  // Row 20: losing the service's page before the overlay ever opened (a failed
+  // mint, the card-error preview) keeps the same full-screen frame as the live
+  // page — back arrow and Stop — with the message and "Try again" where the
+  // page was, instead of dropping to the ordinary page behind it.
+  const [lostPage, setLostPage] = useState(previewState === "card-error");
   // Held minted session passed down to <StreamStage>. The modal effect
   // consumes this for first attach instead of minting itself — moving the
   // mint out of `useEffect` is the architectural fix for React StrictMode's
@@ -1522,7 +1527,7 @@ function LiveStreamSurface({
   // The minted session is then handed down to the modal as a prop; the
   // modal's effect just consumes it.
   const openBrowser = useCallback(async () => {
-    if (previewState) { setOpen(true); return; }
+    if (previewState) { setLostPage(false); setOpen(true); return; }
     if (isMintingRef.current) {
       return; // re-entrancy guard for double-tap
     }
@@ -1537,12 +1542,13 @@ function LiveStreamSurface({
         viewport: readMintViewport(),
       });
       setMintedSession(minted);
+      setLostPage(false);
       setOpen(true);
     } catch (err) {
-      // Don't open the modal on mint failure — surface the trouble state
-      // next to the button so the operator can retry from the calm
-      // orientation card rather than a half-loaded overlay.
+      // No session was minted, so there is no live stage to open; show the
+      // lost page in the same full-screen frame instead (row 20).
       setStatus(classifyMintError(err));
+      setLostPage(true);
     } finally {
       isMintingRef.current = false;
       setIsMinting(false);
@@ -1599,6 +1605,8 @@ function LiveStreamSurface({
         interactionRequiresResponse={interactionRequiresResponse}
         onClose={() => {
           setOpen(false);
+          setLostPage(false);
+          setStatus(CONNECTING);
           // Clear the minted session so the next "Open browser" click mints
           // a fresh one. Holding a stale session would attempt to attach to
           // an already-torn-down companion.
@@ -1606,11 +1614,13 @@ function LiveStreamSurface({
         }}
         onRetry={() => {
           setOpen(false);
+          setLostPage(false);
           setMintedSession(null);
           void openBrowser();
         }}
+        lostPageMessage={lostPage && status.display === "trouble" ? status.troubleMessage : null}
         onStatus={setStatus}
-        open={open}
+        open={open || lostPage}
         previewState={previewState}
         runId={runId}
         status={status}
@@ -1699,6 +1709,8 @@ interface StreamOverlayProps {
   interactionKind: string;
   interactionMessage: string;
   interactionRequiresResponse: boolean;
+  /** Non-null when the page was lost before a session opened (row 20). */
+  lostPageMessage: string | null;
   onClose: () => void;
   /** Opens a fresh browser session after the connection was lost. */
   onRetry?: () => void;
@@ -1718,6 +1730,7 @@ function StreamOverlay({
   interactionKind,
   interactionMessage,
   interactionRequiresResponse,
+  lostPageMessage,
   onClose,
   onRetry,
   onStatus,
@@ -1754,7 +1767,16 @@ function StreamOverlay({
           // Keyboard users still land inside it.
           initialFocus={(openType) => openType === "keyboard"}
         >
-          {open && (initialSession || previewState) ? (
+          {open && lostPageMessage ? (
+            <LostPageStage
+              connectorName={connectorName}
+              message={lostPageMessage}
+              onClose={onClose}
+              onRetry={onRetry}
+              status={status}
+              wayBackHref={wayBackHref}
+            />
+          ) : open && (initialSession || previewState) ? (
             <StreamStage
               wayBackHref={wayBackHref}
               connector={connector}
@@ -1775,6 +1797,61 @@ function StreamOverlay({
         </IcDialogPopup>
       </IcDialogPortal>
     </IcDialog>
+  );
+}
+
+function StreamWayBack({ connectorName, href }: { connectorName: string; href: string }) {
+  return (
+    <div className="rr-g-text-body flex shrink-0 items-center gap-1 bg-background pr-3 text-foreground" data-pdpp-stream-ui data-testid="stream-way-back">
+      <Link aria-label="Back to DataConnect" className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center font-medium" href={href}>←</Link>
+      <span className="min-w-0 truncate font-medium">Signing in to {connectorName}</span>
+    </div>
+  );
+}
+
+/**
+ * The page was lost before a session opened. Same full-screen frame
+ * as the live stage — the way-back bar and the corner Stop — with the message
+ * and "Try again" centred where the page was.
+ */
+function LostPageStage({
+  connectorName,
+  message,
+  onClose,
+  onRetry,
+  status,
+  wayBackHref,
+}: {
+  connectorName: string;
+  message: string;
+  onClose: () => void;
+  onRetry?: () => void;
+  status: ConnectionStatus;
+  wayBackHref?: string;
+}) {
+  return (
+    <div className="relative flex h-full w-full flex-col bg-media-black">
+      {wayBackHref ? <StreamWayBack connectorName={connectorName} href={wayBackHref} /> : null}
+      <div className="relative isolate flex-1">
+        <SurfaceNotice
+          actions={onRetry ? [{ label: "Try again", onClick: onRetry }] : []}
+          detail={LOST_BROWSER_MEANS}
+          title={plainBrowserTrouble(message)}
+        />
+      </div>
+      <CornerControls
+        cardAtTop={null}
+        connectorName={connectorName}
+        keyboardAffordanceVisible={false}
+        location={null}
+        onClose={onClose}
+        onMoveCard={() => {}}
+        pictureSeen={false}
+        pictureStalled={false}
+        pictureUnsupported={false}
+        status={status}
+      />
+    </div>
   );
 }
 
@@ -2942,7 +3019,7 @@ function StreamStage({
           // Best-effort: a failed POST (401/410/5xx) is dropped; the next
           // legitimate resize will retry. Don't surface as `trouble` — the
           // stream is still functional, just at a stale viewport.
-          fetch(url, {
+          return fetch(url, {
             body,
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
@@ -3560,16 +3637,11 @@ function StreamStage({
 
   return (
     <div
-      className="relative flex h-full w-full flex-col bg-media-black"
+      className="pdpp-stream-stage relative flex h-full w-full flex-col bg-media-black"
       data-pdpp-stream-debug={debugEnabled}
       onPointerDownCapture={handleRemotePageTap}
     >
-      {wayBackHref ? (
-        <div className="rr-g-text-body flex shrink-0 items-center gap-1 bg-background pr-3 text-foreground" data-pdpp-stream-ui data-testid="stream-way-back">
-          <Link aria-label="Back to DataConnect" className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center font-medium" href={wayBackHref}>←</Link>
-          <span className="min-w-0 truncate font-medium">Signing in to {connectorName}</span>
-        </div>
-      ) : null}
+      {wayBackHref ? <StreamWayBack connectorName={connectorName} href={wayBackHref} /> : null}
       {nekoSession && (
         <NekoSurface
           adapterRef={nekoSurfaceAdapterRef}
@@ -3635,7 +3707,7 @@ function StreamStage({
       )}
       {!nekoSession && readyBackend !== "cdp" && (
         <div
-          className="pdpp-stream-fit-host flex flex-1 items-center justify-center overflow-hidden"
+          className="pdpp-stream-surface pdpp-stream-fit-host flex min-h-0 flex-1 items-center justify-center overflow-hidden"
           ref={setStreamSurfaceNode}
         >
           <div className="pdpp-stream-frame relative flex h-full w-full items-center justify-center">
@@ -4815,7 +4887,7 @@ function NekoSurface({
   const showLoadingOverlay = !(error || pictureStalled || pictureUnsupported || presentationReadyForDisplay || mediaDisplayable);
 
   return (
-    <div className="flex flex-1 items-center justify-center overflow-hidden">
+    <div className="pdpp-stream-surface flex min-h-0 flex-1 items-center justify-center overflow-hidden">
       <div
         aria-label="Data source browser"
         className="pdpp-stream-frame relative overflow-hidden"
@@ -4935,7 +5007,7 @@ function SurfaceNotice({
         <div className="pdpp-stream-notice-actions mt-4">
           {actions.map((action) => (
             <button
-              className="rr-g-text-small rounded-md border border-border bg-background px-3 py-1.5 font-medium text-foreground hover:bg-muted"
+              className="pdpp-stream-notice-button rr-g-text-small rounded-md bg-background px-3 py-1.5 font-medium text-foreground hover:bg-muted"
               key={action.label}
               onClick={action.onClick}
               type="button"
@@ -5054,7 +5126,7 @@ function BrowserSurface({
   ]);
 
   return (
-    <div className="pdpp-stream-fit-host flex flex-1 items-center justify-center overflow-hidden">
+    <div className="pdpp-stream-surface pdpp-stream-fit-host flex min-h-0 flex-1 items-center justify-center overflow-hidden">
       <div
         aria-label="Data source browser"
         className="pdpp-stream-frame relative focus-within:ring-2 focus-within:ring-primary/40 focus-within:ring-inset"
@@ -6230,6 +6302,8 @@ function StreamInteractionDock({
   // The code step has a field to fill, so it is never folded away.
   const canCollapse = interactionKind === "manual_action";
   const stepLabel = interactionStepLabel(interactionKind, message);
+  // A plain sign-in step points at the page; any other message is the connector's instruction and is kept.
+  const instruction = interactionInstruction(interactionKind, message, atTop ? "Use the page below." : "Use the page above.");
 
   // Folded, the card is one row: the step, Done and a chevron. Done is the same button either way.
   const folded = collapsed && canCollapse;
@@ -6242,7 +6316,7 @@ function StreamInteractionDock({
   const foldButton = canCollapse ? (
     <button
       aria-expanded={!folded}
-      aria-label={folded ? "Show instructions" : "Hide instructions"}
+      aria-label={folded ? "Show steps" : "Hide steps"}
       className="pdpp-stream-control-button shrink-0"
       onClick={() => setCollapsed(!folded)}
       type="button"
@@ -6266,15 +6340,15 @@ function StreamInteractionDock({
         onSubmit={handleSubmit}
       >
         {folded ? null : (
-          <div className="flex items-start justify-between gap-3">
-            <h1 className="pdpp-heading flex items-center gap-2">{connector ? <ConnectorMark connectorId={connector.connectorId} icon={connector.icon} name={connectorName} /> : null}Sign in to {connectorName}</h1>
+          <div className="flex items-center justify-between gap-3">
+            <h1 className="pdpp-heading flex items-center gap-2">{connector ? <ConnectorMark connectorId={connector.connectorId} icon={connector.icon} name={connectorName} /> : null}{browserLost ? connectorName : stepLabel}</h1>
             {foldButton}
           </div>
         )}
-        {browserLost && !folded ? null : (
+        {folded ? (
           <p className={`pdpp-caption${folded ? " min-w-0 flex-1 truncate" : ""}`}>{stepLabel}</p>
-        )}
-        {folded || browserLost ? null : <p className="pdpp-caption text-foreground">{message}</p>}
+        ) : null}
+        {folded || browserLost ? null : <p className="pdpp-caption text-foreground">{instruction}</p>}
         {interactionKind === "otp" && !browserLost ? (
           <label className="grid gap-1" htmlFor={`code-${interactionId}`}><span className="pdpp-caption">Code from {connectorName}</span><IcInput
             id={`code-${interactionId}`}

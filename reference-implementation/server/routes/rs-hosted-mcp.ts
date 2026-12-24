@@ -73,6 +73,7 @@ export interface GrantPackageMember {
 
 export interface GrantPackageAccess {
   readonly members: readonly GrantPackageMember[];
+  readonly damaged_live_member_count?: number;
 }
 
 interface McpServerIcon {
@@ -119,7 +120,12 @@ export interface MountRsHostedMcpContext {
    * RsClient. Injected for the same JS-only reason; used for the standalone
    * (`client`-token) path.
    */
-  createRsClient: (options: { providerUrl: string; accessToken: string; fetch: typeof globalThis.fetch }) => unknown;
+  createRsClient: (options: {
+    providerUrl: string;
+    accessToken: string;
+    fetch: typeof globalThis.fetch;
+    storedIdByHandle?: ReadonlyMap<string, string>;
+  }) => unknown;
   /**
    * This server's own resource address from `trusted-resource.ts` (configuration or the bound
    * loopback listener). Given the request, the exact published origin of a route this server
@@ -315,6 +321,10 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
   ): Promise<McpServerOptions | null> {
     const access = await ctx.getGrantPackageAccess(req.tokenInfo?.grant_package_id as string);
     if (!access || access.members.length === 0) {
+      if ((access?.damaged_live_member_count ?? 0) > 0) {
+        ctx.pdppError(res, 403, "grant_invalid", "Grant is malformed or no longer valid");
+        return null;
+      }
       const metadataUrl = res.locals[PROTECTED_RESOURCE_METADATA_URL_LOCAL];
       res.setHeader(
         "WWW-Authenticate",
@@ -341,9 +351,34 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
     return mcpServerOptions;
   }
 
-  function buildStandaloneMcpServerOptions(resource: string, accessToken: string): McpServerOptions {
+  /**
+   * The assistant connection keeps showing the stored connection ids its users saved (by decision, until the planned
+   * identity cutover; the existing-client gate's P4 TODO tracks it). The Core routes answer with the token's own
+   * instance handles; this is the one place they are turned back, and only the handles this token's bindings name.
+   */
+  function storedIdsByHandle(tokenInfo: RouteRequest["tokenInfo"]): ReadonlyMap<string, string> {
+    const map = new Map<string, string>();
+    const bindings = (tokenInfo as { pdpp_instance_bindings?: unknown } | undefined)?.pdpp_instance_bindings;
+    if (!Array.isArray(bindings)) {
+      return map;
+    }
+    for (const binding of bindings) {
+      const { instance_id: handle, rs_instance: stored } = (binding ?? {}) as Record<string, unknown>;
+      if (typeof handle === "string" && typeof stored === "string") {
+        map.set(handle, stored);
+      }
+    }
+    return map;
+  }
+
+  function buildStandaloneMcpServerOptions(
+    resource: string,
+    accessToken: string,
+    tokenInfo: RouteRequest["tokenInfo"]
+  ): McpServerOptions {
     const rsClient = ctx.createRsClient({
       accessToken,
+      storedIdByHandle: storedIdsByHandle(tokenInfo),
       fetch: ctx.fetchHostedRecords(resource, inProcessFetch),
       providerUrl: resource,
     });
@@ -367,7 +402,7 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
     if (req.tokenInfo?.pdpp_token_kind === "mcp_package") {
       return buildPackageMcpServerOptions(req, res, resource);
     }
-    return buildStandaloneMcpServerOptions(resource, inboundToken);
+    return buildStandaloneMcpServerOptions(resource, inboundToken, req.tokenInfo);
   }
 
   async function handleHostedMcp(req: RouteRequest, res: RouteResponse): Promise<void> {

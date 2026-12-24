@@ -48,7 +48,7 @@ const BACKDROP_COMPOUND_RULE_RE =
 const ASSEMBLED_CANVAS_RE = /createRemoteSurfaceViewer\(\{[\s\S]{0,240}?mediaPlane:\s*"canvas-frames"/;
 const CONTAINED_CANVAS_RE =
   /<canvas[\s\S]{0,240}?className="[^"]*max-h-full[^"]*max-w-full[^"]*"[\s\S]{0,200}?style=\{\{\s*height:\s*"auto",\s*width:\s*"auto"\s*\}\}/;
-const FIT_HOST_WRAPPER_RE = /<div className="pdpp-stream-fit-host[^"]*">/;
+const FIT_HOST_WRAPPER_RE = /<div className="[^"]*\bpdpp-stream-fit-host\b[^"]*">/;
 const FIT_HOST_CONTAINER_TYPE_RE = /\.pdpp-stream-fit-host\s*\{\s*container-type:\s*size;/;
 
 function specificityOfSimpleSelector(selector: string): number {
@@ -142,6 +142,9 @@ test("contain-fit math: the rendered box never exceeds either host dimension and
     { hostHeight: 1005, hostWidth: 1400, ratio: 1400 / 1005 }, // second desktop size from the prompt
     { hostHeight: 844, hostWidth: 390, ratio: 390 / 844 }, // phone portrait
     { hostHeight: 390, hostWidth: 844, ratio: 844 / 390 }, // phone landscape
+    // Row 18: with the helper panel in flow, the host is the space above it.
+    { hostHeight: 844 - 180, hostWidth: 390, ratio: 390 / 844 }, // phone, panel below
+    { hostHeight: 960 - 160, hostWidth: 1981, ratio: 1400 / 1005 }, // desktop, panel below
     { hostHeight: 960, hostWidth: 1976, ratio: 16 / 10 }, // reproduced live: the exact failing case
   ];
 

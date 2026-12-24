@@ -496,7 +496,7 @@ async function stageSpotifyPendingConsent(asUrl: string, state: string): Promise
 						`https://registry.pdpp.dev/connectors/${encodeURIComponent(manifest.connector_id)}`,
 					kind: "connector",
 				},
-				streams: [{ name: "*" }],
+				streams: [{ fields: ["*"], name: "*" }],
 				type: "https://pdpp.dev/data-access",
 			},
 		]),
@@ -532,6 +532,80 @@ test("POST /consent/deny returns access_denied to the waiting registered client"
 		assertAuthorizationResponse(location, await metadataIssuer(asUrl), state);
 		assert.equal(location.searchParams.get("error"), "access_denied");
 		assert.equal(location.searchParams.has("code"), false);
+	} finally {
+		await closeTestServer(server);
+	}
+});
+
+test("an app cannot tell a request this server can't meet from one the owner declined", async () => {
+	const server = await startTestServer();
+	const asUrl = `http://localhost:${server.asPort}`;
+	try {
+		await registerSpotify(asUrl);
+		const clientId = await registerClient(asUrl);
+		const state = "same-answer";
+		const known = { id: "https://registry.pdpp.dev/connectors/spotify", kind: "connector" };
+		const requests = {
+			declined: { source: known, streams: [{ fields: ["id", "name"], name: "top_artists" }] },
+			"unknown field": { source: known, streams: [{ fields: ["id", "no_such_field"], name: "top_artists" }] },
+			"unknown source": {
+				source: { id: "https://unknown.example/source", kind: "connector" },
+				streams: [{ fields: ["id"], name: "top_artists" }],
+			},
+			"unknown stream": { source: known, streams: [{ fields: ["id"], name: "no_such_stream" }] },
+		};
+		const seen: Record<string, unknown> = {};
+		for (const [name, request] of Object.entries(requests)) {
+			const details = JSON.stringify([
+				{
+					access_mode: "continuous",
+					purpose_code: "https://pdpp.dev/purpose/personalization",
+					type: "https://pdpp.dev/data-access",
+					...request,
+				},
+			]);
+			const url = authorizeUrl(asUrl, clientId, state);
+			url.searchParams.set("authorization_details", details);
+			const pushed = await fetch(`${asUrl}/oauth/par`, {
+				body: url.searchParams,
+				method: "POST",
+			});
+			const receipt = (await pushed.json()) as Record<string, unknown>;
+			const authorize = await fetch(url, { redirect: "manual" });
+			const handoff = new URL(authorize.headers.get("location") ?? "", asUrl);
+			const requestUri = handoff.searchParams.get("request_uri") ?? "";
+			const page = await fetch(new URL(handoff.pathname + handoff.search, asUrl), { headers: { Accept: "text/html" } });
+			const html = await page.text();
+			assert.equal(page.status, 200, `${name}: ${authorize.headers.get("location")}`);
+			assert.match(html, /action="\/consent\/deny"/, name);
+			assert.equal(/action="\/consent\/(review|approve)"/.test(html), name === "declined", name);
+			if (name !== "declined") {
+				const approve = await fetch(`${asUrl}/consent/approve`, {
+					body: JSON.stringify({ approval_review_revision: "0".repeat(64), confirm_reviewed_decision: "1", request_uri: requestUri }),
+					headers: { Accept: "application/json", "Content-Type": "application/json" },
+					method: "POST",
+					redirect: "manual",
+				});
+				const refusal = await approve.text();
+				assert.equal(approve.status, 400, `${name}: ${refusal}`);
+				assert.doesNotMatch(refusal, /Unsupported pending request fields/, name);
+			}
+			const deny = await fetch(`${asUrl}/consent/deny`, {
+				body: new URLSearchParams({ request_uri: requestUri }),
+				method: "POST",
+				redirect: "manual",
+			});
+			seen[name] = {
+				authorize: [authorize.status, handoff.pathname, [...handoff.searchParams.keys()]],
+				deny: [deny.status, deny.headers.get("location")],
+				headers: [...pushed.headers.keys()],
+				receipt: [pushed.status, Object.keys(receipt), receipt.expires_in, String(receipt.request_uri).length],
+			};
+		}
+		assert.ok(new URL((seen.declined as { deny: [number, string] }).deny[1]).searchParams.get("error") === "access_denied");
+		for (const [name, answer] of Object.entries(seen)) {
+			assert.deepEqual(answer, seen.declined, name);
+		}
 	} finally {
 		await closeTestServer(server);
 	}

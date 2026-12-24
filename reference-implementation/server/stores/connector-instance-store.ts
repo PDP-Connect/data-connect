@@ -190,8 +190,10 @@ import {
   manualImportSetsForSourceDeletionSql,
   removeManualImportSetDirectories,
 } from "../manual-import-set-deletion.ts";
+import { getDb } from "../db.ts";
+import { requireSystemScope, type SystemScope } from "../person-scope.ts";
 import type { PostgresTransactionClient } from "../postgres-storage.ts";
-import { postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
+import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import {
   type CredentialStateChange,
   revokePostgresConnectorInstanceCredentialsWithClient,
@@ -532,6 +534,19 @@ export function foreignConnectionAsUnknown(err: unknown, connectorInstanceId: st
     );
   }
   return err;
+}
+
+/**
+ * Whether records of a connection are stored, also when its own row is lost (its records are then archived). A lost row
+ * leaves no owner to filter by, so this is install-wide: it answers yes or no for an id the caller's grant already names.
+ */
+export async function connectionHasStoredRecords(connectorInstanceId: string, scope: SystemScope): Promise<boolean> {
+  requireSystemScope(scope);
+  if (isPostgresStorageBackend()) {
+    const { rows } = await postgresQuery("SELECT 1 FROM records WHERE connector_instance_id = $1 LIMIT 1", [connectorInstanceId]);
+    return rows.length > 0;
+  }
+  return getDb().prepare("SELECT 1 FROM records WHERE connector_instance_id = ? LIMIT 1").get(connectorInstanceId) !== undefined;
 }
 
 // A scheduler row that names a connection which no longer exists is an

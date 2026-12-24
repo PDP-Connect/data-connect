@@ -95,6 +95,8 @@ If a token has appeared anywhere it shouldn't have (chat history, log, commit, s
      unset TOKEN
    ```
 
+   With an owner bearer, also send `-H "Content-Type: application/json" -d '{"pdpp_disposition":"delete"}'` (or `"keep"`): the server refuses an owner's request that does not say what happens to the data the app already has.
+
    If the credential cache is already gone or the cached file lacks `credential.grant_id`, tell the user: the reference revoke endpoint will reject unauthenticated calls. Operators can revoke from the dashboard or via an owner-bound CLI session.
 2. Delete the matching `.pdpp/clients/<provider-host>.json`.
 3. Tell the user what leaked, where, and that you've revoked.

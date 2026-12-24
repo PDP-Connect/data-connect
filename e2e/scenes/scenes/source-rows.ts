@@ -7,7 +7,7 @@
  * computes for it (checked on every shoot by the state oracle).
  */
 
-import { done, record } from "../scene-types.ts"
+import { defineScene, done, record } from "../scene-types.ts"
 import { failedDone, hold, skip, sourceRow, STEAM_ID, steam, steamGame, steamProfile, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
 import { LAST_SYNCED_LABEL } from "../../../apps/console/src/app/(console)/sources/sources-copy.ts"
 
@@ -32,7 +32,8 @@ export const sourceRowScenes = [
     [venmo("a", { answers: { req_security_check: "leave" }, messages: [venmoSecurityCheck, done(0)] })],
     "Venmo is waiting for a security code",
     "Venmo",
-    [{ expect: "Venmo", name: "sync", path: "/sync-history/{run:a}" }]
+    [{ expect: "Venmo", name: "sync", path: "/sync-history/{run:a}" }],
+    ["Copy everything again"]
   ),
   sourceRow("row-9-setup-in-progress", "Venmo: setup started, sign-in not saved", [{ as: "a", draft: "venmo" }], "Setup unfinished", "Venmo"),
   sourceRow("row-10-paused", "Steam: paused", [ok, { on: "a", owner: "pause" }], "Paused"),
@@ -49,7 +50,7 @@ export const sourceRowScenes = [
     "row-13-count-mismatch",
     "Steam: the program reported more records than it sent",
     [ok, { run: "a", script: { messages: [steamProfile, steamGame(1), done(5)] }, via: "owner" }],
-    "stopped and DataConnect doesn’t know why",
+    "The last sync stopped. DataConnect couldn’t tell why.",
     "Steam"
   ),
   sourceRow(
@@ -57,7 +58,9 @@ export const sourceRowScenes = [
     "Steam: first sync failed because Steam answered 503",
     [steam("a", { messages: [failedDone("upstream_unavailable", "Steam answered 503", 0, true)] })],
     "Steam was not available",
-    "Steam"
+    "Steam",
+    [],
+    ["Copy everything again"]
   ),
   sourceRow(
     "row-12-scheduled-503",
@@ -94,5 +97,14 @@ export const sourceRowScenes = [
     "Steam"
   ),
   sourceRow("row-17-idle-ten-days", "Steam: last synced ten days ago (the server schedules it, so the refresh is due)", [ok, { clock: "+10d" }], LAST_SYNCED_LABEL, "Steam"),
-  sourceRow("row-21-not-compared", "Steam: synced, not compared yet", [ok], "Synced just now", "Steam"),
+  defineScene({
+    id: "row-21-not-compared",
+    journey: "source-status",
+    title: "Steam: synced, not compared yet",
+    steps: [ok],
+    pages: [
+      { expect: "just now", heardOnce: ["time: Last synced just now"], name: "sources", path: "/data-sources" },
+      { expect: "Steam", name: "source", path: "/data-sources/{conn:a}" },
+    ],
+  }),
 ]

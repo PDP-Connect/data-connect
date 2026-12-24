@@ -103,7 +103,7 @@ test("each existing list control L1–L21 still has a visible destination", asyn
   assert.match(sourcePage, /<ConnectionIdentityLine/);
   assert.match(sourcePage, /technical=\{`\/data-sources\//);
   assert.match(page, /purgeRetryId/);
-  assert.match(page, /SourcesPage error=\{params\.error\} message=\{params\.message\} purgeRetryId=\{params\.purge_retry\}/);
+  assert.match(page, /SourcesPage addAction=\{addSourceAction\(visible\)\} error=\{params\.error\} message=\{params\.message\} purgeRetryId=\{params\.purge_retry\}/);
 });
 
 // DIRECTION.md, “Data sources /sources”: the row action follows the shared table and the menu contains only remaining actions.
@@ -121,7 +121,7 @@ test("status actions use their existing handlers and the remaining actions use a
   assert.match(view, /action\.kind === "set_up_again"[\s\S]*source_q=\$\{encodeURIComponent\(instance\.connectorId\)\}/);
   assert.match(view, /Menu\.Trigger[\s\S]*Menu\.Popup/);
   // DIRECTION.md, “Data sources /sources”: Sync now is omitted for server actions owned by another surface.
-  assert.match(model, /serverActionBelongsElsewhere[\s\S]*primaryVerdictAction !== null \|\| instance\.nextAction !== null/);
+  assert.match(model, /if \(canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere && !instance\.manualStartWithheld\) \{\s*items\.push\(\{ kind: "sync"/);
   assert.match(model, /kind: "add_export"[\s\S]*Add another export/);
   assert.match(model, /kind: "reprocess"[\s\S]*Reprocess all exports/);
   assert.match(view, /setConfirmingRevoke\(true\)/);

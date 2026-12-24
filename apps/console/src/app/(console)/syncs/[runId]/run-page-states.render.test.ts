@@ -9,17 +9,19 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { JSDOM } from "jsdom";
-import type * as React from "react";
+import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { RunStatusEnvelope, SpineEvent, TimelineEnvelope } from "../../lib/ref-client.ts";
+
+Object.assign(globalThis, { React });
 
 const NOW = Date.parse("2026-11-25T12:00:00.000Z");
 const RUN_ID = "run_render_1";
 const CONNECTION_ID = "conn_strava_1";
 const CONNECTOR_ID = "https://registry.pdpp.org/connectors/strava";
 const OPEN_BROWSER_RE = /Open the browser/;
-const CANCEL_INTERACTION_RE = /Cancel interaction/;
+const CANCEL_INTERACTION_RE = /Cancel/;
 const DONE_RE = /Done/;
 const ANSWER_FORM_RE = /Answer this request/;
 const WHAT_COLLECTED_RE = /What it collected/;
@@ -105,9 +107,6 @@ mock.module("@pdpp/brand-react", {
 });
 mock.module("@pdpp/operator-ui/components/primitives", {
   namedExports: { Callout, PageHeader, Section, StatusBadge },
-});
-mock.module("@pdpp/operator-ui/components/timeline-view", {
-  namedExports: { TimelineView: () => createElement("ol", { "data-testid": "timeline" }) },
 });
 mock.module("@pdpp/operator-ui/components/views/timeline-detail-view", {
   namedExports: { exploreHrefFromEnvelope: () => "/explore" },
@@ -242,7 +241,7 @@ interface Scenario {
 const scenarios: Record<string, Scenario> = {
   "needs-code": {
     events: [started, progress, otpRequest],
-    expect: [/Waiting for your response\./, /Submit code/, /Cancel interaction/],
+    expect: [/Waiting for your response\./, /Submit code/, /Cancel skips this code request\. The sync may continue without it\./],
     status: statusFor("active"),
     terminal: null,
   },
@@ -297,7 +296,7 @@ const scenarios: Record<string, Scenario> = {
     events: [started, progress, event("run.cancelled", {
       collection_facts: { streams: [{ collected: 2, stream: "comments" }] },
     }, { status: "cancelled" })],
-    expect: [/This sync was cancelled\./, /Collected before it stopped/, /2 records/],
+    expect: [/It was stopped before it finished\./, /Collected before it stopped/, /2 records/],
     status: statusFor("cancelled"),
     terminal: "cancelled",
   },
@@ -428,6 +427,44 @@ test("sync page, cancelled collection reports what arrived before it stopped", a
   assert.match(visible, /Collected before it stopped/);
   assert.match(visible, /Comments/);
   assert.match(visible, /2 records/);
+});
+
+test("an owner-stopped sync says stopped and omits gaps and empty collection counts", async () => {
+  const { details, visible } = await renderScenario("owner-stopped", {
+    events: [
+      started,
+      progress,
+      event("run.assistance_cancelled", { reason: "owner_cancelled" }, { status: "cancelled" }),
+      event("run.cancelled", {
+        reason: "owner_cancelled",
+        collection_facts: { streams: [{ collected: 0, stream: "activities" }] },
+        known_gaps: [{ kind: "missing_records", reason: "unknown", stream: "activities" }],
+      }, { status: "cancelled" }),
+    ],
+    expect: [],
+    status: statusFor("cancelled"),
+    terminal: "cancelled",
+  });
+  assert.match(visible, /It was stopped before it finished\./);
+  assert.match(details, /Run stopped/i);
+  assert.match(details, /Run assistance stopped/i);
+  assert.doesNotMatch(visible + details, /\bcancelled\b|Known source gaps|could not be copied|Collected before it stopped|Nothing was collected/i);
+});
+
+test("a system-stopped sync keeps its recorded gaps", async () => {
+  const { details } = await renderScenario("system-stopped", {
+    events: [
+      started,
+      event("run.cancelled", {
+        reason: "system_cancelled",
+        known_gaps: [{ kind: "missing_records", reason: "unknown", stream: "activities" }],
+      }, { status: "cancelled" }),
+    ],
+    expect: [],
+    status: { ...statusFor("cancelled"), terminal_reason: "system_cancelled" },
+    terminal: "cancelled",
+  });
+  assert.match(details, /Known source gaps/);
 });
 
 test("sync page, all-zero collection says nothing was collected", async () => {

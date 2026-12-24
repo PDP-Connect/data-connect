@@ -236,7 +236,23 @@ export function normalizeStaticSecretCredentialCapture(
 ): NormalizedStaticSecretCredentialCapture | null {
   const normalize = optionalModules.capture?.normalizeStaticSecretCredentialCapture;
   if (typeof normalize === "function") {
-    return normalize(connectorKey, capture) as NormalizedStaticSecretCredentialCapture | null;
+    try {
+      return normalize(connectorKey, capture) as NormalizedStaticSecretCredentialCapture | null;
+    } catch (error) {
+      // The optional package owns a different constructor from this fallback.
+      // Normalize its typed validation error at the package boundary, not unrelated failures.
+      const errorClass = optionalModules.capture?.StaticSecretCredentialCaptureError;
+      if (
+        error instanceof Error &&
+        error.name === "StaticSecretCredentialCaptureError" &&
+        "code" in error &&
+        typeof error.code === "string" &&
+        (typeof errorClass !== "function" || error instanceof errorClass)
+      ) {
+        throw new StaticSecretCredentialCaptureError(error.code, error.message);
+      }
+      throw error;
+    }
   }
   if (!capture || typeof capture !== "object") {
     return null;

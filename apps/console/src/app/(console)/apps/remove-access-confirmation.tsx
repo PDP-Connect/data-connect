@@ -4,9 +4,49 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Caption } from "@pdpp/brand-react";
+import { approvalEndingWords } from "@pdpp/display";
 import { PendingButton } from "../components/pending-button.tsx";
-import { useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Button } from "../components/button.tsx";
+import { NEW_ACCESS_ARRIVED } from "./app-action-words.ts";
+import type { AccessEndingGrant, EndAccessInput, EndAccessResult, EndingDisposition } from "../lib/ref-client.ts";
+import { EndingChoice } from "./ending-choice.tsx";
+
+type ReturnFocus = () => HTMLElement | null | undefined;
+
+function useInlineRemovalFocus(onCancel: () => void, submitting: { current: boolean }, returnFocus?: ReturnFocus) {
+  const sentenceRef = useRef<HTMLParagraphElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active !== document.body && active !== sentenceRef.current) {
+      opener.current = active;
+    }
+    sentenceRef.current?.focus();
+  }, []);
+
+  function cancel() {
+    if (submitting.current) return;
+    onCancel();
+    requestAnimationFrame(() => {
+      const button = returnFocus?.() ?? (opener.current?.isConnected ? opener.current : null);
+      button?.focus();
+      if (button && document.activeElement === button) return;
+      const heading = document.querySelector<HTMLElement>("main h1, h1");
+      if (heading && !heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+      heading?.focus();
+    });
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "Escape" || event.defaultPrevented || submitting.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancel();
+  }
+
+  return { sentenceRef, cancel, onKeyDown };
+}
 
 type RemoveAction = (formData: FormData) => void | { message: string } | Promise<void | { message: string }>;
 
@@ -17,28 +57,46 @@ type RemoveAction = (formData: FormData) => void | { message: string } | Promise
  */
 export function RemoveAccessConfirmation({
   action,
+  app,
+  retention,
   fields,
   id,
   onCancel,
+  returnFocus,
   sentence,
   submitLabel,
 }: {
   action: RemoveAction;
+  app: string;
+  retention: readonly string[];
   fields: readonly (readonly [name: string, value: string])[];
   id: string;
   onCancel: () => void;
+  returnFocus?: ReturnFocus;
   sentence: string;
   submitLabel: string;
 }) {
   const [error, setError] = useState<string | null>(null);
+  const [choice, setChoice] = useState<EndingDisposition | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const { sentenceRef, cancel, onKeyDown } = useInlineRemovalFocus(onCancel, submitting, returnFocus);
   async function remove(formData: FormData) {
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
     setError(null);
-    const result = await action(formData);
-    if (result) setError(result.message);
+    try {
+      const result = await action(formData);
+      if (result) setError(result.message);
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
   }
   return (
-    <div aria-labelledby={id} aria-modal="true" className="col-span-full rounded-control border border-border-strong p-3" role="alertdialog">
-      <p className="rr-g-text-body text-foreground" id={id}>
+    <div aria-labelledby={id} className="col-span-full rounded-control border border-border-strong p-3" onKeyDown={onKeyDown} role="alertdialog">
+      <p className="rr-g-text-body font-semibold text-foreground" id={id} ref={sentenceRef} tabIndex={-1}>
         {sentence}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
@@ -47,12 +105,13 @@ export function RemoveAccessConfirmation({
             <input key={`${name}:${value}`} name={name} type="hidden" value={value} />
           ))}
           <input name="confirm_revoke" type="hidden" value="yes" />
+          <EndingChoice app={app} id={id} retention={retention} onChange={setChoice} value={choice} />
           {error ? <p role="alert">{error}</p> : null}
-          <PendingButton tone="danger" type="submit" pendingLabel="Working…">
+          <PendingButton data-ending-submit="" disabled={choice === null} tone="danger" type="submit" pendingLabel="Working…">
             {submitLabel}
           </PendingButton>
         </form>
-        <Button tone="outlined" onClick={onCancel} type="button">
+        <Button tone="outlined" disabled={busy} onClick={cancel} type="button">
           Cancel
         </Button>
       </div>
@@ -63,19 +122,24 @@ export function RemoveAccessConfirmation({
 /** "Remove this access" on one access page: a button that opens the confirmation step. */
 export function RemoveThisAccess({
   action,
+  app,
+  retention,
   grantId,
   returnTo,
   sentence,
 }: {
   action: RemoveAction;
+  app: string;
+  retention: readonly string[];
   grantId: string;
   returnTo: string;
   sentence: string;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
   if (!confirming) {
     return (
-      <Button tone="danger" onClick={() => setConfirming(true)} type="button">
+      <Button tone="danger" onClick={() => setConfirming(true)} ref={opener} type="button">
         Remove this access
       </Button>
     );
@@ -83,12 +147,15 @@ export function RemoveThisAccess({
   return (
     <RemoveAccessConfirmation
       action={action}
+      app={app}
+      retention={retention}
       fields={[
         ["grant_id", grantId],
         ["return_to", returnTo],
       ]}
       id={`remove-access-${grantId}`}
       onCancel={() => setConfirming(false)}
+      returnFocus={() => opener.current}
       sentence={sentence}
       submitLabel="Remove this access"
     />
@@ -98,17 +165,22 @@ export function RemoveThisAccess({
 /** Package removal uses the same explicit confirmation and Cancel as app-row removal. */
 export function RemovePackageAccess({
   action,
+  app,
+  retention,
   packageId,
   sentence,
 }: {
   action: RemoveAction;
+  app: string;
+  retention: readonly string[];
   packageId: string;
   sentence: string;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
   if (!confirming) {
     return (
-      <Button tone="danger" onClick={() => setConfirming(true)} type="button">
+      <Button tone="danger" onClick={() => setConfirming(true)} ref={opener} type="button">
         Remove access
       </Button>
     );
@@ -116,17 +188,21 @@ export function RemovePackageAccess({
   return (
     <RemoveAccessConfirmation
       action={action}
+      app={app}
+      retention={retention}
       fields={[["package_id", packageId]]}
       id={`remove-package-${packageId}`}
       onCancel={() => setConfirming(false)}
+      returnFocus={() => opener.current}
       sentence={sentence}
       submitLabel="Remove access"
     />
   );
 }
 
-export function TechnicalRemovePackage({ action, packageId, childCount }: { action: RemoveAction; packageId: string; childCount: number }) {
+export function TechnicalRemovePackage({ action, app, retention, packageId, childCount }: { action: RemoveAction; app: string; retention: readonly string[]; packageId: string; childCount: number }) {
   const [error, setError] = useState<string | null>(null);
+  const [choice, setChoice] = useState<EndingDisposition | null>(null);
   async function remove(formData: FormData) {
     setError(null);
     const result = await action(formData);
@@ -138,7 +214,164 @@ export function TechnicalRemovePackage({ action, packageId, childCount }: { acti
       <input name="confirm_revoke" type="checkbox" value="yes" />
       <span>Confirm revoke of package <code className="font-mono">{packageId}</code> and all {childCount} child grants.</span>
     </Caption>
+    <EndingChoice app={app} id={`technical-remove-${packageId}`} retention={retention} onChange={setChoice} value={choice} />
     {error ? <p role="alert">{error}</p> : null}
-    <PendingButton tone="danger" type="submit" pendingLabel="Working…">Revoke package</PendingButton>
+    <PendingButton data-ending-submit="" disabled={choice === null} tone="danger" type="submit" pendingLabel="Working…">Revoke package</PendingButton>
   </form>;
+}
+
+type EndingReview = { clientId: string; grants: readonly AccessEndingGrant[] };
+type EndingSelections = ReadonlyMap<string, EndingDisposition>;
+const REVIEW_FAILED = "The access list could not be read. Try again.";
+
+export function ReviewAppRemoval({
+  app, id, sentence, submitLabel, clientIds, review, end, deleteKept, removesWithoutAccess, sourceName, date, onCancel, onComplete, returnFocus,
+}: {
+  app: string;
+  id: string;
+  sentence: string;
+  submitLabel: string;
+  clientIds: readonly string[];
+  review: (clientId: string) => Promise<{ grants: readonly AccessEndingGrant[] }>;
+  end: (input: EndAccessInput) => Promise<EndAccessResult>;
+  /** Ask only about data the owner let the app keep, and only for the permissions shown here. */
+  deleteKept?: boolean;
+  /** The action removes more than access, so it goes ahead when there is no access to ask about. */
+  removesWithoutAccess?: boolean;
+  sourceName: (grant: AccessEndingGrant) => string;
+  date: (issuedAt: string) => string;
+  onCancel: () => void;
+  onComplete: () => void;
+  returnFocus?: ReturnFocus;
+}) {
+  const [reviews, setReviews] = useState<readonly EndingReview[] | null>(null);
+  const [choices, setChoices] = useState<EndingSelections>(() => new Map());
+  const [all, setAll] = useState<EndingDisposition | null>(null);
+  const [each, setEach] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const { sentenceRef, cancel, onKeyDown } = useInlineRemovalFocus(onCancel, submitting, returnFocus);
+  const clientKey = JSON.stringify([...new Set(clientIds)]);
+  useEffect(() => {
+    let current = true;
+    const ids: string[] = JSON.parse(clientKey);
+    void Promise.all(ids.map(async (clientId) => ({ clientId, grants: (await review(clientId)).grants })))
+      .then((next) => {
+        if (!current) return;
+        const grants = next.flatMap(({ grants }) => grants);
+        if (new Set(grants.map(({ grant_id }) => grant_id)).size !== grants.length) {
+          setLoadFailed(true);
+          return;
+        }
+        setReviews(next);
+      })
+      .catch(() => { if (current) setLoadFailed(true); });
+    return () => { current = false; };
+  }, [clientKey, reload, review]);
+
+  const allGrants = reviews?.flatMap(({ grants }) => grants) ?? [];
+  const grants = deleteKept ? allGrants.filter(grant => grant.effect === "record" && grant.disposition === "keep") : allGrants;
+  const required = grants.filter((grant) => grant.disposition_required);
+  const several = required.length > 1;
+  const ready = (grants.length > 0 || (removesWithoutAccess === true && reviews !== null)) && required.every(({ grant_id }) => choices.has(grant_id));
+  function chooseAll(disposition: EndingDisposition) {
+    setAll(disposition);
+    setChoices(new Map(required.map(({ grant_id }) => [grant_id, disposition])));
+  }
+  function chooseOne(grantId: string, disposition: EndingDisposition) {
+    setAll(null);
+    setChoices((previous) => new Map(previous).set(grantId, disposition));
+  }
+  function readAgain(message: string | null) {
+    setNotice(message);
+    setLoadFailed(false);
+    setReviews(null);
+    setAll(null);
+    setChoices(new Map());
+    setReload((previous) => previous + 1);
+  }
+  async function submit() {
+    if (!ready || !reviews || submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    setNotice(null);
+    try {
+      if (deleteKept) {
+        const ids = grants.map(grant => grant.grant_id);
+        const result = await end({ action: "revoke", grant_ids: ids, dispositions: Object.fromEntries(ids.map(id => [id, "delete" as const])) });
+        if (!result.complete) {
+          readAgain(NEW_ACCESS_ARRIVED);
+          return;
+        }
+        onComplete();
+        return;
+      }
+      for (const entry of reviews) {
+        if (!entry.grants.length && !removesWithoutAccess) continue;
+        const dispositions = Object.fromEntries(entry.grants.flatMap(({ grant_id, disposition_required }) => {
+          const choice = choices.get(grant_id);
+          return disposition_required && choice ? [[grant_id, choice] as const] : [];
+        }));
+        const result = await end({ action: "disconnect_client", client_id: entry.clientId, dispositions });
+        if (!result.complete) {
+          readAgain(NEW_ACCESS_ARRIVED);
+          return;
+        }
+      }
+      onComplete();
+    } catch {
+      // Some earlier registrations may already be ended. Never replay the old map blindly.
+      readAgain("Access could not be removed completely. Check the list again.");
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
+  const terms = {
+    keep: [...new Set(required.flatMap((grant) => grant.options.keep.statements))],
+    delete: [...new Set(required.flatMap((grant) => grant.options.delete.statements))],
+  };
+  const states = { active: "Can read now", expired: "Expired", revoked: "Removed", unknown: "State unknown" };
+  const stages = { offered: "Delete request already recorded", recorded: "Delete request recorded", sent: "Delete request already sent", receipt_reported: "App reported receiving the delete request" };
+  return (
+    <div aria-labelledby={id} className="rr-g-stack" onKeyDown={onKeyDown} role="alertdialog">
+      <p id={id} ref={sentenceRef} tabIndex={-1}><strong>{sentence}</strong></p>
+      {notice ? <p role="alert">{notice}</p> : null}
+      {loadFailed ? <><p role="alert">{REVIEW_FAILED}</p><Button type="button" tone="outlined" onClick={() => readAgain(null)}>Try again</Button></> : null}
+      {!reviews && !loadFailed ? <p role="status">Reading access…</p> : null}
+      {reviews && !grants.length ? <p>No access to remove.</p> : null}
+      <fieldset disabled={busy} className="rr-g-stack">
+        {required.length > 0 ? <>
+          <EndingChoice app={app} id={`${id}-all`} name={`${id}-all`} legend={several ? "Use one answer for all" : approvalEndingWords.question(app)} retention={[]} statements={terms} onChange={chooseAll} value={all} />
+          {several ? <Button type="button" tone="outlined" aria-expanded={each} onClick={() => setEach(!each)}>Choose for each one</Button> : null}
+        </> : null}
+        {(["end", "record"] as const).map((effect) => {
+          const rows = grants.filter((grant) => grant.effect === effect);
+          return rows.length ? (
+            <section className="rr-g-stack" key={effect} aria-labelledby={`${id}-${effect}`}>
+              <h3 id={`${id}-${effect}`}>{effect === "end" ? "Access that ends now" : "Access that already ended"}</h3>
+              {rows.map((grant, index) => {
+                const rowId = `${id}-${effect}-${index}`;
+                return <div className="rr-g-stack" key={grant.grant_id}>
+                  <p><strong>{sourceName(grant)}</strong></p>
+                  <p className="rr-g-second">Allowed {date(grant.issued_at)} · {states[grant.read_state]}</p>
+                  {deleteKept ? grant.options.delete.statements.map(statement => <p key={statement}>{statement}</p>) : grant.disposition_required ? each ? (
+                    <EndingChoice app={app} id={rowId} name={rowId} legend={`What should happen to data from ${sourceName(grant)}?`} retention={[]} statements={{ keep: grant.options.keep.statements, delete: grant.options.delete.statements }} onChange={(choice) => chooseOne(grant.grant_id, choice)} value={choices.get(grant.grant_id) ?? null} />
+                  ) : null : <p className="rr-g-second">{grant.disposition === "keep" ? "Keep recorded" : stages[grant.stage]}</p>}
+                  {grant.warning ? <p className="rr-g-second">{grant.warning}</p> : null}
+                </div>;
+              })}
+            </section>
+          ) : null;
+        })}
+      </fieldset>
+      <div className="rr-g-buttons">
+        <Button data-ending-submit="" type="button" disabled={busy || !ready} tone="danger" onClick={() => void submit()}>{busy ? "Working…" : submitLabel}</Button>
+        <Button type="button" tone="outlined" disabled={busy} onClick={cancel}>Cancel</Button>
+      </div>
+    </div>
+  );
 }

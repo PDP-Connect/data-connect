@@ -101,6 +101,21 @@ export function isReferenceCompatibleCursorSchema(fieldSchema: unknown): boolean
   return false;
 }
 
+/**
+ * A single non-null string type with no date/date-time format. Core lets a
+ * stream declare any cursor_field: client reads then fall back to key order
+ * (Core Section 6, `streams[].cursor_field`), and owner reads sort it by
+ * string comparison. Registration accepts it; range and min/max eligibility
+ * stay with isReferenceCompatibleCursorSchema.
+ */
+export function isOpaqueStringCursorSchema(fieldSchema: unknown): boolean {
+  if (!fieldSchema || typeof fieldSchema !== "object") {
+    return false;
+  }
+  const nonNull = toTypeList((fieldSchema as Record<string, unknown>).type).filter((t) => t !== "null");
+  return nonNull.length === 1 && nonNull[0] === "string";
+}
+
 export function isRangeQueryableFieldSchema(fieldSchema: unknown): boolean {
   return isReferenceCompatibleCursorSchema(fieldSchema);
 }
@@ -1639,7 +1654,7 @@ function validateStreamKeyFields({
   // records.js. Registration-time paths always enforce the check.
   if (typeof streamObj.cursor_field === "string" && !opts.skipCursorFieldSortCheck) {
     const cursorSchema = schemaProperties[streamObj.cursor_field as string];
-    if (!isReferenceCompatibleCursorSchema(cursorSchema)) {
+    if (!(isReferenceCompatibleCursorSchema(cursorSchema) || isOpaqueStringCursorSchema(cursorSchema))) {
       const cs = cursorSchema as Record<string, unknown> | undefined;
       throw invalidConnectorManifest(
         `Stream '${streamObj.name as string}' cursor_field '${streamObj.cursor_field as string}' has an unsupported schema for the reference records path. ` +

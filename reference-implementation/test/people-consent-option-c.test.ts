@@ -218,7 +218,7 @@ function formCookie(sessionCookie: string, response: { headers: Headers }): { co
   return { cookie, csrf };
 }
 
-test("another person opening the owner's link sees not-found and cannot deny it", async () => {
+test("another person opening the owner's link learns nothing of the request and can only end it, until the owner has reviewed it", async () => {
   await freshWorld(async (world) => {
     const owner = world.people.A;
     const scope = scopeFor(owner.subject);
@@ -226,22 +226,48 @@ test("another person opening the owner's link sees not-found and cannot deny it"
     const readOwnerRequest = () => getPersonalPendingConsent({ deviceCode }, scope, { allowUnbound: true, surface: "link" });
     const other = actAs(world, personActor(world, "B"));
     const page = await other.as("/consent?request_uri=" + encodeURIComponent(requestUri), { headers: { Accept: "text/html" } });
-    assert.equal(page.status, 404);
+    assert.equal(page.status, 200);
+    assert.match(page.text, /data-consent-refusal="unmet"/u, "the page can only send them back to the app");
+    assert.match(page.text, /from an account you don&#39;t have here|from an account you don't have here/u);
+    assert.doesNotMatch(page.text, /\/consent\/(?:review|approve)/u, "nothing on it approves");
     assert.doesNotMatch(page.text, /pending request of a/i, "the request's purpose is not shown");
     assert.doesNotMatch(page.text, /longview/i, "the app is not named");
     const ownerPage = await actAs(world, personActor(world, "A")).as("/consent?request_uri=" + encodeURIComponent(requestUri), { headers: { Accept: "text/html" } });
     assert.equal(ownerPage.status, 200, "control: the owner opens the same link");
-    // The other person's form token comes from a page of their own; the not-found page issues none.
-    const ownPage = await other.as("/consent?request_uri=" + encodeURIComponent(world.people.B.pendingConsent.requestUri), { headers: { Accept: "text/html" } });
-    assert.equal(ownPage.status, 200, "control: the other person opens their own link");
-    const { cookie, csrf } = formCookie(world.people.B.sessionCookie, ownPage);
-    const denied = await other.as("/consent/deny", {
+    const { cookie, csrf } = formCookie(world.people.B.sessionCookie, page);
+    const send = (path: string) => other.as(path, {
+      method: "POST",
+      headers: { Accept: "text/html", Cookie: cookie },
+      body: new URLSearchParams({ [OWNER_CSRF_FIELD_NAME]: csrf, request_uri: requestUri, subject_id: owner.subject }),
+    });
+    assert.notEqual((await send("/consent/review")).status, 200, "they cannot review it");
+    assert.notEqual((await send("/consent/approve")).status, 200, "they cannot allow it");
+    assert.equal((await readOwnerRequest())?.status, "pending");
+
+    await getPendingConsent(deviceCode, {
+      finalizeReview: true, subjectId: owner.subject, personalScope: { allowUnbound: true, scope },
+    });
+    assert.notEqual((await send("/consent/deny")).status, 200);
+    const again = await other.as("/consent?request_uri=" + encodeURIComponent(requestUri), { headers: { Accept: "text/html" } });
+    assert.equal(again.status, 404, "a request the owner has reviewed is theirs alone");
+    assert.equal((await readOwnerRequest())?.status, "pending", "the other person's decline changes nothing then");
+  });
+});
+
+test("a person without the named account ends the request as a decline", async () => {
+  await freshWorld(async (world) => {
+    const { deviceCode, requestUri } = world.people.A.pendingConsent;
+    const other = actAs(world, personActor(world, "B"));
+    const page = await other.as("/consent?request_uri=" + encodeURIComponent(requestUri), { headers: { Accept: "text/html" } });
+    const { cookie, csrf } = formCookie(world.people.B.sessionCookie, page);
+    const declined = await other.as("/consent/deny", {
       method: "POST",
       headers: { Accept: "text/html", Cookie: cookie },
       body: new URLSearchParams({ [OWNER_CSRF_FIELD_NAME]: csrf, request_uri: requestUri }),
     });
-    assert.notEqual(denied.status, 200);
-    assert.equal((await readOwnerRequest())?.status, "pending", "the other person's deny changes nothing");
+    assert.equal(declined.status, 200);
+    const row = await getPersonalPendingConsent({ deviceCode }, scopeFor(world.people.B.subject), { allowUnbound: false, surface: "waiting" });
+    assert.equal(row?.status, "denied", "it is recorded against the person who declined");
   });
 });
 
@@ -270,7 +296,7 @@ test("before review, the owner cannot open, approve or deny a named request by i
   });
 });
 
-test("a batch naming two people's connections opens for neither of them", async () => {
+test("a batch naming two people's connections is shown to neither of them", async () => {
   await freshWorld(async (world) => {
     const entry = (connectionId: string) => ({
       access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -291,7 +317,87 @@ test("a batch naming two people's connections opens for neither of them", async 
       const listed = await listPendingApprovals(scope, true);
       assert.equal(JSON.stringify(listed).includes("mixed-owner batch marker"), false, `${label}'s waiting list does not show it`);
       const page = await actAs(world, personActor(world, label)).as("/consent?request_uri=" + encodeURIComponent(String(init.request_uri)), { headers: { Accept: "text/html" } });
-      assert.equal(page.status, 404, `${label} sees not-found`);
+      assert.match(page.text, /data-consent-refusal="unmet"/u, `${label} can only send it back`);
+      assert.equal(page.text.includes("mixed-owner batch marker"), false, `${label} is not told what it asked for`);
+    }
+  });
+});
+
+test("a request that requires one person's data and names another's as optional opens for the first only", async () => {
+  await freshWorld(async (world) => {
+    const stream = (name: string, connectionId: string, necessity: string) => ({ fields: ["id"], instance_ids: [connectionId], name, necessity });
+    const init = await initiateGrant({
+      authorization_details: [{
+        access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization",
+        purpose_description: "required of one person",
+        source: { id: gmailManifest().source.id, kind: "connector" },
+        streams: [stream("messages", world.people.A.connectionId, "required"), stream("attachments", world.people.B.connectionId, "optional")],
+        type: "https://pdpp.dev/data-access",
+      }],
+      client_id: "longview-a",
+    } as Parameters<typeof initiateGrant>[0]);
+    const code = parsePendingConsentRequestUri(init.request_uri);
+    assert.ok(code);
+    assert.equal(await canReadPendingConsent(code, scopeFor(world.people.A.subject), { allowUnbound: true, surface: "link" }), true);
+    assert.equal(await canReadPendingConsent(code, scopeFor(world.people.B.subject), { allowUnbound: true, surface: "link" }), false, "B is not shown it");
+  });
+});
+
+test("a request for one person's account and one they do not have opens for that person only", async () => {
+  await freshWorld(async (world) => {
+    const stream = (name: string, connectionId: string) => ({ fields: ["id"], instance_ids: [connectionId], name });
+    for (const other of [world.people.B.connectionId, "cin_that_nobody_has"]) {
+      const init = await initiateGrant({
+        authorization_details: [{
+          access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization",
+          purpose_description: "one account of two",
+          source: { id: gmailManifest().source.id, kind: "connector" },
+          streams: [stream("messages", world.people.A.connectionId), stream("attachments", other)],
+          type: "https://pdpp.dev/data-access",
+        }],
+        client_id: "longview-a",
+      } as Parameters<typeof initiateGrant>[0]);
+      const page = await actAs(world, personActor(world, "A")).as("/consent?request_uri=" + encodeURIComponent(String(init.request_uri)), { headers: { Accept: "text/html" } });
+      const html = page.text;
+      assert.equal(page.status, 200);
+      assert.match(html, /data-approval-omitted-unavailable/u, "A is told that some data was left out");
+      assert.equal(html.includes(other), false, "the page does not name the account");
+      if (other !== world.people.B.connectionId) {
+        const code = parsePendingConsentRequestUri(init.request_uri);
+        assert.ok(code);
+        assert.equal(await canReadPendingConsent(code, scopeFor(world.people.B.subject), { allowUnbound: true, surface: "link" }), false, "B has none of the named accounts");
+      }
+    }
+  });
+});
+
+test("optional data from an account the person does not have is left out, and the rest can be allowed", async () => {
+  await freshWorld(async (world) => {
+    const stream = (name: string, necessity: string, connectionId?: string) => ({
+      fields: ["id"], name, necessity, ...(connectionId && { instance_ids: [connectionId] }),
+    });
+    const stage = (streams: unknown[]) => initiateGrant({
+      authorization_details: [{
+        access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization",
+        purpose_description: "one optional account",
+        source: { id: gmailManifest().source.id, kind: "connector" },
+        streams,
+        type: "https://pdpp.dev/data-access",
+      }],
+      client_id: "longview-a",
+    } as Parameters<typeof initiateGrant>[0]);
+    const open = async (streams: unknown[]) => {
+      const { request_uri } = await stage(streams);
+      return actAs(world, personActor(world, "A")).as("/consent?request_uri=" + encodeURIComponent(String(request_uri)), { headers: { Accept: "text/html" } });
+    };
+    for (const absent of [world.people.B.connectionId, "inst_v1_that_nobody_has"]) {
+      const page = await open([stream("messages", "required"), stream("attachments", "optional", absent)]);
+      assert.equal(page.status, 200);
+      assert.match(page.text, /data-approval-omitted-unavailable/u, "A is told that some data was left out");
+      assert.equal(page.text.includes(absent), false, "the page does not name the account");
+      const refused = await open([stream("messages", "required"), stream("attachments", "required", absent)]);
+      assert.match(refused.text, /data-consent-refusal="unmet"/u, "required data they don't have ends the request");
+      assert.equal(refused.text.includes(absent), false);
     }
   });
 });

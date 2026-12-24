@@ -120,6 +120,58 @@ test("buildLocalDeviceIngestBatchRequest owns full-envelope hashing and wire pro
   ]);
 });
 
+test("delete operation is preserved without changing historical upsert bytes", () => {
+  const base = {
+    batchId: "batch-1",
+    batchSeq: 7,
+    connectorId: "codex",
+    deviceId: "device-1",
+    sourceInstanceId: "source-1",
+    record: {
+      data: { id: "synthetic-1" },
+      emitted_at: "2026-04-30T12:00:00.000Z",
+      key: "synthetic-1",
+      stream: "messages",
+      type: "RECORD" as const,
+    },
+  };
+  const save = buildLocalDeviceRecordEnvelope(base);
+  const oldBody =
+    '{"connector_id":"codex","data":{"id":"synthetic-1"},"emitted_at":"2026-04-30T12:00:00.000Z","record_key":"synthetic-1","stream":"messages"}';
+  const oldHash = createHash("sha256").update(oldBody).digest("hex");
+  assert.equal(save.body_hash, oldHash);
+  const legacy = JSON.parse(
+    '{"batch_id":"batch-1","batch_seq":7,"body_hash":"' +
+      oldHash +
+      '","connector_id":"codex","data":{"id":"synthetic-1"},"device_id":"device-1","emitted_at":"2026-04-30T12:00:00.000Z","record_key":"synthetic-1","source_instance_id":"source-1","stream":"messages"}'
+  );
+  assert.equal(canonicalJson(save), JSON.stringify(legacy));
+  const originalRequest = buildLocalDeviceIngestBatchRequest({ ...base, records: [legacy] });
+  const currentRequest = buildLocalDeviceIngestBatchRequest({ ...base, records: [save] });
+  assert.deepEqual(currentRequest, originalRequest);
+  // The runtime may receive an explicitly spelled upsert from an older emitter.
+  const explicitSave = buildLocalDeviceRecordEnvelope({
+    ...base,
+    record: { ...base.record, op: "upsert" } as unknown as typeof base.record,
+  });
+  assert.deepEqual(explicitSave, save);
+  assert.equal(
+    currentRequest.body_hash,
+    createHash("sha256")
+      .update(JSON.stringify([legacy]))
+      .digest("hex")
+  );
+  const removed = buildLocalDeviceRecordEnvelope({ ...base, record: { ...base.record, op: "delete" } });
+  const request = buildLocalDeviceIngestBatchRequest({ ...base, records: [save, removed] });
+  assert.equal(removed.op, "delete");
+  assert.notEqual(removed.body_hash, save.body_hash);
+  assert.equal(request.records[0]?.op, undefined);
+  assert.equal(request.records[1]?.op, "delete");
+  assert.deepEqual(request.records[1]?.data, base.record.data);
+  // Every server takes the hash of the records as sent; the envelope hash it rebuilds leaves `op` out.
+  assert.equal(request.body_hash, hashCanonicalJson(request.records));
+});
+
 test("canonicalTerminalRunCommitEnvelope has a stable cross-runtime golden hash matching pdpp's @pdpp/reference-contract oracle", () => {
   const canonical = canonicalTerminalRunCommitEnvelope({
     collection_boundary: "unscoped",

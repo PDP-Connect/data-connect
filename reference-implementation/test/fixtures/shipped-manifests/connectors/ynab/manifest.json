@@ -9,7 +9,7 @@
 	},
 	"connector_key": "ynab",
 	"manifest_uri": "https://registry.pdpp.dev/connectors/ynab",
-	"version": "0.3.34",
+	"version": "0.3.43",
 	"display_name": "YNAB",
 	"brand": {
 		"icon": "icon.svg",
@@ -68,6 +68,9 @@
 		"public_listing": {
 			"tier": "supported"
 		}
+	},
+	"reason_display_messages": {
+		"stream_collection_failed": "YNAB couldn't load the accounts for one or more budgets, so try syncing again to finish"
 	},
 	"streams": [
 		{
@@ -187,7 +190,7 @@
 			"required": true,
 			"description": "Accounts within each budget (checking, savings, credit cards, loans, etc.).",
 			"compaction_class": "point_in_time_real_field",
-			"compaction_class_note": "balance/cleared_balance/uncleared_balance are point-in-time samples carried on this record; retained history is never compactable.",
+			"compaction_class_note": "An account's balances are a snapshot taken at the time of each sync. Earlier versions of the account show how the balances changed over time, so they are all kept and never merged into one.",
 			"display": {
 				"label": "Your accounts",
 				"detail": "Account names, types, on-budget status, balances, last reconciliation, direct-import status, and loan-specific details (interest rates, minimum payments, escrow). No individual transactions."
@@ -309,9 +312,10 @@
 		},
 		{
 			"name": "account_stats",
+			"required": true,
 			"description": "Daily balance snapshot for each account, keyed by {account_id}:{YYYY-MM-DD} (UTC). One record per account per calendar day; re-running on the same day with the same balances is idempotent. Preserves a balance time series without creating false entity-version churn on the accounts stream.",
 			"display": {
-				"label": "Account balances (daily)",
+				"label": "Your daily account balances",
 				"detail": "Daily snapshot of balance, cleared_balance, and uncleared_balance (YNAB milliunits). Each record covers one calendar day for one account."
 			},
 			"semantics": "mutable_state",
@@ -323,6 +327,11 @@
 					},
 					"account_id": {
 						"type": "string"
+					},
+					"account_name": {
+						"type": ["string", "null"],
+						"description": "Name of the account at the time of the snapshot, from the same run's account list. Null when YNAB returned no name.",
+						"x_pdpp_role": "primary-title"
 					},
 					"budget_id": {
 						"type": "string"
@@ -621,7 +630,7 @@
 				"exclude_keys": []
 			},
 			"display": {
-				"label": "Payee GPS locations",
+				"label": "Your payee locations",
 				"detail": "Latitude/longitude coordinates linked to payees, typically added via the YNAB mobile app. Useful for matching transactions to merchant locations."
 			},
 			"semantics": "mutable_state",
@@ -669,6 +678,7 @@
 		},
 		{
 			"name": "transactions",
+			"required": true,
 			"description": "Transactions across all selected budgets and accounts. Amounts in YNAB milliunits (1000 milliunits = 1 currency unit).",
 			"display": {
 				"label": "Your transactions",
@@ -689,7 +699,7 @@
 					},
 					"account_name": {
 						"type": ["string", "null"],
-						"x_pdpp_role": "primary-title"
+						"x_pdpp_role": "secondary"
 					},
 					"account_type": {
 						"type": ["string", "null"]
@@ -708,7 +718,8 @@
 						"type": ["string", "null"]
 					},
 					"payee_name": {
-						"type": ["string", "null"]
+						"type": ["string", "null"],
+						"x_pdpp_role": "primary-title"
 					},
 					"category_id": {
 						"type": ["string", "null"]
@@ -717,8 +728,7 @@
 						"type": ["string", "null"]
 					},
 					"memo": {
-						"type": ["string", "null"],
-						"x_pdpp_role": "secondary"
+						"type": ["string", "null"]
 					},
 					"cleared": {
 						"type": "string"
@@ -949,13 +959,14 @@
 					},
 					"account_name": {
 						"type": ["string", "null"],
-						"x_pdpp_role": "primary-title"
+						"x_pdpp_role": "secondary"
 					},
 					"payee_id": {
 						"type": ["string", "null"]
 					},
 					"payee_name": {
-						"type": ["string", "null"]
+						"type": ["string", "null"],
+						"x_pdpp_role": "primary-title"
 					},
 					"category_id": {
 						"type": ["string", "null"]
@@ -964,8 +975,7 @@
 						"type": ["string", "null"]
 					},
 					"memo": {
-						"type": ["string", "null"],
-						"x_pdpp_role": "secondary"
+						"type": ["string", "null"]
 					},
 					"transfer_account_id": {
 						"type": ["string", "null"]
@@ -1040,7 +1050,7 @@
 			"required": true,
 			"description": "Monthly budget aggregates (income, budgeted, activity, age of money).",
 			"display": {
-				"label": "Monthly budget summaries",
+				"label": "Your monthly budget summaries",
 				"detail": "For each budget month: income received, total assigned, activity (spending), to-be-budgeted, and age of money. Useful for budget analytics and trend analysis."
 			},
 			"semantics": "mutable_state",
@@ -1119,7 +1129,7 @@
 			"required": true,
 			"description": "Per-month snapshot of every category's budgeted/activity/balance and goal progress. This is the real budget history matrix — historical months are frozen in YNAB, the current month mutates. Amounts in YNAB milliunits (1000 milliunits = 1 currency unit).",
 			"display": {
-				"label": "Monthly category history",
+				"label": "Your monthly category history",
 				"detail": "For each (budget, month, category): how much was assigned (budgeted), how much was spent (activity), leftover balance, and goal progress (type, target, percent complete, underfunding) as it stood in that month. Useful for budget trend analysis and answering 'what did I budget for groceries last March?'."
 			},
 			"semantics": "mutable_state",

@@ -115,6 +115,19 @@
 			"result": "not_applicable",
 			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session."
 		},
+		"AS GET /_ref/access-endings/review": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS GET /_ref/access-history-durability": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "The response is a backend-wide durability statement with no person records; access still requires the owner session."
+		},
 		"AS GET /_ref/app-access": {
 			"class": "person",
 			"evidence": "replayed",
@@ -459,6 +472,13 @@
 			},
 			"readAuthority": "function"
 		},
+		"AS GET /_ref/grants/:grantId/consent": {
+			"class": "person",
+			"evidence": "read",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"AS GET /_ref/grants/:grantId/timeline": {
 			"class": "person",
 			"evidence": "replayed",
@@ -655,6 +675,13 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
+			"readAuthority": "function"
+		},
+		"AS GET /_ref/sync-history/scheduled-waits": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "green_guard",
+			"reason": "Replayed: B asked about A's connection and answered 200 with none of A's things.",
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/traces": {
@@ -916,12 +943,12 @@
 			"status": 404,
 			"readAuthority": "function"
 		},
-		"AS POST /_ref/app-access/remove": {
+		"AS POST /_ref/access-endings": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
-			"readAuthority": "pending:S2"
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/cimd-client-documents": {
 			"class": "person",
@@ -1278,13 +1305,6 @@
 			"status": 404,
 			"readAuthority": "function"
 		},
-		"AS POST /_ref/grant-packages/:id/revoke": {
-			"class": "person",
-			"evidence": "replayed",
-			"result": "refused",
-			"status": 404,
-			"readAuthority": "function"
-		},
 		"AS POST /_ref/inbox/:runId/dismiss": {
 			"class": "person",
 			"evidence": "read",
@@ -1417,6 +1437,13 @@
 			"result": "refused",
 			"status": 403,
 			"readAuthority": "pending:S3"
+		},
+		"AS POST /consent/account": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS POST /consent/approve": {
 			"class": "person",
@@ -1608,6 +1635,24 @@
 			"result": "not_applicable",
 			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session."
 		},
+		"AS POST /oauth/revoke": {
+			"class": "person",
+			"evidence": "read",
+			"result": "cannot_drive",
+			"code": "protocol_credential",
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the app credential presented, looked up by hash; only access issued to that credential's own person and app ends, and the answer names nothing. Proof: test/people-protocol-credentials.test.ts \"AS POST /oauth/revoke\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the app credential presented, looked up by hash; only access issued to that credential's own person and app ends, and the answer names nothing",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "AS POST /oauth/revoke",
+					"asserts": [
+						"none of A's rows changed"
+					]
+				}
+			]
+		},
 		"AS POST /oauth/token": {
 			"class": "person",
 			"evidence": "read",
@@ -1784,6 +1829,42 @@
 				"name": "each person changes only their own name, and every reader shows it"
 			},
 			"noTwin": "the route acts on the caller's own row and takes no person id; the replay sends A's person id and subject in the body, which the route ignores, and A's rows hash the same after it",
+			"readAuthority": "pending:S2"
+		},
+		"AS POST /owner/me/name/use-service": {
+			"class": "person",
+			"evidence": "test",
+			"result": "cannot_drive",
+			"code": "control_sees_no_seed",
+			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data: the world seeds no link to a sign-in service, so every caller gets no_service_name (409). The route takes no person id: people-name-rule.test.ts links B to a service, has A send B's person id and subject (A gets 409 and B is untouched), then has B change only B's own name.",
+			"test": {
+				"file": "test/people-name-rule.test.ts",
+				"name": "going back to the service's name acts only on the signed-in person, whoever the request names"
+			},
+			"readAuthority": "pending:S2"
+		},
+		"AS GET /owner/people/:personId/picture": {
+			"class": "person",
+			"evidence": "test",
+			"result": "cannot_drive",
+			"code": "control_sees_no_seed",
+			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data: the world seeds no picture, so A's own control answers 404. people-name-rule.test.ts seeds a picture for each of two people: B asking for A's answers 404 (the same as a person with none), B's own answers 200, and the admin sees B's.",
+			"test": {
+				"file": "test/people-name-rule.test.ts",
+				"name": "a person reads only their own name and picture, and an admin reads anyone's picture"
+			},
+			"readAuthority": "pending:S2"
+		},
+		"AS GET /owner/me/name": {
+			"class": "person",
+			"evidence": "test",
+			"result": "cannot_drive",
+			"code": "control_sees_no_seed",
+			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data: the route takes no person id and answers from the caller's own session. people-name-rule.test.ts has B read it and get B's own name.",
+			"test": {
+				"file": "test/people-name-rule.test.ts",
+				"name": "a person reads only their own name and picture, and an admin reads anyone's picture"
+			},
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /owner/recovery-code": {
@@ -2019,7 +2100,9 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: the whole list is exactly what the store gives each person: every registered connector with its manifest streams and each person's own record counts from their rows (A's two messages and B's one; an install-wide sum is three). Each stream's last-updated time is B's own too. The connector key and each stream's capabilities are compared with the shipped manifest and the connector id, so a foreign value or an extra field inside capabilities is wrong. Not compared: each stream's freshness, which depends on run history the seed does not fix; the route is partly verified, and a foreign freshness would pass. A foreign row, count, time or field is wrong.",
-			"partial": ["data.streams.freshness"],
+			"partial": [
+				"data.streams.freshness"
+			],
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/event-subscriptions": {
@@ -2365,6 +2448,20 @@
 			"readAuthority": "function",
 			"adminGate": "session"
 		},
+		"RS GET /v1/owner/early-features": {
+			"class": "public",
+			"evidence": "replayed",
+			"result": "not_applicable",
+			"reason": "Every signed-in person reads the same server-wide early feature switches; it holds no person's data."
+		},
+		"RS POST /v1/owner/early-features": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
+		},
 		"RS POST /v1/owner/autostart": {
 			"class": "admin",
 			"evidence": "replayed",
@@ -2535,6 +2632,20 @@
 			"status": 403,
 			"readAuthority": "function",
 			"adminGate": "session"
+		},
+		"console action (console)/connect/actions.ts#removeCimdIdentityAction": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
+		},
+		"console action (console)/connect/actions.ts#reviewCimdRemovalAction": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
 		},
 		"console action (console)/sources/add/connector-install-actions.ts#setAutoUpdateAction": {
 			"class": "admin",
@@ -2738,13 +2849,6 @@
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
 		},
-		"console action (console)/connect/actions.ts#deleteCimdClientIdentityAction": {
-			"class": "person",
-			"evidence": "graph",
-			"result": "cannot_drive",
-			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
-		},
 		"console action (console)/connect/static-secret/[connectorId]/actions.ts#createStaticSecretConnectionAction": {
 			"class": "person",
 			"evidence": "graph",
@@ -2806,7 +2910,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/deployment/tokens/actions.ts#revokeOwnerTokenAction@1, app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
 		},
 		"console action (console)/device-exporters/actions.ts#createEnrollmentCodeAction": {
 			"class": "person",
@@ -2843,13 +2947,6 @@
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1, app/(console)/lib/owner-token.ts#mintOwnerToken@1, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own."
 		},
-		"console action (console)/apps/[grantId]/revoke-action.ts#revokeGrantAccessAction": {
-			"class": "person",
-			"evidence": "graph",
-			"result": "cannot_drive",
-			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getGrantTimeline), so it may call a route the map does not name."
-		},
 		"console action (console)/apps/deny-pending-group-action.ts#denyPendingGroupAction": {
 			"class": "person",
 			"evidence": "graph",
@@ -2885,7 +2982,28 @@
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-approvals.ts#fetchAs), so it may call a route the map does not name."
 		},
+		"console action (console)/apps/remove-app-action.ts#endAppAccessAction": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
+		},
 		"console action (console)/apps/remove-app-action.ts#removeAppAction": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
+		},
+		"console action (console)/apps/remove-app-action.ts#reviewAppEndingAction": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
+		},
+		"console action (console)/apps/remove-full-access.ts#removeFullAccess": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
@@ -2976,6 +3094,13 @@
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. It sends only the typed name: POST /owner/me/name takes no person id and changes the caller's own name."
 		},
+		"console action (console)/settings/your-name-actions.ts#restoreServiceName": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. It sends no person id: POST /owner/me/name/use-service changes the caller's own name."
+		},
 		"console action (console)/settings/desktop-settings-actions.ts#loadAppConfigAction": {
 			"class": "person",
 			"evidence": "graph",
@@ -2996,6 +3121,13 @@
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/app-config-client.ts#appConfigFetch), so it may call a route the map does not name."
+		},
+		"console action (console)/settings/early-feature-actions.ts#saveEarlyFeatureAction": {
+			"class": "admin",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. It sends only a feature name and on or off: POST /v1/owner/early-features refuses anyone who is not a server admin. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/app-config-client.ts#appConfigFetch), so it may call a route the map does not name."
 		},
 		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigFieldAction": {
 			"class": "person",
@@ -3672,11 +3804,10 @@
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability), so it may call a route the map does not name."
 		},
 		"console page /server-checks": {
-			"class": "admin",
+			"class": "public",
 			"evidence": "graph",
-			"result": "cannot_drive",
-			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
+			"result": "not_applicable",
+			"reason": "A redirect to /settings/troubleshooting. Its import graph names no call to a server listener (console-reach.ts): no person's data to reach."
 		},
 		"console page /server-checks/access-for-scripts-and-tools": {
 			"class": "person",
@@ -3727,6 +3858,13 @@
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
 		},
+		"console page /settings/recovery-code": {
+			"class": "admin",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability), so it may call a route the map does not name."
+		},
 		"console page /settings/remote-access": {
 			"class": "admin",
 			"evidence": "graph",
@@ -3741,12 +3879,18 @@
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability), a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction), a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction), a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requireOwnerOsReauthGrant), a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction), so it may call a route the map does not name."
 		},
-		"console page /settings/technical": {
-			"class": "person",
+		"console page /settings/this-computer": {
+			"class": "admin",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a dynamic import() the walk does not follow (../../../src/lib/open-resource.ts#openResource), a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability), a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction), a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction), so it may call a route the map does not name."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/app-config-client.ts#appConfigFetch), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/autostart-client.ts#autostartFetch), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
+		},
+		"console page /settings/technical": {
+			"class": "public",
+			"evidence": "graph",
+			"result": "not_applicable",
+			"reason": "A redirect to /settings/troubleshooting. Its import graph names no call to a server listener (console-reach.ts): no person's data to reach."
 		},
 		"console page /data-sources": {
 			"class": "person",
@@ -4646,6 +4790,57 @@
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople), a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability), so it may call a route the map does not name."
+		},
+		"console page /settings/troubleshooting": {
+			"class": "admin",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
+		},
+		"AS POST /_ref/grants/lifecycle-token/disable": {
+			"class": "person",
+			"evidence": "read",
+			"result": "cannot_drive",
+			"code": "protocol_credential",
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the signed-in person, with the token's hash or the grant and app named; it answers 204 for one that is not the caller's exactly as for one that does not exist. Proof: test/people-protocol-credentials.test.ts \"AS POST /_ref/grants/lifecycle-token/disable\".",
+			"readAuthority": "function",
+			"keyedBy": "the signed-in person, with the token's hash or the grant and app named",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "AS POST /_ref/grants/lifecycle-token/disable",
+					"asserts": [
+						"none of A's rows changed"
+					]
+				}
+			]
+		},
+		"AS POST /oauth/grant-lifecycle": {
+			"class": "person",
+			"evidence": "read",
+			"result": "cannot_drive",
+			"code": "protocol_credential",
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the app credential presented, looked up by hash; the answer names only the grants that credential was issued for. Proof: test/people-protocol-credentials.test.ts \"AS POST /oauth/grant-lifecycle\".",
+			"readAuthority": "pending:S2",
+			"keyedBy": "the app credential presented, looked up by hash; the answer names only the grants that credential was issued for",
+			"proof": [
+				{
+					"file": "test/people-protocol-credentials.test.ts",
+					"name": "AS POST /oauth/grant-lifecycle",
+					"asserts": [
+						"others.body.grants"
+					]
+				}
+			]
+		},
+		"AS GET /_ref/source-declaration": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "cannot_drive",
+			"code": "control_sees_no_seed",
+			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data: it is the public source declaration of a connector the caller has connected. The route answers 404 unless the read authority's person has a connection of that connector",
+			"readAuthority": "function"
 		}
 	}
 }

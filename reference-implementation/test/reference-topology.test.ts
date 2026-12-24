@@ -96,6 +96,38 @@ test("reference topology in composed mode with no configured origin does not lea
   assert.equal(topology.rsPublicUrl, "", "rsPublicUrl must not inherit the browser-origin placeholder");
 });
 
+// Regression: the conformance kit starts the server with a clean
+// environment carrying AS_PUBLIC_URL/RS_PUBLIC_URL on numeric loopback
+// and no explicit options. RS_PUBLIC_URL selected composed mode but was
+// never read into rsPublicUrl, so the advertised resource fell back to
+// a runtime localhost address instead of the configured 127.0.0.1 one.
+test("reference topology advertises the configured RS_PUBLIC_URL host verbatim", () => {
+  const topology = resolveReferenceTopology({
+    env: {
+      AS_PUBLIC_URL: "http://127.0.0.1:42677",
+      PDPP_REFERENCE_ORIGIN: "http://localhost:3200",
+      RS_PUBLIC_URL: "http://127.0.0.1:34535/",
+    },
+  });
+
+  assert.equal(topology.mode, REFERENCE_MODE_COMPOSED);
+  assert.equal(topology.rsPublicUrl, "http://127.0.0.1:34535");
+});
+
+test("reference topology explicit rsPublicUrl and ignoreAmbient outrank RS_PUBLIC_URL", () => {
+  const env = { RS_PUBLIC_URL: "http://127.0.0.1:34535" };
+
+  assert.equal(
+    resolveReferenceTopology({ env, rsPublicUrl: "https://resource.example.test/" }).rsPublicUrl,
+    "https://resource.example.test"
+  );
+  assert.equal(
+    resolveReferenceTopology({ env, ignoreAmbient: true }).rsPublicUrl,
+    "",
+    "ephemeral isolation must not inherit a leaked RS_PUBLIC_URL"
+  );
+});
+
 test("reference browser origin falls back to the default local web origin", () => {
   assert.equal(resolveReferenceBrowserOrigin({ env: {} }), DEFAULT_REFERENCE_BROWSER_ORIGIN);
 });

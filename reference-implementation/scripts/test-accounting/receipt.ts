@@ -612,18 +612,6 @@ export function structuredPythonSummary(output: string, status: number): Structu
   };
 }
 
-export function readStructuredChildResult(output: string): unknown {
-  const lines = output.split("\n").filter((line) => line.startsWith(RESULT_PREFIX));
-  if (lines.length !== 1) {
-    fail("runner must emit exactly one structured result");
-  }
-  try {
-    return JSON.parse(lines[0]?.slice(RESULT_PREFIX.length) ?? "");
-  } catch {
-    fail("runner emitted malformed structured result");
-  }
-}
-
 export function repositoryPaths(directory: string, paths: string[]): string[] {
   return paths.map((path) => `${directory}/${path}`.replaceAll("\\", "/")).sort(compareStrings);
 }

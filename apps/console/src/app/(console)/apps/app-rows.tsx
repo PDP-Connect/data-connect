@@ -8,8 +8,8 @@ import type { ListRowData } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { newestFirst } from "../lib/newest-read.ts";
 import { type AppAccess, formatAppLastRead } from "./app-access.ts";
-import { appNameSharedLine, localAppName } from "@pdpp/display";
-import { afterDot, appAccessNextEnd, appIdentityLine, appLookedPhrase } from "./app-access-words.ts";
+import { appNameSharedLine } from "@pdpp/display";
+import { afterDot, appAccessNextEnd, appIdentityLine, appLookedPhrase, RETURNS_TO_THIS_COMPUTER } from "./app-access-words.ts";
 import type { AppPresentationRow } from "./app-presentation.ts";
 import { appSourceCount } from "./unused-apps.ts";
 
@@ -61,13 +61,9 @@ export function appRowData(
   const { clock, demo, language = "en-US", now, stopped = false, presentation, zone } = options;
   const person = { language, zone };
   const href = `/apps/${encodeURIComponent(app.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
-  const local = !app.verifiedHost && app.place === "this computer";
-  if (local && app.state === "reading" && !stopped) {
-    return {
-      id: app.hrefId, title: localAppName(app.name),
-      second: appSecondLine(app, appIdentityLine(app)),
-      href, label: "app",
-    };
+  if (!app.verifiedHost && app.place === "this computer" && app.state === "reading" && !stopped) {
+    const detail = [appIdentityLine(app), RETURNS_TO_THIS_COMPUTER].filter(Boolean).join(" · ");
+    return { id: app.hrefId, title: app.name, second: appSecondLine(app, detail), href, label: "app" };
   }
   const grouped = presentation && presentation.earlier.length > 0 ? presentation : null;
   const sources = grouped?.sources;
@@ -79,7 +75,7 @@ export function appRowData(
     grouped ? "" : appAccessNextEnd(app, clock, now, language),
   ].filter(Boolean).join(" · ");
   const second = stopped
-    ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now, person)}` : ""}`
+    ? `Ended${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now, person)}` : ""}`
     : appSecondLine(app, detail);
   return { id: app.hrefId, title: app.name, second, href, label: "app" };
 }

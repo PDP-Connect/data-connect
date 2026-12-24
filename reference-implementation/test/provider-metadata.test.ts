@@ -338,7 +338,7 @@ test("composed mode env drives browser-facing metadata when explicit public urls
     assert.equal(protectedResource.status, 200);
     assert.equal(protectedResource.body.resource, "http://localhost:3200");
     assert.deepEqual(protectedResource.body.authorization_servers, ["http://localhost:3200"]);
-    assert.equal(protectedResource.body.pdpp_core_query_base, "http://localhost:3200/v1");
+    assert.equal(protectedResource.body.pdpp_core_query_base, "/v1");
     assert.deepEqual(protectedResource.body.pdpp_agent_discovery, {
       advisory: true,
       cli: {
@@ -744,7 +744,7 @@ test("proxied composed metadata rebases the issuer, not the configured resource,
     assert.equal(protectedResource.status, 200);
     assert.equal(protectedResource.body.resource, localOrigin);
     assert.deepEqual(protectedResource.body.authorization_servers, [publicOrigin]);
-    assert.equal(protectedResource.body.pdpp_core_query_base, `${localOrigin}/v1`);
+    assert.equal(protectedResource.body.pdpp_core_query_base, "/v1");
     assert.equal(
       protectedResource.body.pdpp_agent_discovery.skill,
       `${publicOrigin}/.well-known/skills/pdpp-data-access/SKILL.md`
@@ -800,7 +800,7 @@ test("provider metadata pins explicit public origins despite hostile forwarded h
     assert.equal(protectedResource.status, 200);
     assert.equal(protectedResource.body.resource, rsOrigin);
     assert.deepEqual(protectedResource.body.authorization_servers, [asOrigin]);
-    assert.equal(protectedResource.body.pdpp_core_query_base, `${rsOrigin}/v1`);
+    assert.equal(protectedResource.body.pdpp_core_query_base, "/v1");
   } finally {
     await closeServer(server);
   }
@@ -1111,10 +1111,10 @@ test("provider metadata routes expose current honest capability set", async () =
     assert.equal(protectedResource.body.resource_name, "DataConnect Resource Server");
     assert.deepEqual(protectedResource.body.authorization_servers, [asUrl]);
     assert.deepEqual(protectedResource.body.bearer_methods_supported, ["header"]);
-    assert.equal(protectedResource.body.pdpp_provider_connect_version, "draft-2026-04-16");
+    assert.equal(protectedResource.body.pdpp_provider_connect_version, "0.1");
     assert.equal(protectedResource.body.pdpp_self_export_supported, true);
     assert.deepEqual(protectedResource.body.pdpp_token_kinds_supported, ["owner", "client"]);
-    assert.equal(protectedResource.body.pdpp_core_query_base, `${rsUrl}/v1`);
+    assert.equal(protectedResource.body.pdpp_core_query_base, "/v1");
 
     const authorizationServer = await fetchJson(`${asUrl}/.well-known/oauth-authorization-server`);
     assert.equal(authorizationServer.status, 200);
@@ -1134,6 +1134,7 @@ test("provider metadata routes expose current honest capability set", async () =
     assertPublicClientAdvertised(authorizationServer.body, "pdpp_cli", "PDPP CLI");
     assert.deepEqual(authorizationServer.body.pdpp_authorization_details_types_supported, [
       "https://pdpp.dev/data-access",
+      "https://pdpp.dev/grant-lifecycle",
     ]);
     assert.equal(authorizationServer.body.token_endpoint, `${asUrl}/oauth/token`);
     assert.deepEqual(authorizationServer.body.token_endpoint_auth_methods_supported, ["none", "private_key_jwt"]);
@@ -1173,17 +1174,24 @@ test("reference revision header is distinct reference metadata across AS, RS, an
     const { resp: rsMetadata } = await fetchJsonResponse(`${rsUrl}/.well-known/oauth-protected-resource`);
     assert.equal(rsMetadata.status, 200);
     expectReferenceRevisionHeader(rsMetadata, referenceRevision);
-    assert.equal(rsMetadata.headers.get("PDPP-Version"), "2026-04-06");
+    assert.equal(rsMetadata.headers.get("PDPP-Version"), null);
+
+    const { resp: mcpMetadata } = await fetchJsonResponse(`${rsUrl}/.well-known/oauth-protected-resource/mcp`);
+    assert.equal(mcpMetadata.status, 200);
+    assert.equal(mcpMetadata.headers.get("PDPP-Version"), null);
 
     const refSurface = await fetch(`${asUrl}/_ref/connectors?limit=1`);
     assert.equal(refSurface.status, 200);
     expectReferenceRevisionHeader(refSurface, referenceRevision);
     assert.equal(refSurface.headers.get("PDPP-Version"), null);
+    await refSurface.arrayBuffer();
 
     const hostedAsset = await fetch(`${asUrl}/__pdpp/hosted-ui.css`);
     assert.equal(hostedAsset.status, 200);
     expectReferenceRevisionHeader(hostedAsset, referenceRevision);
     assert.equal(hostedAsset.headers.get("PDPP-Version"), null);
+    // Finish reading the stylesheet before teardown closes its connection.
+    await hostedAsset.arrayBuffer();
   } finally {
     await closeServer(server);
   }
@@ -1261,7 +1269,7 @@ test("explicit browser-facing public urls drive metadata, device verification, a
     assert.equal(protectedResource.status, 200);
     assert.equal(protectedResource.body.resource, publicOrigin);
     assert.deepEqual(protectedResource.body.authorization_servers, [publicOrigin]);
-    assert.equal(protectedResource.body.pdpp_core_query_base, `${publicOrigin}/v1`);
+    assert.equal(protectedResource.body.pdpp_core_query_base, "/v1");
 
     const authorizationServer = await fetchJson(`${asUrl}/.well-known/oauth-authorization-server`);
     assert.equal(authorizationServer.status, 200);
@@ -1298,7 +1306,7 @@ test("explicit browser-facing public urls drive metadata, device verification, a
             purpose_description: "Review top artists",
             retention: { max_duration: "P30D", on_expiry: "delete" },
             source: { id: "https://registry.pdpp.dev/connectors/spotify", kind: "connector" },
-            streams: [{ name: "top_artists" }],
+            streams: [{ fields: ["*"], name: "top_artists" }],
             type: "https://pdpp.dev/data-access",
           },
         ],
@@ -1747,6 +1755,7 @@ test("RS root exposes an unauthenticated discovery index pointing at well-known,
   assert.equal(resp.status, 200);
   assert.equal(body.object, "pdpp_discovery_index");
   assert.equal(body.role, "resource_server");
+  assert.equal(resp.headers.get("PDPP-Version"), null);
   assert.equal(body.links.well_known, "/.well-known/oauth-protected-resource");
   assert.equal(body.links.schema, "/v1/schema");
   assert.equal(body.links.core_query_base, "/v1");
@@ -1814,6 +1823,82 @@ test("RS 401 responses advertise protected-resource metadata in header and body"
   // opaque); the type stays authentication_error.
   assert.equal(invalidListBody.error.type, "authentication_error");
   assert.equal(Object.hasOwn(invalidListBody, "data"), false);
+});
+
+// Regression (conformance kit startup): the kit launches the server
+// with a clean environment — numeric-loopback bind plus AS_PUBLIC_URL
+// and RS_PUBLIC_URL on 127.0.0.1 — and then reads both discovery
+// documents. The AS issuer matched its configured URL, but the RS
+// advertised a localhost resource because RS_PUBLIC_URL never reached
+// the topology's rsPublicUrl. The configured ports below intentionally
+// differ from the ephemeral listener ports: a published/listener port
+// split is legitimate, and the advertised identity must still be the
+// configured value verbatim.
+test("ambient numeric-loopback RS_PUBLIC_URL is advertised verbatim in discovery and challenges", async () => {
+  const previous = {
+    AS_ISSUER: process.env.AS_ISSUER,
+    AS_PUBLIC_URL: process.env.AS_PUBLIC_URL,
+    PDPP_REFERENCE_MODE: process.env.PDPP_REFERENCE_MODE,
+    PDPP_REFERENCE_ORIGIN: process.env.PDPP_REFERENCE_ORIGIN,
+    RS_PUBLIC_URL: process.env.RS_PUBLIC_URL,
+  };
+  const asPublicUrl = "http://127.0.0.1:42677";
+  const rsPublicUrl = "http://127.0.0.1:34535";
+  process.env.AS_PUBLIC_URL = asPublicUrl;
+  process.env.RS_PUBLIC_URL = rsPublicUrl;
+  delete process.env.AS_ISSUER;
+  delete process.env.PDPP_REFERENCE_MODE;
+  delete process.env.PDPP_REFERENCE_ORIGIN;
+
+  const server = await startServer({
+    asPort: 0,
+    bindHost: "127.0.0.1",
+    dbPath: ":memory:",
+    ignoreAmbientPublicUrls: false,
+    quiet: true,
+    rsPort: 0,
+  });
+  const asUrl = `http://127.0.0.1:${server.asPort}`;
+  const rsUrl = `http://127.0.0.1:${server.rsPort}`;
+  const metadataUrl = `${rsPublicUrl}/.well-known/oauth-protected-resource`;
+
+  try {
+    const protectedResource = await fetchJson(`${rsUrl}/.well-known/oauth-protected-resource`);
+    assert.equal(protectedResource.status, 200);
+    assert.equal(protectedResource.body.resource, rsPublicUrl);
+    assert.deepEqual(protectedResource.body.authorization_servers, [asPublicUrl]);
+
+    const authorizationServer = await fetchJson(`${asUrl}/.well-known/oauth-authorization-server`);
+    assert.equal(authorizationServer.status, 200);
+    assert.equal(authorizationServer.body.issuer, asPublicUrl);
+
+    const onboarding = protectedResource.body.pdpp_owner_agent_onboarding;
+    assert.ok(onboarding, "expected pdpp_owner_agent_onboarding block");
+    assert.equal(onboarding.resource, rsPublicUrl);
+    assert.equal(onboarding.authorization_server, asPublicUrl);
+    assert.equal(onboarding.schema_endpoint, `${rsPublicUrl}/v1/schema`);
+    assert.equal(onboarding.control_surface.entrypoint, `${rsPublicUrl}/v1/owner/control`);
+
+    // Unauthenticated challenge: assert only that the metadata link is
+    // present and points at the configured resource, in header and body.
+    const challenge = await fetch(`${rsUrl}/v1/schema`);
+    const challengeBody = (await challenge.json()) as JsonObject;
+    assert.equal(challenge.status, 401);
+    assert.ok(
+      challenge.headers.get("www-authenticate")?.includes(`resource_metadata="${metadataUrl}"`),
+      "challenge header must link the configured resource metadata"
+    );
+    assert.equal(challengeBody.error.resource_metadata, metadataUrl);
+  } finally {
+    await closeServer(server);
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  }
 });
 
 test("RS 401 metadata challenge uses configured public resource origin", async () => {

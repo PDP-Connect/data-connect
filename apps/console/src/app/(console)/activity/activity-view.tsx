@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+/** A count and its noun never split across lines: "1\u00a0time", not "1" / "time". */
+const countWordsNoSplit = (...args: Parameters<typeof countWords>) => countWords(...args).replaceAll(" ", "\u00a0");
 import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, type ListGroupData, type ListRowData, RowGroup, RowGroups } from "../components/row.tsx";
 import Link from "next/link";
@@ -40,8 +42,20 @@ export function ReadDayLines({
   demo?: string;
   sourceLabel?: (source: NamedAppDay["sources"][number]) => string;
 }) {
-  const ranked = row.sources.map(source => ({ reads: source.reads, href:appDayHref(row,demo,source.connection_id ?? source.source_id), text: `${sourceLabel(source)} · ${countWords(source.reads, TIMES, language)}${source.records === null ? "" : ` · ${countWords(source.records, RECORDS, language)}`}` }));
-  if (row.across_sources) { ranked.push({ reads: row.across_sources, href:appDayHref(row,demo), text: `Searched across your data sources · ${countWords(row.across_sources, TIMES, language)}` }); }
+  const oneLine = row.sources.length + Number(row.across_sources > 0) === 1;
+  const readCount = (reads: number) => oneLine && reads === row.reads ? "" : ` · ${countWordsNoSplit(reads, TIMES, language)}`;
+  const ranked = row.sources.map(source => ({
+    reads: source.reads,
+    href: appDayHref(row, demo, source.connection_id ?? source.source_id),
+    text: `${sourceLabel(source)}${readCount(source.reads)}${source.records === null ? "" : ` · ${countWordsNoSplit(source.records, RECORDS, language)}`}`,
+  }));
+  if (row.across_sources) {
+    ranked.push({
+      reads: row.across_sources,
+      href: appDayHref(row, demo),
+      text: `Searched across your data sources${readCount(row.across_sources)}`,
+    });
+  }
   const lines = ranked.sort((a,b)=>b.reads-a.reads).map(line=>line);
   return <div className="rr-g-text-small mt-1 text-muted-foreground">{lines.slice(0,4).map(line => <p key={line.text}>{linked ? <Link className="text-primary hover:underline" href={line.href}>{line.text}</Link> : line.text}</p>)}{lines.length > 4 ? <p>and {formatCount(lines.length - 4, language)} more</p> : null}</div>;
 }
@@ -69,15 +83,15 @@ export function changeSentence(change: AccessChange, app: AppAccess, sources: Hi
   const knownSource = names.length ? limitedSourceList(names, 3, language) : null;
   if (OWN_SYNC_CLIENT_IDS.has(change.client_id) || app.clientIds.some((id) => OWN_SYNC_CLIENT_IDS.has(id))) {
     // An own-sync line that cannot name the source says nothing a person can use: "" means do not show it.
-    return knownSource ? `DataConnect’s own sync was set up for ${knownSource}.` : "";
+    return knownSource ? `DataConnect’s own sync was set up for ${knownSource}` : "";
   }
-  if (change.change === "not_allowed") { return approvalRefused(app.name); }
-  if (change.change === "removed") { return knownSource ? `You stopped ${app.name} reading ${knownSource}.` : `You removed ${app.name}’s access.`; }
+  if (change.change === "not_allowed") { return approvalRefused(app.name).replace(/\.$/, ""); }
+  if (change.change === "removed") { return knownSource ? `You stopped ${app.name} reading ${knownSource}` : `You removed ${app.name}’s access`; }
   if(storedSources.length>1 && app.state === "reading") {
     const current=currentAccessNames(app,sources);
-    return `${approvalAllowed(app.name)} Now it can read ${limitedSourceList(current, 3, language)}.`;
+    return `${approvalAllowed(app.name)} Now it can read ${limitedSourceList(current, 3, language)}`;
   }
-  return approvalAllowed(app.name, knownSource ?? undefined);
+  return approvalAllowed(app.name, knownSource ?? undefined).replace(/\.$/, "");
 }
 export function accessChangeHref(app: AppAccess): string | null {
   return app.grantIds.length ? `/apps/${encodeURIComponent(app.hrefId)}` : null;
@@ -131,22 +145,22 @@ export function activityDayGroups({rows,changes,looks=[],apps,sources,removals,o
     rows: listed.filter(item=>item.day===day).map((item): ListRowData => {
       if ("row" in item && item.row) {
         const readSources = readSourcesPhrase(item.row, sources, language);
-        return { id: item.key, title: `${appTitle(item.row.app)} ${readSources ? `read ${readSources}` : "searched across your data sources"} · ${countWords(item.row.reads, TIMES, language)}`, href: appDayHref(item.row,demo,params.connection_id), time: personHistoryTime(item.row.last_at,zone,language,now) };
+        return { id: item.key, title: `${appTitle(item.row.app)} ${readSources ? `read ${readSources}` : "searched across your data sources"} · ${countWordsNoSplit(item.row.reads, TIMES, language)}`, href: appDayHref(item.row,demo,params.connection_id), time: personHistoryTime(item.row.last_at,zone,language,now) };
       }
       if ("refusal" in item && item.refusal) {
-        return { id: item.key, title: `${appTitle(item.refusal.app)} asked for something it may not read`, second: `Refused ${countWords(item.refusal.permission_refusals, TIMES, language)}`, href: appDayHref(item.refusal,demo,params.connection_id), time: personHistoryTime(item.at,zone,language,now) };
+        return { id: item.key, title: `${appTitle(item.refusal.app)} asked for something it may not read`, second: `Refused ${countWordsNoSplit(item.refusal.permission_refusals, TIMES, language)}`, href: appDayHref(item.refusal,demo,params.connection_id), time: personHistoryTime(item.at,zone,language,now) };
       }
       if ("removal" in item && item.removal) {
-        return { id: item.key, title: connectorRemovalSentence(item.removal), time: personHistoryTime(item.at,zone,language,now) };
+        return { id: item.key, title: connectorRemovalSentence(item.removal).replace(/\.$/, ""), time: personHistoryTime(item.at,zone,language,now) };
       }
       if ("look" in item && item.look) {
         const app = byClient.get(item.look.client_id) as AppAccess;
-        return { id: item.key, title: `${appTitle(app)} looked at the list of what it can read.`, href: accessChangeHref(app) ?? undefined, time: personHistoryTime(item.at,zone,language,now) };
+        return { id: item.key, title: `${appTitle(app)} looked at the list of what it can read`, href: accessChangeHref(app) ?? undefined, time: personHistoryTime(item.at,zone,language,now) };
       }
       const change = (item as {change: AccessChange & {count:number}}).change;
       const app = byClient.get(change.client_id) as AppAccess;
       const repeated = change.count > 1;
-      return { id: item.key, title: `${changeSentence(change,app,sources,language)}${repeated ? ` · ${countWords(change.count, TIMES, language)}` : ""}`, href: accessChangeHref(app) ?? undefined, time: personHistoryTime(item.at,zone,language,now) };
+      return { id: item.key, title: `${changeSentence(change,app,sources,language)}${repeated ? ` · ${countWordsNoSplit(change.count, TIMES, language)}` : ""}`, href: accessChangeHref(app) ?? undefined, time: personHistoryTime(item.at,zone,language,now) };
     }),
   }));
 }

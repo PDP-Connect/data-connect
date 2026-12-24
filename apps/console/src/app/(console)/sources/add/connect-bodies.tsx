@@ -7,7 +7,7 @@ import { OpenExternalLink } from "@/app/(console)/components/open-external-link.
 import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
 import type { ConnectorDefinition } from "../../lib/connector-definition.ts";
 import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
-import { declaresKey, isSinglePastedKey } from "../../lib/credential-setup-kind.ts";
+import { isSinglePastedKey } from "../../lib/credential-setup-kind.ts";
 import { addWayWords, browserSetupBlock, connectHeading, fileCopy, keyCopy, keyStorageSetupGuide, savedSignInCopy, signInCopy } from "./connect-copy.ts";
 import {
   AccountNameField,
@@ -119,7 +119,7 @@ export function SignInConnectBody({
                   </>
                 ),
                 state: "current" as const,
-                title: signInCopy.detailsStep,
+                title: addWayWords(null),
               }] : []),
               {
                 content: (
@@ -246,7 +246,7 @@ export function KeyConnectBody({
                       </>
                     ),
                     state: "current" as const,
-                    title: isKey ? keyCopy.pasteKey : addWayWords(declaresKey(credentialKind)),
+                    title: isKey ? keyCopy.pasteKey : addWayWords(credentialKind),
                   },
                 ]}
               />

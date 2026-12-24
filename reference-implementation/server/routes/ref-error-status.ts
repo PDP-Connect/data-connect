@@ -103,6 +103,7 @@ export function recoveryAdmissionExtrasForWire(err: unknown): RecoveryAdmissionW
  * source of truth for the status an envelope advertises per error code.
  */
 export const codeToStatus: Readonly<Record<string, number>> = {
+  access_denied: 403,
   ambiguous_connection: 409,
   ambiguous_connector_instance: 400,
   ambiguous_schema_detail: 409,
@@ -115,6 +116,10 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   connection_is_grouping_canonical: 409,
   connection_not_found: 404,
   connection_run_active: 409,
+  // A connector download stopped by one of its checks (see connector-install/registry-fetch.ts).
+  connector_download_address_refused: 502,
+  connector_download_proxy_sign_in: 502,
+  connector_download_refused: 502,
   connector_in_use: 409,
   // A registration or install update that the connector's held source identity refuses: the
   // connector still retains its older synthetic source identity (`refused`), or the identity
@@ -178,6 +183,7 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   field_not_found: 404,
   field_not_granted: 403,
   field_not_text: 422,
+  "authorization_state.unsupported_legacy_shape": 401,
   grant_consumed: 403,
   grant_expired: 401,
   grant_instance_not_allowed: 403,
@@ -226,6 +232,8 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   run_terminal: 503,
   source_webhook_event_conflict: 409,
   "source.authorization_details_invalid": 400,
+  // The owner approved a review that is no longer the current one.
+  stale_review: 409,
   static_secret_binding_invalid: 409,
   static_secret_draft_required: 409,
   static_secret_identity_ambiguous: 409,

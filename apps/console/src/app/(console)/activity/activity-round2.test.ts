@@ -17,7 +17,7 @@ test("an event-only identity never links to a missing app page",()=>{
 test("access changes resolve service aliases through the shared source name",()=>{
  const app=buildAppPractice("one").apps.at(0) as NonNullable<ReturnType<typeof buildAppPractice>["apps"][number]>;
  const sentence=changeSentence({id:"event",trace_id:"trace",day:"2026-11-25",at:"2026-11-25T12:00:00Z",client_id:"client",change:"allowed",source_id:"whatsapp_web",source_kind:"connector",connection_id:null},app,[{id:"wa",connector:"whatsapp-web",name:"WhatsApp (web)",serviceName:"WhatsApp (web)"}]);
- assert.equal(sentence,`You allowed ${app.name} to read WhatsApp (web).`);
+ assert.equal(sentence,`You allowed ${app.name} to read WhatsApp (web)`);
 });
 
 test("activity names a source by its display name for reads and access changes", () => {
@@ -25,7 +25,7 @@ test("activity names a source by its display name for reads and access changes",
  const sources=[{id:"connection",connector:"strava",name:"strava",serviceName:"Strava"}];
  const change={id:"event",trace_id:"trace",day:"2026-11-25",at:"2026-11-25T12:00:00Z",client_id:"client",change:"allowed",source_id:"strava",source_kind:"connector",connection_id:"connection"} as const;
  const row={app,client_id:"client",day:change.day,reads:1,across_sources:0,last_at:change.at,permission_refusals:0,sources:[{source_id:"strava",connection_id:"connection",source_kind:"connector",reads:1,records:1,last_at:null}]} as never;
- assert.equal(changeSentence(change,app,sources),`You allowed ${app.name} to read Strava.`);
+ assert.equal(changeSentence(change,app,sources),`You allowed ${app.name} to read Strava`);
  assert.equal(readSourcesPhrase(row,sources),"Strava");
 });
 
@@ -46,7 +46,7 @@ test("a multi-source permission event separates the past grant from the app's co
  const app={...base,sourceAccess};
  const sources=sourceAccess.map(row=>({id:row.source.connection_id,connector:"mail",name:row.name}));
  const sentence=changeSentence({id:"event",trace_id:"trace",day:"2026-11-25",at:"2026-11-25T12:00:00Z",client_id:"client",change:"allowed",source_id:null,source_kind:null,connection_id:null,sources:[{source_id:"mail",source_kind:"connector",connection_id:null},{source_id:"old-service",source_kind:"connector",connection_id:null}]},app,sources);
- assert.ok(sentence.endsWith("Now it can read Mail 1, Mail 2, Mail 3, and 2 more."));
+ assert.ok(sentence.endsWith("Now it can read Mail 1, Mail 2, Mail 3, and 2 more"));
 });
 
 test("DataConnect's own sync is named as itself, never as 'connector runtime'", () => {
@@ -122,14 +122,14 @@ test("an Activity entry is one line: the app, what it read, and when; the shared
     {id:"c2",connector:"gmail",name:"Gmail - two@example.com",serviceName:"Gmail"},
   ];
   const row=(ids:string[])=>({app:base,client_id:"x",day:"2026-11-25",reads:3,across_sources:0,last_at:"2026-11-25T12:00:00Z",permission_refusals:0,sources:ids.map(id=>({source_id:id==="s1"?"steam":"gmail",connection_id:id,source_kind:"connector",reads:1,records:1,last_at:null}))}) as never;
-  assert.equal(readSourcesPhrase(row(["s1"]),sources as never),"Steam - Game room");
-  assert.equal(readSourcesPhrase(row(["c1"]),sources as never),"Gmail - one@example.com");
-  assert.equal(readSourcesPhrase(row(["c1","s1"]),sources as never),"Gmail - one@example.com and Steam - Game room");
+  assert.equal(readSourcesPhrase(row(["s1"]),sources as never),"Steam · Game room");
+  assert.equal(readSourcesPhrase(row(["c1"]),sources as never),"Gmail · one@example.com");
+  assert.equal(readSourcesPhrase(row(["c1","s1"]),sources as never),"Gmail · one@example.com and Steam · Game room");
   assert.equal(readSourcesPhrase(row([]),sources as never),null);
   const groups=activityDayGroups({rows:[row(["s1"])],changes:[],apps:[base],sources:sources as never,offset:0,language:"en-US"});
   assert.equal(groups.length,1);
-  assert.equal(groups[0]?.rows[0]?.title,`${base.name} read Steam - Game room · 3 times`);
-  assert.equal(activityDayGroups({rows:[{...(row(["s1"]) as object),reads:1} as never],changes:[],apps:[base],sources:sources as never,offset:0,language:"en-US"})[0]?.rows[0]?.title,`${base.name} read Steam - Game room · 1 time`);
+  assert.equal(groups[0]?.rows[0]?.title,`${base.name} read Steam · Game room · 3\u00a0times`);
+  assert.equal(activityDayGroups({rows:[{...(row(["s1"]) as object),reads:1} as never],changes:[],apps:[base],sources:sources as never,offset:0,language:"en-US"})[0]?.rows[0]?.title,`${base.name} read Steam · Game room · 1\u00a0time`);
 });
 
 test("Activity takes one day a page, a week for an app filter, and keeps a person's own count", () => {
@@ -165,8 +165,8 @@ test("a long account name stays whole in the label; the entry wraps", () => {
     { id: "c2", connector: "gmail", name: "Gmail - two@example.com", serviceName: "Gmail" },
   ];
   const label = readSourceName(sources as never, "c1", "gmail");
-  assert.equal(label, "Gmail - avery.rivera-with-a-long-account-name@example.com");
-  assert.equal(readSourceName(sources as never, "c2", "gmail"), "Gmail - two@example.com");
+  assert.equal(label, "Gmail · avery.rivera-with-a-long-account-name@example.com");
+  assert.equal(readSourceName(sources as never, "c2", "gmail"), "Gmail · two@example.com");
 });
 
 test("an empty earlier group leaves pagination available", () => {
@@ -175,7 +175,7 @@ test("an empty earlier group leaves pagination available", () => {
   const owner = { ...base, name: "Example app", clientIds: ["example-app"] };
   const row = { app: owner, client_id: "example-app", day: "2026-11-25", reads: 1205, across_sources: 0, last_at: "2026-11-25T12:00:00Z", permission_refusals: 0, sources: [] } as never;
   const html = renderToStaticMarkup(React.createElement(ActivityView, { language: "de-DE", apps: [owner], rows: [row], changes: [], sources: [], offset: 0, beforeDay: "2026-11-24", loadMore: async () => ({content: null, next: null}) }));
-  assert.match(html, /Example app searched across your data sources · 1\.205 times/);
+  assert.match(html, /Example app searched across your data sources · 1\.205\u00a0times/);
   assert.doesNotMatch(html, /\bYou\b/);
   assert.doesNotMatch(html, /<h[1-6][^>]*>Earlier<\/h[1-6]>/);
   assert.match(html, />Show earlier days<\/button>/);

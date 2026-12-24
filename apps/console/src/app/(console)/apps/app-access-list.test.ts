@@ -22,7 +22,7 @@ test("every app row says when it last read, or Never read, and ends in a chevron
 test("stopped rows do not promise present access", () => {
   const apps = buildAppPractice("one").apps; for (const app of apps) { app.state = "stopped"; app.stoppedReason = "removed"; }
   const html = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.now(), apps, stopped: true }));
-  assert.match(html, /Removed/); assert.doesNotMatch(html, /Can read|Last read/);
+  assert.match(html, /Ended/); assert.doesNotMatch(html, /Can read|Last read/);
 });
 
 test("a verified app says where it connected through and that it was verified", () => {

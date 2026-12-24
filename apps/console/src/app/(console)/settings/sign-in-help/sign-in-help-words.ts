@@ -29,7 +29,7 @@ export function joinHelpLabel(admin: string): string {
 export const JOIN_HELP_FAILED = "Couldn’t turn on sign-in help. You can turn it on later in Settings, under My sign-in.";
 
 /** Settings › My sign-in. */
-export const SETTING_LABEL = "Let an admin help me get back in";
+export { ADMIN_HELP_SETTING_LABEL as SETTING_LABEL } from "pdpp-reference-implementation/forgot-password-words";
 /**
  * What help does once on (design lead, #1418), in Settings after "On." and on the invite step's recovery-code
  * page. The link works in that browser for whoever is using it, so nothing here says an admin cannot use it.
@@ -130,23 +130,23 @@ export function activitySentence(event: SignInHelpEvent): string {
   if (event.role === "person") {
     switch (event.kind) {
       case "issued":
-        return `${other} made a link for you to choose a new password.`;
+        return `${other} made a link for you to choose a new password`;
       case "used":
-        return `The sign-in help link ${other} made was used to set a new password. You were signed out on every device.`;
+        return `The sign-in help link ${other} made was used to set a new password. You were signed out on every device`;
       case "expired":
-        return `${other}’s link expired unused.`;
+        return `${other}’s link expired unused`;
       default:
-        return `${other}’s link was cancelled: ${endWords(event)}.`;
+        return `${other}’s link was cancelled: ${endWords(event)}`;
     }
   }
   switch (event.kind) {
     case "issued":
-      return `You made a link for ${other} to choose a new password.`;
+      return `You made a link for ${other} to choose a new password`;
     case "used":
-      return `The sign-in help link you made for ${other} was used to set a new password.`;
+      return `The sign-in help link you made for ${other} was used to set a new password`;
     case "expired":
-      return `Your link for ${other} expired unused.`;
+      return `Your link for ${other} expired unused`;
     default:
-      return `Your link for ${other} was cancelled: ${endWords(event)}.`;
+      return `Your link for ${other} was cancelled: ${endWords(event)}`;
   }
 }

@@ -16,7 +16,8 @@ type RecordReader = Pick<DashboardDataSource, "listConnectorManifests"> & {
 export async function resolveReadRecords(
   references: readonly ReadRecordReference[],
   reader: RecordReader,
-  rethrowControlFlow: (error: unknown) => void
+  rethrowControlFlow: (error: unknown) => void,
+  formatSourceDate?: (date: string) => string,
 ) {
   let recordsFailed = false;
   const lookupFailed = (error: unknown) => {
@@ -56,7 +57,8 @@ export async function resolveReadRecords(
   const entries = await presentTimelineRecords(
     resolved,
     availableSources,
-    reader
+    reader,
+    formatSourceDate,
   ).catch(lookupFailed);
   return { records: entries?.filter(entry => isMixedFeedRow(entry)) ?? [], recordsFailed };
 }

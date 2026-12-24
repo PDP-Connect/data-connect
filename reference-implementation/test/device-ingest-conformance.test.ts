@@ -51,6 +51,9 @@ import {
 import { LocalDeviceClient } from "../../packages/collector-runtime/src/local-device-client.ts";
 import { buildLocalDeviceOutboxId, LocalDeviceOutbox } from "../../packages/collector-runtime/src/local-device-outbox.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { serveMutableCodexMessages } from "./helpers/mutable-codex-messages.ts";
+
+serveMutableCodexMessages();
 
 const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const RUN_CHECKPOINT_RESTORE_DRILL = process.env.PDPP_RUN_CHECKPOINT_RESTORE_DRILL === "1";
@@ -200,7 +203,7 @@ function deviceRecord(
   return {
     data:
       op === "delete"
-        ? {}
+        ? { id: key }
         : {
             content,
             id: key,
@@ -2969,22 +2972,17 @@ function finalCollisionExpected(writerName: string, order: string) {
         version: 1,
       });
     }
-    let history: ReturnType<typeof collisionHistory>;
     if (writerName === "direct-delete") {
-      history = collisionHistory(false, true, false);
-    } else if (writerName === "direct-upsert") {
-      history = collisionHistory(false, false, false);
-    } else {
-      history = collisionHistory(false, false);
+      // The owner deleted the record first, so the device's later copy of it is ignored: it does not come back.
+      return deletedCollisionExpected({
+        history: collisionHistory(false, true),
+        notifications: [],
+        outcomeStatus: "accepted",
+        version: 2,
+      });
     }
-    let notifications: number[];
-    if (writerName === "direct-delete") {
-      notifications = [3];
-    } else if (history.length === 3) {
-      notifications = [2, 3];
-    } else {
-      notifications = [2];
-    }
+    const history = writerName === "direct-upsert" ? collisionHistory(false, false, false) : collisionHistory(false, false);
+    const notifications = history.length === 3 ? [2, 3] : [2];
     return activeCollisionExpected({
       content: "device final",
       history,

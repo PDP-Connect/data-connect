@@ -264,6 +264,13 @@
                       "format": "uri",
                       "type": "string"
                     },
+                    "authorization_details_types_supported": {
+                      "items": {
+                        "const": "https://pdpp.dev/data-access"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    },
                     "client_id_metadata_document_supported": {
                       "const": true
                     },
@@ -2272,12 +2279,28 @@
                                 ],
                                 "properties": {
                                   "since": {
-                                    "format": "date-time",
-                                    "type": "string"
+                                    "anyOf": [
+                                      {
+                                        "format": "date-time",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "format": "date",
+                                        "type": "string"
+                                      }
+                                    ]
                                   },
                                   "until": {
-                                    "format": "date-time",
-                                    "type": "string"
+                                    "anyOf": [
+                                      {
+                                        "format": "date-time",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "format": "date",
+                                        "type": "string"
+                                      }
+                                    ]
                                   }
                                 },
                                 "type": "object"
@@ -2579,12 +2602,35 @@
                                         "type": "string"
                                       },
                                       "since": {
-                                        "format": "date-time",
+                                        "anyOf": [
+                                          {
+                                            "format": "date-time",
+                                            "type": "string"
+                                          },
+                                          {
+                                            "format": "date",
+                                            "type": "string"
+                                          }
+                                        ]
+                                      },
+                                      "type": {
+                                        "enum": [
+                                          "date",
+                                          "date-time"
+                                        ],
                                         "type": "string"
                                       },
                                       "until": {
-                                        "format": "date-time",
-                                        "type": "string"
+                                        "anyOf": [
+                                          {
+                                            "format": "date-time",
+                                            "type": "string"
+                                          },
+                                          {
+                                            "format": "date",
+                                            "type": "string"
+                                          }
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -3091,12 +3137,35 @@
                                               "type": "string"
                                             },
                                             "since": {
-                                              "format": "date-time",
+                                              "anyOf": [
+                                                {
+                                                  "format": "date-time",
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "format": "date",
+                                                  "type": "string"
+                                                }
+                                              ]
+                                            },
+                                            "type": {
+                                              "enum": [
+                                                "date",
+                                                "date-time"
+                                              ],
                                               "type": "string"
                                             },
                                             "until": {
-                                              "format": "date-time",
-                                              "type": "string"
+                                              "anyOf": [
+                                                {
+                                                  "format": "date-time",
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "format": "date",
+                                                  "type": "string"
+                                                }
+                                              ]
                                             }
                                           },
                                           "required": [
@@ -4031,12 +4100,35 @@
                                         "type": "string"
                                       },
                                       "since": {
-                                        "format": "date-time",
+                                        "anyOf": [
+                                          {
+                                            "format": "date-time",
+                                            "type": "string"
+                                          },
+                                          {
+                                            "format": "date",
+                                            "type": "string"
+                                          }
+                                        ]
+                                      },
+                                      "type": {
+                                        "enum": [
+                                          "date",
+                                          "date-time"
+                                        ],
                                         "type": "string"
                                       },
                                       "until": {
-                                        "format": "date-time",
-                                        "type": "string"
+                                        "anyOf": [
+                                          {
+                                            "format": "date-time",
+                                            "type": "string"
+                                          },
+                                          {
+                                            "format": "date",
+                                            "type": "string"
+                                          }
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -4812,12 +4904,35 @@
                                     "type": "string"
                                   },
                                   "since": {
-                                    "format": "date-time",
+                                    "anyOf": [
+                                      {
+                                        "format": "date-time",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "format": "date",
+                                        "type": "string"
+                                      }
+                                    ]
+                                  },
+                                  "type": {
+                                    "enum": [
+                                      "date",
+                                      "date-time"
+                                    ],
                                     "type": "string"
                                   },
                                   "until": {
-                                    "format": "date-time",
-                                    "type": "string"
+                                    "anyOf": [
+                                      {
+                                        "format": "date-time",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "format": "date",
+                                        "type": "string"
+                                      }
+                                    ]
                                   }
                                 },
                                 "required": [
@@ -5717,12 +5832,35 @@
                                     "type": "string"
                                   },
                                   "since": {
-                                    "format": "date-time",
+                                    "anyOf": [
+                                      {
+                                        "format": "date-time",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "format": "date",
+                                        "type": "string"
+                                      }
+                                    ]
+                                  },
+                                  "type": {
+                                    "enum": [
+                                      "date",
+                                      "date-time"
+                                    ],
                                     "type": "string"
                                   },
                                   "until": {
-                                    "format": "date-time",
-                                    "type": "string"
+                                    "anyOf": [
+                                      {
+                                        "format": "date-time",
+                                        "type": "string"
+                                      },
+                                      {
+                                        "format": "date",
+                                        "type": "string"
+                                      }
+                                    ]
                                   }
                                 },
                                 "required": [
@@ -35893,6 +36031,10 @@
                     "body_hash": {
                       "type": "string"
                     },
+                    "conflicting_record_count": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
                     "connector_instance_id": {
                       "type": "string"
                     },
@@ -35950,6 +36092,10 @@
                     },
                     "body_hash": {
                       "type": "string"
+                    },
+                    "conflicting_record_count": {
+                      "minimum": 0,
+                      "type": "integer"
                     },
                     "connector_instance_id": {
                       "type": "string"

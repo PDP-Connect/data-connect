@@ -5,6 +5,28 @@
     "mergeGroup": null
   },
   {
+    "name": "browser-tests",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ],
+      "paths": [
+        ".github/workflows/browser-tests.yml",
+        "apps/console/**",
+        "e2e/**",
+        "reference-implementation/**",
+        "packages/connector-protocol/**",
+        "packages/collector-runtime/**",
+        "connectors/**",
+        "scripts/test-sandbox/**",
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml"
+      ]
+    },
+    "mergeGroup": null
+  },
+  {
     "name": "client-tests",
     "pullRequest": {
       "branches-ignore": [
@@ -21,6 +43,20 @@
       ]
     },
     "mergeGroup": {}
+  },
+  {
+    "name": "DataConnect conformance",
+    "pullRequest": {
+      "paths": [
+        "conformance/**",
+        "reference-implementation/**",
+        "packages/**",
+        "pnpm-lock.yaml",
+        ".github/workflows/data-connect-conformance.yml",
+        ".github/actions/dc-conformance-setup/**"
+      ]
+    },
+    "mergeGroup": null
   },
   {
     "name": "deploy-tooling",
@@ -120,15 +156,6 @@
     "mergeGroup": {}
   },
   {
-    "name": "personal-server-tests",
-    "pullRequest": {
-      "branches-ignore": [
-        "testeng/integration"
-      ]
-    },
-    "mergeGroup": {}
-  },
-  {
     "name": "prune superseded caches",
     "pullRequest": null,
     "mergeGroup": null
@@ -217,6 +244,11 @@
       ]
     },
     "mergeGroup": {}
+  },
+  {
+    "name": "site-follow",
+    "pullRequest": null,
+    "mergeGroup": null
   },
   {
     "name": "SPDX headers",
