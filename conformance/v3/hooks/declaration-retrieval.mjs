@@ -99,7 +99,8 @@ async function trace(scenario) {
         if (response?.status === 401 && response.headers.has("www-authenticate")) {
           last.challenged = true;
         }
-        if (response?.ok && response.headers.get("content-type")?.includes("json")) {
+        // Read as the installer reads it, whatever the reply calls itself.
+        if (response?.ok) {
           const body = await response.clone().json().catch(() => null);
           const tokens = [body?.token, body?.access_token].filter((token) => typeof token === "string");
           if (tokens.length > 0) {
