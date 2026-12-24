@@ -4155,6 +4155,7 @@ function sqliteRecordOrder(
       compareSqliteSqlValues(left?.primary_key?.[0], right?.primary_key?.[0]) * (order === "ASC" ? 1 : -1);
     return {
       primaryKeyColumns: ["record_key"],
+      sortAtSql: undefined,
       orderByParts: [`record_key COLLATE BINARY ${order}`],
       compare,
       compareSortValue: () => 0,
@@ -4187,8 +4188,7 @@ function sqliteRecordOrder(
     value: (position: LogicalPosition | null | undefined) => unknown;
   }> = [];
   if (manifestStream?.cursor_field) {
-    const stored = jsonExtractExpr(manifestStream.cursor_field);
-    const cursor = cursorFieldIsInstant(manifestStream) ? `pdpp_sort_instant(${stored})` : stored;
+    const cursor = cursorFieldIsInstant(manifestStream) ? "sort_at" : jsonExtractExpr(manifestStream.cursor_field);
     const missing = `(${cursor} IS NULL OR ${cursor} = '')`;
     terms.push(
       {
@@ -4203,6 +4203,11 @@ function sqliteRecordOrder(
       }
     );
   }
+  // The date key costs a call into JavaScript and the terms name it five times, so the page reads it as a column.
+  const sortAtSql =
+    manifestStream?.cursor_field && cursorFieldIsInstant(manifestStream)
+      ? `pdpp_sort_instant(${jsonExtractExpr(manifestStream.cursor_field)})`
+      : undefined;
   const sortValueTerms = [...terms];
   primaryKeyColumns.forEach((column, index) => {
     terms.push({ sql: column, order, value: (position) => position?.primary_key?.[index] ?? null });
@@ -4220,6 +4225,7 @@ function sqliteRecordOrder(
     };
   return {
     primaryKeyColumns,
+    sortAtSql,
     orderByParts: terms.map((term) => `${term.sql} ${term.order}`),
     compare: compareBy(terms),
     compareSortValue: compareBy(sortValueTerms),
@@ -4337,6 +4343,8 @@ interface PaginatedSqlParts {
   seekBinds: BindValue[];
   seekSql: string;
   selectParts: string[];
+  /** The date key the order and the seek name as `sort_at`; undefined when the stream does not sort by a date. */
+  sortAtSql: string | undefined;
   whereBinds: BindValue[];
   whereParts: string[];
 }
@@ -4363,7 +4371,7 @@ function buildPaginatedSqlParts(
     seekBinds.push(...seek.binds);
   }
 
-  return { orderByParts: ordering.orderByParts, seekBinds, seekSql, selectParts, whereBinds, whereParts };
+  return { orderByParts: ordering.orderByParts, seekBinds, seekSql, selectParts, sortAtSql: ordering.sortAtSql, whereBinds, whereParts };
 }
 
 function sqliteRecordPageScope(connectorInstanceId: string, stream: string, effective: EffectiveReadScope) {
@@ -4482,10 +4490,14 @@ function fetchVisibleRecordRowsPaginated(args: FetchVisibleRecordsArgs): { hasMo
   let scanned = 0;
 
   for (const pass of passes) {
+    // LIMIT -1 keeps the inner SELECT apart: SQLite would merge it into the outer one and compute `sort_at` at each use.
+    const visible = paginated?.sortAtSql
+      ? `(SELECT ${pass.selectParts.join(", ")}, ${paginated.sortAtSql} AS sort_at
+           FROM records WHERE ${whereParts.join(" AND ")} LIMIT -1) WHERE 1`
+      : `records WHERE ${whereParts.join(" AND ")}`;
     const sql = `
       SELECT ${pass.selectParts.join(", ")}
-      FROM records
-      WHERE ${whereParts.join(" AND ")} ${pass.seekSql}
+      FROM ${visible} ${pass.seekSql}
       ORDER BY ${pass.orderByParts.join(", ")}
       LIMIT ?
     `;
