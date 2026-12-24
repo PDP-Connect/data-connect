@@ -434,7 +434,16 @@ test("a v6 outbox upgrades, trusts no earlier delivery, and keeps the order of b
     assert.equal(status("back", "a"), "same", "a server that could not be asked changes nothing");
     bind("connection-1", 1);
     assert.equal(bind("connection-1", 1), "same");
+    upgraded.enqueue({
+      id: "position",
+      kind: "checkpoint",
+      payload: { connectorId: "connector-1", sourceInstanceId: "source-1", state: { messages: "end" } },
+      sourceInstanceId: "source-1",
+    });
+    assert.equal(bind("connection-1", 1), "same");
+    assert.ok(upgraded.get("position"), "the same server still gets it");
     assert.equal(bind("connection-1", 2), "moved");
+    assert.equal(upgraded.get("position"), null, "a position for the earlier storage goes in the same step");
     assert.equal(status("back", "a"), "new", "a restored server may not hold it");
   } finally {
     upgraded.close();

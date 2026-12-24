@@ -1425,7 +1425,7 @@ function hasWaitingPosition(outbox: LocalDeviceOutbox, sourceInstanceId: string)
   });
 }
 
-/** Drop a waiting position when the server changed. An unreachable server leaves it waiting. */
+/** A changed server drops the waiting position ({@link LocalDeviceOutbox.bindDeliveredRecords}). An unreachable one leaves it. */
 async function checkDestinationOfWaitingPosition(input: {
   client: Pick<LocalDeviceClient, "getSourceInstanceState" | "startRun">;
   config: CollectorRunConfig;
@@ -1439,11 +1439,7 @@ async function checkDestinationOfWaitingPosition(input: {
   } catch {
     return "unverified";
   }
-  const destination = await bindRunToDestination({ ...input, connectorInstanceId });
-  if (destination === "moved") {
-    input.outbox.dropWaitingPositions({ sourceInstanceId });
-  }
-  return destination;
+  return await bindRunToDestination({ ...input, connectorInstanceId });
 }
 
 async function readPriorStateOrBlock(input: {
