@@ -24,6 +24,8 @@ export const approvalLabels = {
   technical: "Technical details",
   /** The page for a request that is gone, or could not be read: the AS answers one way for all of them. */
   requestUnavailable: "This request couldn’t be loaded.",
+  /** Why it is gone. The answer may have been yes, so no page about a request that is gone says that nothing was shared. */
+  requestGone: "It expired or was already answered.",
   reconnectFromApp: "Go back to the app and connect again.",
 };
 

@@ -145,9 +145,11 @@ test("the page never leaks protocol identifiers to the owner", () => {
 test("the page states that nothing was shared", () => {
   // The single fact an owner most needs from a failed consent: their data did
   // not move. Every terminal failure says it.
-  for (const code of ["unknown_client", "server_error", "expired_link", "boom"]) {
+  for (const code of ["unknown_client", "server_error", "invalid_link", "boom"]) {
     assert.match(render(code), /[Nn]othing was shared|didn't get any of your data/, `${code} must reassure on data`);
   }
+  // A used link may be one the person approved a minute ago, so that page must not deny it.
+  assert.doesNotMatch(render("expired_link"), /[Nn]othing was shared/);
 });
 
 test("the error page carries the instance brand, not the protocol's", () => {

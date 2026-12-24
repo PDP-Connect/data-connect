@@ -393,7 +393,7 @@ test("hosted-ui: an answer to an approval that fails is a page for a browser and
       assert.match(page.headers.get("content-type") ?? "", /^text\/html/);
       const html = await page.text();
       assertHostedShell(html);
-      assert.match(html, /<h1[^>]*>Nothing was shared<\/h1>/);
+      assert.match(html, script.status === 404 || script.status === 410 ? /<h1[^>]*>This link no longer works<\/h1>/ : /<h1[^>]*>Nothing was shared<\/h1>/);
       assert.match(html, /Go back to the app and (start|try) again\./);
       assert.ok(!html.includes(error.message), "the protocol wording stays in the JSON");
     }
@@ -407,7 +407,9 @@ test("hosted-ui: missing consent request uses one clear next step", async () => 
     const html = await resp.text();
     // server-consent-r3 P3: say the request is unavailable once and give one next step. The words are the console's.
     assert.match(html, /This request couldn’t be loaded\./);
-    assert.match(html, /Nothing was shared/);
+    // The person may have approved it on another page, so this page says what can be true and never that nothing was shared.
+    assert.match(html, /It expired or was already answered\./);
+    assert.doesNotMatch(html, /Nothing was shared/);
     assert.match(html, /Go back to the app and connect again\./);
     assert.equal((html.match(/couldn’t be loaded/gi) ?? []).length, 1);
     assert.doesNotMatch(html, /no longer available|start again/);

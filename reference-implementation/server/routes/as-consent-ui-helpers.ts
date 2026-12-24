@@ -1500,7 +1500,7 @@ export function renderPendingConsentNotFoundHtml(providerName: string, ui: Conse
         ariaLabel: "Consent request expired",
         children: `<div ${consentRefusalAttributes("unavailable", 404)}>${ui.renderResultState({
           body: approvalLabels.reconnectFromApp,
-          title: "Nothing was shared",
+          title: approvalLabels.requestGone,
           tone: "neutral",
         })}</div>`,
         surface: "human",
@@ -1510,7 +1510,7 @@ export function renderPendingConsentNotFoundHtml(providerName: string, ui: Conse
     ].join("\n"),
     consoleStyle: true,
     providerName,
-    title: "Nothing was shared",
+    title: approvalLabels.requestGone,
   });
 }
 
@@ -5440,9 +5440,10 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
 
 /** Owner-facing copy for the failures a browser can actually reach. */
 const HOSTED_ERROR_PAGE_COPY: Record<string, { title: string; body: string }> = {
+  // A used link may have ended in a yes, so this page does not say that nothing was shared.
   expired_link: {
     body: "This link expired or was already used. Go back to the app and start again.",
-    title: "Nothing was shared",
+    title: "This link no longer works",
   },
   invalid_link: {
     body: "Your server can't accept the link this app sent. Go back to the app and start again. If this keeps happening, tell the people who make the app.",
