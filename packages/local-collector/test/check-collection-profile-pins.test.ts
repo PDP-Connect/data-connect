@@ -34,7 +34,15 @@ test("equal, newer and missing catalogue entries are not outdated", () => {
 });
 
 test("an unreadable version is a data error, never an outdated result", () => {
-  assert.throws(() => checkCollectionProfilePins(["bad"], [pinned("bad", "1.2.3")], [published("bad", "broken")]), /Invalid collection profile release version/);
+  assert.throws(() => checkCollectionProfilePins(["bad"], [pinned("bad", "1.2.3")], [published("bad", "broken")]), /Cannot compare collection profile version "broken"/);
+});
+
+test("a prerelease pin is named, not reported as an unreadable catalogue", async () => {
+  const errors: string[] = [];
+  const exit = await runCollectionProfileCheck(["one"], [pinned("one", "0.3.9-canary.1")], async () => [published("one", "0.3.9")], assert.fail,
+    (line) => errors.push(line));
+  assert.equal(exit, 2);
+  assert.match(errors.join(), /Cannot compare collection profile version "0.3.9-canary.1"/);
 });
 
 test("catalogue failure is exit 2 without an outdated verdict or row", async () => {

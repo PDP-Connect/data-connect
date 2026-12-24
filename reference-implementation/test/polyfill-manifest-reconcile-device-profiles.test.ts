@@ -30,7 +30,7 @@ const TARGET = { connector_id: KEY, connector_instance_id: INSTANCE };
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const digest = `sha256:${"a".repeat(64)}`;
 
-function manifest(key: string, semantics: "append_only" | "mutable_state") {
+function manifest(key: string, semantics: "append_only" | "mutable_state", extraStreams: readonly string[] = []) {
   return withFixtureSourceDeclaration({
     connector_id: key,
     connector_key: key,
@@ -38,11 +38,11 @@ function manifest(key: string, semantics: "append_only" | "mutable_state") {
     manifest_uri: `https://registry.pdpp.dev/connectors/${key}`,
     protocol_version: "0.1.0",
     capabilities: { human_interaction: [] },
-    streams: [{
-      name: "events", primary_key: ["id"], semantics,
+    streams: ["events", ...extraStreams].map((name) => ({
+      name, primary_key: ["id"], semantics,
       schema: { type: "object", required: ["id"], properties: { id: { type: "string" }, amount: { type: "number" } } },
       selection: { fields: true, resources: true },
-    }],
+    })),
     version: semantics === "append_only" ? "1.0.0" : "1.0.1",
   });
 }
@@ -191,4 +191,60 @@ test("a device-only refresh does not recreate a definition removed before manife
   await reconcilePolyfillManifests({ installStore: store, log: (message) => log.push(message) });
   assert.equal(await getConnectorManifest(KEY), null);
   assert.ok(log.some((line) => line.includes("Connector manifest no longer exists")));
+});
+
+type StreamFacts = { name: string; semantics: string };
+const streamFacts = (value: Record<string, unknown> | null) =>
+  ((value?.streams ?? []) as StreamFacts[]).map(({ name, semantics }) => [name, semantics]);
+
+/** Count manifest publications of the refresh. */
+function countWrites(): string[] {
+  const writes: string[] = [];
+  __setRegisterConnectorPhaseHookForTest(async (point, context) => {
+    if (point === "before-manifest-persisted") writes.push(String(context.connectorId));
+  });
+  return writes;
+}
+
+for (const declared of [true, false]) {
+  test(`a kind of record the new local profile no longer lists stays declared (${declared ? "with" : "without"} its own source declaration)`, async (t) => {
+    initDb(":memory:");
+    t.after(() => closeDb());
+    scratch(t);
+    const profile = (...args: Parameters<typeof manifest>) => {
+      const value = manifest(...args) as Record<string, unknown>;
+      if (declared) return value;
+      const { source_declaration: _declaration, ...legacy } = value;
+      return { ...legacy, source: { id: `https://fixtures.pdpp.test/sources/${KEY}` } };
+    };
+    await registerConnector(profile(KEY, "append_only", ["retired"]));
+    pin(KEY, profile(KEY, "mutable_state", ["added"]));
+    const writes = countWrites();
+    const first = await reconcilePolyfillManifests({ deviceProfilesOnly: true });
+    assert.equal(first.updated, 1);
+    const refreshed = await getConnectorManifest(KEY);
+    assert.deepEqual(streamFacts(refreshed), [["events", "mutable_state"], ["added", "mutable_state"], ["retired", "append_only"]]);
+    const declaration = refreshed?.source_declaration as { streams: { name: string }[] };
+    assert.deepEqual(declaration.streams.map(({ name }) => name).sort(), ["added", "events", "retired"]);
+    assert.deepEqual(writes, [KEY]);
+
+    const second = await reconcilePolyfillManifests({ deviceProfilesOnly: true });
+    assert.equal(second.unchanged, 1);
+    assert.deepEqual(writes, [KEY], "the kept stream does not make every start write again");
+  });
+}
+
+test("a stored manifest from a later release is kept", async (t) => {
+  initDb(":memory:");
+  t.after(() => closeDb());
+  scratch(t);
+  await registerConnector({ ...manifest(KEY, "mutable_state"), version: "1.0.10" });
+  pin(KEY, { ...manifest(KEY, "append_only"), version: "1.0.9" });
+  const writes = countWrites();
+  const lines: string[] = [];
+  const summary = await reconcilePolyfillManifests({ deviceProfilesOnly: true, log: (line) => lines.push(line) });
+  assert.equal(summary.skipped, 1);
+  assert.deepEqual(writes, []);
+  assert.equal((await getConnectorManifest(KEY))?.version, "1.0.10");
+  assert.ok(lines.some((line) => line.includes(`kept ${KEY} 1.0.10`)), lines.join("\n"));
 });

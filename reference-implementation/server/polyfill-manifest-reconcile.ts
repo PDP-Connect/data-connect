@@ -19,6 +19,8 @@
  *   - The verified catalog installer also registers each manifest when it
  *     installs it; this pass repairs persisted rows that drifted from the
  *     installed bytes afterwards.
+ *   - `deviceProfilesOnly` limits the pass to those local-device profiles. A
+ *     server that does not reconcile its installs (the desktop app) still runs it.
  *   - `manifestsDir` replaces the installed set with a directory of manifest
  *     JSON files, for tests and one-off operator repairs.
  *   - Comparison is a deep structural equality against the persisted
@@ -61,7 +63,14 @@ import { deleteAllRecordsForConnector } from "./records.ts";
 type GetConnectorManifest = (connectorId: string) => Promise<unknown>;
 type RegisterConnector = (
   manifest: PolyfillManifest,
-  options?: { backfillRetrievalIndexes?: boolean; replaceAcceptedDigest?: boolean; requireExistingManifest?: boolean }
+  options?: {
+    backfillRetrievalIndexes?: boolean;
+    queueDerivedRepair?: boolean;
+    replaceAcceptedDigest?: boolean;
+    requireExistingManifest?: boolean;
+    skipDerivedRepair?: boolean;
+    skipIfAlreadyRegistered?: boolean;
+  }
 ) => Promise<unknown>;
 type DeleteAllRecordsForConnector = (
   connectorId: string,
@@ -143,6 +152,8 @@ export interface ReconcileSummary {
 }
 
 export interface ReconcileOptions {
+  /** Refresh only the stored manifests of connectors that run on the owner's own computers. */
+  deviceProfilesOnly?: boolean;
   enabled?: boolean;
   /** Register shipped unlisted manifests for an explicit UAT deployment. */
   includeUnlisted?: boolean;
@@ -332,7 +343,20 @@ async function applyShippedManifest(
   existingOnly = false
 ): Promise<{ ok: boolean }> {
   try {
-    await registerConnectorTyped(shipped, { backfillRetrievalIndexes: false, replaceAcceptedDigest: true, ...(existingOnly ? { requireExistingManifest: true } : {}) });
+    // A device-only profile queues its record-column and search repair in the manifest transaction, as an install does;
+    // the maintenance sweep works through it, also after a stop.
+    await registerConnectorTyped(
+      shipped,
+      existingOnly
+        ? {
+            queueDerivedRepair: true,
+            replaceAcceptedDigest: true,
+            requireExistingManifest: true,
+            skipDerivedRepair: true,
+            skipIfAlreadyRegistered: true,
+          }
+        : { backfillRetrievalIndexes: false, replaceAcceptedDigest: true }
+    );
     log(`[manifest-reconcile] updated ${connectorId} from ${entryName}`);
     return { ok: true };
   } catch (err) {
@@ -533,6 +557,44 @@ function pinnedOverLoaded(loaded: PolyfillManifest | null): PolyfillManifest | n
   return (typeof connectorId === "string" ? pinnedLocalCollectorManifest(connectorId) : null) ?? loaded;
 }
 
+function streamsOf(value: unknown): { readonly name?: unknown }[] {
+  const streams = (value as { streams?: unknown } | null | undefined)?.streams;
+  return Array.isArray(streams) ? streams : [];
+}
+
+/** `shipped` plus every stream that only `stored` has. */
+function withStoredOnlyStreams<T>(shipped: T, stored: unknown): T {
+  const names = new Set(streamsOf(shipped).map((stream) => stream.name));
+  const kept = streamsOf(stored).filter((stream) => !names.has(stream.name));
+  return kept.length === 0 ? shipped : { ...shipped, streams: [...streamsOf(shipped), ...kept] };
+}
+
+/**
+ * The manifest a device-only refresh stores. A kind of record that the new profile no longer lists stays declared,
+ * because a stream without a declaration cannot be read: the refresh hides nothing that was collected before.
+ */
+function refreshedDeviceManifest(shipped: PolyfillManifest, stored: unknown): PolyfillManifest {
+  const refreshed = withStoredOnlyStreams(shipped, stored);
+  if (refreshed === shipped || !shipped.source_declaration) return refreshed;
+  const storedDeclaration = (stored as { source_declaration?: unknown }).source_declaration;
+  return { ...refreshed, source_declaration: withStoredOnlyStreams(shipped.source_declaration, storedDeclaration) };
+}
+
+const RELEASE_VERSION_RE = /^\d+(?:\.\d+)*$/;
+
+/** True only when both are plain release versions and `left` is the later one. */
+function isLaterRelease(left: unknown, right: unknown): boolean {
+  if (typeof left !== "string" || typeof right !== "string") return false;
+  if (!(RELEASE_VERSION_RE.test(left) && RELEASE_VERSION_RE.test(right))) return false;
+  const a = left.split(".").map(Number);
+  const b = right.split(".").map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const delta = (a[i] ?? 0) - (b[i] ?? 0);
+    if (delta !== 0) return delta > 0;
+  }
+  return false;
+}
+
 async function reconcileEntry(source: ShippedManifestSource, ctx: EntryContext): Promise<EntryDelta> {
   const { entryName } = source;
   let shipped: PolyfillManifest | null;
@@ -585,7 +647,18 @@ async function reconcileEntry(source: ShippedManifestSource, ctx: EntryContext):
     // continues to gate background runs independently.
     return reconcileMissingManifestEntry(loadedEntry.shipped, connectorId, entryName, ctx);
   }
-  const { connectorId: storageId, storedManifest } = normalizeConnectorManifestForStorage(loadedEntry.shipped);
+  let effective = loadedEntry.shipped;
+  if (source.existingOnly) {
+    const storedVersion = (persisted as { version?: unknown }).version;
+    if (isLaterRelease(storedVersion, effective.version)) {
+      ctx.log(
+        `[manifest-reconcile] kept ${connectorId} ${String(storedVersion)}: ${entryName} is the older ${String(effective.version)}`
+      );
+      return { skipped: 1 };
+    }
+    effective = refreshedDeviceManifest(effective, persisted);
+  }
+  const { connectorId: storageId, storedManifest } = normalizeConnectorManifestForStorage(effective);
   if (manifestsEqual(storedManifest, persisted)) {
     if (source.existingOnly) return { unchanged: 1 };
     // Do not restamp a racing replacement, or re-register/repair unchanged data.
@@ -608,7 +681,7 @@ async function reconcileEntry(source: ShippedManifestSource, ctx: EntryContext):
   // seedowner/personal-site, ...). Those records are safe to drop and
   // unsafe to advertise as fresh real data. Spec:
   // openspec/changes/reconcile-invalidates-stale-records/.
-  return reconcileChangedManifestEntry(loadedEntry.shipped, persisted, connectorId, entryName, ctx, source.preserveRecords, source.existingOnly);
+  return reconcileChangedManifestEntry(effective, persisted, connectorId, entryName, ctx, source.preserveRecords, source.existingOnly);
 }
 
 async function directoryManifestSources(
@@ -635,6 +708,48 @@ async function directoryManifestSources(
   };
 }
 
+function localProfileKeys(log: ReconcileLog): string[] {
+  try {
+    return listLocalCollectorProfileKeys();
+  } catch (err) {
+    log(`[manifest-reconcile] local profile pins unavailable: ${errorMessage(err)}`);
+    return [];
+  }
+}
+
+async function storedDeviceProfileKeys(
+  localKeys: readonly string[],
+  installed: ReadonlySet<string>,
+  log: ReconcileLog
+): Promise<string[]> {
+  if (localKeys.length === 0) return [];
+  try {
+    return storedDeviceOnlyProfileKeys(localKeys, new Set(await listInstalledConnectorKeys()), installed);
+  } catch (err) {
+    log(`[manifest-reconcile] stored local profile lookup unavailable: ${errorMessage(err)}`);
+    return [];
+  }
+}
+
+function deviceProfileSources(keys: readonly string[], log: ReconcileLog): ShippedManifestSource[] {
+  return keys.map((key) => ({
+    entryName: `local profile ${key}`,
+    existingOnly: true,
+    preserveRecords: true,
+    load: () => {
+      const profile = readPinnedLocalCollectorManifest(key);
+      if (profile.kind === "verified") return Promise.resolve(profile.manifest);
+      log(`[manifest-reconcile] skipping invalid local profile ${key}: ${profile.kind === "invalid_pin" ? profile.reasonCategory : "pin_missing"}`);
+      return Promise.resolve(null);
+    },
+  }));
+}
+
+/** Every stored local-device profile, installed or not: this pass runs where the installed set is not reconciled. */
+async function deviceManifestSources(log: ReconcileLog): Promise<{ entries: ShippedManifestSource[] }> {
+  return { entries: deviceProfileSources(await storedDeviceProfileKeys(localProfileKeys(log), new Set(), log), log) };
+}
+
 async function installedManifestSources(
   store: ConnectorInstallStore,
   log: ReconcileLog
@@ -646,24 +761,11 @@ async function installedManifestSources(
     log(`[manifest-reconcile] connector install store unavailable: ${errorMessage(err)}`);
     return { disabled_reason: "install_store_unavailable" };
   }
-  let localKeys: string[] = [];
-  try {
-    localKeys = listLocalCollectorProfileKeys();
-  } catch (err) {
-    log(`[manifest-reconcile] local profile pins unavailable: ${errorMessage(err)}`);
-  }
+  const localKeys = localProfileKeys(log);
   const keyOf = (id: string) => canonicalConnectorKey(id) ?? id;
   const local = new Set(localKeys);
   const installed = new Set(listed.verified.map((record) => keyOf(record.connectorId)));
-  let stored = new Set<string>();
-  if (localKeys.length > 0) {
-    try {
-      stored = new Set(await listInstalledConnectorKeys());
-    } catch (err) {
-      log(`[manifest-reconcile] stored local profile lookup unavailable: ${errorMessage(err)}`);
-    }
-  }
-  const localOnly = new Set(storedDeviceOnlyProfileKeys(localKeys, stored, installed));
+  const localOnly = new Set(await storedDeviceProfileKeys(localKeys, installed, log));
   // A verified installed connector retains the existing registration behavior.
   // It already prefers a local pin, so it must not appear a second time.
   const verified = listed.verified.map((record) => ({
@@ -684,18 +786,7 @@ async function installedManifestSources(
       },
     }];
   });
-  const deviceOnly = [...localOnly].map((key): ShippedManifestSource => ({
-    entryName: `local profile ${key}`,
-    existingOnly: true,
-    preserveRecords: true,
-    load: () => {
-      const profile = readPinnedLocalCollectorManifest(key);
-      if (profile.kind === "verified") return Promise.resolve(profile.manifest);
-      log(`[manifest-reconcile] skipping invalid local profile ${key}: ${profile.kind === "invalid_pin" ? profile.reasonCategory : "pin_missing"}`);
-      return Promise.resolve(null);
-    },
-  }));
-  return { entries: [...verified, ...invalid, ...deviceOnly] };
+  return { entries: [...verified, ...invalid, ...deviceProfileSources([...localOnly], log)] };
 }
 
 /**
@@ -704,6 +795,7 @@ async function installedManifestSources(
  */
 export async function reconcilePolyfillManifests(opts: ReconcileOptions = {}): Promise<ReconcileSummary> {
   const {
+    deviceProfilesOnly = false,
     enabled = true,
     includeUnlisted = false,
     installStore,
@@ -722,14 +814,21 @@ export async function reconcilePolyfillManifests(opts: ReconcileOptions = {}): P
     return { ...EMPTY_SUMMARY, disabled_reason: "env_skip" };
   }
 
-  const sources = manifestsDir
-    ? await directoryManifestSources(manifestsDir, log)
-    : await installedManifestSources(installStore ?? createConnectorInstallStore(), log);
+  let sources: { entries: ShippedManifestSource[] } | { disabled_reason: string };
+  if (deviceProfilesOnly) {
+    sources = await deviceManifestSources(log);
+  } else if (manifestsDir) {
+    sources = await directoryManifestSources(manifestsDir, log);
+  } else {
+    sources = await installedManifestSources(installStore ?? createConnectorInstallStore(), log);
+  }
   if ("disabled_reason" in sources) {
     return { ...EMPTY_SUMMARY, disabled_reason: sources.disabled_reason };
   }
 
-  const referenceFixtureFingerprints = await loadReferenceFixtureFingerprints(referenceFixturesDir);
+  const referenceFixtureFingerprints = deviceProfilesOnly
+    ? new Map<string, ManifestFingerprint>()
+    : await loadReferenceFixtureFingerprints(referenceFixturesDir);
   const ctx: EntryContext = { includeUnlisted, log, referenceFixtureFingerprints };
   const summary: ReconcileSummary = { ...EMPTY_SUMMARY };
 

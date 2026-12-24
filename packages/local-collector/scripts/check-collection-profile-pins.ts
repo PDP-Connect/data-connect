@@ -21,9 +21,10 @@ export interface ProfileCheck {
 
 /** The catalogue and the generated pins use numeric, dotted release versions. */
 function versionParts(version: string): number[] {
-  if (!/^\d+(?:\.\d+)*$/.test(version)) throw new Error("Invalid collection profile release version");
-  const parts = version.split(".").map(Number);
-  if (!parts.every(Number.isSafeInteger)) throw new Error("Invalid collection profile release version");
+  const parts = /^\d+(?:\.\d+)*$/.test(version) ? version.split(".").map(Number) : [];
+  if (parts.length === 0 || !parts.every(Number.isSafeInteger)) {
+    throw new Error(`Cannot compare collection profile version ${JSON.stringify(version)}: only released versions (1.2.3) can be compared.`);
+  }
   return parts;
 }
 
@@ -72,11 +73,18 @@ export async function runCollectionProfileCheck(
   print: (line: string) => void,
   printError: (line: string) => void
 ): Promise<0 | 1 | 2> {
-  let result: ReturnType<typeof checkCollectionProfilePins>;
+  let catalogue: readonly PublishedProfile[];
   try {
-    result = checkCollectionProfilePins(keys, pins, await readCatalogue());
+    catalogue = await readCatalogue();
   } catch {
     printError("Could not read the published collection profile catalogue.");
+    return 2;
+  }
+  let result: ReturnType<typeof checkCollectionProfilePins>;
+  try {
+    result = checkCollectionProfilePins(keys, pins, catalogue);
+  } catch (error) {
+    printError(error instanceof Error ? error.message : String(error));
     return 2;
   }
   for (const row of result.rows) {

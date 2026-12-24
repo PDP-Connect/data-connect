@@ -20,6 +20,9 @@
  * change except for the retired coverage diagnostics stream: the connection
  * id, the checkpoint and the records survive.
  *
+ * The last test starts a server the way the desktop app does and leaves the
+ * registration to that start.
+ *
  * `fixtures/collector-profile-upgrade/<key>-<version>.json` is the verbatim
  * profile the previous pin shipped. Only the device-side process is simulated;
  * enrollment, registration, ingest, state and the health projection are the
@@ -28,12 +31,13 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { registerConnector } from "../server/auth.ts";
+import { getConnectorManifest, registerConnector } from "../server/auth.ts";
 import { COLLECTOR_PROTOCOL_VERSION } from "../server/collector-protocol.ts";
 import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { getDb } from "../server/db.ts";
@@ -42,7 +46,7 @@ import { readLocalCollectorProfile } from "../server/local-collector-profiles.ts
 import { putSyncState } from "../server/records.ts";
 import { listConnectorSummaries } from "../server/ref-control.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
-import { fetchJson, type TestServer } from "./helpers/legacy-upgrade.ts";
+import { fetchJson, issueOwnerToken, type TestServer } from "./helpers/legacy-upgrade.ts";
 import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
@@ -325,3 +329,64 @@ for (const { id, previous: previousFile } of OTHER_REPINNED) {
     }
   });
 }
+
+test("a restarted server that reconciles no installs, as in the desktop app, takes over the built-in profile and hides nothing", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-device-profile-restart-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  // Neither the option nor the environment switches reconciliation on or off, and the path is not a deployment's.
+  assert.equal(process.env.PDPP_RECONCILE_POLYFILL_MANIFESTS, undefined);
+  const start = () =>
+    startServer({ asPort: 0, dbPath: join(dir, "pdpp.sqlite"), quiet: true, rsPort: 0 }) as Promise<TestServer>;
+  const previous = readProfile("claude-code-0.3.0.json");
+  const current = readLocalCollectorProfile(CONNECTOR_ID);
+  assert.ok(current);
+  const retired = "coverage_diagnostics";
+  const names = (profile: Record<string, unknown>) =>
+    (profile.streams as { name: string }[]).map((stream) => stream.name);
+  assert.ok(names(previous).includes(retired) && !names(current).includes(retired));
+
+  let server = await start();
+  let connectionId = "";
+  try {
+    const asUrl = `http://localhost:${server.asPort}`;
+    const code = await postJson(`${asUrl}/_ref/device-exporters/enrollment-codes`, {
+      connector_id: CONNECTOR_ID,
+      local_binding_name: "laptop",
+    });
+    const enrolled = await postJson(
+      `${asUrl}/_ref/device-exporters/enroll`,
+      { enrollment_code: code.body.enrollment_code },
+      PROTOCOL_HEADERS
+    );
+    assert.equal(enrolled.status, 201, JSON.stringify(enrolled.body));
+    const device = enrolled.body as Device;
+    connectionId = device.connector_instance_id;
+    await register(CONNECTOR_ID, previous);
+    const stored = await push(asUrl, device, CONNECTOR_ID, [
+      emitted("sessions", "s1", { id: "s1" }),
+      minimalRecord(previous, retired, "d1"),
+    ]);
+    assert.equal(stored.status, 201, JSON.stringify(stored.body));
+  } finally {
+    await closeTestServer(server);
+  }
+
+  server = await start();
+  try {
+    await server.manifestReconciliationDone;
+    const manifest = await getConnectorManifest(CONNECTOR_ID);
+    assert.equal(manifest?.version, current.version, "the start replaced the previous profile");
+    assert.deepEqual(names(manifest as Record<string, unknown>), [...names(current), retired]);
+    const authorization = `Bearer ${await issueOwnerToken(`http://localhost:${server.asPort}`)}`;
+    for (const [stream, key] of [["sessions", "s1"], [retired, "d1"]] as const) {
+      const read = await fetchJson(
+        `http://localhost:${server.rsPort}/v1/streams/${stream}/records?connection_id=${connectionId}`,
+        { headers: { Authorization: authorization } }
+      );
+      assert.equal(read.status, 200, `${stream}: ${JSON.stringify(read.body)}`);
+      assert.deepEqual(read.body.data.map((record: { id: string }) => record.id), [key]);
+    }
+  } finally {
+    await closeTestServer(server);
+  }
+});

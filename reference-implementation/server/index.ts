@@ -1757,20 +1757,23 @@ function scheduleRetrievalStartupBackfill({
 }
 
 function schedulePolyfillManifestReconciliation({
+  deviceProfilesOnly = false,
   enabled,
   logger,
   manifestsDir,
   reconcile = reconcilePolyfillManifests,
 }: {
+  deviceProfilesOnly?: boolean;
   enabled: boolean;
   logger: LoggerLike;
   manifestsDir?: string;
   reconcile?: typeof reconcilePolyfillManifests;
 }): Promise<void> {
-  logger.info({ enabled }, "polyfill manifest reconciliation scheduled after AS/RS listen");
+  logger.info({ deviceProfilesOnly, enabled }, "polyfill manifest reconciliation scheduled after AS/RS listen");
   return new Promise((resolve) => setImmediate(resolve))
     .then(async () => {
       const summary = await reconcile({
+        deviceProfilesOnly,
         enabled,
         includeUnlisted: process.env.PDPP_EXPOSE_UNPROVEN_CONNECTORS_UAT === "1",
         log: (msg) => logger.info(msg),
@@ -9923,6 +9926,9 @@ async function startServerOwned(
   // manifests and trigger record/index work; it is correctness maintenance,
   // not required schema bootstrap or listener readiness.
   let reconcilePolyfillManifestsEnabled = false;
+  // A server that nobody switched off, such as the desktop app, still refreshes the manifests of connectors that run on
+  // the owner's own computers: nothing else replaces them after an update.
+  let reconcileDeviceProfilesOnly = false;
   if (!nativeConfig?.nativeManifest) {
     const resolvedDbPath = opts.dbPath || DB_PATH;
     const envToggle = process.env.PDPP_RECONCILE_POLYFILL_MANIFESTS;
@@ -9939,6 +9945,8 @@ async function startServerOwned(
           ? defaultEnabled
           : envEnabled
         : !!opts.reconcilePolyfillManifests;
+    reconcileDeviceProfilesOnly =
+      !reconcilePolyfillManifestsEnabled && opts.reconcilePolyfillManifests === undefined && envEnabled === undefined;
   }
 
   // Semantic retrieval experimental extension — configure the embedding
@@ -10864,12 +10872,13 @@ async function startServerOwned(
   // for this step so a manifest correction cannot race an index rebuild using
   // the previous declaration.
   // Then date the records an update renamed. This is the one start-up call, and it runs whether or not manifests are
-  // reconciled: the desktop app reconciles none, and an install there may have stopped before it marked.
+  // reconciled: the desktop app reconciles no installs, and an install there may have stopped before it marked.
   const manifestReconciliationDone = (
     nativeConfig?.nativeManifest
       ? Promise.resolve()
       : schedulePolyfillManifestReconciliation({
-          enabled: reconcilePolyfillManifestsEnabled,
+          deviceProfilesOnly: reconcileDeviceProfilesOnly,
+          enabled: reconcilePolyfillManifestsEnabled || reconcileDeviceProfilesOnly,
           logger,
           ...(opts.polyfillManifestsDir === undefined ? {} : { manifestsDir: opts.polyfillManifestsDir }),
           ...(opts.reconcilePolyfillManifestsImpl === undefined
