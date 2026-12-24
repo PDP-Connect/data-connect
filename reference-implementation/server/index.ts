@@ -647,6 +647,7 @@ import { mountRefRunStatus } from "./routes/ref-run-status.ts";
 import { mountRefGrants, mountRefRuns, mountRefTraces } from "./routes/ref-spine-correlations.ts";
 import { mountRefAppHistory } from "./routes/ref-app-history.ts";
 import { mountRefLifecycleTokenDisable } from "./routes/ref-lifecycle-token-disable.ts";
+import { readHistoryUpgradeState, upgradeHistoryTokenNames } from "./stores/history-token-upgrade-store.ts";
 import { disableLifecycleTokenForOwner, disableLifecycleTokensOfGrant, readOwnerGrantLifecycles } from "./stores/grant-lifecycle-storage.ts";
 import { mountRefSyncHistory } from "./routes/ref-sync-history.ts";
 import { mountRefAccessEndings } from "./routes/ref-access-endings.ts";
@@ -6249,6 +6250,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           getConnectorManifest: (connectorId: string) => getConnectorManifest(connectorId),
           getDb: () => getDb(),
           getDiskHeadroom: () => probeDiskHeadroom(opts.dbPath || DB_PATH),
+          getHistoryUpgradeState: () => readHistoryUpgradeState(),
           getLexicalBackendPosture: () => getPostgresLexicalBackendState(),
           getLexicalBackfillProgress: () => getLexicalIndexBackfillProgress(),
           getPostgresDerivedIndexMaintenanceReceipt: () => getLastPostgresDerivedIndexMaintenanceReceipt(),
@@ -10907,6 +10909,15 @@ async function startServerOwned(
         })
       : Promise.resolve();
 
+  // History that an older version wrote is updated in batches after listen. Tracked with the pairwise work, because that
+  // handle is what every way of closing this server waits for before it closes storage.
+  const historyUpgradeDone = pairwiseShutdown.track(
+    upgradeHistoryTokenNames({
+      log: { info: (message) => logger.info(message), warn: (message) => logger.warn(message) },
+      signal: pairwiseShutdown.signal,
+    })
+  );
+
   // Manifest reconciliation is optional maintenance, not a listener gate.
   // Start it only after both protocol listeners bind. Retrieval backfill waits
   // for this step so a manifest correction cannot race an index rebuild using
@@ -11374,6 +11385,8 @@ async function startServerOwned(
     // write outlasts `timeoutMs`; storage must not be closed under it. See `closeStartedServerStorage`.
     drainPairwiseBackfill: (timeoutMs: number) => pairwiseShutdown.drain(timeoutMs),
     asServer,
+    // Settles when the history of older versions is updated, or when shutdown stops that work.
+    historyUpgradeDone,
     // Exposed for the CLI entrypoint and for callers that need to await
     // in-flight `runConnector` promises (`drainActiveRuns`, the watchdog,
     // `awaitRun`).

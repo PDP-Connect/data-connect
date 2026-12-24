@@ -83,6 +83,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Puts older rows into a finished schema and opens it again; the row upgrades are the subject, not schema bootstrap.
   "test/grant-required-fields-upgrade.test.ts",
   "test/stored-access-tokens.test.ts",
+  "test/history-token-upgrade.test.ts",
   // Uses Postgres as a fixture for process-kill recovery of revocation cascades, not as the subject of schema bootstrap.
   "test/auth-revocation-atomicity.test.ts",
   // Uses Postgres as a fixture for grant end-date enforcement over refresh and introspection, not as the subject of schema bootstrap.

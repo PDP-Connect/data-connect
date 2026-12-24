@@ -826,6 +826,14 @@ export function __setPostgresPoolForTest(fake: PgPool | null): void {
   pool = fake;
 }
 
+/** For background work that needs a connection of its own, outside the pools. */
+export function getPostgresDatabaseUrl(): string {
+  if (!activeDatabaseUrl) {
+    throw new Error("Postgres storage has not been initialized.");
+  }
+  return activeDatabaseUrl;
+}
+
 export function getPostgresPool(): PgPool {
   if (!pool) {
     throw new Error("Postgres storage has not been initialized.");

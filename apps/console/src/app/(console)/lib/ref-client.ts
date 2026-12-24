@@ -2432,6 +2432,9 @@ export interface DeploymentDiagnostics {
   };
   // Whether the server asks for a sign-in, however its password is kept. Optional so a server that omits it still parses.
   owner_sign_in_required?: boolean | null;
+  // The update of history that older versions wrote, which runs after start-up. Null when there was none to update.
+  // Optional so a server that omits it still parses.
+  history_upgrade?: { state: "running"; percent: number } | { state: "done"; completed_at: string | null } | null;
   // Ordered filesystem entries: data dir first, Postgres data mount second
   // (when a distinct volume). Empty array when all probes failed or no probes
   // ran. mount_label is set when more than one distinct FS is reported
