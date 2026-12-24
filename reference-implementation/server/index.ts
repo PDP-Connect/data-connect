@@ -2005,13 +2005,18 @@ async function ensureReferenceConnectorCatalogEntry(
     // and on any manifest (re)registration. See
     // decouple-device-enrollment-from-ingest-writer-admission design D1.
     const pinned = localCollectorResult.manifest;
-    const stored = await getReadableConnectorManifest(pinned.connector_id);
-    if (storedProfileIsLater(pinned, stored)) return;
-    await registerConnector(deviceProfileOverStored(pinned, stored), {
-      backfillRetrievalIndexes: false,
-      // The server's own shipped manifest: a trusted publication, so it may
-      // supersede the accepted content recorded for its version.
-      replaceAcceptedDigest: true,
+    // The write depends on what is stored, so it takes the lock that installs
+    // hold. Otherwise an install that finishes between the read and the write
+    // would lose the streams it added.
+    await withConnectorLifecycleLock(connectorLifecycleDataDir(), String(pinned.connector_id), async () => {
+      const stored = await getReadableConnectorManifest(pinned.connector_id);
+      if (storedProfileIsLater(pinned, stored)) return;
+      await registerConnector(deviceProfileOverStored(pinned, stored), {
+        backfillRetrievalIndexes: false,
+        // The server's own shipped manifest: a trusted publication, so it may
+        // supersede the accepted content recorded for its version.
+        replaceAcceptedDigest: true,
+      });
     });
     return;
   }

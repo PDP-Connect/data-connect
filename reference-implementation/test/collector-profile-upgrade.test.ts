@@ -35,10 +35,12 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { getConnectorManifest, registerConnector } from "../server/auth.ts";
 import { COLLECTOR_PROTOCOL_VERSION } from "../server/collector-protocol.ts";
+import { connectorLifecycleDataDir, withConnectorLifecycleLock } from "../server/connector-lifecycle-lock.ts";
 import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
@@ -403,6 +405,14 @@ test("a restarted server that reconciles no installs, as in the desktop app, tak
     await register(CONNECTOR_ID, { ...current, version: "999.0.0" });
     await enroll(asUrl, "third-computer");
     assert.equal((await getConnectorManifest(CONNECTOR_ID))?.version, "999.0.0");
+
+    // Pairing reads what is stored and then writes, so it waits for an install of the same connector.
+    let pairing: Promise<unknown> = Promise.resolve();
+    await withConnectorLifecycleLock(connectorLifecycleDataDir(), CONNECTOR_ID, async () => {
+      pairing = enroll(asUrl, "fourth-computer").then(() => "paired");
+      assert.equal(await Promise.race([pairing, delay(500, "waiting")]), "waiting");
+    });
+    assert.equal(await pairing, "paired");
   } finally {
     await closeTestServer(server);
   }
