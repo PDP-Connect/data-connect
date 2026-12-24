@@ -25,5 +25,5 @@
   "devDependencies": {
     "@yao-pkg/pkg": "^6.27.0"
   },
-  "packageManager": "pnpm@12.26.0"
+  "packageManager": "pnpm@12.30.1"
 }
