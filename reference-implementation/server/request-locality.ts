@@ -11,6 +11,13 @@ import { isThisDeviceHost } from "./this-device-host.ts"
  */
 export const FOR_REMOTE_REQUEST_HEADER = "x-pdpp-for-remote-request"
 
+/**
+ * Set by the console on every request it passes on: the chain of client
+ * addresses it was given, as given. Read only by the sign-in limit, where it can
+ * add a limit and never lift one.
+ */
+export const CLIENT_ADDRESSES_HEADER = "x-pdpp-client-addresses"
+
 /** Where `evaluateReachabilityRequest` (reachability-contract.ts) hangs its answers on a request. */
 export const REACHABILITY_REQUEST_CONTEXT = Symbol.for("pdpp.reachability.request-context")
 

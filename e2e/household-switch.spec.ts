@@ -325,6 +325,11 @@ async function signOutFromConsole(page: Page) {
   await expect(async () => {
     if (!(await signOut.isVisible()))
       await page.locator('details:visible:has(form[action="/owner/logout"]) > summary').click({ timeout: 2000 })
+    // Before the page's code is attached, the browser posts the plain form itself: the session ends, but the other open
+    // tabs are not told. This test is about those tabs, so it waits for the code.
+    expect(
+      await signOut.evaluate(button => Object.keys(button).some(key => key.startsWith("__reactProps$")), null, { timeout: 2000 })
+    ).toBe(true)
     await signOut.click({ timeout: 2000 })
   }).toPass({ timeout: 30_000 })
   await page.waitForURL(/owner\/login/)
@@ -510,7 +515,7 @@ test("one household browser switches from A to B without retaining A's data or a
   await pageA.goForward({ waitUntil: "networkidle" })
   await assertCurrentPrivateView(pageA, "b mailbox")
   await originalAllow.click()
-  await expect(approvalPage.getByRole("heading", { level: 1 })).toContainText(/no longer|nothing was shared/i)
+  await expect(approvalPage.getByRole("heading", { level: 1 })).toContainText(/expired or was already answered/i)
   expect(new URL(approvalPage.url()).pathname).toBe("/consent")
 
   const approvalB = await context.newPage()

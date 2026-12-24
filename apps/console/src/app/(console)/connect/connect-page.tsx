@@ -16,7 +16,7 @@ import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.ts
 import { Button, buttonClass } from "../components/button.tsx";
 import { approvalIdentity, approvalLabels, saysItIs } from "@pdpp/display";
 import { appSecondLine } from "../apps/app-rows.tsx";
-import { appIdentityLine, RETURNS_TO_THIS_COMPUTER, knownAppPlace } from "../apps/app-access-words.ts";
+import { appIdentityLine, MORE_REQUESTS, RETURNS_TO_THIS_COMPUTER, knownAppPlace } from "../apps/app-access-words.ts";
 import { FailureNotice } from "../components/failure-notice.tsx";
 import { TRY_AGAIN_LABEL, TryAgainLink } from "../components/try-again.tsx";
 import { askSentence, keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
@@ -191,7 +191,7 @@ export function ConnectView({
           </div>
         );
       })}
-      {moreApprovals > 0 ? <Row name={`${formatCount(moreApprovals, language)} more requests`} href="/apps" /> : null}
+      {moreApprovals > 0 ? <Row name={countWords(moreApprovals, MORE_REQUESTS, language)} href="/apps" /> : null}
     </>
   );
   const [approvedApp] = approvedApps;
@@ -350,10 +350,13 @@ export function ConnectView({
           {explainLoopback ? (
             <>
               <p className="rr-g-second">{assistant.name} runs on the internet. It cannot reach an address that works only on this computer.</p>
-              <p className="rr-g-second">To use {assistant.name}, give this server an address the internet can reach. The server setup guide shows how.{askSentence("admin") ? ` ${askSentence("admin")}` : ""}</p>
+              <p className="rr-g-second">To use {assistant.name}, give this server a public address that starts with https://. The server setup guide shows how.{askSentence("admin") ? ` ${askSentence("admin")}` : ""}</p>
             </>
           ) : null}
           {unknownServer ? <p className="rr-g-second">{SERVER_ADDRESS_UNCHECKED}</p> : null}
+          {unknownServer && assistant.runsOn === "internet" ? (
+            <p className="rr-g-second">{assistant.name} runs on the internet, so it needs a public address that starts with https://.</p>
+          ) : null}
           {!remoteAccess || explainLoopback ? (
             <RowGroup note={explainLoopback || unknownServer ? undefined : askSentence("admin") || undefined}>
               <Row external href={keyStorageSetupGuide} name="Server setup guide" />

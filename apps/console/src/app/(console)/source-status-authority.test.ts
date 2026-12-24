@@ -66,6 +66,7 @@ test("Home, data sources, and data source pages use the shared status wording", 
   assert.match(sources, /import \{ SourceRowStatus \} from "\.\/source-row-status\.tsx"/);
   assert.deepEqual(importedNames(sourcesModel, "\\.\\.\\/lib\\/source-status-words\\.ts"), [
     "ENTER_THE_CODE",
+    "FINISH_THE_STEP",
     "SourceStatusWords",
     "manifestCredentialKind",
     "manualStartWithheld",

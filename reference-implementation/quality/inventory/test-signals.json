@@ -686,10 +686,9 @@
       },
       {
         "file": "server/manual-upload-limits.ts",
-        "exports": 2,
+        "exports": 1,
         "unreferenced": [
-          "manualUploadMaxBytes",
-          "manualUploadMaxBytesAsNextBodySizeString"
+          "manualUploadMaxBytes"
         ],
         "by_name_only": true
       },

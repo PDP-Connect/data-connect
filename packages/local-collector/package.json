@@ -48,6 +48,7 @@
     "prepack": "pnpm run build",
     "pack-install-run": "node --import tsx scripts/pack-install-run.ts",
     "pin:collection-profiles": "tsx scripts/pin-collection-profiles.ts",
+    "check:collection-profiles": "tsx scripts/pin-collection-profiles.ts --check",
     "test": "tsx scripts/run-tests.ts",
     "validate:package": "tsx scripts/validate-package.ts",
     "verify": "pnpm test && pnpm run validate:package && pnpm run pack-install-run"
@@ -68,7 +69,7 @@
     "tsx": "^4.23.15"
   },
   "engines": {
-    "node": ">=22.14.0"
+    "node": ">=22.15.0"
   },
   "publishConfig": {
     "access": "public",

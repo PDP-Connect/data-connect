@@ -117,7 +117,7 @@ import { parsePageOrder, rejectListOnlyParamsForChangesFeed, validateCountKind, 
 import { normalizeProjectionFields } from "../../operations/read-projection.ts";
 import { SYNTAX_BEFORE_GRANT_LOCAL } from "../syntax-before-grant.ts";
 import { isClientEventToken, openClientEventToken } from "../client-event-tokens.ts";
-import { listLiveGrantedSchemaSources, listOwnerStreamInstanceIds } from "../connector-schema-builder.ts";
+import { listLiveGrantedSchemaSources, listOwnerStreamInstanceIds, withOwnerSemanticFields } from "../connector-schema-builder.ts";
 import { grantReadScope, type RsFreshnessEntry, readRsFreshness } from "../rs-freshness.ts";
 import { rejectExpandWithChangesFeed } from "../record-expand-helpers.ts";
 import { filteredChangesFeedError, rejectUnsupportedClientQuery } from "../record-filters.ts";
@@ -2693,12 +2693,13 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
             const manifestStream = manifest.streams?.find((s) => s.name === name);
             const streamGrant =
               tokenInfo.pdpp_token_kind === "client" ? tokenInfo.grant?.streams?.find((s) => s.name === name) : null;
+            const person = personScopeFromBearer(tokenInfo);
             if (streamGrant?.instance_ids?.length) {
               // The reply names the stream's instances: one whose connection was deleted refuses it, as a record read does.
               await ctx.resolveReadRequestBindings({
                 grant: tokenInfo.grant ?? null,
                 ownerRead: false,
-                person: personScopeFromBearer(tokenInfo),
+                person,
                 requestParams: req.query as Record<string, unknown>,
                 storageBinding,
                 streamName: name,
@@ -2714,7 +2715,11 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
             const entry = ctx.buildStreamMetadataEntry({
               freshness,
               grantStreams: tokenInfo.grant?.streams || [],
-              manifestStream,
+              // An app's answer here names no search fields (projectClientStreamMetadata); GET /v1/schema does.
+              manifestStream:
+                manifestStream && tokenInfo.pdpp_token_kind === "owner"
+                  ? await withOwnerSemanticFields(manifestStream, { person, storageBinding })
+                  : manifestStream,
               manifestStreamNames: new Set(
                 (manifest.streams || [])
                   .map((s: ManifestStreamLike) => s.name)

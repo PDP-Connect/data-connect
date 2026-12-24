@@ -76,6 +76,12 @@ interface ConnectorInstance {
 }
 
 interface ConnectorInstanceStore {
+  clearTombstoneByBinding: (input: {
+    connectorId: string;
+    ownerSubjectId: string;
+    sourceBindingKey: string;
+    sourceKind: string;
+  }) => Promise<boolean> | boolean;
   getByBinding: (input: {
     ownerSubjectId: string;
     connectorId: string;
@@ -87,6 +93,10 @@ interface ConnectorInstanceStore {
     connectorId: string,
     options?: { limit?: number }
   ) => Promise<ConnectorInstance[]> | ConnectorInstance[];
+  updateStatus: (
+    connectorInstanceId: string,
+    options: { revokedAt?: string | null; status: string; updatedAt: string }
+  ) => Promise<ConnectorInstance | null> | ConnectorInstance | null;
   upsert: (record: {
     ownerSubjectId: string;
     connectorId: string;
@@ -338,6 +348,7 @@ async function emitDraftAudit(
     error?: unknown;
     outcome: "succeeded" | "failed";
     ownerSubjectId?: string | null;
+    reactivated?: boolean;
   }
 ): Promise<void> {
   const trace = buildAuditTrace(ctx, res);
@@ -352,6 +363,7 @@ async function emitDraftAudit(
       credential_kind: args.credentialKind ?? null,
       operation: "create_static_secret_draft_connection",
       outcome: args.outcome,
+      ...(args.reactivated ? { reactivated: true } : {}),
       ...(args.error
         ? {
             error: {
@@ -372,7 +384,7 @@ async function emitDraftAudit(
   });
 }
 
-function createDraftConnection(
+async function createDraftConnection(
   ctx: MountRefStaticSecretDraftConnectionContext,
   input: {
     connectorId: string;
@@ -382,7 +394,7 @@ function createDraftConnection(
     setupFields: Record<string, string>;
     ownerSubjectId: string;
   }
-): { displayName: string; instance: ReturnType<ConnectorInstanceStore["upsert"]> } {
+): Promise<{ displayName: string; instance: ConnectorInstance }> {
   const now = ctx.now ? ctx.now() : new Date().toISOString();
   const store = ctx.createRequestConnectorInstanceStore();
   const idValue = staticSecretSetupIdentity(input.captureSetup.fields, input.setupFields);
@@ -394,7 +406,14 @@ function createDraftConnection(
     ? `${displayNameForConnector(input.connectorId, input.manifest)} · ${idValue}`
     : displayNameForConnector(input.connectorId, input.manifest);
   const displayName = input.displayName ?? fallbackDisplayName;
-  const instance = store.upsert({
+  // The owner asks for this account by hand, which is what the mark a deletion leaves waits for.
+  await store.clearTombstoneByBinding({
+    connectorId: input.connectorId,
+    ownerSubjectId: input.ownerSubjectId,
+    sourceBindingKey,
+    sourceKind: "account",
+  });
+  const instance = await store.upsert({
     connectorId: input.connectorId,
     createdAt: now,
     displayName,
@@ -524,11 +543,12 @@ export function mountRefStaticSecretDraftConnection(
         let displayName: string;
         let instance: ConnectorInstance;
         let created = false;
+        let reactivated = false;
         if (existingIdentity) {
           instance = existingIdentity;
           displayName = existingIdentity.displayName ?? displayNameForConnector(connectorId, manifest);
         } else {
-          const createdDraft = createDraftConnection(ctx, {
+          const createdDraft = await createDraftConnection(ctx, {
             captureSetup,
             connectorId,
             displayName: requestedDisplayName,
@@ -537,9 +557,21 @@ export function mountRefStaticSecretDraftConnection(
             setupFields,
           });
           const { displayName: createdDisplayName, instance: createdInstance } = createdDraft;
-          instance = await createdInstance;
-          displayName = createdDisplayName;
-          created = true;
+          instance = createdInstance;
+          // The store never turns a source that has left set-up back into a draft: it returns that source as it is.
+          created = instance.status === "draft";
+          displayName = created ? createdDisplayName : (instance.displayName ?? createdDisplayName);
+          if (instance.status === "revoked") {
+            // Adding a disconnected account again is how the owner connects it again. Its old credential stays
+            // revoked, so nothing can sync until the capture that follows stores new sign-in details.
+            instance =
+              (await ctx.createRequestConnectorInstanceStore().updateStatus(instance.connectorInstanceId, {
+                revokedAt: null,
+                status: "active",
+                updatedAt: ctx.now ? ctx.now() : new Date().toISOString(),
+              })) ?? instance;
+            reactivated = true;
+          }
         }
 
         await emitDraftAudit(ctx, req, res, {
@@ -548,6 +580,7 @@ export function mountRefStaticSecretDraftConnection(
           credentialKind,
           outcome: "succeeded",
           ownerSubjectId,
+          reactivated,
         });
 
         res.status(created ? 201 : 200).json({
@@ -560,7 +593,11 @@ export function mountRefStaticSecretDraftConnection(
             kind: "capture_static_secret_credential",
             method: "POST",
             reason:
-              "Capture the provider static secret onto this draft from the owner session. The connection stays invisible until its first successful ingest.",
+              instance.status === "draft"
+                ? "Capture the provider static secret onto this draft from the owner session. The connection stays invisible until its first successful ingest."
+                : reactivated
+                  ? "Capture the provider static secret onto this existing connection from the owner session. It is connected again with its records, and nothing syncs until the new sign-in is stored."
+                  : "Capture the provider static secret onto this existing connection from the owner session. It keeps its records and its status until then.",
             url: `/_ref/connections/${encodeURIComponent(instance.connectorInstanceId)}/static-secret-credential`,
           },
           object: "static_secret_draft_connection",

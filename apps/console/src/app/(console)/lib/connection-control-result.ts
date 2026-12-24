@@ -44,6 +44,8 @@ import { describeError } from "./describe-error.ts";
  *     - `200` → `deleted`
  *     - `409 connection_run_active` → `run_active` (a run is in flight; stop it
  *       first — delete refuses to erase a running collection)
+ *     - `409 connection_has_records` → `has_records` (asked to delete it only
+ *       if empty, and it holds records; nothing was erased)
  *     - `409 default_account_delete_unsupported` → `default_account` (a
  *       default-account binding would silently re-materialize; revoke instead)
  *     - `404 connector_instance_not_found` → `not_found` (unknown / already
@@ -164,7 +166,7 @@ export interface ResumeConnectionResult {
   status: ResumeConnectionOutcome;
 }
 
-export type DeleteConnectionOutcome = "deleted" | "run_active" | "default_account" | "not_found";
+export type DeleteConnectionOutcome = "deleted" | "has_records" | "run_active" | "default_account" | "not_found";
 
 export interface DeleteConnectionResult {
   /** The in-flight run that blocked the delete, present only on `run_active`. */
@@ -276,6 +278,9 @@ export function classifyDeleteConnectionResponse(
   if (status === 409 && errorCode === "connection_run_active") {
     const activeRunId = (body as { error?: { active_run_id?: unknown } } | null)?.error?.active_run_id;
     return { status: "run_active", ...(typeof activeRunId === "string" ? { activeRunId } : {}) };
+  }
+  if (status === 409 && errorCode === "connection_has_records") {
+    return { status: "has_records" };
   }
   if (status === 409 && errorCode === "default_account_delete_unsupported") {
     return { status: "default_account" };

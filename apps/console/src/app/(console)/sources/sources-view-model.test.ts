@@ -2200,3 +2200,10 @@ test("the warning age is only a scheduled row later than twice its own schedule"
   assert.equal(hourly(120).listSync?.overdue, false, "exactly twice the schedule is not later than twice");
   assert.equal(hourly(121).listSync?.overdue, true, "later than twice the schedule is late");
 });
+
+test("a source still in setup offers deletion, not removal that keeps its records", () => {
+  const items = sourceRowMenuItems(toSourceInstanceView(draftSummary()));
+  assert.ok(!items.some((item) => item.kind === "revoke"));
+  assert.deepEqual(items.find((item) => item.kind === "delete"), { href: "/data-sources/conn_1#danger-zone", kind: "delete", label: "Delete this data source" });
+  assert.ok(sourceRowMenuItems(toSourceInstanceView(summary())).some((item) => item.kind === "revoke"));
+});

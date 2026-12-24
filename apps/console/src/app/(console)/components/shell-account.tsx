@@ -432,7 +432,8 @@ function AccountDetails({ account, header = false }: { account: OwnerAccount; he
     return <div className={`${styles.account}${header ? ` ${styles.headerName}` : ""}`}><FittedName className={styles.name} key={name} name={name} /></div>;
   }
   // The scene checks allow this fold, and only this one, outside Technical details (e2e/scenes/checks.ts).
-  return <details className={header ? `${styles.account} ${styles.headerAccount}` : styles.account} data-account-menu="">
+  // A person can open it before React runs here, and `AccountMenuScript` can: React must not object to `open`.
+  return <details className={header ? `${styles.account} ${styles.headerAccount}` : styles.account} data-account-menu="" suppressHydrationWarning>
     <summary className={header ? `${styles.summary} ${styles.headerSummary}` : styles.summary}>
       <PersonMark
         hasPicture={account.hasPicture}

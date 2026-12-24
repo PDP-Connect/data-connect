@@ -1,0 +1,33 @@
+# Copyright The PDP-Connect Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+name: shared branch sign-off
+
+# The DCO check reads pull requests only. A squash merge with a hand-written message can drop the
+# Signed-off-by line on a shared branch, and DCO then blocks that branch's own pull request to main
+# much later. This fails on the push itself, while the commit is still the newest one.
+on:
+  push:
+    branches: [integration, "integration/**", "integration-*", quality-integration]
+
+permissions: {}
+
+jobs:
+  signoff:
+    name: every pushed commit is signed off
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Find commits without a Signed-off-by line
+        run: |
+          missing="$(jq -r '
+            .commits[]
+            | select(.message | startswith("Merge ") | not)
+            | select(.message | split("\n") | any(startswith("Signed-off-by: ")) | not)
+            | "\(.id[0:10]) \(.message | split("\n")[0])"
+          ' "$GITHUB_EVENT_PATH")"
+          if [ -n "$missing" ]; then
+            echo "::error::These commits have no Signed-off-by line. Put it back before anyone builds on them."
+            echo "$missing"
+            exit 1
+          fi

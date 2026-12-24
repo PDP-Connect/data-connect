@@ -499,6 +499,12 @@ async function activateConnectorInstanceForAccount(
     await storeTokensFor(refreshed.connectorInstanceId);
     return refreshed;
   }
+  if (existing && existing.status !== "draft") {
+    // Paused, or disconnected. The new tokens are saved first and only then is it switched on, so a save that fails
+    // leaves the connection as it was, with its records and its status, and the person can sign in again.
+    await storeTokensFor(existing.connectorInstanceId);
+    return store.upsert({ ...sharedRecord, status: "active" });
+  }
   // A new connection is written as a draft first, so the tokens have a connection to belong to, then activated.
   // Stopped between the token write and activation, it is a draft that no page lists and nothing runs; the next
   // sign-in for this account writes the same draft again and activates it.

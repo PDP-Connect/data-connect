@@ -5,7 +5,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { mock } from "node:test";
+
+let signedIn = true;
+mock.module(new URL("../../(console)/lib/owner-token.ts", import.meta.url).href, {
+  namedExports: { readDashboardOwnerSession: async () => signedIn },
+});
 
 test("stream debug route appends sanitized events to date-grouped JSONL", async () => {
   const originalCwd = process.cwd();
@@ -50,6 +55,26 @@ test("stream debug route appends sanitized events to date-grouped JSONL", async 
       logs.some((line) => line.includes("pdpp_stream_debug")),
       true
     );
+
+    signedIn = false;
+    let read = false;
+    const refused = await POST(
+      new Request("http://localhost:3000/api/stream-debug", {
+        body: new ReadableStream({
+          pull(controller) {
+            read = true;
+            controller.enqueue(new TextEncoder().encode(JSON.stringify({ events: [{ name: "not-stored" }] })));
+            controller.close();
+          },
+        }, { highWaterMark: 0 }),
+        duplex: "half",
+        headers: { host: "localhost:3000", origin: "http://localhost:3000" },
+        method: "POST",
+      } as RequestInit)
+    );
+    assert.equal(refused.status, 401);
+    assert.equal(read, false, "the answer comes before the body is read");
+    await refused.text();
 
     const files = await readFile(
       path.join(tempRoot, "tmp", "stream-debug", `${new Date().toISOString().slice(0, 10)}.jsonl`),

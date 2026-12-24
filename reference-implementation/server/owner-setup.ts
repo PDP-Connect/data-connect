@@ -14,6 +14,7 @@ interface SetupRequest extends OwnerLoginRateLimitRequest {
 }
 
 interface SetupResponse {
+  redirect: (url: string) => unknown;
   setHeader: (name: string, value: string) => void;
   status: (code: number) => { send: (body: string) => unknown };
 }
@@ -82,14 +83,22 @@ function renderSetupPage(
 
 function renderSetupUnavailablePage(): string {
   return renderHostedDocument({
-    body: renderPageIntro({
-      lede: "This setup page is no longer available.",
-      title: "Set up DataConnect",
-    }),
+    body: [
+      renderPageIntro({
+        lede: "DataConnect is already set up.",
+        title: "Set up DataConnect",
+      }),
+      renderActionRow([{ href: "/owner/login", label: "Sign in", variant: "primary" }]),
+    ].join("\n"),
     consoleStyle: true,
     providerName: "DataConnect",
     title: "Set up DataConnect",
   });
+}
+
+/** Once a server is claimed, an old link to its setup page leads to sign-in. Nothing here can set a password. */
+export function mountClaimedSetupRedirect(app: Pick<SetupApp, "get">): void {
+  app.get("/setup", (_req, res) => res.redirect("/owner/login"));
 }
 
 /** Mount the first-run claim page. The store's insert-if-missing is the durable claim race gate. */
@@ -110,7 +119,11 @@ export function mountOwnerSetupRoutes(
   let tokenConsumed = false;
   const attempts = createOwnerLoginRateLimiter(rateLimit);
 
-  app.get("/setup", (_req, res) => {
+  app.get("/setup", async (_req, res) => {
+    if (tokenConsumed || (await passwordStore.read())) {
+      res.redirect("/owner/login");
+      return;
+    }
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.status(200).send(renderSetupPage());
   });

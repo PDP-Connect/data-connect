@@ -147,7 +147,7 @@ export async function fetchJson(url: string, init: RequestInit = {}): Promise<{ 
   return { body, status: response.status };
 }
 
-async function issueOwnerToken(asUrl: string, adminHeaders?: InstallAdminHeaders): Promise<string> {
+export async function issueOwnerToken(asUrl: string, adminHeaders?: InstallAdminHeaders): Promise<string> {
   const form = { "Content-Type": "application/x-www-form-urlencoded" };
   const device = await fetchJson(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: "pdpp_cli" }).toString(),

@@ -117,6 +117,7 @@ test("the admin-help words, on the real setting and link pages", async (t) => {
   await t.test("before help is on, Settings says what it does and to turn it on only in a browser that is yours alone", async () => {
     const text = await settingsText();
     assert.ok(text.includes("If you lose your password, an admin can make a one-use link that lets you choose a new one. The link works only in this browser, for whoever is using it. Turn this on only in a browser that is yours alone."), text.slice(0, 600));
+    assert.ok(!/recovery code/i.test(text), "B has no recovery code, so the page does not name one");
   });
 
   const turnedOn = await post("/owner/sign-in-help", { on: true, currentPassword: B_PASSWORD }, world.people.B.sessionCookie);
@@ -154,6 +155,8 @@ test("the admin-help words, on the real setting and link pages", async (t) => {
     const made = await post("/owner/recovery-code", { currentPassword: B_PASSWORD }, world.people.B.sessionCookie);
     assert.ok(made.status < 400, `B makes a recovery code (${made.status})`);
     assert.ok((await settingsText()).includes(ON_WITH_CODE));
+    const { settingOff } = words;
+    assert.match(settingOff({ hasRecoveryCode: true }), /^Off\. Only your recovery code/);
   });
 
   const onlyRecovery = [{ href: "/owner/recover", label: words.LINK_USE_RECOVERY_CODE }];

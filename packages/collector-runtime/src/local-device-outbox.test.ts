@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
 
+import { recordDeliveryDigests } from "./local-device-envelope.ts";
 import {
   __setOutboxMigrationV3FaultHookForTest,
   assertSupportedOutboxSchemaVersion,
@@ -229,7 +230,7 @@ test("schema v3/v4 migration preserves pending v2 work and accepts terminal run 
     const version = migrated.prepare("PRAGMA user_version").get() as {
       user_version: number;
     };
-    assert.equal(version.user_version, 6);
+    assert.equal(version.user_version, 7);
   } finally {
     migrated.close();
   }
@@ -257,12 +258,12 @@ test("an old v2 binary uses the production version fence to refuse a v3 outbox",
   }
 });
 
-test("current binary refuses a future v7 outbox before applying schema", async (t) => {
+test("current binary refuses a future v8 outbox before applying schema", async (t) => {
   const path = await tempOutboxPath(t);
   const db = new DatabaseSync(path);
-  db.exec("PRAGMA user_version = 7");
+  db.exec("PRAGMA user_version = 8");
   db.close();
-  assert.throws(() => new LocalDeviceOutbox({ path }), /newer than supported version 6/u);
+  assert.throws(() => new LocalDeviceOutbox({ path }), /newer than supported version 7/u);
 });
 
 /** Enqueue and acknowledge one v2 terminal record whose single store reads `status`. */
@@ -330,7 +331,7 @@ test("an ACK without a run sequence clears the evidence and keeps the stored ord
   }
 });
 
-test("a v5 outbox upgrades to v6 and keeps its receipt readable without an as-of", async (t) => {
+test("a v5 outbox upgrades and keeps its receipt readable without an as-of", async (t) => {
   const path = await tempOutboxPath(t);
   const current = new LocalDeviceOutbox({ path });
   current.close();
@@ -367,9 +368,85 @@ test("a v5 outbox upgrades to v6 and keeps its receipt readable without an as-of
   }
   const version = new DatabaseSync(path, { readOnly: true });
   try {
-    assert.equal((version.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 6);
+    assert.equal((version.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 7);
   } finally {
     version.close();
+  }
+});
+
+test("a v6 outbox upgrades, trusts no earlier delivery, and keeps the order of batches that still wait", async (t) => {
+  const path = await tempOutboxPath(t);
+  const record = (key: string, text: string): Parameters<typeof recordDeliveryDigests>[0] => ({
+    data: { text },
+    record_key: key,
+    stream: "notes",
+  });
+  const removal = (key: string) => ({ data: {}, op: "delete" as const, record_key: key, stream: "notes" });
+  const old = new LocalDeviceOutbox({ path });
+  const add = (id: string, kind: "record_batch", payload: unknown) =>
+    old.enqueue({ id, kind, payload, sourceInstanceId: "source-1" });
+  add("delivered", "record_batch", { records: [record("kept", "a")] });
+  const [delivered] = old.claimReady({ holder: "worker", leaseMs: 60_000, limit: 1 });
+  assert.ok(delivered);
+  old.acknowledge({ holder: "worker", id: delivered.id, leaseEpoch: delivered.lease_epoch });
+  add("refused", "record_batch", { records: [removal("back")] });
+  const [refused] = old.claimReady({ holder: "worker", leaseMs: 60_000, limit: 1 });
+  assert.ok(refused);
+  old.deadLetter({ holder: "worker", id: refused.id, error: "refused", leaseEpoch: refused.lease_epoch });
+  add("newer", "record_batch", { records: [record("back", "a")] });
+  add("unrelated", "record_batch", { records: [record("other", "a")] });
+  old.close();
+  const raw = new DatabaseSync(path);
+  try {
+    raw.exec(`
+      DROP TABLE local_device_delivered_record;
+      DROP TABLE local_device_delivery_destination;
+      ALTER TABLE local_device_outbox DROP COLUMN after_earlier_batches;
+      PRAGMA user_version = 6;
+    `);
+  } finally {
+    raw.close();
+  }
+
+  const upgraded = new LocalDeviceOutbox({ path });
+  try {
+    const status = (key: string, text: string) =>
+      upgraded.deliveryStatus({ digests: recordDeliveryDigests(record(key, text)), sourceInstanceId: "source-1" });
+    const send = () => {
+      const [item] = upgraded.claimReady({ holder: "worker", leaseMs: 60_000, limit: 1 });
+      if (item) {
+        upgraded.acknowledge({ holder: "worker", id: item.id, leaseEpoch: item.lease_epoch });
+      }
+      return item?.id;
+    };
+    assert.equal(status("kept", "a"), "new", "the file does not say which server holds it");
+    assert.equal(send(), "unrelated");
+    assert.equal(send(), undefined, "the newer record waits for the refused delete, which may be sent again");
+    assert.equal(upgraded.requeueDeadLetters({ sourceInstanceId: "source-1" }).requeued, 1);
+    assert.equal(send(), "refused");
+    assert.equal(send(), "newer", "the record that came back is what the server ends with");
+    assert.equal(status("back", "a"), "same");
+    assert.equal(status("back", "b"), "changed_after_delete");
+
+    const bind = (connectorInstanceId: string | null, storageEpoch: number | null | "unread") =>
+      upgraded.bindDeliveredRecords({ connectorInstanceId, sourceInstanceId: "source-1", storageEpoch });
+    assert.equal(bind("connection-1", "unread"), "unverified");
+    assert.equal(status("back", "a"), "same", "a server that could not be asked changes nothing");
+    bind("connection-1", 1);
+    assert.equal(bind("connection-1", 1), "same");
+    upgraded.enqueue({
+      id: "position",
+      kind: "checkpoint",
+      payload: { connectorId: "connector-1", sourceInstanceId: "source-1", state: { messages: "end" } },
+      sourceInstanceId: "source-1",
+    });
+    assert.equal(bind("connection-1", 1), "same");
+    assert.ok(upgraded.get("position"), "the same server still gets it");
+    assert.equal(bind("connection-1", 2), "moved");
+    assert.equal(upgraded.get("position"), null, "a position for the earlier storage goes in the same step");
+    assert.equal(status("back", "a"), "new", "a restored server may not hold it");
+  } finally {
+    upgraded.close();
   }
 });
 

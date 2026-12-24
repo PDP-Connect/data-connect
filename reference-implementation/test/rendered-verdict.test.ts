@@ -6,6 +6,7 @@ import test from "node:test";
 
 import {
   CONNECTION_CONDITION_REASONS,
+  type ComputeConnectionHealthInput,
   type ConnectionAttentionEvidence,
   type ConnectionHealthCondition,
   type ConnectionHealthSnapshot,
@@ -13,6 +14,7 @@ import {
   type ConnectionRefreshEvidence,
   type CoverageAxis,
   type ForwardDisposition,
+  computeConnectionHealth,
   type OwnerActionSurfaceKind,
 } from "../runtime/connection-health.ts";
 import { progressMode } from "../runtime/connector-verdict-input.ts";
@@ -1092,6 +1094,34 @@ test("channel: stalled outbox state-read block asks for re-run, not dead-letter 
   assert.notEqual(v.forward_statement, "Current and collecting normally.");
   // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
   assert.doesNotMatch(JSON.stringify(action), /dead[- ]letter/i);
+});
+
+test("channel: a last run that read nothing asks for a new run, never for recovery", () => {
+  const evidence: ComputeConnectionHealthInput = {
+    activity: null,
+    attention: null,
+    backoff: null,
+    coverage: { axis: "complete" },
+    freshness: { axis: "fresh" },
+    outbox: { axis: "stalled", cause: "run_ended_without_records" },
+    projection: null,
+    run: null,
+    schedule: null,
+  };
+  const health = computeConnectionHealth(evidence);
+  const v = synthesizeRenderedVerdict(health, [stream({ coverage: "complete" })], null, true);
+  const remediation = v.required_actions.find((action) => action.remediation)?.remediation;
+  assert.equal(remediation?.cause, "run_ended_without_records");
+  assert.match(remediation?.summary ?? "", /stopped before it read anything new/);
+  assert.deepEqual(
+    remediation?.commands.map(({ command_template, kind }) => ({ command_template, kind })),
+    [
+      {
+        command_template: "npx -y @pdpp/local-collector run --connection-id <source-instance-id>",
+        kind: "local_collector_run",
+      },
+    ]
+  );
 });
 
 test("freshness: stalled local-device outbox with prior ingest evidence names the last known collection, not a false never-measured claim", () => {

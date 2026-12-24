@@ -105,3 +105,15 @@ test("approval rows distinguish local, owner-set-up and unnamed requests", () =>
     assert.doesNotMatch(html, /registered|not verified/i);
   }
 });
+
+test("a script or tool that asks to sign in as the owner is listed as asking for everything", () => {
+  const approval: PendingApproval = {
+    approval_id: "apr_device",
+    client_id: "owner_cli",
+    created_at: "2026-12-23T12:00:00.000Z",
+    kind: "owner_device",
+    object: "approval",
+  } as PendingApproval;
+  const html = renderToStaticMarkup(React.createElement(PendingApprovalRow, { appName: "Backup script", approval, denyAction: noAction }));
+  assert.match(html, /rr-g-row__second[^>]*>Wants to read and manage all your data · /);
+});

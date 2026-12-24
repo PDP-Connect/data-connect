@@ -560,8 +560,11 @@ export async function purgeConnectionBrowserProfile(connectionId: string): Promi
   return classifyBrowserProfilePurgeResponse(response.status, body, connectionControlErrorCode(body));
 }
 
-export async function deleteConnection(connectionId: string): Promise<DeleteConnectionResult> {
-  const response = await fetchAs(connectionControlPath(connectionId, ""), {
+export async function deleteConnection(
+  connectionId: string,
+  options: { onlyIfEmpty?: boolean } = {}
+): Promise<DeleteConnectionResult> {
+  const response = await fetchAs(connectionControlPath(connectionId, options.onlyIfEmpty ? "?only_if_empty=true" : ""), {
     method: "DELETE",
   });
   const body = await readBody(response);

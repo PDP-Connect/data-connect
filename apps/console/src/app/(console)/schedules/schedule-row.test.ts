@@ -13,6 +13,7 @@ import type { RefConnectorSummary } from "../lib/ref-client.ts";
 import { formatIntervalWords } from "./schedule-cadence-words.ts";
 
 const deleteCalls: unknown[][] = [];
+let upsertResult: { ok: true } | { message: string; ok: false } = { ok: true };
 mock.module(new URL("./actions.ts", import.meta.url).href, {
   namedExports: {
     deleteScheduleAction: async (...args: unknown[]) => {
@@ -21,7 +22,7 @@ mock.module(new URL("./actions.ts", import.meta.url).href, {
     },
     pauseScheduleAction: async () => ({ ok: true }),
     resumeScheduleAction: async () => ({ ok: true }),
-    upsertScheduleAction: async () => ({ ok: true }),
+    upsertScheduleAction: async () => upsertResult,
   },
 });
 mock.module("next/navigation", {
@@ -165,7 +166,34 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
     assert.match(container.textContent ?? "", /Automatic sync is off/);
     assert.equal(container.querySelector('[role="alertdialog"]'), null);
     assert.equal(container.querySelector('button[aria-label="Pause syncing Example source"]'), null);
+
+    // A source that never finished its set-up is listed here, and the server refuses a schedule for it.
+    upsertResult = { message: "connector_instance_inactive", ok: false };
+    await act(async () => root.render(createElement(ScheduleRow, {
+      key: "draft", presentation: "plain", runsHref: "/sync-history", summary: makeSummary({ status: "draft" as never }),
+    })));
+    const draftCadence = container.querySelector<HTMLButtonElement>('button[aria-label="How often Example source syncs"]');
+    assert.ok(draftCadence);
+    await act(async () => { draftCadence.focus(); });
+    await act(async () => {
+      draftCadence.dispatchEvent(pointer("pointerdown", 1));
+      draftCadence.dispatchEvent(new dom.window.MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, buttons: 1, detail: 1 }));
+      await frame();
+    });
+    const daily = [...dom.window.document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find((option) => option.textContent?.replace("✓", "").trim() === "About every day");
+    assert.ok(daily, "the menu offers a frequency");
+    await act(async () => {
+      draftCadence.dispatchEvent(pointer("pointerup", 0));
+      daily.dispatchEvent(pointer("pointerdown", 1));
+      daily.dispatchEvent(pointer("pointerup", 0));
+      daily.dispatchEvent(pointer("click", 0));
+    });
+    const refusal = container.querySelector('[role="status"]')?.textContent ?? "";
+    assert.match(refusal, /Example source is not set up yet\. Finish setting it up, then choose how often it syncs\./);
+    assert.doesNotMatch(refusal, /Try again/);
   } finally {
+    upsertResult = { ok: true };
     await act(async () => root.unmount());
     for (const [name, descriptor] of descriptors) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);

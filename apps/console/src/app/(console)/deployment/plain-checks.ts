@@ -161,15 +161,17 @@ export function plainServerChecks(
           : "warn" as const;
   return [
     {
-      name: "Password",
-      status: inputs.ownerPasswordProvenance === "absent" ? "error" : "ok",
-      sentence:
-        inputs.ownerPasswordProvenance === "absent"
-          ? "No password is set. Anyone who can open this address can open DataConnect."
-          : "A password protects DataConnect.",
-      ...(inputs.ownerPasswordProvenance === "absent"
-        ? { action: "Choose a password", href: "/settings/password-and-sign-in" }
-        : {}),
+      name: "Sign-in",
+      ...(inputs.ownerSignInRequired === null
+        ? { status: "warn" as const, sentence: "DataConnect could not check whether a sign-in is required.", couldNotRun: true }
+        : inputs.ownerSignInRequired
+          ? { status: "ok" as const, sentence: "DataConnect asks people to sign in." }
+          : {
+              status: "error" as const,
+              sentence: "DataConnect does not ask for a sign-in. Anyone who can open this address can open it.",
+              action: "Choose a password",
+              href: "/settings/password-and-sign-in",
+            }),
     },
     {
       name: "Address",
@@ -282,7 +284,7 @@ export function buildServerPractice(state: string) {
     embeddingBackendConfigured: state !== "search-off",
     embeddingDownloadAllowed: true,
     embeddingModelCachePresent: state !== "attention",
-    ownerPasswordProvenance: state === "blocked" ? "absent" : "redacted",
+    ownerSignInRequired: state !== "blocked",
     referenceOriginConfigured: "https://dataconnect.example",
     vectorIndexKind: "sqlite-vec",
     vectorIndexState: "built",

@@ -53,6 +53,6 @@ test("setup-failed details reuse the single-connection danger-zone delete", asyn
     read(ACTIONS_FILE),
   ]);
   assert.match(page, /<ConnectionDangerZone\s+section="remove"[^>]*connectionId=\{connectionId\}/);
-  assert.match(dangerZone, /<RemoveForm[\s\S]*neverConnected=\{neverConnected\}\s+activeRunId=\{activeRunId\}\s+connectionId=\{connectionId\}/);
-  assert.match(actions, /await deleteConnectionWithRunCancel\(connectionId, cancelRunId, \{ cancelRun, deleteConnection \}\)/);
+  assert.match(dangerZone, /<RemoveForm[\s\S]*neverConnected=\{neverConnected\}\s+uploaded=\{uploaded\}\s+activeRunId=\{activeRunId\}\s+connectionId=\{connectionId\}/);
+  assert.match(actions, /await deleteConnectionWithRunCancel\(connectionId, cancelRunId, \{\s+cancelRun,\s+deleteConnection: \(id\) => deleteConnection\(id, \{ onlyIfEmpty: nothingToErase \}\),\s+\}\)/);
 });
