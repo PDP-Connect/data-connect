@@ -64,6 +64,7 @@ import {
   type LocalConnectorSourceStore,
   readConfinedFile,
 } from "./local-source.ts";
+import { ConnectorDownloadRefused, type DownloadRefusalCode, downloadOperation, registryFetch } from "./registry-fetch.ts";
 import { nowIso } from "../utc-timestamp.ts";
 
 const CORE_MODULE = "@opendatalabs/data-connectors-tools/installer-core";
@@ -133,6 +134,8 @@ export interface ConnectorCatalogView {
   readonly entries: readonly ConnectorCatalogEntry[];
   readonly fetchedAt: string | null;
   readonly fresh: boolean;
+  /** Why the last refresh was stopped, when one of the download checks stopped it. */
+  readonly refused?: DownloadRefusalCode;
 }
 
 /**
@@ -1336,6 +1339,12 @@ export function createConnectorInstallService(options: {
   const retryQuietMs = options.catalogRetryQuietMs ?? CATALOG_RETRY_QUIET_MS;
   let quietUntil = 0;
   let registryReachFailure: unknown;
+  const keptView = ({ entries, fetchedAt }: Pick<ConnectorCatalogView, "entries" | "fetchedAt">): ConnectorCatalogView => ({
+    entries,
+    fetchedAt,
+    fresh: false,
+    ...(registryReachFailure instanceof ConnectorDownloadRefused ? { refused: registryReachFailure.code } : {}),
+  });
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One catalog read owns the rollback floor, freshness and fallback decisions.
   const loadCatalog = async (requireFresh: boolean, bounded = false, signal?: AbortSignal): Promise<ConnectorCatalogView> => {
     const generation = currentStorageGeneration();
@@ -1356,10 +1365,10 @@ export function createConnectorInstallService(options: {
           : previousHighWater;
       const kept = keptWithinHighWater(keptSnapshot, previousHighWater);
       if (bounded && !requireFresh && kept) {
-        catalogViewFallback = { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false };
+        catalogViewFallback = keptView(kept);
       }
       if (!requireFresh && kept && Date.now() < quietUntil) {
-        return { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false };
+        return keptView(kept);
       }
       let loaded: readonly ConnectorCatalogEntry[] | ConnectorCatalogSnapshot;
       const waitMs = bounded || (kept && !requireFresh) ? fallbackWaitMs : null;
@@ -1379,16 +1388,16 @@ export function createConnectorInstallService(options: {
           loaded = await withinCatalogWait(read, waitMs);
         }
       } catch (error) {
-        // Only "could not reach the registry" falls back. A verification
-        // failure (signature, rollback, shape) must still fail.
-        if (!requireFresh && kept && isRegistryUnreachable(error)) {
+        // Only "could not reach the registry" and a refused connection fall back: nothing new was read, and the kept
+        // list was verified when it was. A verification failure (signature, rollback, shape) must still fail.
+        if (!requireFresh && kept && (isRegistryUnreachable(error) || error instanceof ConnectorDownloadRefused)) {
           registryReachFailure = error;
           quietUntil = Date.now() + retryQuietMs;
           console.error(
             "[connector-install] Connector catalog refresh failed; serving the last verified copy.",
             error
           );
-          return { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false };
+          return keptView(kept);
         }
         throw error;
       }
@@ -1452,9 +1461,10 @@ export function createConnectorInstallService(options: {
       },
       (error: unknown) => {
         // Verification failures must remain visible even within the read window.
-        if (isRegistryUnreachable(error)) {
+        if (isRegistryUnreachable(error) || error instanceof ConnectorDownloadRefused) {
           registryReachFailure = error;
         } else {
+          registryReachFailure = undefined;
           verifiedCatalog = undefined;
           quietUntil = 0;
         }
@@ -1536,7 +1546,7 @@ export function createConnectorInstallService(options: {
         () => undefined,
       ).finally(() => { displayRefresh = undefined; });
     }
-    return { ...cached.view, fresh: false };
+    return keptView(cached.view);
   };
   const releaseCatalogView = (read: Promise<ConnectorCatalogView>): void => {
     if (catalogViewRefresh === read) {
@@ -2182,6 +2192,9 @@ export function createConnectorInstallService(options: {
     signal?.throwIfAborted();
     const view = await refreshCatalog(true, true, signal);
     if (!view.fresh) {
+      if (registryReachFailure instanceof ConnectorDownloadRefused) {
+        throw registryReachFailure;
+      }
       throw new Error("A fresh verified connector catalog is required.", { cause: registryReachFailure });
     }
 
@@ -2344,8 +2357,9 @@ export function createConnectorInstallService(options: {
       }
       return null;
     };
-    const limitedTransport = createConfigLimitedFetch(fetch, entry.digest);
-    const artifact = await core.fetchResolvedArtifact(
+    const download = downloadOperation(registryFetch);
+    const limitedTransport = createConfigLimitedFetch(download.fetch, entry.digest);
+    const artifact = await download.run(() => core.fetchResolvedArtifact(
       null,
       {
         artifactKind: "pdpp-collection-profile",
@@ -2364,8 +2378,9 @@ export function createConnectorInstallService(options: {
       {
         fetchImpl: limitedTransport.fetchImpl,
         ociCertificateIdentityResolver: identityResolver,
+        retryOptions: download.retryOptions,
       }
-    );
+    ));
     const manifest = isRecord(artifact) && isRecord(artifact.manifest) ? artifact.manifest : null;
     if (!manifest || canonicalManifestKey(manifest) !== entry.connector_key) {
       throw new Error("Signed connector manifest identity does not match the catalog entry.");
@@ -2718,14 +2733,16 @@ async function loadCatalogFromPinnedCore(
   signal?: AbortSignal
 ): Promise<ConnectorCatalogSnapshot> {
   const core = await loadPinnedCore();
-  const value = (await core.fetchCatalog({
+  const download = downloadOperation(registryFetch);
+  const value = (await download.run(() => core.fetchCatalog({
     identity: core.DEFAULT_OCI_SIGSTORE_CERTIFICATE_IDENTITY,
     registry: "ghcr.io",
     // Catalog views use one attempt; fresh installs retain their retry policy.
-    ...(bounded ? { retryOptions: { attempts: 1 }, timeoutMs: waitMs ?? CATALOG_FALLBACK_WAIT_MS } : {}),
-    ...(signal ? { fetchImpl: (url: string | URL | Request, init?: RequestInit) => fetch(url, { ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal }) } : {}),
+    ...(bounded ? { timeoutMs: waitMs ?? CATALOG_FALLBACK_WAIT_MS } : {}),
+    retryOptions: { ...download.retryOptions, ...(bounded ? { attempts: 1 } : {}) },
+    fetchImpl: signal ? abortableBy(signal, download.fetch) : download.fetch,
     ...(lastAcceptedGeneratedAt ? { lastAcceptedGeneratedAt } : {}),
-  })) as { catalog?: { generated_at?: string; connectors?: unknown[] } };
+  }))) as { catalog?: { generated_at?: string; connectors?: unknown[] } };
   const connectors = value.catalog?.connectors;
   if (!Array.isArray(connectors)) {
     throw new Error("Verified connector catalog has an invalid shape.");
@@ -2890,22 +2907,43 @@ export function createConfigLimitedFetch(
   return { configDigest: () => discoveredConfigDigest, fetchImpl };
 }
 
-async function installPinnedArtifact(
+/** Where packages come from. Production uses the published registry; a test serves its own. */
+export interface PackageSource {
+  /** Installer-core options a test registry needs, such as its allowed name and signature verifier. */
+  readonly coreOptions?: Readonly<Record<string, unknown>>;
+  readonly fetch: typeof fetch;
+  readonly registry: string;
+}
+
+const PUBLISHED_SOURCE: PackageSource = { fetch: registryFetch, registry: "ghcr.io" };
+
+function abortableBy(signal: AbortSignal, baseFetch: typeof fetch): typeof fetch {
+  return (input, init) =>
+    baseFetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal });
+}
+
+export async function installPinnedArtifact(
   root: string,
   entry: ConnectorCatalogEntry,
-  signal: AbortSignal
+  signal: AbortSignal,
+  source: PackageSource = PUBLISHED_SOURCE
 ): Promise<PinnedInstallResult> {
   const core = await loadPinnedCore();
-  const abortableFetch: FetchLike = (input, init) =>
-    fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal });
+  // The check before the install and the install are one operation: a refusal in the first stops the second.
+  const download = downloadOperation(source.fetch);
+  const coreOptions = {
+    ...source.coreOptions,
+    retryOptions: { ...(source.coreOptions?.retryOptions as object | undefined), ...download.retryOptions },
+  };
+  const abortableFetch = abortableBy(signal, download.fetch);
   const identityResolver = ({ registry, repository }: { registry: string; repository: string }) => {
-    if (registry === "ghcr.io" && repository === `pdp-connect/connector/${entry.connector_key}`) {
+    if (registry === source.registry && repository === `pdp-connect/connector/${entry.connector_key}`) {
       return core.DEFAULT_OCI_SIGSTORE_CERTIFICATE_IDENTITY;
     }
     return null;
   };
   const preflightTransport = createConfigLimitedFetch(abortableFetch, entry.digest);
-  const preflight = await core.fetchResolvedArtifact(
+  const preflight = await download.run(() => core.fetchResolvedArtifact(
     null,
     {
       artifactKind: "pdpp-collection-profile",
@@ -2916,17 +2954,18 @@ async function installPinnedArtifact(
       oci: {
         ...(entry.config_digest ? { configDigest: entry.config_digest } : {}),
         digest: entry.digest,
-        registry: "ghcr.io",
+        registry: source.registry,
         repository: `pdp-connect/connector/${entry.connector_key}`,
       },
       provenancePath: "provenance.json",
       version: entry.version ?? entry.digest,
     },
     {
+      ...coreOptions,
       fetchImpl: preflightTransport.fetchImpl,
       ociCertificateIdentityResolver: identityResolver,
     }
-  );
+  ));
   const verifiedSourceDeclaration =
     isRecord(preflight) && preflight.sourceDeclarationBuffer instanceof Uint8Array
       ? preflight.sourceDeclarationBuffer
@@ -2942,7 +2981,8 @@ async function installPinnedArtifact(
     );
   }
   const limitedTransport = createConfigLimitedFetch(abortableFetch, entry.digest);
-  await core.installFromLock({
+  await download.run(() => core.installFromLock({
+    ...coreOptions,
     fetchImpl: limitedTransport.fetchImpl,
     installRoot: root,
     layout: "source",
@@ -2957,7 +2997,7 @@ async function installPinnedArtifact(
           oci: {
             configDigest,
             digest: entry.digest,
-            registry: "ghcr.io",
+            registry: source.registry,
             repository: `pdp-connect/connector/${entry.connector_key}`,
           },
           provenancePath: "provenance.json",
@@ -2967,12 +3007,9 @@ async function installPinnedArtifact(
       lockVersion: "2.0",
     },
     maxConfigBytes: MAX_CONFIG_BYTES,
-    ociCertificateIdentityResolver: ({ registry, repository }: { registry: string; repository: string }) =>
-      registry === "ghcr.io" && repository === `pdp-connect/connector/${entry.connector_key}`
-        ? core.DEFAULT_OCI_SIGSTORE_CERTIFICATE_IDENTITY
-        : null,
+    ociCertificateIdentityResolver: identityResolver,
     source: null,
-  });
+  }));
   const installedConfigDigest = limitedTransport.configDigest();
   if (!installedConfigDigest || installedConfigDigest !== configDigest) {
     throw new Error(

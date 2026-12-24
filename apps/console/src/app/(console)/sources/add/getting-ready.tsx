@@ -41,6 +41,7 @@ export function GettingReadyBody({ name, onRetry, view }: {
     <div className="grid max-w-xl gap-3" data-testid={view.kind === "idle" ? undefined : "getting-ready-failed"} role={view.kind === "idle" ? undefined : "alert"}>
       <p className="text-foreground">{message}</p>
       {view.kind === "download-failed" ? <p className="text-muted-foreground">{installFailureCopy.download}</p> : null}
+      {view.kind === "download-refused" ? <p className="text-muted-foreground">{view.reason}</p> : null}
       {view.kind === "unconfirmed" ? <p className="text-muted-foreground">{gettingReadyCopy.stillUnconfirmed}</p> : null}
       <div>{action}</div>
     </div>

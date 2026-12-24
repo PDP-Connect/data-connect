@@ -116,6 +116,10 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   connection_is_grouping_canonical: 409,
   connection_not_found: 404,
   connection_run_active: 409,
+  // A connector download stopped by one of its checks (see connector-install/registry-fetch.ts).
+  connector_download_address_refused: 502,
+  connector_download_proxy_sign_in: 502,
+  connector_download_refused: 502,
   connector_in_use: 409,
   // A registration or install update that the connector's held source identity refuses: the
   // connector still retains its older synthetic source identity (`refused`), or the identity

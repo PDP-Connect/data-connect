@@ -4,7 +4,7 @@
 import { unstable_rethrow } from "next/navigation";
 import { buildOwnerConnectorCatalog, type ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import { buildConnectorIconMap, catalogEntryIcon } from "../../lib/connector-icon-map.ts";
-import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
+import type { CatalogNotFresh, ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
 import { buildConnectorInstallLifecycleByConnector, connectorLifecycleLookupKey, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import { getStaticSecretSetup } from "../../lib/ref-client.ts";
@@ -26,7 +26,7 @@ export interface AddSourceCatalogRead {
   readonly catalogLoading?: boolean;
   readonly packageInventoryIncomplete?: boolean;
   /** Set when the list is the server's kept copy; `fetchedAt` is null when there is no copy time. */
-  readonly catalogNotFresh: { readonly fetchedAt: string | null } | null;
+  readonly catalogNotFresh: CatalogNotFresh | null;
   readonly catalogTransientlyUnavailable: boolean;
   readonly catalogUnavailableReason?: ConnectorInstallSnapshot["catalogUnavailableReason"];
   readonly existingAccountsUnavailable: boolean;
