@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Boot-time record-attribution consistency check.
+ * Record-attribution consistency check, run after each start.
  *
  * Standing principle P1: no data known to the system may be invisible in the
  * UI. A live (`NOT deleted`) record whose `connector_instance_id` has NO
@@ -24,14 +24,14 @@
  *   before-invite check gives it an owner again before anyone else can join.
  *
  * This module does not repair that state; repair is a data decision the owner
- * must approve. It makes the state LOUD at boot, because the alternative the
+ * must approve. It makes the state LOUD at each start, because the alternative the
  * owner rejected is silence: a restart that leaves the system inconsistent
  * while reporting nothing.
  *
  * Deliberately read-only. It runs `SELECT`s and returns a summary. It never
  * deletes, reassociates, or mutates a record — so it is safe to run on every
- * boot, before HTTP routes mount, on a database whose disposition has not yet
- * been decided.
+ * start, on a database whose disposition has not yet been decided. It runs after
+ * the server answers: it can take minutes, and only a log line comes of it.
  *
  * Note on `connector_summary_evidence` pruning: the evidence engine's
  * `pruneOrphanedEvidenceComplete` deletes the summary-evidence row for an
@@ -42,9 +42,14 @@
  * need this independent check rather than relying on evidence surviving.
  */
 
-import { getDb } from "../server/db.ts";
-import { requireSystemScope, type SystemScope } from "../server/person-scope.ts";
-import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
+import { performance } from "node:perf_hooks";
+import { setTimeout as delay } from "node:timers/promises";
+import type { SystemScope } from "../server/person-scope.ts";
+import {
+  listIdsWithoutConnection,
+  type RecordPosition,
+  readConnectionRecordPage,
+} from "../server/stores/orphaned-record-store.ts";
 
 /** One stranded connector-instance id and how much live data it holds. */
 export interface OrphanedRecordGroup {
@@ -64,11 +69,11 @@ export interface OrphanedRecordGroup {
   readonly streams: number;
 }
 
-/** Outcome of the boot-time attribution check. */
+/** Outcome of the attribution check. */
 export interface OrphanedRecordCheckResult {
   /**
    * The stranded groups, largest first, capped at {@link ORPHAN_REPORT_LIMIT}
-   * so a pathological database cannot produce an unbounded boot log line.
+   * so a pathological database cannot produce an unbounded log line.
    */
   readonly groups: readonly OrphanedRecordGroup[];
   /**
@@ -89,153 +94,73 @@ export interface OrphanedRecordCheckResult {
  */
 export const ORPHAN_REPORT_LIMIT = 20;
 
-/**
- * The four statements, reachable only with an install-wide scope: they look for
- * records that belong to no connection, so they cannot be read as any one person's.
- */
-function orphanSql(scope: SystemScope) {
-  requireSystemScope(scope);
-// A live record's `connector_instance_id` with no matching row in
-// `connector_instances`. `NOT deleted` is the same liveness predicate the
-// owner-facing record reads use, so this counts exactly the rows a surface
-// would have shown had the instance still existed. Grouped and ordered so the
-// largest strand is reported first; the aggregate totals are computed
-// separately from the full set, never from the capped page.
-const ORPHAN_GROUPS_SQL_SQLITE = `
-SELECT r.connector_instance_id AS connector_instance_id,
-       CASE WHEN COUNT(DISTINCT r.connector_id) = 1 THEN MIN(r.connector_id) ELSE 'mixed' END AS connector_id,
-       COUNT(*) AS live_records,
-       COUNT(DISTINCT r.stream) AS streams
-FROM records r
-LEFT JOIN connector_instances ci
-  ON ci.connector_instance_id = r.connector_instance_id
-WHERE r.deleted = 0
-  AND ci.connector_instance_id IS NULL
-GROUP BY r.connector_instance_id
-ORDER BY live_records DESC, r.connector_instance_id ASC
-LIMIT ?`;
-
-// Postgres shape differs from SQLite's deliberately, for cost: this check runs before
-// the server answers, and `records` can hold many millions of rows. Postgres has no
-// skip scan, so the recursion does one: each step reads the next id from an index that
-// starts with `connector_instance_id`. Each count then reads only the rows of a
-// stranded id, through an index too. Counting, not `EXISTS`: for an id whose rows are
-// all deleted the planner expects a quick hit and reads the whole table instead.
-const ORPHAN_COUNTS_CTE_POSTGRES = `
-WITH RECURSIVE ids AS (
-  (SELECT connector_instance_id FROM records ORDER BY connector_instance_id LIMIT 1)
-  UNION ALL
-  SELECT (SELECT r.connector_instance_id FROM records r
-           WHERE r.connector_instance_id > ids.connector_instance_id
-           ORDER BY r.connector_instance_id LIMIT 1)
-    FROM ids
-   WHERE ids.connector_instance_id IS NOT NULL
-),
-orphans AS MATERIALIZED (
-  SELECT ids.connector_instance_id,
-         (SELECT COUNT(*) FROM records x
-           WHERE x.connector_instance_id = ids.connector_instance_id AND NOT x.deleted) AS live_records
-    FROM ids
-   WHERE ids.connector_instance_id IS NOT NULL
-     AND NOT EXISTS (
-       SELECT 1 FROM connector_instances ci
-        WHERE ci.connector_instance_id = ids.connector_instance_id
-     )
-)`;
-
-const ORPHAN_GROUPS_SQL_POSTGRES = `${ORPHAN_COUNTS_CTE_POSTGRES}
-SELECT o.connector_instance_id,
-       CASE WHEN COUNT(DISTINCT x.connector_id) = 1 THEN MIN(x.connector_id) ELSE 'mixed' END AS connector_id,
-       o.live_records,
-       COUNT(DISTINCT x.stream) AS streams
-  FROM orphans o
-  JOIN records x ON x.connector_instance_id = o.connector_instance_id AND NOT x.deleted
- WHERE o.live_records > 0
- GROUP BY o.connector_instance_id, o.live_records
- ORDER BY o.live_records DESC, o.connector_instance_id ASC
- LIMIT $1`;
-
-const ORPHAN_TOTALS_SQL_SQLITE = `
-SELECT COUNT(*) AS live_records,
-       COUNT(DISTINCT r.connector_instance_id) AS instances
-FROM records r
-LEFT JOIN connector_instances ci
-  ON ci.connector_instance_id = r.connector_instance_id
-WHERE r.deleted = 0
-  AND ci.connector_instance_id IS NULL`;
-
-const ORPHAN_TOTALS_SQL_POSTGRES = `${ORPHAN_COUNTS_CTE_POSTGRES}
-SELECT COALESCE(SUM(live_records), 0) AS live_records,
-       COUNT(*) FILTER (WHERE live_records > 0) AS instances
-  FROM orphans`;
-  return { ORPHAN_GROUPS_SQL_POSTGRES, ORPHAN_GROUPS_SQL_SQLITE, ORPHAN_TOTALS_SQL_POSTGRES, ORPHAN_TOTALS_SQL_SQLITE };
+export interface OrphanCheckOptions {
+  /** How many records one statement reads. */
+  readonly pageRows?: number;
+  readonly pause?: (milliseconds: number) => Promise<unknown>;
+  /** Stops the check between two statements. */
+  readonly signal?: AbortSignal;
 }
 
-type CountValue = number | string | bigint;
-
-interface GroupRow {
-  connector_id: string | null;
-  connector_instance_id: string;
-  live_records: CountValue;
-  streams: CountValue;
-  [column: string]: unknown;
-}
-
-interface TotalsRow {
-  instances: CountValue;
-  live_records: CountValue;
-  [column: string]: unknown;
-}
-
-// Postgres returns COUNT(*) as bigint, which node-postgres surfaces as a
-// string; SQLite returns a number. Normalise both rather than letting a
-// string leak into arithmetic or a JSON log field.
-function toCount(value: CountValue | null | undefined): number {
-  if (value === null || value === undefined) {
-    return 0;
-  }
-  return typeof value === "number" ? value : Number(value);
-}
+const PAGE_ROWS = 2000;
+const MIN_PAUSE_MS = 10;
 
 /**
  * Find live records whose owning connection no longer exists.
  *
- * Read-only. Returns exact aggregate totals plus a bounded itemised list.
+ * Read-only. Returns exact aggregate totals plus a bounded itemised list. It
+ * runs while people use the server, so each statement is short and is followed
+ * by a pause at least as long.
  */
 export async function findOrphanedRecords(
   scope: SystemScope,
-  limit: number = ORPHAN_REPORT_LIMIT
+  limit: number = ORPHAN_REPORT_LIMIT,
+  { pageRows = PAGE_ROWS, pause = delay, signal }: OrphanCheckOptions = {}
 ): Promise<OrphanedRecordCheckResult> {
-  const sql = orphanSql(scope);
-  const groupRows: GroupRow[] = [];
-  let totals: TotalsRow | undefined;
+  const paced = async <Row>(read: () => Promise<Row[]>): Promise<Row[]> => {
+    signal?.throwIfAborted();
+    const started = performance.now();
+    const rows = await read();
+    await pause(Math.max(MIN_PAUSE_MS, performance.now() - started));
+    return rows;
+  };
 
-  if (isPostgresStorageBackend()) {
-    const groups = await postgresQuery<GroupRow>(sql.ORPHAN_GROUPS_SQL_POSTGRES, [limit]);
-    groupRows.push(...groups.rows);
-    const [totalsRow] = (await postgresQuery<TotalsRow>(sql.ORPHAN_TOTALS_SQL_POSTGRES, [])).rows;
-    totals = totalsRow;
-  } else {
-    const db = getDb();
-    groupRows.push(...(db.prepare(sql.ORPHAN_GROUPS_SQL_SQLITE).all(limit) as GroupRow[]));
-    totals = db.prepare(sql.ORPHAN_TOTALS_SQL_SQLITE).get() as TotalsRow | undefined;
+  const all: OrphanedRecordGroup[] = [];
+  for (const id of await paced(() => listIdsWithoutConnection(scope))) {
+    const connectors = new Set<string>();
+    const streams = new Set<string>();
+    let liveRecords = 0;
+    let last: RecordPosition | undefined = { record_key: "", stream: "" };
+    while (last) {
+      const after: RecordPosition = last;
+      // biome-ignore lint/performance/noAwaitInLoops: one page at a time, each from where the one before it ended.
+      const page = await paced(() => readConnectionRecordPage(scope, id, after, pageRows));
+      // `NOT deleted` is the same liveness predicate the owner-facing record reads use.
+      for (const row of page.filter(({ deleted }) => !deleted)) {
+        connectors.add(row.connector_id);
+        streams.add(row.stream);
+        liveRecords += 1;
+      }
+      last = page.length < pageRows ? undefined : page.at(-1);
+    }
+    if (liveRecords > 0) {
+      const [connectorId = "unknown", another] = connectors;
+      all.push({
+        connectorId: another === undefined ? connectorId : "mixed",
+        connectorInstanceId: id,
+        liveRecords,
+        streams: streams.size,
+      });
+    }
   }
 
-  const groups = groupRows.map((row) => ({
-    connectorInstanceId: row.connector_instance_id,
-    // A stranded group always has rows (that is what made it a group), so a
-    // null here would mean the column was not selected, not that the data is
-    // absent. Say "unknown" rather than render an empty string as a name.
-    connectorId: row.connector_id ?? "unknown",
-    liveRecords: toCount(row.live_records),
-    streams: toCount(row.streams),
-  }));
-
+  // Largest first; the ids arrive in order, so equal groups keep it.
+  const groups = all.toSorted((a, b) => b.liveRecords - a.liveRecords).slice(0, limit);
   return {
     groups,
-    orphanedInstanceCount: toCount(totals?.instances),
-    orphanedRecordCount: toCount(totals?.live_records),
-    truncated: groups.length >= limit && toCount(totals?.instances) > groups.length,
+    orphanedInstanceCount: all.length,
+    orphanedRecordCount: all.reduce((sum, group) => sum + group.liveRecords, 0),
+    truncated: all.length > groups.length,
   };
 }
 
@@ -254,17 +179,25 @@ export interface OrphanCheckLogger {
  * logs a single `info` line — the check is never silent about having run,
  * because "no output" is indistinguishable from "check did not execute".
  *
- * Never throws on finding orphans: this reports a pre-existing data
- * condition, and refusing to boot would take the owner's remaining
- * 5.4M visible records offline to protest 8,857 stranded ones. A failure of
- * the check ITSELF (a broken query, an unreachable database) does propagate,
- * because that is a real fault rather than a finding.
+ * Never throws. Stranded records are a pre-existing data condition, and the
+ * server already answers when this runs. A failure of the check ITSELF (a broken
+ * query, an unreachable database) is logged as an error. Null when the check did
+ * not finish.
  */
-export async function checkOrphanedRecordsAtBoot(
+export async function checkOrphanedRecords(
   scope: SystemScope,
-  logger: OrphanCheckLogger
-): Promise<OrphanedRecordCheckResult> {
-  const result = await findOrphanedRecords(scope);
+  logger: OrphanCheckLogger,
+  options: OrphanCheckOptions = {}
+): Promise<OrphanedRecordCheckResult | null> {
+  let result: OrphanedRecordCheckResult;
+  try {
+    result = await findOrphanedRecords(scope, ORPHAN_REPORT_LIMIT, options);
+  } catch (error) {
+    if (!options.signal?.aborted) {
+      logger.error({ err: error }, "record-attribution check did not finish; it runs again at the next start");
+    }
+    return null;
+  }
 
   if (result.orphanedRecordCount === 0) {
     logger.info({ orphaned_records: 0 }, "record-attribution check: every live record has an owning connection");

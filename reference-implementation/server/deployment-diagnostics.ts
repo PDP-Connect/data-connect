@@ -27,6 +27,7 @@ import type { PostgresDerivedIndexMaintenanceReceipt } from "./postgres-derived-
 import type { RelationKeyIndexReport } from "./postgres-relation-key-indexes.ts";
 import type { SemanticEmbeddingWarmStatus } from "./search-semantic.ts";
 import { SEARCH_FAILURE_REASONS, type SearchIndexHealth } from "./search-index-health.ts";
+import type { HistoryUpgradeState } from "./stores/history-token-upgrade-store.ts";
 
 // Shape of a connector manifest as far as diagnostics care. We do not depend
 // on the validator-strict types here — diagnostics must survive partially-
@@ -234,6 +235,7 @@ export interface DeploymentDiagnosticsInput {
   // Pre-probed by the runtime adapter. Absent/null = unmeasured.
   readonly diskHeadroom?: DiskHeadroom | null;
   readonly env: DiagnosticsEnv;
+  readonly historyUpgrade?: HistoryUpgradeState | null;
   readonly indexHealth?: SearchIndexHealth | null;
   readonly indexState: SemanticIndexState | null;
   readonly lexicalBackend?: LexicalBackendPosture | null;
@@ -384,6 +386,9 @@ export interface DeploymentDiagnosticsReport {
   // failure for that entry.
   readonly disk_headroom: readonly DiskHeadroomEntry[];
   readonly environment: readonly EnvValueReport[];
+  // The update of history that older versions wrote, which runs after start-up. Null when there was none to update, or
+  // the read failed.
+  readonly history_upgrade: HistoryUpgradeState | null;
   readonly lexical: {
     readonly backend: LexicalBackendPosture;
     readonly index: {
@@ -1129,6 +1134,7 @@ export interface DeploymentDiagnosticsRuntimeDeps {
   // absent, disk_headroom is null in the report. Typically set to
   // () => probeDiskHeadroom(dbPath) by the server's route handler.
   readonly getDiskHeadroom?: () => DiskHeadroom | Promise<DiskHeadroom> | null;
+  readonly getHistoryUpgradeState?: () => Promise<HistoryUpgradeState | null>;
   readonly getLexicalBackendPosture?: () => LexicalBackendPosture | null;
   readonly getLexicalBackfillProgress?: () => LexicalBackfillProgress | null;
   // Optional: probe the Postgres data volume's filesystem. Only set when the
@@ -1208,6 +1214,7 @@ export async function collectDeploymentDiagnostics(
     deps.getPostgresDerivedIndexMaintenanceReceipt
   );
   const postgresRelationKeyIndexReport = await resolveOptionalDep(deps.getPostgresRelationKeyIndexReport);
+  const historyUpgrade = await resolveOptionalDep(deps.getHistoryUpgradeState);
   const diskHeadroom = await resolveOptionalDep(deps.getDiskHeadroom);
   const pgDiskHeadroom = await resolveOptionalDep(deps.getPgDiskHeadroom);
 
@@ -1218,6 +1225,7 @@ export async function collectDeploymentDiagnostics(
     dbPath: opts.dbPath,
     diskHeadroom,
     env,
+    historyUpgrade,
     indexHealth,
     indexState,
     lexicalBackend: deps.getLexicalBackendPosture ? deps.getLexicalBackendPosture() : null,
@@ -1281,6 +1289,7 @@ export function buildDeploymentDiagnostics(input: DeploymentDiagnosticsInput): D
     },
     disk_headroom: normalizeDiskHeadroomEntries(input.diskHeadroom, input.pgDiskHeadroom),
     environment: buildEnvironmentReport(input.env, input.manifests),
+    history_upgrade: input.historyUpgrade ?? null,
     lexical: {
       backend: lexicalBackend,
       index: {

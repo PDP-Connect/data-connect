@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { deriveTokenAuditId } from "./access-token-id.ts";
+import { deriveTokenAuditId, historyTokenNames } from "./access-token-id.ts";
 import { randomBytes } from "node:crypto";
 import { getDb } from "../server/db.ts";
 import { type PersonScope, sqlitePersonConnectionFilter, systemScope } from "../server/person-scope.ts";
@@ -742,7 +742,6 @@ function hydrateRows(rows: readonly SpineEventRow[]): SpineEventRecord[] {
     event_type: row.event_type,
     grant_id: row.grant_id,
     interaction_id: row.interaction_id,
-    object_id: row.object_id,
     object_type: row.object_type,
     occurred_at: row.occurred_at,
     recorded_at: row.recorded_at,
@@ -755,9 +754,9 @@ function hydrateRows(rows: readonly SpineEventRow[]): SpineEventRecord[] {
     stream_id: row.stream_id,
     subject_id: row.subject_id,
     subject_type: row.subject_type,
-    token_id: row.token_id,
     trace_id: row.trace_id,
     version: row.version,
+    ...historyTokenNames(row),
   }));
 }
 

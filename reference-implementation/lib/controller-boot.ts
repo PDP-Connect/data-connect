@@ -151,21 +151,30 @@ async function loadOrCreateDurableControllerId(): Promise<string> {
 }
 
 /**
- * Compute the next `seq` for THIS controller_id by querying prior
- * controller.booted events. Returns 1 on first boot.
+ * Compute the next `seq` for THIS controller_id from its newest
+ * controller.booted event. Returns 1 on first boot.
+ *
+ * No index names the event type, so this walks back from the newest event:
+ * it reads what happened since the last start, not the whole history. Only
+ * a controller_id that never booted here makes it read to the beginning.
  *
  * See design brief §3.2 — `seq` is monotonic *per controller_id*; this
  * is single-controller-monotonic by virtue of the WHERE clause.
  * Concurrent boots from the same controller_id can race
- * (MAX(seq)+1 isn't atomic); single-deploy reference operations don't.
+ * (reading seq and writing seq+1 isn't atomic); single-deploy reference operations don't.
  */
 async function nextSeqForController(controllerId: string): Promise<number> {
   if (isPostgresStorageBackend()) {
+    // OFFSET 0 keeps the conditions out of the inner query. With them inside, the planner expects few matches and
+    // reads and sorts the whole table instead of walking the index on event_seq.
     const { rows } = await postgresQuery(
-      `SELECT COALESCE(MAX((data_json->>'seq')::int), 0) + 1 AS next_seq
-       FROM spine_events
+      `SELECT (data_json->>'seq')::int + 1 AS next_seq
+       FROM (SELECT event_seq, event_type, data_json FROM spine_events ORDER BY event_seq DESC OFFSET 0) AS newest_first
        WHERE event_type = 'controller.booted'
-         AND data_json->>'controller_id' = $1`,
+         AND data_json->>'controller_id' = $1
+         AND data_json->>'seq' IS NOT NULL
+       ORDER BY event_seq DESC
+       LIMIT 1`,
       [controllerId]
     );
     return Number(rows[0]?.next_seq ?? 1);
@@ -181,10 +190,14 @@ async function nextSeqForController(controllerId: string): Promise<number> {
     }
   )
     .prepare(
-      `SELECT COALESCE(MAX(CAST(json_extract(data_json, '$.seq') AS INTEGER)), 0) + 1 AS next_seq
+      `SELECT CAST(json_extract(data_json, '$.seq') AS INTEGER) + 1 AS next_seq
        FROM spine_events
-       WHERE event_type = 'controller.booted'
-         AND json_extract(data_json, '$.controller_id') = ?`
+       WHERE event_seq IS NOT NULL
+         AND event_type = 'controller.booted'
+         AND json_extract(data_json, '$.controller_id') = ?
+         AND json_extract(data_json, '$.seq') IS NOT NULL
+       ORDER BY event_seq DESC
+       LIMIT 1`
     )
     .get(controllerId);
   // biome-ignore lint/suspicious/noUnnecessaryConditions: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
@@ -843,8 +856,9 @@ function repairTerminalRunHistoryDriftSqlite(): number {
 }
 
 async function repairTerminalRunHistoryDriftPostgres(client: PgClient): Promise<number> {
-  // Set-based on Postgres: DISTINCT ON picks the earliest terminal event
-  // per connection and run, and the same `status = 'running'` fence keeps it idempotent.
+  // Set-based on Postgres: starts from the few rows still `running` and
+  // looks up the earliest terminal event of each by its run, as the SQLite
+  // path does. The same `status = 'running'` fence keeps it idempotent.
   const { rowCount } = await client.query(
     `
     UPDATE run_history h
@@ -859,16 +873,20 @@ async function repairTerminalRunHistoryDriftPostgres(client: PgClient): Promise<
         terminal_reason = t.data_json->>'reason',
         facts_json = t.data_json
     FROM (
-      SELECT DISTINCT ON (run_id, connector_instance_id)
-             run_id, connector_instance_id, event_type, status, occurred_at, data_json
-      FROM spine_events
-      WHERE event_type IN (${TERMINAL_EVENT_TYPES_SQL})
-        AND run_id IS NOT NULL
-        AND connector_instance_id IS NOT NULL
-      ORDER BY run_id, connector_instance_id, occurred_at ASC, event_id ASC
+      SELECT r.id AS run_history_id, e.event_type, e.status, e.occurred_at, e.data_json
+      FROM run_history r
+      CROSS JOIN LATERAL (
+        SELECT event_type, status, occurred_at, data_json
+        FROM spine_events
+        WHERE run_id = r.run_id
+          AND connector_instance_id = r.connector_instance_id
+          AND event_type IN (${TERMINAL_EVENT_TYPES_SQL})
+        ORDER BY occurred_at ASC, event_id ASC
+        LIMIT 1
+      ) e
+      WHERE r.status = 'running'
     ) t
-    WHERE h.run_id = t.run_id
-      AND h.connector_instance_id = t.connector_instance_id
+    WHERE h.id = t.run_history_id
       AND h.status = 'running'
     `
   );
