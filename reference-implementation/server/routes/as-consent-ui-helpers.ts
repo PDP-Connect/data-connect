@@ -1899,6 +1899,8 @@ function renderApprovalTick(formId: string): string {
     if (choiceForm) document.addEventListener("change", event => {
       if (event.target !== box && event.target.form === choiceForm) sync();
     });
+    // Back restores the ticks after this script has run, and sends no change event for them.
+    window.addEventListener("pageshow", sync);
     sync();
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire);
