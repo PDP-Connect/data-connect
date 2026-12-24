@@ -1524,7 +1524,10 @@ for (const [what, change] of [
 }
 
 test("runCollectorConnector stops on a DETAIL_COVERAGE report for a stream it did not request", async () => {
-  await assert.rejects(runWithDetailCoverage({ ...COMPLETE_REPORT, stream: "files" }), /outside its requested streams/u);
+  await assert.rejects(
+    runWithDetailCoverage({ ...COMPLETE_REPORT, stream: "files" }),
+    /outside its requested streams/u
+  );
 });
 
 for (const effectType of ["DETAIL_GAP", "DETAIL_COVERAGE"] as const) {

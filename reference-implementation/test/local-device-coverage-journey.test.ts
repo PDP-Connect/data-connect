@@ -1189,13 +1189,14 @@ async function withInstallLane(
     rsPort: 0,
   });
   const asUrl = `http://localhost:${server.asPort}`;
-  __setLocalCollectorReleaseForTest(CONNECTOR_ID, {
-    artifactDigest: release.pin.digest,
-    manifest: release.profile,
-  });
   try {
     const cookie = await ownerSessionCookie(asUrl);
     const enrolled = await enrollLaptop(asUrl, cookie);
+    // Pairing stores the shipped manifest, so the fixture release takes effect after it.
+    __setLocalCollectorReleaseForTest(CONNECTOR_ID, {
+      artifactDigest: release.pin.digest,
+      manifest: release.profile,
+    });
     registerFixtureManifest(enrolled.connector_instance_id, release.profile);
     await run({
       asUrl,
