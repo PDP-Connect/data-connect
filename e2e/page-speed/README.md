@@ -28,6 +28,10 @@ From the repository root, with dependencies installed. The console must be built
    node e2e/page-speed/fill.ts --database "$URL" --records 1000000
    ```
 
+   That makes 16,500 syncs. Fill a second time with a long sync history and few records, because some reads get slow only
+   there: `--records 100000 --runs 220000`. PostgreSQL drops some fast plans when a list outgrows its memory, so a read
+   that is fast on a short history says nothing about a long one.
+
 3. Measure: about ten minutes for five rounds.
 
    ```sh

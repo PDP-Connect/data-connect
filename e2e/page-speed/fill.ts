@@ -7,7 +7,7 @@
  * manifests' own schemas, so a page reads records it could really have been
  * given. The rows are the same on every run, apart from the dates, which end now.
  *
- *   node e2e/page-speed/fill.ts --database <url> [--records 1000000]
+ *   node e2e/page-speed/fill.ts --database <url> [--records 1000000] [--runs 16500]
  *
  * The database must be empty and pass the repo's test-database rules
  * (`postgres-test-database-guard.ts`: port 55447, name
@@ -250,10 +250,13 @@ async function fillRuns(connection: ConnectionShape, id: string, connectorId: st
   )
 }
 
-const { values } = parseArgs({ options: { database: { type: "string" }, records: { default: "1000000", type: "string" } } })
+const { values } = parseArgs({ options: { database: { type: "string" }, records: { default: "1000000", type: "string" }, runs: { type: "string" } } })
 if (!values.database) throw new Error("Give the throwaway database: --database postgresql://...")
 const wanted = Number(values.records)
 const shapeTotal = CONNECTIONS.flatMap(connection => connection.streams).reduce((sum, stream) => sum + stream.count, 0)
+const shapeRuns = CONNECTIONS.reduce((sum, connection) => sum + connection.runs, 0)
+/** How many times longer than in `shape.ts` each source's sync history is. */
+const runScale = values.runs ? Number(values.runs) / shapeRuns : 1
 const began = Date.now()
 
 // Refuses a database that already holds records.
@@ -272,7 +275,8 @@ try {
   const waiting = [...CONNECTIONS.entries()]
   const lane = async (): Promise<void> => {
     for (let next = waiting.shift(); next; next = waiting.shift()) {
-      const [index, connection] = next
+      const [index, shape] = next
+      const connection = { ...shape, runs: Math.max(1, Math.round(shape.runs * runScale)) }
       const added = await fillConnection(connection, index + 1, wanted / shapeTotal, began)
       total += added
       console.log(`${String(total).padStart(9)} records after ${Math.round((Date.now() - began) / 1000)} s: ${connection.connector}, ${connection.name}`)
