@@ -60,7 +60,7 @@ test("device sources are offered on Add only while the deviceSources early featu
     assert.equal(off.rows.some((row) => row.connectorKey === claudeCode.connectorKey), false);
     assert.equal(off.blocked.some((row) => row.connectorKey === claudeCode.connectorKey), false);
   }
-  assert.deepEqual(searchAddSourceList(model, "Claude Code", false, false), { kind: "no-match", query: "Claude Code" });
+  assert.equal(searchAddSourceList(model, "Claude Code", false, false).kind, "hidden");
   const on = searchAddSourceList(model, "Claude Code", false, true);
   assert.equal(on.kind, "rows");
   if (on.kind === "rows") {
@@ -555,7 +555,7 @@ test("the picker counts existing accounts across aliases and labels the add path
 test("Add offers a new preview only when Early features is on", () => {
   const preview = { ...chase, publicTier: "preview" as const };
   const model = build({}, [preview]);
-  assert.equal(searchAddSourceList(model, "chase").kind, "no-match");
+  assert.equal(searchAddSourceList(model, "chase").kind, "hidden");
   const shown = searchAddSourceList(model, "chase", true);
   assert.equal(shown.kind, "rows");
   if (shown.kind === "rows") {
@@ -576,6 +576,24 @@ test("development tier is absent from ordinary search and named in Developer mod
   const developer = searchAddSourceList(model, "a test", true);
   assert.equal(developer.kind, "rows");
   assert.equal(developer.blocked[0]?.displayName, "A test service");
+});
+
+test("a search that matches only hidden sources names the switches that show them", () => {
+  const model = build({}, [{ ...ynab, publicTier: "preview" }, amazon, { ...claudeCode, publicTier: "development" }]);
+  const switches = (query: string, development = false, device = false) => {
+    const result = searchAddSourceList(model, query, development, device);
+    return result.kind === "hidden" ? result.switches.map(({ id }) => id) : result.kind;
+  };
+  assert.deepEqual(switches("ynab"), ["early-feature-development-sources"]);
+  assert.deepEqual(switches("claude"), ["early-feature-development-sources", "early-feature-device-sources"]);
+  assert.deepEqual(switches("claude", true), ["early-feature-device-sources"]);
+  assert.equal(switches("claude", true, true), "rows");
+  assert.equal(switches("unlisted"), "no-match");
+});
+
+test("a source whose tier is unknown is not promised behind a switch", () => {
+  const model = build({}, [{ ...ynab, publicTier: "unknown" }]);
+  assert.equal(searchAddSourceList(model, "ynab").kind, "no-match");
 });
 
 test("View accounts opens the account list when more than one account is saved", () => {
@@ -654,7 +672,7 @@ test("search uses the service and way labels shown in the grouped list", () => {
     if (result.kind === "rows") assert.deepEqual(result.rows, [row]);
   }
   const development = { ...model, rows: [{ ...row, accountCount: 0, publicTier: "development" as const }] };
-  assert.equal(searchAddSourceList(development, "Acme").kind, "no-match");
+  assert.equal(searchAddSourceList(development, "Acme").kind, "hidden");
   assert.equal(searchAddSourceList(development, "Acme", true).kind, "rows");
 });
 
