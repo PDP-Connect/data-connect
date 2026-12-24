@@ -121,7 +121,7 @@ import {
 import type { CompiledFilter } from "./record-filters.ts";
 import { compileRequestFilters, passesGrantRecordConstraints, passesRequestFilters } from "./record-filters.ts";
 import { mapSearchFanout } from "./search-fanout.ts";
-import { giveWayToSearches, runRebuildInTurn, searchStarted } from "./search-priority.ts";
+import { meaningPages, type PageTurns, searchStarted } from "./search-priority.ts";
 import { assertCurrentStorageGeneration, currentStorageGeneration } from "./storage-generation.ts";
 import { nowIso, zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
@@ -2776,6 +2776,7 @@ async function rebuildSemanticIndexForStream({
   frozenBackend,
   frozenBackendIdentity,
   generation,
+  pages,
   physicalVecInventory,
 }: {
   connectorId: string;
@@ -2789,6 +2790,7 @@ async function rebuildSemanticIndexForStream({
   frozenBackend: SemanticEmbeddingBackend;
   frozenBackendIdentity: string;
   generation: number;
+  pages: PageTurns;
   physicalVecInventory: Vec0PhysicalInventory | null;
 }): Promise<number> {
   const usePostgres = isPostgresStorageBackend();
@@ -2812,6 +2814,7 @@ async function rebuildSemanticIndexForStream({
     frozenBackend,
     frozenBackendIdentity,
     generation,
+    pages,
     physicalVecInventory: physicalVecInventory ?? null,
     signal,
   };
@@ -2831,6 +2834,7 @@ async function rebuildSemanticIndexForStream({
     // shutdown handler aborts the signal before closing the DB so the
     // embed/upsert loop releases the WAL writer cleanly.
     assertSemanticBackfillNotAborted({ signal });
+    await pages.next();
     // UNFENCED scan + embed: no connector-instance writer-admission slot
     // held across the page read or buildSemanticIndexEntries' embedding
     // calls (embedDocumentWithAdmission, gated by their OWN separate
@@ -2936,7 +2940,6 @@ async function rebuildSemanticIndexForStream({
         recordsTotal: recordsToScan,
       });
     }
-    await giveWayToSearches(signal);
     if (rows.length < PAGE) {
       await pruneStale();
       return nextIndexed;
@@ -3073,6 +3076,7 @@ interface SemanticBackfillContext {
   index: SemanticIndex | null;
   log: (message: string) => void;
   manifest: SemanticBackfillManifest;
+  pages: PageTurns;
   physicalVecInventory: Vec0PhysicalInventory | null;
   signal: AbortSignal | null;
   usePostgres: boolean;
@@ -3095,6 +3099,8 @@ type SemanticRepairScope = {
   manifest: SemanticBackfillManifest;
   /** Removed streams have no declared fields; their actual index rows are still paged safely. */
   includesAllStreamScopes?: boolean;
+  /** Every page of reads or writes starts with `pages.next()`. */
+  pages: PageTurns;
   /** One per connector-instance repair, never a durable vec0 catalog. */
   physicalVecInventory?: Vec0PhysicalInventory | null;
   signal?: AbortSignal | null;
@@ -3504,6 +3510,7 @@ async function physicalVecInventoryIsInSync(scope: SemanticRepairScope): Promise
   let afterOrdinal = 0;
   for (;;) {
     assertSemanticBackfillNotAborted(scope);
+    await scope.pages.next();
     const page = physicalVecInventoryPage(scope, afterOrdinal);
     if (page.length === 0) return true;
     for (const observed of page) {
@@ -3527,7 +3534,6 @@ async function physicalVecInventoryIsInSync(scope: SemanticRepairScope): Promise
     }
     afterOrdinal = page.at(-1)?.inventory_ordinal ?? afterOrdinal;
     await semanticRepairPhase("after-physical-verification-page", scope);
-    await giveWayToSearches(scope.signal);
   }
 }
 
@@ -3542,6 +3548,7 @@ async function prunePhysicalVecInventory(scope: SemanticRepairScope): Promise<vo
   let afterOrdinal = 0;
   for (;;) {
     assertSemanticBackfillNotAborted(scope);
+    await scope.pages.next();
     const page = physicalVecInventoryPage(scope, afterOrdinal);
     if (page.length === 0) return;
     await semanticRepairPhase("before-prune-page", scope);
@@ -3606,7 +3613,6 @@ async function prunePhysicalVecInventory(scope: SemanticRepairScope): Promise<vo
       });
     }, undefined, { purpose: "other" });
     afterOrdinal = page.at(-1)?.inventory_ordinal ?? afterOrdinal;
-    await giveWayToSearches(scope.signal);
   }
 }
 
@@ -3621,6 +3627,7 @@ async function pruneSemanticIndexCandidates(scope: SemanticRepairScope): Promise
   let after: SemanticIndexCandidate | null = null;
   for (;;) {
     assertSemanticBackfillNotAborted(scope);
+    await scope.pages.next();
     const from: SemanticIndexCandidate | null = after;
     const page = await semanticCandidatesPage(scope, from);
     if (page.length === 0) return;
@@ -3635,10 +3642,7 @@ async function pruneSemanticIndexCandidates(scope: SemanticRepairScope): Promise
     after = page.at(-1) as SemanticIndexCandidate;
     // Nothing to remove: take no lock and read no record again. An entry that
     // becomes obsolete after this read is found by the proof that follows.
-    if (observed.size === 0) {
-      await giveWayToSearches(scope.signal);
-      continue;
-    }
+    if (observed.size === 0) continue;
     await withConnectorInstanceWrite(scope.connectorInstanceId, async () => {
       const obsolete = (current: SemanticIndexCandidate[]) =>
         current.filter((c) => {
@@ -3703,7 +3707,6 @@ async function pruneSemanticIndexCandidates(scope: SemanticRepairScope): Promise
         });
       }
     }, undefined, { purpose: "other" });
-    await giveWayToSearches(scope.signal);
   }
 }
 
@@ -3718,6 +3721,7 @@ async function pruneRemovedSemanticStream({
   frozenBackend,
   frozenBackendIdentity,
   generation,
+  pages,
   physicalVecInventory,
   signal = null,
 }: Omit<SemanticRepairScope, "declaredFields" | "includesAllStreamScopes">): Promise<void> {
@@ -3732,6 +3736,7 @@ async function pruneRemovedSemanticStream({
     frozenBackendIdentity,
     generation,
     manifest,
+    pages,
     physicalVecInventory: physicalVecInventory ?? null,
     includesAllStreamScopes: true,
     signal,
@@ -3780,6 +3785,7 @@ async function semanticBackfillIndexIsInSync(scope: SemanticRepairScope): Promis
   // Without a declared field no record expects an entry.
   while (scope.declaredFields.length > 0) {
     assertSemanticBackfillNotAborted(scope);
+    await scope.pages.next();
     const rows = scope.usePostgres
       ? ((await postgresSemanticRecordsPage({
           connectorInstanceId: scope.connectorInstanceId,
@@ -3827,11 +3833,11 @@ async function semanticBackfillIndexIsInSync(scope: SemanticRepairScope): Promis
       }
     }
     afterId = Number(rows.at(-1)?.id);
-    await giveWayToSearches(scope.signal);
   }
   let after: SemanticIndexCandidate | null = null;
   for (;;) {
     assertSemanticBackfillNotAborted(scope);
+    await scope.pages.next();
     const page = await semanticCandidatesPage(scope, after);
     if (page.length === 0) break;
     for (const candidate of page) {
@@ -3845,7 +3851,6 @@ async function semanticBackfillIndexIsInSync(scope: SemanticRepairScope): Promis
         return false;
     }
     after = page.at(-1) as SemanticIndexCandidate;
-    await giveWayToSearches(scope.signal);
   }
   assertSemanticRepairBackend(scope);
   // Recheck after the read-only proof so a concurrent malformed/corrupt
@@ -3947,6 +3952,7 @@ async function inspectSemanticBackfillInstance({
           frozenBackendIdentity: currentModel,
           generation: context.generation,
           manifest: context.manifest,
+          pages: context.pages,
           physicalVecInventory: context.physicalVecInventory,
           signal: context.signal,
         },
@@ -3968,6 +3974,7 @@ async function inspectSemanticBackfillInstance({
           frozenBackendIdentity: currentModel,
           generation: context.generation,
           manifest: context.manifest,
+          pages: context.pages,
           physicalVecInventory: context.physicalVecInventory,
           signal: context.signal,
         };
@@ -4030,6 +4037,7 @@ async function inspectSemanticBackfillInstance({
       frozenBackendIdentity: currentModel,
       generation: context.generation,
       manifest: context.manifest,
+      pages: context.pages,
       physicalVecInventory: context.physicalVecInventory,
       signal: context.signal,
     });
@@ -4045,6 +4053,7 @@ async function inspectSemanticBackfillInstance({
         frozenBackendIdentity: currentModel,
         generation: context.generation,
         manifest: context.manifest,
+        pages: context.pages,
         physicalVecInventory: context.physicalVecInventory,
         signal: context.signal,
       };
@@ -4138,6 +4147,7 @@ async function rebuildSemanticBackfillInstance({
     frozenBackend: context.frozenBackend,
     frozenBackendIdentity: currentModel,
     generation: context.generation,
+    pages: context.pages,
     physicalVecInventory: context.physicalVecInventory,
     signal: context.signal,
   });
@@ -4152,6 +4162,7 @@ async function rebuildSemanticBackfillInstance({
     frozenBackend: context.frozenBackend,
     frozenBackendIdentity: currentModel,
     generation: context.generation,
+    pages: context.pages,
     physicalVecInventory: context.physicalVecInventory,
     signal: context.signal,
   };
@@ -4231,6 +4242,7 @@ async function deleteSemanticNonParticipatingStream({
       frozenBackend: context.frozenBackend,
       frozenBackendIdentity: context.currentModel,
       generation: context.generation,
+      pages: context.pages,
       physicalVecInventory: context.physicalVecInventory,
       signal: context.signal,
     };
@@ -4320,18 +4332,15 @@ async function backfillSemanticManifestStream({
         stream,
       });
       if (needsRebuild) {
-        const turnKey = JSON.stringify(["semantic", connectorInstanceId, stream]);
-        currentProgressJob = await runRebuildInTurn(turnKey, context.signal, () =>
-          rebuildSemanticBackfillInstance({
-            canResume,
-            connectorInstanceId,
-            context,
-            declaredFields,
-            newFingerprint,
-            progressJob: currentProgressJob,
-            stream,
-          })
-        );
+        currentProgressJob = await rebuildSemanticBackfillInstance({
+          canResume,
+          connectorInstanceId,
+          context,
+          declaredFields,
+          newFingerprint,
+          progressJob: currentProgressJob,
+          stream,
+        });
       }
     }
   );
@@ -4463,6 +4472,10 @@ async function backfillSemanticIndexForConnectorInstance({
     const currentMetric = activeBackend.distanceMetric();
 
     const visitedStreams = new Set<string>();
+    const rebuildOf = (connectorInstanceId: string, stream: string, target: unknown) => ({
+      stream: JSON.stringify([connectorInstanceId, stream]),
+      target: JSON.stringify([generation, currentModel, target]),
+    });
 
     await runSequential(manifest.streams, async (mStream) => {
       assertSemanticBackfillNotAborted({ signal });
@@ -4471,32 +4484,35 @@ async function backfillSemanticIndexForConnectorInstance({
         return;
       }
       visitedStreams.add(stream);
-      progressJob = await backfillSemanticManifestStream({
-        context: {
-          frozenBackend: activeBackend,
-          generation,
-          connectorId,
-          currentIdentity: {
-            dimensions: currentDims,
-            distanceMetric: currentMetric,
-            fieldsFingerprint: fingerprintSearchFields(mStream.query?.search?.semantic_fields ?? []),
-            modelId: currentModel,
+      progressJob = await meaningPages.run(rebuildOf(fencedConnectorInstanceId, stream, mStream), signal, (pages) =>
+        backfillSemanticManifestStream({
+          context: {
+            frozenBackend: activeBackend,
+            generation,
+            connectorId,
+            currentIdentity: {
+              dimensions: currentDims,
+              distanceMetric: currentMetric,
+              fieldsFingerprint: fingerprintSearchFields(mStream.query?.search?.semantic_fields ?? []),
+              modelId: currentModel,
+            },
+            currentMetric,
+            currentModel,
+            index,
+            log,
+            manifest,
+            pages,
+            physicalVecInventory,
+            signal,
+            usePostgres,
+            useStartupProof,
+            vectorIndex,
           },
-          currentMetric,
-          currentModel,
-          index,
-          log,
-          manifest,
-          physicalVecInventory,
-          signal,
-          usePostgres,
-          useStartupProof,
-          vectorIndex,
-        },
-        fencedConnectorInstanceId,
-        mStream,
-        progressJob,
-      });
+          fencedConnectorInstanceId,
+          mStream,
+          progressJob,
+        })
+      );
     });
     progressJob = updateBackfillJob(progressJob, {
       indexedVectors: 0,
@@ -4557,19 +4573,22 @@ async function backfillSemanticIndexForConnectorInstance({
           // Fenced ONLY for this bounded per-stream cleanup delete, not for
           // the orphan-discovery reads above.
           (connectorInstanceId) =>
-            pruneRemovedSemanticStream({
-              connectorId,
-              connectorInstanceId,
-              frozenBackend: activeBackend,
-              frozenBackendIdentity: currentModel,
-              generation,
-              manifest,
-              stream: orphanStream,
-              usePostgres,
-              vectorIndex,
-              physicalVecInventory,
-              signal,
-            })
+            meaningPages.run(rebuildOf(connectorInstanceId, orphanStream, null), signal, (pages) =>
+              pruneRemovedSemanticStream({
+                connectorId,
+                connectorInstanceId,
+                frozenBackend: activeBackend,
+                frozenBackendIdentity: currentModel,
+                generation,
+                manifest,
+                pages,
+                stream: orphanStream,
+                usePostgres,
+                vectorIndex,
+                physicalVecInventory,
+                signal,
+              })
+            )
         );
       });
     }

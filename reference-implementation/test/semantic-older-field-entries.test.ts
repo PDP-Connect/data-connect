@@ -16,7 +16,7 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { drainConnectorInstanceIndexWorkForTests, ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { __setLexicalBackfillPhaseHookForTest, lexicalIndexBackfillForManifest } from "../server/search.ts";
-import { __setSearchWaitLimitForTest, runRebuildInTurn, searchStarted } from "../server/search-priority.ts";
+import { __setSearchWaitLimitForTest, PageOrder, searchStarted } from "../server/search-priority.ts";
 import {
   __setSemanticRepairPhaseHookForTest,
   configureSemanticBackend,
@@ -56,6 +56,11 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
       if (kind === "postgres") {
         await initPostgresStorage({ backend: "postgres", databaseUrl: configuredPostgresTestUrl as string });
       }
+      return addSource();
+    }
+
+    /** A source with one indexed record. The model of the source added last serves all of them. */
+    async function addSource() {
       const connector = `older-field-${kind}-${runId}-${++sequence}`;
       const instance = `cin_${connector.replaceAll("-", "_")}`;
       const manifestFor = (semanticFields: string[]) =>
@@ -272,36 +277,36 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
 
     await t.test("a rebuild waits for a running search, and goes on after the bound", () =>
       fixture(async (f) => {
-        const asked = gate();
         const answer = gate();
+        const searchRuns = gate();
         configureSemanticBackend({
           ...f.backend,
           embedQuery: async (text: string) => {
-            asked.open();
+            searchRuns.open();
             await answer.opened;
             return f.backend.embedQuery(text);
           },
         });
         await f.ingest("second", { content: "another message" });
         const phases: string[] = [];
-        const pageDone = gate();
-        __setSemanticRepairPhaseHookForTest((phase) => {
+        let search: Promise<unknown> | undefined;
+        __setSemanticRepairPhaseHookForTest(async (phase) => {
           phases.push(phase);
-          if (phase === "after-page-publish") pageDone.open();
+          if (phase !== "after-page-publish") return;
+          search = f.search(oldText);
+          await searchRuns.opened;
         });
-        const search = f.search(oldText);
-        await asked.opened;
         const rebuild = f.rebuild();
-        await pageDone.opened;
-        const phasesAtPage = phases.length;
+        await searchRuns.opened;
         await delay(30);
-        assert.equal(phases.length, phasesAtPage, "no index work while the search runs");
+        assert.equal(phases.at(-1), "after-page-publish", "no index work while the search runs");
         answer.open();
-        await search;
-        await rebuild;
+        await Promise.all([search, rebuild]);
+        assert.notEqual(phases.at(-1), "after-page-publish");
         assert.deepEqual(await f.entries(), ["old/content", "second/content"]);
 
-        __setSearchWaitLimitForTest(5);
+        __setSemanticRepairPhaseHookForTest(null);
+        __setSearchWaitLimitForTest(1);
         await f.ingest("third", { content: "a third message" });
         const searchEnded = searchStarted();
         try {
@@ -317,46 +322,159 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
       fixture(async (f) => {
         const pageDone = gate();
         const phases: string[] = [];
+        let searchEnded: () => void = () => undefined;
         __setLexicalBackfillPhaseHookForTest((phase: string) => {
           phases.push(phase);
-          if (phase === "after-page-upsert") pageDone.open();
+          if (phase !== "after-page-upsert") return;
+          searchEnded = searchStarted();
+          pageDone.open();
         });
-        const searchEnded = searchStarted();
         const rebuild = f.lexicalRebuild();
         await pageDone.opened;
-        const phasesAtPage = phases.length;
         await delay(30);
-        assert.equal(phases.length, phasesAtPage, "no index work while the search runs");
+        assert.equal(phases.at(-1), "after-page-upsert", "no index work while the search runs");
         searchEnded();
         await rebuild;
-        assert.ok(phases.length > phasesAtPage);
+        assert.notEqual(phases.at(-1), "after-page-upsert");
+      })
+    );
+
+    await t.test("small rebuilds of one source finish beside a long rebuild of another", () =>
+      fixture(async (long) => {
+        for (let i = 0; i < 1001; i += 1) await long.ingest(`r${i}`, { content: `message ${i}` });
+        const small = await addSource();
+        await small.ingest("second", { content: "another message" });
+        const wordsOnPage = gate();
+        const meaningOnPage = gate();
+        const release = gate();
+        __setLexicalBackfillPhaseHookForTest(async (phase: string, at: { connectorInstanceId?: string }) => {
+          if (phase !== "after-page-upsert" || at.connectorInstanceId !== long.instance) return;
+          wordsOnPage.open();
+          await release.opened;
+        });
+        __setSemanticRepairPhaseHookForTest(async (phase, at) => {
+          if (phase !== "after-page-publish" || at.connectorInstanceId !== long.instance) return;
+          meaningOnPage.open();
+          await release.opened;
+        });
+        const ended: string[] = [];
+        const track = (name: string, work: Promise<unknown>) => work.then(() => void ended.push(name));
+
+        const longMeaning = track("long meaning", long.rebuild());
+        await meaningOnPage.opened;
+        const smallMeaning = track("small meaning", small.rebuild());
+        // A page of meanings that hangs holds up other meanings, but no words.
+        await track("small words", small.lexicalRebuild());
+        await small.ingest("third", { content: "a third message" });
+
+        const longWords = track("long words", long.lexicalRebuild());
+        await wordsOnPage.opened;
+        const smallWords = track("small words again", small.lexicalRebuild());
+        await delay(20);
+        assert.deepEqual(ended, ["small words"], "one page of each index at a time");
+
+        release.open();
+        await Promise.all([longMeaning, smallMeaning, longWords, smallWords]);
+        assert.ok(ended.indexOf("small meaning") < ended.indexOf("long meaning"), ended.join(", "));
+        assert.ok(ended.indexOf("small words again") < ended.indexOf("long words"), ended.join(", "));
+        assert.ok((await small.entries()).includes("second/content"));
+      })
+    );
+
+    await t.test("of two equal rebuilds only the first does the work", () =>
+      fixture(async (f) => {
+        await f.ingest("second", { content: "another message" });
+        const passes: string[] = [];
+        __setLexicalBackfillPhaseHookForTest((phase: string) => {
+          if (phase === "before-meta-publication") passes.push("words");
+        });
+        __setSemanticRepairPhaseHookForTest((phase) => {
+          if (phase === "before-progress-upsert") passes.push("meaning");
+        });
+        await Promise.all([f.lexicalRebuild(), f.lexicalRebuild()]);
+        await Promise.all([f.rebuild(), f.rebuild()]);
+        assert.deepEqual(passes, ["words", "meaning"]);
       })
     );
   });
 }
 
-test("rebuilds of different streams run one at a time; an aborted one in the queue holds up nothing, and a replacement does not wait for the one it replaces", async () => {
-  const order: string[] = [];
+/** Runs a rebuild of `pages` pages that notes each of them. */
+function rebuildIn(order: PageOrder, seen: string[]) {
+  return (
+    stream: string,
+    pages: number,
+    { onPage, signal, target = "" }: { onPage?: () => unknown; signal?: AbortSignal; target?: string } = {}
+  ) =>
+    order.run({ stream, target }, signal, async (turns) => {
+      for (let page = 1; page <= pages; page += 1) {
+        await turns.next();
+        seen.push(`${stream}${target}${page}`);
+        await onPage?.();
+      }
+    });
+}
+
+test("rebuilds take turns page by page, first come first served", async () => {
+  const seen: string[] = [];
+  const rebuild = rebuildIn(new PageOrder(), seen);
+  await Promise.all([rebuild("a", 4), rebuild("b", 2), rebuild("c", 1)]);
+  assert.deepEqual(seen, ["a1", "b1", "c1", "a2", "b2", "a3", "a4"]);
+});
+
+test("a rebuild that is aborted in the queue, or throws on its page, holds up nothing", async () => {
+  const seen: string[] = [];
+  const rebuild = rebuildIn(new PageOrder(), seen);
   const release = gate();
   const abort = new AbortController();
-  const first = runRebuildInTurn("a", null, async () => {
-    order.push("first starts");
-    await release.opened;
-    order.push("first ends");
+  const failing = rebuild("a", 2, {
+    onPage: async () => {
+      await release.opened;
+      throw new Error("page failed");
+    },
   });
-  const aborted = runRebuildInTurn("b", abort.signal, async () => {
-    order.push("aborted runs");
-  });
-  const third = runRebuildInTurn("c", null, async () => {
-    order.push("third runs");
-  });
+  const aborted = rebuild("b", 1, { signal: abort.signal });
+  const last = rebuild("c", 1);
+  await delay(5);
   abort.abort(new Error("shutdown"));
   await assert.rejects(aborted, /shutdown/);
-  assert.deepEqual(order, ["first starts"], "the third still waits for the first");
-  await runRebuildInTurn("a", null, async () => {
-    order.push("replacement runs");
-  });
+  assert.deepEqual(seen, ["a1"], "the last one still waits for its turn");
   release.open();
-  await Promise.all([first, third]);
-  assert.deepEqual(order, ["first starts", "replacement runs", "first ends", "third runs"]);
+  await assert.rejects(failing, /page failed/);
+  await last;
+  assert.deepEqual(seen, ["a1", "c1"]);
+});
+
+test("a rebuild whose abort comes together with its turn passes the turn on", async () => {
+  const seen: string[] = [];
+  const rebuild = rebuildIn(new PageOrder(), seen);
+  const abort = new AbortController();
+  const first = rebuild("a", 1, { onPage: () => queueMicrotask(() => abort.abort(new Error("shutdown"))) });
+  const aborted = rebuild("b", 1, { signal: abort.signal });
+  const last = rebuild("c", 1);
+  await assert.rejects(aborted, /shutdown/);
+  await Promise.all([first, last]);
+  assert.deepEqual(seen, ["a1", "c1"]);
+});
+
+test("a replacement goes on beside a page of the older rebuild that never ends; other streams and equal rebuilds wait", async () => {
+  const seen: string[] = [];
+  const rebuild = rebuildIn(new PageOrder(), seen);
+  const release = gate();
+  const older = rebuild("a", 1, { onPage: () => release.opened, target: "-old-" });
+  const equal = rebuild("a", 1, { target: "-old-" });
+  const other = rebuild("b", 1);
+  await rebuild("a", 2, { target: "-new-" });
+  await delay(5);
+  assert.deepEqual(seen, ["a-old-1", "a-new-1", "a-new-2"]);
+  release.open();
+  await Promise.all([older, equal, other]);
+  assert.deepEqual(seen.slice(3).sort(), ["a-old-1", "b1"]);
+});
+
+test("two overlapping rebuilds of one stream do not keep the turn between them", async () => {
+  const seen: string[] = [];
+  const rebuild = rebuildIn(new PageOrder(), seen);
+  await Promise.all([rebuild("a", 9, { target: "-old-" }), rebuild("a", 9, { target: "-new-" }), rebuild("b", 1)]);
+  assert.ok(seen.indexOf("b1") < 5, seen.join(" "));
 });

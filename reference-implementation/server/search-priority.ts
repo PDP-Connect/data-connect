@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Searches come before index rebuilds, and rebuilds run one at a time.
+ * Searches come before index rebuilds, and rebuilds take turns page by page.
  *
  * State is per process: a rebuild in another process is not seen here.
  */
@@ -57,56 +57,105 @@ function waitFor(event: Promise<unknown>, signal: AbortSignal | null | undefined
   });
 }
 
-/**
- * Between two pages of index work: let the event loop run, then wait until no
- * search runs. The caller holds no lock or transaction here and checks its own
- * abort signal before the next page.
- */
-export async function giveWayToSearches(signal?: AbortSignal | null): Promise<void> {
-  await yieldImmediate();
-  if (searchesDone) await waitFor(searchesDone.promise, signal, searchWaitLimitMs);
+/** What a rebuild gets to ask for its turns. */
+export interface PageTurns {
+  /**
+   * Call before each page, holding no lock, transaction or writer slot. Ends
+   * this rebuild's page, if it has one, and waits for its next turn and then
+   * for running searches. An abort while waiting throws.
+   */
+  next: () => Promise<void>;
 }
 
-interface RebuildTurn {
-  key: string;
+interface Rebuild {
+  stream: string;
+  target: string;
   over: { promise: Promise<void>; resolve: () => void };
-  rebuilds: number;
-}
-let currentTurn: RebuildTurn | null = null;
-let lastTurnOver: Promise<unknown> = Promise.resolve();
-
-/** Waits for every turn queued before it. An abort while waiting throws and leaves the queue intact. */
-async function takeTurn(key: string, signal: AbortSignal | null | undefined): Promise<RebuildTurn> {
-  const turn = { key, over: openGate(), rebuilds: 1 };
-  const previousOver = lastTurnOver;
-  lastTurnOver = previousOver.then(() => turn.over.promise);
-  await waitFor(previousOver, signal);
-  if (signal?.aborted) turn.over.resolve();
-  signal?.throwIfAborted();
-  currentTurn = turn;
-  return turn;
 }
 
 /**
- * Runs `rebuild` when no rebuild with another key runs. One with the same key
- * joins the running turn: it replaces the older one, whose own fence stops it,
- * so it must not wait for that one.
+ * One order of pages: at most one stream has its page at a time, first come
+ * first served, so a short rebuild finishes beside a long one.
+ *
+ * A rebuild may join the page of an older rebuild of its own stream. It replaces
+ * that one, whose own fence stops it at its next write, so it must not wait for
+ * a page of it that never ends. The older one never joins the newer one: two
+ * that overlap would otherwise keep the turn between them.
  */
-export async function runRebuildInTurn<T>(
-  key: string,
-  signal: AbortSignal | null | undefined,
-  rebuild: () => Promise<T>
-): Promise<T> {
-  let turn = currentTurn;
-  if (turn?.key === key) turn.rebuilds += 1;
-  else turn = await takeTurn(key, signal);
-  try {
-    return await rebuild();
-  } finally {
-    turn.rebuilds -= 1;
-    if (turn.rebuilds === 0) {
-      currentTurn = null;
-      turn.over.resolve();
+export class PageOrder {
+  /** Oldest first. */
+  readonly #rebuilds: Rebuild[] = [];
+  readonly #onPage = new Set<Rebuild>();
+  #waiting: { rebuild: Rebuild; start: () => void }[] = [];
+
+  /**
+   * Runs `work` for one stream. With an equal rebuild (same stream, same
+   * `target`) under way it first waits for that one to end, so `work` must begin
+   * with the check whether the rebuild is still needed.
+   */
+  async run<T>(
+    { stream, target }: { stream: string; target: string },
+    signal: AbortSignal | null | undefined,
+    work: (pages: PageTurns) => Promise<T>
+  ): Promise<T> {
+    const equal = () => this.#rebuilds.find((other) => other.stream === stream && other.target === target);
+    for (let other = equal(); other; other = equal()) {
+      // biome-ignore lint/performance/noAwaitInLoops: another equal rebuild can start first when one ends.
+      await waitFor(other.over.promise, signal);
+      signal?.throwIfAborted();
+    }
+    const rebuild: Rebuild = { stream, target, over: openGate() };
+    this.#rebuilds.push(rebuild);
+    try {
+      return await work({ next: () => this.#nextPage(rebuild, signal) });
+    } finally {
+      this.#endPage(rebuild);
+      this.#rebuilds.splice(this.#rebuilds.indexOf(rebuild), 1);
+      rebuild.over.resolve();
     }
   }
+
+  async #nextPage(rebuild: Rebuild, signal: AbortSignal | null | undefined): Promise<void> {
+    this.#endPage(rebuild);
+    if (this.#mayStart(rebuild)) {
+      this.#onPage.add(rebuild);
+    } else {
+      const turn = openGate();
+      const waiter = { rebuild, start: turn.resolve };
+      this.#waiting.push(waiter);
+      await waitFor(turn.promise, signal);
+      this.#waiting = this.#waiting.filter((other) => other !== waiter);
+      // Aborted just after its turn came: `run` ends the page.
+      signal?.throwIfAborted();
+    }
+    // Searches are waited for with the turn in hand: whoever comes next would have to wait for them too.
+    await yieldImmediate();
+    if (searchesDone) await waitFor(searchesDone.promise, signal, searchWaitLimitMs);
+    signal?.throwIfAborted();
+  }
+
+  #mayStart(rebuild: Rebuild): boolean {
+    const age = this.#rebuilds.indexOf(rebuild);
+    return [...this.#onPage].every(
+      (other) => other.stream === rebuild.stream && this.#rebuilds.indexOf(other) < age
+    );
+  }
+
+  #endPage(rebuild: Rebuild): void {
+    if (!this.#onPage.delete(rebuild)) return;
+    this.#waiting = this.#waiting.filter((waiter) => {
+      if (!this.#mayStart(waiter.rebuild)) return true;
+      this.#onPage.add(waiter.rebuild);
+      waiter.start();
+      return false;
+    });
+  }
 }
+
+/**
+ * Two orders, because their pages differ in size: a page of words takes
+ * milliseconds, a page of meanings runs the model over up to 500 texts. In one
+ * order each page of words would wait for a page of meanings.
+ */
+export const wordPages = new PageOrder();
+export const meaningPages = new PageOrder();
