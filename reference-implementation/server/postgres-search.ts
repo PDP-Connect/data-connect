@@ -711,6 +711,12 @@ export async function postgresLexicalRecordsPageAfterVersion({
   return result.rows;
 }
 
+/**
+ * One page in id order. The leading equality keys do not change that order; they
+ * make PostgreSQL use the index that starts with them. With `id` alone it walks
+ * the primary key past the records of every other connection when this one holds
+ * a large share of the table.
+ */
 export async function postgresLexicalRecordsPageNonDeleted({
   connectorInstanceId,
   stream,
@@ -724,7 +730,7 @@ export async function postgresLexicalRecordsPageNonDeleted({
        AND stream = $2
        AND deleted = FALSE
        AND id > $3
-     ORDER BY id ASC
+     ORDER BY connector_instance_id ASC, stream ASC, deleted ASC, id ASC
      LIMIT $4`,
     [connectorInstanceId, stream, afterId, limit]
   );
@@ -866,15 +872,19 @@ export interface SemanticIndexCandidate {
  * Canonical JSON scope encoding has a bytewise C-collation prefix interval;
  * the matching C-collation index makes this one bounded statement rather than
  * an unbounded next-distinct-scope loop under the instance lock.
+ * `withRecords: false` leaves the record columns NULL, for a caller whose
+ * answer does not depend on the record.
  */
 export async function postgresSemanticIndexCandidatesPage({
   connectorInstanceId,
   stream,
   after,
+  withRecords = true,
   client,
 }: {
   connectorInstanceId: string;
   stream: string;
+  withRecords?: boolean;
   after: { scope_key: string; record_key: string } | null;
   client?: PostgresTransactionClient;
 }): Promise<SemanticIndexCandidate[]> {
@@ -892,10 +902,10 @@ export async function postgresSemanticIndexCandidatesPage({
      SELECT p.*, r.record_json, r.version, r.deleted, TRUE AS vector_exists
      FROM page p LEFT JOIN LATERAL (
        SELECT record_json, version, deleted FROM records
-       WHERE connector_instance_id = $1 AND stream = $6 AND record_key = p.record_key LIMIT 1
+       WHERE $7::boolean AND connector_instance_id = $1 AND stream = $6 AND record_key = p.record_key LIMIT 1
      ) r ON TRUE
      ORDER BY p.scope_key COLLATE "C", p.record_key COLLATE "C"`,
-    [connectorInstanceId, lower, upper, after?.scope_key ?? null, after?.record_key ?? null, stream]
+    [connectorInstanceId, lower, upper, after?.scope_key ?? null, after?.record_key ?? null, stream, withRecords]
   );
   return result.rows as SemanticIndexCandidate[];
 }
@@ -905,12 +915,15 @@ export async function postgresSemanticIndexCandidatesPage({
  * the manifest publication lock. Tuple generation + identity protect against
  * a concurrent index publisher, and canonical version is rechecked in SQL.
  * An absent canonical row is protected from resurrection by the instance lock.
+ * `withRecords: false` skips the version recheck for candidates read without
+ * their record: they go whatever the record says.
  */
 export async function postgresSemanticDeleteCandidatesWithClient(
   client: PostgresTransactionClient,
   connectorInstanceId: string,
   stream: string,
-  candidates: readonly SemanticIndexCandidate[]
+  candidates: readonly SemanticIndexCandidate[],
+  withRecords = true
 ): Promise<void> {
   if (candidates.length === 0) return;
   await client.query(
@@ -920,9 +933,9 @@ export async function postgresSemanticDeleteCandidatesWithClient(
      WHERE b.connector_instance_id = $1 AND b.scope_key COLLATE "C" = c.scope_key AND b.record_key COLLATE "C" = c.record_key
        AND b.xmin::text = c.index_version
        AND b.input_identity IS NOT DISTINCT FROM c.input_identity
-       AND (SELECT r.version FROM records r
+       AND (NOT $8::boolean OR (SELECT r.version FROM records r
             WHERE r.connector_instance_id = $1 AND r.stream = $2 AND r.record_key = c.record_key)
-           IS NOT DISTINCT FROM c.version`,
+           IS NOT DISTINCT FROM c.version)`,
     [
       connectorInstanceId,
       stream,
@@ -931,6 +944,7 @@ export async function postgresSemanticDeleteCandidatesWithClient(
       candidates.map((c) => c.input_identity),
       candidates.map((c) => c.index_version),
       candidates.map((c) => c.version),
+      withRecords,
     ]
   );
 }
@@ -966,16 +980,32 @@ export async function postgresSemanticIndexDeleteByConnectorStream({
   );
 }
 
+/**
+ * The connections that hold records or index state of this connector's stream.
+ * Loose index scan: one probe per connection, not one read per record. The
+ * oldest and newest record show the stream's connector ids, as explained at
+ * listStartupSearchIndexInstances in stores/search-index-dirty-store.ts.
+ */
 export async function postgresListSemanticConnectorInstanceIds({
   connectorId,
   stream,
 }: Pick<ConnectorStreamScope, "connectorId" | "stream">) {
   const result = await postgresQuery(
-    `SELECT connector_instance_id
+    `WITH RECURSIVE held(id) AS (
+       SELECT min(connector_instance_id) FROM records
+       UNION ALL
+       SELECT (SELECT min(r.connector_instance_id) FROM records r WHERE r.connector_instance_id > held.id)
+       FROM held WHERE held.id IS NOT NULL
+     )
+     SELECT connector_instance_id
      FROM (
-       SELECT DISTINCT connector_instance_id
-       FROM records
-       WHERE connector_id = $1 AND stream = $2
+       SELECT id AS connector_instance_id
+       FROM held
+       WHERE $1 = (SELECT connector_id FROM records WHERE connector_instance_id = held.id AND stream = $2 ORDER BY version LIMIT 1)
+          OR $1 = (SELECT connector_id FROM records WHERE connector_instance_id = held.id AND stream = $2 ORDER BY version DESC LIMIT 1)
+          OR CASE WHEN $1 = (SELECT connector_id FROM connector_instances WHERE connector_instance_id = held.id)
+                  THEN (SELECT true FROM records WHERE connector_instance_id = held.id AND stream = $2 AND connector_id = $1
+                         ORDER BY version LIMIT 1) END
        UNION
        SELECT DISTINCT connector_instance_id
        FROM semantic_search_meta
@@ -1420,6 +1450,8 @@ export async function postgresSemanticIndexDeleteWithClient(
  * pages 500 rows at a time and each page is its own statement, so no
  * transaction spans pages and the keyset cursor only advances past a page
  * that committed.
+ *
+ * See `postgresLexicalRecordsPageNonDeleted` for the ORDER BY.
  */
 export async function postgresSemanticRecordsPage({
   connectorInstanceId,
@@ -1434,7 +1466,7 @@ export async function postgresSemanticRecordsPage({
        AND stream = $2
        AND deleted = FALSE
        AND id > $3
-     ORDER BY id ASC
+     ORDER BY connector_instance_id ASC, stream ASC, deleted ASC, id ASC
      LIMIT $4`,
     [connectorInstanceId, stream, lastId, limit]
   );

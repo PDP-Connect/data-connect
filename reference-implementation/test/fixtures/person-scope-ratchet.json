@@ -445,7 +445,6 @@
     "lib/spine.ts#(module)": 1,
     "runtime/controller.ts#createController.mintRuntimeOwnerToken": 1,
     "runtime/controller.ts#createController.probeForwardEvidenceDebt.detachFromRequest(callback)": 1,
-    "server/access-token-upgrade.ts#upgradePostgresStoredAccessTokens": 1,
     "server/auth.ts#moveSourceIdentityPostgres": 1,
     "server/auth.ts#moveSourceIdentitySqlite": 1,
     "server/auth.ts#requireValidParentPackageLinkage": 1,
@@ -546,6 +545,7 @@
     "server/routes/rs-read.ts#serveReferences.readRecord": 1,
     "server/scheduler-manager-factory.ts#createReferenceSchedulerManager.restart.getForwardEvidenceDebt": 1,
     "server/source-descriptor.ts#getOwnerTokenSubjectId": 1,
+    "server/stores/history-token-upgrade-store.ts#(module)": 1,
     "server/stores/token-revocation.ts#revokePresentedToken": 1
   },
   "serverWorkOwnerScopes": {
@@ -1031,8 +1031,8 @@
     "server/search-semantic.ts#deleteSemanticNonParticipatingStream.withConnectorInstanceWrite(callback).transaction(callback)": 1,
     "server/search-semantic.ts#deleteSemanticNonParticipatingStream.withConnectorInstanceWrite(callback).withPostgresBulkTransaction(callback)": 2,
     "server/search-semantic.ts#hasSemanticIndexState": 2,
-    "server/search-semantic.ts#hasUntrustedSemanticScopeKey": 1,
     "server/search-semantic.ts#listSemanticConnectorInstanceIds": 1,
+    "server/search-semantic.ts#listSemanticScopeKeys": 1,
     "server/search-semantic.ts#makeBlobFlatIndex.countByConnectorScope": 1,
     "server/search-semantic.ts#makeBlobFlatIndex.deleteByConnectorScope": 1,
     "server/search-semantic.ts#makeBlobFlatIndex.deleteByConnectorStream": 1,

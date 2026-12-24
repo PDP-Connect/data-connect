@@ -27,6 +27,7 @@ import {
   storedAccessTokenId,
 } from "../server/stores/access-token-store.ts";
 import { lookupGrantLifecycleByCredentialDigest } from "../server/stores/grant-lifecycle-storage.ts";
+import { upgradeHistoryTokenNames } from "../server/stores/history-token-upgrade-store.ts";
 import { revokePresentedToken } from "../server/stores/token-revocation.ts";
 import {
   approveAndStageOAuthRequest,
@@ -309,6 +310,10 @@ scenario("an upgrade replaces the tokens older versions stored, and every one ke
   await closeStorage(spec);
   await openStorage(spec);
   forgetHeldAccessTokensForTests();
+  await upgradeHistoryTokenNames({
+    log: { info: () => undefined, warn: () => undefined },
+    signal: new AbortController().signal,
+  });
 
   await assertStoredNowhere(spec, tokens);
   for (const [name, token] of Object.entries(tokens)) {

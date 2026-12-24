@@ -37,7 +37,9 @@
  * `pg_advisory_lock` taken by `bootstrapPostgresSchema` before any migration
  * runs is the sole mechanism that serializes concurrent boots; it is held for
  * the whole bootstrap and is released automatically if the holding
- * connection dies, so it needs no expiry of its own. A future caller must not
+ * connection dies, so it needs no expiry of its own. The one migration that
+ * runs after start (`HISTORY_TOKEN_NAMES_MIGRATION_ID`) holds a session
+ * advisory lock of its own in the same way. A future caller must not
  * add a second gate that checks `lease_expires_at` against `now()` — that
  * would be a redundant fence that could disagree with the advisory lock and
  * silently reintroduce a second, weaker concurrency authority.
@@ -54,7 +56,7 @@
  * history — not this table's existence.
  */
 
-import type { PoolClient } from "pg";
+import type { ClientBase } from "pg";
 
 export const POSTGRES_MIGRATION_LEDGER_TABLE = "storage_migration_ledger";
 
@@ -70,6 +72,15 @@ export const LOCAL_DEVICE_CANONICALIZATION_MIGRATION_ID = "local_device_connecto
  * runs carry `scheduler_managed = false`. Both backends ledger it under this id.
  */
 export const RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID = "run_history_device_run_provenance_v1";
+
+/**
+ * Stable id for the rewrite of the access token names in history written by
+ * older versions (`stores/history-token-upgrade-store.ts`). Its `cursor` is the
+ * last `event_seq` done. Unlike the others it is opened by the start step that
+ * finds an older version's tokens, and worked off after the server answers.
+ * Both backends ledger it under this id.
+ */
+export const HISTORY_TOKEN_NAMES_MIGRATION_ID = "history_access_token_names_v1";
 
 export type PostgresMigrationStatus = "blocked" | "complete" | "pending" | "running";
 
@@ -117,7 +128,7 @@ function toRow(row: LedgerQueryRow): PostgresMigrationLedgerRow {
  * treats the migration as `pending` — the conservative direction (it re-runs
  * a resumable, guarded migration) rather than falsely skipping work.
  */
-export async function ensurePostgresMigrationLedger(client: PoolClient): Promise<void> {
+export async function ensurePostgresMigrationLedger(client: ClientBase): Promise<void> {
   await client.query(`
     CREATE TABLE IF NOT EXISTS ${POSTGRES_MIGRATION_LEDGER_TABLE} (
       migration_id      TEXT PRIMARY KEY,
@@ -143,7 +154,7 @@ export async function ensurePostgresMigrationLedger(client: PoolClient): Promise
 }
 
 export async function readPostgresMigrationLedgerRow(
-  client: PoolClient,
+  client: ClientBase,
   migrationId: string
 ): Promise<PostgresMigrationLedgerRow | null> {
   const result = await client.query<LedgerQueryRow>(
@@ -170,7 +181,7 @@ export async function readPostgresMigrationLedgerRow(
  * `lastError` survives the reclaim so the failure is not erased by a retry.
  */
 export async function claimPostgresMigration(
-  client: PoolClient,
+  client: ClientBase,
   migrationId: string,
   { leaseDurationMs, leaseOwner, nowIso }: { leaseDurationMs: number; leaseOwner: string; nowIso: string }
 ): Promise<PostgresMigrationLedgerRow | null> {
@@ -198,13 +209,33 @@ export async function claimPostgresMigration(
 }
 
 /**
+ * Open the migration again from the beginning, whatever its receipt says: the
+ * caller found data that an older version wrote. Call it in the transaction
+ * that removes the evidence, or a crash between the two loses the work.
+ */
+export async function restartPostgresMigration(
+  client: ClientBase,
+  migrationId: string,
+  { nowIso }: { nowIso: string }
+): Promise<void> {
+  await client.query(
+    `INSERT INTO ${POSTGRES_MIGRATION_LEDGER_TABLE}(migration_id, status, updated_at)
+     VALUES ($1, 'pending', $2)
+     ON CONFLICT (migration_id) DO UPDATE
+       SET status = 'pending', cursor = NULL, changed_rows = 0, last_error = NULL,
+           updated_at = EXCLUDED.updated_at, completed_at = NULL`,
+    [migrationId, nowIso]
+  );
+}
+
+/**
  * Advance the durable resume boundary. MUST be called on the same client and
  * inside the same transaction as the batch's data writes: a cursor that
  * commits separately from the work it describes is not a resume boundary, it
  * is a lie that skips a batch after a crash between the two commits.
  */
 export async function advancePostgresMigrationCursor(
-  client: PoolClient,
+  client: ClientBase,
   migrationId: string,
   { changedRows, cursor, nowIso }: { changedRows: number; cursor: string; nowIso: string }
 ): Promise<void> {
@@ -224,7 +255,7 @@ export async function advancePostgresMigrationCursor(
  * no "complete if it looks done" path.
  */
 export async function completePostgresMigration(
-  client: PoolClient,
+  client: ClientBase,
   migrationId: string,
   { nowIso }: { nowIso: string }
 ): Promise<void> {
@@ -248,7 +279,7 @@ export async function completePostgresMigration(
  * it as a skip.
  */
 export async function blockPostgresMigration(
-  client: PoolClient,
+  client: ClientBase,
   migrationId: string,
   { error, nowIso }: { error: string; nowIso: string }
 ): Promise<void> {

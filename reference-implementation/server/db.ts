@@ -2909,9 +2909,10 @@ CREATE INDEX IF NOT EXISTS idx_connector_summary_evidence_connector
 -- module for the semantics of each column and why completion may never be
 -- inferred from the data.
 --
--- SQLite's only writer is run_history's device-run provenance repair
--- (migrateRunHistoryDeviceRunProvenance), a one-statement pass that needs a
--- receipt but no resume cursor. The local-device canonicalization
+-- Here most writers are single passes at start that need a receipt but no
+-- resume cursor. The exception is the rewrite of token names in history
+-- (stores/history-token-upgrade-store.ts), which runs in batches after the
+-- server answers and saves its position. The local-device canonicalization
 -- (migrateLocalDeviceConnectorInstances below) writes none, deliberately: it
 -- is a synchronous single-file transaction whose cost profile is not the one
 -- the Postgres ledger exists to bound -- there is no pre-listen multi-GB index
@@ -7727,6 +7728,13 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
   );
   raw.exec(
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_spine_events_seq ON spine_events(event_seq) WHERE event_seq IS NOT NULL"
+  );
+  // Each start looks through the run starts for runs the last one left open
+  // (lib/controller-boot.ts); without this it reads the whole history.
+  raw.exec(
+    `CREATE INDEX IF NOT EXISTS idx_spine_events_run_started
+      ON spine_events(event_seq)
+      WHERE event_type = 'run.started'`
   );
   // Terminal-run events are the fold source for the connector-summary
   // per-stream evidence; this seq-leading partial index serves the fold's

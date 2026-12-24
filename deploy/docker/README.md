@@ -379,6 +379,20 @@ docker pull ghcr.io/pdp-connect/data-connect/core:latest && docker rm -f pdpp &&
 docker compose pull && docker compose up -d
 ```
 
+**The first start after an upgrade can take longer.** The app does not answer
+while the server prepares the database. A database of 120 GB needed about half a
+minute; a slow disk needs more. Let it finish, and follow it with
+`docker logs -f pdpp` (Compose: `docker compose logs -f`). If it is stopped, it
+continues at the next start.
+
+When the app answers again, the server still updates older history and the search
+index. You can use everything during that time, but searches can be slower.
+**Settings > Troubleshooting** shows when the older history is done.
+
+After an upgrade from a version before v0.11.0, an app that asks for only some of
+the fields you allowed also gets the fields that its approval lists as required.
+These are always fields that you had allowed.
+
 When upgrading to per-session sign-out, take all old Authorization Server
 and Resource Server instances out of rotation, let in-flight requests finish,
 and stop those instances before the upgraded services accept traffic. Old

@@ -16,6 +16,7 @@ import type { WriteStream } from "node:fs";
 import { createWriteStream, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Pool, PoolClient } from "pg";
+import { historyTokenNames } from "../../lib/access-token-id.ts";
 import {
   bootstrapTargetSchema,
   closeTargetSchema,
@@ -138,6 +139,21 @@ function synthesizeRecordValue(
     return streamMeta ? deriveCursorValue(streamMeta, recordJsonValue(sqliteRow.record_json)) : undefined;
   }
   return NO_SYNTHESIS;
+}
+
+/** The two token names of a copied history event, as audit ids; every other column is copied as it is. */
+function synthesizeHistoryTokenNames(
+  sqliteRow: Record<string, RawValue>,
+  columnName: string
+): RawValue | undefined {
+  if (columnName !== "token_id" && columnName !== "object_id") {
+    return NO_SYNTHESIS;
+  }
+  return historyTokenNames({
+    object_id: requiredText(sqliteRow.object_id, "object_id"),
+    object_type: requiredText(sqliteRow.object_type, "object_type"),
+    token_id: typeof sqliteRow.token_id === "string" ? sqliteRow.token_id : null,
+  })[columnName];
 }
 
 function reportExtraSourceColumns(
@@ -746,6 +762,12 @@ async function executeCommand({
         if (table.name === "connector_instances") {
           transformerOptions.synthesize = (sqliteRow, columnName) =>
             columnName === "record_identity_generation" ? (sqliteRow.record_identity_generation ?? 0) : NO_SYNTHESIS;
+        }
+
+        // The target has no record of history that the source has yet to update (`history-token-upgrade-store.ts`), so
+        // every event is copied with its current names.
+        if (table.name === "spine_events") {
+          transformerOptions.synthesize = synthesizeHistoryTokenNames;
         }
 
         const transformer = buildRowTransformer(table, sourceColNames, transformerOptions);

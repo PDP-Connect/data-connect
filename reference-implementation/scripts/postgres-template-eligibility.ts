@@ -83,6 +83,9 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Puts older rows into a finished schema and opens it again; the row upgrades are the subject, not schema bootstrap.
   "test/grant-required-fields-upgrade.test.ts",
   "test/stored-access-tokens.test.ts",
+  "test/history-token-upgrade.test.ts",
+  // Uses Postgres for the statements a start runs over history, not as the subject of schema bootstrap.
+  "test/start-reads-little-history.test.ts",
   // Uses Postgres as a fixture for process-kill recovery of revocation cascades, not as the subject of schema bootstrap.
   "test/auth-revocation-atomicity.test.ts",
   // Uses Postgres as a fixture for grant end-date enforcement over refresh and introspection, not as the subject of schema bootstrap.
@@ -305,6 +308,10 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/scheduler-owner-isolation.test.ts",
   "test/scheduler-store-reset-state-admission.test.ts",
   "test/scheduler-store-semantic-surface.test.ts",
+  // Records and index entries are seeded fixtures; no test depends on schema bootstrap.
+  "test/semantic-older-field-entries.test.ts",
+  // Records, connections and index entries are seeded fixtures; no test depends on schema bootstrap.
+  "test/search-connection-listing.test.ts",
   // Reads dirty scopes it seeds itself, not schema bootstrap.
   // Reads queue rows after version-only publications over seeded metadata, not schema bootstrap.
   "test/manifest-derived-repair-plan.postgres.test.ts",
