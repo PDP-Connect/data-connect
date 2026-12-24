@@ -176,6 +176,7 @@ import {
   getCimdDocument,
   getConfiguredNativeManifest,
   getConnectorManifest,
+  getReadableConnectorManifest,
   getCumulativeClientAccessForPackage,
   getGrantPackageAccess,
   getGrantPackageForOwner,
@@ -259,7 +260,9 @@ import { writeDesktopStartupIdentity } from "./desktop-startup-identity.ts";
 import { composeFleetHealthVerdict } from "./fleet-health.ts";
 import {
   type PinnedLocalCollectorManifestResult,
+  deviceProfileOverStored,
   readPinnedLocalCollectorManifest,
+  storedProfileIsLater,
   readLocalCollectorArtifactDigest,
   readLocalCollectorRelease,
 } from "./local-collector-profiles.ts";
@@ -2001,7 +2004,10 @@ async function ensureReferenceConnectorCatalogEntry(
     // index); real retrieval-index maintenance happens on the ingest write path
     // and on any manifest (re)registration. See
     // decouple-device-enrollment-from-ingest-writer-admission design D1.
-    await registerConnector(localCollectorResult.manifest, {
+    const pinned = localCollectorResult.manifest;
+    const stored = await getReadableConnectorManifest(pinned.connector_id);
+    if (storedProfileIsLater(pinned, stored)) return;
+    await registerConnector(deviceProfileOverStored(pinned, stored), {
       backfillRetrievalIndexes: false,
       // The server's own shipped manifest: a trusted publication, so it may
       // supersede the accepted content recorded for its version.

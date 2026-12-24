@@ -51,7 +51,7 @@ const JSON_EXTENSION_RE = /\.json$/;
 import { getConnectorManifest, listInstalledConnectorKeys, normalizeConnectorManifestForStorage, registerConnector } from "./auth.ts";
 import { markShippedConnectorDefinitionIfEqual } from "./connector-definition-store.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
-import { listLocalCollectorProfileKeys, pinnedLocalCollectorManifest, readPinnedLocalCollectorManifest, storedDeviceOnlyProfileKeys } from "./local-collector-profiles.ts";
+import { deviceProfileOverStored, listLocalCollectorProfileKeys, pinnedLocalCollectorManifest, readPinnedLocalCollectorManifest, storedDeviceOnlyProfileKeys, storedProfileIsLater } from "./local-collector-profiles.ts";
 // records.js is also still JavaScript. The invalidation helper is
 // scoped to the reconciliation flip path; see the design notes under
 // openspec/changes/reconcile-invalidates-stale-records/.
@@ -552,56 +552,23 @@ async function reconcileChangedManifestEntry(
  * carries. Otherwise every restart would replace the manifest the device's
  * uploads are validated against.
  */
-function pinnedOverLoaded(loaded: PolyfillManifest | null): PolyfillManifest | null {
+function pinnedOver(loaded: PolyfillManifest | null): PolyfillManifest | null {
   const connectorId = loaded?.connector_id;
-  return (typeof connectorId === "string" ? pinnedLocalCollectorManifest(connectorId) : null) ?? loaded;
-}
-
-function streamsOf(value: unknown): { readonly name?: unknown }[] {
-  const streams = (value as { streams?: unknown } | null | undefined)?.streams;
-  return Array.isArray(streams) ? streams : [];
-}
-
-/** `shipped` plus every stream that only `stored` has. */
-function withStoredOnlyStreams<T>(shipped: T, stored: unknown): T {
-  const names = new Set(streamsOf(shipped).map((stream) => stream.name));
-  const kept = streamsOf(stored).filter((stream) => !names.has(stream.name));
-  return kept.length === 0 ? shipped : { ...shipped, streams: [...streamsOf(shipped), ...kept] };
-}
-
-/**
- * The manifest a device-only refresh stores. A kind of record that the new profile no longer lists stays declared,
- * because a stream without a declaration cannot be read: the refresh hides nothing that was collected before.
- */
-function refreshedDeviceManifest(shipped: PolyfillManifest, stored: unknown): PolyfillManifest {
-  const refreshed = withStoredOnlyStreams(shipped, stored);
-  if (refreshed === shipped || !shipped.source_declaration) return refreshed;
-  const storedDeclaration = (stored as { source_declaration?: unknown }).source_declaration;
-  return { ...refreshed, source_declaration: withStoredOnlyStreams(shipped.source_declaration, storedDeclaration) };
-}
-
-const RELEASE_VERSION_RE = /^\d+(?:\.\d+)*$/;
-
-/** True only when both are plain release versions and `left` is the later one. */
-function isLaterRelease(left: unknown, right: unknown): boolean {
-  if (typeof left !== "string" || typeof right !== "string") return false;
-  if (!(RELEASE_VERSION_RE.test(left) && RELEASE_VERSION_RE.test(right))) return false;
-  const a = left.split(".").map(Number);
-  const b = right.split(".").map(Number);
-  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
-    const delta = (a[i] ?? 0) - (b[i] ?? 0);
-    if (delta !== 0) return delta > 0;
-  }
-  return false;
+  return typeof connectorId === "string" ? pinnedLocalCollectorManifest(connectorId) : null;
 }
 
 async function reconcileEntry(source: ShippedManifestSource, ctx: EntryContext): Promise<EntryDelta> {
   const { entryName } = source;
   let shipped: PolyfillManifest | null;
+  let deviceProfile = source.existingOnly === true;
   try {
-    const loaded = await source.load();
+    shipped = await source.load();
     // Device-only sources already came from the verified pin.
-    shipped = source.existingOnly ? loaded : pinnedOverLoaded(loaded);
+    const pinned = deviceProfile ? null : pinnedOver(shipped);
+    if (pinned) {
+      shipped = pinned;
+      deviceProfile = true;
+    }
   } catch (err) {
     if (!source.existingOnly && !source.preserveRecords) throw err;
     ctx.log(`[manifest-reconcile] skipping unreadable source ${entryName}: ${errorMessage(err)}`);
@@ -648,15 +615,15 @@ async function reconcileEntry(source: ShippedManifestSource, ctx: EntryContext):
     return reconcileMissingManifestEntry(loadedEntry.shipped, connectorId, entryName, ctx);
   }
   let effective = loadedEntry.shipped;
-  if (source.existingOnly) {
-    const storedVersion = (persisted as { version?: unknown }).version;
-    if (isLaterRelease(storedVersion, effective.version)) {
+  if (deviceProfile) {
+    const stored = persisted as PolyfillManifest;
+    if (source.existingOnly && storedProfileIsLater(effective, stored)) {
       ctx.log(
-        `[manifest-reconcile] kept ${connectorId} ${String(storedVersion)}: ${entryName} is the older ${String(effective.version)}`
+        `[manifest-reconcile] kept ${connectorId} ${String(stored.version)}: ${entryName} is the older ${String(effective.version)}`
       );
       return { skipped: 1 };
     }
-    effective = refreshedDeviceManifest(effective, persisted);
+    effective = deviceProfileOverStored(effective, stored);
   }
   const { connectorId: storageId, storedManifest } = normalizeConnectorManifestForStorage(effective);
   if (manifestsEqual(storedManifest, persisted)) {

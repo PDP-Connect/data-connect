@@ -164,6 +164,44 @@ test(
 );
 
 test(
+  "a catalog install and the boot reconcile keep a stored kind of record that the pin no longer lists",
+  withTmpDb(async (dir) => {
+    const [first] = pinnedManifest().streams as StreamDeclaration[];
+    const retired = { ...first, name: "retired" };
+    const declaration = pinnedManifest().source_declaration as { streams: StreamDeclaration[] } | undefined;
+    const stored = {
+      ...pinnedManifest(),
+      ...(declaration
+        ? {
+            source_declaration: {
+              ...declaration,
+              streams: [...declaration.streams, { ...declaration.streams.find((s) => s.name === first?.name), name: "retired" }],
+            },
+          }
+        : {}),
+      streams: [...(pinnedManifest().streams as StreamDeclaration[]), retired],
+      version: "0.0.1",
+    };
+    const storedNames = async () =>
+      ((await getConnectorManifest(CONNECTOR_KEY)) as { streams: { name: string }[] }).streams.map(({ name }) => name);
+
+    await registerConnector(stored, { replaceAcceptedDigest: true });
+    await installedConnectorManifestRegistration.registerManifest(catalogRelease());
+    assert.equal(await storedVersion(), pinnedManifest().version);
+    assert.ok((await storedNames()).includes("retired"), "after an install");
+
+    await registerConnector(stored, { replaceAcceptedDigest: true });
+    const manifestsDir = join(dir, "catalog");
+    mkdirSync(manifestsDir);
+    writeFileSync(join(manifestsDir, "claude-code.json"), JSON.stringify(catalogRelease()));
+    assert.equal((await reconcilePolyfillManifests({ manifestsDir })).updated, 1);
+    assert.equal(await storedVersion(), pinnedManifest().version);
+    assert.ok((await storedNames()).includes("retired"), "after a start");
+    assert.equal((await reconcilePolyfillManifests({ manifestsDir })).unchanged, 1);
+  })
+);
+
+test(
   "a catalog install re-derives record columns from the pinned manifest and drains the repair queue",
   withTmpDb(async () => {
     // State before the fix shipped: the catalog release is registered and a record

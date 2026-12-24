@@ -330,6 +330,21 @@ for (const { id, previous: previousFile } of OTHER_REPINNED) {
   });
 }
 
+async function enroll(asUrl: string, binding: string): Promise<Device> {
+  const code = await postJson(`${asUrl}/_ref/device-exporters/enrollment-codes`, {
+    connector_id: CONNECTOR_ID,
+    local_binding_name: binding,
+  });
+  assert.equal(code.status, 201, JSON.stringify(code.body));
+  const enrolled = await postJson(
+    `${asUrl}/_ref/device-exporters/enroll`,
+    { enrollment_code: code.body.enrollment_code },
+    PROTOCOL_HEADERS
+  );
+  assert.equal(enrolled.status, 201, JSON.stringify(enrolled.body));
+  return enrolled.body as Device;
+}
+
 test("a restarted server that reconciles no installs, as in the desktop app, takes over the built-in profile and hides nothing", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-device-profile-restart-"));
   t.after(() => rmSync(dir, { force: true, recursive: true }));
@@ -349,17 +364,7 @@ test("a restarted server that reconciles no installs, as in the desktop app, tak
   let connectionId = "";
   try {
     const asUrl = `http://localhost:${server.asPort}`;
-    const code = await postJson(`${asUrl}/_ref/device-exporters/enrollment-codes`, {
-      connector_id: CONNECTOR_ID,
-      local_binding_name: "laptop",
-    });
-    const enrolled = await postJson(
-      `${asUrl}/_ref/device-exporters/enroll`,
-      { enrollment_code: code.body.enrollment_code },
-      PROTOCOL_HEADERS
-    );
-    assert.equal(enrolled.status, 201, JSON.stringify(enrolled.body));
-    const device = enrolled.body as Device;
+    const device = await enroll(asUrl, "laptop");
     connectionId = device.connector_instance_id;
     await register(CONNECTOR_ID, previous);
     const stored = await push(asUrl, device, CONNECTOR_ID, [
@@ -377,15 +382,27 @@ test("a restarted server that reconciles no installs, as in the desktop app, tak
     const manifest = await getConnectorManifest(CONNECTOR_ID);
     assert.equal(manifest?.version, current.version, "the start replaced the previous profile");
     assert.deepEqual(names(manifest as Record<string, unknown>), [...names(current), retired]);
-    const authorization = `Bearer ${await issueOwnerToken(`http://localhost:${server.asPort}`)}`;
-    for (const [stream, key] of [["sessions", "s1"], [retired, "d1"]] as const) {
-      const read = await fetchJson(
-        `http://localhost:${server.rsPort}/v1/streams/${stream}/records?connection_id=${connectionId}`,
-        { headers: { Authorization: authorization } }
-      );
-      assert.equal(read.status, 200, `${stream}: ${JSON.stringify(read.body)}`);
-      assert.deepEqual(read.body.data.map((record: { id: string }) => record.id), [key]);
-    }
+    const asUrl = `http://localhost:${server.asPort}`;
+    const authorization = `Bearer ${await issueOwnerToken(asUrl)}`;
+    const assertAllReadable = async (when: string) => {
+      for (const [stream, key] of [["sessions", "s1"], [retired, "d1"]] as const) {
+        const read = await fetchJson(
+          `http://localhost:${server.rsPort}/v1/streams/${stream}/records?connection_id=${connectionId}`,
+          { headers: { Authorization: authorization } }
+        );
+        assert.equal(read.status, 200, `${when}, ${stream}: ${JSON.stringify(read.body)}`);
+        assert.deepEqual(read.body.data.map((record: { id: string }) => record.id), [key]);
+      }
+    };
+    await assertAllReadable("after the start");
+
+    await enroll(asUrl, "second-computer");
+    await assertAllReadable("after a second computer was paired");
+
+    // The owner goes back to an older server: pairing there leaves the later release alone.
+    await register(CONNECTOR_ID, { ...current, version: "999.0.0" });
+    await enroll(asUrl, "third-computer");
+    assert.equal((await getConnectorManifest(CONNECTOR_ID))?.version, "999.0.0");
   } finally {
     await closeTestServer(server);
   }

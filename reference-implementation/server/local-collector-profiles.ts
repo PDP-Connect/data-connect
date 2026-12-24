@@ -140,6 +140,55 @@ export function pinnedLocalCollectorManifest(connectorId: string): Record<string
   return result.kind === "verified" ? result.manifest : null;
 }
 
+type Manifest = Record<string, unknown>;
+
+function streamsOf(value: unknown): { readonly name?: unknown }[] {
+  const streams = (value as { streams?: unknown } | null | undefined)?.streams;
+  return Array.isArray(streams) ? streams : [];
+}
+
+/** `shipped` plus every stream that only `stored` has. */
+function withStoredOnlyStreams<T>(shipped: T, stored: unknown): T {
+  const names = new Set(streamsOf(shipped).map((stream) => stream.name));
+  const kept = streamsOf(stored).filter((stream) => !names.has(stream.name));
+  return kept.length === 0 ? shipped : { ...shipped, streams: [...streamsOf(shipped), ...kept] };
+}
+
+const RELEASE_VERSION = /^\d+(?:\.\d+)*$/;
+
+/** True only when both are plain release versions and `left` is the later one. */
+function isLaterRelease(left: unknown, right: unknown): boolean {
+  if (typeof left !== "string" || typeof right !== "string") return false;
+  if (!(RELEASE_VERSION.test(left) && RELEASE_VERSION.test(right))) return false;
+  const a = left.split(".").map(Number);
+  const b = right.split(".").map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const delta = (a[i] ?? 0) - (b[i] ?? 0);
+    if (delta !== 0) return delta > 0;
+  }
+  return false;
+}
+
+/**
+ * The pinned profile to store over `stored`. Enrollment, catalog installs and the boot reconcile all register this one,
+ * so none of them hides what was collected before: a kind of record that the pinned profile no longer lists stays
+ * declared, because a stream without a declaration cannot be read.
+ */
+export function deviceProfileOverStored<T extends Manifest>(pinned: T, stored: Manifest | null | undefined): T {
+  const merged = withStoredOnlyStreams(pinned, stored);
+  if (merged === pinned || !pinned.source_declaration) return merged;
+  return { ...merged, source_declaration: withStoredOnlyStreams(pinned.source_declaration, stored?.source_declaration) };
+}
+
+/**
+ * True when the stored manifest is a later release than the pinned one, as after a server went back to an older
+ * version. Pairing a device and the device-only refresh then leave it alone. A catalog install and the full reconcile
+ * do not ask: there a later release can be a catalog copy that the device does not run.
+ */
+export function storedProfileIsLater(pinned: Manifest, stored: Manifest | null | undefined): boolean {
+  return isLaterRelease(stored?.version, pinned.version);
+}
+
 /** Resolve pin state from the same record and profile read used by other callers. */
 export function readPinnedLocalCollectorManifest(connectorId: string): PinnedLocalCollectorManifestResult {
   const connectorKey = canonicalConnectorKey(connectorId) ?? connectorId;

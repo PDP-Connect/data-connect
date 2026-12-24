@@ -8180,6 +8180,16 @@ export async function getConnectorManifest(connectorId: unknown): Promise<DbRow 
   return parseAndValidateConnectorManifestRow(row, connectorId);
 }
 
+/** The stored manifest, or null when there is none or when this server can no longer read it. */
+export async function getReadableConnectorManifest(connectorId: unknown): Promise<DbRow | null> {
+  try {
+    return await getConnectorManifest(connectorId);
+  } catch (error) {
+    if ((error as { code?: unknown })?.code === "connector_invalid") return null;
+    throw error;
+  }
+}
+
 async function getConnectorManifestRow(connectorId: string): Promise<DbRow | null> {
   const store = getConnectorCatalogStore();
   const exact = await store.getManifestById(connectorId);
