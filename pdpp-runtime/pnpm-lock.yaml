@@ -189,8 +189,8 @@ importers:
         specifier: ^9.3.5
         version: 9.3.5
       patchright:
-        specifier: 1.63.0
-        version: 1.63.0
+        specifier: 1.66.1
+        version: 1.66.1
 
 packages:
 
@@ -205,13 +205,13 @@ packages:
     resolution: {integrity: sha512-AxTM2wDGORHGEkPCt8yqxOTMgpfbEHqF51f/5fJCmwFC3C/zNcGT63SymH2ttOAaiIws2zVg4+izQCjrakcwHg==}
     engines: {node: '>=20'}
 
-  patchright-core@1.63.0:
-    resolution: {integrity: sha512-nuRJVTMVKoOFzY8vmwFqJZR3F0trUCKiPzDSgCOPq/yHHTefm9czILV23dXJsi5mvS7sCy7U1CqG7edA/21DtQ==}
+  patchright-core@1.66.1:
+    resolution: {integrity: sha512-MctASId7AK5RxekrI0dWCl2GaAKYXbeAPPn4q/3vNU77BjRb5v+7jIXRXDit8mRHOPmTPuFmYqJDlQXSiFN0pg==}
     engines: {node: '>=20'}
     hasBin: true
 
-  patchright@1.63.0:
-    resolution: {integrity: sha512-WVXhmNhAJ5I+CmcHEu/I3KMKhOlQaKS1XJsk+5nRIypKJ3Dq9IaQP29p4vB3I1FWCTarUXVRj02Na30wGcuztQ==}
+  patchright@1.66.1:
+    resolution: {integrity: sha512-co3Tl+5Axai0FT+Gx3MUqj6Tz3TSpoFkaUNTIjyeCA+Uia7YZQj0QoVZ8dSD54wZOjr71j48KFogOJ8QpA18iA==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -226,8 +226,8 @@ snapshots:
 
   p-timeout@7.0.1: {}
 
-  patchright-core@1.63.0: {}
+  patchright-core@1.66.1: {}
 
-  patchright@1.63.0:
+  patchright@1.66.1:
     dependencies:
-      patchright-core: 1.63.0
+      patchright-core: 1.66.1

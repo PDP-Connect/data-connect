@@ -13,6 +13,8 @@ overrides:
   qs: ^6.16.1
   "@opendatalabs/data-connectors-tools>tar": ^8.2.0
   "linkedom>htmlparser2": ^12.0.0
+  # The vendored connector package (tests only) names an exact Patchright.
+  "@pdpp/polyfill-connectors>patchright": 1.66.1
   "@pdpp/reference-contract": file:reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz
 
 # The vendored connector installer was written for tar 7. The patch ports its

@@ -87,11 +87,12 @@ try {
   await page.waitForURL(`${origin}/settings#early-feature-device-sources`);
   const deviceSources = page.getByRole("switch", { name: switchName, exact: true });
   await deviceSources.waitFor({ state: "visible" });
+  // React's own properties are visible only in the page's world.
   await page.waitForFunction((label) => {
     const button = [...document.querySelectorAll('button[role="switch"]')]
       .find((element) => element.getAttribute("aria-label") === label);
     return button !== undefined && Object.keys(button).some((key) => key.startsWith("__reactProps$"));
-  }, switchName);
+  }, switchName, { isolatedContext: false });
   assert.equal(await deviceSources.getAttribute("aria-checked"), "false");
   const enableDeviceSources = await waitForResponse(page, "/settings", "POST", () => deviceSources.click());
   assert.ok(enableDeviceSources.ok(), `Device sources setting returned ${enableDeviceSources.status()}`);
@@ -107,7 +108,7 @@ try {
   await page.waitForFunction(() => {
     const link = [...document.querySelectorAll("a")].find((anchor) => anchor.textContent?.trim() === "Data sources");
     return link !== undefined && Object.keys(link).some((key) => key.startsWith("__reactProps$"));
-  });
+  }, undefined, { isolatedContext: false });
   const documentId = await page.evaluate(() => {
     window.__coreSmokeDocumentId = crypto.randomUUID();
     return window.__coreSmokeDocumentId;

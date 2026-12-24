@@ -186,6 +186,7 @@ overrides:
   qs: ^6.16.1
   '@opendatalabs/data-connectors-tools>tar': ^8.2.0
   linkedom>htmlparser2: ^12.0.0
+  '@pdpp/polyfill-connectors>patchright': 1.66.1
   '@pdpp/reference-contract': file:reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz
 
 patchedDependencies:
@@ -220,8 +221,8 @@ importers:
         specifier: ^15.0.3
         version: 15.0.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       patchright:
-        specifier: 1.63.0
-        version: 1.63.0
+        specifier: 1.66.1
+        version: 1.66.1
       radix-ui:
         specifier: ^1.9.1
         version: 1.9.1(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -317,8 +318,8 @@ importers:
         specifier: ^10.4.0
         version: 10.4.0
       playwright:
-        specifier: ^1.65.1
-        version: 1.65.1
+        specifier: ^1.66.1
+        version: 1.66.1
       postcss:
         specifier: ^8.5.35
         version: 8.5.35
@@ -477,8 +478,8 @@ importers:
         specifier: ^31.3.0
         version: 31.3.0(@noble/hashes@2.5.1)
       playwright-core:
-        specifier: 1.65.1
-        version: 1.65.1
+        specifier: 1.66.1
+        version: 1.66.1
       typescript:
         specifier: npm:@typescript/typescript6@^6.0.2
         version: '@typescript/typescript6@6.0.2'
@@ -604,8 +605,8 @@ importers:
         specifier: 0.0.1
         version: link:../connector-protocol
       playwright:
-        specifier: ^1.65.1
-        version: 1.65.1
+        specifier: ^1.66.1
+        version: 1.66.1
       tsx:
         specifier: ^4.23.16
         version: 4.23.16
@@ -616,11 +617,11 @@ importers:
         specifier: 0.0.1
         version: link:../connector-protocol
       patchright:
-        specifier: 1.63.0
-        version: 1.63.0
+        specifier: 1.66.1
+        version: 1.66.1
       playwright:
-        specifier: ^1.65.1
-        version: 1.65.1
+        specifier: ^1.66.1
+        version: 1.66.1
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -703,8 +704,8 @@ importers:
         specifier: ^9.0.0
         version: 9.0.0
       patchright:
-        specifier: 1.63.0
-        version: 1.63.0
+        specifier: 1.66.1
+        version: 1.66.1
       pdf-parse:
         specifier: ^2.4.5
         version: 2.4.5
@@ -715,8 +716,8 @@ importers:
         specifier: ^10.4.0
         version: 10.4.0
       playwright:
-        specifier: ^1.65.1
-        version: 1.65.1
+        specifier: ^1.66.1
+        version: 1.66.1
       qs:
         specifier: ^6.16.1
         version: 6.17.2
@@ -5808,13 +5809,13 @@ packages:
     resolution: {integrity: sha512-CiyeOxFT/JZyN5m0z9PfXw4SCBJ6Sygz1Dpl0wqjlhDEGGBP1GnsUVEL0p63hoG1fcj3fHynXi9NYO4nWOL+qQ==}
     engines: {node: '>= 0.8'}
 
-  patchright-core@1.63.0:
-    resolution: {integrity: sha512-nuRJVTMVKoOFzY8vmwFqJZR3F0trUCKiPzDSgCOPq/yHHTefm9czILV23dXJsi5mvS7sCy7U1CqG7edA/21DtQ==}
+  patchright-core@1.66.1:
+    resolution: {integrity: sha512-MctASId7AK5RxekrI0dWCl2GaAKYXbeAPPn4q/3vNU77BjRb5v+7jIXRXDit8mRHOPmTPuFmYqJDlQXSiFN0pg==}
     engines: {node: '>=20'}
     hasBin: true
 
-  patchright@1.63.0:
-    resolution: {integrity: sha512-WVXhmNhAJ5I+CmcHEu/I3KMKhOlQaKS1XJsk+5nRIypKJ3Dq9IaQP29p4vB3I1FWCTarUXVRj02Na30wGcuztQ==}
+  patchright@1.66.1:
+    resolution: {integrity: sha512-co3Tl+5Axai0FT+Gx3MUqj6Tz3TSpoFkaUNTIjyeCA+Uia7YZQj0QoVZ8dSD54wZOjr71j48KFogOJ8QpA18iA==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -5933,13 +5934,13 @@ packages:
   platform@1.3.6:
     resolution: {integrity: sha512-fnWVljUchTro6RiCFvCXBbNhJc2NijN7oIQxbwsyL0buWJPG85v81ehlHI9fXrJsMNgTofEoWIQeClKpgxFLrg==}
 
-  playwright-core@1.65.1:
-    resolution: {integrity: sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw==}
+  playwright-core@1.66.1:
+    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
     engines: {node: '>=20'}
     hasBin: true
 
-  playwright@1.65.1:
-    resolution: {integrity: sha512-vJ1FuoOrNwOKHUIVEvSt3jT1L+wjjDpwhwIstKtfvTh8XIG4FG4bIFuvNdMxi81LGfAhUgUZleVFaOLY4RIUUw==}
+  playwright@1.66.1:
+    resolution: {integrity: sha512-dc9JMi1mUPTn0lNKkxLZQBFbFV3pU2xJjjCKx6mNi20ipII36WjWGsf+Yh/J7HrL5dxl4QtR3G892K/FLabMPw==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -8412,9 +8413,9 @@ snapshots:
       ofx-js: 1.1.2
       p-queue: 9.3.3
       p-retry: 8.0.1
-      patchright: 1.63.0
+      patchright: 1.66.1
       pdf-parse: 2.4.5
-      playwright: 1.65.1
+      playwright: 1.66.1
       saxes: 6.0.0
       ws: 8.23.4
       zod: 4.6.7
@@ -11953,11 +11954,11 @@ snapshots:
 
   parseurl@1.3.3: {}
 
-  patchright-core@1.63.0: {}
+  patchright-core@1.66.1: {}
 
-  patchright@1.63.0:
+  patchright@1.66.1:
     dependencies:
-      patchright-core: 1.63.0
+      patchright-core: 1.66.1
 
   path-browserify@1.0.1: {}
 
@@ -12092,11 +12093,11 @@ snapshots:
 
   platform@1.3.6: {}
 
-  playwright-core@1.65.1: {}
+  playwright-core@1.66.1: {}
 
-  playwright@1.65.1:
+  playwright@1.66.1:
     dependencies:
-      playwright-core: 1.65.1
+      playwright-core: 1.66.1
 
   postcss-selector-parser@7.2.1:
     dependencies:

@@ -17,7 +17,7 @@
 #       C-level patches in the upstream build at this revision.
 #
 #   (2) Launch-arg layer — the flag set below mirrors
-#       `patchright-core/lib/server/chromium/chromiumSwitches.js` line by
+#       `chromiumSwitches` in `patchright-core/lib/coreBundle.js` line by
 #       line, plus the per-launch additions from `chromium.js:265-313`,
 #       with `--remote-debugging-port` swapped for `--remote-debugging-pipe`
 #       so we can attach over TCP from a sibling container. See
@@ -82,12 +82,13 @@ else
   CHROME_BIN="/usr/bin/chromium"
 fi
 
-# The base disabled-features list mirrors chromiumSwitches.js:24-52 (the
-# non-assistantMode path). AutomationControlled is deliberately absent from
+# The base disabled-features list mirrors `disabledFeatures` in patchright-core
+# 1.66.1, without its Windows and Edge entries. Compare it on every Patchright
+# upgrade. AutomationControlled is deliberately absent from
 # --disable-features — it's disabled via --disable-blink-features below, which
 # flips the runtime feature gate without leaving the variation-trial
 # fingerprint that --disable-features would.
-PATCHRIGHT_DISABLED_FEATURES="AvoidUnnecessaryBeforeUnloadCheckSync,BoundaryEventDispatchTracksNodeRemoval,DestroyProfileOnBrowserClose,DialMediaRouteProvider,GlobalMediaControls,HttpsUpgrades,LensOverlay,MediaRouter,PaintHolding,ThirdPartyStoragePartitioning,Translate,AutoDeElevate,RenderDocument,OptimizationHints"
+PATCHRIGHT_DISABLED_FEATURES="AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,LensOverlay,PaintHolding,SuppressFullscreenFromUnfocusedView,AvoidCorsURLLoaderRestartOnRedirect,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,PreconnectToSearch"
 
 # Match the local headed launcher workaround for microsoft/playwright#40158:
 # headed Chrome's download bubble can race CDP download interception. This is
@@ -96,12 +97,17 @@ PATCHRIGHT_DISABLED_FEATURES="AvoidUnnecessaryBeforeUnloadCheckSync,BoundaryEven
 DOWNLOAD_DISABLED_FEATURES="DownloadBubble,DownloadBubbleV2,DownloadBubbleV3"
 DISABLED_FEATURES="${PATCHRIGHT_DISABLED_FEATURES},${DOWNLOAD_DISABLED_FEATURES}"
 
-# Enabled features mirror chromiumSwitches.js:74 (CDPScreenshotNewSurface
-# is enabled unless PLAYWRIGHT_LEGACY_SCREENSHOT is set).
-ENABLED_FEATURES="${PLAYWRIGHT_LEGACY_SCREENSHOT:+}"
-ENABLED_FEATURES="${ENABLED_FEATURES:-CDPScreenshotNewSurface}"
+# Enabled features mirror `enabledFeatures` (CDPScreenshotNewSurface is enabled
+# unless PLAYWRIGHT_LEGACY_SCREENSHOT is set).
+ENABLED_FEATURES="SkipListAccountsWithoutGaiaCookies"
+if [ -z "${PLAYWRIGHT_LEGACY_SCREENSHOT:-}" ]; then
+  ENABLED_FEATURES="CDPScreenshotNewSurface,${ENABLED_FEATURES}"
+fi
 
-# Args below mirror chromiumSwitches.js:53-88. Do NOT add:
+# Args below mirror `chromiumSwitches`. The three that stop Chromium slowing
+# down covered windows (background-timer-throttling, backgrounding-occluded-
+# windows, renderer-backgrounding) are ours: Patchright 1.66 dropped them, but
+# here a person watches the window through n.eko. Do NOT add:
 #   --enable-automation, --disable-popup-blocking, --disable-component-update,
 #   --disable-default-apps, --disable-extensions,
 #   --disable-component-extensions-with-background-pages,
@@ -132,13 +138,14 @@ ENABLED_FEATURES="${ENABLED_FEATURES:-CDPScreenshotNewSurface}"
   --disable-hang-monitor \
   --disable-prompt-on-repost \
   --disable-renderer-backgrounding \
-  --force-color-profile=srgb \
+  --optimization-guide-performance-class=8 \
   --no-first-run \
   --password-store=basic \
   --use-mock-keychain \
   --no-service-autorun \
-  --export-tagged-pdf \
   --disable-search-engine-choice-screen \
+  --enable-unsafe-swiftshader \
+  --disable-stack-profiler \
   --disable-infobars \
   --disable-sync \
   --disable-blink-features=AutomationControlled \
