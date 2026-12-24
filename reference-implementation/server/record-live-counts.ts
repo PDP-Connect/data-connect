@@ -336,8 +336,6 @@ async function installPostgresRecordLiveCountsInTransaction(
       seeded_at TEXT,
       generation BIGINT NOT NULL DEFAULT 0
     );
-    ALTER TABLE record_live_count_seeds ALTER COLUMN seeded_at DROP NOT NULL;
-    ALTER TABLE record_live_count_seeds ADD COLUMN IF NOT EXISTS generation BIGINT NOT NULL DEFAULT 0;
     CREATE TABLE IF NOT EXISTS record_live_count_offsets (
       connector_instance_id TEXT NOT NULL,
       stream TEXT NOT NULL,
@@ -348,6 +346,46 @@ async function installPostgresRecordLiveCountsInTransaction(
     -- deletes the seed rows.
     CREATE SEQUENCE IF NOT EXISTS record_live_count_seed_generation;
   `);
+  // Catalog-first repair of the seeds table shape, on the resolved table:
+  // a hand-dropped seeded_at is re-added, a still-NOT-NULL or wrong-typed
+  // seeded_at is repaired, and a missing, wrong-typed or nullable generation
+  // is restored to BIGINT NOT NULL. The current-check above detects each of
+  // these, so leaving any unrepaired would re-enter this locked install (and
+  // fail seeding later) on every restart.
+  const seedColumns = await client.query<{ attname: string; attnotnull: boolean; type: string }>(
+    `SELECT attname, attnotnull, format_type(atttypid, atttypmod) AS type FROM pg_attribute
+      WHERE attrelid = to_regclass('record_live_count_seeds') AND attnum > 0 AND NOT attisdropped`
+  );
+  const seedColumnByName = new Map(seedColumns.rows.map((row) => [row.attname, row]));
+  const seededAt = seedColumnByName.get("seeded_at");
+  if (!seededAt) {
+    await client.query("ALTER TABLE record_live_count_seeds ADD COLUMN seeded_at TEXT");
+  } else {
+    if (seededAt.type !== "text") {
+      await client.query(
+        "ALTER TABLE record_live_count_seeds ALTER COLUMN seeded_at TYPE TEXT USING seeded_at::text"
+      );
+    }
+    if (seededAt.attnotnull) {
+      await client.query("ALTER TABLE record_live_count_seeds ALTER COLUMN seeded_at DROP NOT NULL");
+    }
+  }
+  const generation = seedColumnByName.get("generation");
+  if (!generation) {
+    await client.query(
+      "ALTER TABLE record_live_count_seeds ADD COLUMN generation BIGINT NOT NULL DEFAULT 0"
+    );
+  } else {
+    if (generation.type !== "bigint") {
+      await client.query(
+        "ALTER TABLE record_live_count_seeds ALTER COLUMN generation TYPE BIGINT USING generation::bigint"
+      );
+    }
+    if (!generation.attnotnull) {
+      await client.query("UPDATE record_live_count_seeds SET generation = 0 WHERE generation IS NULL");
+      await client.query("ALTER TABLE record_live_count_seeds ALTER COLUMN generation SET NOT NULL");
+    }
+  }
   const before = await postgresTriggerFingerprint(client);
   await client.query(`
     DO $do$
@@ -509,7 +547,7 @@ async function postgresRecordLiveCountsCurrent(scope: SystemScope, client: Recor
                      AND column_name = 'generation' AND data_type = 'bigint' AND is_nullable = 'NO')
       AND EXISTS (SELECT 1 FROM information_schema.columns
                    WHERE table_schema = current_schema() AND table_name = 'record_live_count_seeds'
-                     AND column_name = 'seeded_at' AND is_nullable = 'YES')
+                     AND column_name = 'seeded_at' AND data_type = 'text' AND is_nullable = 'YES')
       AND NOT EXISTS (
         SELECT 1 FROM (VALUES
           ($1::text, 'pdpp_record_live_count_row', 29, ARRAY['connector_instance_id','deleted','stream']::text[]),

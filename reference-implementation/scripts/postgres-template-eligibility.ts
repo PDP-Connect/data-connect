@@ -354,6 +354,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
 export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   // Exercises the real bootstrap trigger and online-index DDL on a fresh schema: the bootstrap is the subject.
   "test/postgres-bootstrap-online-ddl-live-postgres.test.ts",
+  // Bootstraps a fresh database, then asserts a second migration run issues no schema change: the bootstrap is the subject.
+  "test/postgres-bootstrap-steady-state-ddl-live-postgres.test.ts",
   // Lock-order and family-lock authority: the deadlock cannot be shown on a schema cloned from a template.
   "test/access-family-lock.test.ts",
   "test/access-lock-order.test.ts",
