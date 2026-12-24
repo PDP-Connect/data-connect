@@ -116,7 +116,7 @@ import {
 import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
 import { gapDetailSentences, shareKindsSaid } from "../../lib/not-copied-words.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
-import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canStartSync as sourceCanStartSync, manifestCredentialKind, manualStartWithheld, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canStartSync as sourceCanStartSync, manifestCredentialKind, manualStartWithheld, scheduleArmed, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
 import { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection } from "../connection-id.ts";
@@ -141,7 +141,7 @@ import { ConnectionConfirmation } from "./connection-confirmation.tsx";
 import { DeviceSteps } from "./device-steps.tsx";
 import { ConnectionDangerZone } from "./connection-danger-zone.tsx";
 import { dataHome } from "../add/data-home.ts";
-import { ConnectionDeviceRecoverySteps, ConnectionDiagnostics, ConnectionRecoverySummary, unfinishedHistorySentence } from "./connection-diagnostics.tsx";
+import { ConnectionDeviceRecoverySteps, ConnectionDiagnostics, ConnectionRecoverySummary, historyImportSentence, unfinishedHistorySentence } from "./connection-diagnostics.tsx";
 import { ConnectorInstallPrompt } from "./connector-install-prompt.tsx";
 import { AddAnotherAccount } from "./add-another-account.tsx";
 import { RenameConnection } from "./rename-connection.tsx";
@@ -978,7 +978,7 @@ export function ConnectorPageView({
       : null;
   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;
   const deviceStepsAvailable = hasDeviceLocalRemediation;
-  const unfinishedHistory = archived || revoked ? null : unfinishedHistorySentence(sourceInstances, language);
+  const unfinishedHistory = archived || revoked ? null : unfinishedHistorySentence(sourceInstances, language) ?? historyImportSentence(source.history_import, scheduleArmed(answerSource, renderedAt));
   const recordTotal = sourceRecordCount(source);
   const hasBrowseableRecords = (recordTotal.count ?? recordTotal.countHint ?? 0) > 0 || Boolean(model.newestRecords?.length);
   const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;

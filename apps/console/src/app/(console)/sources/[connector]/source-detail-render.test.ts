@@ -987,6 +987,34 @@ test("a source whose import stopped at the per-run limit says more history is st
   assert.doesNotMatch(text("retrying", ["connector_child_failure"]), /More history/);
 });
 
+test("a source DataConnect syncs itself says its older history is still coming, and never promises a start the schedule will not make", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(24, true);
+  const schedule = { effective_mode: "automatic", interval_seconds: 86_400, next_due_at: new Date(NOW.getTime() + 20 * 3_600_000).toISOString() };
+  const text = (state: "continuing" | "stopped" | null, enabled: boolean) => {
+    const model = {
+      ...base,
+      schedule: { ...schedule, enabled } as never,
+      source: { ...base.source, ...(state ? { history_import: { state } } : {}) },
+      sourceInstances: [],
+    };
+    const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
+    return visibleOutsideDetails(new JSDOM(html));
+  };
+
+  const automatic = text("continuing", true);
+  assert.match(automatic, /More history is still to come/);
+  assert.match(automatic, /still importing your older history\. It copies one part at a time and starts the next part on its own\./);
+  const manual = text("continuing", false);
+  assert.match(manual, /Each sync copies the next part/);
+  assert.doesNotMatch(manual, /on its own/);
+  const stopped = text("stopped", true);
+  assert.match(stopped, /said there is more, but got no further\. .+ The records copied so far are kept\./);
+  assert.doesNotMatch(stopped, /still importing/);
+  assert.match(text("stopped", false), /got no further\. The records copied so far are kept\./, "a source that is off promises no next check");
+  assert.doesNotMatch(text(null, true), /More history/);
+});
+
 test("a recovery retry floor does not promise an automatic dispatch", async () => {
   const { ConnectionRecoverySummary } = await import("./connection-diagnostics.tsx");
   const model = buildRecoveryDemoModel(16, true);

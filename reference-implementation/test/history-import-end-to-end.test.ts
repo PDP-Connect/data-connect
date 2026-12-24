@@ -1,0 +1,384 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// A person connects a source with years of history once, and the import carries on by itself until it is complete.
+//
+// A stand-in connector process with a long made-up history, on the real server: its scheduler, runtime, record store and
+// saved positions. Only the clock and the scheduler's interval timer are the test's, so a day passes at once.
+
+import assert from "node:assert/strict";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { closeDb, getDb } from "../server/db.ts";
+import { startServer } from "../server/index.ts";
+import { resolveCredentialFreeFixtureRunEnv } from "./helpers/credential-free-run-fixture.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+
+const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
+const PAUSE = 30 * MIN;
+const TOTAL = 50;
+const PER_RUN = 10;
+
+const manifestOf = (connector: string) =>
+	withFixtureSourceDeclaration(
+		{
+			capabilities: {
+				refresh_policy: {
+					background_safe: true,
+					bot_detection_sensitivity: "low",
+					interaction_posture: "none",
+					maximum_staleness_seconds: 7 * 86_400,
+					minimum_interval_seconds: PAUSE / 1000,
+					rate_limit_sensitivity: "low",
+					rationale: "Made-up source with a long history.",
+					recommended_interval_seconds: DAY / 1000,
+					recommended_mode: "automatic",
+				},
+			},
+			connector_id: connector,
+			display_name: "Long history",
+			manifest_uri: `https://registry.pdpp.dev/connectors/${connector}`,
+			protocol_version: "0.1.0",
+			runtime_requirements: { bindings: { network: { required: true } } },
+			streams: [
+				{
+					name: "items",
+					primary_key: ["id"],
+					schema: {
+						properties: { id: { type: "string" } },
+						required: ["id"],
+						type: "object",
+					},
+					selection: { fields: true, resources: true },
+					semantics: "mutable_state",
+				},
+			],
+			version: "1.0.0",
+		},
+		{ sourceId: `https://registry.pdpp.dev/connectors/${connector}` },
+	);
+
+/** What the stand-in does in its n-th run (from 1); it reads its next part when the run is not named. */
+type Turn = "hang" | "fail-stretch" | "stuck";
+
+/**
+ * Reads PER_RUN items from its saved position, newest first, saves the position, and says so when more is left.
+ * `hang`: sends its records and then nothing. `fail-stretch`: could not read the last item, and reports that.
+ * `stuck`: says there is more without getting further.
+ */
+function writeStandIn(
+	dir: string,
+	turns: Record<number, Turn>,
+	always?: Turn,
+): { endHung: () => void; path: string; reads: () => number[][] } {
+	const readsPath = join(dir, "reads.jsonl");
+	const hungPath = join(dir, "hung.pid");
+	const path = join(dir, "stand-in.mjs");
+	writeFileSync(
+		path,
+		`
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const reads = ${JSON.stringify(readsPath)};
+const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const start = JSON.parse(line);
+  if (start.type !== "START") return;
+  const nth = existsSync(reads) ? readFileSync(reads, "utf8").trim().split("\\n").length + 1 : 1;
+  const turn = ${JSON.stringify(turns)}[nth] ?? ${JSON.stringify(always ?? null)};
+  const from = start.state?.items?.next ?? 0;
+  const to = Math.min(${TOTAL}, from + ${PER_RUN});
+  const read = Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
+  if (turn === "fail-stretch") read.pop();
+  appendFileSync(reads, JSON.stringify(read) + "\\n");
+  for (const n of read) {
+    send({ type: "RECORD", stream: "items", key: "item-" + n, data: { id: "item-" + n }, emitted_at: "2026-01-01T00:00:00.000Z" });
+  }
+  if (turn === "hang") {
+    appendFileSync(${JSON.stringify(hungPath)}, String(process.pid));
+    return void setInterval(() => {}, 1000);
+  }
+  send({ type: "STATE", stream: "items", cursor: { next: turn === "stuck" ? from : to } });
+  if (turn === "fail-stretch") {
+    send({ type: "SKIP_RESULT", stream: "items", reason: "page_unreadable", message: "One item could not be read.", recovery_hint: { action: "retry_by_runtime", retryable: true } });
+  } else if (to < ${TOTAL}) {
+    send({
+      type: "SKIP_RESULT", stream: "items", reason: "older_items_deferred", message: "The rest comes next time.",
+      recovery_hint: { action: "retry_by_runtime", retryable: true },
+      continuation: { boundary: "items", considered: read.length, covered: read.length, slice_start: from, slice_end: to, owner: "runtime", remaining: true },
+    });
+  }
+  send({ type: "DONE", status: "succeeded", records_emitted: read.length });
+  process.exit(0);
+});
+`,
+		"utf8",
+	);
+	const readLines = () =>
+		existsSync(readsPath)
+			? readFileSync(readsPath, "utf8").trim().split("\n")
+			: [];
+	// Closing DataConnect in this test leaves the test process, and so the connector process, alive.
+	const endHung = () =>
+		existsSync(hungPath) &&
+		process.kill(Number(readFileSync(hungPath, "utf8")), "SIGKILL");
+	return {
+		endHung: () => void endHung(),
+		path,
+		reads: () => readLines().map((line) => JSON.parse(line) as number[]),
+	};
+}
+
+async function until(
+	what: string,
+	done: () => boolean,
+	meanwhile: () => void = () => undefined,
+): Promise<void> {
+	// The end of a run is a row the runtime writes when the connector process is gone; there is no event to await.
+	const deadline = performance.now() + 15_000;
+	while (!done()) {
+		if (performance.now() > deadline) throw new Error(`${what} was not seen`);
+		meanwhile();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+}
+
+/** One install of DataConnect whose clock and scheduler ticks belong to the test. `restart` closes and opens it again. */
+async function install(
+	t: TestContext,
+	connector: string,
+	turns: Record<number, Turn>,
+	always?: Turn,
+) {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-06-01T08:00:00.000Z"),
+	});
+	// Its own runs only: the connector process a test cut short reports its end when it is killed, into whatever is open then.
+	const count = (where: string) =>
+		(
+			getDb()
+				.prepare(
+					`SELECT COUNT(*) AS n FROM run_history WHERE connector_id = ? ${where}`,
+				)
+				.get(connector) as { n: number }
+		).n;
+	const settledRuns = () => count("AND status <> 'running'");
+	const dir = mkdtempSync(join(tmpdir(), "pdpp-history-import-"));
+	const standIn = writeStandIn(dir, turns, always);
+	const ticks = new Set<() => void>();
+	const open = () =>
+		startServer({
+			asPort: 0,
+			connectionScopedRunEnvResolver: resolveCredentialFreeFixtureRunEnv,
+			connectorPathResolver: () => standIn.path,
+			dbPath: join(dir, "test.db"),
+			quiet: true,
+			rsPort: 0,
+			schedulerClearInterval: ((tick: unknown) =>
+				void ticks.delete(
+					tick as () => void,
+				)) as typeof globalThis.clearInterval,
+			schedulerSetInterval: ((tick: () => void) => {
+				ticks.add(tick);
+				return tick;
+			}) as unknown as typeof globalThis.setInterval,
+		});
+	type Server = Awaited<ReturnType<typeof open>>;
+	let server: Server = await open();
+	const close = async () => {
+		server.schedulerManager?.stop?.();
+		for (const http of [server.asServer, server.rsServer]) {
+			http.closeAllConnections?.();
+			await new Promise<void>((resolve) => http.close(() => resolve()));
+		}
+		closeDb();
+	};
+	t.after(async () => {
+		standIn.endHung();
+		await close();
+		rmSync(dir, { force: true, recursive: true });
+	});
+	const api = async (
+		path: string,
+		init?: { body: unknown; method: string },
+	) => {
+		const response = await fetch(`http://localhost:${server.asPort}${path}`, {
+			...(init ? { body: JSON.stringify(init.body), method: init.method } : {}),
+			headers: { "Content-Type": "application/json" },
+		});
+		assert.ok(response.ok, `${path}: ${response.status}`);
+		return response.json() as Promise<unknown>;
+	};
+	const tickAll = () => {
+		for (const tick of [...ticks]) tick();
+	};
+	await api("/connectors", { body: manifestOf(connector), method: "POST" });
+	return {
+		/** Turns the daily schedule on, which starts the first run, and waits for that run. */
+		async connect() {
+			await api(`/_ref/connectors/${connector}/schedule`, {
+				body: {
+					enabled: true,
+					interval_seconds: DAY / 1000,
+					jitter_seconds: 0,
+				},
+				method: "PUT",
+			});
+			await until("the first run", () => settledRuns() === 1);
+		},
+		/** Lets `ms` pass and then `times` runs start and end, one source interval apart, each by a scheduler tick. */
+		async runsAfter(ms: number, times = 1) {
+			for (let n = 0; n < times; n += 1) {
+				t.mock.timers.tick(n === 0 ? ms : PAUSE);
+				const target = settledRuns() + 1;
+				await until("the next run", () => settledRuns() >= target, tickAll);
+			}
+		},
+		/** Lets `ms` pass with scheduler ticks all along, and expects no run to start. */
+		async quietFor(ms: number, step = PAUSE) {
+			const before = count("");
+			for (let passed = 0; passed < ms; passed += step) {
+				t.mock.timers.tick(step);
+				for (let n = 0; n < 5; n += 1) {
+					tickAll();
+					await new Promise((resolve) => setTimeout(resolve, 20));
+				}
+			}
+			assert.equal(count(""), before, "no run started");
+		},
+		async page() {
+			const body = (await api("/_ref/connectors?limit=100")) as {
+				data: { connector_id: string; history_import?: { state: string } }[];
+			};
+			return (
+				body.data.find((source) => source.connector_id === connector)
+					?.history_import?.state ?? null
+			);
+		},
+		reads: standIn.reads,
+		/** What each run stored about the history it left, oldest first; null for a run that left none. */
+		told: () =>
+			(
+				getDb()
+					.prepare(
+						"SELECT facts_json FROM run_history WHERE connector_id = ? ORDER BY id",
+					)
+					.all(connector) as { facts_json: string }[]
+			).map(
+				(row) =>
+					(JSON.parse(row.facts_json) as { history_continuation?: unknown })
+						.history_continuation ?? null,
+			),
+		async restart() {
+			await close();
+			ticks.clear();
+			server = await open();
+		},
+		tick: tickAll,
+		saved: () =>
+			(
+				getDb()
+					.prepare(
+						"SELECT record_key FROM records WHERE stream = 'items' ORDER BY record_key",
+					)
+					.all() as { record_key: string }[]
+			).length,
+	};
+}
+
+const part = (n: number) =>
+	Array.from({ length: PER_RUN }, (_, i) => n * PER_RUN + i);
+
+test("a long history is imported over several runs by itself, with nothing read twice or skipped", async (t) => {
+	const source = await install(t, "long-history", {});
+	await source.connect();
+	assert.equal(
+		await source.page(),
+		"continuing",
+		"the page says more is coming",
+	);
+
+	await source.quietFor(PAUSE - MIN, PAUSE - MIN);
+	await source.runsAfter(MIN, 4);
+	assert.deepEqual(
+		source.reads(),
+		[0, 1, 2, 3, 4].map(part),
+		"each part once, in order, hours before the daily check",
+	);
+	assert.equal(source.saved(), TOTAL);
+	assert.equal(
+		await source.page(),
+		null,
+		"and says nothing more once it is complete",
+	);
+	await source.quietFor(6 * PAUSE);
+});
+
+test("a stop in the middle goes on from the last saved place", async (t) => {
+	const source = await install(t, "cut-short", { 3: "hang" });
+	await source.connect();
+	await source.runsAfter(PAUSE);
+	t.mock.timers.tick(PAUSE);
+	await source.restart();
+	await until("the third part", () => source.reads().length === 3, source.tick);
+	// DataConnect closes while the third part is going, and opens again.
+	await source.restart();
+	await source.runsAfter(PAUSE, 3);
+	assert.deepEqual(
+		source.reads(),
+		[0, 1, 2, 2, 3, 4].map(part),
+		"only the part that was cut short is read again",
+	);
+	assert.equal(source.saved(), TOTAL);
+	assert.equal(await source.page(), null);
+});
+
+test("a stretch the source could not give is read again from where it began, at the next scheduled check", async (t) => {
+	const source = await install(t, "failed-stretch", { 2: "fail-stretch" });
+	await source.connect();
+	await source.runsAfter(PAUSE);
+	assert.equal(source.saved(), 2 * PER_RUN - 1, "one item is missing");
+	assert.equal(
+		source.told()[1],
+		null,
+		"a failed stretch is not more history to come",
+	);
+	// A failed stretch is not hurried: the schedule decides.
+	await source.quietFor(4 * PAUSE);
+
+	await source.runsAfter(DAY, 4);
+	assert.deepEqual(
+		source.reads().slice(2),
+		[1, 2, 3, 4].map(part),
+		"the whole stretch again, then the rest by itself",
+	);
+	assert.equal(source.saved(), TOTAL, "nothing was lost");
+});
+
+test("a source that always says there is more without getting further stops after three such runs, and the page can say so", async (t) => {
+	const source = await install(t, "endless", {}, "stuck");
+	await source.connect();
+	// The first run saved the first place; three more got no further.
+	await source.runsAfter(PAUSE, 3);
+	const stuck = { applied: 0, moved: false, streams: ["items"] };
+	assert.deepEqual(
+		source.told(),
+		[{ ...stuck, applied: PER_RUN, moved: true }, stuck, stuck, stuck],
+		"the same records again are nothing new",
+	);
+	assert.equal(await source.page(), "stopped");
+	await source.quietFor(6 * PAUSE);
+	assert.equal(source.saved(), PER_RUN, "what was copied is kept");
+	// The daily check still looks.
+	await source.runsAfter(DAY);
+});

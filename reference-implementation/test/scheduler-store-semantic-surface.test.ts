@@ -27,6 +27,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { HISTORY_IMPORT_ROWS } from "../lib/history-import.ts";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
@@ -48,6 +49,7 @@ import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import Database from "./helpers/sqlite-driver.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 
 const SOURCE_ID = "https://test.pdpp.dev/connectors/semantic-surface";
 const SEMANTIC_CONNECTOR = "semantic-surface";
@@ -844,6 +846,76 @@ test("scheduled failure streak ignores manual runs and resets on scheduled succe
 });
 
 // An undated settled run is the newest on both engines (SQLite sorts NULL last under DESC unless told otherwise).
+// The same rows on both engines: more runs than the reader needs, a run going now, a run a restart closed, a run that
+// only fetched details, a second connection that must not mix in, and one that is another person's.
+const HISTORY_IDS = ["cin_history_import_a", "cin_history_import_b", "cin_history_import_other"] as const;
+const OTHER_PERSONS_CONNECTION = [HISTORY_IDS[2], "another-person", SEMANTIC_CONNECTOR, "Another person's", "account", HISTORY_IDS[2], "2026-11-24T12:00:00.000Z"] as const;
+const OTHER_PERSONS_COLUMNS = "connector_instance_id, owner_subject_id, connector_id, display_name, source_kind, source_binding_key, created_at, updated_at";
+function historyImportRows(): [id: string, run: string, status: string, at: string, done: string | null, reason: string | null, facts: string][] {
+  const at = (n: number) => new Date(Date.parse("2026-11-24T12:00:00.000Z") + n * 60_000).toISOString();
+  const part = (applied: number) => JSON.stringify({ history_continuation: { applied, moved: true, streams: ["stream_x"] } });
+  const [a, b, other] = HISTORY_IDS;
+  return [
+    ...Array.from({ length: HISTORY_IMPORT_ROWS }, (_, n): ReturnType<typeof historyImportRows>[number] => [a, `part-${n}`, "succeeded", at(n), at(n), null, part(n)]),
+    [a, "details", "succeeded", at(40), at(40), null, '{"recovery_only":true}'],
+    [a, "cut", "failed", at(41), at(41), "controller_restarted", "{}"],
+    [a, "going", "running", at(42), null, null, "{}"],
+    [b, "whole", "succeeded", at(1), at(1), null, '{"recovery_only":false}'],
+    [other, "other", "succeeded", at(1), at(1), null, part(1)],
+  ];
+}
+async function assertHistoryImportRuns(store: SchedulerStore): Promise<void> {
+  assert.ok(store.listHistoryImportRuns);
+  const owner = scopeFor("owner_local");
+  assert.deepEqual(await store.listHistoryImportRuns(owner, []), []);
+  const rows = await store.listHistoryImportRuns(owner, [...HISTORY_IDS]);
+  assert.deepEqual(rows.filter((row) => row.connectorInstanceId === HISTORY_IDS[2]), [], "another person's runs are not read");
+  assert.equal((await store.listHistoryImportRuns(scopeFor("another-person"), [...HISTORY_IDS])).filter((row) => row.connectorInstanceId === HISTORY_IDS[2]).length, 1);
+  const first = rows.filter((row) => row.connectorInstanceId === HISTORY_IDS[0]);
+  assert.equal(first.length, HISTORY_IMPORT_ROWS, "bounded per connection");
+  assert.deepEqual(
+    first.slice(0, 4).map((row) => [row.status, row.terminalReason, row.recoveryOnly, row.continuation]),
+    [
+      ["running", null, false, null],
+      ["failed", "controller_restarted", false, null],
+      ["succeeded", null, true, null],
+      ["succeeded", null, false, { applied: HISTORY_IMPORT_ROWS - 1, moved: true, streams: ["stream_x"] }],
+    ],
+    "newest first, with the facts the decision needs"
+  );
+  assert.deepEqual(
+    rows.filter((row) => row.connectorInstanceId === HISTORY_IDS[1]).map((row) => [row.status, row.recoveryOnly, row.continuation]),
+    [["succeeded", false, null]]
+  );
+}
+
+test("the runs that say whether an older history is still coming in are read newest first, bounded per connection", async () => {
+  await withFreshStore(async (store) => {
+    const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, failure_reason, facts_json, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?, ?, 1)");
+    getDb().prepare(`INSERT INTO connector_instances (${OTHER_PERSONS_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...OTHER_PERSONS_CONNECTION, OTHER_PERSONS_CONNECTION[6]);
+    for (const [id, runId, status, at, done, reason, facts] of historyImportRows()) insert.run(id, SEMANTIC_CONNECTOR, runId, status, at, done, reason, facts);
+    await assertHistoryImportRuns(store);
+  });
+});
+
+test("PostgreSQL reads the same runs for an older history still coming in", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+  assert.ok(POSTGRES_URL);
+  await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+  try {
+    await registerConnector(SEMANTIC_MANIFEST);
+    await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])", [[...HISTORY_IDS]]);
+    await postgresQuery(`INSERT INTO connector_instances (${OTHER_PERSONS_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $7)`, [...OTHER_PERSONS_CONNECTION]);
+    for (const [id, runId, status, at, done, reason, facts] of historyImportRows()) {
+      await postgresQuery("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, failure_reason, facts_json, scheduler_managed) VALUES ($1, $2, $3, '{}', $4, $5, $6, $7, $8, true)", [id, SEMANTIC_CONNECTOR, runId, status, at, done, reason, facts]);
+    }
+    await assertHistoryImportRuns(createPostgresSchedulerStore());
+  } finally {
+    await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])", [[...HISTORY_IDS]]);
+    await postgresQuery("DELETE FROM connector_instances WHERE connector_instance_id = $1", [HISTORY_IDS[2]]);
+    await closePostgresStorage();
+  }
+});
+
 test("scheduled failure streak counts an undated failure as newer than a dated success", async () => {
   await withFreshStore(async (store) => {
     const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, 1)");

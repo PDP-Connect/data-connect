@@ -17,6 +17,7 @@ import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import { stringifyForJsonl } from "@pdpp/connector-protocol";
 import {
   type ConnectorProtocolCapability,
@@ -30,6 +31,7 @@ import {
 } from "@pdpp/connector-protocol/connector-runtime-protocol";
 import { connectorChildArgs } from "../connector-dependency-loader.mjs";
 import { emitControllerBootedAndStashEpoch } from "../lib/controller-boot.ts";
+import type { HistoryContinuationFact } from "../lib/history-import.ts";
 import type { SpineEventInput, SpineEventRecord } from "../lib/spine.ts";
 import { createTraceContext, emitSpineEvent, getCurrentBootEpoch } from "../lib/spine.ts";
 import { listInstalledConnectorKeys } from "../server/auth.ts";
@@ -3843,6 +3845,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   let recordsAccepted = 0;
   let recordsPermanentlyRejected = 0;
   let recordsConflicted = 0;
+  // Saved records that were new or different; null once a save did not say what each of its writes did.
+  let recordsApplied: number | null = 0;
   let finalStatus: RuntimeRunConnectorResult["status"] = "failed";
   let pendingInteraction: ConnectorMessage | null = null;
   let terminalEventRecorded = false;
@@ -3886,6 +3890,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // continuation. The owning checkpoint must stay put for the next run to
   // replay them. `stream: null` is a skip that named no stream.
   const skipOmissions: ReportedOmission[] = [];
+  // Streams whose SKIP_RESULT carried a runtime continuation: this run stopped at its limit and more is waiting.
+  // `null` is a continuation that named no stream.
+  const continuedStreams = new Set<string | null>();
+  // Written on the terminal event of a succeeded run that left history to read (lib/history-import.ts).
+  let historyContinuation: HistoryContinuationFact | null = null;
   const durableDetailGaps: DurableDetailGap[] = [];
   // First-sighting idempotency for run.detail_gap_recorded: gap_ids already
   // emitted as `recorded` THIS run. Closes the resumed-run-stdout-replay edge
@@ -4243,6 +4252,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       source: runSource,
       state_streams_committed: stateStreamsCommitted,
       state_streams_staged: stateStreamsStaged,
+      ...(historyContinuation ? { history_continuation: historyContinuation } : {}),
       ...(collectionFacts ? { collection_facts: collectionFacts } : {}),
       ...(recoveryGapClosureFacts ? { recovery_gap_closure_facts: recoveryGapClosureFacts } : {}),
       // Final adaptive rate controller state: the last `collection_rate` progress
@@ -4447,6 +4457,25 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       ...skipOmissions,
       ...[...driftSkippedStreams].map((stream) => ({ source: "retryable_skip" as const, stream })),
     ];
+  }
+
+  // What this run left of a long history, and whether it got further. A stream whose cursor was withheld is not
+  // counted: it is read again from the same place for its own reason, which reportWithheldCheckpoints tells.
+  function buildHistoryContinuation(decision: CheckpointCommitDecision): HistoryContinuationFact | null {
+    const stateStreamOf = (stream: string): string => manifestStateStreamByStream.get(stream) ?? stream;
+    const withheld = new Set(decision.withheld.map((reason) => reason.stateStream));
+    const left = [...continuedStreams].filter((stream) => stream === null || !withheld.has(stateStreamOf(stream)));
+    if (left.length === 0) {
+      return null;
+    }
+    const watched = left.includes(null)
+      ? [...committedStateStreams]
+      : left.map((stream) => stateStreamOf(stream as string)).filter((stream) => committedStateStreams.has(stream));
+    return {
+      applied: recordsApplied,
+      moved: watched.some((stream) => !isDeepStrictEqual(newState[stream] ?? null, startState?.[stream] ?? null)),
+      streams: left.filter((stream): stream is string => stream !== null),
+    };
   }
 
   // A DETAIL_COVERAGE shortfall is a coverage GAP, not a protocol violation.
@@ -5048,6 +5077,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     recordsPermanentlyRejected += result.records_rejected;
     const conflicted = result.records_conflicted ?? 0;
     recordsConflicted += conflicted;
+    recordsApplied =
+      recordsApplied === null || !Array.isArray(result.outcomes)
+        ? null
+        : recordsApplied + result.outcomes.filter((outcome) => outcome === "applied").length;
     // Record survivors (batch entries the RS did NOT reject, by validated,
     // index-exact `rejections`) as durably accepted for this stream. Must run
     // strictly after the envelope contract check above and read `result` as
@@ -6622,6 +6655,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       const continuation = msg.continuation ?? null;
       if (continuation !== null) {
         validateRuntimeContinuationFact(continuation);
+        continuedStreams.add(skipStream);
       }
       const gap = buildKnownGap({
         boundaryClaim: msg.boundary_claim ?? null,
@@ -7407,6 +7441,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           await commitState(stateStream, newState[stateStream]);
         }
         await reportWithheldCheckpoints(decision);
+        if (terminalStatus === "succeeded" && !startRecoveryOnly) {
+          historyContinuation = buildHistoryContinuation(decision);
+        }
       }
       const assistanceStatus = terminalStatus === "succeeded" ? "resolved" : "cancelled";
       const assistanceReason =

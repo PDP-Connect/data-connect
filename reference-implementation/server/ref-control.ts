@@ -25,6 +25,7 @@ import type { ArchivedEntryFacts } from "@pdpp/display";
 import { isPermanentTerminalRow, mergeReasonBuckets, type OpenGapStreamCounts, openGapCountsByStream, pendingGapDetailsByStream, permanentReasonBuckets, type PermanentReasonBucket, type WaitingItem } from "./collection-report-gap-details.ts";
 import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
+import { historyImport, type HistoryImport, type HistoryImportRun } from "../lib/history-import.ts";
 import { recordCount, resolveSyncCause, SAVING_STOP_REASONS, savingStopStep } from "../lib/sync-cause.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
@@ -1070,6 +1071,11 @@ export interface ConnectorSummary {
   readonly scheduled_failure_streak?: number | null;
   /** `started_at` of the first failed scheduled run after the last scheduled success, sent only when the newest settled run is that streak's own last failure. `null`: the streak is not behind the current state (a later manual run). Absent: a reference that does not report it. */
   readonly scheduled_failure_streak_since?: string | null;
+  /**
+   * An older history is still coming in, read in parts (`historyImport`, the same answer the scheduler starts the next
+   * part from). `continuing`: more is waiting. `stopped`: recent runs said so but got no further. Absent: none under way.
+   */
+  readonly history_import?: { readonly state: HistoryImport["state"] };
   /**
    * Which automatic try the newest settled run was (`getSavingStop`: 0 when a person or the schedule started it),
    * sent only while that run stopped because DataConnect could not save. With `savingStopStep` it says whether an
@@ -6658,6 +6664,8 @@ function refreshConnectorSummariesCache(
 // projection and the all-connection list on the exact same per-connection code
 // path, so the two cannot drift.
 interface ConnectorSummaryProjectionDeps {
+  /** Per connection whose older history is still coming in. */
+  readonly historyImports: ReadonlyMap<string, HistoryImport>;
   /** Per connection whose newest settled run stopped because DataConnect could not save: which automatic try that run was. */
   readonly savingResumeTries: ReadonlyMap<string, number>;
   /** Per connection whose saving chain ended with its newest run: the last automatic try failed or was cut short, and none comes after it. */
@@ -7017,6 +7025,7 @@ function savingStalledAfterMs(): number {
 }
 
 interface ConnectorSummarySynthesisInput {
+  readonly historyImport: HistoryImport | null;
   readonly savingChainSpent: boolean;
   readonly savingResumeTries: number | null;
   readonly liveCounts: readonly StreamLiveCount[] | null;
@@ -7620,6 +7629,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     ...(olderRecordKinds.length ? { older_record_kinds: olderRecordKinds } : {}),
     ...(recordsRenamed ? { records_renamed: recordsRenamed } : {}),
     scheduled_failure_streak: input.scheduledFailureStreak,
+    ...(input.historyImport ? { history_import: { state: input.historyImport.state } } : {}),
     saving_resume_tries: input.savingResumeTries,
     saving_chain_spent: input.savingChainSpent,
     saving_stalled_after_ms: input.savingResumeTries === null ? null : savingStalledAfterMs(),
@@ -8463,6 +8473,7 @@ async function projectConnectorSummaryForInstance(
     instance,
     lastRun,
     lastSuccessfulRun,
+    historyImport: localDeviceBacked ? null : (deps.historyImports.get(connectorInstanceId) ?? null),
     savingChainSpent: deps.savingChainSpent.has(connectorInstanceId),
     savingResumeTries: deps.savingResumeTries.get(connectorInstanceId) ?? null,
     scheduledFailureStreak: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.failures ?? (deps.scheduledFailureStreaks ? 0 : null),
@@ -8538,6 +8549,35 @@ function readLatestRunHistoryBatch(
   return Promise.resolve(
     schedulerStore.listLatestRunHistoryForProductByConnectionIds(connectorInstanceIds, status)
   ).catch(() => null);
+}
+
+/**
+ * The older history still coming in, per connection. Only a connection whose newest success left history to read, or
+ * only fetched left-over details, can have one, so every other connection costs no read. A failed read says nothing.
+ */
+async function readHistoryImports(
+  schedulerStore: SchedulerStore,
+  scope: PersonScope,
+  latestSuccesses: readonly ProductRunHistoryRecord[]
+): Promise<ReadonlyMap<string, HistoryImport>> {
+  const candidates = latestSuccesses.flatMap(({ connectorInstanceId, factsJson }) =>
+    connectorInstanceId && (factsJson?.history_continuation || factsJson?.recovery_only === true) ? [connectorInstanceId] : []
+  );
+  const imports = new Map<string, HistoryImport>();
+  if (candidates.length === 0 || typeof schedulerStore.listHistoryImportRuns !== "function") {
+    return imports;
+  }
+  const runsById = new Map<string, HistoryImportRun[]>();
+  for (const run of await Promise.resolve(schedulerStore.listHistoryImportRuns(scope, candidates)).catch(() => [])) {
+    const runs = runsById.get(run.connectorInstanceId);
+    if (runs) runs.push(run);
+    else runsById.set(run.connectorInstanceId, [run]);
+  }
+  for (const [connectorInstanceId, runs] of runsById) {
+    const found = historyImport(runs);
+    if (found) imports.set(connectorInstanceId, found);
+  }
+  return imports;
 }
 
 function readLatestSettledRunHistoryBatch(
@@ -8851,8 +8891,10 @@ async function loadConnectorSummaryProjectionDeps(
       }
     })
   );
+  const historyImports = await readHistoryImports(schedulerStore, scope, latestSuccessfulRunHistoryRows ?? []);
   return {
     activeRunsByInstanceId,
+    historyImports,
     savingChainSpent,
     savingResumeTries,
     scheduledFailureStreaks: scheduledFailureRows ? new Map(scheduledFailureRows.map(row => [row.connectionId, { failures: row.failures, since: row.since, latestRunId: row.latestRunId }])) : null,
