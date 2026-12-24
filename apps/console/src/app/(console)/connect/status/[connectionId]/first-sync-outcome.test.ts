@@ -368,6 +368,18 @@ test("a rejected saved key says key and what to check; a rejected password says 
   }
 });
 
+test("a reported refresh claim on a first key sync gives the existing check-details repair", () => {
+  const source = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "api_key" } };
+  const outcome = firstSyncOutcome(source, "Example source", {
+    ...noCounts, failureReason: "connector_reported_failed",
+    connectorError: { code: null, message: "Synthetic replacement requested.", retryable: false, recovery_hint: "refresh_credentials" },
+  });
+  assert.equal(outcome.title, "Example source couldn’t sign in with the key.");
+  assert.equal(outcome.primary?.label, "Check and try again");
+  assert.doesNotMatch(outcome.title + outcome.note, /Synthetic replacement/);
+});
+
+
 test("a wrong password on the very first add reads as wrong details, not a new sign-in", () => {
   const jellyfin = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "username_password" } };
   // Both shapes the failed first sign-in arrives in. Only the connector's own

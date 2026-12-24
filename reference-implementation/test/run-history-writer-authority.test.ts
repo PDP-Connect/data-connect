@@ -490,6 +490,44 @@ test("PostgreSQL: a succeeded terminal event stores no runtime failure fields (r
 // The connector's own DONE.error stays authoritative when it exists: the
 // runtime-authored fallback must not overwrite a more specific,
 // connector-reported explanation.
+test("only the bounded credential-refresh display claim is retained in the connector error", async () => {
+  const dbPath = makeTemporaryDbPath("pdpp-run-history-display-claim-");
+  initDb(dbPath);
+  try {
+    const base = { code: null, message: "Synthetic source asked for replacement details.", retryable: false };
+    let oldShape: string | null | undefined;
+    for (const [name, hint, kept] of [
+      ["absent", undefined, false],
+      ["bare", "refresh_credentials", true],
+      ["object", { action: "refresh_credentials" }, true],
+      ["other", "retry_by_runtime", false],
+      ["unknown", "made_up", false],
+    ] as const) {
+      const runId = "run_display_claim_" + name, connectorInstanceId = "cin_display_claim_" + name;
+      await emitSpineEvent(startedEvent(runId, connectorInstanceId));
+      await emitSpineEvent({
+        ...terminalEvent(runId, connectorInstanceId, "run.failed", "failed"),
+        data: {
+          connection_id: connectorInstanceId,
+          connector_instance_id: connectorInstanceId,
+          connector_error_message: base.message,
+          connector_error_retryable: base.retryable,
+          ...(hint === undefined ? {} : { connector_error_recovery_hint: hint }),
+          reason: "connector_reported_failed",
+          source: { id: CONNECTOR_ID, kind: "connector" },
+        },
+      });
+      const stored = readRunHistoryRow(runId)?.connector_error_json;
+      assert.deepEqual(JSON.parse(stored ?? "null"), kept ? { ...base, recovery_hint: "refresh_credentials" } : base);
+      if (name === "absent") oldShape = stored;
+      else if (!kept) assert.equal(stored, oldShape, "unsupported claims do not change the stored bytes");
+    }
+  } finally {
+    closeDb();
+  }
+});
+
+
 test("a connector-reported terminal error is preserved verbatim over the runtime fallback", async () => {
   const dbPath = makeTemporaryDbPath("pdpp-run-history-writer-connector-error-wins-");
   initDb(dbPath);

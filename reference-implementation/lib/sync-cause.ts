@@ -29,6 +29,12 @@ const NOT_REACHED = /\b(?:econnrefused|econnreset|enotfound|eai_again|etimedout|
 /** The closed `DONE.error.recovery_hint` vocabulary of the collection profile. `unknown` says nothing, so it counts as no hint. */
 const RECOVERY_ACTIONS = ["retry_by_runtime", "retry_on_connector_upgrade", "refresh_credentials", "manual_action_required", "update_selector", "upstream_unblock", "not_retriable"];
 
+/** Preserve only the credential-refresh claim for display; never a runtime recovery decision. */
+export function displayCredentialRecoveryHint(value: unknown): "refresh_credentials" | undefined {
+  const action = typeof value === "string" ? value : value && typeof value === "object" && !Array.isArray(value) ? (value as { action?: unknown }).action : undefined;
+  return action === "refresh_credentials" ? action : undefined;
+}
+
 export interface SyncCauseEvidence { reason?: string | null; error?: string | null; connector_error?: unknown }
 
 /** When a known sign-in entry field was never shown, not a rejected credential. */
@@ -422,8 +428,8 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
   const typedReason = (evidence.reason ?? "").trim().toLowerCase();
   const typedStop = Object.hasOwn(STOP_CODES, typedReason) && !CONNECTOR_REPORTED_CODES.includes(typedReason) ? STOP_CODES[typedReason] : undefined;
   if (typedStop) return stopCause(typedStop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : typedStop, name);
-  // Structured facts first: a declared recovery hint is authoritative, whatever the text says.
-  const hints = recoveryActionsOf(evidence.connector_error);
+  // Connector hints are display claims; an explicit rejection code retains its existing result.
+  const hints = recoveryActionsOf(evidence.connector_error).filter((hint) => hint !== "refresh_credentials" || !reasonGiven || !REJECTED_SIGN_IN_CODE.test(reasonGiven));
   if (hints.includes("refresh_credentials")) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true, newSignInAsked: true };
   // The action is the source's to name and the hint does not name it, so this is a step for the person, not a sign-in.
   if (hints.includes("manual_action_required")) return { sentence: `${name} is waiting for you to finish a step.`, action: "Try again", known: true, needsPerson: true };

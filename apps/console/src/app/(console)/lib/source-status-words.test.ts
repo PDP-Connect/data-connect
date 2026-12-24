@@ -1481,6 +1481,25 @@ test("a connector’s declared recovery hint decides: refresh_credentials is a s
   assert.equal(resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message: "x", recovery_hint: "not_retriable" } }, "Example").needsPerson, false);
 });
 
+test("a refresh claim retains explicit rejection-code wording, including a retryable rejection", () => {
+  for (const retryable of [false, true]) {
+    const error = { code: "credential_rejected", message: "Synthetic rejection", retryable };
+    const before = resolveSyncCause({ reason: "connector_reported_failed", connector_error: error }, "Example source");
+    const after = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { ...error, recovery_hint: "refresh_credentials" } }, "Example source");
+    assert.deepEqual(after, before);
+  }
+});
+
+test("a previously synced saved key with only a refresh claim asks for a new key", () => {
+  const error = { code: null, message: "Synthetic replacement requested.", origin: null, retryable: false, recovery_hint: "refresh_credentials" as const };
+  const source = failedAfterSource(error, { connector_display_name: "Example source", source_binding_kind: "static_secret" });
+  const row = sourceStatusWords(source, { now: NOW, credentialKind: "api_key" });
+  assert.equal(row.words, "Example source asked for a new key.");
+  assert.deepEqual(row.action, { kind: "repair_sign_in", label: "Enter the key again", filled: true });
+  assert.equal(row.needsYou, true);
+});
+
+
 test("an explicit recovery hint that is not a sign-in beats text that names one", () => {
   const signInWords = ["jellyfin_auth_failed", "amazon_empty_list_page_source_auth_or_challenge", "auth_failed", "session_expired", "auth_blocked"];
   for (const message of signInWords) for (const recovery_hint of ["retry_by_runtime", "not_retriable", "upstream_unblock", "update_selector"]) {

@@ -25,7 +25,7 @@ import type { ArchivedEntryFacts } from "@pdpp/display";
 import { isPermanentTerminalRow, mergeReasonBuckets, type OpenGapStreamCounts, openGapCountsByStream, pendingGapDetailsByStream, permanentReasonBuckets, type PermanentReasonBucket, type WaitingItem } from "./collection-report-gap-details.ts";
 import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
-import { recordCount, resolveSyncCause, SAVING_STOP_REASONS, savingStopStep } from "../lib/sync-cause.ts";
+import { displayCredentialRecoveryHint, recordCount, resolveSyncCause, SAVING_STOP_REASONS, savingStopStep } from "../lib/sync-cause.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
@@ -625,6 +625,7 @@ export interface ConnectorRunErrorSummary {
   readonly code: string | null;
   readonly message: string | null;
   readonly origin: "runtime" | null;
+  readonly recovery_hint?: "refresh_credentials";
   readonly retryable: boolean | null;
 }
 
@@ -1740,12 +1741,14 @@ function projectConnectorRunError(value: Record<string, unknown> | null | undefi
   if (!(causeChain.length || code || message || retryable !== null || origin)) {
     return null;
   }
+  const displayHint = origin === null ? displayCredentialRecoveryHint(value.recovery_hint) : undefined;
   return {
     ...(causeChain.length ? { cause_chain: causeChain } : {}),
     code,
     message,
     origin,
     retryable,
+    ...(displayHint ? { recovery_hint: displayHint } : {}),
   };
 }
 
@@ -7115,7 +7118,9 @@ interface ConnectorSummarySynthesisInput {
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
 export function sourceWorkForUnknownFailure(input: { run: ConnectorRunSummary | null; schedule: unknown; streak: number | null; nowIso: string; fallback: SourceWorkGroup }): SourceWorkGroup {
   const { run, fallback } = input;
-  if (!run || run.status !== "failed" || !["system_issue", "none", "not_measured"].includes(fallback) || resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "Source").known) return fallback;
+  // The separately carried display claim must not affect work classification.
+  const error = run?.connector_error ? { ...run.connector_error, recovery_hint: undefined } : run?.connector_error;
+  if (!run || run.status !== "failed" || !["system_issue", "none", "not_measured"].includes(fallback) || resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: error }, "Source").known) return fallback;
   const schedule = input.schedule as { enabled?: boolean; effective_mode?: string; human_attention_needed?: boolean; ineligibility_reason?: string | null } | null;
   // "Scheduled" means the row is armed for automatic runs. Whether the next
   // check is due or overdue does not change that; the scheduler still retries.

@@ -113,6 +113,21 @@ function draftConnector(overrides: Partial<RefConnectorSummary> = {}): RefConnec
   });
 }
 
+test("a newly worded key-refresh failure remains in the server's needs-owner group", () => {
+  const now = "2026-12-23T12:00:00Z";
+  const summary = connector({
+    source_work: "needs_owner",
+    last_run: {
+      event_count: 3, failure_reason: "connector_reported_failed", finished_at: now,
+      first_at: now, known_gaps: [], last_at: now, records_accepted: 0,
+      run_id: "run-refresh-fixture", started_at: now, status: "failed", trigger_kind: "manual",
+      connector_error: { code: null, message: "Synthetic replacement requested.", origin: null, retryable: false, recovery_hint: "refresh_credentials" },
+    },
+  });
+  const groups = sourceWorkFromConnectors([summary]);
+  assert.equal(groups.needsOwner.length, 1);
+});
+
 test("source actionability treats device-local owner recovery as owner-required navigation work", () => {
   const summary = connector({
     connection_health: health({

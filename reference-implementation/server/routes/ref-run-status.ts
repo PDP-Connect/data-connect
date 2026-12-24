@@ -37,6 +37,7 @@
 //
 // See openspec/changes/surface-run-handle-resolvability.
 
+import { displayCredentialRecoveryHint } from "../../lib/sync-cause.ts";
 import type { PersonScope } from "../person-scope.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
@@ -147,6 +148,7 @@ export interface MountRefRunStatusContext {
 
 export interface RunStatusFailureSummary {
   readonly connector_error_message: string | null;
+  readonly connector_error_recovery_hint?: "refresh_credentials";
   readonly message: string | null;
   readonly origin: string | null;
   readonly reason: string | null;
@@ -301,8 +303,10 @@ function buildFailureSummary(terminal: RunStatusTerminalEvent): RunStatusFailure
   if (terminal.status !== "failed" && terminal.status !== "abandoned") {
     return null;
   }
+  const displayHint = displayCredentialRecoveryHint(terminal.data?.connector_error_recovery_hint);
   return {
     connector_error_message: readString(terminal.data, "connector_error_message"),
+    ...(displayHint ? { connector_error_recovery_hint: displayHint } : {}),
     message: readString(terminal.data, "failure_message") ?? readString(terminal.data, "message"),
     origin: readString(terminal.data, "failure_origin"),
     reason: readString(terminal.data, "reason") ?? readString(terminal.data, "failure_reason"),
