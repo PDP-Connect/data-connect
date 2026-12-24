@@ -24,23 +24,34 @@ export function parseEarlyFeatureChange(input: unknown): { feature: EarlyFeature
   return {feature, enabled: change.enabled};
 }
 
+const FILE = "early-features.json";
+
+/** Where earlier versions kept the choices. It is only read, and only while the data directory has none. */
+function earlierPath(): string {
+  return join(dirname(appConfigPath()), FILE);
+}
+
 // A server's home folder goes with its container; its data directory is what an upgrade keeps.
 export function earlyFeaturePath(): string {
-  return refuseRealHomeInTests(join(process.env.PDPP_DATA_DIR || dirname(appConfigPath()), "early-features.json"));
+  return refuseRealHomeInTests(process.env.PDPP_DATA_DIR ? join(process.env.PDPP_DATA_DIR, FILE) : earlierPath());
+}
+
+/** What the file holds; undefined when there is no file. */
+async function readChoices(path: string): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(path, "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
 }
 
 export function createEarlyFeatureStore(chosen?: string) {
   let queue: Promise<unknown> = Promise.resolve();
 
   async function loadSaved(): Promise<SavedFlags> {
-    const path = chosen ?? earlyFeaturePath();
-    let value: unknown;
-    try {
-      value = JSON.parse(await readFile(path, "utf8"));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-      throw error;
-    }
+    const value = chosen ? await readChoices(chosen) : await readChoices(earlyFeaturePath()) ?? await readChoices(earlierPath());
+    if (value === undefined) return {};
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid early-feature settings");
     const stored = value as Record<string, unknown>;
     const saved: SavedFlags = {};

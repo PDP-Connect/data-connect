@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import { createEarlyFeatureStore, earlyFlags, parseEarlyFeatureChange } from "../server/early-feature-store.ts";
@@ -23,18 +23,43 @@ test("writes of different flags commute and survive a second store read", async 
     assert.deepEqual(await createEarlyFeatureStore(path).read(), {chat:false,developmentSources:true,deviceSources:false});
   } finally { await rm(folder, {force:true,recursive:true}); }
 });
-test("a server keeps its choices in its data directory, so a replaced container still has them", async () => {
+
+/** Runs with a data directory and a home folder of its own, holding the choices given for each. */
+async function withFolders(saved: { data?: object; home?: object }, run: (files: { data: string; home: string }) => Promise<void>): Promise<void> {
   const folder = await mkdtemp(join(tmpdir(), "early-features-data-"));
   const before = { HOME: process.env.HOME, PDPP_DATA_DIR: process.env.PDPP_DATA_DIR };
-  // A home of its own too: a store that ignores the data directory must not write to the real one.
-  Object.assign(process.env, { HOME: join(folder, "home"), PDPP_DATA_DIR: folder });
+  const files = { data: join(folder, "data", "early-features.json"), home: join(folder, "home", ".dataconnect", "early-features.json") };
+  Object.assign(process.env, { HOME: join(folder, "home"), PDPP_DATA_DIR: join(folder, "data") });
   try {
-    await createEarlyFeatureStore().save({feature:"deviceSources",enabled:true});
-    assert.deepEqual(JSON.parse(await readFile(join(folder, "early-features.json"), "utf8")), {deviceSources:true});
+    for (const place of ["data", "home"] as const) {
+      if (!saved[place]) continue;
+      await mkdir(dirname(files[place]), { recursive: true });
+      await writeFile(files[place], JSON.stringify(saved[place]));
+    }
+    await run(files);
   } finally {
     for (const [name, value] of Object.entries(before)) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;
     }
     await rm(folder, {force:true,recursive:true});
   }
-});
+}
+
+const savedIn = async (path: string) => JSON.parse(await readFile(path, "utf8")) as unknown;
+
+test("a server keeps its choices in its data directory, so a replaced container still has them", () => withFolders({}, async (files) => {
+  await createEarlyFeatureStore().save({feature:"deviceSources",enabled:true});
+  assert.deepEqual(await savedIn(files.data), {deviceSources:true});
+  await assert.rejects(access(files.home), {code:"ENOENT"});
+}));
+test("choices that an earlier version saved in the home folder still count", () => withFolders({ home: {deviceSources:true} }, async () => {
+  assert.equal((await createEarlyFeatureStore().read()).deviceSources, true);
+}));
+test("choices in the data directory win over the ones an earlier version left in the home folder", () => withFolders({ data: {deviceSources:false}, home: {deviceSources:true,developmentSources:true} }, async () => {
+  assert.deepEqual(await createEarlyFeatureStore().read(), {chat:false,developmentSources:false,deviceSources:false});
+}));
+test("the first save after an upgrade keeps the other earlier choices and leaves the old file alone", () => withFolders({ home: {deviceSources:true} }, async (files) => {
+  await createEarlyFeatureStore().save({feature:"developmentSources",enabled:true});
+  assert.deepEqual(await savedIn(files.data), {deviceSources:true,developmentSources:true});
+  assert.deepEqual(await savedIn(files.home), {deviceSources:true});
+}));
