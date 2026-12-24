@@ -2343,11 +2343,10 @@ async function maybeCommitCheckpoint(input: {
       ? enqueuePlainCheckpoint(input, input.withheldState).id
       : null;
 
-  const kind = input.terminalEvidence ? "terminal_run_commit" : "checkpoint";
   const queuedCheckpoint = input.terminalEvidence
     ? enqueueTerminalRecord(input, input.terminalEvidence)
     : enqueuePlainCheckpoint(input, input.bufferedState);
-  const checkpointId = queuedCheckpoint.id;
+  const { id: checkpointId, kind } = queuedCheckpoint;
   if (kind === "checkpoint" && queuedCheckpoint.status === "succeeded") {
     return { flushedState: null, statePutFailed: false };
   }
@@ -2362,7 +2361,11 @@ async function maybeCommitCheckpoint(input: {
     sourceInstanceId: input.config.sourceInstanceId,
   });
   const checkpointAfter = input.outbox.get(checkpointId);
-  if (checkpointAfter?.status === "succeeded") {
+  // The terminal record can be acknowledged while the server refused the
+  // position in its own row. The run is committed only when both are.
+  const withheldState = withheldCheckpointId === null ? null : input.outbox.get(withheldCheckpointId);
+  const accepted = checkpointAfter?.status === "succeeded";
+  if (accepted) {
     if (kind === "terminal_run_commit") {
       // Retirement is deliberately downstream of the acknowledged replacement:
       // a failed or unacknowledged rebuild leaves the old terminal evidence
@@ -2375,34 +2378,43 @@ async function maybeCommitCheckpoint(input: {
         sourceInstanceId: input.config.sourceInstanceId,
       });
     }
-    const withheldStateSaved =
-      withheldCheckpointId !== null && input.outbox.get(withheldCheckpointId)?.status === "succeeded";
-    return {
-      flushedState: Object.freeze({ ...(withheldStateSaved ? input.withheldState : input.bufferedState) }),
-      statePutFailed: false,
-    };
+    if (!withheldState || withheldState.status === "succeeded") {
+      return {
+        flushedState: Object.freeze({ ...(withheldState ? input.withheldState : input.bufferedState) }),
+        statePutFailed: false,
+      };
+    }
   }
   if (checkpointAfter && hasCheckpointPredecessorBlockingWork(input.outbox, checkpointAfter)) {
     return { flushedState: null, statePutFailed: false };
   }
+  await reportUncommittedCheckpoint(input, checkpointDrain.sent, accepted ? withheldState : checkpointAfter);
+  return { flushedState: null, statePutFailed: true };
+}
 
-  const afterCommitSummary = input.outbox.summary({
-    sourceInstanceId: input.config.sourceInstanceId,
-  });
+/** Say, to the server and in the log, that a checkpoint this run queued was not accepted. */
+async function reportUncommittedCheckpoint(
+  input: { client: Pick<LocalDeviceClient, "heartbeat">; config: CollectorRunConfig; outbox: LocalDeviceOutbox },
+  drained: number,
+  item: LocalDeviceOutboxItem | null
+): Promise<void> {
+  const { connector, sourceInstanceId } = input.config;
+  const summary = input.outbox.summary({ sourceInstanceId });
   await safeHeartbeat(input.client, {
-    connector_id: input.config.connector.connector_id,
-    ...(kind === "terminal_run_commit" ? { last_error: { kind: "terminal_run_commit_unacknowledged" as const } } : {}),
-    outbox: buildHeartbeatOutboxDiagnostics(afterCommitSummary, {
-      backlogOpen: countOpenBacklogGaps(input.outbox, input.config.sourceInstanceId),
+    connector_id: connector.connector_id,
+    ...(item?.kind === "terminal_run_commit"
+      ? { last_error: { kind: "terminal_run_commit_unacknowledged" as const } }
+      : {}),
+    outbox: buildHeartbeatOutboxDiagnostics(summary, {
+      backlogOpen: countOpenBacklogGaps(input.outbox, sourceInstanceId),
     }),
-    records_pending: pendingOutboxWorkCount(afterCommitSummary),
-    source_instance_id: input.config.sourceInstanceId,
+    records_pending: pendingOutboxWorkCount(summary),
+    source_instance_id: sourceInstanceId,
     status: "retrying",
   });
   process.stderr.write(
-    `${input.config.connector.connector_id} ${kind} not yet committed (drained ${checkpointDrain.sent} this pass; ${checkpointAfter?.last_error ?? "no error"})\n`
+    `${connector.connector_id} ${item?.kind ?? "checkpoint"} not yet committed (drained ${drained} this pass; ${item?.last_error ?? "no error"})\n`
   );
-  return { flushedState: null, statePutFailed: true };
 }
 
 async function recoverResolvedLocalCollectorGaps(input: {

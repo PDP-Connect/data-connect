@@ -127,6 +127,8 @@ async function startFixture(t: TestContext) {
     refuseAlways: null as ((records: readonly SentRecord[]) => boolean) | null,
     /** Answers the first batch that matches with a server error, once. */
     refuseOnce: null as ((records: readonly SentRecord[]) => boolean) | null,
+    /** Refuses every position that is sent in its own request. */
+    refusePosition: false,
     sent: [] as SentRecord[],
     state: {} as Record<string, unknown>,
     storageEpoch: null as number | null,
@@ -157,6 +159,10 @@ async function startFixture(t: TestContext) {
     };
     if (url.endsWith("/state")) {
       if (req.method === "PUT") {
+        if (server.refusePosition) {
+          answer(400, { error: { code: "invalid_request" } });
+          return;
+        }
         takePosition(body.state);
       }
       answer(200, { connector_instance_id: server.connectorInstanceId, state: server.state });
@@ -746,3 +752,31 @@ for (const coverage of [true, false]) {
     assert.deepEqual(server.state, { messages: "end-of-history" });
   });
 }
+
+test("a run whose position the server refused is not committed, although its terminal record was accepted", async (t) => {
+  const { config, queuePath, run, server, setSource } = await startFixture(t);
+  await setSource(history(2));
+  const connector = { ...config(["", "coverage"]).connector, ...COVERAGE_SPEC };
+  // One failed send keeps the position out of the terminal record, so it is sent in its own request.
+  server.refuseOnce = (records) => records.some((record) => record.record_key === "m-1");
+  server.refusePosition = true;
+  server.gaps.add("connector_child_failure");
+
+  const refused = await run({ connector });
+
+  assert.equal(server.records.size, 2);
+  assert.equal(server.commits.length, 1, "the terminal record is accepted");
+  assert.deepEqual(server.state, {});
+  assert.equal(refused.flushedState, null);
+  assert.equal(refused.statePutFailed, true);
+  assert.equal(server.gaps.has("connector_child_failure"), true, "an earlier failure stays open");
+  assert.notEqual(server.heartbeats.at(-1)?.status, "healthy");
+
+  server.refusePosition = false;
+  const outbox = new LocalDeviceOutbox({ path: queuePath });
+  assert.equal(outbox.requeueDeadLetters({ sourceInstanceId: SOURCE_ID }).requeued, 1);
+  outbox.close();
+  const next = await run({ connector });
+  assert.deepEqual(next.priorState, { messages: "end-of-history" });
+  assert.deepEqual(server.state, { messages: "end-of-history" });
+});
