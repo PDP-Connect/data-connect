@@ -1,0 +1,630 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import type { IncomingMessage } from "node:http";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { TestContext } from "node:test";
+import { test } from "node:test";
+import type { CollectorRunConfig, CollectorRunResult } from "./collector-runner.ts";
+import { runCollectorConnector } from "./collector-runner.ts";
+import { buildLocalDeviceRecordEnvelope } from "./local-device-envelope.ts";
+import { buildLocalDeviceOutboxId, LocalDeviceOutbox } from "./local-device-outbox.ts";
+
+const CONNECTOR_ID = "fixture-history";
+const SOURCE_ID = "src-history";
+const LIMIT = 3;
+/** Failed sends retry at once and give up at once, so no test waits for a backoff. */
+const POLICY = {
+  maxDrainDurationMs: 2000,
+  maxEnqueuedBatchesPerRun: LIMIT,
+  maxRetryAfterMs: 1,
+  retryBackoffMs: 1,
+};
+const EXECUTION_ROOT = join(import.meta.dirname, "..");
+
+interface SourceRecord {
+  data?: Record<string, unknown>;
+  key: string;
+  op?: "delete";
+}
+
+interface SentRecord extends SourceRecord {
+  record_key: string;
+  stream: string;
+}
+
+/**
+ * Emits the source file in order with a fresh `emitted_at` for every record, as
+ * a real connector does; `{"$now": true}` stands for a value that differs in
+ * every run. STATE comes only at the end.
+ */
+const CONNECTOR_SCRIPT = `
+import { readFileSync } from "node:fs";
+const [, , sourcePath, killAfter] = process.argv;
+const write = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+process.stdin.once("data", () => {
+  const records = JSON.parse(readFileSync(sourcePath, "utf8"));
+  records.forEach((record, index) => {
+    if (String(index) === killAfter) process.kill(process.ppid, "SIGKILL");
+    const data = { ...record.data };
+    if (data.read_at === "$now") data.read_at = process.hrtime.bigint().toString();
+    write({
+      type: "RECORD", stream: "messages", key: record.key, data,
+      ...(record.op ? { op: record.op } : {}), emitted_at: new Date().toISOString(),
+    });
+  });
+  write({ type: "STATE", stream: "messages", cursor: "end-of-history" });
+  write({ type: "DONE", status: "succeeded", records_emitted: records.length });
+});
+`;
+
+const DRIVER_SCRIPT = `
+import { runCollectorConnector } from ${JSON.stringify(join(import.meta.dirname, "collector-runner.ts"))};
+await runCollectorConnector(JSON.parse(process.argv[2]));
+`;
+
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(chunk as Buffer);
+  }
+  return chunks.length === 0 ? {} : (JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>);
+}
+
+function history(count: number): SourceRecord[] {
+  return Array.from({ length: count }, (_, index) => ({ data: { text: `message ${index}` }, key: `m-${index}` }));
+}
+
+/** A server that keeps records and position, plus one collector install and one source. */
+async function startFixture(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), "collector-continue-"));
+  const queuePath = join(root, "outbox.sqlite");
+  const connectorPath = join(root, "connector.mjs");
+  const sourcePath = join(root, "source.json");
+  const driverPath = join(root, "driver.mts");
+  await writeFile(connectorPath, CONNECTOR_SCRIPT);
+  await writeFile(driverPath, DRIVER_SCRIPT);
+
+  const server = {
+    beforeIngest: null as ((apply: () => void) => void) | null,
+    beforeCommit: null as ((apply: () => void) => void) | null,
+    commits: [] as Record<string, unknown>[],
+    connectorInstanceId: "cin-1",
+    gaps: new Set<string>(),
+    heartbeats: [] as { outbox?: { backlog_open?: number }; records_pending?: number; status: string }[],
+    ingestStatus: 201,
+    peakPending: 0,
+    records: new Map<string, Record<string, unknown>>(),
+    /** Answers the first batch that matches with a server error, once. */
+    refuseOnce: null as ((records: readonly SentRecord[]) => boolean) | null,
+    sent: [] as SentRecord[],
+    state: {} as Record<string, unknown>,
+    storageEpoch: null as number | null,
+  };
+  const pendingBatches = () => {
+    const db = new DatabaseSync(queuePath, { readOnly: true });
+    try {
+      const row = db
+        .prepare("SELECT count(*) AS n FROM local_device_outbox WHERE kind = 'record_batch' AND status != 'succeeded'")
+        .get();
+      return Number(row?.n);
+    } finally {
+      db.close();
+    }
+  };
+  const http = createServer(async (req, res) => {
+    const url = req.url ?? "";
+    const body = await readJson(req);
+    const answer = (status: number, value: unknown) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(value));
+    };
+    if (url.endsWith("/state")) {
+      answer(200, { connector_instance_id: server.connectorInstanceId, state: server.state });
+    } else if (url.endsWith("/heartbeat")) {
+      server.heartbeats.push(body as unknown as (typeof server.heartbeats)[number]);
+      answer(200, { status: "accepted" });
+    } else if (url.includes("/ingest-batches")) {
+      server.peakPending = Math.max(server.peakPending, pendingBatches());
+      if (server.ingestStatus !== 201) {
+        answer(server.ingestStatus, { error: { code: "synthetic" } });
+        return;
+      }
+      const records = body.records as SentRecord[];
+      if (server.refuseOnce?.(records)) {
+        server.refuseOnce = null;
+        answer(503, { error: { code: "synthetic" } });
+        return;
+      }
+      const apply = () => {
+        for (const record of records) {
+          server.sent.push(record);
+          if (record.op === "delete") {
+            server.records.delete(record.record_key);
+          } else {
+            server.records.set(record.record_key, record.data ?? {});
+          }
+        }
+      };
+      (server.beforeIngest ?? ((store: () => void) => store()))(apply);
+      answer(201, {
+        accepted_record_count: records.length,
+        object: "device_ingest_batch_result",
+        rejected_record_count: 0,
+        status: "accepted",
+      });
+    } else if (url.includes("/terminal-run-commits")) {
+      (server.beforeCommit ?? ((apply: () => void) => apply()))(() => {
+        server.commits.push(body);
+        server.state = { ...server.state, ...(body.state_delta as Record<string, unknown>) };
+      });
+      const { canonicalTerminalRunCommitEnvelope, hashCanonicalJson } = await import("./local-device-envelope.ts");
+      answer(200, {
+        commit_id: body.commit_id,
+        envelope_hash: hashCanonicalJson(
+          canonicalTerminalRunCommitEnvelope(
+            body as unknown as Parameters<typeof canonicalTerminalRunCommitEnvelope>[0]
+          )
+        ),
+        object: "device_terminal_run_commit",
+        run_id: body.run_id,
+        terminal_event_id: "event",
+      });
+    } else if (url.endsWith("/local-collector-gaps/recovered")) {
+      server.gaps.delete(String(body.reason));
+      answer(200, { object: "device_local_collector_gap", reason: body.reason, status: "recovered" });
+    } else if (url.endsWith("/local-collector-gaps")) {
+      server.gaps.add(String(body.reason));
+      answer(201, { object: "device_local_collector_gap", reason: body.reason, status: "pending" });
+    } else if (server.storageEpoch !== null && body.run_id) {
+      answer(200, {
+        object: "device_run_start",
+        run_id: body.run_id,
+        run_sequence: 1,
+        storage_epoch: server.storageEpoch,
+      });
+    } else {
+      answer(404, { error: { code: "not_found" } });
+    }
+  });
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    http.closeAllConnections();
+    http.close();
+    await rm(root, { force: true, recursive: true });
+  });
+
+  const config = (connectorArgs: string[] = []): CollectorRunConfig => ({
+    baseUrl: `http://127.0.0.1:${(http.address() as AddressInfo).port}`,
+    batchSize: 1,
+    connector: {
+      args: [connectorPath, sourcePath, ...connectorArgs],
+      command: process.execPath,
+      connector_id: CONNECTOR_ID,
+      protocol_capabilities: [],
+      runtime_requirements: { bindings: {} },
+      streams: ["messages"],
+    },
+    deviceId: "device-1",
+    deviceToken: "device-token",
+    executionRoot: EXECUTION_ROOT,
+    outboxPolicy: POLICY,
+    queuePath,
+    sourceInstanceId: SOURCE_ID,
+  });
+  const setSource = (records: readonly SourceRecord[]) => writeFile(sourcePath, JSON.stringify(records));
+  const run = (overrides: Partial<CollectorRunConfig> = {}): Promise<CollectorRunResult> =>
+    runCollectorConnector({ ...config(), ...overrides });
+  /** Run until one run reads to the end of the source. Stops early when a run gets nothing new to the server. */
+  const runToEnd = async (overrides: Partial<CollectorRunConfig> = {}): Promise<CollectorRunResult[]> => {
+    const results: CollectorRunResult[] = [];
+    while (true) {
+      const known = server.records.size;
+      // biome-ignore lint/performance/noAwaitInLoops: each run continues from the one before it.
+      const result = await run(overrides);
+      results.push(result);
+      if (result.done) {
+        return results;
+      }
+      assert.ok(server.records.size > known, `run ${results.length} stopped without any new record at the server`);
+    }
+  };
+  return { config, driverPath, queuePath, run, runToEnd, server, setSource };
+}
+
+const keysOf = (records: readonly SentRecord[]) => records.map((record) => record.record_key);
+const sourceContent = (records: readonly SourceRecord[]) =>
+  new Map(records.filter((record) => record.op !== "delete").map((record) => [record.key, record.data ?? {}]));
+
+test("runs that stop at the batch limit continue until the whole history is sent once, and only then commit the position", async (t) => {
+  const { runToEnd, server, setSource } = await startFixture(t);
+  const source = history(10);
+  await setSource(source);
+
+  const runs = await runToEnd();
+
+  assert.ok(runs.length > 1, "the fixture must be larger than one run's limit");
+  assert.deepEqual(keysOf(server.sent), keysOf(source.map((r) => ({ ...r, record_key: r.key, stream: "messages" }))));
+  assert.deepEqual(server.records, sourceContent(source));
+  for (const stopped of runs.slice(0, -1)) {
+    assert.equal(stopped.scanBudgetExceeded, true);
+    assert.equal(stopped.enqueuedBatches, LIMIT);
+    assert.equal(stopped.flushedState, null);
+  }
+  assert.ok(server.peakPending <= LIMIT, `${server.peakPending} batches were waiting on disk`);
+  assert.equal(server.commits.length, 1, "only the run that reached the end commits");
+  assert.deepEqual(server.state, { messages: "end-of-history" });
+});
+
+test("a run that reaches the end closes the history gap although the connector reports no coverage", async (t) => {
+  const { runToEnd, server, setSource } = await startFixture(t);
+  await setSource(history(4));
+
+  await runToEnd();
+
+  assert.equal(server.gaps.has("policy_budget"), false);
+  assert.equal(server.heartbeats.at(-1)?.status, "healthy");
+  assert.equal(server.heartbeats.at(-1)?.outbox?.backlog_open, 0);
+});
+
+test("with the server unreachable the queue on disk never grows past the limit", async (t) => {
+  const { run, runToEnd, server, setSource } = await startFixture(t);
+  await setSource(history(7));
+  server.ingestStatus = 503;
+  const outboxPolicy = { ...POLICY, maxDrainDurationMs: 20 };
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each run continues from the one before it.
+    const result = await run({ outboxPolicy });
+    assert.ok(result.outboxSummary.ready <= LIMIT + 1, "at most the limit plus the gap row waits on disk");
+  }
+  assert.ok(server.peakPending <= LIMIT);
+
+  server.ingestStatus = 201;
+  await runToEnd();
+  assert.deepEqual(server.records, sourceContent(history(7)));
+});
+
+/** The queue file an earlier collector leaves behind: every batch and the limit gap acknowledged, no position committed. */
+function writeStuckInstall(queuePath: string, delivered: readonly SourceRecord[]): void {
+  const outbox = new LocalDeviceOutbox({ path: queuePath });
+  delivered.forEach((record, index) => {
+    const ids = { batchId: `batch-${index}`, batchSeq: index + 1, connectorId: CONNECTOR_ID, deviceId: "device-1" };
+    outbox.enqueue({
+      id: `batch-row-${index}`,
+      kind: "record_batch",
+      payload: {
+        ...ids,
+        records: [
+          buildLocalDeviceRecordEnvelope({
+            ...ids,
+            record: {
+              data: record.data ?? {},
+              emitted_at: "2026-01-01T00:00:00.000Z",
+              key: record.key,
+              stream: "messages",
+              type: "RECORD",
+            },
+            sourceInstanceId: SOURCE_ID,
+          }),
+        ],
+        sourceInstanceId: SOURCE_ID,
+      },
+      sourceInstanceId: SOURCE_ID,
+    });
+  });
+  outbox.enqueue({
+    id: buildLocalDeviceOutboxId({
+      kind: "gap",
+      parts: [CONNECTOR_ID, "policy_budget", null, null],
+      sourceInstanceId: SOURCE_ID,
+    }),
+    kind: "gap",
+    payload: {
+      connectorId: CONNECTOR_ID,
+      details: `enqueued ${LIMIT} batches >= run batch limit ${LIMIT}`,
+      firstSeenAt: "2026-01-01T00:00:00.000Z",
+      nextAttemptBackoffMs: 300_000,
+      reason: "policy_budget",
+      retryable: true,
+      sourceInstanceId: SOURCE_ID,
+    },
+    sourceInstanceId: SOURCE_ID,
+  });
+  for (const row of outbox.claimReady({ holder: "old", leaseMs: 60_000, limit: delivered.length + 1 })) {
+    outbox.acknowledge({ holder: "old", id: row.id, leaseEpoch: row.lease_epoch });
+  }
+  outbox.close();
+  const db = new DatabaseSync(queuePath);
+  db.exec(`
+    DROP TABLE IF EXISTS local_device_delivered_record;
+    DROP TABLE IF EXISTS local_device_delivery_destination;
+    PRAGMA user_version = 6;
+  `);
+  db.close();
+}
+
+test("an installation already stopped at the limit recovers with no setting and does not send its acknowledged rows again", async (t) => {
+  const { queuePath, runToEnd, server, setSource } = await startFixture(t);
+  const source = history(8);
+  const delivered = source.slice(0, LIMIT);
+  await setSource(source);
+  writeStuckInstall(queuePath, delivered);
+  server.records = sourceContent(delivered);
+  server.gaps.add("policy_budget");
+
+  // Retention keeps one acknowledged row, so the first run deletes most of the proof the queue file holds.
+  await runToEnd({ autoPrune: { keepRecentCount: 1 } });
+
+  assert.deepEqual(
+    keysOf(server.sent),
+    source.slice(LIMIT).map((record) => record.key)
+  );
+  assert.deepEqual(server.records, sourceContent(source));
+  assert.deepEqual(server.state, { messages: "end-of-history" });
+  assert.equal(server.gaps.has("policy_budget"), false);
+});
+
+test("a continued import sends records that changed, were deleted or came back since they were delivered", async (t) => {
+  const { run, runToEnd, server, setSource } = await startFixture(t);
+  const original = history(9);
+  await setSource(original);
+  await run();
+  assert.deepEqual([...server.records.keys()], ["m-0", "m-1", "m-2"]);
+
+  const edited: SourceRecord[] = original.map((record) => {
+    if (record.key === "m-0") {
+      return { data: { text: "edited" }, key: "m-0" };
+    }
+    return record.key === "m-1" ? { data: {}, key: "m-1", op: "delete" } : record;
+  });
+  await setSource(edited);
+  await run();
+  assert.deepEqual(server.records.get("m-0"), { text: "edited" });
+  assert.equal(server.records.has("m-1"), false);
+
+  // Both go back to what the first run delivered.
+  await setSource(original);
+  await runToEnd();
+
+  assert.deepEqual(server.records, sourceContent(original));
+  assert.deepEqual(
+    server.sent.filter((record) => record.op === "delete").map((record) => record.record_key),
+    ["m-1"],
+    "the only delete is the one the connector sent"
+  );
+});
+
+test("a run stopped between a deletion and its new message continues with the message and never repeats the deletion", async (t) => {
+  const { run, runToEnd, server, setSource } = await startFixture(t);
+  const wrong = { data: { text: "wrong" }, key: "wrong" };
+  const kept = { data: { text: "right" }, key: "repaired" };
+  const remove = (key: string): SourceRecord => ({ data: {}, key, op: "delete" });
+  await setSource([wrong, kept, ...history(4)]);
+  await run();
+  assert.deepEqual([...server.records.keys()], ["wrong", "repaired", "m-0"]);
+
+  // The repaired source deletes both, then sends one again: same key, same content as before.
+  const repaired = [remove("wrong"), ...history(3), remove("repaired"), { data: { text: "new" }, key: "n-0" }, kept];
+  const source: SourceRecord[] = [...repaired, ...history(12).slice(3)];
+  await setSource(source);
+  const sentBefore = server.sent.length;
+  await run();
+  assert.equal(server.records.has("repaired"), false, "this run stopped between the deletion and the message");
+  const results = await runToEnd();
+
+  assert.ok(results.length > 1, "later runs read the deletion again after the message was delivered");
+  assert.deepEqual(server.records, sourceContent(source));
+  assert.deepEqual(
+    server.sent
+      .slice(sentBefore)
+      .filter((record) => record.record_key === "repaired" || record.record_key === "wrong")
+      .map((record) => [record.record_key, record.op ?? "upsert"]),
+    [
+      ["wrong", "delete"],
+      ["repaired", "delete"],
+      ["repaired", "upsert"],
+    ]
+  );
+});
+
+test("a record deleted again for good after it came back is deleted at the server", async (t) => {
+  const { run, runToEnd, server, setSource } = await startFixture(t);
+  const remove: SourceRecord = { data: {}, key: "again", op: "delete" };
+  await setSource([{ data: { text: "old" }, key: "again" }, ...history(9)]);
+  await run();
+  await setSource([remove, { data: { text: "old" }, key: "again" }, ...history(9)]);
+  await run();
+  assert.deepEqual(server.records.get("again"), { text: "old" });
+
+  await setSource([remove, ...history(9)]);
+  await runToEnd();
+
+  assert.deepEqual(server.records, sourceContent(history(9)));
+});
+
+test("a changed message that follows a repeated deletion is sent after the deletion", async (t) => {
+  const { run, runToEnd, server, setSource } = await startFixture(t);
+  const source = (text: string): SourceRecord[] => [
+    { data: {}, key: "message", op: "delete" },
+    { data: { text }, key: "message" },
+    ...history(9),
+  ];
+  await setSource(source("first"));
+  await run();
+  await setSource(source("second"));
+  const sentBefore = server.sent.length;
+  await runToEnd();
+
+  // A server keeps the content of an append-only record until the record is deleted.
+  assert.deepEqual(
+    server.sent
+      .slice(sentBefore)
+      .filter((record) => record.record_key === "message")
+      .map((record) => record.op ?? record.data),
+    ["delete", { text: "second" }]
+  );
+  assert.deepEqual(server.records, sourceContent(source("second")));
+});
+
+test("a batch that must be sent again does not overtake a newer batch with the same record", async (t) => {
+  const { runToEnd, server, setSource } = await startFixture(t);
+  const source: SourceRecord[] = [
+    { data: {}, key: "message", op: "delete" },
+    { data: { text: "right" }, key: "message" },
+    { data: { text: "other" }, key: "other" },
+  ];
+  await setSource(source);
+  server.refuseOnce = (records) => records.some((record) => record.op === "delete");
+
+  await runToEnd({ outboxPolicy: { ...POLICY, maxEnqueuedBatchesPerRun: 10 } });
+
+  assert.deepEqual(server.records, sourceContent(source));
+  assert.deepEqual(keysOf(server.sent), ["other", "message", "message"], "other records do not wait");
+});
+
+test("a key that appears twice in one scan ends with its last content at the server", async (t) => {
+  const { runToEnd, server, setSource } = await startFixture(t);
+  const source: SourceRecord[] = [
+    { data: { text: "B" }, key: "twice" },
+    { data: { text: "A" }, key: "twice" },
+    { data: { text: "B" }, key: "twice" },
+    ...history(5),
+  ];
+  await setSource(source);
+
+  await runToEnd({ batchSize: 2 });
+
+  assert.deepEqual(server.records, sourceContent(source));
+});
+
+test("records that differ in every run cannot use up the limit: the import still reaches the end", async (t) => {
+  const { runToEnd, server, setSource } = await startFixture(t);
+  const alwaysChanging: SourceRecord[] = Array.from({ length: LIMIT * 2 + 1 }, (_, index) => ({
+    data: { read_at: "$now" },
+    key: `live-${index}`,
+  }));
+  const stable = history(LIMIT * 2 + 1);
+  await setSource([...alwaysChanging, ...stable]);
+
+  await runToEnd();
+
+  const sentKeys = keysOf(server.sent);
+  assert.equal(server.records.size, alwaysChanging.length + stable.length);
+  for (const { key } of stable) {
+    assert.equal(sentKeys.filter((sent) => sent === key).length, 1, `${key} is sent once`);
+  }
+  assert.ok(server.peakPending <= LIMIT, `${server.peakPending} batches were waiting on disk`);
+  assert.deepEqual(server.state, { messages: "end-of-history" });
+});
+
+test("a source stopped at the limit never reports a finished, healthy or complete import", async (t) => {
+  const { run, server, setSource } = await startFixture(t);
+  await setSource(history(9));
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each run continues from the one before it.
+    const result = await run();
+    assert.equal(result.scanBudgetExceeded, true);
+    assert.equal(result.done, null);
+  }
+
+  const stopped = server.heartbeats.at(-1);
+  assert.equal(stopped?.status, "retrying");
+  assert.equal(stopped?.outbox?.backlog_open, 1);
+  assert.equal(server.gaps.has("policy_budget"), true);
+  assert.deepEqual(server.commits, []);
+  assert.deepEqual(server.state, {});
+  assert.equal(
+    server.heartbeats.some((heartbeat) => heartbeat.status === "healthy" || heartbeat.status === "blocked"),
+    false
+  );
+});
+
+test("a run that stops at the limit returns the file space of the history it no longer keeps", async (t) => {
+  const { queuePath, run, setSource } = await startFixture(t);
+  await setSource(history(9));
+  const outbox = new LocalDeviceOutbox({ path: queuePath });
+  outbox.enqueue({
+    id: "old-batch",
+    kind: "record_batch",
+    payload: { blob: "x".repeat(512 * 1024) },
+    sourceInstanceId: SOURCE_ID,
+  });
+  const [claim] = outbox.claimReady({ holder: "old", leaseMs: 60_000 });
+  assert.ok(claim);
+  outbox.acknowledge({ holder: "old", id: claim.id, leaseEpoch: claim.lease_epoch });
+  const pagesBefore = outbox.pageStats().pageCount;
+  outbox.close();
+
+  const result = await run({ autoCompact: { minReclaimableBytes: 256 * 1024 }, autoPrune: { keepRecentCount: 1 } });
+
+  assert.equal(result.scanBudgetExceeded, true);
+  const after = new LocalDeviceOutbox({ path: queuePath });
+  assert.ok(after.pageStats().pageCount < pagesBefore);
+  after.close();
+});
+
+for (const [moment, connectorArgs, killOn] of [
+  ["during the scan", ["2"], null],
+  ["while the server has a batch it has not stored", [], "before-store"],
+  ["after the server stored a batch and before the collector recorded that", [], "after-store"],
+  ["after the server took the position and before the collector recorded that", [], "after-commit"],
+] as const) {
+  test(`a collector killed ${moment} loses nothing and finishes on later runs`, async (t) => {
+    const { config, driverPath, queuePath, runToEnd, server, setSource } = await startFixture(t);
+    const source = history(killOn === "after-commit" ? 2 : 8);
+    await setSource(source);
+    const child = spawn(process.execPath, ["--import", "tsx", driverPath, JSON.stringify(config([...connectorArgs]))], {
+      cwd: EXECUTION_ROOT,
+      stdio: "ignore",
+    });
+    const killed = once(child, "exit");
+    const kill = (apply: () => void) => {
+      if (killOn !== "before-store") {
+        apply();
+      }
+      child.kill("SIGKILL");
+    };
+    if (killOn === "after-commit") {
+      server.beforeCommit = kill;
+    } else if (killOn) {
+      server.beforeIngest = kill;
+    }
+    assert.deepEqual(await killed, [null, "SIGKILL"]);
+    server.beforeCommit = null;
+    server.beforeIngest = null;
+
+    // The dead process still holds its lease; let it run out without waiting for the clock.
+    const db = new DatabaseSync(queuePath);
+    db.exec("UPDATE local_device_outbox SET lease_until = '2026-01-01T00:00:00.000Z' WHERE status = 'leased'");
+    db.close();
+    await runToEnd();
+
+    assert.deepEqual(server.records, sourceContent(source));
+    assert.deepEqual(server.state, { messages: "end-of-history" });
+  });
+}
+
+test("a server restored from a backup gets the records it may have lost again", async (t) => {
+  const { run, runToEnd, server, setSource } = await startFixture(t);
+  const source = history(8);
+  await setSource(source);
+  server.storageEpoch = 1;
+  await run();
+  assert.equal(server.records.size, LIMIT);
+
+  server.records.clear();
+  server.storageEpoch = 2;
+  await runToEnd();
+
+  assert.deepEqual(server.records, sourceContent(source));
+});

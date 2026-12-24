@@ -70,7 +70,9 @@ import type { LocalDeviceRecordEnvelope } from "./local-device-envelope.ts";
 import {
   buildLocalDeviceIngestBatchRequest,
   buildLocalDeviceRecordEnvelope,
+  canonicalRecordKey,
   hashCanonicalJson,
+  recordDeliveryDigests,
 } from "./local-device-envelope.ts";
 import { migrateLegacyConnectorIdSpelling } from "./local-device-legacy-connector-id.ts";
 import type { LocalDeviceOutboxItem, LocalDeviceOutboxSummary, TerminalRunAck } from "./local-device-outbox.ts";
@@ -110,8 +112,6 @@ const KEYED_SECRET_RE =
   /\b(?<marker>authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*["']?[^"',\s}]+/gi;
 const OTP_RE = /\b\d{6}\b/gu;
 const LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/gu;
-const SCAN_BATCH_LIMIT_DETAIL_RE =
-  /enqueued\s+\d+\s+batches\s+>=\s+(?:run batch limit|(?:maxEnqueuedBatchesPerRun|\[REDACTED\]))\s+(?<limit>\d+)/u;
 const CONNECTOR_PROTOCOL_DEBUG_DIR_ENV = "PDPP_DEBUG_CONNECTOR_PROTOCOL_DIR";
 /**
  * Matches the REDACTED, PERSISTED `last_error` text a dead-letter row was
@@ -221,11 +221,15 @@ function classifyLocalDeviceFailure(error: unknown): boolean {
  *   skips spawning a new connector child and surfaces an honest
  *   `blocked` heartbeat instead of growing the backlog further. The
  *   already-pending work continues to drain on subsequent invocations.
- * - `maxEnqueuedBatchesPerRun`: first-backfill/scan safety valve. When a
- *   connector emits more durable record batches than this during one
- *   invocation, the runner stops the child, records a retryable
- *   policy-budget gap, drains already-queued work, and refuses to commit
- *   checkpoint state for the interrupted scan.
+ * - `maxEnqueuedBatchesPerRun`: how much of a long history one invocation
+ *   takes. After this many record batches with a record the server has not
+ *   had before, the runner stops the child, records a retryable policy-budget
+ *   gap, drains already-queued work, and refuses to commit checkpoint state
+ *   for the interrupted scan. The next invocation scans from the same
+ *   position and passes by what was delivered, so it sends the next part.
+ *   Batches with only changed records do not end the scan: some records change
+ *   in every run and would use up the limit each time. They are sent during
+ *   the scan instead, so no more than this many batches wait in the queue.
  */
 export interface CollectorOutboxPolicy {
   drainBatchSize: number;
@@ -956,21 +960,22 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     const recoveredLeases = outbox.recoverExpiredLeases({
       sourceInstanceId: config.sourceInstanceId,
     });
-    const preScanDrain = await drainCollectorOutbox({
-      ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
-      client,
-      connectorId: config.connector.connector_id,
-      holderId,
-      outbox,
-      policy,
-      sourceInstanceId: config.sourceInstanceId,
-    });
+    const drainOutbox = () =>
+      drainCollectorOutbox({
+        ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
+        client,
+        connectorId: config.connector.connector_id,
+        holderId,
+        outbox,
+        policy,
+        sourceInstanceId: config.sourceInstanceId,
+      });
+    const preScanDrain = await drainOutbox();
 
     const postDrainSummary = outbox.summary({
       sourceInstanceId: config.sourceInstanceId,
     });
     const skipResult = await maybeSkipScanForBacklog({
-      autoCompactPolicy,
       autoPrunePolicy,
       autoRecoveredTransientDeadLetters,
       client,
@@ -999,7 +1004,18 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     // record names. Registered before the scan, so every record the scan
     // admits is ordered after any earlier run's proof.
     const runId = config.runId ?? randomUUID();
-    await registerRunStart({ client, config, connectorInstanceId: priorStateProjection.connectorInstanceId, runId });
+    const storageEpoch = await registerRunStart({
+      client,
+      config,
+      connectorInstanceId: priorStateProjection.connectorInstanceId,
+      runId,
+    });
+    outbox.bindDeliveredRecords({
+      // A server may name no connection on its state read.
+      connectorInstanceId: priorStateProjection.connectorInstanceId || null,
+      sourceInstanceId: config.sourceInstanceId,
+      storageEpoch,
+    });
 
     await client.heartbeat({
       agent_version: COLLECTOR_AGENT_VERSION,
@@ -1026,6 +1042,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
       batchSize: config.batchSize ?? 100,
       config: scopedConfig,
+      drainOutbox,
       ...(observation ? { observation } : {}),
       outbox,
       policy,
@@ -1038,15 +1055,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       recordsQueued: streamResult.recordsQueued,
     };
 
-    const recordDrain = await drainCollectorOutbox({
-      ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
-      client,
-      connectorId: config.connector.connector_id,
-      holderId,
-      outbox,
-      policy,
-      sourceInstanceId: config.sourceInstanceId,
-    });
+    const recordDrain = await drainOutbox();
 
     const afterRecordsSummary = outbox.summary({
       sourceInstanceId: config.sourceInstanceId,
@@ -1101,16 +1110,32 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       terminalRunConnectorInstanceId: priorStateProjection.connectorInstanceId,
     });
 
-    // A local failure barrier is recovered only by a complete successful run
+    // The scan read the source to its end, everything it queued was delivered,
+    // and the position that says so is committed.
+    const importCompleted =
+      done?.status === "succeeded" &&
+      !streamResult.scanBudgetExceeded &&
+      durableAdmission &&
+      (checkpointResult.flushedState !== null || !hasCheckpointWork(checkpointState, terminalEvidence));
+    if (importCompleted) {
+      outbox.clearDeliveredRecords({ sourceInstanceId: config.sourceInstanceId });
+    }
+
+    // No more history is waiting after a completed import. A local failure
+    // barrier needs more: it is recovered only by a complete successful run
     // whose typed coverage committed. A scoped success, a corrective heartbeat,
     // and a run that negotiated no coverage are deliberately insufficient.
     const coverageCheckpointCommitted = checkpointResult.flushedState !== null && typedTerminalFacts !== null;
     await recoverResolvedLocalCollectorGaps({
       client,
       config,
-      deferRecoveredGapCleanup:
-        streamResult.scanBudgetExceeded || done?.status !== "succeeded" || !coverageCheckpointCommitted,
       outbox,
+      reasons: [
+        ...(importCompleted ? (["policy_budget"] as const) : []),
+        ...(done?.status === "succeeded" && !streamResult.scanBudgetExceeded && coverageCheckpointCommitted
+          ? (["connector_child_failure"] as const)
+          : []),
+      ],
     });
 
     // Bound the retained acknowledged tail now that the drain has completed,
@@ -1152,7 +1177,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
         source_instance_id: config.sourceInstanceId,
         status: streamResult.scanBudgetExceeded
           ? "retrying"
-          : heartbeatStatusForSummary(finalSummary, policy, countOpenBacklogGaps(outbox, config.sourceInstanceId)),
+          : heartbeatStatusForOutbox(outbox, config.sourceInstanceId, finalSummary, policy),
       });
     }
 
@@ -1168,7 +1193,10 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       recoveredLeases,
       satisfiedBindings,
       scanBudgetExceeded: streamResult.scanBudgetExceeded,
-      sentBatches: (preScanDrain.sentByKind.record_batch ?? 0) + (recordDrain.sentByKind.record_batch ?? 0),
+      sentBatches:
+        (preScanDrain.sentByKind.record_batch ?? 0) +
+        streamResult.sentBatches +
+        (recordDrain.sentByKind.record_batch ?? 0),
       skippedScanForBacklog: false,
       statePutFailed: checkpointResult.statePutFailed,
       streamingBufferHighWaterMark: streamResult.bufferHighWaterMark,
@@ -1241,16 +1269,11 @@ async function emitCorrectiveHeartbeatFromOutbox(input: {
     }),
     records_pending: pendingOutboxWorkCount(summary),
     source_instance_id: input.config.sourceInstanceId,
-    status: heartbeatStatusForSummary(
-      summary,
-      input.policy,
-      countOpenBacklogGaps(input.outbox, input.config.sourceInstanceId)
-    ),
+    status: heartbeatStatusForOutbox(input.outbox, input.config.sourceInstanceId, summary, input.policy),
   });
 }
 
 interface MaybeSkipScanInput {
-  autoCompactPolicy: CollectorAutoCompactPolicy;
   autoPrunePolicy: CollectorAutoPrunePolicy;
   autoRecoveredTransientDeadLetters: number;
   client: Pick<LocalDeviceClient, "heartbeat">;
@@ -1264,7 +1287,7 @@ interface MaybeSkipScanInput {
 }
 
 async function maybeSkipScanForBacklog(input: MaybeSkipScanInput): Promise<CollectorRunResult | null> {
-  if (!hasScanBlockingOutboxWork(input.outbox, input.config.sourceInstanceId, input.policy)) {
+  if (!hasScanBlockingOutboxWork(input.outbox, input.config.sourceInstanceId)) {
     return null;
   }
   const recordsPending = pendingOutboxWorkCount(input.postDrainSummary);
@@ -1298,7 +1321,6 @@ async function maybeSkipScanForBacklog(input: MaybeSkipScanInput): Promise<Colle
     policy: input.autoPrunePolicy,
     sourceInstanceId: input.config.sourceInstanceId,
   });
-  autoCompactOutboxIfBloated({ outbox: input.outbox, policy: input.autoCompactPolicy });
   const summaryAfterGap = input.outbox.summary({
     sourceInstanceId: input.config.sourceInstanceId,
   });
@@ -1311,11 +1333,7 @@ async function maybeSkipScanForBacklog(input: MaybeSkipScanInput): Promise<Colle
     }),
     records_pending: recordsPendingAfterGap,
     source_instance_id: input.config.sourceInstanceId,
-    status: heartbeatStatusForSummary(
-      summaryAfterGap,
-      input.policy,
-      countOpenBacklogGaps(input.outbox, input.config.sourceInstanceId)
-    ),
+    status: heartbeatStatusForOutbox(input.outbox, input.config.sourceInstanceId, summaryAfterGap, input.policy),
   });
   return {
     autoRecoveredTransientDeadLetters: input.autoRecoveredTransientDeadLetters,
@@ -1343,27 +1361,31 @@ async function maybeSkipScanForBacklog(input: MaybeSkipScanInput): Promise<Colle
  * not name, or a failed call leaves the run without a sequence. The run still
  * collects and commits its terminal record, which then reads as unknown
  * coverage.
+ *
+ * Returns the server's storage epoch, or null when the run has no sequence.
  */
 async function registerRunStart(input: {
   client: Pick<LocalDeviceClient, "startRun">;
   config: CollectorRunConfig;
   connectorInstanceId: string;
   runId: string;
-}): Promise<void> {
+}): Promise<number | null> {
   if (!input.connectorInstanceId) {
-    return;
+    return null;
   }
   throwIfAborted(input.config.abortSignal);
   try {
-    await input.client.startRun({
+    const started = await input.client.startRun({
       connector_id: input.config.connector.connector_id,
       run_id: input.runId,
       source_instance_id: input.config.sourceInstanceId,
     });
+    return started.storage_epoch;
   } catch (error) {
     process.stderr.write(
       `${input.config.connector.connector_id} run start not registered; this run cannot prove coverage (${error instanceof Error ? error.message : String(error)})\n`
     );
+    return null;
   }
 }
 
@@ -1413,6 +1435,8 @@ interface StreamConnectorIntoOutboxInput {
   abortSignal?: AbortSignal;
   batchSize: number;
   config: CollectorRunConfig;
+  /** Send what is queued, within one drain budget. */
+  drainOutbox: () => Promise<DrainCollectorOutboxResult>;
   observation?: CollectorObservation;
   outbox: LocalDeviceOutbox;
   policy: CollectorOutboxPolicy;
@@ -1431,6 +1455,8 @@ interface StreamConnectorIntoOutboxResult {
   recordsObservedByStream: ReadonlyMap<string, number>;
   recordsQueued: number;
   scanBudgetExceeded: boolean;
+  /** Record batches acknowledged while the scan was still running. */
+  sentBatches: number;
   skipCountByStream: ReadonlyMap<string, number>;
   streamEvidenceByStream: ReadonlyMap<string, Extract<EmittedMessage, { type: "STREAM_EVIDENCE" }>>;
 }
@@ -1646,6 +1672,10 @@ async function streamConnectorIntoOutbox(
   const bufferedState: Record<string, unknown> = {};
   let batchSeq = nextOutboxBatchSeq(input.outbox, input.config.sourceInstanceId);
   let pendingRecords: Extract<EmittedMessage, { type: "RECORD" }>[] = [];
+  const pendingRecordIds = new Set<string>();
+  let pendingHasNewRecord = false;
+  /** Deletes an earlier run already delivered, until this scan shows whether their record comes back. */
+  const heldDeletes = new Map<string, Extract<EmittedMessage, { type: "RECORD" }>>();
   const recordsObservedByStream = new Map<string, number>();
   const skipCountByStream = new Map<string, number>();
   const streamEvidenceByStream = new Map<string, Extract<EmittedMessage, { type: "STREAM_EVIDENCE" }>>();
@@ -1654,6 +1684,10 @@ async function streamConnectorIntoOutbox(
   let recordsQueued = 0;
   let recordsObserved = 0;
   let enqueuedBatches = 0;
+  /** Batches with at least one record the server never had; these count toward the run limit. */
+  let batchesWithNewRecords = 0;
+  let batchesSinceDrain = 0;
+  let sentBatches = 0;
   let done: Extract<EmittedMessage, { type: "DONE" }> | null = null;
   let scanBudgetExceeded = false;
   const flushPendingBatch = (): void => {
@@ -1661,7 +1695,10 @@ async function streamConnectorIntoOutbox(
       return;
     }
     const chunk = pendingRecords;
+    const hasNewRecord = pendingHasNewRecord;
     pendingRecords = [];
+    pendingRecordIds.clear();
+    pendingHasNewRecord = false;
     const batchId = buildOutboxBatchId({
       batchSeq,
       connectorId: input.config.connector.connector_id,
@@ -1697,12 +1734,110 @@ async function streamConnectorIntoOutbox(
     });
     recordsQueued += envelopes.length;
     enqueuedBatches += 1;
+    batchesSinceDrain += 1;
     batchSeq += 1;
-    scanBudgetExceeded = maybeRecordScanBudgetGap({
-      enqueuedBatches,
-      input,
-      scanBudgetExceeded,
+    if (hasNewRecord) {
+      batchesWithNewRecords += 1;
+    }
+    if (batchesWithNewRecords >= input.policy.maxEnqueuedBatchesPerRun) {
+      stopAtRunLimit();
+    }
+  };
+  const stopAtRunLimit = (): void => {
+    if (!scanBudgetExceeded) {
+      recordScanBudgetGap({ enqueuedBatches, input });
+      scanBudgetExceeded = true;
+    }
+  };
+
+  /**
+   * The queue holds a full run limit of batches, but too few of them had a new
+   * record to end the scan. Send them before the connector writes more. When
+   * the server takes nothing more, stop here so the queue stays bounded.
+   */
+  const drainDuringScan = async (): Promise<void> => {
+    child.stdout.pause();
+    try {
+      while (hasUnsentRecordBatches(input.outbox, input.config.sourceInstanceId)) {
+        const drain = await input.drainOutbox();
+        sentBatches += drain.sentByKind.record_batch ?? 0;
+        if (drain.sent === 0) {
+          break;
+        }
+      }
+    } catch (error) {
+      // A cancelled run is reported as cancelled once the child is gone.
+      if (!input.abortSignal?.aborted) {
+        throw error;
+      }
+      return;
+    } finally {
+      child.stdout.resume();
+    }
+    if (hasUnsentRecordBatches(input.outbox, input.config.sourceInstanceId)) {
+      stopAtRunLimit();
+    } else {
+      batchesSinceDrain = 0;
+    }
+  };
+
+  const addToBatch = (record: Extract<EmittedMessage, { type: "RECORD" }>, recordId: string, isNew = false): void => {
+    pendingRecords.push(record);
+    pendingRecordIds.add(recordId);
+    pendingHasNewRecord ||= isNew;
+    bufferHighWaterMark = Math.max(bufferHighWaterMark, pendingRecords.length);
+    if (pendingRecords.length >= input.batchSize) {
+      flushPendingBatch();
+    }
+  };
+
+  /**
+   * Queue a scanned record unless the server has it. A scan that starts over
+   * reads a delete again although the record came back after it. That delete is
+   * held: it goes out before other content of the record, or at the end of the
+   * scan when the record did not come back.
+   */
+  const queueRecord = (message: Extract<EmittedMessage, { type: "RECORD" }>): void => {
+    const digests = recordDeliveryDigests({
+      data: message.data,
+      ...(message.op === "delete" ? { op: message.op } : {}),
+      record_key: canonicalRecordKey(message.key),
+      stream: message.stream,
     });
+    const recordId = Buffer.from(digests.record).toString("hex");
+    const delivery = input.outbox.deliveryStatus({ digests, sourceInstanceId: input.config.sourceInstanceId });
+    if (delivery === "changed_after_delete" && message.op === "delete") {
+      heldDeletes.set(recordId, message);
+      return;
+    }
+    const heldDelete = heldDeletes.get(recordId);
+    heldDeletes.delete(recordId);
+    if (delivery === "same" && !pendingRecordIds.has(recordId)) {
+      return;
+    }
+    if (heldDelete) {
+      addToBatch(heldDelete, recordId);
+    }
+    // A run stopped by the delete leaves the record to the next one.
+    if (!scanBudgetExceeded) {
+      addToBatch(message, recordId, delivery === "new");
+    }
+  };
+
+  const drainWhenQueueIsFull = async (): Promise<void> => {
+    if (!scanBudgetExceeded && batchesSinceDrain >= input.policy.maxEnqueuedBatchesPerRun) {
+      await drainDuringScan();
+    }
+  };
+
+  const queueHeldDeletes = async (): Promise<void> => {
+    for (const [recordId, heldDelete] of heldDeletes) {
+      if (scanBudgetExceeded) {
+        return;
+      }
+      addToBatch(heldDelete, recordId);
+      await drainWhenQueueIsFull();
+    }
   };
 
   const notifyOnMessage = (message: EmittedMessage): void => {
@@ -1726,13 +1861,7 @@ async function streamConnectorIntoOutbox(
     if (message.type === "RECORD") {
       recordsObserved += 1;
       recordsObservedByStream.set(message.stream, (recordsObservedByStream.get(message.stream) ?? 0) + 1);
-      pendingRecords.push(message);
-      if (pendingRecords.length > bufferHighWaterMark) {
-        bufferHighWaterMark = pendingRecords.length;
-      }
-      if (pendingRecords.length >= input.batchSize) {
-        flushPendingBatch();
-      }
+      queueRecord(message);
       return;
     }
     if (message.type === "STATE") {
@@ -1848,10 +1977,15 @@ async function streamConnectorIntoOutbox(
         rejectUnsupportedHostBlob(message, input.config.connector);
       }
       handleMessage(message);
+      await drainWhenQueueIsFull();
       if (scanBudgetExceeded) {
         stopChild();
         break;
       }
+    }
+    // `done` is assigned by the protocol callback, which local flow analysis does not see.
+    if ((done as Extract<EmittedMessage, { type: "DONE" }> | null)?.status === "succeeded") {
+      await queueHeldDeletes();
     }
   })();
   child.stdin.on("error", () => {
@@ -1944,6 +2078,7 @@ async function streamConnectorIntoOutbox(
     recordsObservedByStream,
     recordsQueued,
     scanBudgetExceeded,
+    sentBatches,
     skipCountByStream,
     streamEvidenceByStream,
   };
@@ -2062,17 +2197,7 @@ function throwIfConnectorExitedUncleanly(input: {
   );
 }
 
-function maybeRecordScanBudgetGap(input: {
-  enqueuedBatches: number;
-  input: StreamConnectorIntoOutboxInput;
-  scanBudgetExceeded: boolean;
-}): boolean {
-  if (input.scanBudgetExceeded) {
-    return true;
-  }
-  if (input.enqueuedBatches < input.input.policy.maxEnqueuedBatchesPerRun) {
-    return false;
-  }
+function recordScanBudgetGap(input: { enqueuedBatches: number; input: StreamConnectorIntoOutboxInput }): void {
   ensureCollectorGapRow({
     clock: () => new Date(),
     connectorId: input.input.config.connector.connector_id,
@@ -2083,7 +2208,6 @@ function maybeRecordScanBudgetGap(input: {
     ...(input.input.config.runId ? { runId: input.input.config.runId } : {}),
     sourceInstanceId: input.input.config.sourceInstanceId,
   });
-  return true;
 }
 
 /**
@@ -2258,10 +2382,11 @@ async function maybeCommitCheckpoint(input: {
 async function recoverResolvedLocalCollectorGaps(input: {
   client: Pick<LocalDeviceClient, "recoverLocalCollectorGap">;
   config: CollectorRunConfig;
-  deferRecoveredGapCleanup?: boolean;
   outbox: LocalDeviceOutbox;
+  /** The gap reasons this run resolved. */
+  reasons: readonly GapReason[];
 }): Promise<void> {
-  if (input.deferRecoveredGapCleanup) {
+  if (input.reasons.length === 0) {
     return;
   }
   if (hasCheckpointBlockingOutboxWork(input.outbox, input.config.sourceInstanceId)) {
@@ -2273,15 +2398,8 @@ async function recoverResolvedLocalCollectorGaps(input: {
     statuses: ["succeeded"],
   });
   for (const item of succeededGaps) {
-    let payload: GapPayload;
-    try {
-      payload = assertGapPayload(item.payload, item.id);
-    } catch (error) {
-      process.stderr.write(
-        `${input.config.connector.connector_id} skipped malformed succeeded gap recovery ${item.id}: ${
-          error instanceof Error ? error.message : String(error)
-        }\n`
-      );
+    const payload = readGapPayloadOrWarn(item, input.config.connector.connector_id);
+    if (!(payload && input.reasons.includes(payload.reason))) {
       continue;
     }
     try {
@@ -2301,6 +2419,19 @@ async function recoverResolvedLocalCollectorGaps(input: {
         }\n`
       );
     }
+  }
+}
+
+function readGapPayloadOrWarn(item: LocalDeviceOutboxItem, connectorId: string): GapPayload | null {
+  try {
+    return assertGapPayload(item.payload, item.id);
+  } catch (error) {
+    process.stderr.write(
+      `${connectorId} skipped malformed succeeded gap recovery ${item.id}: ${
+        error instanceof Error ? error.message : String(error)
+      }\n`
+    );
+    return null;
   }
 }
 
@@ -3512,50 +3643,22 @@ function pendingOutboxWorkCount(summary: LocalDeviceOutboxSummary): number {
   return summary.ready + summary.leased;
 }
 
-function hasScanBlockingOutboxWork(
-  outbox: LocalDeviceOutbox,
-  sourceInstanceId: string,
-  policy: Pick<CollectorOutboxPolicy, "maxEnqueuedBatchesPerRun">
-): boolean {
-  if (
+function hasScanBlockingOutboxWork(outbox: LocalDeviceOutbox, sourceInstanceId: string): boolean {
+  return (
     outbox.hasNonSucceededWork({
       excludeKinds: ["gap", "terminal_run_commit"],
       sourceInstanceId,
-    })
-  ) {
-    return true;
-  }
-  if (outbox.hasNonSucceededWork({ kinds: ["terminal_run_commit"], sourceInstanceId, statuses: ["ready", "leased"] })) {
-    return true;
-  }
-  return outbox.listByKind({ kind: "gap", sourceInstanceId }).some((item) => isUnresolvedScanBudgetGap(item, policy));
+    }) ||
+    outbox.hasNonSucceededWork({ kinds: ["terminal_run_commit"], sourceInstanceId, statuses: ["ready", "leased"] })
+  );
+}
+
+function hasUnsentRecordBatches(outbox: LocalDeviceOutbox, sourceInstanceId: string): boolean {
+  return outbox.hasNonSucceededWork({ kinds: ["record_batch"], sourceInstanceId, statuses: ["ready", "leased"] });
 }
 
 function hasCheckpointBlockingOutboxWork(outbox: LocalDeviceOutbox, sourceInstanceId: string): boolean {
   return outbox.hasNonSucceededWork({ sourceInstanceId });
-}
-
-function isUnresolvedScanBudgetGap(
-  item: LocalDeviceOutboxItem,
-  policy: Pick<CollectorOutboxPolicy, "maxEnqueuedBatchesPerRun">
-): boolean {
-  if (item.status === "dead_letter") {
-    return false;
-  }
-  let payload: GapPayload;
-  try {
-    payload = assertGapPayload(item.payload, item.id);
-  } catch {
-    return item.status !== "succeeded";
-  }
-  if (payload.reason !== "policy_budget" || !payload.retryable || !payload.details) {
-    return false;
-  }
-  const match = payload.details.match(SCAN_BATCH_LIMIT_DETAIL_RE);
-  if (!match?.[1]) {
-    return false;
-  }
-  return policy.maxEnqueuedBatchesPerRun <= Number(match[1]);
 }
 
 /**
@@ -3619,19 +3722,27 @@ export function deriveLocalCollectorLifecycleState(input: LocalCollectorLifecycl
   return "healthy_idle";
 }
 
-function heartbeatStatusForSummary(
+/**
+ * An open policy-budget gap means more history is still to come. The next run
+ * continues by itself, so the source is "retrying", never "healthy" and not
+ * "blocked".
+ */
+function heartbeatStatusForOutbox(
+  outbox: LocalDeviceOutbox,
+  sourceInstanceId: string,
   summary: LocalDeviceOutboxSummary,
-  policy?: Pick<CollectorOutboxPolicy, "maxQueueDepth">,
-  backlogOpen = 0
+  policy: Pick<CollectorOutboxPolicy, "maxQueueDepth">
 ): "blocked" | "healthy" | "retrying" {
-  if (summary.deadLetter > 0 || backlogOpen > 0) {
-    return "blocked";
-  }
+  const continuing = outbox.countOpenGaps({ reason: "policy_budget", sourceInstanceId });
   const pending = pendingOutboxWorkCount(summary);
-  if (policy && pending >= policy.maxQueueDepth) {
+  if (
+    summary.deadLetter > 0 ||
+    countOpenBacklogGaps(outbox, sourceInstanceId) > continuing ||
+    pending >= policy.maxQueueDepth
+  ) {
     return "blocked";
   }
-  if (pending > 0) {
+  if (pending > 0 || continuing > 0) {
     return "retrying";
   }
   return "healthy";

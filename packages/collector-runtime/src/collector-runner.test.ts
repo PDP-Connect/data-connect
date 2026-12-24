@@ -2010,95 +2010,6 @@ test("runCollectorConnector auto-prunes over-retention succeeded rows after a cl
   }
 });
 
-test("a skipped capped backfill compacts only when its outbox qualifies", async (t) => {
-  const fetchFixture = t.mock.method(
-    globalThis,
-    "fetch",
-    (url: Parameters<typeof fetch>[0]) =>
-      new Promise<Response>((resolve) => {
-        assert.equal(String(url), "https://collector.invalid/_ref/device-exporters/fixture/heartbeat");
-        resolve(Response.json({ ok: true }));
-      })
-  );
-  const connectorId = "fixture-skip-compact";
-  const sourceInstanceId = "src-skip-compact";
-  async function checkCompaction(shouldCompact: boolean): Promise<void> {
-    const queuePath = await tempQueuePath();
-    const outbox = new LocalDeviceOutbox({ path: queuePath });
-    let pageCount: number;
-    let reclaimableBytes: number;
-    try {
-      const holder = "fixture";
-      for (let index = 0; index < 12; index += 1) {
-        const id = `batch-${index}`;
-        outbox.enqueue({ id, kind: "record_batch", payload: { blob: "x".repeat(48 * 1024) }, sourceInstanceId });
-        const [claim] = outbox.claimReady({ holder, leaseMs: 60_000, sourceInstanceId });
-        assert.ok(claim);
-        outbox.acknowledge({ holder, id, leaseEpoch: claim.lease_epoch });
-      }
-      outbox.pruneSent({ dryRun: false, keepCount: 0, sourceInstanceId });
-      outbox.enqueue({
-        id: "capped-gap",
-        kind: "gap",
-        payload: buildCollectorGapPayload(
-          {
-            connectorId,
-            details: "enqueued 10000 batches >= run batch limit 10000",
-            reason: "policy_budget",
-            retryable: true,
-            sourceInstanceId,
-          },
-          "2026-06-04T00:00:00.000Z"
-        ),
-        sourceInstanceId,
-      });
-      const [gap] = outbox.claimReady({ holder, leaseMs: 60_000, sourceInstanceId });
-      assert.ok(gap);
-      outbox.acknowledge({ holder, id: gap.id, leaseEpoch: gap.lease_epoch });
-      ({ pageCount, reclaimableBytes } = outbox.pageStats());
-      assert.ok(reclaimableBytes > 0, "the fixture contains reclaimable pages");
-    } finally {
-      outbox.close();
-    }
-
-    const result = await runCollectorConnector({
-      autoCompact: { minReclaimableBytes: reclaimableBytes + (shouldCompact ? 0 : 1) },
-      baseUrl: "https://collector.invalid",
-      connector: {
-        args: [],
-        command: "fixture-would-fail-if-started",
-        connector_id: connectorId,
-        protocol_capabilities: [],
-        runtime_requirements: { bindings: {} },
-        streams: ["messages"],
-      },
-      deviceId: "fixture",
-      deviceToken: "fixture-only",
-      executionRoot: TEST_EXECUTION_ROOT,
-      outboxPolicy: { maxEnqueuedBatchesPerRun: 10_000 },
-      queuePath,
-      sourceInstanceId,
-    });
-    assert.equal(result.skippedScanForBacklog, true);
-    const reopened = new LocalDeviceOutbox({ path: queuePath });
-    try {
-      const after = reopened.pageStats();
-      assert.equal(reopened.get("capped-gap")?.status, "succeeded");
-      if (shouldCompact) {
-        assert.ok(after.pageCount < pageCount, "the skip path returns freelist pages");
-      } else {
-        assert.equal(after.pageCount, pageCount, "an outbox below the threshold is not rebuilt");
-        assert.equal(after.reclaimableBytes, reclaimableBytes);
-      }
-    } finally {
-      reopened.close();
-    }
-  }
-  await checkCompaction(true);
-  await checkCompaction(false);
-  assert.equal(fetchFixture.mock.callCount(), 4, "only initial and terminal heartbeats");
-});
-
 test("runCollectorConnector reports the build-derived agent version on every heartbeat", async () => {
   // Stale-build drift was invisible because the collector reported an empty
   // `agent_version`. Every heartbeat must now carry the build-derived version so
@@ -4668,7 +4579,7 @@ test("runCollectorConnector caps one first-backfill scan without losing queued w
       verify.close();
     }
 
-    const skippedRetry = await runCollectorConnector({
+    const continued = await runCollectorConnector({
       baseUrl: harness.url,
       batchSize,
       connector: {
@@ -4687,9 +4598,13 @@ test("runCollectorConnector caps one first-backfill scan without losing queued w
       runId: "run-first-backfill-budget-same-policy",
       sourceInstanceId: "src-first-backfill-budget",
     });
-    assert.equal(skippedRetry.skippedScanForBacklog, true, "same-policy scan-budget retries must not replay work");
-    assert.equal(skippedRetry.enqueuedBatches, 0);
-    assert.equal(harness.ingestedBatches.length, maxEnqueuedBatchesPerRun);
+    assert.equal(continued.skippedScanForBacklog, false);
+    assert.equal(continued.scanBudgetExceeded, true);
+    assert.deepEqual(
+      harness.ingestedBatches.flatMap((batch) => (batch.records ?? []).map((record) => record.data?.id)),
+      ["m-0", "m-1", "m-2", "m-3", "m-4", "m-5", "m-6", "m-7"],
+      "a same-policy retry sends the next part and must not replay work"
+    );
 
     const largerBudgetRetry = await runCollectorConnector({
       baseUrl: harness.url,

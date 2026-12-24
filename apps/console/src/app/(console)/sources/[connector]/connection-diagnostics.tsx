@@ -308,6 +308,23 @@ function computerHoldingData(labels: readonly string[], language: string): strin
   return `the ${computer} this data (${joinList(labels, language)})`;
 }
 
+/**
+ * What to say while a long history is still arriving, or null. The collector
+ * stops each run at a limit and keeps an open `policy_budget` gap until a run
+ * reaches the end. One that reports itself blocked on that gap may be an older
+ * collector that does not continue, so it gets no promise of a next part.
+ */
+export function unfinishedHistorySentence(sourceInstances: readonly DeviceSourceInstance[], language: string): string | null {
+  const unfinished = sourceInstances.filter(
+    ({ local_collector_gaps: gaps }) => gaps && gaps.pending_count > 0 && gaps.reasons.includes("policy_budget")
+  );
+  if (unfinished.length === 0) return null;
+  const collector = `DataConnect on ${computerHoldingData(boundHostLabels(unfinished), language)}`;
+  return unfinished.some((instance) => instance.last_heartbeat_status === "blocked")
+    ? `${collector} stopped before the end of a long history.`
+    : `${collector} sends a long history in parts. Each run sends the next part.`;
+}
+
 function BackgroundLocalDeviceDrainPanel({ language, person, summary }: { language: string; person: PersonDateSettings; summary: BackgroundLocalDeviceDrain }) {
   const hostPhrase = computerHoldingData(summary.hostLabels, language);
   return (
@@ -1002,7 +1019,7 @@ function LocalCollectorGapDiagnostics({ language, source }: { language: string; 
  */
 const LOCAL_COLLECTOR_GAP_REASON_COPY: Readonly<Record<string, string>> = Object.freeze({
   connector_child_failure: "DataConnect on that computer crashed while gathering this data",
-  policy_budget: "DataConnect on that computer stopped at its scan limit",
+  policy_budget: "DataConnect on that computer stopped before the end of a long history",
 });
 
 function localCollectorGapReasonLabel(reason: string): string {
