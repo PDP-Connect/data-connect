@@ -49,6 +49,33 @@ On the Docker host, open <http://localhost:7662/setup>, enter the
 `setupToken` from the logs and choose a password. Press Ctrl+C to stop
 following the logs. Your data stays in the `pdpp_data` volume.
 
+### Update your server
+
+These steps are for the command above. First stop the server and save a backup.
+The backup contains the key that protects your saved sign-ins, so keep it private:
+
+```sh
+docker stop pdpp
+(umask 077 && docker run --rm --entrypoint tar -v pdpp_data:/data:ro \
+  ghcr.io/pdp-connect/data-connect/core:latest -czf - -C /data . > pdpp-backup.tgz)
+```
+
+Then get the newest version, remove the old container and run the `docker run`
+command above again. Your data stays in the `pdpp_data` volume:
+
+```sh
+docker pull ghcr.io/pdp-connect/data-connect/core:latest && docker rm pdpp
+```
+
+Starting an older version on data that a newer one has opened is not supported. To go back,
+restore the backup into a new, empty volume, and start the version you had with
+that volume:
+
+```sh
+docker run --rm -i --user 0 --entrypoint tar -v pdpp_restored:/data \
+  ghcr.io/pdp-connect/data-connect/core:latest -xzf - -C /data < pdpp-backup.tgz
+```
+
 For access over HTTPS or a PostgreSQL setup, see the
 [Docker deployment guide](deploy/docker/README.md#production).
 
