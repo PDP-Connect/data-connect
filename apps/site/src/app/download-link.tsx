@@ -3,25 +3,88 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The download button. It names the computer the visitor is on; on a phone it stays plain, because the
-// installers are for a Mac, a Windows PC or a Linux PC. The page passes the button's class so this island
-// carries no styling code.
+// The download button, and the line of words under it. Which file, and which words, is downloads.ts; this file learns the visitor's device and what the
+// release has, once for the page. The page passes each class, so these islands carry no styling code.
 
-import { useSyncExternalStore } from "react";
-import { computerName } from "./computer-name.ts";
+import { Fragment, useSyncExternalStore } from "react";
+import { type ChipReport, deviceOf, saysIntel } from "./device.ts";
+import { type Downloads, offerFor, type Offer, readDownloads } from "./downloads.ts";
 
-const RELEASES = "https://github.com/PDP-Connect/data-connect/releases/latest";
+// The server cannot know the computer, so the first paint is plain and the visitor's own offer arrives in the browser.
+const PLAIN = offerFor(null, false, null);
+let offer = PLAIN;
+let started = false;
+const listeners = new Set<() => void>();
 
-const thisComputer = (): string | null => computerName(navigator.userAgent, navigator.maxTouchPoints);
+async function downloads(): Promise<Downloads | null> {
+  try {
+    const response = await fetch("/downloads.json");
+    return response.ok ? readDownloads(await response.json()) : null;
+  } catch {
+    return null;
+  }
+}
 
-const noChange = () => () => {};
+async function start() {
+  const device = deviceOf(navigator.userAgent, navigator.maxTouchPoints);
+  const show = (next: Offer) => {
+    offer = next;
+    for (const listener of listeners) listener();
+  };
+  show(offerFor(device, false, null));
+  if (device === null || device === "phone") return;
+  const [files, intel] = await Promise.all([downloads(), saysIntel((navigator as { userAgentData?: ChipReport }).userAgentData)]);
+  show(offerFor(device, intel, files));
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  if (!started) {
+    started = true;
+    void start();
+  }
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+const useOffer = () => useSyncExternalStore(subscribe, () => offer, () => PLAIN);
 
 export function DownloadLink({ className, short = false }: { className: string; short?: boolean }) {
-  // The server cannot know the computer, so the first paint is plain and the name arrives in the browser.
-  const computer = useSyncExternalStore(noChange, thisComputer, () => null);
+  const { button } = useOffer();
+  const toComputer = button.href.startsWith("mailto:");
   return (
-    <a className={className} href={RELEASES}>
-      {short ? "Download" : computer ? `Download for ${computer}` : "Download DataConnect"}
+    <a
+      className={className}
+      href={button.href}
+      onClick={(event) => {
+        if (!toComputer || !navigator.share) return;
+        event.preventDefault();
+        // Closing the share sheet without choosing rejects; nothing to do.
+        navigator.share({ title: "DataConnect", url: window.location.origin }).catch(() => {});
+      }}
+    >
+      {short ? (toComputer ? "Send link" : "Download") : button.label}
     </a>
+  );
+}
+
+export function DownloadLine({ className, linkClassName }: { className: string; linkClassName: string }) {
+  return (
+    <p className={className}>
+      {useOffer().line.map((part, index, line) => (
+        <Fragment key={typeof part === "string" ? part : part.label}>
+          {index > 0 ? " " : null}
+          {typeof part === "string" ? (
+            part
+          ) : (
+            <a className={linkClassName} href={part.href}>
+              {part.label}
+            </a>
+          )}
+          {typeof part !== "string" && index < line.length - 1 ? "." : null}
+        </Fragment>
+      ))}
+    </p>
   );
 }

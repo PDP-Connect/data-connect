@@ -389,6 +389,11 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   font-size: var(--site-small);
 }
 
+/* The line about the file, then the line about the app. */
+.site-open__note + .site-open__note {
+  margin-top: var(--scale-4);
+}
+
 .site-open__picture {
   width: var(--site-full);
   margin: 0;
@@ -1582,6 +1587,15 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
   backdrop-filter: var(--site-blur);
 }
 
+/* On the painting the line about the file needs the page's full ink, and its links a line that shows. */
+.site-close__inner .site-open__note {
+  color: var(--foreground);
+}
+
+.site-close__inner .site-inline {
+  text-decoration-color: currentcolor;
+}
+
 .site-footer {
   max-width: var(--site-width);
   margin: var(--scale-64) auto 0;
@@ -1950,6 +1964,7 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
   .site-open__text > :nth-child(3) { animation-delay: 0.14s; }
   .site-open__text > :nth-child(4) { animation-delay: 0.21s; }
   .site-open__text > :nth-child(5) { animation-delay: 0.28s; }
+  .site-open__text > :nth-child(6) { animation-delay: 0.32s; }
   .site-open__picture { animation-delay: 0.36s; }
 
   .site-display .site-ink {

@@ -10,7 +10,7 @@ import { type Catalog, trimCatalog } from "../src/app/catalog.ts";
 const REGISTRY = "https://ghcr.io";
 const REPOSITORY = "pdp-connect/connector-catalog";
 
-export type FetchFn = (input: string, init?: { headers?: Record<string, string> }) => Promise<Response>;
+export type FetchFn = (input: string, init?: { headers?: Record<string, string>; method?: "HEAD"; redirect?: "manual" }) => Promise<Response>;
 
 async function json(fetchFn: FetchFn, url: string, headers: Record<string, string> = {}): Promise<unknown> {
   const response = await fetchFn(url, { headers });

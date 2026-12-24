@@ -13,7 +13,7 @@ import { assistantInstructions } from "../../../../console/src/app/(console)/con
 import { approvalExampleHeadline, approvalExampleModel } from "../approval-example.ts";
 import { CLIENT_MARKS, CLIENT_PICTURES } from "../client-marks.ts";
 import { CopyButton } from "../copy-button.tsx";
-import { DownloadLink } from "../download-link.tsx";
+import { DownloadLine, DownloadLink } from "../download-link.tsx";
 import { FreshSources } from "../fresh-chips.tsx";
 import { BUILT_AREAS, BUILT_CATALOG, BUILT_OFFERED, BUILT_ON_WALL, BUILT_WALL, PINNED_BUILD, STAGE_SERVICES } from "../built-catalog.tsx";
 import { Legend, OpeningParagraph } from "../count-lines.tsx";
@@ -231,6 +231,7 @@ export default async function Page() {
                 Star on GitHub
               </a>
             </p>
+            <DownloadLine className="site-open__note" linkClassName="site-inline" />
             <p className="site-open__note">Free and open source. Runs on your computer, or on your own server with one Docker command.</p>
           </div>
 
@@ -548,6 +549,7 @@ export default async function Page() {
                 Star on GitHub
               </a>
             </p>
+            <DownloadLine className="site-open__note" linkClassName="site-inline" />
           </div>
         </section>
       </main>
