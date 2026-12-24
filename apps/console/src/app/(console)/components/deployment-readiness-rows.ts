@@ -46,7 +46,9 @@ export interface ServerInputs {
   embeddingDownloadAllowed: boolean | null;
   embeddingModelCachePresent: boolean | null;
   embeddingWarmStatus?: NonNullable<DeploymentDiagnostics["semantic"]["backend"]["warm_status"]> | null;
-  ownerPasswordProvenance: "absent" | "present" | "redacted";
+  // The server asks for a sign-in, whether its password is in the environment or was chosen at /setup.
+  /** Null when the server did not say, and its settings do not show it either. */
+  ownerSignInRequired: boolean | null;
   referenceOriginConfigured: string | null;
   vectorIndexHealth?: DeploymentDiagnostics["semantic"]["index"]["health"];
   vectorIndexKind: DeploymentDiagnostics["semantic"]["index"]["kind"];
@@ -85,7 +87,9 @@ export function extractReadinessInputs(report: DeploymentDiagnostics): ServerInp
     embeddingDownloadAllowed: report.semantic.backend.download_allowed,
     embeddingModelCachePresent: report.semantic.backend.model_cache_present,
     embeddingWarmStatus: report.semantic.backend.warm_status ?? null,
-    ownerPasswordProvenance: owner?.provenance ?? "absent",
+    ownerSignInRequired: 
+      // A password set in the environment is asked for. Without one, an older server may still ask: it did not say.
+      report.owner_sign_in_required ?? (owner !== undefined && owner.provenance !== "absent" ? true : null),
     referenceOriginConfigured: origin?.provenance === "present" ? origin.value : null,
     vectorIndexHealth: report.semantic.index.health ?? null,
     vectorIndexKind: report.semantic.index.kind,
@@ -94,16 +98,23 @@ export function extractReadinessInputs(report: DeploymentDiagnostics): ServerInp
 }
 
 export function ownerPasswordRow(inputs: ServerInputs): ReadinessRow {
-  if (inputs.ownerPasswordProvenance === "redacted") {
+  if (inputs.ownerSignInRequired === null) {
     return {
       check: "Owner password gate",
-      detail: "PDPP_OWNER_PASSWORD is set; owner surfaces require sign-in.",
+      detail: "The server did not say whether it requires sign-in.",
+      status: "unknown",
+    };
+  }
+  if (inputs.ownerSignInRequired) {
+    return {
+      check: "Owner password gate",
+      detail: "Owner surfaces require sign-in.",
       status: "ok",
     };
   }
   return {
     check: "Owner password gate",
-    detail: "PDPP_OWNER_PASSWORD is not set.",
+    detail: "The server does not require sign-in.",
     hint: "Set `PDPP_OWNER_PASSWORD` in your env and restart; otherwise `/owner`, `/device`, `/consent`, and `/` are reachable without auth.",
     status: "error",
   };

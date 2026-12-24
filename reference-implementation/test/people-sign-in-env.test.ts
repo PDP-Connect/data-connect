@@ -11,7 +11,8 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { sqlAll } from "../server/stores/people-store.ts";
+import { hashRecoveryCode } from "../server/owner-recovery-code.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import {
 	B_PASSWORD,
 	OWNER_PASSWORD,
@@ -68,26 +69,26 @@ test("the environment password stays the first admin's, with a sign-in name once
 	assert.equal(await login(SIGN_IN_NAMES.A, B_PASSWORD), 401);
 });
 
-test("with several people, the Forgot password page does not offer a recovery code only the environment password's owner holds", async () => {
-	// The recovery form refuses the first admin, whose password is the environment's, whatever their row holds.
-	// A code stored on that row, beside a verifier, is not a way back in, so the page offers none.
-	const forgot = async () => await (await fetch(`${world.asUrl}/owner/recover`, { headers: { Accept: "text/html" } })).text();
-	const [a] = await sqlAll<{ person_id: string; verifier_json: unknown }>("SELECT person_id, verifier_json FROM people WHERE sign_in_name = ?", [SIGN_IN_NAMES.A]);
-	const [b] = await sqlAll<{ verifier_json: unknown; recovery_code_hash: unknown }>("SELECT verifier_json, recovery_code_hash FROM people WHERE sign_in_name = ?", [SIGN_IN_NAMES.B]);
-	assert.ok(a && b && b.verifier_json !== null && b.recovery_code_hash === null, "B has a password of their own and no code yet");
-	await sqlAll("UPDATE people SET verifier_json = ?, recovery_code_hash = ? WHERE person_id = ? RETURNING person_id", [
-		b.verifier_json, "a-stored-code-hash", a.person_id,
-	]);
-	try {
-		assert.ok(!(await forgot()).includes('name="recoveryCode"'), "a code the recovery form would refuse is not offered");
-	} finally {
-		await sqlAll("UPDATE people SET verifier_json = ?, recovery_code_hash = NULL WHERE person_id = ? RETURNING person_id", [
-			a.verifier_json ?? null, a.person_id,
-		]);
+test("the Forgot password page is the same whether or not anyone has a recovery code", async () => {
+	const forgot = async () => (await (await fetch(`${world.asUrl}/owner/recover`, { headers: { Accept: "text/html" } })).text()).replace(/name="_csrf" value="[^"]+"/u, "");
+	const people = createPeopleStore();
+	const none = await forgot();
+	assert.match(none, /name="recoveryCode"/u);
+	for (const id of ["A", "B"] as const) {
+		await people.setRecoveryCodeHash(world.people[id].subject, hashRecoveryCode(`code-of-${id}`));
+		assert.equal(await forgot(), none);
 	}
+	// The environment password's owner gets a sign-in with theirs, and no new password.
+	const wrongPerson = await postJson("/owner/recover", { recoveryCode: "code-of-A", signInName: SIGN_IN_NAMES.B });
+	assert.equal(wrongPerson.status, 401);
+	const missing = await postJson("/owner/recover", { recoveryCode: "code-of-B", signInName: SIGN_IN_NAMES.B });
+	assert.equal(missing.status, 400, "a password kept in the app still needs a new one");
+	const used = await postJson("/owner/recover", { newPassword: "ignored, it is not kept in the app", recoveryCode: "code-of-A", signInName: SIGN_IN_NAMES.A });
+	assert.deepEqual(used, { body: { object: "owner_recovery_sign_in" }, status: 200 });
+	assert.equal(await login(SIGN_IN_NAMES.A, OWNER_PASSWORD), 302);
 });
 
-test("a password set in the environment has no recovery code: it is changed where it was set", async () => {
+test("a password set in the environment has no recovery code to make in the app, and a wrong one changes nothing", async () => {
 	const cookie = await signInAs(world.asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
 	const made = await postJson(
 		"/owner/recovery-code",

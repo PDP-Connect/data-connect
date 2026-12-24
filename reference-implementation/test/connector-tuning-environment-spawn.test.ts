@@ -83,7 +83,10 @@ rl.on('line', (line) => {
       state: null,
     } as unknown as RuntimeRunConnectorOptions)) as { status: string };
     assert.equal(result.status, "succeeded");
-    return JSON.parse(readFileSync(capturePath, "utf8")) as Record<string, string>;
+    // The runtime tells a connector that a test started it. No other start has this variable.
+    const { PDPP_TEST_PROCESS: startedByTest, ...env } = JSON.parse(readFileSync(capturePath, "utf8")) as Record<string, string>;
+    assert.equal(startedByTest, "1");
+    return env;
   } finally {
     for (const [key, value] of Object.entries(prior)) {
       if (value === undefined) {

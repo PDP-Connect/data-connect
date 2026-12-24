@@ -3,7 +3,6 @@
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { manualUploadMaxBytesAsNextBodySizeString } from "pdpp-reference-implementation/manual-upload-limits";
 import { collectAllowedDevOrigins } from "./scripts/dev-origins.ts";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
@@ -19,10 +18,12 @@ function parseBuildWorkers(value) {
 }
 
 const buildWorkers = parseBuildWorkers(process.env.PDPP_WEB_BUILD_WORKERS);
-// Shared with the RI route's own bodyLimit (server/manual-upload-limits.ts) —
-// both read the SAME module so this ceiling cannot silently diverge into two
-// independently-maintained literals.
-const manualUploadBodyLimit = manualUploadMaxBytesAsNextBodySizeString();
+// Next keeps the body of every request that src/proxy.ts matches in memory, up to
+// this size, and cuts off the rest without an error. It is above
+// ORDINARY_BODY_MAX_BYTES (src/lib/request-body.ts), so the proxy sees that a
+// body is too large and refuses it before the cut. Uploads and record batches
+// are outside the proxy's matcher and are passed on as they arrive.
+const PROXIED_BODY_KEPT = "2mb";
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -30,9 +31,9 @@ const nextConfig = {
   ...(allowedDevOrigins.length > 0 ? { allowedDevOrigins } : {}),
   experimental: {
     cpus: buildWorkers,
-    proxyClientMaxBodySize: manualUploadBodyLimit,
+    proxyClientMaxBodySize: PROXIED_BODY_KEPT,
     serverActions: {
-      bodySizeLimit: manualUploadBodyLimit,
+      bodySizeLimit: "1mb",
     },
     useTypeScriptCli: true,
   },

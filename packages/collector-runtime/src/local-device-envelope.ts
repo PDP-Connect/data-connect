@@ -120,8 +120,34 @@ export type { CanonicalTerminalFactInput } from "./terminal-run-commit.ts";
  * envelope"): a scalar key is used as-is; a compound key is the minified
  * JSON array of its string components, in manifest `primary_key` order.
  */
-function canonicalRecordKey(key: string | readonly string[]): string {
+export function canonicalRecordKey(key: string | readonly string[]): string {
   return typeof key === "string" ? key : JSON.stringify(key);
+}
+
+export interface RecordDeliveryDigests {
+  /** Names what is sent for the record: its data, or its delete. */
+  readonly content: Uint8Array;
+  /** Names the record: its stream and key. */
+  readonly record: Uint8Array;
+}
+
+/**
+ * Two records are the same delivery when both digests match. `emitted_at` and
+ * the batch fields are left out because a rescan stamps them anew for a record
+ * that did not change.
+ */
+export function recordDeliveryDigests(
+  record: Pick<LocalDeviceRecordEnvelope, "data" | "op" | "record_key" | "stream">
+): RecordDeliveryDigests {
+  return {
+    content: shortDigest([record.op === "delete" ? "delete" : "upsert", record.data]),
+    record: shortDigest([record.stream, record.record_key]),
+  };
+}
+
+/** 128 bits of SHA-256: chance collisions stay out of reach, and one digest is stored per record of a long history. */
+function shortDigest(value: unknown): Uint8Array {
+  return createHash("sha256").update(canonicalJson(value)).digest().subarray(0, 16);
 }
 
 function validateSourceInstanceId(value: unknown): asserts value is string {

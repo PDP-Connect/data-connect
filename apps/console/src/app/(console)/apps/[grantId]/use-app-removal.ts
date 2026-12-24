@@ -108,8 +108,15 @@ export function useAppRemoval(
     router.refresh();
   }
 
+  /** An answer about access that had already ended: the app keeps what it has now, so nothing here was removed. */
+  function completeRecordedAnswer() {
+    setError(null);
+    setAppQuestion(null);
+    router.refresh();
+  }
+
   return {
-    completeReviewedRemoval,
+    completeReviewedRemoval, completeRecordedAnswer,
     question, setQuestion, error, removed, busy, remove,
     earlierRemovals, confirmEarlier, cancelEarlier: () => setEarlierRemovals(closeEarlierConfirmations), removeEarlier,
   };

@@ -8,11 +8,13 @@
 // before that release is out, and is set back to "open", with an ordinary build, once the release and the connectors' catalog are published. Any other value is
 // "not configured". A preview build (one built with the pinned catalog, which carries the marker file scripts/mark-pinned-build.ts writes) is served only
 // behind the password or under "open-preview": otherwise every address answers 503. A preview build's /catalog.json is the pinned copy and never the registry's,
-// under either gate that serves it.
+// under either gate that serves it. It also answers /downloads.json, the installers the latest release has, and leads /download/<file> to that file (releases.ts), under every gate that lets the request pass.
 
 import type { Catalog } from "../src/app/catalog.ts";
 import { isPreviewMarker, PREVIEW_MARKER_PATH, PREVIEW_REFUSAL } from "../src/app/catalog-source.ts";
+import { DOWNLOAD_PATH } from "../src/app/downloads.ts";
 import { type FetchFn, fetchPublishedCatalog } from "./registry.ts";
+import { downloadTarget, fetchDownloads } from "./releases.ts";
 
 /** The parts of the Workers runtime this file uses, declared here so the site needs no runtime type package. */
 export interface Env {
@@ -31,7 +33,9 @@ export interface SiteCache {
 }
 
 const CATALOG_PATH = "/catalog.json";
-const CATALOG_MAX_AGE = 300;
+const DOWNLOADS_PATH = "/downloads.json";
+/** How long an answer read from elsewhere (the catalog, the release's files) is kept, in seconds. */
+const LIVE_MAX_AGE = 300;
 const REALM = 'Basic realm="DataConnect preview"';
 
 async function digest(text: string): Promise<Uint8Array> {
@@ -137,12 +141,32 @@ async function catalog(request: Request, env: Env, ctx: ExecutionContext, fetchF
   try {
     const live: Catalog = await fetchPublishedCatalog(fetchFn);
     const body = JSON.stringify({ generated_at: live.generated_at, source_commit: live.source_commit, connectors: live.connectors });
-    const headers = { "Cache-Control": `public, max-age=${CATALOG_MAX_AGE}`, "Content-Type": "application/json; charset=utf-8", "x-catalog-source": "live" };
+    const headers = { "Cache-Control": `public, max-age=${LIVE_MAX_AGE}`, "Content-Type": "application/json; charset=utf-8", "x-catalog-source": "live" };
     if (!gated) ctx.waitUntil(cache.put(key, new Response(body, { headers })));
     return new Response(body, { headers });
   } catch {
     return withHeader(await env.ASSETS.fetch(request), "x-catalog-source", "built");
   }
+}
+
+async function downloads(request: Request, ctx: ExecutionContext, fetchFn: FetchFn, cache: SiteCache, gated: boolean): Promise<Response> {
+  const key = new Request(new URL(DOWNLOADS_PATH, request.url).toString(), { method: "GET" });
+  const cached = gated ? undefined : await cache.match(key);
+  if (cached) return cached;
+  try {
+    const response = Response.json(await fetchDownloads(fetchFn), { headers: { "Cache-Control": `public, max-age=${LIVE_MAX_AGE}` } });
+    if (!gated) ctx.waitUntil(cache.put(key, response.clone()));
+    return response;
+  } catch {
+    // The page then sends its button to the release's own page. Not kept, so the next visitor asks again.
+    return Response.json({ error: "The latest release could not be read." }, { headers: { "Cache-Control": "no-store" }, status: 503 });
+  }
+}
+
+async function download(request: Request, env: Env, fetchFn: FetchFn): Promise<Response> {
+  const target = await downloadTarget(fetchFn, new URL(request.url).pathname);
+  if (target === null) return env.ASSETS.fetch(request);
+  return new Response(null, { headers: { "Cache-Control": "no-store", Location: target }, status: 302 });
 }
 
 export function createSite({ cache, fetch: fetchFn }: { cache: () => SiteCache; fetch: FetchFn }) {
@@ -158,7 +182,10 @@ export function createSite({ cache, fetch: fetchFn }: { cache: () => SiteCache; 
 
   function route(request: Request, env: Env, ctx: ExecutionContext, gated: boolean): Promise<Response> {
     const { pathname } = new URL(request.url);
-    if (pathname === CATALOG_PATH && (request.method === "GET" || request.method === "HEAD")) return catalog(request, env, ctx, fetchFn, cache(), gated);
+    const reads = request.method === "GET" || request.method === "HEAD";
+    if (pathname === CATALOG_PATH && reads) return catalog(request, env, ctx, fetchFn, cache(), gated);
+    if (pathname === DOWNLOADS_PATH && reads) return downloads(request, ctx, fetchFn, cache(), gated);
+    if (pathname.startsWith(DOWNLOAD_PATH) && reads) return download(request, env, fetchFn);
     return env.ASSETS.fetch(request);
   }
 }

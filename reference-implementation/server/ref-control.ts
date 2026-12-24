@@ -669,6 +669,8 @@ export interface ConnectorRunSummary {
    * run whose terminal event carried no such count.
    */
   readonly records_accepted?: number;
+  /** Changed copies of records declared never to change, kept unsaved by this run (terminal `records_conflicted`); absent when none. */
+  readonly records_not_updated?: number;
   readonly records_emitted?: number | null;
   /**
    * Set while this run waits for DataConnect to finish saving (the server answered a batch busy); `since` is when
@@ -1799,6 +1801,9 @@ export function productRunHistoryToConnectorRunSummary(
     known_gaps: terminalKnownGaps.length > 0 ? terminalKnownGaps : [...history.knownGaps],
     last_at: isActiveRunSummaryStatus(status) ? history.startedAt : history.completedAt,
     ...(recordCount(facts?.records_accepted) !== null ? { records_accepted: facts?.records_accepted as number } : {}),
+    ...(recordCount(facts?.records_conflicted) !== null && (facts?.records_conflicted as number) > 0
+      ? { records_not_updated: facts?.records_conflicted as number }
+      : {}),
     ...(isActiveRunSummaryStatus(status) && readIngestWaitSince(facts) !== null
       ? { waiting_for_save: { since: readIngestWaitSince(facts) as string } }
       : {}),

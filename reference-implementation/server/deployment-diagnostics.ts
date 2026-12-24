@@ -27,6 +27,7 @@ import type { PostgresDerivedIndexMaintenanceReceipt } from "./postgres-derived-
 import type { RelationKeyIndexReport } from "./postgres-relation-key-indexes.ts";
 import type { SemanticEmbeddingWarmStatus } from "./search-semantic.ts";
 import { SEARCH_FAILURE_REASONS, type SearchIndexHealth } from "./search-index-health.ts";
+import type { HistoryUpgradeState } from "./stores/history-token-upgrade-store.ts";
 
 // Shape of a connector manifest as far as diagnostics care. We do not depend
 // on the validator-strict types here — diagnostics must survive partially-
@@ -234,12 +235,15 @@ export interface DeploymentDiagnosticsInput {
   // Pre-probed by the runtime adapter. Absent/null = unmeasured.
   readonly diskHeadroom?: DiskHeadroom | null;
   readonly env: DiagnosticsEnv;
+  readonly historyUpgrade?: HistoryUpgradeState | null;
   readonly indexHealth?: SearchIndexHealth | null;
   readonly indexState: SemanticIndexState | null;
   readonly lexicalBackend?: LexicalBackendPosture | null;
   readonly lexicalBackfillProgress?: LexicalBackfillProgress | null;
   readonly manifests: readonly DiagnosticsManifestEntry[];
   readonly mcpResource?: string | null;
+  // Whether this server asks for a sign-in, however its password is kept.
+  readonly ownerSignInRequired?: boolean | null;
   // Disk headroom for the Postgres data mount. Only relevant when the backend
   // is Postgres and the data volume is a different mount from the data dir.
   // Absent/null = unmeasured or not applicable (SQLite, same FS as data dir).
@@ -382,6 +386,9 @@ export interface DeploymentDiagnosticsReport {
   // failure for that entry.
   readonly disk_headroom: readonly DiskHeadroomEntry[];
   readonly environment: readonly EnvValueReport[];
+  // The update of history that older versions wrote, which runs after start-up. Null when there was none to update, or
+  // the read failed.
+  readonly history_upgrade: HistoryUpgradeState | null;
   readonly lexical: {
     readonly backend: LexicalBackendPosture;
     readonly index: {
@@ -396,6 +403,9 @@ export interface DeploymentDiagnosticsReport {
     readonly semantic_stream_count: number;
   }>;
   readonly mcp_resource: string | null;
+  // True when the server asks for a sign-in. PDPP_OWNER_PASSWORD in `environment` cannot answer that: a
+  // password chosen at /setup is kept in the database. Null when the caller did not say.
+  readonly owner_sign_in_required: boolean | null;
   // Null means this process has not completed a Postgres maintenance run.
   readonly postgres_derived_index_maintenance: PostgresDerivedIndexMaintenanceReceipt | null;
   // Null means this deployment is not PostgreSQL, or the catalog read failed.
@@ -1109,6 +1119,7 @@ export interface CollectDeploymentDiagnosticsOptions {
   readonly dbPath: string;
   readonly env?: DiagnosticsEnv;
   readonly mcpResource?: string | null;
+  readonly ownerSignInRequired?: boolean | null;
 }
 
 export interface DeploymentDiagnosticsRuntimeDeps {
@@ -1123,6 +1134,7 @@ export interface DeploymentDiagnosticsRuntimeDeps {
   // absent, disk_headroom is null in the report. Typically set to
   // () => probeDiskHeadroom(dbPath) by the server's route handler.
   readonly getDiskHeadroom?: () => DiskHeadroom | Promise<DiskHeadroom> | null;
+  readonly getHistoryUpgradeState?: () => Promise<HistoryUpgradeState | null>;
   readonly getLexicalBackendPosture?: () => LexicalBackendPosture | null;
   readonly getLexicalBackfillProgress?: () => LexicalBackfillProgress | null;
   // Optional: probe the Postgres data volume's filesystem. Only set when the
@@ -1202,6 +1214,7 @@ export async function collectDeploymentDiagnostics(
     deps.getPostgresDerivedIndexMaintenanceReceipt
   );
   const postgresRelationKeyIndexReport = await resolveOptionalDep(deps.getPostgresRelationKeyIndexReport);
+  const historyUpgrade = await resolveOptionalDep(deps.getHistoryUpgradeState);
   const diskHeadroom = await resolveOptionalDep(deps.getDiskHeadroom);
   const pgDiskHeadroom = await resolveOptionalDep(deps.getPgDiskHeadroom);
 
@@ -1212,12 +1225,14 @@ export async function collectDeploymentDiagnostics(
     dbPath: opts.dbPath,
     diskHeadroom,
     env,
+    historyUpgrade,
     indexHealth,
     indexState,
     lexicalBackend: deps.getLexicalBackendPosture ? deps.getLexicalBackendPosture() : null,
     lexicalBackfillProgress: deps.getLexicalBackfillProgress ? deps.getLexicalBackfillProgress() : null,
     manifests,
     mcpResource: opts.mcpResource ?? null,
+    ownerSignInRequired: opts.ownerSignInRequired ?? null,
     pgDiskHeadroom,
     physicalFootprint,
     postgresDerivedIndexMaintenanceReceipt,
@@ -1274,6 +1289,7 @@ export function buildDeploymentDiagnostics(input: DeploymentDiagnosticsInput): D
     },
     disk_headroom: normalizeDiskHeadroomEntries(input.diskHeadroom, input.pgDiskHeadroom),
     environment: buildEnvironmentReport(input.env, input.manifests),
+    history_upgrade: input.historyUpgrade ?? null,
     lexical: {
       backend: lexicalBackend,
       index: {
@@ -1283,6 +1299,7 @@ export function buildDeploymentDiagnostics(input: DeploymentDiagnosticsInput): D
     },
     manifests: summarizeManifests(input.manifests),
     mcp_resource: input.mcpResource ?? null,
+    owner_sign_in_required: input.ownerSignInRequired ?? null,
     postgres_derived_index_maintenance: input.postgresDerivedIndexMaintenanceReceipt ?? null,
     postgres_relation_key_indexes: input.postgresRelationKeyIndexReport ?? null,
     runtime_capabilities: buildRuntimeCapabilityReport(input.runtimeCapabilities ?? null),

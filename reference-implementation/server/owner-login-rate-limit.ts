@@ -1,47 +1,43 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { isThisDeviceHost } from "./this-device-host.ts";
+import { createHash } from "node:crypto";
 import { BlockList, isIP } from "node:net";
+import type { KnownBrowser } from "./known-browser.ts";
+import { isTrustedProxyAddress, parseTrustedProxies, type TrustedProxy } from "./reachability-contract.ts";
+import { CLIENT_ADDRESSES_HEADER } from "./request-locality.ts";
+import { isThisDeviceHost } from "./this-device-host.ts";
 
 /**
- * Login-attempt throttling for `POST /owner/login`.
+ * Login-attempt throttling for `POST /owner/login` and the other routes that
+ * check an owner secret.
  *
- * The owner's login page is the single most exposed surface on a
- * remote-access deployment: it is reachable from the entire public internet
- * over the owner's tunnel, and until now nothing stood between an attacker
- * and unlimited password guesses against `crypto.timingSafeEqual`.
- *
- * Design, grounded in `ai/research/product-design/
- * self-hosted-owner-login-throttling-converges-on-time-boxed-auto-expiring-ip-keyed-backoff-never-permanent-lockout.md`:
- *
- *   - Time-boxed, self-clearing block — never a permanent lockout. Vaultwarden,
- *     Nextcloud, and Authelia all converge on this; Home Assistant's permanent
- *     `ip_bans.yaml` (manual edit + restart to undo) is the documented
- *     anti-pattern this deliberately avoids. A control that can strand the
- *     owner out of their own encrypted vault is a worse failure than a slow
- *     brute force.
- *   - Keyed by source IP, not by username/subject. There is exactly one owner
- *     subject, so a username-keyed lock would let any remote caller who knows
- *     that fact (it's a documented default) lock the real owner out by
- *     spamming failed logins from anywhere.
- *   - Local/private-network callers get a much looser threshold than remote
- *     callers, classified from the connection's actual source IP (never the
- *     declared `Host` header, which a remote attacker controls -- see
- *     `isLocalOrPrivateOwnerLoginRequest` below). A stale ngrok tab left
- *     open on the owner's own LAN should not compete with the strict policy
- *     built for the public tunnel.
- *   - No dependency on password-derived state: the counter is purely
- *     request-shaped (IP + timestamp), so it never logs or persists the
- *     password, a hash, or any derived secret.
+ *   - Time-boxed, self-clearing block, never a permanent lockout. Vaultwarden,
+ *     Nextcloud, and Authelia all converge on this (see `ai/research/product-design/
+ *     self-hosted-owner-login-throttling-converges-on-time-boxed-auto-expiring-ip-keyed-backoff-never-permanent-lockout.md`).
+ *   - Every attempt counts against the connection's own peer. When a proxy
+ *     reports a visitor's address, the attempt also counts against that visitor,
+ *     at the smaller remote allowance. The report only ever ADDS a limit: the
+ *     server cannot know how many proxies stand in front of it, so the peer's
+ *     total applies whatever the report says.
+ *   - Remote visitors that connect without a proxy each have their own peer, so
+ *     together they also stay within the local total.
+ *   - With several people, attempts also count against the sign-in name, until
+ *     that person's password changes.
+ *   - A browser that signed in before has an allowance of its own, used first
+ *     (OWASP, "Slow Down Online Guessing Attacks with Device Cookies"). All
+ *     of one person's browsers together stay within the local total.
+ *   - Local and private-network peers get a looser total than remote ones,
+ *     judged by the connection's source address, never by a header.
+ *   - Counters hold no password or password hash. The key for a name is a digest
+ *     over that name and the revision of the person's password.
  */
 
 export interface OwnerLoginRateLimitRequest {
   readonly connection?: { readonly remoteAddress?: string };
   readonly headers: {
-    readonly "cf-connecting-ip"?: string;
     readonly "x-forwarded-for"?: string;
-    readonly "x-pdpp-owner-login-tunnel-client-ip"?: string;
+    readonly [CLIENT_ADDRESSES_HEADER]?: string;
     readonly "x-forwarded-proto"?: string;
     readonly host?: string;
   };
@@ -61,30 +57,37 @@ export interface OwnerLoginRateLimitConfig {
   /** Sliding window size, in milliseconds, attempts are counted over. */
   readonly windowMs?: number;
   /**
-   * Comma-separated IP/CIDR peers whose forwarded client-IP headers may be
-   * used for limiter keying. Mirrors `PDPP_TRUSTED_PROXIES`.
+   * `PDPP_TRUSTED_PROXIES`: peers whose X-Forwarded-For is read, and the
+   * proxies to pass over in a reported chain of addresses.
    */
   readonly trustedProxies?: string | null;
+}
+
+export interface OwnerLoginAttempt {
+  /** Set only for a browser proven to have signed in before as the person this attempt is for (`known-browser.ts`). */
+  readonly knownBrowser?: KnownBrowser | null | undefined;
+  /** The attempt also counts against this name from any address, at the remote allowance. */
+  readonly signInName?: string | undefined;
+  /** Changes with the person's password. A new password starts a new count for the name. */
+  readonly signInRevision?: string | undefined;
 }
 
 export interface OwnerLoginRateLimiter {
   /**
    * Returns the number of seconds the caller must wait before retrying, or
-   * `null` if the attempt is allowed. Every check counts as an attempt
-   * toward the window regardless of outcome — callers should call this once
-   * per POST, before checking the password.
-   *
-   * With a `signInName` the attempt also counts against that name from any
-   * address, at the remote ceiling, so guesses spread over many addresses
-   * still hit a wall. The wait is the longer of the two.
+   * `null` if the attempt is allowed and has been counted. Callers call this
+   * once per attempt, before checking the secret. A refused attempt checks no
+   * secret, so it uses up no allowance.
    */
-  check: (req: OwnerLoginRateLimitRequest, signInName?: string) => number | null;
+  check: (req: OwnerLoginRateLimitRequest, attempt?: OwnerLoginAttempt) => number | null;
   /**
-   * Clears the throttle state for the key a successful login came from, so a
-   * legitimate owner who mistyped a few times is not left waiting out the
-   * rest of the window after they get it right.
+   * After a correct secret: gives this one attempt back, so signing in never
+   * uses up an allowance. Only a known browser's own count is cleared, because
+   * nobody else's attempts are in it.
    */
-  recordSuccess: (req: OwnerLoginRateLimitRequest, signInName?: string) => void;
+  recordSuccess: (req: OwnerLoginRateLimitRequest, attempt?: OwnerLoginAttempt) => void;
+  /** Counters held now. */
+  trackedKeys: () => number;
 }
 
 export const OWNER_LOGIN_RATE_LIMIT_DEFAULT_WINDOW_MS = 10 * 60 * 1000;
@@ -92,63 +95,76 @@ export const OWNER_LOGIN_RATE_LIMIT_DEFAULT_MAX = 8;
 export const OWNER_LOGIN_RATE_LIMIT_DEFAULT_MAX_LOCAL = 100;
 
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/;
-const TUNNEL_LOGIN_CLIENT_IP_HEADER = "x-pdpp-owner-login-tunnel-client-ip";
+/** Counters kept at once. Past this, new visitors and names share one counter until old ones expire. */
+const MAX_TRACKED_KEYS = 10_000;
+const OVERFLOW_KEY = "overflow";
+const DIRECT_REMOTE_KEY = "direct-remote";
+const BROWSER_KEY_PREFIX = "browser:";
 
 function peerAddress(req: OwnerLoginRateLimitRequest): string {
   return req.socket?.remoteAddress || req.connection?.remoteAddress || req.ip || "unknown";
 }
 
-function isLoopbackAddress(address: string): boolean {
-  return isThisDeviceHost(address);
+const NOT_OUTSIDE_IPV4 = new BlockList();
+for (const [network, prefix] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.168.0.0", 16],
+] as const) {
+  NOT_OUTSIDE_IPV4.addSubnet(network, prefix, "ipv4");
 }
 
-type TrustedProxy = {
-  readonly address: string;
-  readonly prefixLength: number;
-  readonly type: "ipv4" | "ipv6";
-};
+/** An address on the internet, so one that can stand for a single visitor. Inner networks and proxies cannot. */
+function isOutsideAddress(address: string): boolean {
+  return isIP(address) === 4 ? !NOT_OUTSIDE_IPV4.check(address) : /^[23][0-9a-f]{3}:/i.test(address);
+}
 
-function parseTrustedProxy(raw: string): TrustedProxy | null {
-  const [address, prefix] = raw.trim().split("/", 2);
-  if (!address) {
-    return null;
+/** One entry of an address chain without quotes, brackets, port or IPv4-mapped prefix; null when it is no address. */
+function parseReportedAddress(raw: string): string | null {
+  const value = raw.trim().replace(/^"|"$/g, "");
+  const bare = /^\[([^\]]+)\](?::\d+)?$/.exec(value)?.[1] ?? /^(\d+\.\d+\.\d+\.\d+):\d+$/.exec(value)?.[1] ?? value;
+  const address = bare.replace(/^::ffff:(?=\d+\.)/i, "");
+  return isIP(address) === 0 ? null : address;
+}
+
+/** What one visitor is counted under: an IPv4 address, or the /64 network a household or host holds in IPv6. */
+function visitorKey(address: string): string {
+  const bare = address.split("%", 1)[0] ?? address;
+  if (isIP(bare) !== 6 || bare.includes(".")) {
+    return address;
   }
-  const version = isIP(address);
-  if (version === 0) {
-    return null;
+  const [head = "", tail] = new URL(`http://[${bare}]`).hostname.slice(1, -1).split("::");
+  const first = head ? head.split(":") : [];
+  const last = tail ? tail.split(":") : [];
+  const groups = tail === undefined ? first : [...first, ...Array(8 - first.length - last.length).fill("0"), ...last];
+  return `${groups.slice(0, 4).join(":")}::/64`;
+}
+
+/**
+ * The outside address a proxy reported for this request, or null when there is
+ * none to count by. Each proxy adds the address it saw at the end, so the chain
+ * is read from the end, past the proxies the owner listed.
+ */
+function reportedVisitor(req: OwnerLoginRateLimitRequest, trustedProxies: readonly TrustedProxy[]): string | null {
+  const peer = peerAddress(req);
+  const fromTrustedProxy = isTrustedProxyAddress(peer, trustedProxies);
+  const chain =
+    (fromTrustedProxy || isThisDeviceHost(peer) ? req.headers[CLIENT_ADDRESSES_HEADER] : undefined) ??
+    (fromTrustedProxy ? req.headers["x-forwarded-for"] : undefined);
+  for (const entry of (chain ?? "").split(",").reverse()) {
+    const address = parseReportedAddress(entry);
+    if (address === null) {
+      return null;
+    }
+    if (!isTrustedProxyAddress(address, trustedProxies)) {
+      return isOutsideAddress(address) ? address : null;
+    }
   }
-  const prefixLength = prefix === undefined ? 32 : Number(prefix);
-  const maxPrefix = version === 4 ? 32 : 128;
-  if (!Number.isInteger(prefixLength) || prefixLength < 0 || prefixLength > maxPrefix) {
-    return null;
-  }
-  return { address, prefixLength, type: version === 4 ? "ipv4" : "ipv6" };
-}
-
-function parseTrustedProxies(raw: string | null | undefined): readonly TrustedProxy[] {
-  return (raw ?? "")
-    .split(",")
-    .map(parseTrustedProxy)
-    .filter((entry): entry is TrustedProxy => entry !== null);
-}
-
-function trustedProxyMatches(peer: string, { address, prefixLength, type }: TrustedProxy): boolean {
-  if (isIP(peer) !== (type === "ipv4" ? 4 : 6)) {
-    return false;
-  }
-  const blockList = new BlockList();
-  blockList.addSubnet(address, prefixLength, type);
-  return blockList.check(peer, type);
-}
-
-function firstForwardedFor(req: OwnerLoginRateLimitRequest): string | null {
-  const value = req.headers["x-forwarded-for"];
-  const first = value?.split(",", 1)[0]?.trim();
-  return first || null;
-}
-
-function forwardedClientIp(req: OwnerLoginRateLimitRequest): string | null {
-  return req.headers["cf-connecting-ip"]?.trim() || firstForwardedFor(req);
+  return null;
 }
 
 function isPrivateNetworkHostname(hostname: string): boolean {
@@ -170,57 +186,26 @@ function isPrivateNetworkHostname(hostname: string): boolean {
   return isIP(normalized) === 6 && (normalized.startsWith("fc") || normalized.startsWith("fd") || normalized.startsWith("fe80:"));
 }
 
-function requestKey(req: OwnerLoginRateLimitRequest, trustedProxies: readonly TrustedProxy[]): string {
-  const tunnelClientIp = req.headers[TUNNEL_LOGIN_CLIENT_IP_HEADER]?.trim();
-  if (tunnelClientIp && isIP(tunnelClientIp) !== 0 && isLoopbackAddress(peerAddress(req))) {
-    return `tunnel:${tunnelClientIp}`;
-  }
-  if (trustedProxies.some((proxy) => trustedProxyMatches(peerAddress(req), proxy))) {
-    const clientIp = forwardedClientIp(req);
-    if (clientIp) {
-      return `proxy:${clientIp}`;
-    }
-  }
-  return req.ip || req.socket?.remoteAddress || req.connection?.remoteAddress || "unknown";
+/** Hashed, so a long made-up name costs no more memory than a real one. */
+function nameKey(signInName: string, signInRevision = ""): string {
+  const counted = JSON.stringify([signInName.trim().toLowerCase(), signInRevision]);
+  return `name:${createHash("sha256").update(counted).digest("base64url")}`;
 }
 
-// Classifies from the connection's actual source address (the same value
-// `requestKey` uses), NOT the declared `Host` header. `Host` is
-// attacker-controlled on every incoming request -- a remote caller over the
-// public tunnel can simply send `Host: localhost` and would otherwise
-// qualify for `maxLocal`, a ~12x looser ceiling than the one this throttle
-// exists to enforce against remote callers. Cloudflare Tunnel forwards the
-// client's original `Host` unmodified by default (no `httpHostHeader`
-// override configured in `remote_access_cloudflare.rs`), so this is not a
-// theoretical gap. `req.ip`/`socket.remoteAddress` reflect the actual TCP
-// peer the server accepted the connection from, which a client cannot spoof
-// at the application layer. (`isLocalOrPrivateRequestOrigin` in
-// `metadata.ts` is Host-based by design for its own purpose -- resolving a
-// *displayable* public URL, not gating a security control -- so it is not
-// reused here even by IP.)
-function isLocalOrPrivateOwnerLoginRequest(
-  req: OwnerLoginRateLimitRequest,
-  trustedProxies: readonly TrustedProxy[]
-): boolean {
-  const key = requestKey(req, trustedProxies);
-  if (key.startsWith("tunnel:")) {
-    return false;
-  }
-  if (key === "unknown") {
-    return false;
-  }
-  const normalizedKey = key.startsWith("proxy:") ? key.slice("proxy:".length) : key;
-  return isPrivateNetworkHostname(normalizedKey);
-}
-
-/** Names share the counter map with addresses; the prefix keeps them apart. */
-function nameKey(signInName: string): string {
-  return `name:${signInName.trim().toLowerCase()}`;
+/** The person's shared count is of the browsers with a good mark, so it starts again when the earlier marks end. */
+function browserKeys(browser: KnownBrowser): { readonly own: string; readonly ofPerson: string } {
+  const person = createHash("sha256").update(JSON.stringify([browser.subjectId, browser.browserRevision])).digest("base64url");
+  return { own: `${BROWSER_KEY_PREFIX}one:${browser.id}`, ofPerson: `${BROWSER_KEY_PREFIX}all:${person}` };
 }
 
 interface AttemptWindow {
   count: number;
   resetAt: number;
+}
+
+interface Allowance {
+  readonly key: string;
+  readonly limit: number;
 }
 
 /**
@@ -239,7 +224,7 @@ export function createOwnerLoginRateLimiter(config: OwnerLoginRateLimitConfig = 
   const maxLocal = Number.isFinite(config.maxLocal)
     ? Math.max(1, config.maxLocal as number)
     : OWNER_LOGIN_RATE_LIMIT_DEFAULT_MAX_LOCAL;
-  const trustedProxies = parseTrustedProxies(config.trustedProxies);
+  const trustedProxies = parseTrustedProxies(config.trustedProxies ?? null);
   const attempts = new Map<string, AttemptWindow>();
 
   function pruneIfLarge(now: number): void {
@@ -253,39 +238,87 @@ export function createOwnerLoginRateLimiter(config: OwnerLoginRateLimitConfig = 
     }
   }
 
-  function check(req: OwnerLoginRateLimitRequest, signInName?: string): number | null {
-    const now = Date.now();
-    pruneIfLarge(now);
-    const byAddress = checkKey(requestKey(req, trustedProxies), isLocalOrPrivateOwnerLoginRequest(req, trustedProxies) ? maxLocal : max, now);
-    const byName = signInName ? checkKey(nameKey(signInName), max, now) : null;
-    if (byAddress === null) return byName;
-    return byName === null ? byAddress : Math.max(byAddress, byName);
+  /** The counter for a key: its own, or the common one while the table is full. A known browser always has its own. */
+  function counterFor({ key, limit }: Allowance): Allowance {
+    return attempts.has(key) || attempts.size < MAX_TRACKED_KEYS || key.startsWith(BROWSER_KEY_PREFIX)
+      ? { key, limit }
+      : { key: OVERFLOW_KEY, limit: maxLocal };
   }
 
-  function checkKey(key: string, limit: number, now: number): number | null {
-    const current = attempts.get(key);
-    if (!current || current.resetAt <= now) {
-      attempts.set(key, { count: 1, resetAt: now + windowMs });
-      return null;
+  /** Counts one attempt against every allowance, or, when one is used up, counts nothing and returns the wait. */
+  function spend(allowances: readonly Allowance[]): number | null {
+    const now = Date.now();
+    pruneIfLarge(now);
+    const counters = allowances.map(counterFor);
+    let wait: number | null = null;
+    for (const { key, limit } of counters) {
+      const current = attempts.get(key);
+      // `resetAt` is set when a key is first seen and nothing extends it, so
+      // every block clears on its own.
+      if (current && current.resetAt > now && current.count >= limit) {
+        wait = Math.max(wait ?? 1, Math.ceil((current.resetAt - now) / 1000));
+      }
     }
-    if (current.count >= limit) {
-      // Time-boxed and self-clearing by construction: `resetAt` is a fixed
-      // point in the future set the first time this key was seen, and
-      // nothing here ever extends it or writes a permanent record. The
-      // window clears on its own the moment `resetAt` passes, with no
-      // owner or admin action required — the property the research entry
-      // found Vaultwarden/Nextcloud/Authelia share and Home Assistant's
-      // manual-unban `ip_bans.yaml` model lacks.
-      return Math.max(1, Math.ceil((current.resetAt - now) / 1000));
+    if (wait !== null) {
+      return wait;
     }
-    current.count += 1;
+    for (const { key } of counters) {
+      const current = attempts.get(key);
+      if (current && current.resetAt > now) {
+        current.count += 1;
+      } else {
+        attempts.set(key, { count: 1, resetAt: now + windowMs });
+      }
+    }
     return null;
   }
 
-  function recordSuccess(req: OwnerLoginRateLimitRequest, signInName?: string): void {
-    attempts.delete(requestKey(req, trustedProxies));
-    if (signInName) attempts.delete(nameKey(signInName));
+  function giveBackOne(key: string): void {
+    const total = attempts.get(key);
+    if (total && total.count > 0) {
+      total.count -= 1;
+    }
   }
 
-  return { check, recordSuccess };
+  /** What an attempt counts against when it is not from a known browser. */
+  function commonAllowances(
+    req: OwnerLoginRateLimitRequest,
+    { signInName, signInRevision }: OwnerLoginAttempt
+  ): readonly Allowance[] {
+    const peer = peerAddress(req);
+    const visitor = reportedVisitor(req, trustedProxies);
+    const directRemote = !(visitor || isPrivateNetworkHostname(peer));
+    return [
+      ...(visitor ? [{ key: `visitor:${visitorKey(visitor)}`, limit: max }] : []),
+      { key: `peer:${visitorKey(peer)}`, limit: directRemote ? max : maxLocal },
+      ...(directRemote ? [{ key: DIRECT_REMOTE_KEY, limit: maxLocal }] : []),
+      ...(signInName ? [{ key: nameKey(signInName, signInRevision), limit: max }] : []),
+    ];
+  }
+
+  function check(req: OwnerLoginRateLimitRequest, attempt: OwnerLoginAttempt = {}): number | null {
+    const { knownBrowser } = attempt;
+    if (knownBrowser) {
+      const { own, ofPerson } = browserKeys(knownBrowser);
+      if (spend([{ key: own, limit: max }, { key: ofPerson, limit: maxLocal }]) === null) {
+        return null;
+      }
+    }
+    return spend(commonAllowances(req, attempt));
+  }
+
+  function recordSuccess(req: OwnerLoginRateLimitRequest, attempt: OwnerLoginAttempt = {}): void {
+    const { knownBrowser } = attempt;
+    if (knownBrowser) {
+      const { own, ofPerson } = browserKeys(knownBrowser);
+      attempts.delete(own);
+      giveBackOne(ofPerson);
+      return;
+    }
+    for (const allowance of commonAllowances(req, attempt)) {
+      giveBackOne(counterFor(allowance).key);
+    }
+  }
+
+  return { check, recordSuccess, trackedKeys: () => attempts.size };
 }

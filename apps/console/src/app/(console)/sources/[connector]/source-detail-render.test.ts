@@ -119,8 +119,11 @@ mock.module("@pdpp/brand-react", {
       `button-size-${size ?? "md"} variant-${variant ?? "default"}`,
   },
 });
+function Callout({ children, className }: { children: React.ReactNode; className?: string }) {
+  return createElement("div", { className, "data-testid": "callout" }, children);
+}
 mock.module("@pdpp/operator-ui/components/primitives", {
-  namedExports: { DataList, IcTimestamp, PageHeader, Section, StatusBadge },
+  namedExports: { Callout, DataList, IcTimestamp, PageHeader, Section, StatusBadge },
 });
 mock.module("@pdpp/operator-ui/components/copy-button", {
   namedExports: {
@@ -178,6 +181,29 @@ mock.module(new URL("./source-page-practice.ts", import.meta.url).href, {
   namedExports: {
     ...practice,
     buildSourcePracticeModel: (state: string) => {
+      const removal = /^remove-(active|paused|revoked|draft|never)-(none|some|uploaded)$/.exec(state);
+      if (removal) {
+        const [, status = "", holds] = removal;
+        // The practice source that never connected holds nothing; the other one holds records.
+        const model = practice.buildSourcePracticeModel(status === "never" ? "status-2" : "other-accounts");
+        assert.ok(model);
+        const count = holds === "some" ? 3 : 0;
+        const streams = model.streams.slice(0, 1).map((stream) => ({ ...stream, count_state: count ? "known" as const : "known_zero" as const, record_count: count, retained_record_count: count }));
+        const connectionStatus = status === "never" ? model.overview.connectionStatus : status;
+        return {
+          ...model,
+          overview: { ...model.overview, connectionStatus },
+          source: {
+            ...model.source,
+            ...(status === "never" ? {} : { status }),
+            ...(holds === "uploaded" ? { source_kind: "manual" } : {}),
+            stream_records: streams.map((stream) => ({ count_state: stream.count_state, last_updated: null, record_count: count, retained_record_count: count, stream: stream.name })),
+            total_records: count,
+            total_records_state: count ? "known" as const : "known_zero" as const,
+          },
+          streams,
+        };
+      }
       if (state !== "heading-account-wrap") return practice.buildSourcePracticeModel(state);
       const model = practice.buildSourcePracticeModel("other-accounts");
       const device = buildRecoveryDemoModel(1).sourceInstances[0];
@@ -624,6 +650,37 @@ test("file verification keeps the pending code and Stop for a sync already runni
   assert.ok(Array.from(status?.querySelectorAll("button") ?? []).some(button => button.textContent === "Stop"));
 });
 
+test("a running sync that waits for a sign-in names the step and opens the sync where it is done", async () => {
+  const base = buildRecoveryDemoModel(11, false);
+  const lastRun = base.source.last_run;
+  assert.ok(lastRun);
+  const action = {
+    affects: [], audience: "owner" as const, cta: "Complete the requested action", kind: "add_info" as const,
+    satisfied_when: { kind: "attention_resolved" as const }, surface: { kind: "provider_interaction" as const },
+    target: { kind: "sync" as const, run_id: "run-sign-in" }, terminal: false, urgency: "now" as const,
+  };
+  const { document } = await renderModelPage({
+    ...base,
+    connectionPrimaryAction: action,
+    source: {
+      ...base.source,
+      last_run: { ...lastRun, run_id: "run-sign-in" },
+      owner_state: { ...base.source.owner_state!, resolver: "needs_owner" as const },
+      rendered_verdict: { ...base.source.rendered_verdict!, required_actions: [action] },
+      connection_health: { ...base.source.connection_health, conditions: [{
+        expires_at: null, id: "AttentionClear:manual_action_required", message: "x", observed_at: null,
+        origin: "runtime", reason: "manual_action_required", remediation: null, sensitivity: "owner" as const,
+        severity: "blocked" as const, status: "false" as const, type: "AttentionClear",
+      }] },
+    },
+  });
+  const status = document.querySelector("header .rr-g-page__state");
+  assert.match(status?.textContent ?? "", /is waiting for you to finish a step\./);
+  assert.doesNotMatch(status?.textContent ?? "", /Syncing now/);
+  const step = Array.from(status?.querySelectorAll("a") ?? []).find(link => link.textContent === "Finish the step");
+  assert.equal(step?.getAttribute("href"), "/sync-history/run-sign-in");
+});
+
 test("unverified files withhold the controls that would start an import", async () => {
   const base = buildRecoveryDemoModel(23, false);
   const model = {
@@ -901,6 +958,35 @@ test("queued upload progress never claims that pending work is currently being s
   assert.equal(actionable.querySelector('[data-testid="diagnostics-background-drain"]'), null);
 });
 
+test("a source whose import stopped at the per-run limit says more history is still to come", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(24, true);
+  const [device] = base.sourceInstances;
+  assert.ok(device);
+  const text = (heartbeatStatus: string, reasons: string[]) => {
+    const model = {
+      ...base,
+      sourceInstances: [{
+        ...device,
+        last_heartbeat_status: heartbeatStatus,
+        local_collector_gaps: { last_updated_at: NOW.toISOString(), pending_count: reasons.length, reasons },
+      }],
+    };
+    const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
+    return visibleOutsideDetails(new JSDOM(html));
+  };
+
+  const continuing = text("retrying", ["policy_budget"]);
+  assert.match(continuing, /More history is still to come/);
+  assert.match(continuing, /Each run sends the next part/);
+  // A collector that reports itself stopped may be one that does not continue.
+  const stopped = text("blocked", ["policy_budget"]);
+  assert.match(stopped, /More history is still to come/);
+  assert.doesNotMatch(stopped, /Each run sends the next part/);
+  assert.doesNotMatch(text("healthy", []), /More history/);
+  assert.doesNotMatch(text("retrying", ["connector_child_failure"]), /More history/);
+});
+
 test("a recovery retry floor does not promise an automatic dispatch", async () => {
   const { ConnectionRecoverySummary } = await import("./connection-diagnostics.tsx");
   const model = buildRecoveryDemoModel(16, true);
@@ -1019,6 +1105,38 @@ test("a source that never connected offers only retry and removal", async () => 
   assert.match(text, /Set up again/);
   assert.match(text, /Takes Claude Code off your list\. There is nothing to erase\./);
   assert.doesNotMatch(text, /What is here|Schedule|Add another|Rename|Delete and erase|Copy everything again|Manage|Apps that can read this|Also connected/);
+});
+
+// What the remove section offers, for every state of a source with and without records.
+for (const [state, offered] of [
+  ["remove-active-none", "keep or erase"],
+  ["remove-active-some", "keep or erase"],
+  ["remove-paused-none", "keep or erase"],
+  ["remove-paused-some", "keep or erase"],
+  ["remove-revoked-none", "erase, with the name typed"],
+  ["remove-revoked-some", "erase, with the name typed"],
+  ["remove-draft-none", "delete, nothing to erase"],
+  ["remove-draft-some", "keep or erase"],
+  ["remove-never-none", "delete, nothing to erase"],
+  ["remove-never-some", "erase, with the name typed"],
+] as const) {
+  test(`the page offers "${offered}" for ${state.slice(7).replace("-", " with ")} records`, async () => {
+    const section = (await renderDemo(state)).window.document.querySelector("#danger-zone");
+    assert.ok(section);
+    const text = section.textContent ?? "";
+    const says = /There is nothing to erase\./.test(text)
+      ? "delete, nothing to erase"
+      : /You choose whether to keep its saved records\./.test(text)
+        ? "keep or erase"
+        : "erase, with the name typed";
+    assert.equal(says, offered, text);
+  });
+}
+
+test("a source made from an upload says its file goes too", async () => {
+  const text = (await renderDemo("remove-draft-uploaded")).window.document.querySelector("#danger-zone")?.textContent ?? "";
+  assert.match(text, /deletes any file you uploaded for it\. No records are saved\./);
+  assert.doesNotMatch(text, /nothing to erase/);
 });
 
 test("management questions show their sentence once with compact confirmation controls", async () => {
@@ -1562,6 +1680,39 @@ test("the source’s page says which deleted records an update may bring back", 
   }
 });
 
+test("the source's page says when changed records were not saved, with a link only when an update is ready", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(16, true);
+  model.source.last_run = {
+    event_count: 1, failure_reason: null, finished_at: NOW.toISOString(), first_at: NOW.toISOString(),
+    last_at: NOW.toISOString(), run_id: "run_demo_not_updated", started_at: NOW.toISOString(), status: "succeeded",
+  };
+  const render = (updateReady?: boolean) =>
+    new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, {
+      language: "en-US", model, now: NOW.toISOString(), updateDemo: null,
+      updateReady, viewerCanUpdateConnectors: true,
+    }))).window.document;
+  const notice = (doc: Document) => [...doc.querySelectorAll("p")].find((node) => node.textContent?.includes("not saved"));
+
+  delete model.source.last_run.records_not_updated;
+  assert.equal(notice(render()), undefined, "missing value shows nothing");
+
+  model.source.last_run.records_not_updated = 3;
+  assert.equal(
+    notice(render())?.textContent,
+    "3 records changed, but the changes were not saved. The version of the connector that ran the last sync said that these records never change."
+  );
+  assert.equal(render().querySelector('a[href="#source-update"]'), null, "no link without a ready update");
+
+  model.source.last_run.records_not_updated = 1;
+  const ready = render(true);
+  assert.equal(
+    notice(ready)?.textContent,
+    "1 record changed, but the changes were not saved. The version of the connector that ran the last sync said that these records never change. An update of the connector may change that."
+  );
+  assert.equal(ready.querySelector('a[href="#source-update"]')?.textContent, "An update of the connector");
+});
+
 function reportEntry(stream: string, extra: Record<string, unknown> = {}) {
   return { collected: 5, considered: 5, coverage_condition: "terminal_gap", forward_disposition: "none", pending_detail_gaps: 0, skipped: null, stream, ...extra };
 }
@@ -1812,4 +1963,10 @@ test("a data source DataConnect has not checked says so on its own page, once, a
   assert.equal(adminNote?.closest("section")?.querySelector("h2")?.textContent, "About");
   assert.ok(!adminNote?.closest("header"));
   assert.equal(render(definitionOriginNote({ origin: "shipped" })).querySelector('[data-testid="definition-origin"]'), null);
+});
+
+test("a source whose first sync never finished can only be deleted", async () => {
+  const removal = (await renderDemo("status-9")).window.document.querySelector("#danger-zone")?.textContent ?? "";
+  assert.match(removal, /Delete it.*off your list\. There is nothing to erase\./);
+  assert.doesNotMatch(removal, /You choose whether to keep/);
 });

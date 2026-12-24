@@ -6,6 +6,7 @@ import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { dayAtTime, personDate, personDay, personOffsetAt, personTime, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
+import { limitSummary } from "../../../components/consent-screen/limit-summary.ts";
 import type { AppAccess } from "./app-access.ts";
 import { appActiveConnections, appSourceName } from "./app-access.ts";
 
@@ -13,18 +14,48 @@ export const FULL_ACCESS = "Full access";
 export const FULL_ACCESS_UNKNOWN = "Couldn’t check all full-access apps.";
 export const CAN_READ_EVERYTHING = "Can read everything";
 export const SCRIPT_OR_TOOL = "Script or tool";
+/** What a request to sign in a script or tool as the owner asks for. It names no data source, because it covers them all. */
+export const OWNER_DEVICE_READS = "read and manage all your data";
+/** Requests that wait behind the one a page shows. */
+export const MORE_REQUESTS = { one: "more request", other: "more requests" };
 export const RETURNS_TO_THIS_COMPUTER = "Returns to this computer";
 
 export const NO_APP_CAN_READ_YET = "No app can read your data yet.";
 /** The same empty state for an archived entry, with no "yet" (the design lead's ruling on the archived page). */
 export const NO_APP_CAN_READ = "No app can read this.";
 
-/**
- * The question that asks before ending one connection. The connection's name ("Connected Dec 9") joins the
- * sentence with only its first word lowered; a date or a name inside it keeps its capital.
- */
-export function removeConnectionQuestion(appName: string, connectionName: string): string {
-  return `Remove ${appName}’s ${connectionName.charAt(0).toLowerCase()}${connectionName.slice(1)}?`;
+export const APPROVALS = { one: "approval", other: "approvals" };
+
+/** When an approval was given: the day, with the time when another one beside it was given that day, numbered when both say the same time. */
+export function approvedOn(at: string, beside: readonly string[], write: { date: (at: string) => string; time: (at: string) => string }): string {
+  const day = write.date(at);
+  const time = write.time(at);
+  const sameDay = [...new Set([at, ...beside])].filter((other) => write.date(other) === day);
+  if (sameDay.length === 1) return day;
+  const sameTime = sameDay.filter((other) => write.time(other) === time).sort((a, b) => Date.parse(a) - Date.parse(b));
+  const when = dayAtTime(day, time);
+  if (sameTime.length === 1) return when;
+  return `${when} (${sameTime.indexOf(at) + 1} of ${sameTime.length})`;
+}
+
+/** One removable row: a single approval, or several that only end together. `days` are theirs, oldest first. */
+export function connectionName(days: readonly string[], language = "en-US"): string {
+  if (!days.length) return "Approval";
+  if (days.length === 1) return `Allowed ${days[0]}`;
+  return `${countWords(days.length, APPROVALS, language)}, the latest on ${days.at(-1)}`;
+}
+
+/** The question that asks before ending what one row holds, with the day it was given when that is known. */
+export function removeConnectionQuestion(appName: string, days: readonly string[], language = "en-US"): string {
+  if (!days.length) return `Remove ${appName}’s approval?`;
+  if (days.length === 1) return `Remove the approval you gave ${appName} on ${days[0]}?`;
+  return `Remove the ${countWords(days.length, APPROVALS, language)} you gave ${appName}?`;
+}
+
+/** What that removal does. */
+export function removeConnectionEffect(days: readonly string[]): string {
+  if (days.length <= 1) return "It will no longer be able to read your data through this approval.";
+  return `You gave the first on ${days[0]} and the latest on ${days.at(-1)}. It will no longer be able to read your data through them.`;
 }
 
 /** The kinds of record one source row lets the app read, as the app's own page lists them. */
@@ -36,6 +67,15 @@ export function appAccessKinds(row: AppAccess["sourceAccess"][number]): string[]
 export function appAccessKindLine(row: AppAccess["sourceAccess"][number], language = "en-US"): string {
   const kinds = appAccessKinds(row);
   return (kinds.length > 5 ? [...kinds.slice(0, 3), `${formatCount(kinds.length - 3, language)} more`] : kinds).join(" · ");
+}
+
+/**
+ * The limits the person chose, one line for each limited kind, in the words of the approval page. Limits from several
+ * approvals each let the app read their own part, so they are joined as "and also", never as one narrower limit.
+ */
+export function appAccessLimitLines(row: AppAccess["sourceAccess"][number], language = "en-US"): string[] {
+  return [...new Set((row.limitedKinds ?? []).filter(({ limits }) => limits.length).map(({ name, limits }) =>
+    `${name}: ${[...new Set(limits.map((limit) => limitSummary(limit, language)))].join(", and also ")}`))];
 }
 
 /** What a reading app can read, in the same words on the list and on its page: "Steam: Your owned games". */

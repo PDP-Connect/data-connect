@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { execSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PRODUCT_IDENTITY, setProductVersion, TAURI_CONFIG } from "./product-version.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -194,12 +195,6 @@ function readTauriConf() {
   return parsed;
 }
 
-function updateTauriVersion(nextVersion) {
-  const parsed = readTauriConf();
-  parsed.version = nextVersion;
-  writeFileSync(TAURI_CONF_PATH, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
-}
-
 export function releaseCommitCommand(tagName, args) {
   const assistedByAiTrailer = args.assistedByAi ? ' -m "Assisted-by: AI"' : "";
   return `git commit -s -m "release: ${tagName}"${assistedByAiTrailer}`;
@@ -275,8 +270,8 @@ function main() {
     info(`Latest remote tag version: ${latestRemoteTagVersion ? `v${latestRemoteTagVersion}` : "none"}`);
     info(`Suggested next version: ${suggestedVersion}`);
     info(`Would run: git pull --ff-only origin ${args.target}`);
-    info(`Would update: src-tauri/tauri.conf.json version -> ${version}`);
-    info(`Would run: git add src-tauri/tauri.conf.json`);
+    info(`Would update: ${TAURI_CONFIG} and ${PRODUCT_IDENTITY} version -> ${version}`);
+    info(`Would run: git add ${TAURI_CONFIG} ${PRODUCT_IDENTITY}`);
     info(`Would run: ${releaseCommitCommand(tagName, args)}`);
     if (!args.noPush) {
       info(`Would run: git push origin ${args.target}`);
@@ -291,9 +286,9 @@ function main() {
   runInherit(`git pull --ff-only origin ${args.target}`);
 
   info(`Updating tauri version: ${currentTauriVersion} -> ${version}`);
-  updateTauriVersion(version);
+  setProductVersion(version, ROOT);
 
-  runInherit("git add src-tauri/tauri.conf.json");
+  runInherit(`git add ${TAURI_CONFIG} ${PRODUCT_IDENTITY}`);
   runInherit(releaseCommitCommand(tagName, args));
 
   if (!args.noPush) {

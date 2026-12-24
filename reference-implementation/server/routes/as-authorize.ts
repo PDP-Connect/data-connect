@@ -1826,6 +1826,11 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
   // redirect_uri are known to be good. Until then the person who opened the link sees the error here.
   app.get("/oauth/authorize", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
     let returnTo: { readonly redirectUri: string; readonly state: string | null } | null = null;
+    // A person who followed the app's link reads a page; a caller that does not name `text/html` keeps the JSON.
+    const refuseHere = (page: string, status: number, code: string, description: string) =>
+      prefersHtmlErrorPage(req.headers?.accept)
+        ? res.status(status).send(renderHostedErrorPage({ code: page, providerName: ctx.providerName, ui: ctx.consentUi }))
+        : ctx.oauthError(res, status, code, description);
     try {
       // RFC 9126 Section 4: a request that names a pushed request carries the client_id and the request_uri; the rest
       // of the request is what the client pushed. The request_uri works once, for the client that pushed it, until it
@@ -1839,7 +1844,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
           requestUri: req.query.request_uri,
         });
         if (!consentUrl) {
-          return ctx.oauthError(res, 400, "invalid_request", "request_uri is not valid for this client");
+          return refuseHere("expired_link", 400, "invalid_request", "request_uri is not valid for this client");
         }
         return res.redirect(302, consentUrl);
       }
@@ -1853,7 +1858,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         traceId: null,
       });
       if (!client) {
-        return ctx.oauthError(res, 400, "invalid_client", "Unknown client_id");
+        return refuseHere("unknown_client", 400, "invalid_client", "Unknown client_id");
       }
       requireRegisteredRedirectUri(client, redirectUri);
       returnTo = { redirectUri, state };
@@ -1946,7 +1951,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
           })
         );
       }
-      return ctx.oauthError(res, failedLookup ? 500 : 400, error, description);
+      return refuseHere(failedLookup ? "server_error" : "invalid_link", failedLookup ? 500 : 400, error, description);
     }
   });
 

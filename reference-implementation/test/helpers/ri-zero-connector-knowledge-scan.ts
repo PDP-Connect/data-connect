@@ -200,6 +200,10 @@ const GENERIC_ENV_PREFIXES = ["PDPP_", "NODE_", "CI_", "GITHUB_ACTIONS", "npm_",
  */
 const RESERVED_PLACEHOLDER_TLDS = new Set(["invalid", "example", "test", "localhost"]);
 
+// This project's own repository: a page may link its own guide. The whole address is matched, not the host, because
+// the same host also serves an API that a connector reads.
+const OWN_REPOSITORY_URL_PREFIX = "https://github.com/PDP-Connect/data-connect/";
+
 function hasReservedPlaceholderTldSuffix(host: string): boolean {
   return RESERVED_PLACEHOLDER_TLDS.has(host) || [...RESERVED_PLACEHOLDER_TLDS].some((tld) => host.endsWith(`.${tld}`));
 }
@@ -496,7 +500,7 @@ export function scanFile(
 
   for (const { index, value } of literalMatches) {
     const urlMatch = value.match(ABSOLUTE_URL_HOST_RE);
-    if (urlMatch) {
+    if (urlMatch && !value.startsWith(OWN_REPOSITORY_URL_PREFIX)) {
       const host = (urlMatch[1] ?? "").toLowerCase();
       // `${...}` (template-literal interpolation, since the literal scanner
       // doesn't distinguish backtick templates from quoted strings) and

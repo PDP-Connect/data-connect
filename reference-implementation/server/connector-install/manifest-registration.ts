@@ -1,9 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { registerConnector } from "../auth.ts";
+import { getStoredConnectorManifest, normalizeConnectorManifestForStorage, registerConnector } from "../auth.ts";
 import { canonicalConnectorKeyFromManifest } from "../connector-key.ts";
-import { pinnedLocalCollectorManifest } from "../local-collector-profiles.ts";
+import { validateConnectorManifest } from "../connector-manifest-validation.ts";
+import { deviceProfileOverStored, pinnedLocalCollectorManifest } from "../local-collector-profiles.ts";
 import { systemScope } from "../person-scope.ts";
 import { markRenamedRecords } from "../records-renamed-notice.ts";
 import { runRecordDerivedRepairRound, whenRecordDerivedRepairsSettled } from "../record-derived-repair.ts";
@@ -16,7 +17,8 @@ import type { InstalledManifestProvenance } from "./index.ts";
  * A connector the local collector runs on the owner's device keeps its pinned
  * profile: the device executes that release, so a catalog install of the same
  * key must not replace the manifest the server validates its uploads against.
- * Both functions below act on the pinned profile for such a connector.
+ * Both functions below act on the pinned profile for such a connector, over
+ * what is stored (`deviceProfileOverStored`).
  *
  * `registerManifest` runs inside the install file lock and the connector
  * lifecycle transaction. It persists the manifest and, in the same
@@ -28,9 +30,25 @@ import type { InstalledManifestProvenance } from "./index.ts";
  * through that queue in bounded chunks. When the process stops midway, the
  * queue keeps the rest and the maintenance sweep resumes it.
  */
-function effectiveManifest(manifest: Record<string, unknown>): Record<string, unknown> {
+async function effectiveManifest(manifest: Record<string, unknown>): Promise<Record<string, unknown>> {
   const connectorId = manifest.connector_id;
-  return (typeof connectorId === "string" ? pinnedLocalCollectorManifest(connectorId) : null) ?? manifest;
+  const pinned = typeof connectorId === "string" ? pinnedLocalCollectorManifest(connectorId) : null;
+  return pinned ? deviceProfileToStore(pinned) : manifest;
+}
+
+/**
+ * The pinned profile over what is stored, also when this server can no longer read the stored manifest as a whole: what
+ * was collected before must stay declared. Kinds of record that it cannot read either are left out, so the connector
+ * itself works again.
+ */
+export async function deviceProfileToStore<T extends Record<string, unknown>>(pinned: T): Promise<T> {
+  const merged = deviceProfileOverStored(pinned, await getStoredConnectorManifest(String(pinned.connector_id)));
+  try {
+    validateConnectorManifest(normalizeConnectorManifestForStorage(merged).storedManifest, "invalid_request");
+    return merged;
+  } catch {
+    return pinned;
+  }
 }
 
 // A manifest publication queues repair rows for every connection of the connector, whoever owns it.
@@ -42,8 +60,9 @@ export const installedConnectorManifestRegistration = {
     provenance?: InstalledManifestProvenance,
     options?: { skipIfAlreadyRegistered?: boolean }
   ): Promise<string> {
-    const effective = effectiveManifest(manifest);
+    const effective = await effectiveManifest(manifest);
     const connectorId = await registerConnector(effective, {
+      keepServerMadeSourceId: effective !== manifest,
       queueDerivedRepair: true,
       replaceAcceptedDigest: true,
       skipDerivedRepair: true,
@@ -59,7 +78,7 @@ export const installedConnectorManifestRegistration = {
     signal?: AbortSignal,
     repairOptions?: { readonly stopGraceMs?: number }
   ): Promise<string> => {
-    const effective = effectiveManifest(manifest);
+    const effective = await effectiveManifest(manifest);
     const connectorId = canonicalConnectorKeyFromManifest(effective) ?? effective.connector_id;
     if (typeof connectorId !== "string") throw new Error("Connector manifest has no key for derived repair");
     try {

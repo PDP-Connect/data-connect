@@ -74,6 +74,9 @@ const REAL_SCALE_CONNECTION_COUNT = 19;
 // Size of the verbose per-field JSON Schema blob attached to every field — the
 // dominant size driver the compact projection drops.
 const FIELD_SCHEMA_BLOB_PADDING = 1200;
+// Twelve wide streams keep the declaration under the 1 MB a server takes for one connector. The compact view leaves
+// these texts out, so its budgets do not depend on their length.
+const MANY_STREAMS_FIELD_PADDING = 400;
 
 const CONNECTOR_ID = "compact-schema-fixture";
 const TEST_DCR_INITIAL_ACCESS_TOKEN = "pdpp-reference-test-initial-access-token";
@@ -148,7 +151,7 @@ function isVerboseFieldCapability(value: unknown): value is { schema: { descript
   );
 }
 
-function makeLargeManifest({ streamCount = 6, fieldsPerStream = 30 } = {}) {
+function makeLargeManifest({ streamCount = 6, fieldsPerStream = 30, fieldPadding = FIELD_SCHEMA_BLOB_PADDING } = {}) {
   return withFixtureSourceDeclaration(
     {
       capabilities: { human_interaction: [] },
@@ -166,7 +169,7 @@ function makeLargeManifest({ streamCount = 6, fieldsPerStream = 30 } = {}) {
           // A verbose per-field JSON Schema: the size driver. A real RS attaches
           // the full declared JSON Schema (descriptions, enums, examples).
           properties[`field_${f}`] = {
-            description: "x".repeat(FIELD_SCHEMA_BLOB_PADDING),
+            description: "x".repeat(fieldPadding),
             // biome-ignore lint/suspicious/noShadow: the nested fixture scope intentionally uses the domain term from its enclosing scenario.
             examples: Array.from({ length: 4 }, (_, e) => `example-${f}-${e}`.repeat(8)),
             type: "string",
@@ -788,7 +791,7 @@ test("view=compact de-dups granted_connections to the connector level at 19-conn
         assert.ok("display_name" in entry);
       }
     },
-    { manifest: makeLargeManifest({ fieldsPerStream: 30, streamCount: 12 }) }
+    { manifest: makeLargeManifest({ fieldPadding: MANY_STREAMS_FIELD_PADDING, fieldsPerStream: 30, streamCount: 12 }) }
   );
 });
 
@@ -826,7 +829,7 @@ test("view=compact&stream=<name> stays under budget at 19-connection scale", asy
         `19-connection per-stream compact must stay under ${STREAM_COMPACT_MULTI_CONNECTION_BUDGET} bytes (got ${bytes})`
       );
     },
-    { manifest: makeLargeManifest({ fieldsPerStream: 30, streamCount: 12 }) }
+    { manifest: makeLargeManifest({ fieldPadding: MANY_STREAMS_FIELD_PADDING, fieldsPerStream: 30, streamCount: 12 }) }
   );
 });
 

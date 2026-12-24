@@ -393,10 +393,31 @@ test("hosted-ui: an answer to an approval that fails is a page for a browser and
       assert.match(page.headers.get("content-type") ?? "", /^text\/html/);
       const html = await page.text();
       assertHostedShell(html);
-      assert.match(html, /<h1[^>]*>Nothing was shared<\/h1>/);
-      assert.match(html, /Go back to the app and (start|try) again\./);
+      assert.match(html, script.status === 404 || script.status === 410 ? /<h1[^>]*>This link no longer works<\/h1>/ : /<h1[^>]*>Nothing was shared<\/h1>/);
+      assert.match(html, script.status === 400 ? /Your server could not finish this\. Go back to the app and try again\./ : /Go back to the app and start again\./);
       assert.ok(!html.includes(error.message), "the protocol wording stays in the JSON");
     }
+  });
+});
+
+test("hosted-ui: an app's link with an address the app did not register is a page for a browser and JSON for a script", async () => {
+  await withServer({}, async ({ asUrl }) => {
+    const link = `${asUrl}/oauth/authorize?${new URLSearchParams({ client_id: "longview", redirect_uri: "https://other.example/callback", response_type: "code" })}`;
+    const open = (accept?: string) => fetch(link, { headers: accept ? { Accept: accept } : {}, redirect: "manual" });
+    for (const accept of [undefined, "application/json", "text/html;q=0, */*"]) {
+      const script = await open(accept);
+      assert.equal(script.status, 400);
+      assert.match(script.headers.get("content-type") ?? "", /^application\/json/);
+      const { error, error_description } = (await script.json()) as { error: unknown; error_description: unknown };
+      assert.deepEqual({ error, error_description }, { error: "invalid_request", error_description: "redirect_uri does not match a registered redirect URI" });
+    }
+    const page = await open("text/html,application/xhtml+xml,*/*;q=0.8");
+    assert.equal(page.status, 400);
+    assert.match(page.headers.get("content-type") ?? "", /^text\/html/);
+    const html = await page.text();
+    assertHostedShell(html);
+    assert.match(html, /can(&#39;|')t accept the link this app sent\. Go back to the app and start again\. If this keeps happening, tell the people who make the app\./);
+    assert.doesNotMatch(html, /Your server could not finish this|redirect_uri/);
   });
 });
 
@@ -407,7 +428,9 @@ test("hosted-ui: missing consent request uses one clear next step", async () => 
     const html = await resp.text();
     // server-consent-r3 P3: say the request is unavailable once and give one next step. The words are the console's.
     assert.match(html, /This request couldn’t be loaded\./);
-    assert.match(html, /Nothing was shared/);
+    // The person may have approved it on another page, so this page says what can be true and never that nothing was shared.
+    assert.match(html, /It expired or was already answered\./);
+    assert.doesNotMatch(html, /Nothing was shared/);
     assert.match(html, /Go back to the app and connect again\./);
     assert.equal((html.match(/couldn’t be loaded/gi) ?? []).length, 1);
     assert.doesNotMatch(html, /no longer available|start again/);

@@ -30,6 +30,7 @@
 
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
+import { Readable } from "node:stream";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
@@ -62,9 +63,10 @@ import {
 } from "./contract-validation.ts";
 import { retainClientFilterEntries } from "./client-request-filters.ts";
 import { recordReceivedHead } from "./continuation-budget.ts";
-import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "./hosted-ingest-limits.ts";
+import { ORDINARY_REQUEST_MAX_BYTES } from "./hosted-ingest-limits.ts";
 import { READS_THROUGH_READ_AUTHORITY } from "./read-authority.ts";
 import { runAsRequest } from "./person-scope.ts";
+import { dropUnreadBody } from "./unread-request-body.ts";
 
 // Header name the reference sets on responses to expose the protocol trace
 // ID (handler-set via setReferenceTraceId in server/index.js).
@@ -430,6 +432,23 @@ function buildRouteSchema(manifest: RouteManifest): Record<string, JsonValue> | 
   return Object.keys(schema).length ? schema : undefined;
 }
 
+function hasBody(raw: FastifyRequest["raw"]): boolean {
+  return raw.headers["transfer-encoding"] !== undefined || Number(raw.headers["content-length"] ?? 0) > 0;
+}
+
+async function* answerThenDropBody(answer: string | Buffer, request: FastifyRequest, reply: FastifyReply) {
+  // Without this, the head of an empty answer would wait for the end.
+  reply.raw.flushHeaders();
+  if (answer.length > 0) {
+    yield answer;
+  }
+  const rest = request.raw.iterator({ destroyOnReturn: false });
+  await dropUnreadBody(async () => {
+    const { done, value } = await rest.next();
+    return done ? null : (value as Buffer);
+  });
+}
+
 /**
  * Build a fresh Fastify instance wired up the way PDPP wants it.
  *
@@ -443,7 +462,8 @@ function buildRouteSchema(manifest: RouteManifest): Record<string, JsonValue> | 
  */
 function buildFastify({ loggerInstance }: { loggerInstance: FastifyBaseLogger }): FastifyInstance {
   const fastify = Fastify({
-    bodyLimit: HOSTED_INGEST_MAX_REQUEST_BYTES, // match previous express.text() limit
+    // A route that needs more states it, and then checks who is asking first (see `buildRouteOptions`).
+    bodyLimit: ORDINARY_REQUEST_MAX_BYTES,
     disableRequestLogging: true,
     // Fastify auto-registers HEAD shadow routes for every GET. PDPP relies
     // on this so HEAD probes return GET-equivalent status codes (RFC 7231
@@ -524,6 +544,18 @@ function buildFastify({ loggerInstance }: { loggerInstance: FastifyBaseLogger })
     reply.send(error);
   });
 
+  // An answer that comes before the whole body did: the sender gets it before the connection ends.
+  fastify.addHook("onSend", (request, reply, payload, done) => {
+    const { raw } = request;
+    const answer = payload ?? "";
+    if (raw.complete !== false || !hasBody(raw) || !(typeof answer === "string" || Buffer.isBuffer(answer))) {
+      done(null, payload);
+      return;
+    }
+    reply.header("content-length", Buffer.byteLength(answer));
+    done(null, Readable.from(answerThenDropBody(answer, request, reply), { objectMode: false }));
+  });
+
   // Keep completion fields and correlation at either level. Core §11 leaves
   // operational logs to local policy; fast successful input and polling reads
   // use debug so they do not crowd out errors, slow requests, and run lifecycle.
@@ -554,7 +586,7 @@ function buildFastify({ loggerInstance }: { loggerInstance: FastifyBaseLogger })
   const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   fastify.addContentTypeParser(
     "application/x-www-form-urlencoded",
-    { parseAs: "buffer", bodyLimit: 100 * 1024 * 1024 },
+    { parseAs: "buffer" },
     (req, body, done) => {
       const bytes = body as Buffer;
       if ((req.routeOptions.config as { pdppRawForm?: boolean } | undefined)?.pdppRawForm === true) {
@@ -1152,6 +1184,11 @@ function buildRouteMiddleware({
  * id) in the middleware chain through `@pdpp/reference-contract`. Fastify's own
  * validator is disabled so it cannot transform or strip payloads. Response
  * schemas are deliberately omitted — see `buildRouteSchema`.
+ *
+ * A route that accepts more than `ORDINARY_REQUEST_MAX_BYTES` runs its checks
+ * before any of the body is read, so only an identified caller can make the
+ * server take a large one. The checks run again with the handler: access that
+ * ended while the body arrived is then refused as on every other route.
  */
 function buildRouteOptions({
   method,
@@ -1160,6 +1197,7 @@ function buildRouteOptions({
   bodyLimit,
   manifest,
   contractOpId,
+  checksBeforeBody,
   combinedMiddleware,
   rawForm,
 }: {
@@ -1169,6 +1207,7 @@ function buildRouteOptions({
   bodyLimit: number | null;
   manifest: RouteManifest | null;
   contractOpId: string | null;
+  checksBeforeBody: readonly ExpressHandler[] | null;
   combinedMiddleware: readonly ExpressHandler[];
   rawForm: boolean;
 }): Parameters<FastifyInstance["route"]>[0] {
@@ -1184,6 +1223,17 @@ function buildRouteOptions({
   };
   if (bodyLimit) {
     routeOptions.bodyLimit = bodyLimit;
+  }
+  if (checksBeforeBody) {
+    // `done` is not called after a refusal, so the request goes no further.
+    routeOptions.onRequest = (request, reply, done) => {
+      const { req, res } = expressShim(request, reply);
+      runMiddlewareChain(checksBeforeBody, req, res).then((responded) => {
+        if (!(responded || res.headersSent)) {
+          done();
+        }
+      }, done);
+    };
   }
   if (manifest) {
     const schema = buildRouteSchema(manifest);
@@ -1285,6 +1335,10 @@ export function createApp({
       throw new Error(`No handler for ${method} ${path}`);
     }
     const middleware = fns.slice(0, -1);
+    const acceptsLargeBody = bodyLimit !== null && bodyLimit > ORDINARY_REQUEST_MAX_BYTES;
+    if (acceptsLargeBody && middleware.length === 0) {
+      throw new Error(`${method} ${path} accepts a large body, so it must check who is asking`);
+    }
 
     const manifest = resolveManifest(method, path, contractOpId);
     const combinedMiddleware = buildRouteMiddleware({
@@ -1295,6 +1349,7 @@ export function createApp({
     });
     const routeOptions = buildRouteOptions({
       bodyLimit,
+      checksBeforeBody: acceptsLargeBody ? [...globalMiddleware, ...middleware] : null,
       combinedMiddleware,
       contractOpId,
       handler,

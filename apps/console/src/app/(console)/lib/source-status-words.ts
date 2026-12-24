@@ -10,7 +10,7 @@ import { classifyKnownGaps, normalizeKnownGaps, SET_ASIDE_GAP_REASON, type Known
 import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
-import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, savingStopStep, signInPageNeedsYou, startedBySchedule, stopSentence, SPENT_SAVING_CHAIN_STOP, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
+import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, refusedDetails, resolveSyncCause, savingStopStep, signInPageNeedsYou, startedBySchedule, stopSentence, SPENT_SAVING_CHAIN_STOP, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
 import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, overdueScheduleSentence, sourceHasSynced } from "./schedule-words.ts";
 import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
@@ -141,6 +141,9 @@ export function connectedAccountCountWords(count: number): string {
 /** The label of the step that leads to the sync where a security code is entered. */
 export const ENTER_THE_CODE = "Enter the code";
 
+/** The label of the step that leads to the running sync that waits for the person: a sign-in, a check, an approval. */
+export const FINISH_THE_STEP = "Finish the step";
+
 /** The label of the step that shows what to do at the computer that holds the data. Short: it must fit a row beside the row menu. */
 export const DEVICE_STEPS_LABEL = "What to do";
 
@@ -171,6 +174,19 @@ function pendingProviderCodeRunId(source: RefConnectorSummary): string | null {
   const needsCode = source.connection_health.conditions?.some(condition =>
     condition.type === "AttentionClear" && condition.reason === "otp_required" && condition.status !== "true");
   return needsCode ? required.target.run_id : null;
+}
+
+/**
+ * The running sync has asked the person for something other than a code and waits for the answer. Only the server's open
+ * request for this same sync proves it: a request from an earlier sync says nothing about the one that runs now.
+ */
+function activeSyncWaitsForStep(source: RefConnectorSummary): boolean {
+  const required = ownerAction(source);
+  const running = source.last_run;
+  if (source.owner_state?.resolver !== "needs_owner" || required?.surface?.kind !== "provider_interaction" ||
+      required.target?.kind !== "sync" || !running || running.run_id !== required.target.run_id || !isActiveRunStatus(running.status)) return false;
+  return source.connection_health.conditions?.some(condition =>
+    condition.type === "AttentionClear" && condition.reason !== "otp_required" && condition.status === "false") ?? false;
 }
 
 export function activePendingCodeRunId(source: RefConnectorSummary): string | null {
@@ -412,7 +428,8 @@ function lifecycleRow(
   const requiredAction = ownerAction(source);
   // The server names the pending step in the health conditions (AttentionClear
   const waitingForCode = pendingProviderCodeRunId(source) !== null;
-  const waitingOnActiveRun = activePendingCodeRunId(source) !== null;
+  const waitingForStep = activeSyncWaitsForStep(source);
+  const waitingOnActiveRun = waitingForStep || activePendingCodeRunId(source) !== null;
   if (!projection.paused && activeRun && !waitingOnActiveRun) {
     return syncingStatus(lastRun.started_at ?? null, options, Boolean(lastRun.waiting_for_save));
   }
@@ -472,12 +489,16 @@ function lifecycleRow(
     if (isDevice && source.local_device_progress?.records_pending === 0) {
       return { row: 20, words: "No records are waiting to be sent", tone: "plain", action: null , sentence: { text: "No records are waiting to be sent.", slot: null }, problem: false };
     }
-    const unknownStep = !waitingForCode && surface === "provider_interaction" && (!requiredAction?.target || requiredAction.cta === "Complete the requested action");
+    const unknownStep = !waitingForCode && !waitingForStep && surface === "provider_interaction" && (!requiredAction?.target || requiredAction.cta === "Complete the requested action");
     const devicePending = source.local_device_progress?.records_pending;
     const deviceName = source.local_device_progress?.device_name;
     const deviceHasSteps = Boolean(requiredAction?.remediation?.commands.some(command=>substituteCommandTemplate(command.command_template,{connectionId:source.connection_id,connectorId:source.connector_id,sourceInstanceId:source.local_device_progress?.source_instance_id ?? null,providerUrl:null}) !== null)) ||
       (!requiredAction?.remediation && summarizeOutboxStallRemediation(source.connection_health, source.local_device_progress) !== null);
-    const deviceText = deviceHasSteps && typeof devicePending === "number" && devicePending > 0
+    // The one thing waiting there is the note about the failed run, so this never counts unsent records.
+    const deviceReadNothing = requiredAction?.remediation?.cause === "run_ended_without_records";
+    const deviceText = deviceReadNothing
+      ? `The last run on ${deviceName ?? "the computer that holds this data"} stopped before it read anything new from ${name}. Run it there again to see the reason.`
+      : deviceHasSteps && typeof devicePending === "number" && devicePending > 0
       ? `The computer that holds this data${deviceName ? ` (${deviceName})` : ""} could not send ${countWords(devicePending, { one: "record", other: "records" }, options.language ?? DEFAULT_LANGUAGE)}.`
       : `Open DataConnect on ${deviceName ?? "the computer that holds this data"} and look for a message about ${name}.`;
     let sentence: string;
@@ -487,7 +508,7 @@ function lifecycleRow(
       words = sentence;
     } else if (isDevice) {
       sentence = deviceText;
-      words = typeof devicePending === "number" && devicePending > 0
+      words = deviceReadNothing || (typeof devicePending === "number" && devicePending > 0)
         ? deviceText.replace(FINAL_STOP, "") : "Needs attention on your device";
     } else if (unknownStep || !requiredAction) {
       sentence = unknownSyncStop();
@@ -509,7 +530,7 @@ function lifecycleRow(
       words,
       sentence: {text:sentence,slot:null}, problem:true,
       tone: "attention",
-      action: waitingForCode ? action("server_cta", ENTER_THE_CODE, true) : isDevice ? (deviceHasSteps ? action("server_cta", DEVICE_STEPS_LABEL, true) : null) : unknownStep || !requiredAction ? (canStartSync(source) ? action("sync_now", "Try again", true) : null) : requiredAction ? action("server_cta", surface === "stored_credential" ? savedSecretUpdateLabel(options.credentialKind) : requiredAction.cta, true) : null,
+      action: waitingForCode ? action("server_cta", ENTER_THE_CODE, true) : waitingForStep ? action("server_cta", FINISH_THE_STEP, true) : isDevice ? (deviceHasSteps ? action("server_cta", DEVICE_STEPS_LABEL, true) : null) : unknownStep || !requiredAction ? (canStartSync(source) ? action("sync_now", "Try again", true) : null) : requiredAction ? action("server_cta", surface === "stored_credential" ? savedSecretUpdateLabel(options.credentialKind) : requiredAction.cta, true) : null,
     } satisfies Omit<MatchedStatus, "stop">;
     // A finished sync keeps the owner's step only on concrete, current evidence: the server's own required action. A stale
     // needs_owner resolver with no required action proves no step, so it reads as synced and is not under Needs you.
@@ -748,9 +769,11 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   if (!failed && gaps.length === 0) {
     return null;
   }
-  const cause = failed
+  const neverSynced = source.source_binding_kind === "static_secret" && !lastSuccessfulSync(source) && sourceRecordCount(source).count === 0;
+  const reported = failed
     ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? source.viewer_is_run_owner ?? false })
     : resolveSyncCause({ connector_error: gaps }, name);
+  const cause = neverSynced ? refusedDetails(reported) : reported;
   if (failed && cause.signInPageUnexpected) {
     const text = signInPageNeedsYou(name);
     return { needsOwner: true, row: 16, words: text, tone: "attention", action: null,
@@ -774,14 +797,14 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
         : `${cause.sentence}${armed ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : refusalTail(source, options)}`;
     return saysSyncStopped({ needsOwner, row: 16, words: sentence, tone: "plain", action: canStartSync(source) ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, needsOwner) : null, sentence: { text: sentence, slot: null }, problem: true }, cause.known ? "explained" : "unexplained");
   }
-  if (!(failed && any || cause.needsPerson || cause.unavailable)) {
+  // `action`: a known cause that leaves the person something to do or check is said, whatever the server's own state is.
+  if (!(failed && (any || cause.action !== null) || cause.needsPerson || cause.unavailable)) {
     return null;
   }
   const savedKey = savedKeyRejected(source, options, cause);
   // A connection that has never completed a run was never signed in, so a rejected
   // credential is wrong details to check, not a sign-in to redo.
-  const neverCompleted = (cause.credentialRejected === true || cause.newSignInAsked === true) && source.source_binding_kind === "static_secret" &&
-    !lastSuccessfulSync(source) && sourceRecordCount(source).count === 0;
+  const neverCompleted = neverSynced && (cause.credentialRejected === true || cause.newSignInAsked === true);
   const wrongDetails = neverCompleted ? rejectedCredentialWords(name, options.credentialKind, false, cause.credentialRejected === true) : null;
   const sentence = wrongDetails ? wrongDetails.sentence : savedKey ? `${name} no longer accepts the saved key.` : cause.sentence;
   // A slow-down has no authored action; its retry is offered but optional and never needs the person.
@@ -980,7 +1003,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
       return { row: 13, words: `Synced${when ? ` ${when}` : ""}`, tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
     }
     // The server blames the program for every failed run it cannot classify.
-    // When the run's own cause is a step for the person or an unavailable
+    // When the run's own cause is a step for the person, something to check or an unavailable
     // service, say that; only an unclassified cause keeps the maintainers.
     const known = failedRunAnswer(source, options, name);
     if (known) {

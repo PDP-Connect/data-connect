@@ -28,7 +28,8 @@ import type {
   SingleConsentApprovalArtifact,
   SourceDeclarationArtifact,
 } from "../../../lib/ref-client.ts";
-import { pendingClientHeadlineName, pendingClientIdentity } from "../../app-access-words.ts";
+import { OWNER_DEVICE_READS, pendingClientHeadlineName, pendingClientIdentity } from "../../app-access-words.ts";
+import { dayAtTime, personDate, personTime } from "../../../history/day-cut.ts";
 import { safeHref } from "../../safe-href.ts";
 import type { PersonDateSettings } from "../../../history/person-date-context.tsx";
 
@@ -392,7 +393,7 @@ export function ApprovalReview({
   ) : (
     <div className="rr-g-stack">
       {detail.kind === "owner_device" && !canAllow ? mismatchNotice : null}
-      {confirm && canAllow ? <p>{appName} will be able to control this device.</p> : null}
+      {confirm && canAllow ? <p>{appName} will be able to {OWNER_DEVICE_READS}.</p> : null}
       <div className="rr-g-buttons">
         {!canAllow ? null : confirm ? (
           <form action={approveAction}>
@@ -424,7 +425,7 @@ export function ApprovalReview({
     <TaskPage
       submit={decisionControl}
       technical={artifact ? technicalHref : undefined}
-      title={detail.kind === "consent" ? approvalHeadline(pendingClientHeadlineName(givenName ?? null, client, identityUnreadable), sourceNames) : `${appName} wants control of this device`}
+      title={detail.kind === "consent" ? approvalHeadline(pendingClientHeadlineName(givenName ?? null, client, identityUnreadable), sourceNames) : `${appName} wants full access to your data`}
     >
       {error ? (
         <p role="alert">
@@ -443,15 +444,15 @@ export function ApprovalReview({
           {identity.warning ? <p><StateMark tone="attention">{identity.warning}</StateMark></p> : null}
         </RowGroup>
       ) : (
-        <RowGroup label="Owner device control">
-          <p>This request authorizes control of the owner’s device. There is no data access to review.</p>
+        <RowGroup label="Full access">
+          <p>Allowing this lets it read and manage all your data in DataConnect, as you.</p>
           <p><bdi>{identity.title}</bdi></p>
           {identity.address ? <p><bdi>{identity.address}</bdi></p> : null}
           {identity.warning ? <p><StateMark tone="attention">{identity.warning}</StateMark></p> : null}
           <p>App id: {detail.client_id}</p>
           <p>To allow it, you will type the code your device shows.</p>
           <p>Asked <IcTimestamp value={detail.created_at} />.</p>
-          <p>Request expires at <IcTimestamp value={detail.expires_at} />.</p>
+          <p>Request expires {dayAtTime(personDate(detail.expires_at, person.zone, person.language, now), personTime(detail.expires_at, person.zone, person.language))}.</p>
         </RowGroup>
       )}
     </TaskPage>

@@ -21,7 +21,7 @@
 
 import assert from "node:assert/strict";
 
-import { getDb } from "../server/db.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
 	createOwnerPasswordVerifier,
 	verifyOwnerPassword,
@@ -32,11 +32,13 @@ import {
 } from "../server/people-admin-reset.ts";
 import { runFirstInviteCheck } from "../server/people-upgrade.ts";
 import {
+	bootstrapPostgresSchema,
 	isPostgresStorageBackend,
 	postgresQuery,
 } from "../server/postgres-storage.ts";
 import {
 	createOwnerPasswordVerifierStore,
+	readPersonSignInState,
 	setOwnerPassword,
 } from "../server/stores/owner-password-verifier-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
@@ -106,6 +108,28 @@ eachBackend(
 		const again = await people.adoptInstallOwner("my_existing_subject");
 		assert.equal(again.personId, owner.personId);
 		assert.equal(await people.count(), 1);
+	},
+);
+
+eachBackend(
+	"people from before known browsers were kept start at revision 0, and signing out raises it",
+	async () => {
+		const owner = await createPeopleStore().adoptInstallOwner("owner_local");
+		const revision = async () => (await readPersonSignInState(owner)).knownBrowserRevision;
+		await exec("ALTER TABLE people DROP COLUMN known_browser_revision");
+		await assert.rejects(revision);
+		for (const expected of [0, 1]) {
+			if (isPostgresStorageBackend()) await bootstrapPostgresSchema();
+			else {
+				const [file] = await rows<{ file: string }>("SELECT file FROM pragma_database_list WHERE name = 'main'");
+				assert.ok(file?.file);
+				closeDb();
+				initDb(file.file);
+			}
+			assert.equal(await revision(), expected, "a later start keeps it");
+			await getOwnerSessionStore().revokeAllSessions("owner_local", 1);
+			assert.equal(await revision(), expected + 1);
+		}
 	},
 );
 

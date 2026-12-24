@@ -9,7 +9,7 @@ import type { FormEvent, } from "react";
 import { useState } from "react";
 import { Button } from "../../components/button.tsx";
 import { Field } from "../../components/field.tsx";
-import { CHANGE_NOT_SAVED, SETTING_LABEL, SETTING_OFF, SETTING_OFF_DETAIL, SETTING_PASSWORD_PROMPT, settingOn } from "./sign-in-help-words.ts";
+import { CHANGE_NOT_SAVED, SETTING_LABEL, SETTING_OFF_DETAIL, SETTING_PASSWORD_PROMPT, settingOff, settingOn } from "./sign-in-help-words.ts";
 import { turnSignInHelp } from "./turn-sign-in-help.ts";
 
 /** Settings › My sign-in › "Let an admin help me get back in". Only shown to a person with their own password. */
@@ -46,7 +46,7 @@ export function SignInHelpSetting({ on, hasRecoveryCode }: { on: boolean; hasRec
   return (
     <div className="rr-g-stack">
       <p className="rr-g-group__label">{SETTING_LABEL}</p>
-      <p>{on ? settingOn({ hasRecoveryCode }) : SETTING_OFF}</p>
+      <p>{on ? settingOn({ hasRecoveryCode }) : settingOff({ hasRecoveryCode })}</p>
       {on ? null : <p>{SETTING_OFF_DETAIL}</p>}
       {on ? (
         <Button disabled={busy} onClick={() => void change(false)} tone="outlined" type="button">

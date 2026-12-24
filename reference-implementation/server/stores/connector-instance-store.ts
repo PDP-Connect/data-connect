@@ -189,6 +189,7 @@ import {
   type ManualImportSetForSourceDeletion,
   manualImportSetsForSourceDeletionSql,
   removeManualImportSetDirectories,
+  removeSourceImportDirectory,
 } from "../manual-import-set-deletion.ts";
 import { getDb } from "../db.ts";
 import { requireSystemScope, type SystemScope } from "../person-scope.ts";
@@ -645,6 +646,19 @@ function assertDeletableConnection(
   return instance;
 }
 
+// The caller told the owner there was nothing to erase. Records can arrive after it looked, and records the server could
+// not accept are kept too, so both are checked inside the delete's own transaction: throwing here rolls the whole delete
+// back.
+function assertNoRecordsErased(instance: ReturnType<typeof assertDeletableConnection>, recordCount: number): void {
+  if (recordCount === 0) return;
+  const { connectorInstanceId, ownerSubjectId } = instance;
+  throw new ConnectorInstanceDeleteError(
+    "connection_has_records",
+    `Connection '${connectorInstanceId}' holds records, so it was not deleted as an empty connection.`,
+    { connectorInstanceId, ownerSubjectId }
+  );
+}
+
 // Non-secret deletion summary returned by `deleteConnection` for the audit
 // event + route response. Carries only counts and stable identifiers — never
 // record contents or secrets.
@@ -870,6 +884,13 @@ function mapInstanceWithGroups(
     status: row.status,
     updatedAt: row.updated_at,
   };
+}
+
+interface ConnectorInstanceBindingIdentity {
+  readonly connectorId: string;
+  readonly ownerSubjectId: string;
+  readonly sourceBindingKey: string;
+  readonly sourceKind: string;
 }
 
 interface ConnectorInstanceTombstone {
@@ -1388,11 +1409,13 @@ export function createSqliteConnectorInstanceStore() {
         now,
         purge,
         importBaseDir,
+        onlyIfEmpty = false,
       }: {
         ownerSubjectId: string;
         now?: string;
         purge: ConnectorInstanceDeletePurge;
         importBaseDir?: string;
+        onlyIfEmpty?: boolean;
       }
     ) {
       const instanceLookup = this.get(connectorInstanceId);
@@ -1431,7 +1454,8 @@ export function createSqliteConnectorInstanceStore() {
         // (no inner transaction of its own), so it is atomic with the schedule /
         // device / row deletes below.
         const recordCount = purge.deleteRecordRowsSqlite(connectorInstanceId);
-        purge.deleteRecordRejectionsSqlite(connectorInstanceId, instance.ownerSubjectId);
+        const refusedCount = purge.deleteRecordRejectionsSqlite(connectorInstanceId, instance.ownerSubjectId);
+        if (onlyIfEmpty) assertNoRecordsErased(instance, recordCount + refusedCount);
         exec(referenceQueries.connectorInstancesDeleteManifestWriteViolationsByConnectorInstance, [
           connectorInstanceId,
         ]);
@@ -1486,6 +1510,7 @@ export function createSqliteConnectorInstanceStore() {
         };
       });
       await removeManualImportSetDirectories(importBaseDir, sets);
+      await removeSourceImportDirectory(importBaseDir, instance);
 
       // Post-commit, rebuildable projection teardown. A failure here leaves
       // orphaned (but unreachable — the records are gone) index rows; it does
@@ -1608,6 +1633,19 @@ export function createSqliteConnectorInstanceStore() {
         connectorId,
         "account",
         DEFAULT_ACCOUNT_SOURCE_BINDING_KEY,
+      ]);
+      // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
+      return (result?.changes ?? 0) > 0;
+    },
+
+    // The same for one account the owner is adding again by hand. The same rule applies: only an explicit owner
+    // request may call it.
+    clearTombstoneByBinding(binding: ConnectorInstanceBindingIdentity) {
+      const result = exec(referenceQueries.connectorInstancesDeleteTombstoneByBinding, [
+        binding.ownerSubjectId,
+        binding.connectorId,
+        binding.sourceKind,
+        binding.sourceBindingKey,
       ]);
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       return (result?.changes ?? 0) > 0;
@@ -2055,7 +2093,11 @@ export function createSqliteConnectorInstanceStore() {
       const currentLocalBindingName = extractLocalBindingName(record.sourceBinding);
       // An upsert that meets a recovered fragment (by id or by binding) would rewrite its status and binding.
       for (const met of [this.get(normalized.connectorInstanceId), this.getByBinding(normalized)]) {
-        if (met) assertNotRecoveredFragment(met.connectorInstanceId, "any", met.sourceBinding);
+        if (!met) continue;
+        assertNotRecoveredFragment(met.connectorInstanceId, "any", met.sourceBinding);
+        // `draft` is only ever a first state. Asked to write a draft over a source that has already left set-up,
+        // keep that source exactly as it is and return it: its status, name and binding are not a new set-up's.
+        if (normalized.status === "draft" && met.status !== "draft") return met;
       }
       // Tombstone guard: only relevant when no LIVE row exists for this
       // identity yet — an `ON CONFLICT DO UPDATE` hit against an existing row
@@ -2354,11 +2396,13 @@ export function createPostgresConnectorInstanceStore() {
         now,
         purge,
         importBaseDir,
+        onlyIfEmpty = false,
       }: {
         ownerSubjectId: string;
         now?: string;
         purge: ConnectorInstanceDeletePurge;
         importBaseDir?: string;
+        onlyIfEmpty?: boolean;
       }
     ) {
       const instanceLookup = await this.get(connectorInstanceId);
@@ -2404,7 +2448,8 @@ export function createPostgresConnectorInstanceStore() {
           // Record-family + blob + attention purge runs against the SAME client,
           // so it is atomic with the schedule / device / row deletes below.
           const recordCount = await purge.deleteRecordRowsPostgres(client, connectorInstanceId);
-          await purge.deleteRecordRejectionsPostgres(client, connectorInstanceId, instance.ownerSubjectId);
+          const refusedCount = await purge.deleteRecordRejectionsPostgres(client, connectorInstanceId, instance.ownerSubjectId);
+          if (onlyIfEmpty) assertNoRecordsErased(instance, recordCount + refusedCount);
           await client.query("DELETE FROM manifest_write_violations WHERE connector_instance_id = $1", [
             connectorInstanceId,
           ]);
@@ -2467,6 +2512,7 @@ export function createPostgresConnectorInstanceStore() {
         { lockConnectorInstanceId: connectorInstanceId }
       );
       await removeManualImportSetDirectories(importBaseDir, sets);
+      await removeSourceImportDirectory(importBaseDir, instance);
 
       // Post-commit, rebuildable projection teardown (see SQLite arm).
       await purge.teardownProjection({
@@ -2597,6 +2643,16 @@ export function createPostgresConnectorInstanceStore() {
         `DELETE FROM connector_instance_tombstones
          WHERE owner_subject_id = $1 AND connector_id = $2 AND source_kind = $3 AND source_binding_key = $4`,
         [ownerSubjectId, connectorId, "account", DEFAULT_ACCOUNT_SOURCE_BINDING_KEY]
+      );
+      return Number(result.rowCount ?? 0) > 0;
+    },
+
+    // Postgres twin of the SQLite `clearTombstoneByBinding`.
+    async clearTombstoneByBinding(binding: ConnectorInstanceBindingIdentity): Promise<boolean> {
+      const result = await postgresQuery(
+        `DELETE FROM connector_instance_tombstones
+         WHERE owner_subject_id = $1 AND connector_id = $2 AND source_kind = $3 AND source_binding_key = $4`,
+        [binding.ownerSubjectId, binding.connectorId, binding.sourceKind, binding.sourceBindingKey]
       );
       return Number(result.rowCount ?? 0) > 0;
     },
@@ -3066,13 +3122,19 @@ export function createPostgresConnectorInstanceStore() {
             [normalized.connectorInstanceId]
           );
           // An upsert that meets a recovered fragment (by id or by binding) would rewrite its status and binding.
-          const met = await client.query<{ connector_instance_id: string; source_binding_json: unknown }>(
-            `SELECT connector_instance_id, source_binding_json FROM connector_instances
+          // A draft locks what it meets, so the row cannot leave set-up between this read and the write below.
+          const met = await client.query<{ connector_instance_id: string; source_binding_json: unknown; status: string }>(
+            `SELECT connector_instance_id, source_binding_json, status FROM connector_instances
              WHERE connector_instance_id = $1
-                OR (owner_subject_id = $2 AND connector_id = $3 AND source_kind = $4 AND source_binding_key = $5)`,
+                OR (owner_subject_id = $2 AND connector_id = $3 AND source_kind = $4 AND source_binding_key = $5)
+             ${normalized.status === "draft" ? "FOR UPDATE" : ""}`,
             [normalized.connectorInstanceId, normalized.ownerSubjectId, normalized.connectorId, normalized.sourceKind, normalized.sourceBindingKey]
           );
-          for (const row of met.rows) assertNotRecoveredFragment(row.connector_instance_id, "any", row.source_binding_json);
+          for (const row of met.rows) {
+            assertNotRecoveredFragment(row.connector_instance_id, "any", row.source_binding_json);
+            // The same rule as the SQLite arm: a draft never replaces a source that has already left set-up.
+            if (normalized.status === "draft" && row.status !== "draft") return row.connector_instance_id;
+          }
           if (existing.rows.length === 0) {
             const tombstoneResult = await client.query<ConnectorInstanceTombstoneRow>(
               `SELECT connector_instance_id, owner_subject_id, connector_id, source_kind, source_binding_key, deleted_at

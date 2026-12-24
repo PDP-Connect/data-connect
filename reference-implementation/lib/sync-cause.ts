@@ -12,11 +12,20 @@ const REJECTED_SIGN_IN = /\b(auth_failed|invalid_credentials|authentication_fail
  * an identifier (see `reportedIdentifier`), so "oauth_failed" and "auth_failed_x" stay unmatched.
  */
 const prefixedCode = (codes: string) => new RegExp(`^(?:[a-z0-9]+_)*(?:${codes})$`);
-const REJECTED_SIGN_IN_CODE = prefixedCode("auth_failed|invalid_credentials|authentication_failed|login_failed|credential_rejected|credential_invalid|credentials_invalid|stored_credential_rejected");
+/** `http_401` is the same fact: the service answered that the request carries no sign-in it accepts. */
+const REJECTED_SIGN_IN_CODE = prefixedCode("http_401|auth_failed|invalid_credentials|authentication_failed|login_failed|credential_rejected|credential_invalid|credentials_invalid|stored_credential_rejected");
 /** The source could not tell a refused sign-in from a check it wants the person to finish: either way the person signs in again. */
 const SIGN_IN_OR_CHALLENGE_CODE = prefixedCode("source_auth_or_challenge");
 /** A bounded identifier safe to show and to match: lowercase letters, digits and underscores. */
 const SAFE_IDENTIFIER = /^[a-z0-9_]{1,80}$/;
+/** The form connectors throw with a detail behind the code: "reddit_auth_failed: 401 on /me". The code stands first and ends at the colon. */
+const LEADING_IDENTIFIER = /^([a-z0-9_]{1,80}): /;
+/**
+ * The connection itself failed, before any service answered: the system's own codes (Node and Chromium), and the one
+ * text `fetch` gives every such failure when a connector passes on no code. A bare "timeout" is not here: a page that
+ * was slow to show a field says that too.
+ */
+const NOT_REACHED = /\b(?:econnrefused|econnreset|enotfound|eai_again|etimedout|enetunreach|ehostunreach|und_err_connect_timeout|err_(?:name_not_resolved|internet_disconnected|address_unreachable|connection_(?:refused|reset|timed_out)))\b|(?:^|: )fetch failed(?=$|:| [[(])/m;
 /** The closed `DONE.error.recovery_hint` vocabulary of the collection profile. `unknown` says nothing, so it counts as no hint. */
 const RECOVERY_ACTIONS = ["retry_by_runtime", "retry_on_connector_upgrade", "refresh_credentials", "manual_action_required", "update_selector", "upstream_unblock", "not_retriable"];
 
@@ -38,7 +47,7 @@ export function isSignInPageUnexpected(code: unknown, message: unknown): boolean
     /waiting for locator\(\s*input\[name=["']memberId["']\]/i.test(message);
 }
 
-export interface SyncCause { /** The viewer, who owns the run, stopped it: pages say "You stopped it", never a neutral "was stopped". */ stoppedByYou?: true; /** A known sign-in entry field was never shown: not a rejected credential, and the saved sign-in was not tried. */ signInPageUnexpected?: true; /** The data source gave a reason and DataConnect has no words for it. */ unrecognised?: true; /** That reason as a bounded identifier, when the connector's `code` is one (a message is never shown, even one that looks like an identifier). The only form shown, in the folded details; free text is never shown. */ reasonGiven?: string; /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked for a new sign-in and gave no more specific reason. */ newSignInAsked?: true; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
+export interface SyncCause { /** The viewer, who owns the run, stopped it: pages say "You stopped it", never a neutral "was stopped". */ stoppedByYou?: true; /** A known sign-in entry field was never shown: not a rejected credential, and the saved sign-in was not tried. */ signInPageUnexpected?: true; /** The data source gave a reason and DataConnect has no words for it. */ unrecognised?: true; /** That reason as a bounded identifier, when the connector's `code` is one (a message is never shown, even one that looks like an identifier). The only form shown, in the folded details; free text is never shown. */ reasonGiven?: string; /** A sync that stopped with its own worded entry: its words depend on who started it and what was copied, see stopSentence. */ stop?: WordedStop; sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** It refused the credential and the source says a retry may do: `refusedDetails` decides whether the retry or the details come first. */ refusedButRetryable?: true; /** The service asked for a new sign-in and gave no more specific reason. */ newSignInAsked?: true; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
 /** Said after a failure when the next scheduled check will run the sync again. One wording for every page. */
 export const TRY_AGAIN_AT_NEXT_CHECK = "DataConnect will try again at the next check.";
 /** Said when a failed or paused sync retries by itself; `coming` is an optional " in 20 minutes". One wording for the backed-off row and the busy-sync words. */
@@ -364,7 +373,7 @@ function recoveryActionsOf(value: unknown, depth = 0): string[] {
 
 /**
  * The one identifier a connector's own error names, or null: its `code`, else its `message` when the whole message is
- * itself an identifier. Prose that merely contains one ("previous error was x_auth_failed") is not an identifier. An error
+ * itself an identifier or starts with one and a colon. Prose that merely contains one ("previous error was x_auth_failed") is not an identifier. An error
  * the connector marks retryable names nothing here, because a retry is the remedy, not the person.
  */
 function reportedIdentifier(connectorError: unknown, codeOnly = false): string | null {
@@ -375,7 +384,7 @@ function reportedIdentifier(connectorError: unknown, codeOnly = false): string |
   for (const candidate of codeOnly ? [code] : [code, message]) {
     if (typeof candidate === "string" && SAFE_IDENTIFIER.test(candidate.trim())) return candidate.trim();
   }
-  return null;
+  return codeOnly || typeof message !== "string" ? null : LEADING_IDENTIFIER.exec(message.trim())?.[1] ?? null;
 }
 
 /** Whether the connector's own error says a retry is the remedy. */
@@ -444,6 +453,10 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
     if ((!typedRecovery && REJECTED_SIGN_IN.test(text)) || (fallbackCode && REJECTED_SIGN_IN_CODE.test(fallbackCode))) {
       return { sentence: `${name} didn’t accept the sign-in.`, action: "Sign in again", known: true, needsPerson: true, credentialRejected: true };
     }
+    // The source refused the sign-in and says a retry may do. The retry stays the step; the person still learns what to check.
+    if (hints.length === 0 && reportedId && REJECTED_SIGN_IN_CODE.test(reportedId)) {
+      return { sentence: `${name} didn’t accept the sign-in this time. If it happens again, check the sign-in details you saved.`, action: "Try again", known: true, needsPerson: false, refusedButRetryable: true };
+    }
     if (!typedRecovery && /\b(auth_blocked|login_blocked|access_denied)\b/.test(text)) return { sentence: `${name} didn’t let DataConnect sign in.`, action: "Sign in again", known: true, needsPerson: true };
     if (!typedRecovery && /\b(interaction_timeout|assistance_timeout|assistance_timed_out|login_timeout)\b/.test(text)) return { sentence: "The sign-in wasn’t finished.", action: "Try again", known: true, needsPerson: true };
     if (/\bupstream_unavailable\b/.test(text)) return { sentence: `${name} was not available.`, action: "Try again", known: true, needsPerson: false, unavailable: true };
@@ -453,7 +466,8 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
     for (const [code, stop] of Object.entries(STOP_CODES)) if (!CONNECTOR_REPORTED_CODES.includes(code) && !TYPED_ONLY_CODES.includes(code) && new RegExp(`\\b${code}\\b`).test(text)) return stopCause(stop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : stop, name);
     if (/\bingest_http_error\b/.test(text)) return { sentence: "DataConnect could not save the copies because its storage refused them.", action: null, known: true, needsPerson: false };
     if (/\bconnector_protocol_violation\b/.test(text)) return { sentence: `DataConnect could not use the copy from ${name}.`, action: null, known: true, needsPerson: false };
-    if (/\b(?:econnrefused|econnreset|enotfound|eai_again|etimedout)\b/.test(text)) return { sentence: `DataConnect could not reach everything it needed to sync ${name}.`, action: null, known: true, needsPerson: false };
+    // Which address failed is not said: it can be the service's, one the person entered, or one the connector needs.
+    if (NOT_REACHED.test(text)) return { sentence: `DataConnect could not reach everything it needed to sync ${name}. Check the internet connection of the computer DataConnect runs on, and any server address you entered for ${name}.`, action: "Try again", known: true, needsPerson: false };
     if (/\bconnector_exit_without_done\b/.test(text)) return { sentence: "The sync stopped before it reported a result.", action: null, known: true, needsPerson: false };
     if (/\bstream_collection_failed\b/.test(text)) return { sentence: `DataConnect could not copy some records from ${name}.`, action: "Try again", known: true, needsPerson: false };
     if (!typedRecovery && /\bvenmo_login_incomplete_after_submit\b/.test(text)) return { sentence: "The sign-in wasn’t finished.", action: "Try again", known: true, needsPerson: true };
@@ -467,6 +481,14 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
       : { sentence: unknownSyncStop(), action: "Try again", known: false, needsPerson: false };
   };
   return fromText();
+}
+
+/**
+ * The cause as it reads for a source that has never finished a sync. Its sign-in has never worked, so a refusal is
+ * wrong details to check, also when the source offers a retry: a retry sends the same details again.
+ */
+export function refusedDetails(cause: SyncCause): SyncCause {
+  return cause.refusedButRetryable ? { ...cause, action: "Sign in again", needsPerson: true, credentialRejected: true } : cause;
 }
 
 /** True for the entry a stop with no recognised cause is worded with. A fact about the stop, not about its words. */

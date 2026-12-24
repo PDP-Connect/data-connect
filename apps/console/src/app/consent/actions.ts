@@ -31,14 +31,17 @@ interface ChallengeError {
   readonly retryable?: boolean;
 }
 
+/** The answer may have been given on another page, and it may have been yes, so this never says that nothing was shared. */
+const REQUEST_GONE = "This request expired or was already answered. Apps shows what can read your data.";
+
 const OAUTH_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   access_denied: "This request was declined. Nothing was shared.",
-  expired_token: "This request is no longer available. Nothing was shared.",
+  expired_token: REQUEST_GONE,
   invalid_client: "This app could not be verified. Nothing was shared.",
-  invalid_grant: "This request is no longer available. Nothing was shared.",
+  invalid_grant: REQUEST_GONE,
   invalid_request: "This request is no longer valid. Nothing was shared.",
   invalid_scope: "The requested data is no longer available. Nothing was shared.",
-  not_found: "This request is no longer available. Nothing was shared.",
+  not_found: REQUEST_GONE,
   server_error: approvalNotCompleted,
   temporarily_unavailable: "This service is temporarily unavailable. Nothing was shared.",
   unauthorized_client: "This app is not allowed to request this data. Nothing was shared.",

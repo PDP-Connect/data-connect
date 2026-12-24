@@ -24,6 +24,8 @@ export const approvalLabels = {
   technical: "Technical details",
   /** The page for a request that is gone, or could not be read: the AS answers one way for all of them. */
   requestUnavailable: "This request couldn’t be loaded.",
+  /** Why it is gone. The answer may have been yes, so no page about a request that is gone says that nothing was shared. */
+  requestGone: "It expired or was already answered.",
   reconnectFromApp: "Go back to the app and connect again.",
 };
 
@@ -62,8 +64,8 @@ export const unverifiedAppWarning =
 export const approvalPickerNote = "Anything you leave unticked stays private.";
 export const approvalPickerNeedsSource = "Tick at least one data source.";
 
-/** Under "What it can read" when a request is reviewed as asked (no choices). */
-export const approvalReviewNote = "This request cannot be changed here. Allow it as asked, or don’t allow it.";
+/** Under "What it can read" on a page without choices: a request as asked, or what the person chose before. */
+export const approvalReviewNote = "Allow all of this, or don’t allow it.";
 /** The same place when the owner may leave some of the request out. */
 export const approvalNarrowNote = "Allow this as asked, or narrow it below to share less.";
 /** Why Allow is greyed while every type of data is unticked. */
@@ -917,7 +919,7 @@ export interface ApprovalTimeTerms {
 }
 
 /** A bound as the server compares it: a whole day, or an instant to the minute (to the second or finer when it has them). */
-function approvalBound(value: string): string {
+export function approvalBound(value: string): string {
   const clock = /T(\d{2}:\d{2})(:\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/iu.exec(value);
   if (!clock) {
     return approvalDate(value);
