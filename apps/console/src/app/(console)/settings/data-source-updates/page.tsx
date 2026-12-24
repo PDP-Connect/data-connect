@@ -11,6 +11,7 @@ import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { readAddSourceCatalog } from "../../sources/add/add-source-catalog-read.ts";
 import { getConnectorUpdateBatch } from "../../lib/connector-install-client.ts";
+import { downloadRefusalCopy } from "../../lib/connector-install-transient.ts";
 import { PackageTable } from "../packages/package-table.tsx";
 import { buildPackageRows, packagesCopy } from "../packages/package-rows-model.ts";
 import { requireAdminConsolePage } from "../admin-page-guard.ts";
@@ -40,6 +41,7 @@ export default async function DataSourcePackagesPage() {
     autoUpdateEnabled = read.autoUpdate?.enabled ?? null;
     rows = buildPackageRows({ ...read, formatDate: (iso) => personDate(iso, zone, language) });
     if (read.catalogUnavailableReason === "transient_busy") catalogNotice = packagesCopy.catalogBusy;
+    else if (read.catalogUnavailableReason && read.catalogUnavailableReason !== "registry_unreachable") catalogNotice = downloadRefusalCopy[read.catalogUnavailableReason];
     else if (read.catalogNotFresh || read.catalogUnavailableReason === "registry_unreachable") catalogNotice = packagesCopy.catalogUnavailable;
     else if (read.packageInventoryIncomplete) catalogNotice = packagesCopy.readFailed;
   }

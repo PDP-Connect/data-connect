@@ -53,6 +53,8 @@ const EXPECTED_CODE_TO_STATUS = {
   connection_run_active: 409,
   connection_tombstoned: 409,
   // A connector download the registry sent somewhere it may not go.
+  connector_download_address_refused: 502,
+  connector_download_proxy_sign_in: 502,
   connector_download_refused: 502,
   connector_in_use: 409,
   connector_source_identity_collision: 409,

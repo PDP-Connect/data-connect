@@ -19,6 +19,7 @@ import { ADD_RELEASE_CHANGED, UPDATE_RELEASE_CHANGED } from "../../../../../../r
 import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "../../../../../../reference-implementation/server/connector-install/source-identity-refusal.ts";
 import {
   ConnectorInstallContractError,
+  type ConnectorDownloadRefusal,
   type ConnectorInstallCatalogEntry,
   type ConnectorLocalSource,
   type ConnectorInstallSnapshot,
@@ -39,6 +40,7 @@ import {
 import { type ConnectorAutoUpdateView, parseConnectorAutoUpdate } from "./connector-auto-update-contract.ts";
 import { describeErrorText } from "./describe-error.ts";
 import {
+  downloadRefusalReason,
   isConnectorInstallRouteUnavailableError,
   isRegistryUnreachableCatalogError,
   isTransientConnectorInstallCatalogError,
@@ -56,6 +58,14 @@ import { verifyDashboardSession } from "./verify-session.ts";
 import { refErrorCode } from "./static-secret-refusal.ts";
 
 export class ConnectorDownloadError extends ResourceServerHttpError {}
+/** One of the server's download checks stopped the download. */
+export class ConnectorDownloadRefusedError extends ResourceServerHttpError {
+  readonly refusal: ConnectorDownloadRefusal;
+  constructor(path: string, status: number, body: string, refusal: ConnectorDownloadRefusal) {
+    super(path, status, body);
+    this.refusal = refusal;
+  }
+}
 export class ConnectorAddReleaseChangedError extends ResourceServerHttpError {}
 /** The server refused the update: the newest version is no longer the one the person saw. Nothing was installed. */
 export class ConnectorUpdateReleaseChangedError extends ResourceServerHttpError {}
@@ -108,6 +118,8 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
   if (!response.ok) {
     const body = await response.text();
     const message = describeErrorText(body, `connector install request failed (${response.status})`);
+    const refusal = downloadRefusalReason(refErrorCode(body));
+    if (refusal) throw new ConnectorDownloadRefusedError(path, response.status, message, refusal);
     if (path === ADD_INSTALL_PATH) {
       const code = refErrorCode(body);
       if (response.status === 503 && code === "registry_unreachable") {
@@ -217,7 +229,8 @@ async function readInstallCatalog(boundedCatalog: boolean, retryToken?: string, 
     };
   } catch (error) {
     // A busy or unreachable catalog does not hide services already on the server.
-    const catalogUnavailableReason = isTransientConnectorInstallCatalogError(error) ? "transient_busy"
+    const catalogUnavailableReason = error instanceof ConnectorDownloadRefusedError ? error.refusal
+      : isTransientConnectorInstallCatalogError(error) ? "transient_busy"
       : isRegistryUnreachableCatalogError(error) ? "registry_unreachable" : undefined;
     if (!catalogUnavailableReason) throw error;
     return { catalog: [], catalogNotFresh: { fetchedAt: null }, catalogUnavailableReason };

@@ -3,6 +3,7 @@
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { ConnectorInstallSnapshot, ConnectorUpdateFailure } from "../../lib/connector-install-contract.ts";
+import { downloadRefusalCopy } from "../../lib/connector-install-transient.ts";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import { autoUpdateFor, type ConnectorAutoUpdateView, type HeldUpdateView, isSkippedRelease, updateWaitsForPerson } from "../../lib/connector-auto-update-contract.ts";
 import { couldntInstallUpdate, skippedUpdateRow, updatedOn, UPDATE_NEEDS_REVIEW } from "../../lib/connector-auto-update-words.ts";
@@ -176,5 +177,8 @@ export const updateFailureDetails = {
     retry: false,
     checks: false,
   },
+  download_address_refused: { note: downloadRefusalCopy.download_address_refused, retry: true, checks: false },
+  download_proxy_sign_in: { note: downloadRefusalCopy.download_proxy_sign_in, retry: true, checks: false },
+  download_refused: { note: downloadRefusalCopy.download_refused, retry: false, checks: false },
   unknown: { note: "DataConnect couldn’t determine what went wrong.", retry: true, checks: true },
 } satisfies Record<ConnectorUpdateFailure, { note: string; retry: boolean; checks: boolean }>;

@@ -10,11 +10,12 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer as createHttpServer, type Server } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { type AddressInfo, connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before, beforeEach } from "node:test";
-import { installPinnedArtifact, isRegistryUnreachable } from "../server/connector-install/index.ts";
+import { installPinnedArtifact, isRegistryUnreachable, type PackageSource } from "../server/connector-install/index.ts";
 import { createRegistryFetch, environmentProxy, type RegistryFetchOptions } from "../server/connector-install/registry-fetch.ts";
 import { codeToStatus } from "../server/routes/ref-error-status.ts";
 import { closeHttpServer } from "./helpers/close-test-server.ts";
@@ -40,6 +41,7 @@ beforeEach(async () => {
   await registry.dropConnections();
   registry.requests.length = 0;
   registry.redirectBlobsTo(null);
+  registry.answerManifestsWith(null);
 });
 
 function guarded(options: RegistryFetchOptions = {}): typeof fetch {
@@ -63,6 +65,28 @@ async function install(fetchImpl: typeof fetch, publish: Parameters<TlsOciRegist
   const root = join(directory, `install-${installs}`);
   const result = await installPinnedArtifact(root, artifact.entry, AbortSignal.timeout(20_000), registry.source(fetchImpl));
   return { artifact, result, root };
+}
+
+/** The test registry with the installer core's own retries, as an install from the published registry has them. */
+function withProductionRetries(fetchImpl: typeof fetch): PackageSource {
+  const source = registry.source(fetchImpl);
+  const { retryOptions: _one, ...coreOptions } = source.coreOptions ?? {};
+  return { ...source, coreOptions };
+}
+
+async function assertNotInstalled(source: PackageSource, publish: Parameters<TlsOciRegistry["publish"]>[0], code: string, message: RegExp) {
+  const artifact = await registry.publish(publish);
+  installs += 1;
+  const root = join(directory, `install-${installs}`);
+  const started = Date.now();
+  await assert.rejects(installPinnedArtifact(root, artifact.entry, AbortSignal.timeout(20_000), source), (error: Error & { code?: string }) => {
+    assert.match(error.message, message);
+    assert.equal(error.code, code);
+    return true;
+  });
+  // No wait between attempts: a refusal is not retried.
+  assert.ok(Date.now() - started < 2000, `${Date.now() - started} ms`);
+  assert.equal(existsSync(root), false);
 }
 
 const storeRequests = () => registry.requests.filter((request) => request.path.startsWith("/store/"));
@@ -130,6 +154,8 @@ test("a redirect to a host outside the network policy is checked and never conne
     assert.equal(error.message, "Connector download refused: internal.test resolves to 10.0.0.7, which is not a public address.");
     assert.equal(isRegistryUnreachable(error), false);
     assert.equal(codeToStatus[String(error.code)], 502);
+    // Sent astray, which is not the same as the person's network pointing the registry somewhere private.
+    assert.equal(error.code, "connector_download_refused");
     return true;
   });
   assert.ok(lookups.includes("internal.test=10.0.0.7"), "the redirect target had its own check");
@@ -226,4 +252,115 @@ test("the proxy is used only when Node was told to use one, and not for exempt h
   for (const NO_PROXY of ["*", "ghcr.io", "example.org,.ghcr.io"]) {
     assert.equal(environmentProxy(url, { ...proxy, NODE_USE_ENV_PROXY: "1", NO_PROXY }, []), null, NO_PROXY);
   }
+});
+
+test("a refusal ends the install, although a later answer for the same name would be accepted", async () => {
+  answers["registry.test"] = ["10.0.0.7", LOOPBACK];
+
+  await assertNotInstalled(
+    withProductionRetries(guarded()), {}, "connector_download_address_refused", /registry\.test resolves to 10\.0\.0\.7/
+  );
+  assert.deepEqual(lookups, ["registry.test=10.0.0.7"], "one attempt");
+  assert.deepEqual(registry.requests, []);
+});
+
+test("a refused signature candidate refuses the install although another signature verifies", async () => {
+  const artifact = await registry.publish({ secondSignature: true });
+  registry.redirectBlobsTo((digest) =>
+    digest === artifact.firstSignatureDigest
+      ? `https://internal.test:${registry.port}/store/${digest}`
+      : `${registry.cdnOrigin}/store/${digest}`
+  );
+  answers["internal.test"] = ["10.0.0.7"];
+
+  await assertNotInstalled(
+    withProductionRetries(guarded()), { secondSignature: true }, "connector_download_refused", /internal\.test resolves to 10\.0\.0\.7/
+  );
+  assert.ok(lookups.includes("internal.test=10.0.0.7"));
+});
+
+test("a registry that writes the refusal's words in its own error is an ordinary failure", async () => {
+  registry.answerManifestsWith("Connector download refused: the registry says so.;");
+
+  await assert.rejects(install(guarded()), (error: Error & { code?: string }) => {
+    assert.match(error.message, /the registry says so/);
+    assert.notEqual(error.name, "ConnectorDownloadRefused");
+    assert.equal(error.code?.startsWith("connector_download"), undefined);
+    return true;
+  });
+});
+
+/** A forward proxy, HTTPS unless `secure` is false; `onConnect` decides what a CONNECT request gets. */
+async function proxyWith(onConnect: (socket: Socket) => void, { secure = true } = {}) {
+  const names: (string | false | undefined)[] = [];
+  const sockets = new Set<Socket>();
+  const proxy = secure ? createHttpsServer(registry.certificate) : createHttpServer();
+  proxy.on("secureConnection", (socket) => names.push((socket as unknown as { servername?: string | false }).servername));
+  proxy.on("connect", (_request, socket) => {
+    sockets.add(socket as Socket);
+    socket.on("error", () => undefined);
+    onConnect(socket as Socket);
+  });
+  await new Promise<void>((done) => proxy.listen(0, "localhost", done));
+  return {
+    async close() {
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+      await closeHttpServer(proxy);
+    },
+    names,
+    url: new URL(`${secure ? "https" : "http"}://localhost:${(proxy.address() as AddressInfo).port}`),
+  };
+}
+
+const manifestUrl = () => `https://${registry.authority}/v2/x/manifests/latest`;
+
+test("an HTTPS proxy is asked for by its own name, and its 407 says it needs a sign-in", async () => {
+  const proxy = await proxyWith((socket) => socket.end("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n"));
+  try {
+    await assert.rejects(guarded({ proxyFor: () => proxy.url })(manifestUrl()), (error: Error & { code?: string }) => {
+      assert.equal(error.code, "connector_download_proxy_sign_in");
+      assert.equal(isRegistryUnreachable(error), false);
+      return true;
+    });
+    assert.deepEqual(proxy.names, ["localhost"]);
+  } finally {
+    await proxy.close();
+  }
+});
+
+test("a proxy that opens a tunnel and then says nothing is given up on", async () => {
+  const proxy = await proxyWith((socket) => socket.write("HTTP/1.1 200 Connection Established\r\n\r\n"), {
+    secure: false,
+  });
+  try {
+    const started = Date.now();
+    await assert.rejects(
+      guarded({ proxyFor: () => proxy.url, proxyWaitMs: 300 })(manifestUrl(), { signal: AbortSignal.timeout(4000) }),
+      (error: Error) => /did not complete/.test(String((error.cause as Error | undefined)?.message))
+    );
+    assert.ok(Date.now() - started < 2000, `${Date.now() - started} ms`);
+  } finally {
+    await proxy.close();
+  }
+});
+
+test("abandoning a download closes the tunnel it was opening", { timeout: 5_000 }, async (t) => {
+  let closed: (() => void) | undefined;
+  const tunnelClosed = new Promise<void>((done) => {
+    closed = done;
+  });
+  const controller = new AbortController();
+  const proxy = await proxyWith((socket) => {
+    // A plain proxy socket hears the other side hang up as "end".
+    socket.once("end", () => closed?.());
+    socket.once("close", () => closed?.());
+    // The first bytes through the tunnel are the TLS greeting: abandon the download mid-handshake.
+    socket.once("data", () => controller.abort());
+    socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+  }, { secure: false });
+  t.after(() => proxy.close());
+  await assert.rejects(guarded({ proxyFor: () => proxy.url })(manifestUrl(), { signal: controller.signal }));
+  await tunnelClosed;
 });

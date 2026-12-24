@@ -19,7 +19,10 @@
 
 export type ConnectorInstallTier = "supported" | "preview" | "development";
 
-export type ConnectorUpdateFailure = "registry" | "server" | "busy" | "verification" | "no_target" | "not_installed" | "release_changed" | "source_identity" | "source_collision" | "unknown";
+/** A download one of the server's checks stopped; the person's remedy differs for each. */
+export type ConnectorDownloadRefusal = "download_address_refused" | "download_proxy_sign_in" | "download_refused";
+
+export type ConnectorUpdateFailure = ConnectorDownloadRefusal | "registry" | "server" | "busy" | "verification" | "no_target" | "not_installed" | "release_changed" | "source_identity" | "source_collision" | "unknown";
 
 export type ConnectorUpdateResult =
   | { ok: true; version: string }
@@ -118,7 +121,7 @@ export interface ConnectorInstallSnapshot {
   readonly catalogLoading?: true;
   /** Set when the list is the server's kept copy, not a fresh fetch. */
   readonly catalogNotFresh?: { readonly fetchedAt: string | null };
-  readonly catalogUnavailableReason?: "transient_busy" | "registry_unreachable";
+  readonly catalogUnavailableReason?: "transient_busy" | "registry_unreachable" | ConnectorDownloadRefusal;
   readonly localSources?: readonly ConnectorLocalSource[];
   /** Catalog and status entries that failed validation and were left out. */
   readonly skippedEntries?: number;
@@ -356,6 +359,7 @@ function readBatchFailure(value: unknown): ConnectorUpdateBatchFailure {
     case "registry": case "server": case "busy": case "verification": case "no_target": case "not_installed":
     case "release_changed": case "source_identity": case "source_collision": case "interrupted":
     case "not_started": case "not_allowed": case "sync_running": case "timeout":
+    case "download_address_refused": case "download_proxy_sign_in": case "download_refused":
       return value;
     default: return "unknown";
   }

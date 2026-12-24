@@ -11,9 +11,11 @@
  * The only credential on them is the anonymous pull token the registry itself issued during the same download.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import http from "node:http";
 import https from "node:https";
-import { isIPv6 } from "node:net";
+import { isIP, isIPv6 } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import tls from "node:tls";
 import { buildConnector } from "undici";
 import {
@@ -32,23 +34,69 @@ const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
 const DIGEST_REQUEST = /\/(?:blobs|manifests)\/sha256:[0-9a-f]{64}$/;
 const CREDENTIAL_HEADERS = ["authorization", "cookie", "proxy-authorization"];
 const LIST_SEPARATOR = /[\s,]+/;
-const REFUSAL = /Connector download refused: (.*?)\.(?=$|;)/;
+const IPV6_BRACKETS = /^\[|\]$/g;
+
+/** What the person can do about a refusal differs, so each of these has its own code. */
+export type DownloadRefusalCode =
+  /** The registry's own name resolves to an address that is not public: the network the person is on. */
+  | "connector_download_address_refused"
+  | "connector_download_proxy_sign_in"
+  /** The download was sent somewhere it may not go. */
+  | "connector_download_refused";
 
 export class ConnectorDownloadRefused extends Error {
-  readonly code = "connector_download_refused";
-  constructor(what: string) {
+  readonly code: DownloadRefusalCode;
+  constructor(what: string, code: DownloadRefusalCode = "connector_download_refused") {
     super(`Connector download refused: ${what}.`);
     this.name = "ConnectorDownloadRefused";
+    this.code = code;
   }
 }
 
+const PROXY_SIGN_IN = "the configured proxy needs a sign-in, and no stored sign-in is sent while downloading a connector";
+
 /**
- * The installer core keeps a failed request's words but not its error, and reports it as a registry it could not
- * reach. A refusal is recognised by its words and restored, so it is never shown as "you are offline".
+ * The requests of one operation: reading the list, or checking and installing one package. Core refuses a declaration
+ * whole when any check fails, so the first refusal ends the operation. Every later request fails with it, the installer
+ * core's waits between attempts are cut, and `run` throws it even where the core went on and reported success.
  */
-export function throwDownloadRefusal(error: unknown): never {
-  const refused = error instanceof Error ? REFUSAL.exec(error.message)?.[1] : undefined;
-  throw refused ? new ConnectorDownloadRefused(refused) : error;
+export function downloadOperation(baseFetch: typeof fetch) {
+  let refused: ConnectorDownloadRefused | undefined;
+  const throwIfRefused = () => {
+    if (refused) {
+      throw refused;
+    }
+  };
+  const operationFetch: typeof fetch = async (input, init) => {
+    throwIfRefused();
+    try {
+      return await baseFetch(input, init);
+    } catch (error) {
+      if (error instanceof ConnectorDownloadRefused) {
+        refused ??= error;
+      }
+      throw refused ?? error;
+    }
+  };
+  return {
+    fetch: operationFetch,
+    /** Passed to the installer core, whose retry loop waits through this. */
+    retryOptions: {
+      sleep: async (milliseconds: number) => {
+        throwIfRefused();
+        await delay(milliseconds);
+      },
+    },
+    async run<T>(work: () => Promise<T>): Promise<T> {
+      try {
+        const result = await work();
+        throwIfRefused();
+        return result;
+      } catch (error) {
+        throw refused ?? error;
+      }
+    },
+  };
 }
 
 export interface RegistryFetchOptions {
@@ -56,6 +104,8 @@ export interface RegistryFetchOptions {
   readonly tls?: tls.ConnectionOptions;
   readonly isAllowedAddress?: (address: string) => boolean;
   readonly proxyFor?: (url: URL) => URL | null;
+  /** How long a forward proxy has to open a tunnel, and then the TLS handshake through it has again. */
+  readonly proxyWaitMs?: number;
   readonly resolveDns?: DnsLookupAll;
 }
 
@@ -85,28 +135,59 @@ export function environmentProxy(
   return isExempt ? null : new URL(value);
 }
 
+/** The signal of the request a connection is being opened for, so that abandoning it also closes a half-made tunnel. */
+const dialingFor = new AsyncLocalStorage<AbortSignal>();
+
 /**
  * Dial through a forward proxy by asking it for the checked address, not the host name, so the proxy cannot choose
- * where the connection goes. TLS still authenticates the host name.
+ * where the connection goes. TLS still authenticates the host name, and an HTTPS proxy its own name.
  */
-function tunnelThrough(proxy: URL, tlsOptions: tls.ConnectionOptions): ReturnType<typeof buildConnector> {
+function tunnelThrough(proxy: URL, tlsOptions: tls.ConnectionOptions, waitMs: number): ReturnType<typeof buildConnector> {
+  const proxyHost = proxy.hostname.replace(IPV6_BRACKETS, "");
+  const secureProxy = proxy.protocol === "https:";
   return (options, callback) => {
     const port = options.port || "443";
     const authority = `${isIPv6(options.hostname) ? `[${options.hostname}]` : options.hostname}:${port}`;
-    const request = (proxy.protocol === "https:" ? https : http).request({
+    const signal = dialingFor.getStore();
+    const request = (secureProxy ? https : http).request({
       // Not the global agent: with the environment switch on, that one would proxy this request again.
       agent: false,
+      // Without this, Node takes the proxy's server name from the Host header, which names the destination.
+      ...(secureProxy ? { ...(tlsOptions.ca ? { ca: tlsOptions.ca } : {}), servername: isIP(proxyHost) ? "" : proxyHost } : {}),
       headers: { host: authority },
-      host: proxy.hostname,
+      host: proxyHost,
       method: "CONNECT",
       path: authority,
-      port: proxy.port || (proxy.protocol === "https:" ? 443 : 80),
-      timeout: PROXY_WAIT_MS,
+      port: proxy.port || (secureProxy ? 443 : 80),
     });
+    let opening: { destroy: (error?: Error) => void } = request;
+    const abandon = (why: string) => opening.destroy(new Error(why));
+    let timer = setTimeout(abandon, waitMs, "The proxy did not answer.");
+    const onAbort = () => abandon("The download was abandoned.");
+    signal?.addEventListener("abort", onAbort, { once: true });
+    let settled = false;
+    const settle = (error: Error | null, socket: tls.TLSSocket | null) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      if (error) {
+        callback(error, null);
+      } else {
+        callback(null, socket as tls.TLSSocket);
+      }
+    };
     request.once("connect", (response, socket) => {
       if (response.statusCode !== 200) {
         socket.destroy();
-        callback(new Error(`The proxy answered ${response.statusCode} to a connection request.`), null);
+        settle(
+          response.statusCode === 407
+            ? new ConnectorDownloadRefused(PROXY_SIGN_IN, "connector_download_proxy_sign_in")
+            : new Error(`The proxy answered ${response.statusCode} to a connection request.`),
+          null
+        );
         return;
       }
       const secured = tls.connect({
@@ -115,15 +196,20 @@ function tunnelThrough(proxy: URL, tlsOptions: tls.ConnectionOptions): ReturnTyp
         ...(options.servername ? { servername: options.servername } : {}),
         socket,
       });
-      const fail = (error: Error) => callback(error, null);
+      opening = secured;
+      clearTimeout(timer);
+      timer = setTimeout(abandon, waitMs, "The connection through the proxy did not complete.");
+      const fail = (error: Error) => {
+        socket.destroy();
+        settle(error, null);
+      };
       secured.once("error", fail);
       secured.once("secureConnect", () => {
         secured.removeListener("error", fail);
-        callback(null, secured);
+        settle(null, secured);
       });
     });
-    request.once("timeout", () => request.destroy(new Error("The proxy did not answer.")));
-    request.once("error", (error) => callback(error, null));
+    request.once("error", (error) => settle(error, null));
     request.end();
   };
 }
@@ -132,10 +218,11 @@ export function createRegistryFetch({
   tls: tlsOptions,
   isAllowedAddress = isGlobalUnicastAddress,
   proxyFor = environmentProxy,
+  proxyWaitMs = PROXY_WAIT_MS,
   resolveDns,
 }: RegistryFetchOptions = {}): typeof fetch {
   const checkedAddresses = async (hostname: string): Promise<string[]> => {
-    const name = hostname.replace(/^\[|\]$/g, "");
+    const name = hostname.replace(IPV6_BRACKETS, "");
     const resolved = await resolveAllowedAddresses(name, {
       ...(resolveDns ? { dnsLookupImpl: resolveDns } : {}),
       isGlobalUnicastAddressImpl: isAllowedAddress,
@@ -146,7 +233,10 @@ export function createRegistryFetch({
       return resolved.addresses.sort((left, right) => Number(isIPv6(left)) - Number(isIPv6(right)));
     }
     if (resolved.kind === "forbidden_address") {
-      throw new ConnectorDownloadRefused(`${name} resolves to ${resolved.address}, which is not a public address`);
+      throw new ConnectorDownloadRefused(
+        `${name} resolves to ${resolved.address}, which is not a public address`,
+        "connector_download_address_refused"
+      );
     }
     if (resolved.kind === "too_many_addresses") {
       throw new ConnectorDownloadRefused(`${name} resolves to ${resolved.count} addresses, too many to check`);
@@ -161,7 +251,7 @@ export function createRegistryFetch({
     if (!dispatcher) {
       let dial: ReturnType<typeof buildConnector> | undefined;
       if (proxy) {
-        dial = tunnelThrough(proxy, tlsOptions ?? {});
+        dial = tunnelThrough(proxy, tlsOptions ?? {}, proxyWaitMs);
       } else if (tlsOptions) {
         dial = buildConnector(tlsOptions as buildConnector.BuildOptions);
       }
@@ -181,18 +271,13 @@ export function createRegistryFetch({
     }
     const proxy = proxyFor(url);
     if (proxy?.username || proxy?.password) {
-      throw new ConnectorDownloadRefused(
-        "the configured proxy needs a sign-in, and no stored sign-in is sent while downloading a connector"
-      );
+      throw new ConnectorDownloadRefused(PROXY_SIGN_IN, "connector_download_proxy_sign_in");
     }
     try {
-      return await fetch(url, {
-        credentials: "omit",
-        dispatcher: dispatcherThrough(proxy),
-        headers,
-        redirect: "manual",
-        signal,
-      } as unknown as RequestInit);
+      const dispatcher = dispatcherThrough(proxy);
+      return await dialingFor.run(signal, () =>
+        fetch(url, { credentials: "omit", dispatcher, headers, redirect: "manual", signal } as unknown as RequestInit)
+      );
     } catch (error) {
       // `fetch` wraps what the connector threw; the refusal's own words are the ones to report.
       const cause = (error as Error).cause;
@@ -209,7 +294,13 @@ export function createRegistryFetch({
     const requested = new URL(request.url);
     let url = requested;
     for (let redirects = 0; ; redirects += 1) {
-      const response = await sendOnce(url, headers, request.signal);
+      const response = await sendOnce(url, headers, request.signal).catch((error: unknown) => {
+        // A redirect target that is not public is the download being sent astray, not the person's network.
+        if (redirects > 0 && error instanceof ConnectorDownloadRefused && error.code === "connector_download_address_refused") {
+          throw new ConnectorDownloadRefused(error.message.slice("Connector download refused: ".length, -1));
+        }
+        throw error;
+      });
       if (request.redirect === "manual" || !REDIRECT_STATUS.has(response.status)) {
         return response;
       }

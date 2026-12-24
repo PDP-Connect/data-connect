@@ -96,3 +96,16 @@ test("a row that Update all skipped for a running sync says so and offers anothe
     failing.clear();
   }
 });
+
+test("a row that Update all could not download because of the network says what was refused", async () => {
+  asked.length = 0;
+  failing.set("chase", "download_address_refused");
+  try {
+    await mounted(async (container) => {
+      await press(container, "Update all");
+      assert.match(container.textContent ?? "", /your network points ghcr\.io to an address that isn’t public/u);
+    });
+  } finally {
+    failing.clear();
+  }
+});

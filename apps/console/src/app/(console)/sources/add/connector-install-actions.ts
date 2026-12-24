@@ -9,6 +9,7 @@ import {
   addConnectorLocalSource,
   ConnectorAddReleaseChangedError,
   ConnectorDownloadError,
+  ConnectorDownloadRefusedError,
   ConnectorUpdateReleaseChangedError,
   ConnectorUpdateSourceCollisionError,
   ConnectorUpdateSourceIdentityError,
@@ -23,7 +24,7 @@ import {
   uninstallConnector,
 } from "../../lib/connector-install-client.ts";
 import type { ConnectorUpdateBatch, ConnectorUpdateBatchTarget, ConnectorUpdateResult } from "../../lib/connector-install-contract.ts";
-import { connectorUpdateFailure } from "../../lib/connector-install-transient.ts";
+import { connectorUpdateFailure, downloadRefusalCopy } from "../../lib/connector-install-transient.ts";
 import { ResourceServerHttpError } from "../../lib/owner-token.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { installFailureCopy } from "./connect-copy.ts";
@@ -37,7 +38,7 @@ function actionMessage(err: unknown): string {
 export async function installConnectorAction(
   connectorId: string,
   digest: string
-): Promise<ConnectorInstallActionResult | { diskSpace?: true; downloadFailed?: true; releaseChanged?: true; message: string; ok: false }> {
+): Promise<ConnectorInstallActionResult | { diskSpace?: true; downloadFailed?: true; refused?: true; releaseChanged?: true; message: string; ok: false }> {
   await requireDashboardAccess("/data-sources/add");
   const normalizedConnectorId = connectorId.trim();
   const normalizedDigest = digest.trim();
@@ -60,6 +61,9 @@ export async function installConnectorAction(
     }
     if (/ENOSPC|no space left on device/i.test(actionMessage(err))) {
       return { diskSpace: true, message: installFailureCopy.diskSpace, ok: false };
+    }
+    if (err instanceof ConnectorDownloadRefusedError) {
+      return { message: downloadRefusalCopy[err.refusal], ok: false, refused: true };
     }
     if (err instanceof ConnectorDownloadError) {
       return { downloadFailed: true, message: installFailureCopy.download, ok: false };

@@ -9,6 +9,7 @@ import test from "node:test";
 import {
   ConnectorUpdateReleaseChangedError, createConnectorInstallService, createFileConnectorInstallStore, type ConnectorCatalogEntry,
 } from "../server/connector-install/index.ts";
+import { ConnectorDownloadRefused } from "../server/connector-install/registry-fetch.ts";
 
 const entry: ConnectorCatalogEntry = {
   bindings: { browser: "optional" }, config_digest: `sha256:${"b".repeat(64)}`,
@@ -182,6 +183,29 @@ test("a named update judges the shown release and the current-release rule from 
       },
     );
     assert.equal(reads, 2, "the lock read the catalog once");
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("a refused connection to the registry serves the kept catalog, and without one says what was refused", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-catalog-refused-"));
+  const refusal = new ConnectorDownloadRefused("ghcr.io resolves to 10.0.0.7", "connector_download_address_refused");
+  let refuse = true;
+  const service = createConnectorInstallService({
+    catalogTtlMs: 0,
+    catalogLoader: async () => {
+      if (refuse) throw refusal;
+      return [entry];
+    },
+    dataDir, registerManifest: async () => undefined, store: createFileConnectorInstallStore(dataDir),
+  });
+  try {
+    await assert.rejects(service.catalogView!(), (error) => error === refusal);
+    refuse = false;
+    const good = await service.catalogView!();
+    refuse = true;
+    assert.deepEqual(await service.catalogView!(), { ...good, fresh: false });
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }
