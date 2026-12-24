@@ -107,7 +107,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     send({ type: "RECORD", stream: "items", key: "item-" + n, data: { id: "item-" + n }, emitted_at: "2026-01-01T00:00:00.000Z" });
   }
   if (turn === "hang") {
-    appendFileSync(${JSON.stringify(hungPath)}, String(process.pid));
+    appendFileSync(${JSON.stringify(hungPath)}, process.pid + "\\n");
     return void setInterval(() => {}, 1000);
   }
   send({ type: "STATE", stream: "items", cursor: { next: turn === "stuck" ? from : to } });
@@ -134,11 +134,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 			? readFileSync(readsPath, "utf8").trim().split("\n")
 			: [];
 	// Closing DataConnect in this test leaves the test process, and so the connector process, alive.
-	const endHung = () =>
-		existsSync(hungPath) &&
-		process.kill(Number(readFileSync(hungPath, "utf8")), "SIGKILL");
+	const endHung = () => {
+		const pids = existsSync(hungPath) ? readFileSync(hungPath, "utf8") : "";
+		for (const pid of pids.split("\n").filter(Boolean)) {
+			process.kill(Number(pid), "SIGKILL");
+		}
+	};
 	return {
-		endHung: () => void endHung(),
+		endHung,
 		path,
 		reads: () => readLines().map((line) => JSON.parse(line) as number[]),
 	};
@@ -416,4 +419,39 @@ test("a run that was told to slow down starts no early part, though it says more
 	await source.runsAfter(DAY);
 	await source.runsAfter(PAUSE);
 	assert.deepEqual(source.reads(), [0, 1, 2].map(part), "then it goes on");
+});
+
+test("a part that takes DataConnect down with it is not started early again after the second time, and the daily check does not hurry either", async (t) => {
+	const source = await install(t, "takes-it-down", {
+		2: "hang",
+		3: "hang",
+		4: "hang",
+	});
+	/** A run starts, and DataConnect goes down under it and opens again. */
+	const goesDown = async (nth: number) => {
+		await until(`run ${nth}`, () => source.reads().length === nth, source.tick);
+		await source.restart();
+	};
+	await source.connect();
+	t.mock.timers.tick(PAUSE);
+	await goesDown(2);
+	await source.quietFor(PAUSE - MIN, PAUSE - MIN);
+	t.mock.timers.tick(MIN);
+	await goesDown(3);
+	await source.quietFor(6 * PAUSE);
+	assert.equal(await source.page(), "continuing");
+
+	t.mock.timers.tick(DAY);
+	await goesDown(4);
+	await source.quietFor(6 * PAUSE);
+
+	await source.runsAfter(DAY);
+	await source.runsAfter(PAUSE, 3);
+	assert.deepEqual(
+		source.reads(),
+		[0, 1, 1, 1, 1, 2, 3, 4].map(part),
+		"one good run, and the import goes on by itself",
+	);
+	assert.equal(source.saved(), TOTAL);
+	assert.equal(await source.page(), null);
 });

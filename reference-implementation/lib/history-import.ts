@@ -36,6 +36,11 @@ export interface HistoryImportRun {
 }
 
 export interface HistoryImport {
+	/**
+	 * DataConnect went down under this source's last runs, so the runs themselves may be the cause. No part starts early,
+	 * and the schedule counts from the last of them, until a run ends by itself.
+	 */
+	readonly cutShortAgain: boolean;
 	/** When the newest finished run of any kind ended (ms since the epoch). */
 	readonly endedAt: number;
 	/** The newest finished run only fetched left-over details. */
@@ -58,6 +63,8 @@ export const HISTORY_SAME_POSITION_RUNS = 3;
  * limit above because a real history can hold a long empty or already stored stretch.
  */
 export const HISTORY_NOTHING_NEW_RUNS = 10;
+/** Runs in a row cut short by a restart before the schedule sets the pace: one is chance, a second may be the cause. */
+export const HISTORY_CUT_SHORT_RUNS = 2;
 /** The tries one run may take, each its own row: the scheduler's default of two retries. */
 const TRIES_PER_RUN = 3;
 /**
@@ -151,7 +158,8 @@ function noneOfTheLast(
  * The import a source's newest runs describe, or null when none is under way: nothing is left, or the newest run
  * failed or was stopped by a person, and then its own words and the schedule's back-off apply.
  *
- * Runs DataConnect cut short by closing say nothing about the source and are passed over.
+ * Runs DataConnect cut short by closing say nothing about how far the history has come and are passed over; two in a
+ * row only slow the pace (`cutShortAgain`).
  */
 export function historyImport(
 	runs: readonly HistoryImportRun[],
@@ -161,14 +169,29 @@ export function historyImport(
 	);
 	const newest = finished[0];
 	const endedAt = Date.parse(newest?.completedAt ?? "");
-	const whole = finished.filter((run) => !cutShort(run));
-	if (
-		!newest ||
-		!Number.isFinite(endedAt) ||
-		whole[0]?.status !== "succeeded"
-	) {
+	if (!newest || !Number.isFinite(endedAt)) {
 		return null;
 	}
+	const whole = finished.filter((run) => !cutShort(run));
+	const running = runs.some((run) => run.status === "running");
+	if (whole.length === 0 && finished.length >= HISTORY_IMPORT_ROWS) {
+		// The crashes fill all that was read, and what was waiting before them is out of sight. Null would let the
+		// schedule start the next run at once.
+		return {
+			cutShortAgain: true,
+			endedAt,
+			lastWasRecovery: false,
+			running,
+			slowedDown: false,
+			state: "stopped",
+		};
+	}
+	if (whole[0]?.status !== "succeeded") {
+		return null;
+	}
+	// A run that only fetched left-over details ending well does not show that the next part will.
+	const forward = finished.filter((run) => cutShort(run) || !run.recoveryOnly);
+	const cutShortInARow = forward.findIndex((run) => !cutShort(run));
 	const parts: HistoryContinuationFact[] = [];
 	for (const run of whole) {
 		if (run.recoveryOnly) {
@@ -199,9 +222,10 @@ export function historyImport(
 			(part) => part.moved && part.applied !== 0,
 		);
 	return {
+		cutShortAgain: cutShortInARow >= HISTORY_CUT_SHORT_RUNS,
 		endedAt,
 		lastWasRecovery: newest.recoveryOnly,
-		running: runs.some((run) => run.status === "running"),
+		running,
 		slowedDown: latest.slowedDown,
 		state: stopped ? "stopped" : "continuing",
 	};

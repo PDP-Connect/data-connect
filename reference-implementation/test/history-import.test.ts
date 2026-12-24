@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+	HISTORY_CUT_SHORT_RUNS,
 	HISTORY_DEFAULT_PAUSE_MS,
 	HISTORY_IMPORT_ROWS,
 	HISTORY_NOTHING_NEW_RUNS,
@@ -86,12 +87,14 @@ test("a run going now is reported and does not hide the import", () => {
 	assert.deepEqual([found?.state, found?.running], ["continuing", true]);
 });
 
-test("a run DataConnect cut short by closing counts for nothing, however often it happens", () => {
-	const cut = {
-		continuation: null,
-		status: "failed",
-		terminalReason: "controller_restarted",
-	};
+/** A run DataConnect went down under. */
+const cut = {
+	continuation: null,
+	status: "failed",
+	terminalReason: "controller_restarted",
+};
+
+test("a run DataConnect cut short by closing is no sign of too little progress, however often it happens", () => {
 	assert.equal(state(run(cut), run()), "continuing");
 	assert.equal(
 		state(run({ continuation: null, status: "abandoned" }), run()),
@@ -106,6 +109,33 @@ test("a run DataConnect cut short by closing counts for nothing, however often i
 		state(run(cut), complete),
 		null,
 		"nothing was waiting before it",
+	);
+});
+
+test("a second run cut short in a row sets the schedule's pace, and a run that ends by itself clears it", () => {
+	const again = (...runs: HistoryImportRun[]) =>
+		historyImport(runs)?.cutShortAgain;
+	const died = run({ continuation: null, status: "abandoned" });
+	assert.equal(again(run(cut), run()), false);
+	assert.equal(HISTORY_CUT_SHORT_RUNS, 2);
+	assert.equal(again(run(cut), died, run()), true);
+	assert.equal(again(run(), run(cut), died, run()), false);
+	assert.equal(again(run(cut), run(), run(cut), run()), false, "not in a row");
+	assert.equal(
+		again(details, run(cut), details, run(cut), run()),
+		true,
+		"a run for left-over details says nothing about the part",
+	);
+	const all = historyImport(times(HISTORY_IMPORT_ROWS, cut));
+	assert.deepEqual(
+		[all?.cutShortAgain, all?.state],
+		[true, "stopped"],
+		"nothing else in sight",
+	);
+	assert.equal(
+		historyImport(times(2, cut)),
+		null,
+		"no history is known to be waiting",
 	);
 });
 
@@ -346,6 +376,28 @@ test("a part that was told to slow down is followed at the next scheduled check,
 		"only the newest part decides",
 	);
 	assert.equal((await dispatch(DAY, {}, [slowed])).eligible, true);
+});
+
+test("after two runs cut short the schedule sets the pace, counted from the last of them", async () => {
+	const went = (ago: number, over: Partial<HistoryImportRun> = {}) =>
+		run({ completedAt: new Date(NOW - ago).toISOString(), ...over });
+	const good = went(3 * DAY);
+	// The last run that ended by itself is three days old, so the daily check is long due.
+	const eligible = async (...runs: HistoryImportRun[]) =>
+		(await dispatch(3 * DAY, {}, runs)).eligible;
+	assert.equal(await eligible(went(MIN, cut), good), true, "one is chance");
+	const twice = [went(DAY - MIN, cut), went(DAY, cut), good];
+	assert.equal(await eligible(...twice), false);
+	assert.equal(
+		await eligible(went(DAY, cut), went(DAY + MIN, cut), good),
+		true,
+		"a day after the last one",
+	);
+	assert.equal(
+		await eligible(...times(HISTORY_IMPORT_ROWS, { ...cut, completedAt: went(MIN).completedAt })),
+		false,
+		"nor when nothing but such runs is in sight",
+	);
 });
 
 test("a source that is likely to need a person gets no early start, whatever else it says", async () => {
