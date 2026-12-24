@@ -3013,8 +3013,8 @@ CREATE TABLE IF NOT EXISTS manifest_write_violations (
 -- record-index-dirty-store.ts). Cleared (dirty=0) only after a reconcile
 -- pass proves the lexical+semantic drift-checks for this scope both report
 -- in-sync. A present dirty=1 row is a hint to re-check, not proof of actual
--- drift -- the existing exact-comparison drift-checks (search.ts
--- backfillLexicalStream, search-semantic.ts semanticBackfillIndexIsInSync)
+-- drift -- the passes themselves (search.ts backfillLexicalStream,
+-- search-semantic.ts updateSemanticIndexForStream)
 -- remain the source of truth for whether a rebuild is actually needed.
 -- attempts/next_attempt_at implement backoff-based starvation avoidance: a
 -- scope that fails reconcile repeatedly must not occupy the front of the
@@ -7504,6 +7504,8 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   // still correctly fails its clear CAS if a mark landed in between. It must
   // exist before the park-flag step below, which updates it.
   addColumnIfMissing(raw, "search_index_dirty", "revision", "INTEGER NOT NULL DEFAULT 0");
+  // The revision of the newest mark that asked for a full check.
+  addColumnIfMissing(raw, "search_index_dirty", "full_check_revision", "INTEGER NOT NULL DEFAULT 0");
   raw.transaction(() => {
     if (addColumnIfMissing(raw, "search_index_dirty", "needs_full_check", "INTEGER NOT NULL DEFAULT 0")) {
       raw.exec("UPDATE search_index_dirty SET needs_full_check = 1 WHERE dirty <> 0");
@@ -7763,6 +7765,23 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
   //       reference-connector-instances/spec.md
   addColumnIfMissing(raw, "grants", "trust_signal_json", "TEXT");
   addColumnIfMissing(raw, "lexical_search_meta", "indexed_through_version", "INTEGER");
+  // How far the index by meaning is (see the PostgreSQL schema). NULL: read all records again.
+  addColumnIfMissing(raw, "semantic_search_meta", "indexed_through_version", "INTEGER");
+  addColumnIfMissing(raw, "semantic_search_meta", "indexed_identity", "TEXT");
+  addColumnIfMissing(raw, "semantic_search_meta", "full_check_revision", "INTEGER");
+  addColumnIfMissing(raw, "semantic_search_backfill_progress", "indexed_through_version", "INTEGER");
+  addColumnIfMissing(raw, "semantic_search_backfill_progress", "indexed_identity", "TEXT");
+  addColumnIfMissing(raw, "semantic_search_backfill_progress", "cursor_key", "TEXT");
+  addColumnIfMissing(raw, "semantic_search_backfill_progress", "full_check_revision", "INTEGER");
+  // A reset ends the stream's version sequence, so its positions go in the same transaction: a stop before the
+  // reset has cleared the index too would else leave a position that the new records can pass.
+  raw.exec(`
+    CREATE TRIGGER IF NOT EXISTS semantic_search_position_reset AFTER DELETE ON version_counter
+    BEGIN
+      DELETE FROM semantic_search_meta WHERE connector_instance_id = OLD.connector_instance_id AND stream = OLD.stream;
+      DELETE FROM semantic_search_backfill_progress WHERE connector_instance_id = OLD.connector_instance_id AND stream = OLD.stream;
+    END;
+  `);
   addColumnIfMissing(raw, "spine_events", "connector_instance_id", "TEXT");
   // Terminal provenance is source-bound, not projection-bound. This trigger
   // shares SQLite's single-writer ordering with registry mutation. It accepts

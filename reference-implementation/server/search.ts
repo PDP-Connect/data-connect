@@ -972,6 +972,7 @@ async function rebuildLexicalFetchRecordsPage(
           resolvedConnectorInstanceId,
           stream,
           after.version,
+          after.version,
           after.recordKey,
           after.version,
           after.recordKey,

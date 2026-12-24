@@ -4293,6 +4293,12 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
 
       ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS verified_through_version BIGINT;
       ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS verified_dirty_revision BIGINT;
+      -- The entries of every record up to this version are right for
+      -- indexed_identity (fields, model, storage). NULL: read all records again.
+      ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS indexed_through_version BIGINT;
+      ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS indexed_identity TEXT;
+      -- The full check (search_index_dirty.full_check_revision) that the last full pass answered.
+      ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS full_check_revision BIGINT;
 
       -- Known canonical scope keys invalidate just their stream. Unknown or
       -- malformed spellings invalidate the whole instance, as full proof does.
@@ -4318,26 +4324,41 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       END;
       $$ LANGUAGE plpgsql IMMUTABLE STRICT;
 
+      -- Entries changed by anything but the server's own index writers: saved
+      -- positions no longer hold, so the next pass reads all records again.
+      -- The server's writers say so with pdpp.semantic_index_writer.
       CREATE OR REPLACE FUNCTION pdpp_invalidate_semantic_proof() RETURNS trigger AS $$
+      DECLARE
+        changed RECORD;
       BEGIN
-        IF TG_OP = 'INSERT' THEN
-          UPDATE semantic_search_meta m SET verified_through_version = NULL, verified_dirty_revision = NULL
-           FROM (SELECT DISTINCT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream
-                   FROM semantic_new_rows) changed
-           WHERE m.connector_instance_id = changed.connector_instance_id AND (changed.stream IS NULL OR m.stream = changed.stream);
-        ELSIF TG_OP = 'UPDATE' THEN
-          UPDATE semantic_search_meta m SET verified_through_version = NULL, verified_dirty_revision = NULL
-           FROM (SELECT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream FROM semantic_new_rows
-                 UNION SELECT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream FROM semantic_old_rows) changed
-           WHERE m.connector_instance_id = changed.connector_instance_id AND (changed.stream IS NULL OR m.stream = changed.stream);
-        ELSIF TG_OP = 'DELETE' THEN
-          UPDATE semantic_search_meta m SET verified_through_version = NULL, verified_dirty_revision = NULL
-           FROM (SELECT DISTINCT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream
-                   FROM semantic_old_rows) changed
-           WHERE m.connector_instance_id = changed.connector_instance_id AND (changed.stream IS NULL OR m.stream = changed.stream);
-        ELSE
-          UPDATE semantic_search_meta SET verified_through_version = NULL, verified_dirty_revision = NULL;
+        IF current_setting('pdpp.semantic_index_writer', true) = 'on' THEN
+          RETURN NULL;
         END IF;
+        IF TG_OP = 'TRUNCATE' THEN
+          UPDATE semantic_search_meta
+             SET verified_through_version = NULL, verified_dirty_revision = NULL,
+                 indexed_through_version = NULL, indexed_identity = NULL;
+          UPDATE semantic_search_backfill_progress SET indexed_through_version = NULL;
+          RETURN NULL;
+        END IF;
+        FOR changed IN EXECUTE
+          'SELECT DISTINCT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream FROM ' ||
+          CASE TG_OP
+            WHEN 'INSERT' THEN 'semantic_new_rows'
+            WHEN 'DELETE' THEN 'semantic_old_rows'
+            ELSE '(SELECT connector_instance_id, scope_key FROM semantic_new_rows
+                   UNION SELECT connector_instance_id, scope_key FROM semantic_old_rows) both_rows'
+          END
+        LOOP
+          UPDATE semantic_search_meta m
+             SET verified_through_version = NULL, verified_dirty_revision = NULL,
+                 indexed_through_version = NULL, indexed_identity = NULL
+           WHERE m.connector_instance_id = changed.connector_instance_id
+             AND (changed.stream IS NULL OR m.stream = changed.stream);
+          UPDATE semantic_search_backfill_progress p SET indexed_through_version = NULL
+           WHERE p.connector_instance_id = changed.connector_instance_id
+             AND (changed.stream IS NULL OR p.stream = changed.stream);
+        END LOOP;
         RETURN NULL;
       END;
       $$ LANGUAGE plpgsql;
@@ -4374,6 +4395,11 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         updated_at TEXT NOT NULL,
         PRIMARY KEY(connector_instance_id, stream)
       );
+      -- How far the pass is: records up to this version are done, and then
+      -- cursor_key says how far the removal of leftover entries is.
+      ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS indexed_through_version BIGINT;
+      ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS indexed_identity TEXT;
+      ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS full_check_revision BIGINT;
 
       -- Retained-size read model (reference-only, owner-facing).
       -- See openspec/changes/add-retained-size-read-model/ for spec delta.
@@ -4603,6 +4629,8 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         stream TEXT NOT NULL,
         dirty INTEGER NOT NULL DEFAULT 1,
         needs_full_check INTEGER NOT NULL DEFAULT 0,
+        -- The revision of the newest mark that asked for a full check.
+        full_check_revision BIGINT NOT NULL DEFAULT 0,
         marked_at TEXT NOT NULL,
         revision BIGINT NOT NULL DEFAULT 0,
         reconciled_at TEXT,
@@ -4635,6 +4663,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS next_attempt_at TEXT;
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0;
+      ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS full_check_revision BIGINT NOT NULL DEFAULT 0;
       DO $$ BEGIN
         IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'search_index_dirty' AND column_name = 'needs_full_check') THEN
           ALTER TABLE search_index_dirty ADD COLUMN needs_full_check INTEGER NOT NULL DEFAULT 0;
@@ -8588,8 +8617,14 @@ export async function ensurePostgresSemanticProofTriggers(
     }
     await client.query(
       `UPDATE semantic_search_meta
-          SET verified_through_version = NULL, verified_dirty_revision = NULL
-        WHERE verified_through_version IS NOT NULL OR verified_dirty_revision IS NOT NULL`
+          SET verified_through_version = NULL, verified_dirty_revision = NULL,
+              indexed_through_version = NULL, indexed_identity = NULL
+        WHERE verified_through_version IS NOT NULL OR verified_dirty_revision IS NOT NULL
+           OR indexed_through_version IS NOT NULL`
+    );
+    await client.query(
+      `UPDATE semantic_search_backfill_progress SET indexed_through_version = NULL
+        WHERE indexed_through_version IS NOT NULL`
     );
     await client.query("COMMIT");
   } catch (error) {
@@ -9469,12 +9504,13 @@ async function enqueuePostgresLocalDeviceProjectionRepair(
     // equivalent, so a drift in either shows up as a test failure rather
     // than a silently un-reconciled scope.
     await client.query(
-      `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check)
-       VALUES ($1, $2, $3, 1, $4, 1, 0, 1)
+      `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check, full_check_revision)
+       VALUES ($1, $2, $3, 1, $4, 1, 0, 1, 1)
        ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
          connector_id = excluded.connector_id,
          dirty = 1,
          needs_full_check = 1,
+         full_check_revision = search_index_dirty.revision + 1,
          marked_at = excluded.marked_at,
          attempts = CASE WHEN search_index_dirty.operator_parked = 0 THEN 0 ELSE search_index_dirty.attempts END,
          next_attempt_at = CASE WHEN search_index_dirty.operator_parked = 0 THEN NULL ELSE search_index_dirty.next_attempt_at END,
