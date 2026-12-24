@@ -357,7 +357,11 @@ Don't grab all email. Build:
     "purpose_code": "https://pdpp.dev/purpose/assist_summarize",
     "purpose_description": "Summarize emails from <sender> for the past 7 days.",
     "access_mode": "single_use",
-    "streams": [{ "name": "messages", "fields": ["from_email","from_name","subject","received_at","snippet"] }]
+    "streams": [{
+      "name": "messages",
+      "fields": ["from_email","from_name","subject","received_at","snippet"],
+      "time_range": { "since": "<7d-iso>" }
+    }]
   }]
 }
 ```
@@ -368,7 +372,7 @@ After approval, query `/v1/streams/messages/records?filter[from_email]=<sender>&
 
 User: "Did anything weird hit my checking account this month?"
 
-Use the exact finance connector id from `/v1/schema` (for example `https://registry.pdpp.dev/sources/ynab` or `https://registry.pdpp.dev/sources/usaa`), stream `transactions`, fields such as `date`, `amount`, `payee_name`/`description`, and `category_name`, scoped to the current month with stream `time_range` when the stream supports it. `purpose_code: "https://pdpp.dev/purpose/assist_summarize"`, `access_mode: "single_use"`. Don't request account numbers, routing numbers, or any field not needed for the answer.
+Use the exact finance connector id from `/v1/schema` (for example `https://registry.pdpp.dev/sources/ynab` or `https://registry.pdpp.dev/sources/usaa`), stream `transactions`, scoped to the current month with stream `time_range` when the stream supports it. Name only fields that `/v1/schema` lists for that source: the date, the amount, and whatever it declares for who was paid and for the category. Two finance sources name these fields differently, and one may have no category. `purpose_code: "https://pdpp.dev/purpose/assist_summarize"`, `access_mode: "single_use"`. Don't request account numbers, routing numbers, or any field not needed for the answer.
 
 ### Coding history
 
