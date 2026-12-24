@@ -1321,15 +1321,19 @@ export function postgresQuery<Row extends QueryResultRow = QueryResultRow>(sql: 
  * quarter of a second spent to run a statement that takes a millisecond. `SET LOCAL` needs a transaction, and a
  * bare `SET` would leak onto the next caller of the pooled connection, so this opens a short transaction around
  * the one statement, as `postgresQueryBounded` does.
+ *
+ * `timeoutMs`, when given, also bounds the statement; past it the call throws `PostgresStatementTimeoutError`. There
+ * is no default: some callers total a whole history and must finish.
  */
 export async function postgresQueryWithoutJit<Row extends QueryResultRow = QueryResultRow>(
   sql: string,
-  params: unknown[] = []
+  params: unknown[] = [],
+  timeoutMs?: number
 ): Promise<{ rowCount: number | null; rows: Row[] }> {
   const client = await getPostgresPool().connect();
   try {
     await client.query("BEGIN");
-    await client.query("SET LOCAL jit = off");
+    await client.query(`SET LOCAL jit = off${timeoutMs ? `; SET LOCAL statement_timeout = ${Math.max(1, Math.floor(timeoutMs))}` : ""}`);
     const result = await client.query<Row>(sql, params);
     await client.query("COMMIT");
     return { rowCount: result.rowCount, rows: result.rows };
@@ -1339,7 +1343,7 @@ export async function postgresQueryWithoutJit<Row extends QueryResultRow = Query
     } catch {
       // Rollback failure must not hide the original statement error.
     }
-    throw err;
+    throw asPostgresStatementTimeoutError(err) ?? err;
   } finally {
     client.release();
   }

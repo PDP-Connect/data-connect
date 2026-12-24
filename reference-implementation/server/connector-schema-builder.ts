@@ -22,9 +22,10 @@ import {
   getManifestRefreshPolicy,
   getMaximumStalenessSeconds,
 } from "./connector-run-evidence.ts";
-import { deriveReferenceFreshness } from "./freshness.ts";
+import { deriveReferenceFreshness, type ReferenceFreshness } from "./freshness.ts";
 import { type MoneyFields, readGrantedMoneyFields } from "./granted-money-fields.ts";
 import type { PersonScope } from "./person-scope.ts";
+import { PostgresStatementTimeoutError } from "./postgres-storage.ts";
 import { declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { declaresSemanticFields, listSemanticScopeKeys, withSearchableSemanticFields } from "./search-semantic.ts";
 import { listStreamsByResolvedBindings, resolveReadRequestBindings } from "./records.ts";
@@ -114,12 +115,19 @@ export async function getConnectorFreshnessEvidence({
       ? getLatestConnectorRunSummary(connectorId, ownerSubjectId, status, boundInstanceId)
       : getLatestRunSummaryAcrossConnections(connectorId, ownerSubjectId, status);
   };
-  const [lastRun, lastSuccessfulRun] = await Promise.all([latest(null), latest("succeeded")]);
-  return {
-    lastRun,
-    lastSuccessfulRun,
-    maximumStalenessSeconds: getMaximumStalenessSeconds(refreshPolicy),
-  };
+  try {
+    const [lastRun, lastSuccessfulRun] = await Promise.all([latest(null), latest("succeeded")]);
+    return {
+      lastRun,
+      lastSuccessfulRun,
+      maximumStalenessSeconds: getMaximumStalenessSeconds(refreshPolicy),
+    };
+  } catch (err) {
+    if (err instanceof PostgresStatementTimeoutError) {
+      return { lastRun: null, lastSuccessfulRun: null, maximumStalenessSeconds: null, unread: true };
+    }
+    throw err;
+  }
 }
 
 /**
@@ -271,11 +279,16 @@ export function buildConnectorAwareFreshness(
         lastRun?: { last_at?: string | null; status?: string | null } | null;
         lastSuccessfulRun?: { last_at?: string | null } | null;
         maximumStalenessSeconds?: number | null;
+        /** The run read hit its time limit. Nothing is known, so no other time stands in for it. */
+        unread?: boolean;
       }
     | null
     | undefined,
   recordLastUpdatedAt: string | null = null
-) {
+): ReferenceFreshness {
+  if (evidence?.unread) {
+    return { status: "unknown" };
+  }
   return deriveReferenceFreshness({
     lastAttemptedAt: evidence?.lastRun?.last_at ?? null,
     lastAttemptStatus: evidence?.lastRun?.status ?? null,

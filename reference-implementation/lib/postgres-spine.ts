@@ -1345,7 +1345,8 @@ async function scanRecentCorrelationRows(
        )
        SELECT newest.id, newest.last_at, span.scanned, span.oldest_at, (SELECT last_at FROM cutoff) AS boundary
        FROM span LEFT JOIN newest ON newest.last_at >= COALESCE((SELECT last_at FROM cutoff), newest.last_at)`,
-      [width, limit, ...scope.params]
+      [width, limit, ...scope.params],
+      scope.timeoutMs
     );
     const first = result.rows[0];
     if (!first) {
@@ -1399,7 +1400,11 @@ async function recentCorrelationAggregates(
   if (candidates?.length === 0) {
     return [];
   }
-  const aggregate = await postgresQuery<CorrelationAggregateRow>(
+  const read = (sql: string, params: unknown[]) =>
+    scope.timeoutMs
+      ? postgresQueryWithoutJit<CorrelationAggregateRow>(sql, params, scope.timeoutMs)
+      : postgresQuery<CorrelationAggregateRow>(sql, params);
+  const aggregate = await read(
     `SELECT id, first_at, last_at, event_count
      FROM (
        SELECT ${column} AS id, MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at, COUNT(*)::int AS event_count
@@ -1426,6 +1431,20 @@ interface RecentScanScope {
   readonly idSql?: (id: string) => string;
   readonly sql: string;
   readonly params: QueryParameter[];
+  /** The most one statement may take; past it the read throws `PostgresStatementTimeoutError`. Absent: no limit. */
+  readonly timeoutMs?: number;
+}
+
+const DEFAULT_CONNECTION_RUN_READ_TIMEOUT_MS = 15_000;
+
+/**
+ * The most one statement may take when it reads one connection's runs, so that a few slow ones cannot hold every
+ * database connection the pages need. Its callers answer "unknown" past it. Well above the 2 to 3 s such a read takes
+ * at 100,000 runs. Read per call, so a test can lower it.
+ */
+function connectionRunReadTimeoutMs(): number {
+  const configured = Number(process.env.PDPP_CONNECTION_RUN_READ_TIMEOUT_MS);
+  return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_CONNECTION_RUN_READ_TIMEOUT_MS;
 }
 
 /**
@@ -1479,11 +1498,12 @@ async function connectionScanScope(column: CorrelationColumn, filters: SpineCorr
     parts.push(`source_id = $${params.length + 2}`);
   }
   const sql = parts.map((part) => ` AND ${part}`).join("");
+  const timeoutMs = connectionRunReadTimeoutMs();
   if (column === "run_id" && filters.status) {
     const statusParam = `$${params.push(String(filters.status)) + 2}`;
-    return { idSql: (id) => endedOtherwisePredicate(id, "$3", statusParam), params, sql };
+    return { idSql: (id) => endedOtherwisePredicate(id, "$3", statusParam), params, sql, timeoutMs };
   }
-  return { params, sql };
+  return { params, sql, timeoutMs };
 }
 
 /**
@@ -1491,15 +1511,14 @@ async function connectionScanScope(column: CorrelationColumn, filters: SpineCorr
  * a connection rarely or never had summarizes its whole history, window by window, to find nothing.
  *
  * It only narrows: a run with no end event, an unknown end status or several ends of which one matches stays in, and
- * its summary decides (projectSummaryStatus). Runs ended only by `run.abandoned` stay in too: the three types named
- * here are the ones idx_pg_spine_events_terminal_instance_seq covers.
+ * its summary decides (projectSummaryStatus).
  */
 function endedOtherwisePredicate(runId: string, instanceParam: string, statusParam: string): string {
   // NOT EXISTS, not NOT IN: PostgreSQL reads a NOT IN list too long for its memory again for every run.
   return `NOT EXISTS (
     SELECT 1 FROM spine_events ended
     WHERE ended.run_id = ${runId} AND ended.connector_instance_id = ${instanceParam}
-      AND ended.event_type = ANY (ARRAY['run.completed', 'run.failed', 'run.cancelled'])
+      AND ended.event_type = ANY (ARRAY['run.completed', 'run.failed', 'run.cancelled', 'run.abandoned'])
       AND ended.status NOT IN ('', 'unknown', ${statusParam})
       AND NOT EXISTS (
         SELECT 1 FROM spine_events other
