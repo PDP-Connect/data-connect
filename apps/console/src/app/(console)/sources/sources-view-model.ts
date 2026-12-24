@@ -74,7 +74,7 @@ import {
   type SourcePrimaryVerdictAction,
   type SourceStatusFlag,
 } from "../lib/source-actionability.ts";
-import { ENTER_THE_CODE, FINISH_THE_STEP, manifestCredentialKind, manualStartWithheld, manualStartWithheldWords, onlyUnmeasuredCompleteness, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
+import { ENTER_THE_CODE, FINISH_THE_STEP, manualStartWithheld, manualStartWithheldWords, onlyUnmeasuredCompleteness, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { formatTotalRecordsLabel, isTotalRecordsAuthoritative } from "../lib/total-records-label.ts";
 import { summarizeVersionChurn } from "../lib/version-churn-summary.ts";
@@ -759,7 +759,7 @@ export function toSourceInstanceView(
     accountLine = formatSourceListFacts(summary, language, summary.streams.length);
   }
   const { primaryVerdictAction } = actionability;
-  const statusWordsNow = sourceStatusWords(summary, { serviceName: service, now: options.now ?? new Date(),language:options.language,offset:options.offset,updateReady: options.updateReadyFor?.(connectorId),viewerCanUpdateConnectors: options.viewerCanUpdateConnectors,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
+  const statusWordsNow = sourceStatusWords(summary, { serviceName: service, now: options.now ?? new Date(),language:options.language,offset:options.offset,updateReady: options.updateReadyFor?.(connectorId),viewerCanUpdateConnectors: options.viewerCanUpdateConnectors,streams: manifest?.streams as StreamManifestEntry[] | undefined });
   const nextAction = primaryVerdictAction?.ownerRunnable ? null : actionability.nextAction;
   const { ownerActionCue } = actionability;
   const status = actionability.renderedStatus;

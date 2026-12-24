@@ -29,6 +29,7 @@ import { getCollectionTerminalEvent } from "../../../syncs/[runId]/collected-kin
 import { mapRunHandleStatusToDisplay } from "../../../syncs/[runId]/run-terminal-status.ts";
 import { flowPreview, flowPreviewState, previewFacts, previewStatus } from "../../flow-preview.ts";
 import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
+import { displayCredentialRecoveryHint } from "../../../lib/sync-cause.ts";
 import { refErrorCode } from "../../../lib/static-secret-refusal.ts";
 import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { isRetryableAttempt, resolveConnectionSetupPolling } from "./connect-status-poll.ts";
@@ -48,10 +49,11 @@ function firstValue(value: string | string[] | undefined): string | undefined {
 /** The terminal event's connector error as the list row's run summary carries it. */
 function terminalConnectorError(event: ReturnType<typeof getCollectionTerminalEvent>): unknown {
   const data = event?.data;
-  if (typeof data?.connector_error_code !== "string") {
+  const displayHint = displayCredentialRecoveryHint(data?.connector_error_recovery_hint);
+  if (typeof data?.connector_error_code !== "string" && !displayHint) {
     return undefined;
   }
-  return { code: data.connector_error_code, message: data.connector_error_message ?? null };
+  return { code: typeof data?.connector_error_code === "string" ? data.connector_error_code : null, message: data?.connector_error_message ?? null, ...(displayHint ? { recovery_hint: displayHint } : {}) };
 }
 
 function readResult<T>(read: Promise<T>, isUnavailable?: (error: RefRequestError) => boolean) {
@@ -137,7 +139,10 @@ async function readFacts(
     gaps,
     gapsTruncated: summary?.truncated === true,
     failureReason: runStatus?.terminal_reason ?? runStatus?.failure?.reason,
-    connectorError: terminalConnectorError(terminal) ?? runStatus?.failure?.connector_error_message,
+    // The timeline is read oldest first and stops at 2,000 events, so a long first sync has no terminal event here.
+    connectorError: terminalConnectorError(terminal) ?? (runStatus?.failure?.connector_error_recovery_hint
+      ? { message: runStatus.failure.connector_error_message, recovery_hint: runStatus.failure.connector_error_recovery_hint }
+      : runStatus?.failure?.connector_error_message),
     runStatus: runStatus?.status,
     timelineTerminalStatus: typeof timeline?.terminal_status === "string" ? timeline.terminal_status : undefined,
     signedIn: hasResolvedBrowserSurfaceAssistance(signInEvents),

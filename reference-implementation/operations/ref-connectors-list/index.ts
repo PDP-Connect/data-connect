@@ -41,6 +41,7 @@ export interface RefConnectorsListRunSummary {
     readonly code: string | null;
     readonly message: string | null;
     readonly origin: "runtime" | null;
+    readonly recovery_hint?: "refresh_credentials";
     readonly retryable: boolean | null;
   } | null;
   readonly event_count: number;

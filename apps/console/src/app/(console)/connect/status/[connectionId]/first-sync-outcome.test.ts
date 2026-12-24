@@ -292,7 +292,7 @@ test("partial: an unknown cause gets one plain sentence and no guessed repair", 
 
 test("repair matches a saved key, password, and export", () => {
   for (const [setup_kind, credential_kind, label, path] of [
-    ["static_secret", "api_key", "Enter key again", "/connect/static-secret/amazon?connection_id=conn_1"],
+    ["static_secret", "api_key", "Enter the key again", "/connect/static-secret/amazon?connection_id=conn_1"],
     ["static_secret", "username_password", "Sign in again", "/connect/static-secret/amazon?connection_id=conn_1"],
     ["manual_upload", null, "Import another file", "/connect/manual-upload/amazon?connection_id=conn_1"],
   ] as const) {
@@ -367,6 +367,18 @@ test("a rejected saved key says key and what to check; a rejected password says 
     assert.equal(outcome.note, note);
   }
 });
+
+test("a reported refresh claim on a first key sync gives the existing check-details repair", () => {
+  const source = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "api_key" } };
+  const outcome = firstSyncOutcome(source, "Example source", {
+    ...noCounts, failureReason: "connector_reported_failed",
+    connectorError: { code: null, message: "Synthetic replacement requested.", retryable: false, recovery_hint: "refresh_credentials" },
+  });
+  assert.equal(outcome.title, "Example source didn’t accept the key.");
+  assert.equal(outcome.primary?.label, "Check and try again");
+  assert.doesNotMatch(outcome.title + outcome.note, /Synthetic replacement/);
+});
+
 
 test("a wrong password on the very first add reads as wrong details, not a new sign-in", () => {
   const jellyfin = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "username_password" } };

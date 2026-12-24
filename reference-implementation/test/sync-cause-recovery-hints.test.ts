@@ -60,6 +60,13 @@ test("not_retriable and retry_by_runtime have their own words for any code, and 
   assert.equal(signInText.action, null);
 });
 
+test("the source's own refresh_credentials promises no more than a try, because a block sends it too", () => {
+  const cause = failed({ message: "HTTP 403", recovery_hint: "refresh_credentials" });
+  assert.equal(cause.sentence, "Jellyfin didn’t let DataConnect in. Signing in again may help.");
+  assert.equal(cause.action, "Sign in again");
+  assert.equal(cause.needsPerson, true);
+});
+
 test("hints inside the gaps array are read as they are on the error", () => {
   const gaps = (action: string) => resolveSyncCause({ connector_error: [{ kind: "run_failed", recovery_hint: { action } }] }, "Jellyfin");
   const signIn = gaps("refresh_credentials");

@@ -34,6 +34,7 @@ import { emitControllerBootedAndStashEpoch } from "../lib/controller-boot.ts";
 import type { HistoryContinuationFact } from "../lib/history-import.ts";
 import type { SpineEventInput, SpineEventRecord } from "../lib/spine.ts";
 import { createTraceContext, emitSpineEvent, getCurrentBootEpoch } from "../lib/spine.ts";
+import { displayCredentialRecoveryHint } from "../lib/sync-cause.ts";
 import { listInstalledConnectorKeys } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { resolveRunConnectorOptions } from "../server/connector-run-config.ts";
@@ -4073,6 +4074,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     if (connectorError?.retryable !== null && connectorError?.retryable !== undefined) {
       data.connector_error_retryable = connectorError.retryable;
     }
+    // This is the connector’s display claim, not the gated recovery verdict.
+    const displayHint = displayCredentialRecoveryHint(connectorError?.recovery_hint);
+    if (displayHint) data.connector_error_recovery_hint = displayHint;
     const publicIngestFailure = toPublicIngestFailure(ingestFailure);
     if (publicIngestFailure) {
       data.ingest_failure = publicIngestFailure;
