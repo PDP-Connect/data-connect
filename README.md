@@ -4,6 +4,8 @@ DataConnect copies data from supported services to your own computer or
 server and asks your approval before an assistant such as ChatGPT or Claude
 can read it.
 
+Download it for Mac, Windows or Linux at [dataconnectapp.com](https://dataconnectapp.com).
+
 ## PDPP conformance
 
 The suite measures this server's authorization and resource roles on a disposable deployment. Most Core requirements are not yet measured. See the [conformance assessment](conformance/reports/assessment.md) for the suite revision, Core text, date, verdicts, and evidence gaps, or read [how to reproduce the measurement](conformance/v3/README.md). The readable assessment will be added from the next complete CI run; until then, see the linked kit instructions.
@@ -52,8 +54,7 @@ For access over HTTPS or a PostgreSQL setup, see the
 
 ## Connect an assistant
 
-This walkthrough uses the redesign, which is newer than the v0.9.10
-downloads above. End-to-end setup with ChatGPT is still unverified.
+End-to-end setup with ChatGPT is still unverified.
 
 1. On Home, choose **Add a data source** and follow its steps to bring in your data.
 2. Go to **Apps > Connect an app** and choose your assistant. Follow the steps
