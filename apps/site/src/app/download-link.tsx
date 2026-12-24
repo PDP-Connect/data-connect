@@ -33,7 +33,8 @@ async function start() {
   };
   show(offerFor(device, false, null));
   if (device === null || device === "phone") return;
-  const [files, intel] = await Promise.all([downloads(), saysIntel((navigator as { userAgentData?: ChipReport }).userAgentData)]);
+  const chip = device === "Mac" && saysIntel((navigator as { userAgentData?: ChipReport }).userAgentData);
+  const [files, intel] = await Promise.all([downloads(), chip]);
   show(offerFor(device, intel, files));
 }
 
@@ -60,8 +61,10 @@ export function DownloadLink({ className, short = false }: { className: string; 
       onClick={(event) => {
         if (!toComputer || !navigator.share) return;
         event.preventDefault();
-        // Closing the share sheet without choosing rejects; nothing to do.
-        navigator.share({ title: "DataConnect", url: window.location.origin }).catch(() => {});
+        navigator.share({ title: "DataConnect", url: window.location.origin }).catch((error: unknown) => {
+          // Closing the share sheet without choosing is an AbortError. Anything else means there was no sheet: use mail.
+          if (!(error instanceof DOMException && error.name === "AbortError")) window.location.assign(button.href);
+        });
       }}
     >
       {short ? (toComputer ? "Send link" : "Download") : button.label}

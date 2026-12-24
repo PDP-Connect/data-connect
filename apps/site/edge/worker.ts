@@ -8,12 +8,13 @@
 // before that release is out, and is set back to "open", with an ordinary build, once the release and the connectors' catalog are published. Any other value is
 // "not configured". A preview build (one built with the pinned catalog, which carries the marker file scripts/mark-pinned-build.ts writes) is served only
 // behind the password or under "open-preview": otherwise every address answers 503. A preview build's /catalog.json is the pinned copy and never the registry's,
-// under either gate that serves it. It also answers /downloads.json, the installers the latest release has (releases.ts), under every gate that lets the request pass.
+// under either gate that serves it. It also answers /downloads.json, the installers the latest release has, and leads /download/<file> to that file (releases.ts), under every gate that lets the request pass.
 
 import type { Catalog } from "../src/app/catalog.ts";
 import { isPreviewMarker, PREVIEW_MARKER_PATH, PREVIEW_REFUSAL } from "../src/app/catalog-source.ts";
+import { DOWNLOAD_PATH } from "../src/app/downloads.ts";
 import { type FetchFn, fetchPublishedCatalog } from "./registry.ts";
-import { fetchDownloads } from "./releases.ts";
+import { downloadTarget, fetchDownloads } from "./releases.ts";
 
 /** The parts of the Workers runtime this file uses, declared here so the site needs no runtime type package. */
 export interface Env {
@@ -162,6 +163,12 @@ async function downloads(request: Request, ctx: ExecutionContext, fetchFn: Fetch
   }
 }
 
+async function download(request: Request, env: Env, fetchFn: FetchFn): Promise<Response> {
+  const target = await downloadTarget(fetchFn, new URL(request.url).pathname);
+  if (target === null) return env.ASSETS.fetch(request);
+  return new Response(null, { headers: { "Cache-Control": "no-store", Location: target }, status: 302 });
+}
+
 export function createSite({ cache, fetch: fetchFn }: { cache: () => SiteCache; fetch: FetchFn }) {
   return {
     async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -178,6 +185,7 @@ export function createSite({ cache, fetch: fetchFn }: { cache: () => SiteCache; 
     const reads = request.method === "GET" || request.method === "HEAD";
     if (pathname === CATALOG_PATH && reads) return catalog(request, env, ctx, fetchFn, cache(), gated);
     if (pathname === DOWNLOADS_PATH && reads) return downloads(request, ctx, fetchFn, cache(), gated);
+    if (pathname.startsWith(DOWNLOAD_PATH) && reads) return download(request, env, fetchFn);
     return env.ASSETS.fetch(request);
   }
 }

@@ -8,7 +8,8 @@ import { fetchDownloads } from "./releases.ts";
 import { createSite, type Env, type SiteCache } from "./worker.ts";
 
 const RELEASES = "https://github.com/PDP-Connect/data-connect/releases";
-const file = (name: string) => `${RELEASES}/download/v0.10.0/DataConnect_0.10.0_${name}`;
+const file = (name: string) => `/download/DataConnect_0.10.0_${name}`;
+const onGitHub = (name: string) => `${RELEASES}/download/v0.10.0/DataConnect_0.10.0_${name}`;
 /** The files of v0.10.0 as published on 11 December 2026, before the signed Mac files. */
 const PUBLISHED = ["aarch64.dmg", "x86_64.dmg", "x64-setup.exe", "amd64.deb", "amd64.AppImage"];
 
@@ -20,7 +21,7 @@ function github(names: readonly string[], odd: Readonly<Record<string, number>> 
     assert.deepEqual(init, { method: "HEAD", redirect: "manual" }, "a file is never downloaded to see whether it exists");
     const to = (location: string) => new Response(null, { headers: { Location: location }, status: 302 });
     if (url === `${RELEASES}/latest`) return odd.latest ? new Response(null, { status: odd.latest }) : to(`${RELEASES}/tag/v0.10.0`);
-    const name = url.replace(file(""), "");
+    const name = url.replace(onGitHub(""), "");
     if (odd[name]) return new Response(null, { status: odd[name] });
     return names.includes(name) ? to("https://release-assets.githubusercontent.com/x") : new Response(null, { status: 404 });
   };
@@ -53,6 +54,11 @@ test("a file the release lacks is left out", async () => {
 test("an answer that says nothing about a file is an error, never a missing file", async () => {
   await assert.rejects(fetchDownloads(github(PUBLISHED, { "aarch64_signed.dmg": 429 }).fetch));
   await assert.rejects(fetchDownloads(github(PUBLISHED, { latest: 503 }).fetch));
+});
+
+test("once the signed file is seen, the unsigned one is not asked about", async () => {
+  const found = await fetchDownloads(github([...PUBLISHED, "aarch64_signed.dmg"], { "aarch64.dmg": 429 }).fetch);
+  assert.deepEqual(found.macApple, { signed: true, url: file("aarch64_signed.dmg") });
 });
 
 const env: Env = { ASSETS: { fetch: async () => new Response("page") }, SITE_GATE: "open-preview" };
@@ -97,4 +103,40 @@ test("behind the password /downloads.json needs it too, and is never kept in a s
   const response = await site.fetch(new Request(request(), { headers: { Authorization: `Basic ${btoa("a:open sesame")}` } }), gated, ctx);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+});
+
+const follow = (path: string, fetch: FetchFn, settings = env) =>
+  createSite({ cache: memoryCache, fetch }).fetch(new Request(`https://dataconnectapp.com${path}`), settings, { waitUntil: () => assert.fail("nothing is kept") });
+
+test("a download address leads to the file, asked about when it is followed", async () => {
+  for (const name of [...PUBLISHED, "aarch64_signed.dmg", "x86_64_signed.dmg"]) {
+    const upstream = github([name]);
+    const response = await follow(file(name), upstream.fetch);
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get("Location"), onGitHub(name));
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+    assert.deepEqual(upstream.calls, [onGitHub(name)]);
+  }
+});
+
+test("a file that went after the page was opened leads to the release's page, never to a missing file", async () => {
+  const response = await follow(file("aarch64.dmg"), github(["aarch64_signed.dmg"]).fetch);
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get("Location"), `${RELEASES}/latest`);
+});
+
+test("when GitHub does not say whether the file is there, the visitor still goes to it", async () => {
+  assert.equal((await follow(file("aarch64.dmg"), github(PUBLISHED, { "aarch64.dmg": 429 }).fetch)).headers.get("Location"), onGitHub("aarch64.dmg"));
+  assert.equal((await follow(file("aarch64.dmg"), () => Promise.reject(new Error("no network")))).headers.get("Location"), onGitHub("aarch64.dmg"));
+});
+
+test("a download address that names none of our files is the site's own answer, and GitHub is not asked", async () => {
+  for (const path of ["/download/", "/download/DataConnect_0.10.0_other.zip", "/download/DataConnect_x_aarch64.dmg", "/download/a/DataConnect_0.10.0_aarch64.dmg", "/download/https://example.com/DataConnect_0.10.0_aarch64.dmg"]) {
+    const response = await follow(path, () => assert.fail("not asked"));
+    assert.equal(await response.text(), "page", path);
+  }
+});
+
+test("behind the password a download address needs it too", async () => {
+  assert.equal((await follow(file("aarch64.dmg"), () => assert.fail("not asked"), { ...env, SITE_GATE: "password", SITE_PASSWORD: "open sesame" })).status, 401);
 });

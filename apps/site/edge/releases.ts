@@ -5,7 +5,7 @@
 // others and an office shares among its visitors, so this asks the public release addresses instead: /releases/latest redirects to the
 // release's tag, and a file's address redirects when the file exists and answers 404 when it does not.
 
-import type { Downloads, Installer } from "../src/app/downloads.ts";
+import { DOWNLOAD_PATH, type Downloads, type Installer, RELEASES as LATEST } from "../src/app/downloads.ts";
 import type { FetchFn } from "./registry.ts";
 
 const RELEASES = "https://github.com/PDP-Connect/data-connect/releases";
@@ -19,7 +19,11 @@ const NAMES: Readonly<Record<Installer, string>> = {
   windows: "x64-setup.exe",
 };
 
+const signedName = (name: string) => name.replace(/\.dmg$/, "_signed.dmg");
+
 const ask = (fetchFn: FetchFn, url: string) => fetchFn(url, { method: "HEAD", redirect: "manual" });
+
+const address = (version: string, name: string) => `${RELEASES}/download/v${version}/DataConnect_${version}_${name}`;
 
 async function exists(fetchFn: FetchFn, url: string): Promise<boolean> {
   const { status } = await ask(fetchFn, url);
@@ -30,20 +34,31 @@ async function exists(fetchFn: FetchFn, url: string): Promise<boolean> {
 }
 
 export async function fetchDownloads(fetchFn: FetchFn): Promise<Downloads> {
-  const latest = (await ask(fetchFn, `${RELEASES}/latest`)).headers.get("Location") ?? "";
+  const latest = (await ask(fetchFn, LATEST)).headers.get("Location") ?? "";
   const version = /\/releases\/tag\/v(\d+\.\d+\.\d+)$/.exec(latest)?.[1];
   if (!version) throw new Error("releases: no latest release");
-  const address = (name: string) => `${RELEASES}/download/v${version}/DataConnect_${version}_${name}`;
+  const has = (name: string) => exists(fetchFn, address(version, name));
+  const url = (name: string) => `${DOWNLOAD_PATH}DataConnect_${version}_${name}`;
 
   const found = await Promise.all(
     Object.entries(NAMES).map(async ([installer, name]) => {
-      const url = address(name);
-      if (!name.endsWith(".dmg")) return (await exists(fetchFn, url)) ? [[installer, { url }]] : [];
-      const signedUrl = address(name.replace(/\.dmg$/, "_signed.dmg"));
-      const [signed, unsigned] = await Promise.all([exists(fetchFn, signedUrl), exists(fetchFn, url)]);
-      if (signed) return [[installer, { signed: true, url: signedUrl }]];
-      return unsigned ? [[installer, { signed: false, url }]] : [];
+      if (!name.endsWith(".dmg")) return (await has(name)) ? [[installer, { url: url(name) }]] : [];
+      if (await has(signedName(name))) return [[installer, { signed: true, url: url(signedName(name)) }]];
+      return (await has(name)) ? [[installer, { signed: false, url: url(name) }]] : [];
     }),
   );
   return Object.fromEntries(found.flat());
+}
+
+const FILES = new Set(Object.values(NAMES).flatMap((name) => [name, signedName(name)]));
+
+/**
+ * Where a download address of this site leads now: the file, or the latest release's page when the file has gone since the page was opened.
+ * Null when the address names none of our files. When GitHub does not say, the file: the page only links files it was told exist.
+ */
+export async function downloadTarget(fetchFn: FetchFn, pathname: string): Promise<string | null> {
+  const [, version, name] = /^\/download\/DataConnect_(\d+\.\d+\.\d+)_([\w.-]+)$/.exec(pathname) ?? [];
+  if (!version || !name || !FILES.has(name)) return null;
+  const file = address(version, name);
+  return (await exists(fetchFn, file).catch(() => true)) ? file : LATEST;
 }

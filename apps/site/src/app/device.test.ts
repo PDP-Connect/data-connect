@@ -15,7 +15,6 @@ const AGENTS = {
   iPadMacAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
   iPhoneSafari: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
   linux: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-  linuxArm: "Mozilla/5.0 (X11; Ubuntu; Linux aarch64; rv:127.0) Gecko/20100101 Firefox/127.0",
   linuxFirefox: "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:127.0) Gecko/20100101 Firefox/127.0",
   mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
   macChrome: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
@@ -53,10 +52,15 @@ test("iPadOS Safari sends the agent of a Mac: a Mac agent with touch points is a
   assert.equal(deviceOf(AGENTS.iPadMacAgent, 0), "Mac");
 });
 
-test("ChromeOS and Linux on ARM are no computer an installer runs on, though their agents say X11", () => {
+test("a Linux agent with touch points may be an Android tablet asking for desktop sites, so it is unknown", () => {
+  assert.equal(deviceOf(AGENTS.linux, 5), null);
+  assert.equal(deviceOf(AGENTS.linux, 1), "Linux");
+});
+
+test("ChromeOS and Linux on another processor are no computer an installer runs on, though their agents say X11", () => {
   assert.match(AGENTS.chromeOS, /X11/);
   assert.equal(deviceOf(AGENTS.chromeOS, 0), null);
-  assert.equal(deviceOf(AGENTS.linuxArm, 0), null);
+  for (const processor of ["aarch64", "arm64", "armv7l", "i686", "riscv64"]) assert.equal(deviceOf(AGENTS.linuxFirefox.replace("x86_64", processor), 0), null, processor);
 });
 
 test("an empty or unknown agent is unknown", () => {

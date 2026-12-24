@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { type Downloads, INSTALLERS, type Offer, offerFor, readDownloads, RELEASES } from "./downloads.ts";
 
-const at = (name: string) => `https://github.com/PDP-Connect/data-connect/releases/download/v1.2.3/DataConnect_1.2.3_${name}`;
+const at = (name: string) => `/download/DataConnect_1.2.3_${name}`;
 const OTHERS = { linuxAppImage: { url: at("amd64.AppImage") }, linuxDeb: { url: at("amd64.deb") }, windows: { url: at("x64-setup.exe") } };
 const SIGNED: Downloads = { ...OTHERS, macApple: { signed: true, url: at("aarch64_signed.dmg") }, macIntel: { signed: true, url: at("x86_64_signed.dmg") } };
 const UNSIGNED: Downloads = { ...OTHERS, macApple: { signed: false, url: at("aarch64.dmg") }, macIntel: { signed: false, url: at("x86_64.dmg") } };
@@ -40,8 +40,7 @@ test("with one Mac file signed, only the other is called unsigned", () => {
 });
 
 test("a Mac file the release lacks is never linked: the button goes to the release's page", () => {
-  const { macApple: _apple, ...intelOnly } = SIGNED;
-  const offer = offerFor("Mac", false, intelOnly);
+  const offer = offerFor("Mac", false, { ...OTHERS, macIntel: SIGNED.macIntel });
   assert.deepEqual(offer.button, { href: RELEASES, label: "See all downloads" });
   assert.equal(words(offer), "[Download for Intel]");
   const none = offerFor("Mac", false, OTHERS);
