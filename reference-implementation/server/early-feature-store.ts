@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { appConfigPath } from "./app-config-store.ts";
+import { refuseRealHomeInTests } from "./real-home-guard.ts";
 
 export const EARLY_FEATURES = ["chat", "developmentSources", "deviceSources"] as const;
 export type EarlyFeature = typeof EARLY_FEATURES[number];
@@ -24,14 +25,15 @@ export function parseEarlyFeatureChange(input: unknown): { feature: EarlyFeature
 }
 
 // A server's home folder goes with its container; its data directory is what an upgrade keeps.
-function earlyFeaturePath(): string {
-  return join(process.env.PDPP_DATA_DIR || dirname(appConfigPath()), "early-features.json");
+export function earlyFeaturePath(): string {
+  return refuseRealHomeInTests(join(process.env.PDPP_DATA_DIR || dirname(appConfigPath()), "early-features.json"));
 }
 
-export function createEarlyFeatureStore(path = earlyFeaturePath()) {
+export function createEarlyFeatureStore(chosen?: string) {
   let queue: Promise<unknown> = Promise.resolve();
 
   async function loadSaved(): Promise<SavedFlags> {
+    const path = chosen ?? earlyFeaturePath();
     let value: unknown;
     try {
       value = JSON.parse(await readFile(path, "utf8"));
@@ -51,6 +53,7 @@ export function createEarlyFeatureStore(path = earlyFeaturePath()) {
   function save(change: { feature: EarlyFeature; enabled: boolean }): Promise<EarlyFlags> {
     const next = queue.then(async () => {
       const previous = await loadSaved();
+      const path = chosen ?? earlyFeaturePath();
       const updated = { ...previous, [change.feature]: change.enabled };
       await mkdir(dirname(path), { recursive: true });
       const temporary = path + "." + randomUUID() + ".tmp";

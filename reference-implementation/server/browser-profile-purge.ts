@@ -26,6 +26,7 @@
 import { lstat, readdir, readlink, realpath, rm, unlink } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
+import { refuseRealHomeInTests } from "./real-home-guard.ts";
 
 export type BrowserProfilePurgeResult =
   | { readonly status: "purged"; readonly target: "host" | "local"; readonly removed: number }
@@ -57,7 +58,7 @@ const SAFE_SEGMENT_RE = /^[A-Za-z0-9_-]+$/;
 const HOST_REQUEST_TIMEOUT_MS = 5000;
 
 export function resolveLocalBrowserProfileRoot(env: NodeJS.ProcessEnv = process.env): string {
-  return env.PDPP_BROWSER_PROFILE_ROOT?.trim() || join(homedir(), ".pdpp", "profiles");
+  return refuseRealHomeInTests(env.PDPP_BROWSER_PROFILE_ROOT?.trim() || join(homedir(), ".pdpp", "profiles"));
 }
 
 function isInside(root: string, candidate: string): boolean {

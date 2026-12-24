@@ -1336,7 +1336,8 @@ function resolveOwnerLive(opts: ServerOpts): LiveRevisions {
     const dataDir = process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data");
     processOwnerLive = createLiveRevisions();
     registerDefaultLiveTopics(processOwnerLive, {
-      appConfigPath: appConfigPath(),
+      // Asked for at each read, so that a test's server starts without a home of its own.
+      get appConfigPath(): string { return appConfigPath(); },
       autostartPath: autostartStatePath(dataDir),
       remoteAccessPath: remoteAccessConfigPath(dataDir),
     });
