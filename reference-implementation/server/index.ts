@@ -3227,10 +3227,12 @@ function buildControllerStaticSecretRunEnvResolver() {
 function buildControllerStaticSecretCredentialRejectionMarker() {
   return async ({
     connectorInstanceId,
+    keyReadAt,
     reason,
     rejectedAt,
   }: {
     connectorInstanceId: string;
+    keyReadAt: string;
     reason: string | null;
     rejectedAt: string;
     [k: string]: unknown;
@@ -3238,6 +3240,7 @@ function buildControllerStaticSecretCredentialRejectionMarker() {
     const credentialStore = createRequestConnectorInstanceCredentialStore();
     await credentialStore.markRejected({
       connectorInstanceId,
+      keyReadAt,
       reason,
       rejectedAt,
     });

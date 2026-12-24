@@ -93,6 +93,7 @@ interface ConnectorInstanceCredentialStore {
   hasActiveCredential: (connectorInstanceId: string) => Promise<boolean>;
   markRejected: (args: {
     connectorInstanceId: string;
+    keyReadAt?: string;
     rejectedAt: string;
     reason?: string | null;
   }) => Promise<CredentialMetadata | null>;
@@ -745,6 +746,27 @@ test(
     const meta = await store.getMetadata("cin_a");
     assert.ok(meta, "metadata survives provider rejection");
     assert.equal(meta.status, "rejected");
+  })
+);
+
+test(
+  "a refusal of the key a run read earlier leaves a key saved since alone",
+  withDb(async () => {
+    seedConnectorInstance({ connectorId: "gmail", connectorInstanceId: "cin_a", ownerSubjectId: "owner_1" });
+    const store = createStore({ env: envWithKey() });
+    const save = (now: string) =>
+      store.capture({
+        connectorInstanceId: "cin_a",
+        credentialKind: "app_password",
+        now,
+        ownerSubjectId: "owner_1",
+        secret: APP_PASSWORD,
+      });
+    await save(NOW);
+    await save(LATER);
+    const refused = { connectorInstanceId: "cin_a", reason: null, rejectedAt: LATER };
+    assert.equal((await store.markRejected({ ...refused, keyReadAt: NOW }))?.status, "active");
+    assert.equal((await store.markRejected({ ...refused, keyReadAt: LATER }))?.status, "rejected");
   })
 );
 

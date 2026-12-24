@@ -895,6 +895,8 @@ export type StaticSecretRunEnvResolver = (args: {
 export type MarkStaticSecretCredentialRejected = (args: {
   readonly connectorId: string;
   readonly connectorInstanceId: string;
+  /** When the run read the key the provider refused. The person may have saved another one since. */
+  readonly keyReadAt: string;
   readonly ownerSubjectId: string;
   readonly reason: string | null;
   readonly rejectedAt: string;
@@ -5262,6 +5264,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
             await opts.markStaticSecretCredentialRejected({
               connectorId,
               connectorInstanceId,
+              keyReadAt: startedAt,
               ownerSubjectId: runOwnerSubjectId,
               reason: typeof result.connector_error.message === "string" ? result.connector_error.message : null,
               rejectedAt: nowIso(),

@@ -344,8 +344,8 @@ test("a connector credential_rejected terminal marks the injected stored credent
 
   const calls: RuntimeRunConnectorOptions[] = [];
   const controller = makeController(calls, {
-    markStaticSecretCredentialRejected: async ({ connectorInstanceId, rejectedAt, reason }) => {
-      await captureStore().markRejected({ connectorInstanceId, reason, rejectedAt });
+    markStaticSecretCredentialRejected: async (rejection) => {
+      await captureStore().markRejected(rejection);
     },
     runConnectorImpl: (opts) => {
       calls.push(opts);
@@ -376,6 +376,44 @@ test("a connector credential_rejected terminal marks the injected stored credent
   assert.ok(meta, "expected credential metadata for cin_chatgpt");
   assert.equal(meta.status, "rejected");
   assert.equal(meta.rejectionReason, "provider rejected stored credential");
+});
+
+test("a key the person saves while a run is still using the old one stays good when that run is refused", async (t) => {
+  freshDb(t);
+  seedConnectorInstance({ connectorId: CHATGPT_CONNECTOR, connectorInstanceId: "cin_chatgpt", ownerSubjectId: "owner_1" });
+  const save = (password: string, now: string) =>
+    captureStore().capture({
+      connectorInstanceId: "cin_chatgpt",
+      credentialKind: "username_password",
+      now,
+      ownerSubjectId: "owner_1",
+      secret: JSON.stringify({ password, username: "owner@example.com" }),
+    });
+  await save("old password", "2026-06-01T12:00:00.000Z");
+
+  const controller = makeController([], {
+    markStaticSecretCredentialRejected: async (rejection) => {
+      await captureStore().markRejected(rejection);
+    },
+    runConnectorImpl: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await save("new password", new Date().toISOString());
+      return {
+        connector_error: { code: "credential_rejected", message: "refused", retryable: false },
+        records_emitted: 0,
+        status: "failed",
+      };
+    },
+  });
+  await controller.runNow(CHATGPT_CONNECTOR, {
+    connectorInstanceId: "cin_chatgpt",
+    manifest: CHATGPT_MANIFEST,
+    ownerToken: "owner-token",
+    runId: "run_chatgpt_old_password",
+  });
+  await controller.drainActiveRuns(1000);
+
+  assert.equal((await captureStore().getMetadata("cin_chatgpt"))?.status, "active");
 });
 
 test("a captured Amazon username/password credential is injected into the connector run", async (t) => {

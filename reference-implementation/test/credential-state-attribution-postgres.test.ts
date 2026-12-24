@@ -226,3 +226,19 @@ test("Postgres connection credential cascade leaves an unknown actor absent", {
     );
   });
 });
+
+test("Postgres: a refusal of the key a sync read earlier leaves a key saved since alone", {
+  skip: !POSTGRES_URL,
+}, async () => {
+  await withPostgresStores(async ({ connectionStore, credentialStore }) => {
+    const connectorInstanceId = "cin_key_saved_during_a_sync";
+    await seedConnection(connectionStore, credentialStore, connectorInstanceId);
+    const refused = { connectorInstanceId, reason: "credential_rejected", rejectedAt: REVOKED_AT };
+
+    await credentialStore.markRejected({ ...refused, keyReadAt: "2026-08-27T07:49:00.000Z" });
+    assert.equal((await credentialAuditState(connectorInstanceId)).status, "active");
+
+    await credentialStore.markRejected({ ...refused, keyReadAt: CAPTURED_AT });
+    assert.equal((await credentialAuditState(connectorInstanceId)).status, "rejected");
+  });
+});
