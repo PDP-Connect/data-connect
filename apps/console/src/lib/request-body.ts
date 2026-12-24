@@ -11,20 +11,40 @@
  */
 
 import type { ClientRequest } from "node:http";
-import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "pdpp-reference-implementation/hosted-ingest-limits";
+import {
+  HOSTED_INGEST_MAX_REQUEST_BYTES,
+  ORDINARY_REQUEST_MAX_BYTES,
+} from "pdpp-reference-implementation/hosted-ingest-limits";
 import { manualUploadMaxBytes } from "pdpp-reference-implementation/manual-upload-limits";
 import { OWNER_AUTH_COOKIE_NAME } from "pdpp-reference-implementation/owner-session-constants";
+import { dropUnreadBody } from "pdpp-reference-implementation/unread-request-body";
 
-export const ORDINARY_BODY_MAX_BYTES = 1024 * 1024;
+/** The same as on the server behind the console. */
+export const ORDINARY_BODY_MAX_BYTES = ORDINARY_REQUEST_MAX_BYTES;
+
+const UPLOAD_CONTENT_TYPE = "application/vnd.pdpp.manual-upload";
 
 const UPLOAD_PATH =
   /^\/_ref\/connectors\/[^/]+\/manual-upload-(?:validation-preview|staged-artifact|draft-connection)$/;
 const BATCH_PATH = /^\/(?:v1|_ref\/device-exporters)\//;
 
-/** The limit for this request. Record batches get the larger one only with a sign-in or a token. */
+export function isUploadPath(pathname: string): boolean {
+  return UPLOAD_PATH.test(pathname);
+}
+
+/** An upload of any other content type is not passed on. The server refuses it too. */
+export function uploadTypeIsWrong(pathname: string, headers: Headers): boolean {
+  const type = headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  return isUploadPath(pathname) && type !== UPLOAD_CONTENT_TYPE;
+}
+
+/**
+ * The limit for this request. Record batches get the larger one only with a sign-in
+ * or a token. The server checks those before it reads the body.
+ */
 export function maxBodyBytes(pathname: string, headers: Headers): number {
   // The server checks the session before it reads an upload.
-  if (UPLOAD_PATH.test(pathname)) {
+  if (isUploadPath(pathname)) {
     return manualUploadMaxBytes();
   }
   const identified =
@@ -37,27 +57,37 @@ export function statedBodyBytes(headers: Headers): number | null {
   return stated === null ? null : Number(stated);
 }
 
-/** Read on and drop what is left, so the sender can finish and read the answer. */
-async function discard(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
-  try {
-    while (!(await reader.read()).done) {
-      // Nothing is kept.
-    }
-  } catch {
-    // The sender went away.
-  }
+type BodyReader = ReadableStreamDefaultReader<Uint8Array>;
+
+/**
+ * An answer that comes before the whole body did. The sender gets it, a little of
+ * the rest is dropped, and then the connection ends.
+ */
+export function answerBeforeBodyEnds(answer: Response, rest: BodyReader): Response {
+  const headers = new Headers(answer.headers);
+  headers.set("connection", "close");
+  const body = (answer.body ?? new Blob([]).stream()).pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      flush: () => dropUnreadBody(async () => (await rest.read()).value ?? null),
+    })
+  );
+  return new Response(body, { headers, status: answer.status, statusText: answer.statusText });
 }
 
-/** The body, or null when it is larger than `maxBytes`. Holds at most `maxBytes`. */
-export async function readBodyWithin(request: Request, maxBytes: number): Promise<ArrayBuffer | null> {
+/** Answers a request without reading its body. */
+export function answerWithoutBody(request: Request, answer: Response): Response {
+  return request.body ? answerBeforeBodyEnds(answer, request.body.getReader()) : answer;
+}
+
+/** The body, or the refusal when it is larger than `maxBytes`. Holds at most `maxBytes`. */
+export async function readBodyWithin(request: Request, maxBytes: number): Promise<ArrayBuffer | Response> {
+  if ((statedBodyBytes(request.headers) ?? 0) > maxBytes) {
+    return answerWithoutBody(request, bodyTooLargeResponse(maxBytes));
+  }
   if (!request.body) {
     return new ArrayBuffer(0);
   }
   const reader = request.body.getReader();
-  if ((statedBodyBytes(request.headers) ?? 0) > maxBytes) {
-    void discard(reader);
-    return null;
-  }
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
@@ -67,8 +97,7 @@ export async function readBodyWithin(request: Request, maxBytes: number): Promis
     }
     size += value.byteLength;
     if (size > maxBytes) {
-      void discard(reader);
-      return null;
+      return answerBeforeBodyEnds(bodyTooLargeResponse(maxBytes), reader);
     }
     chunks.push(value);
   }
@@ -81,33 +110,25 @@ export async function readBodyWithin(request: Request, maxBytes: number): Promis
   return body.buffer;
 }
 
-/** Whether the body fits, without using it up: the handler that follows still gets it. */
-export async function bodyFits(request: Request, maxBytes: number): Promise<boolean> {
+/** The refusal when the body is too large, else null. The handler that follows still gets the body. */
+export async function refuseLargeBody(request: Request, maxBytes: number): Promise<Response | null> {
   const stated = statedBodyBytes(request.headers);
   if (stated !== null) {
-    return stated <= maxBytes;
+    return stated > maxBytes ? answerWithoutBody(request, bodyTooLargeResponse(maxBytes)) : null;
   }
-  return !request.body || (await readBodyWithin(request.clone(), maxBytes)) !== null;
+  const read = request.body ? await readBodyWithin(request.clone(), maxBytes) : null;
+  return read instanceof Response ? read : null;
 }
 
 /**
- * Pass the body on as it arrives, no faster than `upstream` takes it. False when
- * it is larger than `maxBytes`. Once `upstream` has answered, the rest is dropped.
+ * Pass the body on as it arrives, no faster than `upstream` takes it. It stops
+ * early when `upstream` has answered, or when the body is larger than `maxBytes`.
  */
 export async function streamBodyWithin(
-  request: Request,
+  body: BodyReader,
   upstream: ClientRequest,
   maxBytes: number
-): Promise<boolean> {
-  if (!request.body) {
-    upstream.end();
-    return true;
-  }
-  const reader = request.body.getReader();
-  if ((statedBodyBytes(request.headers) ?? 0) > maxBytes) {
-    void discard(reader);
-    return false;
-  }
+): Promise<"answered" | "complete" | "too_large"> {
   let answered = false;
   let wake = () => {};
   for (const event of ["drain", "response", "close"] as const) {
@@ -118,33 +139,51 @@ export async function streamBodyWithin(
   }
   let size = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await body.read();
     if (done) {
       upstream.end();
-      return true;
+      return "complete";
     }
     size += value.byteLength;
-    if (answered || size > maxBytes) {
-      void discard(reader);
-      return answered;
+    if (answered) {
+      return "answered";
+    }
+    if (size > maxBytes) {
+      return "too_large";
     }
     if (!upstream.write(value)) {
       await new Promise<void>((resolve) => {
         wake = resolve;
         if (answered) resolve();
       });
+      if (answered) {
+        return "answered";
+      }
     }
   }
 }
 
 export function bodyTooLargeResponse(maxBytes: number): Response {
-  return Response.json(
-    {
-      error: {
-        code: "request_too_large",
-        message: `This request is larger than ${Math.floor(maxBytes / (1024 * 1024))} MB, the most this address accepts.`,
-      },
-    },
-    { headers: { "cache-control": "no-store" }, status: 413 }
+  return refusal(
+    413,
+    "request_too_large",
+    `This request is larger than ${Math.floor(maxBytes / (1024 * 1024))} MB, the most this address accepts.`
   );
+}
+
+export function wrongUploadTypeResponse(): Response {
+  return refusal(415, "manual_upload_stream_required", `Use Content-Type: ${UPLOAD_CONTENT_TYPE} for manual uploads.`);
+}
+
+function refusal(status: number, code: string, message: string): Response {
+  const body = new TextEncoder().encode(JSON.stringify({ error: { code, message } }));
+  return new Response(body, {
+    headers: {
+      "cache-control": "no-store",
+      // A stated length lets the sender finish the answer while the connection is still open.
+      "content-length": String(body.byteLength),
+      "content-type": "application/json",
+    },
+    status,
+  });
 }

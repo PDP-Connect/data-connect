@@ -6,20 +6,27 @@
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
-import test, { type TestContext } from "node:test";
+import test, { mock, type TestContext } from "node:test";
 import { NextRequest } from "next/server";
+import { DROPPED_BODY_MAX_BYTES, DROPPED_BODY_MAX_MS } from "pdpp-reference-implementation/unread-request-body";
 import { POST as postReference } from "../app/%5Fref/[...path]/route.ts";
-import { POST as postStreamDebug } from "../app/api/stream-debug/route.ts";
 import { POST as postMcp } from "../app/mcp/route.ts";
 import { POST as postOwner } from "../app/owner/[...path]/route.ts";
 import { POST as postV1 } from "../app/v1/[...path]/route.ts";
 import proxy, { config } from "../proxy.ts";
+import { handleConsoleMcp } from "./ask/mcp/console-mcp-handler.ts";
 import { ORDINARY_BODY_MAX_BYTES } from "./request-body.ts";
+
+mock.module(new URL("../app/(console)/lib/owner-token.ts", import.meta.url).href, {
+  namedExports: { readDashboardOwnerSession: async () => true },
+});
 
 const ORIGIN = "http://127.0.0.1:3000";
 const OVER = ORDINARY_BODY_MAX_BYTES + 1;
 const CHUNK = 64 * 1024;
 const UPLOAD = "/_ref/connectors/files/manual-upload-staged-artifact";
+const UPLOAD_TYPE = { "content-type": "application/vnd.pdpp.manual-upload" };
+const LARGE = 50 * ORDINARY_BODY_MAX_BYTES;
 
 const catchAll = (path: string, prefix: string) => ({
   params: Promise.resolve({ path: path.slice(prefix.length + 2).split("/") }),
@@ -74,7 +81,14 @@ async function received(request: IncomingMessage): Promise<number> {
 }
 
 const routes: Record<string, (request: Request) => Response | Promise<Response>> = {
-  "/api/stream-debug": postStreamDebug,
+  "/api/chat/mcp": (request) =>
+    handleConsoleMcp(request, {
+      getOwnerToken: async () => assert.fail("a large request gets no token"),
+      hasOwnerSession: async () => true,
+      isAllowedHost: () => true,
+      rsUrl: ORIGIN,
+    }),
+  "/api/stream-debug": async (request) => (await import("../app/api/stream-debug/route.ts")).POST(request),
   "/mcp": postMcp,
   "/owner/login": (request) => postOwner(request, catchAll("/owner/login", "owner")),
   "/v1/ingest/notes": (request) => postV1(request, catchAll("/v1/ingest/notes", "v1")),
@@ -87,16 +101,16 @@ for (const [path, handler] of Object.entries(routes)) {
       asked += 1;
       response.end();
     });
-    const sameOrigin = { host: "127.0.0.1:3000", origin: ORIGIN };
+    const sameOrigin = { "content-type": "application/json", host: "127.0.0.1:3000", origin: ORIGIN };
     const stated = await handler(
       post(path, pieces(OVER).stream, { ...sameOrigin, "content-length": String(OVER) })
     );
     assert.equal(stated.status, 413);
     const { stream, taken } = pieces(OVER * 3);
     const unstated = await handler(post(path, stream, sameOrigin));
+    assert.ok(taken.bytes < OVER + 4 * CHUNK, `answered after ${taken.bytes} bytes`);
     assert.equal(unstated.status, 413);
     assert.equal(((await unstated.json()) as { error: { code: string } }).error.code, "request_too_large");
-    assert.ok(taken.bytes < OVER + 4 * CHUNK, `answered after ${taken.bytes} bytes`);
     assert.equal(asked, 0, "the server behind the console is not asked");
   });
 }
@@ -178,7 +192,7 @@ test("an upload is not taken faster than the server reads it", async (t) => {
   });
   const total = 512 * CHUNK;
   const { stream, taken } = pieces(total);
-  const answer = postReference(post(UPLOAD, stream), catchAll(UPLOAD, "_ref"));
+  const answer = postReference(post(UPLOAD, stream, UPLOAD_TYPE), catchAll(UPLOAD, "_ref"));
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.ok(taken.bytes < total / 2, `${taken.bytes} of ${total} taken while the server read nothing`);
   release();
@@ -194,9 +208,30 @@ test("the server's refusal of an upload arrives before the upload is over", asyn
     answered = resolve;
   });
   const { stream } = pieces(40 * CHUNK, (sent) => (sent === 20 * CHUNK ? afterAnswer : undefined));
-  const answer = await postReference(post(UPLOAD, stream), catchAll(UPLOAD, "_ref"));
+  const answer = await postReference(post(UPLOAD, stream, UPLOAD_TYPE), catchAll(UPLOAD, "_ref"));
   answered();
   assert.equal(answer.status, 401);
+});
+
+test("after an early answer little more of the body is taken, and the connection ends", async (t) => {
+  await reference(t, (_request, response) => {
+    response.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: "signed_out" } }));
+  });
+  const early: Record<string, { most: number; path: string; status: number; type: string }> = {
+    "refused by the console": { most: 0, path: UPLOAD, status: 415, type: "application/octet-stream" },
+    "refused by the server": { most: 16 * ORDINARY_BODY_MAX_BYTES, path: UPLOAD, status: 401, type: UPLOAD_TYPE["content-type"] },
+    "too large": { most: OVER, path: "/_ref/other", status: 413, type: "application/json" },
+  };
+  for (const [name, { most, path, status, type }] of Object.entries(early)) {
+    const { stream, taken } = pieces(LARGE);
+    const answer = await postReference(post(path, stream, { "content-type": type }), catchAll(path, "_ref"));
+    assert.equal(answer.status, status, name);
+    assert.equal(answer.headers.get("connection"), "close", name);
+    const answeredAt = performance.now();
+    assert.ok(((await answer.json()) as { error: { code: string } }).error.code, name);
+    assert.ok(performance.now() - answeredAt > DROPPED_BODY_MAX_MS / 2, `${name}: the connection stays open for a moment`);
+    assert.ok(taken.bytes <= most + DROPPED_BODY_MAX_BYTES + 2 * CHUNK, `${name}: ${taken.bytes} bytes taken`);
+  }
 });
 
 test("an upload over the configured size is refused, with a stated size and without one", async (t) => {
@@ -211,7 +246,7 @@ test("an upload over the configured size is refused, with a stated size and with
     response.end();
   });
   const total = 21 * CHUNK;
-  for (const headers of [{ "content-length": String(total) }, {}] as Record<string, string>[]) {
+  for (const headers of [{ ...UPLOAD_TYPE, "content-length": String(total) }, UPLOAD_TYPE] as Record<string, string>[]) {
     const answer = await postReference(post(UPLOAD, pieces(total).stream, headers), catchAll(UPLOAD, "_ref"));
     assert.equal(answer.status, 413);
   }
@@ -236,6 +271,6 @@ test("the addresses outside the proxy's matcher check the Host themselves", asyn
     else process.env.HOSTNAME = previous;
   });
   const headers = { host: "elsewhere.example" };
-  assert.equal((await postReference(post(UPLOAD, pieces(1).stream, headers), catchAll(UPLOAD, "_ref"))).status, 403);
+  assert.equal((await postReference(post(UPLOAD, pieces(1).stream, { ...UPLOAD_TYPE, ...headers }), catchAll(UPLOAD, "_ref"))).status, 403);
   assert.equal((await postV1(post("/v1/ingest/x", pieces(1).stream, headers), catchAll("/v1/ingest/x", "v1"))).status, 403);
 });

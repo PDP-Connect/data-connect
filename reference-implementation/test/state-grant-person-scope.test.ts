@@ -99,9 +99,11 @@ async function withRoutes(
 	const app = express();
 	app.use(express.json());
 	const verbs = app as unknown as Record<"get" | "put", (...args: unknown[]) => unknown>;
+	// A route may give its options (a body limit) before its handlers; plain Express takes only handlers.
+	const onlyHandlers = (args: unknown[]) => args.filter((arg) => typeof arg === "function");
 	const routeApp = {
-		get: (path: string, ...handlers: unknown[]) => verbs.get(path, ...handlers),
-		put: (path: string, ...handlers: unknown[]) => verbs.put(path, ...handlers),
+		get: (path: string, ...args: unknown[]) => verbs.get(path, ...onlyHandlers(args)),
+		put: (path: string, ...args: unknown[]) => verbs.put(path, ...onlyHandlers(args)),
 	};
 	mountRsConnectorStateGet(routeApp as unknown as Parameters<typeof mountRsConnectorStateGet>[0], ctx);
 	mountRsConnectorStatePut(routeApp as unknown as Parameters<typeof mountRsConnectorStatePut>[0], ctx);

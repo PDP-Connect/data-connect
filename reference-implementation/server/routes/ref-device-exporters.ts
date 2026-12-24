@@ -39,6 +39,7 @@ import { declaredRecordEventTimeField } from "../semantic-time-coercion.ts";
 import { parseDeviceScopeRequest, resolveEnrollmentScope } from "../enrollment-scope-narrowing.ts";
 import { deriveReferenceFreshness } from "../freshness.ts";
 import { presentHeartbeatHealth } from "../heartbeat-lease.ts";
+import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../hosted-ingest-limits.ts";
 import type { PinnedLocalCollectorManifestResult } from "../local-collector-profiles.ts";
 import { buildStoredCollectionScope, COLLECTION_SCOPE_STATE_KEY } from "../local-collection-scope.ts";
 import { assertRecordIdentity, normalizePrimaryKey } from "../record-expand-helpers.ts";
@@ -2448,7 +2449,7 @@ export function mountRefDeviceExporterHeartbeat(app: AppLike, ctx: MountRefDevic
 export function mountRefDeviceExporterIngestBatches(app: AppLike, ctx: MountRefDeviceExportersContext): void {
   app.post(
     "/_ref/device-exporters/:deviceId/ingest-batches",
-    { contract: "refIngestDeviceExporterBatch" },
+    { bodyLimit: HOSTED_INGEST_MAX_REQUEST_BYTES, contract: "refIngestDeviceExporterBatch" },
     ctx.requireDeviceExporterCredential,
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this boundary deliberately keeps credential, identity, hash, and response precedence visible together.
     async (req: RouteRequest, res: RouteResponse) => {
@@ -3000,7 +3001,7 @@ export function mountRefDeviceExporterSourceInstanceStateGet(app: AppLike, ctx: 
 export function mountRefDeviceExporterSourceInstanceStatePut(app: AppLike, ctx: MountRefDeviceExportersContext): void {
   app.put(
     "/_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/state",
-    { contract: "refPutDeviceExporterSourceInstanceState" },
+    { bodyLimit: HOSTED_INGEST_MAX_REQUEST_BYTES, contract: "refPutDeviceExporterSourceInstanceState" },
     ctx.requireDeviceExporterCredential,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
@@ -3070,7 +3071,7 @@ export function mountRefDeviceExporterTerminalCollection(app: AppLike, ctx: Moun
 export function mountRefDeviceExporterTerminalRunCommit(app: AppLike, ctx: MountRefDeviceExportersContext): void {
   app.post(
     "/_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/terminal-run-commits",
-    { contract: "refCommitDeviceExporterTerminalRun" },
+    { bodyLimit: HOSTED_INGEST_MAX_REQUEST_BYTES, contract: "refCommitDeviceExporterTerminalRun" },
     ctx.requireDeviceExporterCredential,
     async (req: RouteRequest, res: RouteResponse) =>
       await handleLocalDeviceTerminalRunCommit({

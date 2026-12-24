@@ -8,12 +8,16 @@ import { CLIENT_ADDRESSES_HEADER } from "pdpp-reference-implementation/request-l
 import { HOST_NOT_ALLOWED, isAllowedConsoleRequestHost } from "../lib/console-host.ts";
 import { markIfFromElsewhere } from "../lib/forward-incoming-request.ts";
 import {
+  answerBeforeBodyEnds,
+  answerWithoutBody,
   bodyTooLargeResponse,
   maxBodyBytes,
   ORDINARY_BODY_MAX_BYTES,
   readBodyWithin,
   statedBodyBytes,
   streamBodyWithin,
+  uploadTypeIsWrong,
+  wrongUploadTypeResponse,
 } from "../lib/request-body.ts";
 import { preparingRecordsNote, referenceIsStarting } from "./(console)/lib/reference-ready.ts";
 
@@ -172,13 +176,17 @@ export async function proxyReferenceRequest(
   const method = request.method.toUpperCase();
   let body: ArrayBuffer | undefined;
   if (method !== "GET" && method !== "HEAD") {
+    if (uploadTypeIsWrong(upstreamUrl.pathname, request.headers)) {
+      return answerWithoutBody(request, wrongUploadTypeResponse());
+    }
     const maxBytes = maxBodyBytes(upstreamUrl.pathname, request.headers);
-    if (maxBytes > ORDINARY_BODY_MAX_BYTES) {
-      return streamToReference(request, target, upstreamUrl, maxBytes);
+    const stated = statedBodyBytes(request.headers) ?? 0;
+    if (request.body && maxBytes > ORDINARY_BODY_MAX_BYTES && stated <= maxBytes) {
+      return streamToReference(request, request.body.getReader(), target, upstreamUrl, maxBytes);
     }
     const read = await readBodyWithin(request, maxBytes);
-    if (!read) {
-      return bodyTooLargeResponse(maxBytes);
+    if (read instanceof Response) {
+      return read;
     }
     body = read;
   }
@@ -221,6 +229,7 @@ function streamedResponse(upstream: IncomingMessage): Response {
 // an exchange that has no answer after five minutes, and a large upload takes longer.
 function streamToReference(
   request: Request,
+  body: ReadableStreamDefaultReader<Uint8Array>,
   target: ReferenceTarget,
   upstreamUrl: URL,
   maxBytes: number
@@ -233,13 +242,18 @@ function streamToReference(
   return new Promise((resolve) => {
     const upstream = httpRequest(upstreamUrl, { headers: Object.fromEntries(headers), method: request.method });
     request.signal.addEventListener("abort", () => upstream.destroy());
-    upstream.on("response", (response) => resolve(streamedResponse(response)));
+    let complete = false;
+    upstream.on("response", (response) => {
+      const answer = streamedResponse(response);
+      resolve(complete ? answer : answerBeforeBodyEnds(answer, body));
+    });
     // After an answer these change nothing: the promise is settled.
     upstream.on("error", (error) => resolve(unavailableResponse(request, target, error)));
-    streamBodyWithin(request, upstream, maxBytes).then(
-      (complete) => {
-        if (!complete) {
-          resolve(bodyTooLargeResponse(maxBytes));
+    streamBodyWithin(body, upstream, maxBytes).then(
+      (end) => {
+        complete = end === "complete";
+        if (end === "too_large") {
+          resolve(answerBeforeBodyEnds(bodyTooLargeResponse(maxBytes), body));
           upstream.destroy();
         }
       },

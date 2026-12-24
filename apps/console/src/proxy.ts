@@ -9,7 +9,7 @@ import { normalizeDashboardReturnTo } from "@/app/(console)/lib/return-to.ts";
 import { proxyReferenceRequest, proxyServiceChallenge } from "./app/reference-proxy.ts";
 import { HOST_NOT_ALLOWED, isAllowedConsoleHostFor, isAllowedConsoleRequestHost } from "./lib/console-host.ts";
 import { markIfFromElsewhere } from "./lib/forward-incoming-request.ts";
-import { bodyFits, bodyTooLargeResponse, ORDINARY_BODY_MAX_BYTES } from "./lib/request-body.ts";
+import { ORDINARY_BODY_MAX_BYTES, refuseLargeBody } from "./lib/request-body.ts";
 
 export { isAllowedConsoleHostFor };
 
@@ -109,8 +109,9 @@ export default async function proxy(request: NextRequest) {
     return new NextResponse(HOST_NOT_ALLOWED, { status: 403 });
   }
 
-  if (!(await bodyFits(request, ORDINARY_BODY_MAX_BYTES))) {
-    return bodyTooLargeResponse(ORDINARY_BODY_MAX_BYTES);
+  const refused = await refuseLargeBody(request, ORDINARY_BODY_MAX_BYTES);
+  if (refused) {
+    return refused;
   }
 
   // PAR and pending approvals still use the AS consent shell. The console

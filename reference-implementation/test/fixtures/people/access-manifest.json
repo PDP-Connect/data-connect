@@ -3997,6 +3997,13 @@
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
 		},
+		"console route DELETE /%5Fref/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"result": "not_applicable",
+			"reason": "Person-scoped end to end: after its Host check it forwards the caller's own request and headers to the server and adds no credential (proxyReferenceCatchAllForAllowedHost in apps/console/src/app/reference-proxy.ts). It serves /_ref/, for the addresses that apps/console/src/proxy.ts leaves out because their bodies are large (uploads and device exporters). It could pass on any AS /_ref/ route, so its upstream is all of them; each has its own entry, so isolation is that of the route reached.",
+			"upstream": "AS /_ref/"
+		},
 		"console route DELETE /api/chat/mcp": {
 			"class": "person",
 			"evidence": "graph",
@@ -4024,6 +4031,13 @@
 			"result": "not_applicable",
 			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
 			"upstream": "RS /v1/"
+		},
+		"console route GET /%5Fref/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"result": "not_applicable",
+			"reason": "Person-scoped end to end: after its Host check it forwards the caller's own request and headers to the server and adds no credential (proxyReferenceCatchAllForAllowedHost in apps/console/src/app/reference-proxy.ts). It serves /_ref/, for the addresses that apps/console/src/proxy.ts leaves out because their bodies are large (uploads and device exporters). It could pass on any AS /_ref/ route, so its upstream is all of them; each has its own entry, so isolation is that of the route reached.",
+			"upstream": "AS /_ref/"
 		},
 		"console route GET /api/chat/mcp": {
 			"class": "person",
@@ -4187,12 +4201,26 @@
 			"result": "not_applicable",
 			"reason": "Its import graph names no call to a server listener (console-reach.ts): no person's data to reach."
 		},
+		"console route PATCH /%5Fref/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"result": "not_applicable",
+			"reason": "Person-scoped end to end: after its Host check it forwards the caller's own request and headers to the server and adds no credential (proxyReferenceCatchAllForAllowedHost in apps/console/src/app/reference-proxy.ts). It serves /_ref/, for the addresses that apps/console/src/proxy.ts leaves out because their bodies are large (uploads and device exporters). It could pass on any AS /_ref/ route, so its upstream is all of them; each has its own entry, so isolation is that of the route reached.",
+			"upstream": "AS /_ref/"
+		},
 		"console route PATCH /v1/*path": {
 			"class": "person",
 			"evidence": "read: import graph",
 			"result": "not_applicable",
 			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
 			"upstream": "RS /v1/"
+		},
+		"console route POST /%5Fref/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"result": "not_applicable",
+			"reason": "Person-scoped end to end: after its Host check it forwards the caller's own request and headers to the server and adds no credential (proxyReferenceCatchAllForAllowedHost in apps/console/src/app/reference-proxy.ts). It serves /_ref/, for the addresses that apps/console/src/proxy.ts leaves out because their bodies are large (uploads and device exporters). It could pass on any AS /_ref/ route, so its upstream is all of them; each has its own entry, so isolation is that of the route reached.",
+			"upstream": "AS /_ref/"
 		},
 		"console route POST /api/chat/mcp": {
 			"class": "person",
@@ -4209,10 +4237,11 @@
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: it reaches app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1, app/(console)/lib/owner-token.ts#mintOwnerToken@1, app/(console)/settings/reachability-forward.ts#forwardReachability@1, app/(console)/settings/reachability-forward.ts#forwardReachability@2, which sends a request that may carry a session and which the entry's own driven call did not see send exactly the caller's own."
 		},
 		"console route POST /api/stream-debug": {
-			"class": "public",
+			"class": "person",
 			"evidence": "graph",
-			"result": "not_applicable",
-			"reason": "Its import graph names no call to a server listener (console-reach.ts): no person's data to reach."
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. It calls only GET /owner/session, to admit a signed-in person before it reads the body; it then writes the events that person sent to the server's own log and answers with their count, so it returns nobody's data."
 		},
 		"console route POST /connect/browser-session/:connectorId/launch/start": {
 			"class": "person",
@@ -4308,6 +4337,13 @@
 			"result": "not_applicable",
 			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
 			"upstream": "RS /v1/"
+		},
+		"console route PUT /%5Fref/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"result": "not_applicable",
+			"reason": "Person-scoped end to end: after its Host check it forwards the caller's own request and headers to the server and adds no credential (proxyReferenceCatchAllForAllowedHost in apps/console/src/app/reference-proxy.ts). It serves /_ref/, for the addresses that apps/console/src/proxy.ts leaves out because their bodies are large (uploads and device exporters). It could pass on any AS /_ref/ route, so its upstream is all of them; each has its own entry, so isolation is that of the route reached.",
+			"upstream": "AS /_ref/"
 		},
 		"console route PUT /v1/*path": {
 			"class": "person",
