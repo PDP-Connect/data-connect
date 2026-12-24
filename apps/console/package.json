@@ -20,7 +20,7 @@
     "@assistant-ui/react": "^0.15.45",
     "@base-ui/react": "^1.10.0",
     "@demodesk/neko": "1.6.32",
-    "@noble/hashes": "1.8.0",
+    "@noble/hashes": "2.5.1",
     "@opendatalabs/remote-surface": "^1.6.0",
     "@pdpp/brand": "*",
     "@pdpp/brand-react": "*",
