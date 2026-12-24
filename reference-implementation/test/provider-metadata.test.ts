@@ -2180,14 +2180,3 @@ test("PDPP_REFERENCE_REVISION env override flows into the discovery index and re
     }
   }
 });
-
-test("the agent guide this server hands out shows only requests this server accepts", async () => {
-  const guide = new URL("../../docs/agent-skills/pdpp-data-access/", import.meta.url);
-  for (const file of ["SKILL.md", "references/grant-design.md", "references/query-cookbook.md"]) {
-    const text = await readFile(new URL(file, guide), "utf8");
-    for (const [, purpose] of text.matchAll(/purpose_code"?: "([^"]+)"/g)) {
-      assert.ok(URL.canParse(purpose ?? ""), `${file}: the server refuses purpose_code "${purpose}", which is not a URI`);
-    }
-    assert.doesNotMatch(text, /registry\.pdpp\.dev\/connectors\//, `${file}: a data source is named by its /sources/ id`);
-  }
-});

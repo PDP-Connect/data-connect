@@ -603,6 +603,11 @@ async function deleteConfirmedConnection(formData: FormData, inPlace: boolean) {
         : "A run is in flight for this connection. Nothing was erased. Cancel the run, then delete.";
     } else if (result.status === "has_records") {
       error = `${name ?? "This data source"} has saved records, or records that could not be saved, so it was not removed. Nothing was erased. Choose below what to do with them.`;
+      // A redirect would draw the form anew, and it would offer the same refused step again.
+      if (inPlace) {
+        revalidatePath("/data-sources");
+        return error;
+      }
     } else if (result.status === "default_account") {
       error = "This data source can’t be erased from here. Remove it and keep its records to stop syncing.";
     } else {

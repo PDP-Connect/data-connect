@@ -1218,8 +1218,8 @@ export function RecordsNotUpdatedNotice({ count, language, updateAvailable }: { 
           one: "record changed, but the changes were not saved.",
           other: "records changed, but the changes were not saved.",
         }, language)}{" "}
-        This version of the connector says these records never change.{" "}
-        {updateAvailable ? <><Link className="underline underline-offset-4 hover:text-foreground" href="#source-update">Update the connector</Link> to save the changes from the next sync on.</> : "An updated connector saves them."}
+        The version of the connector that ran the last sync said that these records never change.
+        {updateAvailable ? <>{" "}<Link className="underline underline-offset-4 hover:text-foreground" href="#source-update">An update of the connector</Link> may change that.</> : null}
       </p>
     </Callout>
   );

@@ -180,7 +180,7 @@ async function resetScratch(t: test.TestContext) {
   await writeFile(join(home, "Library", "Caches", "dev.dataconnect", "c"), "cache");
   await mkdir(join(home, "Library", "Logs", "dev.dataconnect"), { recursive: true });
   await writeFile(join(home, "Library", "Logs", "dev.dataconnect", "app.log"), "log");
-  const env = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ ...process.env, FRESH_START_NO_KILL: "1", HOME: home, XDG_STATE_HOME: join(home, "s"), ...extra });
+  const env = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ ...process.env, FRESH_START_NO_KILL: "1", HOME: home, USERPROFILE: home, XDG_STATE_HOME: join(home, "s"), ...extra });
   return { appSupport, dataDir, env, home };
 }
 const put = async (root: string, entries: Record<string, string>) => {
@@ -395,7 +395,7 @@ for (const [name, make, needsLinks] of unusable) {
     assert.match(plan.notes.join("\n"), /PDPP_REACHABILITY_HOME/);
     // The command line says the same, with exit code 4 and nothing removed.
     const wipe = fileURLToPath(new URL("../../scripts/fresh-start-wipe.mjs", import.meta.url));
-    await assert.rejects(run(process.execPath, [wipe, "wipe", join(base, "data", "unified"), join(base, "data")], { env: { ...process.env, ...where(value).env, HOME: join(base, "u") } }), (error: { code?: number; stdout?: string }) => {
+    await assert.rejects(run(process.execPath, [wipe, "wipe", join(base, "data", "unified"), join(base, "data")], { env: { ...process.env, ...where(value).env, HOME: join(base, "u"), USERPROFILE: join(base, "u") } }), (error: { code?: number; stdout?: string }) => {
       assert.equal(error.code, 4);
       assert.match(error.stdout ?? "", /PDPP_REACHABILITY_HOME/);
       return true;

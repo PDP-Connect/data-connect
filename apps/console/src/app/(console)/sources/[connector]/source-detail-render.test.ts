@@ -1700,7 +1700,7 @@ test("the source's page says when changed records were not saved, with a link on
   model.source.last_run.records_not_updated = 3;
   assert.equal(
     notice(render())?.textContent,
-    "3 records changed, but the changes were not saved. This version of the connector says these records never change. An updated connector saves them."
+    "3 records changed, but the changes were not saved. The version of the connector that ran the last sync said that these records never change."
   );
   assert.equal(render().querySelector('a[href="#source-update"]'), null, "no link without a ready update");
 
@@ -1708,9 +1708,9 @@ test("the source's page says when changed records were not saved, with a link on
   const ready = render(true);
   assert.equal(
     notice(ready)?.textContent,
-    "1 record changed, but the changes were not saved. This version of the connector says these records never change. Update the connector to save the changes from the next sync on."
+    "1 record changed, but the changes were not saved. The version of the connector that ran the last sync said that these records never change. An update of the connector may change that."
   );
-  assert.equal(ready.querySelector('a[href="#source-update"]')?.textContent, "Update the connector");
+  assert.equal(ready.querySelector('a[href="#source-update"]')?.textContent, "An update of the connector");
 });
 
 function reportEntry(stream: string, extra: Record<string, unknown> = {}) {

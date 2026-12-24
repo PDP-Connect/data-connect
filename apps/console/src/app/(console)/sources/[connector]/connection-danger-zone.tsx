@@ -17,6 +17,7 @@ import {
 	resetAndSyncConnectionAction,
 	removeConnectionInPlaceAction,
 } from "./actions.ts";
+import { APP_ACCESS_REMOVAL_FAILED } from "../../apps/app-action-words.ts";
 import {
 	ACTION_ERROR_COPY,
 	REMOVE_ERASE_LABEL,
@@ -340,7 +341,7 @@ function RemoveForm({
 		setRemovalError(null);
 		const refusal = (await removeConnectionInPlaceAction(formData)) ?? null;
 		setRemovalError(refusal);
-		if (refusal) setAskForName(true);
+		if (refusal && refusal !== APP_ACCESS_REMOVAL_FAILED) setAskForName(true);
 	}
 	const keepOffered = canKeep && !neverConnected;
 	const { language } = usePersonDate();

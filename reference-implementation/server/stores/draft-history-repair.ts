@@ -119,20 +119,23 @@ async function decideStatus(
   system: SystemScope,
   row: DraftRow,
   bindingKind: unknown,
-  hasCredential: boolean,
-  since: string
+  hasCredential: boolean
 ): Promise<RepairedStatus> {
   requireSystemScope(system);
-  const [last] = await rows<{ event_type: string }>(
-    `SELECT event_type FROM spine_events
+  const [last] = await rows<{ event_type: string; occurred_at: string }>(
+    `SELECT event_type, occurred_at FROM spine_events
      WHERE connector_instance_id = ? AND status = 'succeeded' AND event_type IN (${LIFECYCLE_EVENT_TYPES})
        AND occurred_at >= ?
      ORDER BY event_seq DESC
      LIMIT 1`,
-    [row.connector_instance_id, since]
+    [row.connector_instance_id, row.created_at]
   );
-  if (last?.event_type.endsWith(".revoke")) return "revoked";
-  if (last?.event_type.endsWith(".pause")) return "paused";
+  // A pause or a disconnect is over when a later run read data: a new sign-in had connected the source again by then,
+  // whatever has become of that sign-in since.
+  if (last && !(await readRunThatReadData(system, row, last.occurred_at))) {
+    if (last.event_type.endsWith(".revoke")) return "revoked";
+    if (last.event_type.endsWith(".pause")) return "paused";
+  }
   // An imported file has no sign-in and nothing about it runs by itself.
   return hasCredential || bindingKind === "manual_upload_draft" ? "active" : "paused";
 }
@@ -237,9 +240,7 @@ async function repairDraft(system: SystemScope, row: DraftRow, input: DraftHisto
     [row.connector_instance_id]
   );
   const signInWorked = credential?.status === "active" && (await readRunThatReadData(system, row, credential.stored_at));
-  // A pause or a disconnect from before a sign-in that has worked since is over: that sign-in connected the source again.
-  const since = signInWorked ? credential.stored_at : row.created_at;
-  const status = await decideStatus(system, row, binding.kind, credential !== undefined, since);
+  const status = await decideStatus(system, row, binding.kind, credential !== undefined);
   const now = input.now?.() ?? new Date().toISOString();
   const repair: Repair = {
     binding: JSON.stringify({

@@ -49,14 +49,15 @@ const skipPatterns = (process.env.LOCAL_COLLECTOR_TEST_SKIP_PATTERNS ?? "")
 // The collector keeps its queue, settings and installed connectors in the home folder. A test must not
 // reach those of the person running it, so every test process gets an empty home.
 const home = await mkdtemp(path.join(tmpdir(), "pdpp-collector-test-home-"));
-const { LOCALAPPDATA: _localAppData, XDG_CONFIG_HOME: _configHome, XDG_STATE_HOME: _stateHome, ...env } = process.env;
+const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
+for (const name of ["LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_STATE_HOME"]) delete env[name];
 
 await new Promise<void>((resolve, reject) => {
   // The same two-worker budget everywhere: CI=1 is also set by agents and
   // scripts on shared hosts, so it is not a signal that the host is dedicated.
   const child = spawn(process.execPath, ["--test", "--test-concurrency=2", "--import", "tsx", ...skipPatterns, ...tests], {
     cwd: packageRoot,
-    env: { ...env, HOME: home, USERPROFILE: home },
+    env,
     stdio: "inherit",
   });
   child.once("error", reject);

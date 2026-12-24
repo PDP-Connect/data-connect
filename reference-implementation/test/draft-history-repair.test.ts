@@ -126,6 +126,28 @@ for (const [database, url, skip] of databases) {
     });
   }
 
+  test(`an old disconnect does not come back after the newer sign-in is refused (${database})`, { skip }, async () => {
+    await withJourney(SLACK, url, async (journey) => {
+      assert.equal(await journey.sync(), "run.completed");
+      await journey.put("revoked");
+      await overwriteAsOlderVersion(journey);
+      const entered = await journey.signIn("second-sign-in");
+      assert.ok(entered.status < 300, JSON.stringify(entered.body));
+      await journey.untilNoSyncRuns();
+      await createRequestConnectorInstanceCredentialStore().markRejected({
+        connectorInstanceId: journey.connectionId,
+        reason: "provider_rejected",
+        rejectedAt: new Date().toISOString(),
+        stateChange: { cause: "provider_rejected" },
+      });
+      await overwriteAsOlderVersion(journey);
+
+      assert.equal((await repair()).repaired, 1);
+      assert.equal(await journey.status(), "active");
+      assert.equal(await credentialStatus(journey), "rejected", "the source asks for a new sign-in");
+    });
+  });
+
   test(`a source that never held anything stays in set-up (${database})`, { skip }, async () => {
     await withJourney(SLACK, url, async (journey) => {
       await journey.deleteSource();

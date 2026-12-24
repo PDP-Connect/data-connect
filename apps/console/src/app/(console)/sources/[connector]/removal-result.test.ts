@@ -33,13 +33,17 @@ function erase(fields: Record<string, string>): Promise<URL> {
   return remove({ confirm_delete: "cin_test", remove_choice: "erase", ...fields });
 }
 
-async function remove(fields: Record<string, string>): Promise<URL> {
+async function answer(fields: Record<string, string>): Promise<string | void> {
   const { removeConnectionInPlaceAction } = await import("./actions.ts");
   const form = new FormData();
   form.set("connection_id", "cin_test");
   for (const [name, value] of Object.entries(fields)) form.set(name, value);
+  return await removeConnectionInPlaceAction(form);
+}
+
+async function remove(fields: Record<string, string>): Promise<URL> {
   try {
-    await removeConnectionInPlaceAction(form);
+    await answer(fields);
   } catch (error) {
     if (error instanceof Redirected) return new URL(error.href, "http://console.test");
     throw error;
@@ -86,10 +90,9 @@ test("a source shown as empty is deleted only if the server still finds it empty
   assert.equal(deleted.searchParams.get("error"), null);
 
   deleteResult = { status: "has_records" };
-  const refused = await erase({ nothing_to_erase: "yes" });
-  assert.equal(refused.searchParams.get("message"), null);
+  // The answer goes to the open form, which then asks for the name. A redirect would draw the same form again.
   assert.equal(
-    refused.searchParams.get("error"),
+    await answer({ confirm_delete: "cin_test", nothing_to_erase: "yes", remove_choice: "erase" }),
     "Northwind has saved records, or records that could not be saved, so it was not removed. Nothing was erased. Choose below what to do with them.",
   );
 });
