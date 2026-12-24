@@ -89,7 +89,7 @@
     },
     "signed-blob-redirect": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/rs-read.ts#L4191-L4197"
+      "source": "repo:reference-implementation/server/routes/rs-read.ts#L4192-L4208"
     },
     "owner-narrowing": {
       "answer": true,
