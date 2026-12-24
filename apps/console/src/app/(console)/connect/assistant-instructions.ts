@@ -10,7 +10,8 @@ interface AssistantPresentation {
   readonly name: string;
   readonly icon: ConnectorIconLike | null;
   readonly url: string | null;
-  readonly runsOn: "internet" | "this-computer";
+  /** "unknown": the person did not say which app it is, so the page cannot say where it runs. */
+  readonly runsOn: "internet" | "this-computer" | "unknown";
   readonly checkedAt: string;
   readonly help: string | null;
   readonly steps: readonly string[];
@@ -66,7 +67,7 @@ export const assistantInstructions: readonly AssistantPresentation[] = [
     name: "Another app",
     id: "other",
     icon: null,
-    runsOn: "this-computer",
+    runsOn: "unknown",
     url: null,
     checkedAt: "2026-11-25",
     help: null,

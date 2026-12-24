@@ -304,10 +304,12 @@ test("an app’s own name is not shown as proof of who is asking; only a verifie
 test("allowing an owner-device request asks for the code the device shows, and shows no code itself", () => {
   const first = render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"));
   assert.match(first, /confirm=1/);
+  assert.match(text(first), /Request expires Aug\s11\sat\s12:10\sPM\./, "a request that lives for minutes says the time");
   assert.doesNotMatch(first, /name="typed_code"/);
   const confirm = render(OWNER_DEVICE_REQUEST, true, named("Desk Helper"));
   assert.match(confirm, /<input(?=[^>]*name="typed_code")(?=[^>]*required)[^>]*>/);
   assert.match(text(confirm), /Code shown on your device/);
+  assert.match(text(confirm), /Desk Helper will be able to read and manage all your data\./, "the last question says what the first page said");
   assert.match(confirm, /name="approval_id"[^>]*value="apr_dev"/);
   assert.doesNotMatch(confirm, /user_code/);
 });

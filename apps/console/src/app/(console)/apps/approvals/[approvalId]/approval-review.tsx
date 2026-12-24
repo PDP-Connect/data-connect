@@ -28,7 +28,8 @@ import type {
   SingleConsentApprovalArtifact,
   SourceDeclarationArtifact,
 } from "../../../lib/ref-client.ts";
-import { pendingClientHeadlineName, pendingClientIdentity } from "../../app-access-words.ts";
+import { OWNER_DEVICE_READS, pendingClientHeadlineName, pendingClientIdentity } from "../../app-access-words.ts";
+import { dayAtTime, personDate, personTime } from "../../../history/day-cut.ts";
 import { safeHref } from "../../safe-href.ts";
 import type { PersonDateSettings } from "../../../history/person-date-context.tsx";
 
@@ -392,7 +393,7 @@ export function ApprovalReview({
   ) : (
     <div className="rr-g-stack">
       {detail.kind === "owner_device" && !canAllow ? mismatchNotice : null}
-      {confirm && canAllow ? <p>{appName} will be able to control this device.</p> : null}
+      {confirm && canAllow ? <p>{appName} will be able to {OWNER_DEVICE_READS}.</p> : null}
       <div className="rr-g-buttons">
         {!canAllow ? null : confirm ? (
           <form action={approveAction}>
@@ -451,7 +452,7 @@ export function ApprovalReview({
           <p>App id: {detail.client_id}</p>
           <p>To allow it, you will type the code your device shows.</p>
           <p>Asked <IcTimestamp value={detail.created_at} />.</p>
-          <p>Request expires at <IcTimestamp value={detail.expires_at} />.</p>
+          <p>Request expires {dayAtTime(personDate(detail.expires_at, person.zone, person.language, now), personTime(detail.expires_at, person.zone, person.language))}.</p>
         </RowGroup>
       )}
     </TaskPage>

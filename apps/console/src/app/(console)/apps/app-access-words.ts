@@ -16,6 +16,8 @@ export const CAN_READ_EVERYTHING = "Can read everything";
 export const SCRIPT_OR_TOOL = "Script or tool";
 /** What a request to sign in a script or tool as the owner asks for. It names no data source, because it covers them all. */
 export const OWNER_DEVICE_READS = "read and manage all your data";
+/** Requests that wait behind the one a page shows. */
+export const MORE_REQUESTS = { one: "more request", other: "more requests" };
 export const RETURNS_TO_THIS_COMPUTER = "Returns to this computer";
 
 export const NO_APP_CAN_READ_YET = "No app can read your data yet.";

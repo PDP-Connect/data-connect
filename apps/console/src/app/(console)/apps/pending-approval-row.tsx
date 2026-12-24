@@ -5,7 +5,7 @@
 import { PendingButton } from "../components/pending-button.tsx";
 import { Caption, IcTimestamp } from "@pdpp/brand-react";
 import { approvalLabels } from "@pdpp/display";
-import { formatCount } from "@pdpp/display/plain-words";
+import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import Link from "next/link";
 import { useState } from "react";
@@ -14,7 +14,7 @@ import { appSourceName } from "./app-access.ts";
 import { Button, buttonClass } from "../components/button.tsx";
 import { Row } from "../components/row.tsx";
 import "./pending-approval-row.css";
-import { OWNER_DEVICE_READS, pendingClientIdentity } from "./app-access-words.ts";
+import { MORE_REQUESTS, OWNER_DEVICE_READS, pendingClientIdentity } from "./app-access-words.ts";
 import { denyDialogWords, requestIdentityUnreadable } from "./request-identity.ts";
 import { DamagedRequestRow } from "./damaged-request.tsx";
 
@@ -58,7 +58,7 @@ export function PendingApprovalRow({
         </span>}
         className="rr-app-pending-row"
         name={<><bdi>{identity.title}</bdi>{requests.length > 1 && ` · ${formatCount(requests.length, language)} requests`}</>}
-        second={<>{summary} · <IcTimestamp value={approval.created_at} />{requests.length > 1 ? <> · <Link className="text-primary" href={reviewHref || `/apps/approvals/${encodeURIComponent(requests[1]?.approval_id || approval.approval_id)}`}>{formatCount(requests.length - 1, language)} more requests</Link></> : null}</>}
+        second={<>{summary} · <IcTimestamp value={approval.created_at} />{requests.length > 1 ? <> · <Link className="text-primary" href={reviewHref || `/apps/approvals/${encodeURIComponent(requests[1]?.approval_id || approval.approval_id)}`}>{countWords(requests.length - 1, MORE_REQUESTS, language)}</Link></> : null}</>}
       >
       {confirming ? (
         <div aria-label={deny.label} role="alertdialog">

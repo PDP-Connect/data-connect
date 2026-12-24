@@ -16,7 +16,7 @@ import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.ts
 import { Button, buttonClass } from "../components/button.tsx";
 import { approvalIdentity, approvalLabels, saysItIs } from "@pdpp/display";
 import { appSecondLine } from "../apps/app-rows.tsx";
-import { appIdentityLine, RETURNS_TO_THIS_COMPUTER, knownAppPlace } from "../apps/app-access-words.ts";
+import { appIdentityLine, MORE_REQUESTS, RETURNS_TO_THIS_COMPUTER, knownAppPlace } from "../apps/app-access-words.ts";
 import { FailureNotice } from "../components/failure-notice.tsx";
 import { TRY_AGAIN_LABEL, TryAgainLink } from "../components/try-again.tsx";
 import { askSentence, keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
@@ -191,7 +191,7 @@ export function ConnectView({
           </div>
         );
       })}
-      {moreApprovals > 0 ? <Row name={`${formatCount(moreApprovals, language)} more requests`} href="/apps" /> : null}
+      {moreApprovals > 0 ? <Row name={countWords(moreApprovals, MORE_REQUESTS, language)} href="/apps" /> : null}
     </>
   );
   const [approvedApp] = approvedApps;
