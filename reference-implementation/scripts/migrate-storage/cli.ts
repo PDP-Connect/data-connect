@@ -743,6 +743,11 @@ async function executeCommand({
           };
         }
 
+        if (table.name === "connector_instances") {
+          transformerOptions.synthesize = (sqliteRow, columnName) =>
+            columnName === "record_identity_generation" ? (sqliteRow.record_identity_generation ?? 0) : NO_SYNTHESIS;
+        }
+
         const transformer = buildRowTransformer(table, sourceColNames, transformerOptions);
         let rowCount = 0;
 

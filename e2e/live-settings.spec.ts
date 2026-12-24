@@ -13,6 +13,7 @@ import {
   type BrowserContext,
   expect,
   type Page,
+  type Request,
   test as base,
 } from "@playwright/test"
 
@@ -23,6 +24,7 @@ const REMOTE_BASE_URL = process.env.E2E_REMOTE_BASE_URL ?? ""
 const BUFFERING_BASE_URL = process.env.E2E_BUFFERING_BASE_URL ?? ""
 const OWNER_PASSWORD = process.env.E2E_OWNER_PASSWORD ?? ""
 const DATA_DIR = process.env.E2E_DATA_DIR ?? ""
+const DESKTOP_PROOF = process.env.E2E_DESKTOP_PROOF ?? ""
 
 const WATCHER_TICK_MS = 250
 const WATCHER_APPLY_AFTER_MS = 2000
@@ -131,6 +133,10 @@ async function newOwnerContext(
     extraHTTPHeaders: { "ngrok-skip-browser-warning": "1" },
   })
   track(context)
+  // "This computer" answers only to the desktop app's window; carry its proof.
+  await context.addCookies([
+    { name: "pdpp_owner_credential_reveal", value: DESKTOP_PROOF, url: baseUrl },
+  ])
   const page = await context.newPage()
   await page.goto(`${baseUrl}/owner/login?return_to=%2Fsettings`)
   await page.getByLabel("Password", { exact: true }).fill(OWNER_PASSWORD)
@@ -147,11 +153,24 @@ async function openSettings(
   baseUrl: string
 ): Promise<Page> {
   const page = await context.newPage()
-  await page.goto(`${baseUrl}/settings`)
+  await page.goto(`${baseUrl}/settings/this-computer`)
   await expect(page.locator("#autostart-enabled")).toBeEnabled({
     timeout: 20_000,
   })
   return page
+}
+
+/** Going live makes the page read its settings again. Resolves once it has asked for nothing for a second. */
+async function readsSettled(page: Page): Promise<void> {
+  let last = Date.now()
+  const note = (request: Request) => {
+    if (request.method() === "POST") last = Date.now()
+  }
+  page.on("request", note)
+  page.on("requestfinished", note)
+  await expect.poll(() => Date.now() - last, { timeout: 15_000 }).toBeGreaterThan(1000)
+  page.off("request", note)
+  page.off("requestfinished", note)
 }
 
 function liveState(page: Page) {
@@ -285,6 +304,9 @@ test.describe("live settings", () => {
     })
     await expect(tab.getByTestId("live-status-strip")).toHaveCount(0)
     await expect(tab.getByTestId("live-read-at")).toHaveCount(0)
+
+    // A read still under way when the line is cut could bring the change below.
+    await readsSettled(tab)
 
     // Cut the open stream, and make every reattach fail until unrouted.
     await tab.route("**/_ref/owner-live/**", route => route.abort())

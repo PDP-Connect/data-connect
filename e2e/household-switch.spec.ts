@@ -19,7 +19,7 @@ const RS = process.env.E2E_RS_URL!
 const PASSWORD_A = process.env.E2E_OWNER_PASSWORD!
 const PASSWORD_B = "synthetic-household-password-2026"
 const CONSENT_CALLBACK = "https://client.example.test/cb"
-const BFCACHE_RESTORE_SIGNAL = "pdpp.household.pageshow.persisted"
+const PREVIOUS_ACCOUNT_SIGNAL = "pdpp.household.previous-account-shown"
 const A_MARKERS = [
   "private to a",
   "a mailbox",
@@ -35,9 +35,11 @@ type JsonObject = Record<string, unknown>
 type Reply = { response: Response; body: unknown }
 
 test.use({
+  // The default headless shell has no back/forward cache at all; full Chromium has one, as a person's browser does.
+  channel: "chromium",
   launchOptions: {
     executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH,
-    // Playwright disables BFCache by default; this journey verifies a real persisted restore.
+    // Playwright disables BFCache by default; a person's Back button uses it.
     ignoreDefaultArgs: ["--disable-back-forward-cache"],
   },
 })
@@ -431,33 +433,24 @@ test("one household browser switches from A to B without retaining A's data or a
   const derivedAView = savedViewPage.url()
   await savedViewPage.evaluate(() => localStorage.setItem("household-test-unrelated", "retained"))
   const cacheRestorePage = await context.newPage()
-  await cacheRestorePage.addInitScript((signal: string) => {
-    window.addEventListener("pageshow", event => {
-      sessionStorage.setItem(signal, String(event.persisted))
-    })
-  }, BFCACHE_RESTORE_SIGNAL)
+  // Notes whether anything of A's is ever on screen again, however briefly.
+  await cacheRestorePage.addInitScript(([signal, secrets]) => {
+    const look = () => {
+      const shown = document.querySelector("main")?.innerText ?? ""
+      const options = [...document.querySelectorAll("option")].map(option => option.textContent)
+      if (secrets.some(secret => shown.includes(secret) || options.includes(secret))) {
+        sessionStorage.setItem(signal, String(Date.now()))
+      }
+    }
+    new MutationObserver(look).observe(document, { childList: true, characterData: true, subtree: true })
+    // A page restored whole from the back/forward cache changes nothing, so no observer would fire.
+    window.addEventListener("pageshow", look)
+  }, [PREVIOUS_ACCOUNT_SIGNAL, [aView, "private to a"]] as const)
   await cacheRestorePage.goto(rememberedAView)
   await expect(cacheRestorePage.getByRole("option", { name: aView, exact: true })).toHaveCount(1)
-  let holdRestoredAccountRead = false
-  let restoredAccountReadPending = false
-  let releaseRestoredAccountRead = () => {}
-  const restoredAccountReadGate = new Promise<void>(resolve => {
-    releaseRestoredAccountRead = resolve
-  })
-  await cacheRestorePage.route(
-    url => url.pathname === "/owner/sessions" && url.searchParams.get("view") === "account",
-    async route => {
-      if (!holdRestoredAccountRead) return route.continue()
-      holdRestoredAccountRead = false
-      restoredAccountReadPending = true
-      await restoredAccountReadGate
-      await route.continue()
-    }
-  )
   await cacheRestorePage.route("https://household-restore.example.test/away", route =>
     route.fulfill({ contentType: "text/html", body: "Away from Explore" })
   )
-  await cacheRestorePage.evaluate((signal: string) => sessionStorage.removeItem(signal), BFCACHE_RESTORE_SIGNAL)
   await cacheRestorePage.goto("https://household-restore.example.test/away")
   let accountCheckPending = false
   let releaseAccountCheck = () => {}
@@ -479,46 +472,25 @@ test("one household browser switches from A to B without retaining A's data or a
     await expect(savedViewPage.getByRole("link", { name: "Sign in", exact: true })).toBeVisible()
     await saveExploreView(signOutPage, "private to b", bView)
     await expect(signOutPage.getByRole("option", { name: aView, exact: true })).toHaveCount(0)
-    holdRestoredAccountRead = true
+    // Back, after someone else signed in. Explore is sent "no-store", and Chromium does not bring such a
+    // page back from its back/forward cache once the session cookie has changed: it loads it again.
+    const backAt = Date.now()
     await cacheRestorePage.goBack({ waitUntil: "commit" })
-    await expect
-      .poll(() => cacheRestorePage.evaluate((signal: string) => sessionStorage.getItem(signal), BFCACHE_RESTORE_SIGNAL))
-      .not.toBeNull()
-    const restoreState = await cacheRestorePage.evaluate((signal: string) => {
-      const navigation = performance.getEntriesByType("navigation")[0] as
-        | (PerformanceNavigationTiming & { notRestoredReasons?: unknown })
-        | undefined
-      const reasons = navigation?.notRestoredReasons
-      const reasonDetails =
-        typeof reasons === "object" && reasons !== null
-          ? (reasons as { reasons?: unknown }).reasons
-          : undefined
-      return {
-        persisted: sessionStorage.getItem(signal) === "true",
-        notRestoredReasonsSupported: navigation !== undefined && "notRestoredReasons" in navigation,
-        notRestoredReasonCount: Array.isArray(reasonDetails) ? reasonDetails.length : null,
-      }
-    }, BFCACHE_RESTORE_SIGNAL)
-    console.info(
-      `[household-switch] Explore restore pageshow.persisted=${restoreState.persisted} notRestoredReasonsSupported=${restoreState.notRestoredReasonsSupported} reasonCount=${restoreState.notRestoredReasonCount}`
-    )
-    expect(
-      restoreState.persisted,
-      `Explore did not return from BFCache; Chromium notRestoredReasonsSupported=${restoreState.notRestoredReasonsSupported} reasonCount=${restoreState.notRestoredReasonCount}`
-    ).toBe(true)
-    await expect.poll(() => restoredAccountReadPending).toBe(true)
-    await expect(cacheRestorePage.getByRole("option", { name: aView, exact: true })).toHaveCount(0)
-    await expect(cacheRestorePage.getByRole("combobox", { name: "View", exact: true })).toHaveCount(0)
-    await expect(cacheRestorePage.locator("main")).not.toContainText("private to a")
-    releaseRestoredAccountRead()
     await expect(cacheRestorePage).toHaveURL(`${BASE}/explore`)
+    await expect(cacheRestorePage.getByRole("option", { name: bView, exact: true })).toHaveCount(1)
     await expect(cacheRestorePage.getByRole("option", { name: aView, exact: true })).toHaveCount(0)
+    await expect(cacheRestorePage.locator("main")).not.toContainText("private to a")
+    // The time A's things were last on screen in this tab; before Back, A was looking at them.
+    const lastShown = Number(
+      await cacheRestorePage.evaluate((signal: string) => sessionStorage.getItem(signal), PREVIOUS_ACCOUNT_SIGNAL)
+    )
+    expect(lastShown, "the watch must have seen A's things while A was signed in").toBeGreaterThan(0)
+    expect(lastShown, "nothing of A's may be shown to B, even for a moment").toBeLessThan(backAt)
     await cacheRestorePage.getByRole("combobox", { name: "View", exact: true }).selectOption({ label: bView })
     await expect(cacheRestorePage).toHaveURL(/saved_view_scope=/)
     await assertCurrentPrivateView(cacheRestorePage, "private to b")
   } finally {
     releaseAccountCheck()
-    releaseRestoredAccountRead()
   }
   await expect(savedViewPage.locator('form[action="/owner/logout"]').first()).toBeAttached()
   await expect(savedViewPage).toHaveURL(`${BASE}/explore`)
@@ -533,7 +505,7 @@ test("one household browser switches from A to B without retaining A's data or a
   await pageA.goForward({ waitUntil: "networkidle" })
   await assertCurrentPrivateView(pageA, "b mailbox")
   await originalAllow.click()
-  await expect(approvalPage.getByRole("alert")).toContainText(/no longer|nothing was shared/i)
+  await expect(approvalPage.getByRole("heading", { level: 1 })).toContainText(/no longer|nothing was shared/i)
   expect(new URL(approvalPage.url()).pathname).toBe("/consent")
 
   const approvalB = await context.newPage()

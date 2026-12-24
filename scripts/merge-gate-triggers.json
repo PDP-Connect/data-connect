@@ -5,6 +5,28 @@
     "mergeGroup": null
   },
   {
+    "name": "browser-tests",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ],
+      "paths": [
+        ".github/workflows/browser-tests.yml",
+        "apps/console/**",
+        "e2e/**",
+        "reference-implementation/**",
+        "packages/connector-protocol/**",
+        "packages/collector-runtime/**",
+        "connectors/**",
+        "scripts/test-sandbox/**",
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml"
+      ]
+    },
+    "mergeGroup": null
+  },
+  {
     "name": "client-tests",
     "pullRequest": {
       "branches-ignore": [

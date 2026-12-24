@@ -6,10 +6,10 @@
     {
       "id": "route",
       "open": "/deployment",
-      "readyText": "Server",
-      "desktopReadyHeading": "Server",
-      "phoneReadyHeading": "Server",
-      "assertText": "Server"
+      "readyText": "Troubleshooting",
+      "desktopReadyHeading": "Troubleshooting",
+      "phoneReadyHeading": "Troubleshooting",
+      "assertText": "What is running"
     }
   ]
 }

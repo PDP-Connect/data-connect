@@ -39,21 +39,11 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 ## Driving it with Playwright
 
-**Journey status:** `partly`. **Journey file:** `navigation`. **Combined isolated run:** `navigation`: **pass**.
-
-**What it verifies:** The screenshot includes responsive navigation and its visible route links.
-
-**Reaches:** The Overview route renders at desktop and phone widths.
-
-**Stops at:** The journey does not click through every sidebar, contextual link, jump-palette command, or mobile drawer item.
-
-**Run one journey:**
+**Journey status:** no journey of its own. The `home-page` journey opens the same page on a seeded account.
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: navigation"
+pnpm --dir e2e run test:e2e capture.spec.ts -g "journey: home-page"
 ```
-
-**Evidence:** `evidence/navigation/<run-id>/` contains desktop and phone screenshots plus visible text.
 
 ## Gotchas
 

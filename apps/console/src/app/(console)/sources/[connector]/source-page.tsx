@@ -1205,10 +1205,10 @@ function RenamedRecordsNotice({ renamed, language }: { renamed?: RefConnectorSum
     return null;
   }
   return (
-    <RowGroup label="Records you deleted">
+    <RowGroup label="Records from before an update">
       <p>
-        An update changed how this source names its records, so they get new IDs when they are imported again.{" "}
-        {countWords(renamed.deleted_record_count, { one: "record you deleted may come back.", other: "records you deleted may come back." }, language)}
+        An update changed how this source names its records. The records imported before it keep their old names, so importing the same data again adds a second copy.
+        {renamed.deleted_record_count > 0 ? ` ${countWords(renamed.deleted_record_count, { one: "record you deleted may come back.", other: "records you deleted may come back." }, language)}` : null}
       </p>
     </RowGroup>
   );

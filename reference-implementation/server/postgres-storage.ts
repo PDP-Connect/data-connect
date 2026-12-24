@@ -2271,6 +2271,8 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         -- triggers installed after bootstrap migrations. Readers cast it to
         -- text so BIGINT values never narrow through JavaScript Number.
         source_revision BIGINT NOT NULL DEFAULT 0,
+        record_identity_generation BIGINT NOT NULL DEFAULT 0,
+        records_renamed_at TEXT,
         UNIQUE(owner_subject_id, connector_id, source_kind, source_binding_key)
       );
       CREATE INDEX IF NOT EXISTS idx_pg_connector_instances_owner_connector_status
@@ -2370,12 +2372,13 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         ADD COLUMN IF NOT EXISTS record_reset_generation BIGINT NOT NULL DEFAULT 0;
       ALTER TABLE connector_instances
         ADD COLUMN IF NOT EXISTS manifest_generation BIGINT NOT NULL DEFAULT 0;
-      -- Generic, connector-agnostic record-identity-generation checkpoint:
-      -- see ensureRecordIdentityGenerationColumn's doc comment in db.ts for
-      -- the full design (compared against a manifest's own declared
-      -- capabilities.record_identity.generation at reconcile time).
+      -- The numbering of record names this connection is on, and when an update last changed it: see
+      -- ensureRecordIdentityGenerationColumns in db.ts. Both are also in CREATE TABLE above, which is what a move
+      -- from SQLite reads the columns from.
       ALTER TABLE connector_instances
         ADD COLUMN IF NOT EXISTS record_identity_generation BIGINT NOT NULL DEFAULT 0;
+      ALTER TABLE connector_instances
+        ADD COLUMN IF NOT EXISTS records_renamed_at TEXT;
       -- Per-connection collection revision: see ensureCollectionRevisionColumns
       -- in db.ts and server/stores/collection-revision-store.ts.
       ALTER TABLE connector_instances
