@@ -17,15 +17,15 @@
   "items": {
     "separated-topology": {
       "answer": false,
-      "source": "repo:conformance/v3/launch#L384-L400"
+      "source": "repo:conformance/v3/launch#text=start_server() {"
     },
     "multi-instance": {
       "answer": true,
-      "source": "repo:reference-implementation/server/stores/connector-instance-store.ts#L1650"
+      "source": "repo:reference-implementation/server/stores/connector-instance-store.ts#text=has multiple active instances for owner"
     },
     "views": {
       "answer": true,
-      "source": "repo:reference-implementation/server/core-source-authorization.ts#L218-L222"
+      "source": "repo:reference-implementation/server/core-source-authorization.ts#text=const view = stream.views?.find((candidate) => candidate.id === request.view);"
     },
     "localized-review": {
       "answer": true,
@@ -33,11 +33,11 @@
     },
     "processing-permissions": {
       "answer": false,
-      "source": "repo:reference-implementation/server/core-source-authorization.ts#L500-L505"
+      "source": "repo:reference-implementation/server/core-source-authorization.ts#text=fail(\"This server does not support processing permissions, including AI training\");"
     },
     "representative-approval": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/as-consent.ts#L10-L11"
+      "source": "repo:reference-implementation/server/routes/as-consent.ts#text=POST /consent/approve      — approve a pending grant"
     },
     "confidential-clients": {
       "answer": true,
@@ -53,55 +53,55 @@
     },
     "extension-profiles": {
       "answer": true,
-      "source": "repo:reference-implementation/operations/rs-protected-resource-metadata/index.ts#L267"
+      "source": "repo:reference-implementation/operations/rs-protected-resource-metadata/index.ts#text=capabilities.client_event_subscriptions = ces;"
     },
     "evidence-profiles": {
       "answer": false,
-      "source": "repo:reference-implementation/operations/rs-protected-resource-metadata/index.ts#L218-L243"
+      "source": "repo:reference-implementation/operations/rs-protected-resource-metadata/index.ts#text=Discovery hints. The fixed pointer block is always present; search"
     },
     "provider-actions": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/rs-mutation.ts#L613-L687"
+      "source": "repo:reference-implementation/server/routes/rs-mutation.ts#text={ bodyLimit: HOSTED_INGEST_MAX_REQUEST_BYTES, contract: \"uploadBlob\" },"
     },
     "live-passthrough": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/rs-read.ts#L2980"
+      "source": "repo:reference-implementation/server/routes/rs-read.ts#text=queryRecords: async (stream: string, grant: GrantLike | null, params: Record<string, unknown>, m: ManifestLike) => {"
     },
     "multiple-http-contracts": {
       "answer": false,
-      "source": "repo:reference-implementation/server/index.ts#L2816"
+      "source": "repo:reference-implementation/server/index.ts#text=function negotiateCoreVersion(req: ReqLike, res: ResLike, next: () => void) {"
     },
     "non-expiring-tokens": {
       "answer": false,
-      "source": "repo:reference-implementation/server/access-token-lifetime.ts#L21-L30"
+      "source": "repo:reference-implementation/server/access-token-lifetime.ts#text=throw new Error(\"PDPP_ACCESS_TOKEN_LIFETIME_SECONDS must be a whole number from 5 to 600 seconds\");"
     },
     "multi-grant-credentials": {
       "answer": true,
-      "source": "repo:reference-implementation/server/auth.ts#L11453"
+      "source": "repo:reference-implementation/server/auth.ts#text=tokenInfo.pdpp_token_kind === \"mcp_package\" && tokenInfo.grant_package_id === pending.grant_id"
     },
     "expansions": {
       "answer": true,
-      "source": "repo:reference-implementation/server/record-expand-helpers.ts#L8"
+      "source": "repo:reference-implementation/server/record-expand-helpers.ts#text=requests through the same parser (`normalizeExpandRequest`) and compute"
     },
     "multi-resource": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/root-and-discovery.ts#L326"
+      "source": "repo:reference-implementation/server/routes/root-and-discovery.ts#text=app.get(\"/.well-known/oauth-protected-resource\", { contract: \"getProtectedResourceMetadata\" }"
     },
     "signed-blob-redirect": {
       "answer": false,
-      "source": "repo:reference-implementation/server/routes/rs-read.ts#L4192-L4208"
+      "source": "repo:reference-implementation/server/routes/rs-read.ts#text=Single visible binding: serve the blob bytes. The selected match is"
     },
     "owner-narrowing": {
       "answer": true,
-      "source": "repo:reference-implementation/server/routes/as-consent.ts#L391-L403"
+      "source": "repo:reference-implementation/server/routes/as-consent.ts#text=Owner per-source narrowing keyed by staged source index. The narrowing"
     },
     "declaration-retrieval": {
       "answer": true,
-      "source": "repo:reference-implementation/server/connector-install/index.ts#L932-L943"
+      "source": "repo:reference-implementation/server/connector-install/index.ts#text=await (admission ? admission.activate(() => store.activate(verified)) : store.activate(verified));"
     },
     "freshness-metadata": {
       "answer": true,
-      "source": "repo:reference-implementation/server/freshness.ts#L65"
+      "source": "repo:reference-implementation/server/freshness.ts#text=const freshness: ReferenceFreshness = { status };"
     }
   },
   "notOffered": [

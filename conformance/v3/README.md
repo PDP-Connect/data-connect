@@ -6,7 +6,7 @@ launcher that boots a throwaway server. The suite sends every request itself and
 
 | File | Holds |
 | --- | --- |
-| `declaration.json` | roles, topology, the 21 capability answers each with a source line, and what is not offered |
+| `declaration.json` | roles, topology, the 21 capability answers each with the source line that shows it, and what is not offered |
 | `parameters.base.json` plus `parts/*.json` | pins, listeners (`AS`, `RS`), addresses, identities, the client, routes, owner pages, build list |
 | `launch` | verbs `prepare`, `up`, `down`, `release`, `fault`, `clock`; one SQLite store per suite instance, reused on start-again |
 | `hooks/declaration-retrieval.mjs` | the retrieval traces for connector downloads (`fault declaration-fetch`), from the product's own installer and a registry it starts; the suite judges them |
@@ -47,7 +47,8 @@ Cleanup and `down` use the recorded process start identity and a Linux pidfd, no
 - No separate approver, owner language choice or change of eligibility alone is offered (`notOffered` in `declaration.json`).
 - `declarationSubmit` sends the product's own name for each suite source, from `sourceAliases`.
 - `blobUpload` sends the suite's exact bytes to `POST /v1/blobs` with the owner's token.
-- Each source line in `declaration.json` names the code that shows the answer. Check the lines again after a product merge.
+- Each source in `declaration.json` names the code that shows the answer by words of one line. When that code goes, the
+  run says so; a line that only moves needs no change.
 
 ## Measuring in CI
 
