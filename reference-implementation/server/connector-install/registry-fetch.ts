@@ -32,6 +32,7 @@ const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
 const DIGEST_REQUEST = /\/(?:blobs|manifests)\/sha256:[0-9a-f]{64}$/;
 const CREDENTIAL_HEADERS = ["authorization", "cookie", "proxy-authorization"];
 const LIST_SEPARATOR = /[\s,]+/;
+const REFUSAL = /Connector download refused: (.*?)\.(?=$|;)/;
 
 export class ConnectorDownloadRefused extends Error {
   readonly code = "connector_download_refused";
@@ -39,6 +40,15 @@ export class ConnectorDownloadRefused extends Error {
     super(`Connector download refused: ${what}.`);
     this.name = "ConnectorDownloadRefused";
   }
+}
+
+/**
+ * The installer core keeps a failed request's words but not its error, and reports it as a registry it could not
+ * reach. A refusal is recognised by its words and restored, so it is never shown as "you are offline".
+ */
+export function throwDownloadRefusal(error: unknown): never {
+  const refused = error instanceof Error ? REFUSAL.exec(error.message)?.[1] : undefined;
+  throw refused ? new ConnectorDownloadRefused(refused) : error;
 }
 
 export interface RegistryFetchOptions {

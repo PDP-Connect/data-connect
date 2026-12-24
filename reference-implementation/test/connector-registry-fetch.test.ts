@@ -14,8 +14,9 @@ import { type AddressInfo, connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before, beforeEach } from "node:test";
-import { installPinnedArtifact } from "../server/connector-install/index.ts";
+import { installPinnedArtifact, isRegistryUnreachable } from "../server/connector-install/index.ts";
 import { createRegistryFetch, environmentProxy, type RegistryFetchOptions } from "../server/connector-install/registry-fetch.ts";
+import { codeToStatus } from "../server/routes/ref-error-status.ts";
 import { LOOPBACK, startTlsOciRegistry, type TlsOciRegistry } from "./helpers/tls-oci-registry.ts";
 
 const directory = mkdtempSync(join(tmpdir(), "registry-fetch-"));
@@ -123,7 +124,13 @@ test("a redirect to a host outside the network policy is checked and never conne
   registry.redirectBlobsTo((digest) => `https://internal.test:${registry.port}/store/${digest}`);
   answers["internal.test"] = ["10.0.0.7"];
 
-  await assert.rejects(install(guarded()), /internal\.test resolves to 10\.0\.0\.7, which is not a public address/);
+  await assert.rejects(install(guarded()), (error: Error & { code?: string }) => {
+    // The person is told what was refused, not that they are offline.
+    assert.equal(error.message, "Connector download refused: internal.test resolves to 10.0.0.7, which is not a public address.");
+    assert.equal(isRegistryUnreachable(error), false);
+    assert.equal(codeToStatus[String(error.code)], 502);
+    return true;
+  });
   assert.ok(lookups.includes("internal.test=10.0.0.7"), "the redirect target had its own check");
   assert.deepEqual(storeRequests(), []);
 });

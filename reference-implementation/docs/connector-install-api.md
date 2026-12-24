@@ -49,6 +49,12 @@ in flight, and never act on a list with `fresh: false`. The joined fetch may hav
 started before the request. Install and update answer 503 `registry_unreachable`
 when the registry cannot be reached.
 
+Downloads use HTTPS only and connect only to public addresses, redirects included
+(PDPP Core section 5). A download that would do otherwise installs nothing and
+answers 502 `connector_download_refused` with a message that says what was refused.
+A proxy switched on with `NODE_USE_ENV_PROXY` is asked for the checked address; a
+proxy that needs a sign-in cannot be used.
+
 `GET /v1/owner/connector-install/status` returns:
 
 ```json
