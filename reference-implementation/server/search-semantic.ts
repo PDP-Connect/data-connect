@@ -2625,12 +2625,23 @@ function semanticIdentityMatches(
   );
 }
 
-function listSemanticConnectorInstanceIds({ connectorId, stream }: { connectorId: string; stream: string }): string[] {
+/** SQLite twin of postgresListSemanticConnectorInstanceIds: one probe per connection, not one read per record. */
+export function listSemanticConnectorInstanceIds({ connectorId, stream }: { connectorId: string; stream: string }): string[] {
   const rows = iterateDynamicSqlAcknowledged(
     `
-    SELECT DISTINCT connector_instance_id
-    FROM records
-    WHERE connector_id = ? AND stream = ?
+    WITH RECURSIVE asked(connector_id, stream) AS (SELECT ?, ?),
+    held(id) AS (
+      SELECT min(connector_instance_id) FROM records
+      UNION ALL
+      SELECT (SELECT min(r.connector_instance_id) FROM records AS r WHERE r.connector_instance_id > held.id)
+      FROM held WHERE held.id IS NOT NULL
+    )
+    SELECT held.id AS connector_instance_id
+    FROM held, asked
+    WHERE asked.connector_id = (SELECT connector_id FROM records WHERE connector_instance_id = held.id AND stream = asked.stream ORDER BY version LIMIT 1)
+       OR asked.connector_id = (SELECT connector_id FROM records WHERE connector_instance_id = held.id AND stream = asked.stream ORDER BY version DESC LIMIT 1)
+       OR CASE WHEN asked.connector_id = (SELECT connector_id FROM connector_instances WHERE connector_instance_id = held.id)
+               THEN EXISTS (SELECT 1 FROM records WHERE connector_instance_id = held.id AND stream = asked.stream AND connector_id = asked.connector_id) END
     UNION
     SELECT DISTINCT connector_instance_id
     FROM semantic_search_meta

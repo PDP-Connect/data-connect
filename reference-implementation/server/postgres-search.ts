@@ -974,16 +974,32 @@ export async function postgresSemanticIndexDeleteByConnectorStream({
   );
 }
 
+/**
+ * The connections that hold records or index state of this connector's stream.
+ * Loose index scan: one probe per connection, not one read per record. The
+ * oldest and newest record show the stream's connector ids, as explained at
+ * listStartupSearchIndexInstances in stores/search-index-dirty-store.ts.
+ */
 export async function postgresListSemanticConnectorInstanceIds({
   connectorId,
   stream,
 }: Pick<ConnectorStreamScope, "connectorId" | "stream">) {
   const result = await postgresQuery(
-    `SELECT connector_instance_id
+    `WITH RECURSIVE held(id) AS (
+       SELECT min(connector_instance_id) FROM records
+       UNION ALL
+       SELECT (SELECT min(r.connector_instance_id) FROM records r WHERE r.connector_instance_id > held.id)
+       FROM held WHERE held.id IS NOT NULL
+     )
+     SELECT connector_instance_id
      FROM (
-       SELECT DISTINCT connector_instance_id
-       FROM records
-       WHERE connector_id = $1 AND stream = $2
+       SELECT id AS connector_instance_id
+       FROM held
+       WHERE $1 = (SELECT connector_id FROM records WHERE connector_instance_id = held.id AND stream = $2 ORDER BY version LIMIT 1)
+          OR $1 = (SELECT connector_id FROM records WHERE connector_instance_id = held.id AND stream = $2 ORDER BY version DESC LIMIT 1)
+          OR CASE WHEN $1 = (SELECT connector_id FROM connector_instances WHERE connector_instance_id = held.id)
+                  THEN (SELECT true FROM records WHERE connector_instance_id = held.id AND stream = $2 AND connector_id = $1
+                         ORDER BY version LIMIT 1) END
        UNION
        SELECT DISTINCT connector_instance_id
        FROM semantic_search_meta
