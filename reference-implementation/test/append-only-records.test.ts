@@ -11,11 +11,12 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 // biome-ignore lint/performance/noNamespaceImport: legacy JS boundary; the recast below keeps this test typed.
 import * as authModule from "../server/auth.ts";
-import { keepsFirstCopy, sameRecordData } from "../server/append-only-records.ts";
+import { isAppendOnlyStream, keepsFirstCopy, sameRecordData } from "../server/append-only-records.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { executeRecordsIngest, lineOutcomeOf } from "../operations/rs-records-ingest/index.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
+import { RELEASED_WITH_WRONG_SEMANTICS } from "../server/released-connector-corrections.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -205,6 +206,20 @@ test("only the listed streams of the listed connectors are exempt, under any spe
   assert.equal(keepsFirstCopy("whatsapp", "messages", true), true);
   assert.equal(keepsFirstCopy("constructor", "name", true), true);
   assert.equal(keepsFirstCopy("signal", "reactions", false), false);
+});
+
+test("a corrected connector is judged by its own statement, not by the table of old versions", () => {
+  const listed = Object.entries(RELEASED_WITH_WRONG_SEMANTICS);
+  assert.ok(listed.length > 0);
+  for (const [connector, streams] of listed) {
+    for (const name of streams) {
+      const label = `${connector}/${name}`;
+      assert.equal(keepsFirstCopy(connector, name, isAppendOnlyStream(stream(name, "append_only"))), false, label);
+      assert.equal(keepsFirstCopy(connector, name, isAppendOnlyStream(stream(name, "mutable_state"))), false, label);
+      // The table names streams, not connectors: another stream of the same connector keeps its first copy.
+      assert.equal(keepsFirstCopy(connector, `${name}_other`, true), true, label);
+    }
+  }
 });
 
 test("record data is compared as JSON values", () => {

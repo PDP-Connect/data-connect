@@ -450,6 +450,16 @@ function lineTextAt(source: string, index: number): string {
  */
 const RENAME_MIGRATION_FILES = new Set(["reference-implementation/server/connector-id-rename-migration.ts"]);
 
+/**
+ * Statements that released connector versions got wrong, exempt from rule (1) only. Unlike the rename migration, the
+ * server reads this table while it stores records: without it, a person who still runs such a version loses every edit
+ * the source makes. A connector version cannot be recognised as wrong without its name. The table is frozen, holds data
+ * and no code, and is removed with the versions it describes; a connector with a wrong statement is corrected in the
+ * connector, not here.
+ */
+const RELEASED_CORRECTION_FILES = new Set(["reference-implementation/server/released-connector-corrections.ts"]);
+const IDENTITY_LITERAL_EXEMPT_FILES = new Set([...RENAME_MIGRATION_FILES, ...RELEASED_CORRECTION_FILES]);
+
 const ENV_KEY_RE = /^[A-Z][A-Z0-9_]*_(CLIENT_ID|CLIENT_SECRET|REFRESH_TOKEN|API_KEY|ACCESS_TOKEN|PASSWORD)$/;
 const ABSOLUTE_URL_HOST_RE = /^https?:\/\/([^/\s:]+)/;
 
@@ -528,7 +538,7 @@ export function scanFile(
   const isSharedLibraryFile = relPath.startsWith(`${SHARED_LIBRARY_REPORTED_PATH_PREFIX}/`);
   violations.push(
     ...scanFileIdentity(absPath, relPath, connectorKeys, validationKinds, isSharedLibraryFile)
-      .filter((v) => !(RENAME_MIGRATION_FILES.has(relPath) && v.rule === "hardcoded-connector-identity-literal"))
+      .filter((v) => !(IDENTITY_LITERAL_EXEMPT_FILES.has(relPath) && v.rule === "hardcoded-connector-identity-literal"))
       .map((v) => ({
         file: v.file,
         line: v.line,
