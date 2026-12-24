@@ -637,7 +637,7 @@ export async function postgresLexicalIndexKeysPageAfter({
   connectorInstanceId,
   stream,
   after,
-  limit,
+  limit = 500,
 }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">> & {
   after: { field: string; recordKey: string } | null;
   limit: number;
@@ -902,10 +902,12 @@ export async function postgresSemanticIndexCandidatesPage({
   connectorInstanceId,
   stream,
   after,
+  limit = 500,
   withRecords = true,
   client,
 }: {
   connectorInstanceId: string;
+  limit?: number;
   stream: string;
   withRecords?: boolean;
   after: { scope_key: string; record_key: string } | null;
@@ -920,7 +922,7 @@ export async function postgresSemanticIndexCandidatesPage({
        WHERE connector_instance_id = $1
          AND scope_key COLLATE "C" >= $2 AND scope_key COLLATE "C" < $3
          AND ($4::text IS NULL OR (scope_key COLLATE "C", record_key COLLATE "C") > ($4::text, $5::text))
-       ORDER BY scope_key COLLATE "C", record_key COLLATE "C" LIMIT 500
+       ORDER BY scope_key COLLATE "C", record_key COLLATE "C" LIMIT $8
      )
      SELECT p.*, r.record_json, r.version, r.deleted, TRUE AS vector_exists
      FROM page p LEFT JOIN LATERAL (
@@ -928,7 +930,7 @@ export async function postgresSemanticIndexCandidatesPage({
        WHERE $7::boolean AND connector_instance_id = $1 AND stream = $6 AND record_key = p.record_key LIMIT 1
      ) r ON TRUE
      ORDER BY p.scope_key COLLATE "C", p.record_key COLLATE "C"`,
-    [connectorInstanceId, lower, upper, after?.scope_key ?? null, after?.record_key ?? null, stream, withRecords]
+    [connectorInstanceId, lower, upper, after?.scope_key ?? null, after?.record_key ?? null, stream, withRecords, limit]
   );
   return result.rows as SemanticIndexCandidate[];
 }

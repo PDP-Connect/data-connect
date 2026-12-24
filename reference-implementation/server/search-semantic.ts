@@ -2831,7 +2831,7 @@ async function indexChangedSemanticRecords(
   const { connectorId, connectorInstanceId, declaredFields, run, stream, usePostgres, vectorIndex } = scope;
   // Entries of older fields are kept, and repaired when their text changed.
   const indexedFields = [...declaredFields, ...(await olderSemanticFields(scope))];
-  const PAGE = Math.max(1, Math.floor(500 / Math.max(indexedFields.length, 1)));
+  const PAGE = Math.max(1, Math.floor(semanticRepairPageSize / Math.max(indexedFields.length, 1)));
   // HNSW inserts slow down when the index does not fit in memory; the budget
   // shrinks publication chunks for the rest of this stream's rebuild.
   const publication: BulkChunkBudget = { chunkSize: SEMANTIC_FIELD_BATCH };
@@ -3081,6 +3081,12 @@ interface SemanticBackfillContext {
 }
 
 const SEMANTIC_REPAIR_PAGE = 500;
+let semanticRepairPageSize = SEMANTIC_REPAIR_PAGE;
+
+/** Record and field pairs of one page, and entries of one removal page. A small size lets a few records fill pages. */
+export function __setSemanticRepairPageSizeForTest(size: number | null): void {
+  semanticRepairPageSize = size ?? SEMANTIC_REPAIR_PAGE;
+}
 
 type SemanticRepairScope = {
   connectorId: string;
@@ -3453,7 +3459,7 @@ function sqliteSemanticCandidatesPage(
          ON ? AND r.connector_instance_id = ? AND r.stream = ? AND r.record_key = sidecar.record_key
        WHERE sidecar.connector_instance_id = ? AND sidecar.scope_key >= ? AND sidecar.scope_key < ?
          ${cursor}
-       ORDER BY sidecar.scope_key, sidecar.record_key LIMIT 500`,
+       ORDER BY sidecar.scope_key, sidecar.record_key LIMIT ?`,
       [
         semanticCandidatesNeedRecords(scope) ? 1 : 0,
         scope.connectorInstanceId,
@@ -3462,6 +3468,7 @@ function sqliteSemanticCandidatesPage(
         lower,
         upper,
         ...(after ? [after.scope_key, after.record_key] : []),
+        semanticRepairPageSize,
       ]
     )
   ) as unknown as SemanticIndexCandidate[];
@@ -3477,6 +3484,7 @@ async function semanticCandidatesPage(
         connectorInstanceId: scope.connectorInstanceId,
         stream: scope.stream,
         after,
+        limit: semanticRepairPageSize,
         withRecords: semanticCandidatesNeedRecords(scope),
         ...(client ? { client } : {}),
       })
@@ -3690,7 +3698,7 @@ function physicalVecInventoryPage(scope: SemanticRepairScope, afterOrdinal: numb
       `SELECT ordinal AS inventory_ordinal, physical_rowid, connector_instance_id, connector_id, scope_key, record_key
        FROM ${inventory.table} WHERE ordinal > ? ORDER BY ordinal LIMIT ?`
     )
-    .all(afterOrdinal, SEMANTIC_REPAIR_PAGE) as PhysicalVecInventoryRow[];
+    .all(afterOrdinal, semanticRepairPageSize) as PhysicalVecInventoryRow[];
 }
 
 /**
@@ -3790,8 +3798,8 @@ function currentPhysicalVecCandidate(
 function hasUntrustedPhysicalVecRow(scope: SemanticRepairScope): boolean {
   const inventory = scope.physicalVecInventory;
   if (!inventory?.captured) return false;
-  const keys = getDb().prepare(`SELECT DISTINCT scope_key FROM ${inventory.table}`).pluck().all() as string[];
-  return keys.some((key) => !isCanonicalSemanticScopeKey(key));
+  const rows = getDb().prepare(`SELECT DISTINCT scope_key FROM ${inventory.table}`).all<{ scope_key: string }>();
+  return rows.some((row) => !isCanonicalSemanticScopeKey(row.scope_key));
 }
 
 async function physicalVecInventoryIsInSync(scope: SemanticRepairScope): Promise<boolean> {
@@ -3917,8 +3925,7 @@ function deleteSqliteSemanticEntry(
     entry.index_version ??
     getDb()
       .prepare(`SELECT rowid FROM ${table} WHERE connector_instance_id = ? AND scope_key = ? AND record_key = ?`)
-      .pluck()
-      .get(...key);
+      .get<{ rowid: number }>(...key)?.rowid;
   if (rowid === undefined) return;
   if (vec) {
     const deleted = execDynamicSqlAcknowledged(
