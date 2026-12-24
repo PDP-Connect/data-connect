@@ -1075,9 +1075,11 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     });
     const hasTypedTerminalEvidence = typedTerminalFacts !== null;
     // A typed terminal commit carries both evidence and state. Keep state out
-    // of that commit when an effect was not durably admitted; a coverage
-    // downgrade alone does not change the normal checkpoint policy.
-    const checkpointState = Object.freeze(hasTypedTerminalEvidence && !durableAdmission ? {} : { ...bufferedState });
+    // of that commit when an effect was not durably admitted: the server refuses
+    // it there. The state then waits in its own row behind this scan's batches.
+    // A coverage downgrade alone does not change the normal checkpoint policy.
+    const withholdState = hasTypedTerminalEvidence && !durableAdmission;
+    const checkpointState = Object.freeze(withholdState ? {} : { ...bufferedState });
     let terminalEvidence: TerminalEvidence | null = null;
     if (typedTerminalFacts) {
       terminalEvidence = { facts: typedTerminalFacts, version: 2 };
@@ -1100,6 +1102,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       afterRecordsSummary,
       bufferedState: checkpointState,
       client,
+      ...(withholdState ? { withheldState: bufferedState } : {}),
       config,
       holderId,
       outbox,
@@ -2257,6 +2260,56 @@ function hasCheckpointWork(
   return Object.keys(state).length !== 0 || Boolean(terminalEvidence);
 }
 
+function enqueuePlainCheckpoint(
+  input: { config: CollectorRunConfig; outbox: LocalDeviceOutbox },
+  state: Readonly<Record<string, unknown>>
+): LocalDeviceOutboxItem {
+  const { connector, runId, checkpointOperationId, sourceInstanceId } = input.config;
+  return input.outbox.enqueue({
+    id: buildLocalDeviceOutboxId({
+      kind: "checkpoint",
+      parts: ["operation-v1", connector.connector_id, runId ?? null, checkpointOperationId ?? randomUUID()],
+      sourceInstanceId,
+    }),
+    kind: "checkpoint",
+    payload: { connectorId: connector.connector_id, sourceInstanceId, state } satisfies CheckpointPayload,
+    sourceInstanceId,
+  });
+}
+
+function enqueueTerminalRecord(
+  input: {
+    bufferedState: Readonly<Record<string, unknown>>;
+    config: CollectorRunConfig;
+    outbox: LocalDeviceOutbox;
+    runId: string;
+    terminalRunBoundary: string;
+    terminalRunConnectorInstanceId: string;
+  },
+  evidence: TerminalEvidence
+): LocalDeviceOutboxItem {
+  const { sourceInstanceId } = input.config;
+  const identity = {
+    collection_boundary: input.terminalRunBoundary,
+    connector_id: input.config.connector.connector_id,
+    connector_instance_id: input.terminalRunConnectorInstanceId,
+    device_id: input.config.deviceId,
+    run_id: input.runId,
+    source_instance_id: sourceInstanceId,
+    state_delta: input.bufferedState,
+    ...(evidence.version === 1
+      ? { terminal_facts: evidence.facts, version: 1 as const }
+      : { terminal_facts: evidence.facts, version: 2 as const }),
+  };
+  const commitId = `terminal-commit:${hashCanonicalJson(identity)}`;
+  return input.outbox.enqueue({
+    id: buildLocalDeviceOutboxId({ kind: "terminal_run_commit", parts: [commitId], sourceInstanceId }),
+    kind: "terminal_run_commit",
+    payload: { ...identity, commit_id: commitId } satisfies TerminalRunCommitPayload,
+    sourceInstanceId,
+  });
+}
+
 async function maybeCommitCheckpoint(input: {
   afterRecordsSummary: LocalDeviceOutboxSummary;
   bufferedState: Readonly<Record<string, unknown>>;
@@ -2272,6 +2325,8 @@ async function maybeCommitCheckpoint(input: {
   terminalEvidence: TerminalEvidence | null;
   terminalRunBoundary: string;
   terminalRunConnectorInstanceId: string;
+  /** State the terminal record must not carry, because part of the scan was not delivered yet. */
+  withheldState?: Readonly<Record<string, unknown>>;
 }): Promise<{
   flushedState: Readonly<Record<string, unknown>> | null;
   statePutFailed: boolean;
@@ -2280,50 +2335,19 @@ async function maybeCommitCheckpoint(input: {
     return { flushedState: null, statePutFailed: false };
   }
 
-  const { runId } = input;
-  const terminalCommitIdentity = input.terminalEvidence
-    ? {
-        collection_boundary: input.terminalRunBoundary,
-        connector_id: input.config.connector.connector_id,
-        connector_instance_id: input.terminalRunConnectorInstanceId,
-        device_id: input.config.deviceId,
-        run_id: runId,
-        source_instance_id: input.config.sourceInstanceId,
-        state_delta: input.bufferedState,
-        ...(input.terminalEvidence.version === 1
-          ? { terminal_facts: input.terminalEvidence.facts, version: 1 as const }
-          : { terminal_facts: input.terminalEvidence.facts, version: 2 as const }),
-      }
-    : null;
-  const commitId = terminalCommitIdentity ? `terminal-commit:${hashCanonicalJson(terminalCommitIdentity)}` : null;
-  const kind = terminalCommitIdentity ? "terminal_run_commit" : "checkpoint";
-  const checkpointId = buildLocalDeviceOutboxId({
-    kind,
-    parts: terminalCommitIdentity
-      ? [commitId]
-      : [
-          "operation-v1",
-          input.config.connector.connector_id,
-          input.config.runId ?? null,
-          input.config.checkpointOperationId ?? randomUUID(),
-        ],
-    sourceInstanceId: input.config.sourceInstanceId,
-  });
-  const queuedCheckpoint = input.outbox.enqueue({
-    id: checkpointId,
-    kind,
-    payload: terminalCommitIdentity
-      ? ({
-          ...terminalCommitIdentity,
-          commit_id: commitId as string,
-        } satisfies TerminalRunCommitPayload)
-      : ({
-          connectorId: input.config.connector.connector_id,
-          sourceInstanceId: input.config.sourceInstanceId,
-          state: input.bufferedState,
-        } satisfies CheckpointPayload),
-    sourceInstanceId: input.config.sourceInstanceId,
-  });
+  // Queued first, so a crash between the two rows cannot lose the position.
+  // Like the terminal record, it is sent only after every earlier batch and
+  // gap is acknowledged, in whichever run that happens.
+  const withheldCheckpointId =
+    input.withheldState && Object.keys(input.withheldState).length > 0
+      ? enqueuePlainCheckpoint(input, input.withheldState).id
+      : null;
+
+  const kind = input.terminalEvidence ? "terminal_run_commit" : "checkpoint";
+  const queuedCheckpoint = input.terminalEvidence
+    ? enqueueTerminalRecord(input, input.terminalEvidence)
+    : enqueuePlainCheckpoint(input, input.bufferedState);
+  const checkpointId = queuedCheckpoint.id;
   if (kind === "checkpoint" && queuedCheckpoint.status === "succeeded") {
     return { flushedState: null, statePutFailed: false };
   }
@@ -2351,8 +2375,10 @@ async function maybeCommitCheckpoint(input: {
         sourceInstanceId: input.config.sourceInstanceId,
       });
     }
+    const withheldStateSaved =
+      withheldCheckpointId !== null && input.outbox.get(withheldCheckpointId)?.status === "succeeded";
     return {
-      flushedState: Object.freeze({ ...input.bufferedState }),
+      flushedState: Object.freeze({ ...(withheldStateSaved ? input.withheldState : input.bufferedState) }),
       statePutFailed: false,
     };
   }

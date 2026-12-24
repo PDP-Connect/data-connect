@@ -44,11 +44,12 @@ interface SentRecord extends SourceRecord {
 /**
  * Emits the source file in order with a fresh `emitted_at` for every record, as
  * a real connector does; `{"$now": true}` stands for a value that differs in
- * every run. STATE comes only at the end.
+ * every run. STATE comes only at the end. With `coverage` it also reports that
+ * it collected everything.
  */
 const CONNECTOR_SCRIPT = `
 import { readFileSync } from "node:fs";
-const [, , sourcePath, killAfter] = process.argv;
+const [, , sourcePath, killAfter, coverage] = process.argv;
 const write = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
 process.stdin.once("data", () => {
   const records = JSON.parse(readFileSync(sourcePath, "utf8"));
@@ -62,7 +63,12 @@ process.stdin.once("data", () => {
     });
   });
   write({ type: "STATE", stream: "messages", cursor: "end-of-history" });
-  write({ type: "DONE", status: "succeeded", records_emitted: records.length });
+  write({
+    type: "DONE", status: "succeeded", records_emitted: records.length,
+    ...(coverage ? { coverage: { version: 1, collection_scope: "unscoped", streams: [
+      { stream: "messages", scoped: true, stores: [{ store: "messages", status: "collected" }] },
+    ] } } : {}),
+  });
 });
 `;
 
@@ -81,6 +87,18 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
 
 function history(count: number): SourceRecord[] {
   return Array.from({ length: count }, (_, index) => ({ data: { text: `message ${index}` }, key: `m-${index}` }));
+}
+
+interface CoverageFact {
+  runtime_accounting: { checkpoint_eligible: boolean; durable_admission: boolean };
+  stream: string;
+}
+
+/** The streams a terminal record reports as not fully delivered. The server refuses a position for them in that record. */
+function withheldStreams(commit: Record<string, unknown>): string[] {
+  return (commit.terminal_facts as CoverageFact[])
+    .filter((fact) => !fact.runtime_accounting.checkpoint_eligible)
+    .map((fact) => fact.stream);
 }
 
 /** A server that keeps records and position, plus one collector install and one source. */
@@ -103,11 +121,21 @@ async function startFixture(t: TestContext) {
     ingestStatus: 201,
     peakPending: 0,
     records: new Map<string, Record<string, unknown>>(),
+    /** How many records the server held each time it took a position. */
+    recordsAtPosition: [] as number[],
+    /** Refuses every batch that matches, as a server does with a batch it cannot accept. */
+    refuseAlways: null as ((records: readonly SentRecord[]) => boolean) | null,
     /** Answers the first batch that matches with a server error, once. */
     refuseOnce: null as ((records: readonly SentRecord[]) => boolean) | null,
     sent: [] as SentRecord[],
     state: {} as Record<string, unknown>,
     storageEpoch: null as number | null,
+  };
+  const takePosition = (state: unknown) => {
+    if (Object.keys(state as Record<string, unknown>).length > 0) {
+      server.recordsAtPosition.push(server.records.size);
+      server.state = { ...server.state, ...(state as Record<string, unknown>) };
+    }
   };
   const pendingBatches = () => {
     const db = new DatabaseSync(queuePath, { readOnly: true });
@@ -128,6 +156,9 @@ async function startFixture(t: TestContext) {
       res.end(JSON.stringify(value));
     };
     if (url.endsWith("/state")) {
+      if (req.method === "PUT") {
+        takePosition(body.state);
+      }
       answer(200, { connector_instance_id: server.connectorInstanceId, state: server.state });
     } else if (url.endsWith("/heartbeat")) {
       server.heartbeats.push(body as unknown as (typeof server.heartbeats)[number]);
@@ -139,6 +170,10 @@ async function startFixture(t: TestContext) {
         return;
       }
       const records = body.records as SentRecord[];
+      if (server.refuseAlways?.(records)) {
+        answer(400, { error: { code: "invalid_request" } });
+        return;
+      }
       if (server.refuseOnce?.(records)) {
         server.refuseOnce = null;
         answer(503, { error: { code: "synthetic" } });
@@ -162,9 +197,13 @@ async function startFixture(t: TestContext) {
         status: "accepted",
       });
     } else if (url.includes("/terminal-run-commits")) {
+      if (withheldStreams(body).some((stream) => Object.hasOwn(body.state_delta as object, stream))) {
+        answer(400, { error: { code: "invalid_request" } });
+        return;
+      }
       (server.beforeCommit ?? ((apply: () => void) => apply()))(() => {
         server.commits.push(body);
-        server.state = { ...server.state, ...(body.state_delta as Record<string, unknown>) };
+        takePosition(body.state_delta);
       });
       const { canonicalTerminalRunCommitEnvelope, hashCanonicalJson } = await import("./local-device-envelope.ts");
       answer(200, {
@@ -628,3 +667,80 @@ test("a server restored from a backup gets the records it may have lost again", 
 
   assert.deepEqual(server.records, sourceContent(source));
 });
+
+/** Two batches in each drain pass; a scan is never stopped at the run limit. */
+const SLOW_POLICY = {
+  ...POLICY,
+  drainBatchSize: 1,
+  maxAttempts: 1,
+  maxDrainIterations: 2,
+  maxEnqueuedBatchesPerRun: 100,
+};
+const COVERAGE_SPEC = {
+  artifactDigest: `sha256:${"b".repeat(64)}`,
+  collectionProfileVersion: "0.1.0",
+  coverageStoreStreams: ["messages"],
+  declaresCoverageStores: true,
+  manifestFingerprint: "a".repeat(64),
+  protocol_capabilities: ["RUN_COVERAGE_V1"],
+  runCoverageVersion: 1,
+} as const;
+
+for (const coverage of [true, false]) {
+  const kind = coverage ? "with run coverage" : "without run coverage";
+  const startSlowFixture = async (t: TestContext) => {
+    const fixture = await startFixture(t);
+    const { connector } = fixture.config(coverage ? ["", "coverage"] : []);
+    const overrides = {
+      connector: coverage ? { ...connector, ...COVERAGE_SPEC } : connector,
+      outboxPolicy: SLOW_POLICY,
+    };
+    // Every record differs in every run, so a scan that starts over has all of them to send again.
+    const source = Array.from({ length: 7 }, (_, index) => ({ data: { read_at: "$now" }, key: `m-${index}` }));
+    await fixture.setSource(source);
+    return { ...fixture, run: () => fixture.run(overrides) };
+  };
+
+  test(`a scan sent over several runs saves its position after its last batch, ${kind}`, async (t) => {
+    const { run, server } = await startSlowFixture(t);
+
+    const first = await run();
+    assert.equal(first.done?.status, "succeeded");
+    assert.ok(first.outboxSummary.ready > 0, "the fixture must need more than one run to send the scan");
+    assert.equal(first.flushedState, null);
+    let next = await run();
+    while (next.skippedScanForBacklog) {
+      // biome-ignore lint/performance/noAwaitInLoops: each run continues from the one before it.
+      next = await run();
+    }
+
+    assert.deepEqual(next.priorState, { messages: "end-of-history" }, "the next scan starts from the saved position");
+    assert.equal(server.recordsAtPosition[0], 7, "the position is saved after the last batch, not before");
+    assert.ok(server.commits[0], "the split scan still leaves its terminal record");
+    for (const fact of server.commits[0].terminal_facts as CoverageFact[]) {
+      assert.equal(fact.runtime_accounting.durable_admission, false, "the split scan claims no complete delivery");
+    }
+  });
+
+  test(`a position does not pass a batch the server refuses, ${kind}`, async (t) => {
+    const { queuePath, run, server } = await startSlowFixture(t);
+    server.refuseAlways = (records) => records.some((record) => record.record_key === "m-3");
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: each run continues from the one before it.
+      await run();
+    }
+    assert.equal(server.records.size, 6);
+    assert.deepEqual(server.state, {});
+    assert.deepEqual(server.commits, []);
+
+    server.refuseAlways = null;
+    const outbox = new LocalDeviceOutbox({ path: queuePath });
+    assert.equal(outbox.requeueDeadLetters({ sourceInstanceId: SOURCE_ID }).requeued, 1);
+    outbox.close();
+    await run();
+    await run();
+    assert.equal(server.recordsAtPosition[0], 7);
+    assert.deepEqual(server.state, { messages: "end-of-history" });
+  });
+}
