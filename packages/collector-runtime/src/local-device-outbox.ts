@@ -304,6 +304,12 @@ export interface LocalDeviceOutboxDeadLetterErrorSummaryInput {
  */
 export type RecordDeliveryStatus = "changed" | "changed_after_delete" | "new" | "same";
 
+/**
+ * Whether the server is the one the delivered records went to. `unverified`:
+ * it could not say, so nothing may be passed by on the strength of them.
+ */
+export type DeliveryDestination = "same" | "moved" | "unverified";
+
 export class LocalDeviceOutbox {
   readonly #clock: () => Date;
   readonly #db: DatabaseSync;
@@ -573,8 +579,9 @@ export class LocalDeviceOutbox {
   bindDeliveredRecords(input: {
     connectorInstanceId: string | null;
     sourceInstanceId: string;
-    storageEpoch: number | null;
-  }): void {
+    /** `null`: the server names no storage. `"unread"`: it could not be asked this time. */
+    storageEpoch: number | null | "unread";
+  }): DeliveryDestination {
     this.#db.exec("BEGIN IMMEDIATE");
     try {
       const stored = this.#db
@@ -582,32 +589,47 @@ export class LocalDeviceOutbox {
           "SELECT connector_instance_id, storage_epoch FROM local_device_delivery_destination WHERE source_instance_id = ?"
         )
         .get(input.sourceInstanceId);
-      const storedConnector =
-        isRecord(stored) && typeof stored.connector_instance_id === "string" ? stored.connector_instance_id : null;
-      const storedEpoch = isRecord(stored) ? readOrderInteger(stored.storage_epoch) : null;
-      const moved =
-        storedConnector !== null && input.connectorInstanceId !== null && storedConnector !== input.connectorInstanceId;
-      if (moved || (storedEpoch !== null && input.storageEpoch !== null && storedEpoch !== input.storageEpoch)) {
+      const sameConnection = isRecord(stored) && stored.connector_instance_id === input.connectorInstanceId;
+      const sameStorage = isRecord(stored) && readOrderInteger(stored.storage_epoch) === input.storageEpoch;
+      let destination: DeliveryDestination = "same";
+      if (input.storageEpoch === "unread" && (sameConnection || !stored)) {
+        destination = "unverified";
+      } else if (!(sameConnection && sameStorage)) {
         this.clearDeliveredRecords(input);
+        destination = stored ? "moved" : "same";
+        this.#db
+          .prepare(
+            `INSERT INTO local_device_delivery_destination (source_instance_id, connector_instance_id, storage_epoch)
+             VALUES (?, ?, ?)
+             ON CONFLICT(source_instance_id) DO UPDATE SET
+               connector_instance_id = excluded.connector_instance_id,
+               storage_epoch = excluded.storage_epoch`
+          )
+          .run(
+            input.sourceInstanceId,
+            input.connectorInstanceId,
+            input.storageEpoch === "unread" ? null : input.storageEpoch
+          );
       }
-      this.#db
-        .prepare(
-          `INSERT INTO local_device_delivery_destination (source_instance_id, connector_instance_id, storage_epoch)
-           VALUES (?, ?, ?)
-           ON CONFLICT(source_instance_id) DO UPDATE SET
-             connector_instance_id = excluded.connector_instance_id,
-             storage_epoch = excluded.storage_epoch`
-        )
-        .run(
-          input.sourceInstanceId,
-          input.connectorInstanceId ?? storedConnector,
-          input.storageEpoch ?? (moved ? null : storedEpoch)
-        );
       this.#db.exec("COMMIT");
+      return destination;
     } catch (error) {
       this.#db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  /**
+   * Drop every position that was not acknowledged. It says how far an earlier
+   * server had the source; another one needs the scan that leads up to it.
+   */
+  dropWaitingPositions(input: { sourceInstanceId: string }): void {
+    this.#db
+      .prepare(
+        `DELETE FROM local_device_outbox
+          WHERE source_instance_id = ? AND kind IN ('checkpoint', 'terminal_run_commit') AND status != 'succeeded'`
+      )
+      .run(input.sourceInstanceId);
   }
 
   /**

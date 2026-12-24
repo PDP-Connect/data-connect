@@ -428,13 +428,13 @@ test("a v6 outbox upgrades, trusts no earlier delivery, and keeps the order of b
     assert.equal(status("back", "a"), "same");
     assert.equal(status("back", "b"), "changed_after_delete");
 
-    const bind = (connectorInstanceId: string | null, storageEpoch: number | null) =>
+    const bind = (connectorInstanceId: string | null, storageEpoch: number | null | "unread") =>
       upgraded.bindDeliveredRecords({ connectorInstanceId, sourceInstanceId: "source-1", storageEpoch });
-    bind(null, null);
+    assert.equal(bind("connection-1", "unread"), "unverified");
+    assert.equal(status("back", "a"), "same", "a server that could not be asked changes nothing");
     bind("connection-1", 1);
-    bind(null, null);
-    assert.equal(status("back", "a"), "same", "a server that names no storage changes nothing");
-    bind("connection-1", 2);
+    assert.equal(bind("connection-1", 1), "same");
+    assert.equal(bind("connection-1", 2), "moved");
     assert.equal(status("back", "a"), "new", "a restored server may not hold it");
   } finally {
     upgraded.close();

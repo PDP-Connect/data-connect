@@ -75,7 +75,12 @@ import {
   recordDeliveryDigests,
 } from "./local-device-envelope.ts";
 import { migrateLegacyConnectorIdSpelling } from "./local-device-legacy-connector-id.ts";
-import type { LocalDeviceOutboxItem, LocalDeviceOutboxSummary, TerminalRunAck } from "./local-device-outbox.ts";
+import type {
+  DeliveryDestination,
+  LocalDeviceOutboxItem,
+  LocalDeviceOutboxSummary,
+  TerminalRunAck,
+} from "./local-device-outbox.ts";
 import { buildLocalDeviceOutboxId, LocalDeviceOutbox } from "./local-device-outbox.ts";
 import { LocalObservationStoreError } from "./observation-store.ts";
 import { resolveConnectorCommand } from "./resolve-tsx-binary.ts";
@@ -970,7 +975,16 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
         policy,
         sourceInstanceId: config.sourceInstanceId,
       });
-    const preScanDrain = await drainOutbox();
+    // The run id the server orders this run by, and the one its terminal
+    // record names. Registered before the scan, so every record the scan
+    // admits is ordered after any earlier run's proof.
+    const runId = config.runId ?? randomUUID();
+    // A position left by an earlier run must not reach a server that was
+    // restored or replaced since: it would hide the records that server lost.
+    const checkedDestination = hasWaitingPosition(outbox, config.sourceInstanceId)
+      ? await checkDestinationOfWaitingPosition({ client, config, outbox, runId })
+      : null;
+    const preScanDrain = checkedDestination === "unverified" ? NOTHING_DRAINED : await drainOutbox();
 
     const postDrainSummary = outbox.summary({
       sourceInstanceId: config.sourceInstanceId,
@@ -1000,22 +1014,15 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       recordsPending: pendingOutboxWorkCount(postDrainSummary),
     });
     const priorState = priorStateProjection.state;
-    // The run id the server orders this run by, and the one its terminal
-    // record names. Registered before the scan, so every record the scan
-    // admits is ordered after any earlier run's proof.
-    const runId = config.runId ?? randomUUID();
-    const storageEpoch = await registerRunStart({
-      client,
-      config,
-      connectorInstanceId: priorStateProjection.connectorInstanceId,
-      runId,
-    });
-    outbox.bindDeliveredRecords({
-      // A server may name no connection on its state read.
-      connectorInstanceId: priorStateProjection.connectorInstanceId || null,
-      sourceInstanceId: config.sourceInstanceId,
-      storageEpoch,
-    });
+    const destination =
+      checkedDestination ??
+      (await bindRunToDestination({
+        client,
+        config,
+        connectorInstanceId: priorStateProjection.connectorInstanceId,
+        outbox,
+        runId,
+      }));
 
     await client.heartbeat({
       agent_version: COLLECTOR_AGENT_VERSION,
@@ -1048,6 +1055,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       policy,
       priorState,
       runId,
+      trustDeliveredRecords: destination !== "unverified",
     });
     const { done, bufferedState } = streamResult;
     const enqueueResult = {
@@ -1365,14 +1373,15 @@ async function maybeSkipScanForBacklog(input: MaybeSkipScanInput): Promise<Colle
  * collects and commits its terminal record, which then reads as unknown
  * coverage.
  *
- * Returns the server's storage epoch, or null when the run has no sequence.
+ * Returns the server's storage epoch, null when the server names none, or
+ * `"unread"` when it could not be asked this time.
  */
 async function registerRunStart(input: {
   client: Pick<LocalDeviceClient, "startRun">;
   config: CollectorRunConfig;
   connectorInstanceId: string;
   runId: string;
-}): Promise<number | null> {
+}): Promise<number | null | "unread"> {
   if (!input.connectorInstanceId) {
     return null;
   }
@@ -1388,8 +1397,53 @@ async function registerRunStart(input: {
     process.stderr.write(
       `${input.config.connector.connector_id} run start not registered; this run cannot prove coverage (${error instanceof Error ? error.message : String(error)})\n`
     );
-    return null;
+    return error instanceof LocalDeviceHttpError && error.status === 404 ? null : "unread";
   }
+}
+
+/** Register the run, and compare the server with the one the delivered records went to. */
+async function bindRunToDestination(input: {
+  client: Pick<LocalDeviceClient, "startRun">;
+  config: CollectorRunConfig;
+  connectorInstanceId: string;
+  outbox: LocalDeviceOutbox;
+  runId: string;
+}): Promise<DeliveryDestination> {
+  return input.outbox.bindDeliveredRecords({
+    // A server may name no connection on its state read.
+    connectorInstanceId: input.connectorInstanceId || null,
+    sourceInstanceId: input.config.sourceInstanceId,
+    storageEpoch: await registerRunStart(input),
+  });
+}
+
+function hasWaitingPosition(outbox: LocalDeviceOutbox, sourceInstanceId: string): boolean {
+  return outbox.hasNonSucceededWork({
+    kinds: ["checkpoint", "terminal_run_commit"],
+    sourceInstanceId,
+    statuses: ["ready", "leased"],
+  });
+}
+
+/** Drop a waiting position when the server changed. An unreachable server leaves it waiting. */
+async function checkDestinationOfWaitingPosition(input: {
+  client: Pick<LocalDeviceClient, "getSourceInstanceState" | "startRun">;
+  config: CollectorRunConfig;
+  outbox: LocalDeviceOutbox;
+  runId: string;
+}): Promise<DeliveryDestination> {
+  const { sourceInstanceId } = input.config;
+  let connectorInstanceId: string;
+  try {
+    connectorInstanceId = (await input.client.getSourceInstanceState({ sourceInstanceId })).connector_instance_id;
+  } catch {
+    return "unverified";
+  }
+  const destination = await bindRunToDestination({ ...input, connectorInstanceId });
+  if (destination === "moved") {
+    input.outbox.dropWaitingPositions({ sourceInstanceId });
+  }
+  return destination;
 }
 
 async function readPriorStateOrBlock(input: {
@@ -1445,6 +1499,8 @@ interface StreamConnectorIntoOutboxInput {
   policy: CollectorOutboxPolicy;
   priorState: Readonly<Record<string, unknown>>;
   runId: string;
+  /** Whether a record the outbox lists as delivered may be passed by. */
+  trustDeliveredRecords: boolean;
 }
 
 interface StreamConnectorIntoOutboxResult {
@@ -1815,7 +1871,7 @@ async function streamConnectorIntoOutbox(
     }
     const heldDelete = heldDeletes.get(recordId);
     heldDeletes.delete(recordId);
-    if (delivery === "same" && !pendingRecordIds.has(recordId)) {
+    if (delivery === "same" && input.trustDeliveredRecords && !pendingRecordIds.has(recordId)) {
       return;
     }
     if (heldDelete) {
@@ -2942,6 +2998,15 @@ export interface DrainCollectorOutboxResult {
   /** Acknowledged-this-pass counts broken down by outbox row kind. */
   sentByKind: Readonly<Partial<Record<LocalDeviceOutboxItem["kind"], number>>>;
 }
+
+const NOTHING_DRAINED: DrainCollectorOutboxResult = Object.freeze({
+  deadLettered: 0,
+  durationBudgetExceeded: false,
+  failed: 0,
+  iterations: 0,
+  sent: 0,
+  sentByKind: Object.freeze({}),
+});
 
 /**
  * Drain ready durable outbox rows for a source instance.

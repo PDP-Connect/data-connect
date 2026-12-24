@@ -129,6 +129,8 @@ async function startFixture(t: TestContext) {
     refuseOnce: null as ((records: readonly SentRecord[]) => boolean) | null,
     /** Refuses every position that is sent in its own request. */
     refusePosition: false,
+    /** Answers the start of a run with a server error. */
+    refuseRunStart: false,
     sent: [] as SentRecord[],
     state: {} as Record<string, unknown>,
     storageEpoch: null as number | null,
@@ -229,6 +231,8 @@ async function startFixture(t: TestContext) {
     } else if (url.endsWith("/local-collector-gaps")) {
       server.gaps.add(String(body.reason));
       answer(201, { object: "device_local_collector_gap", reason: body.reason, status: "pending" });
+    } else if (server.refuseRunStart && body.run_id) {
+      answer(503, { error: { code: "synthetic" } });
     } else if (server.storageEpoch !== null && body.run_id) {
       answer(200, {
         object: "device_run_start",
@@ -778,5 +782,65 @@ test("a run whose position the server refused is not committed, although its ter
   outbox.close();
   const next = await run({ connector });
   assert.deepEqual(next.priorState, { messages: "end-of-history" });
+  assert.deepEqual(server.state, { messages: "end-of-history" });
+});
+
+test("a server restored while a position still waits gets the whole history, not only the position", async (t) => {
+  const { run, server, setSource } = await startFixture(t);
+  const source = history(7);
+  await setSource(source);
+  server.storageEpoch = 1;
+  const first = await run({ outboxPolicy: SLOW_POLICY });
+  assert.ok(first.outboxSummary.ready > 0, "the position must wait behind unsent records");
+
+  server.records.clear();
+  server.storageEpoch = 2;
+  for (let attempt = 0; attempt < 12 && Object.keys(server.state).length === 0; attempt += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each run continues from the one before it.
+    await run({ outboxPolicy: SLOW_POLICY });
+  }
+
+  assert.deepEqual(server.state, { messages: "end-of-history" });
+  assert.equal(server.recordsAtPosition[0], source.length, "the position is saved after the last record");
+  assert.deepEqual(server.records, sourceContent(source));
+});
+
+test("a run that cannot learn whether the server was restored passes no record by", async (t) => {
+  const { run, runToEnd, server, setSource } = await startFixture(t);
+  const source = history(5);
+  await setSource(source);
+  server.storageEpoch = 1;
+  await run();
+  assert.equal(server.records.size, LIMIT);
+
+  server.records.clear();
+  server.storageEpoch = 2;
+  server.refuseRunStart = true;
+  await runToEnd();
+  assert.equal(server.recordsAtPosition[0], source.length, "no position without the records that lead up to it");
+  server.refuseRunStart = false;
+  await runToEnd();
+
+  assert.deepEqual(server.records, sourceContent(source));
+  assert.deepEqual(server.state, { messages: "end-of-history" });
+});
+
+test("a position waits while the server cannot say whether it was restored", async (t) => {
+  const { run, server, setSource } = await startFixture(t);
+  await setSource(history(7));
+  server.storageEpoch = 1;
+  await run({ outboxPolicy: SLOW_POLICY });
+
+  server.refuseRunStart = true;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each run continues from the one before it.
+    assert.equal((await run({ outboxPolicy: SLOW_POLICY })).skippedScanForBacklog, true);
+  }
+  assert.deepEqual(server.state, {});
+  server.refuseRunStart = false;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each run continues from the one before it.
+    await run({ outboxPolicy: SLOW_POLICY });
+  }
   assert.deepEqual(server.state, { messages: "end-of-history" });
 });

@@ -3282,8 +3282,11 @@ test("runCollectorConnector drains durable checkpoint work before reading prior 
     assert.equal(result.sentBatches, 1);
     assert.equal(result.outboxSummary.ready, 0);
     assert.equal(result.outboxSummary.leased, 0);
-    assert.equal(harness.stateOps[0]?.method, "PUT");
-    assert.equal(harness.stateOps[1]?.method, "GET");
+    // The first read only asks which server this is. The scan uses the second.
+    assert.deepEqual(
+      harness.stateOps.slice(0, 3).map((operation) => operation.method),
+      ["GET", "PUT", "GET"]
+    );
     assert.equal(harness.ingestedBatches[0]?.records?.[0]?.data?.prior_cursor, "m-checkpoint");
   } finally {
     await harness.close();
@@ -3396,7 +3399,7 @@ test("runCollectorConnector: restored server cursor is not advanced by an older 
     await t.test(
       "pending checkpoint must preserve recovery from S",
       {
-        todo: "known gap: after restoring server DB to S, a pending local checkpoint advances the cursor to T before GET and skips records lost by restore",
+        todo: "known gap: a server that names no storage epoch cannot be told from its restored self, so a pending local checkpoint advances the cursor to T and skips records lost by restore",
       },
       () =>
         assert.deepEqual(
@@ -4934,8 +4937,9 @@ test("runCollectorConnector persists complete-scan checkpoint across undrained b
     const pass2Events = harness.events.slice(eventsBeforePass2).map((event) => event.label);
     const pass2DataEvents = pass2Events.filter((event) => event !== "heartbeat");
     assert.deepEqual(
-      pass2DataEvents.slice(0, 5),
-      ["ingest:ok", "ingest:ok", "ingest:ok", "terminal:commit", "state:GET"],
+      pass2DataEvents.slice(0, 6),
+      // The first read only asks which server this is. The scan uses the second.
+      ["state:GET", "ingest:ok", "ingest:ok", "ingest:ok", "terminal:commit", "state:GET"],
       `expected pass 2 to drain records, then checkpoint, then read state; saw ${pass2Events.join(",")}`
     );
   } finally {
@@ -6073,13 +6077,14 @@ test("runCollectorConnector drains a prior pass's enqueued backlog before scanni
       "pass 2 server must observe exactly the pass-1 backlog batches"
     );
     // Critical ordering: the pre-scan drain must call ingest before the
-    // runner reads prior state for the new spawn. Equivalent: the first
-    // state GET of pass 2 must come after the backlog ingest calls.
+    // runner reads prior state for the new spawn. Equivalent: a state GET
+    // must follow the backlog ingest calls and the position they lead up to.
     const pass2Events = harness.events.slice(eventsBeforePass2).map((event) => event.label);
     const pass2DataEvents = pass2Events.filter((event) => event !== "heartbeat");
     assert.deepEqual(
-      pass2DataEvents.slice(0, 5),
-      ["ingest:ok", "ingest:ok", "ingest:ok", "terminal:commit", "state:GET"],
+      pass2DataEvents.slice(0, 6),
+      // The first read only asks which server this is. The scan uses the second.
+      ["state:GET", "ingest:ok", "ingest:ok", "ingest:ok", "terminal:commit", "state:GET"],
       `expected pass 2 to drain backlog and checkpoint before state read; saw ${pass2Events.join(",")}`
     );
     assert.deepEqual(pass2.priorState, { messages: "m-30" });
