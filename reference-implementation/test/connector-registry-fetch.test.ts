@@ -70,8 +70,7 @@ async function install(fetchImpl: typeof fetch, publish: Parameters<TlsOciRegist
 /** The test registry with the installer core's own retries, as an install from the published registry has them. */
 function withProductionRetries(fetchImpl: typeof fetch): PackageSource {
   const source = registry.source(fetchImpl);
-  const { retryOptions: _one, ...coreOptions } = source.coreOptions ?? {};
-  return { ...source, coreOptions };
+  return { ...source, coreOptions: { ...source.coreOptions, retryOptions: undefined } };
 }
 
 async function assertNotInstalled(source: PackageSource, publish: Parameters<TlsOciRegistry["publish"]>[0], code: string, message: RegExp) {
