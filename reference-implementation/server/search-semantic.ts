@@ -2625,12 +2625,23 @@ function semanticIdentityMatches(
   );
 }
 
-function listSemanticConnectorInstanceIds({ connectorId, stream }: { connectorId: string; stream: string }): string[] {
+/** SQLite twin of postgresListSemanticConnectorInstanceIds: one probe per connection, not one read per record. */
+export function listSemanticConnectorInstanceIds({ connectorId, stream }: { connectorId: string; stream: string }): string[] {
   const rows = iterateDynamicSqlAcknowledged(
     `
-    SELECT DISTINCT connector_instance_id
-    FROM records
-    WHERE connector_id = ? AND stream = ?
+    WITH RECURSIVE asked(connector_id, stream) AS (SELECT ?, ?),
+    held(id) AS (
+      SELECT min(connector_instance_id) FROM records
+      UNION ALL
+      SELECT (SELECT min(r.connector_instance_id) FROM records AS r WHERE r.connector_instance_id > held.id)
+      FROM held WHERE held.id IS NOT NULL
+    )
+    SELECT held.id AS connector_instance_id
+    FROM held, asked
+    WHERE asked.connector_id = (SELECT connector_id FROM records WHERE connector_instance_id = held.id AND stream = asked.stream ORDER BY version LIMIT 1)
+       OR asked.connector_id = (SELECT connector_id FROM records WHERE connector_instance_id = held.id AND stream = asked.stream ORDER BY version DESC LIMIT 1)
+       OR CASE WHEN asked.connector_id = (SELECT connector_id FROM connector_instances WHERE connector_instance_id = held.id)
+               THEN EXISTS (SELECT 1 FROM records WHERE connector_instance_id = held.id AND stream = asked.stream AND connector_id = asked.connector_id) END
     UNION
     SELECT DISTINCT connector_instance_id
     FROM semantic_search_meta
@@ -3268,22 +3279,98 @@ async function semanticCandidatesPage(
     : sqliteSemanticCandidatesPage(scope, after);
 }
 
-/** Fields of this stream that have entries but are not declared: one page per field, not one read per entry. */
-async function olderSemanticFields(scope: SemanticRepairScope): Promise<string[]> {
-  const older = new Set<string>();
-  let after: SemanticIndexCandidate | null = null;
-  for (;;) {
-    // No declared fields here: only the scope keys matter, so the records are not read.
-    const page = await semanticCandidatesPage({ ...scope, declaredFields: [] }, after);
-    const last = page.at(-1);
-    if (!last) return [...older];
-    for (const { scope_key } of page) {
-      const field = decodeCanonicalSemanticScopeKey(scope_key)?.[1];
-      if (field !== undefined && !scope.declaredFields.includes(field)) older.add(field);
-    }
-    // A canonical key ends in "]", so this sorts after its entries and before the next key.
-    after = { ...last, record_key: "", scope_key: `${last.scope_key} ` };
+export interface SemanticScopeKeyRow {
+  connector_instance_id: string;
+  scope_key: string;
+}
+
+/** The scope keys that have an entry, per connection. Loose index scan: one probe per key, not one read per entry. */
+export async function listSemanticScopeKeys(
+  connectorInstanceIds: readonly string[]
+): Promise<readonly SemanticScopeKeyRow[]> {
+  const ids = [...new Set(connectorInstanceIds)];
+  if (ids.length === 0) return [];
+  if (isPostgresStorageBackend()) {
+    const { rows } = await postgresQuery<SemanticScopeKeyRow>(
+      `WITH RECURSIVE scopes(connector_instance_id, scope_key) AS (
+         SELECT id, (SELECT min(scope_key COLLATE "C") FROM semantic_search_blob WHERE connector_instance_id = id)
+         FROM unnest($1::text[]) AS ids(id)
+         UNION ALL
+         SELECT prior.connector_instance_id,
+                (SELECT min(entry.scope_key COLLATE "C") FROM semantic_search_blob entry
+                  WHERE entry.connector_instance_id = prior.connector_instance_id
+                    AND entry.scope_key COLLATE "C" > prior.scope_key)
+         FROM scopes prior WHERE prior.scope_key IS NOT NULL
+       ) SELECT connector_instance_id, scope_key FROM scopes WHERE scope_key IS NOT NULL`,
+      [ids]
+    );
+    return rows;
   }
+  const kind = sqliteIndexKindForTests ?? getDb().vectorIndexKind;
+  const table = kind === "sqlite-vec" ? "semantic_search_rowid" : "semantic_search_blob";
+  return getDb()
+    .prepare(
+      `WITH RECURSIVE scopes(connector_instance_id, scope_key) AS (
+         SELECT value, (SELECT min(scope_key) FROM ${table} WHERE connector_instance_id = value) FROM json_each(?)
+         UNION ALL
+         SELECT connector_instance_id,
+                (SELECT min(entry.scope_key) FROM ${table} AS entry
+                  WHERE entry.connector_instance_id = scopes.connector_instance_id
+                    AND entry.scope_key > scopes.scope_key)
+         FROM scopes WHERE scope_key IS NOT NULL
+       ) SELECT connector_instance_id, scope_key FROM scopes WHERE scope_key IS NOT NULL`
+    )
+    .all(JSON.stringify(ids)) as SemanticScopeKeyRow[];
+}
+
+/** Fields of one stream that have an entry in one of these connections. */
+function semanticFieldsWithEntries(
+  scopeKeys: readonly SemanticScopeKeyRow[],
+  connectorInstanceIds: readonly string[],
+  stream: string
+): Set<string> {
+  const fields = new Set<string>();
+  for (const row of scopeKeys) {
+    const decoded = decodeCanonicalSemanticScopeKey(row.scope_key);
+    if (decoded?.[0] === stream && connectorInstanceIds.includes(row.connector_instance_id)) fields.add(decoded[1]);
+  }
+  return fields;
+}
+
+export function declaresSemanticFields(stream: object | null | undefined): boolean {
+  const declared = (stream as Partial<SemanticManifestStream> | null | undefined)?.query?.search?.semantic_fields;
+  return Array.isArray(declared) && declared.length > 0;
+}
+
+/**
+ * The stream with, in `query.search.semantic_fields`, the fields that a search
+ * by meaning covers in these connections. The search plan and every answer
+ * that names such fields read this one list; the grant then limits it.
+ *
+ * It holds the declared fields and the older ones that still have an entry.
+ * The index makes a first entry only for a field that is declared at that
+ * moment, so an entry proves that its field was declared: keep that true. A
+ * field that was never declared is never in the list.
+ */
+export function withSearchableSemanticFields<S extends object>(
+  stream: S,
+  scopeKeys: readonly SemanticScopeKeyRow[],
+  connectorInstanceIds: readonly string[]
+): S {
+  if (!declaresSemanticFields(stream)) return stream;
+  const { name, query, schema } = stream as S & SemanticManifestStream;
+  const declared = query?.search?.semantic_fields ?? [];
+  const withEntries = semanticFieldsWithEntries(scopeKeys, connectorInstanceIds, name);
+  const older = Object.keys(schema?.properties ?? {}).filter((f) => withEntries.has(f) && !declared.includes(f));
+  if (older.length === 0) return stream;
+  return { ...stream, query: { ...query, search: { ...query?.search, semantic_fields: [...declared, ...older] } } };
+}
+
+/** Fields of this stream that have entries but are not declared. */
+async function olderSemanticFields(scope: SemanticRepairScope): Promise<string[]> {
+  const ids = [scope.connectorInstanceId];
+  const fields = semanticFieldsWithEntries(await listSemanticScopeKeys(ids), ids, scope.stream);
+  return [...fields].filter((field) => !scope.declaredFields.includes(field));
 }
 
 function semanticCandidateObservationKey(candidate: SemanticIndexCandidate): string {
@@ -3420,38 +3507,7 @@ function isCanonicalSemanticScopeKey(scopeKey: string): boolean {
  */
 async function hasUntrustedSemanticScopeKey(scope: SemanticRepairScope): Promise<boolean> {
   assertSemanticBackfillNotAborted(scope);
-  const table = scope.vectorIndex?.kind === "sqlite-vec" ? "semantic_search_rowid" : "semantic_search_blob";
-  // Loose index scan: one probe per scope key, not one read per entry.
-  const rows = scope.usePostgres
-    ? (
-        await postgresQuery<{ scope_key: string }>(
-          `WITH RECURSIVE scopes(scope_key) AS (
-             (SELECT scope_key FROM semantic_search_blob
-               WHERE connector_instance_id = $1
-               ORDER BY scope_key COLLATE "C" LIMIT 1)
-             UNION ALL
-             SELECT next_scope.scope_key FROM scopes prior
-             CROSS JOIN LATERAL (
-               SELECT scope_key FROM semantic_search_blob
-                WHERE connector_instance_id = $1
-                  AND scope_key COLLATE "C" > prior.scope_key COLLATE "C"
-                ORDER BY scope_key COLLATE "C" LIMIT 1
-             ) next_scope
-           ) SELECT scope_key FROM scopes`,
-          [scope.connectorInstanceId]
-        )
-      ).rows
-    : (getDb()
-        .prepare(
-          `WITH RECURSIVE scopes(scope_key) AS (
-             SELECT min(scope_key) FROM ${table} WHERE connector_instance_id = ?
-             UNION ALL
-             SELECT (SELECT min(scope_key) FROM ${table}
-                      WHERE connector_instance_id = ? AND scope_key > scopes.scope_key)
-             FROM scopes WHERE scope_key IS NOT NULL
-           ) SELECT scope_key FROM scopes WHERE scope_key IS NOT NULL`
-        )
-        .all(scope.connectorInstanceId, scope.connectorInstanceId) as { scope_key: string }[]);
+  const rows = await listSemanticScopeKeys([scope.connectorInstanceId]);
   return rows.some((row) => !isCanonicalSemanticScopeKey(row.scope_key));
 }
 
@@ -4797,11 +4853,12 @@ export function parseSemanticSearchParams(
 /**
  * Build a per-connector plan: for each participating stream in the manifest
  * that declares semantic_fields, is in the grant and has at least one granted
- * field among those and the other schema fields, include an entry with the scope_keys.
+ * field among those, include an entry with the scope_keys. The manifest comes
+ * with the list of `withSearchableSemanticFields` for its connection.
  *
  * Field gating happens HERE — before any embedding or index call. There is
- * no code path that asks the index about a field outside the grant or the
- * schema. This is the structural realization of the spec's "no embed
+ * no code path that asks the index about a field outside the grant or that
+ * list. This is the structural realization of the spec's "no embed
  * everything, filter later" rule.
  */
 function compileSingleStreamSearchFilter({
@@ -4992,11 +5049,7 @@ function buildSemanticPlanEntryForGrant({
   }
   const grantedFields =
     Array.isArray(streamGrant.fields) && streamGrant.fields.length > 0 ? new Set(streamGrant.fields) : null;
-  // Records stored before the stream declared its present fields keep the entry
-  // of an older field, so the other schema fields are searched too: a field
-  // without entries costs one index probe. The grant limits all of them alike.
-  const older = Object.keys(mStream.schema?.properties ?? {}).filter((f) => !declared.includes(f));
-  const searchable = [...declared, ...older].filter((f) => !grantedFields || grantedFields.has(f));
+  const searchable = declared.filter((f) => !grantedFields || grantedFields.has(f));
   if (searchable.length === 0) {
     return null;
   }
@@ -5169,6 +5222,15 @@ export async function runSemanticSearch({
     ownerSubjectId = typeof getOwnerSubjectId === "function" ? getOwnerSubjectId() : OWNER_AUTH_DEFAULT_SUBJECT_ID;
   }
 
+  // Read once for all connections of this search, when they are resolved.
+  let scopeKeys: readonly SemanticScopeKeyRow[] = [];
+  const withSearchableFields = (manifest: SemanticSearchManifest, connectorInstanceId: string) => ({
+    ...manifest,
+    streams: (manifest.streams ?? []).map((stream) =>
+      withSearchableSemanticFields(stream, scopeKeys, [connectorInstanceId])
+    ),
+  });
+
   // Native dependencies wire the operation against the existing embedding
   // pipeline, vector index, snapshot tables, and records-table snippet
   // hydration. The operation owns the public-contract slice; these helpers
@@ -5222,10 +5284,12 @@ export async function runSemanticSearch({
       hydrateSemanticSearchResult({ hit: hit as SearchSemanticSnapshotResult & { topField: string } }),
     listOwnerVisibleBindings: async () => {
       const connectorIds = await resolveOwnerVisibleConnectorIds();
-      return await listActiveOwnerBindingsForConnectors({
+      const bindings = await listActiveOwnerBindingsForConnectors({
         connectorIds,
         ownerSubjectId,
       });
+      scopeKeys = await listSemanticScopeKeys(bindings.map((binding) => binding.connectorInstanceId));
+      return bindings;
     },
     listOwnerVisibleConnectorIds: () => resolveOwnerVisibleConnectorIds(),
     loadSnapshot: (snapshotId, query, authority) => loadSemanticSnapshot(snapshotId, query, authority),
@@ -5259,10 +5323,11 @@ export async function runSemanticSearch({
         ownerSubjectId: ownerSubjectIdForGrant,
         requestConnectionId: connectionId,
       });
+      scopeKeys = await listSemanticScopeKeys(bindings.map((binding) => binding.connectorInstanceId));
       return bindings.map((b) => ({
         connectorInstanceId: b.connectorInstanceId,
         manifest: {
-          ...baseManifest,
+          ...withSearchableFields(baseManifest, b.connectorInstanceId),
           storage_binding: {
             ...(baseManifest.storage_binding || {}),
             connector_id: b.connectorId || connectorId || undefined,
@@ -5290,11 +5355,13 @@ export async function runSemanticSearch({
         const resolved = await resolveOwnerManifestFromScope(pinnedScope);
         const manifest = resolved.manifest as unknown as SemanticSearchManifest | null;
         if (manifest) {
+          const connectorInstanceId =
+            resolved.storageBinding?.connector_instance_id ?? binding.connectorInstanceId;
           return {
-            ...manifest,
+            ...withSearchableFields(manifest, connectorInstanceId),
             storage_binding: {
               ...(manifest.storage_binding || {}),
-              connector_instance_id: resolved.storageBinding?.connector_instance_id ?? binding.connectorInstanceId,
+              connector_instance_id: connectorInstanceId,
             },
           };
         }
