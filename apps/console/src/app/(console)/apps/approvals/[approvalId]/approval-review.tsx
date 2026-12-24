@@ -424,7 +424,7 @@ export function ApprovalReview({
     <TaskPage
       submit={decisionControl}
       technical={artifact ? technicalHref : undefined}
-      title={detail.kind === "consent" ? approvalHeadline(pendingClientHeadlineName(givenName ?? null, client, identityUnreadable), sourceNames) : `${appName} wants control of this device`}
+      title={detail.kind === "consent" ? approvalHeadline(pendingClientHeadlineName(givenName ?? null, client, identityUnreadable), sourceNames) : `${appName} wants full access to your data`}
     >
       {error ? (
         <p role="alert">
@@ -443,8 +443,8 @@ export function ApprovalReview({
           {identity.warning ? <p><StateMark tone="attention">{identity.warning}</StateMark></p> : null}
         </RowGroup>
       ) : (
-        <RowGroup label="Owner device control">
-          <p>This request authorizes control of the owner’s device. There is no data access to review.</p>
+        <RowGroup label="Full access">
+          <p>Allowing this lets it read and manage all your data in DataConnect, as you.</p>
           <p><bdi>{identity.title}</bdi></p>
           {identity.address ? <p><bdi>{identity.address}</bdi></p> : null}
           {identity.warning ? <p><StateMark tone="attention">{identity.warning}</StateMark></p> : null}

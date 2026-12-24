@@ -14,7 +14,7 @@ import { appSourceName } from "./app-access.ts";
 import { Button, buttonClass } from "../components/button.tsx";
 import { Row } from "../components/row.tsx";
 import "./pending-approval-row.css";
-import { pendingClientIdentity } from "./app-access-words.ts";
+import { OWNER_DEVICE_READS, pendingClientIdentity } from "./app-access-words.ts";
 import { denyDialogWords, requestIdentityUnreadable } from "./request-identity.ts";
 import { DamagedRequestRow } from "./damaged-request.tsx";
 
@@ -43,7 +43,9 @@ export function PendingApprovalRow({
   const unchecked = requestIdentityUnreadable(approval);
   const identity = pendingClientIdentity(appName, approval.client, unchecked);
   const deny = denyDialogWords(appName, unchecked);
-  const summary = approval.grant_preview?.source
+  const summary = approval.kind === "owner_device"
+    ? `Wants to ${OWNER_DEVICE_READS}`
+    : approval.grant_preview?.source
     ? `Wants to read ${sourceName ?? appSourceName(approval.grant_preview.source)}`
     : "Wants to read your data";
   const href = reviewHref || `/apps/approvals/${encodeURIComponent(approval.approval_id)}`;

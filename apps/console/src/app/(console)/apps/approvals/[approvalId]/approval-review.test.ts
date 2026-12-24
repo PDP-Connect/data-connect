@@ -24,8 +24,8 @@ const APPROVAL_REVISION_RE =
 const REQUEST_URI_RE = /name="request_uri"[^>]*value="urn:pdpp:pending-consent:dc_reviewed"/;
 const NO_APPROVAL_BUTTON_RE = /<button[^>]*>Allow<\/button>/;
 const NO_DEVICE_SECRET_RE = /device_code|user_code|params_json/;
-const OWNER_DEVICE_CONTROL_RE = /Owner device control/;
-const OWNER_DEVICE_WARNING_RE = /There is no data access to review/;
+const OWNER_DEVICE_CONTROL_RE = /wants full access to your data/;
+const OWNER_DEVICE_WARNING_RE = /Allowing this lets it read and manage all your data in DataConnect, as you\./;
 const BATCH_REVIEW_LINK_RE = /href="\/consent\?approval_id=apr_review_safe">Review what to share/;
 const BATCH_APPROVAL_NOTICE_RE = /Open this request in the hosted approval page/;
 const BATCH_ARTIFACT_VERSION_RE = /reference\.batch-approval-review\.v1/;
