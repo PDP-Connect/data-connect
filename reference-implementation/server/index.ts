@@ -109,7 +109,7 @@ import {
 import { sealClientEventToken } from "./client-event-tokens.ts";
 import { removeConnectorActivation } from "./connector-install/activation-authority.ts";
 import { listConnectorDefinitionFacts, listConnectorDefinitionRemovals, manifestProviderIdentityGroup, removeConnectorDefinition } from "./connector-definition-store.ts";
-import { installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
+import { deviceProfileToStore, installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
 import { connectorHasActiveRun, previousSyncsOfConnector, startConnectorAutoUpdates } from "./connector-auto-update-runtime.ts";
 import { validateConnectorManifest } from "./connector-manifest-validation.ts";
 import {
@@ -261,7 +261,6 @@ import { writeDesktopStartupIdentity } from "./desktop-startup-identity.ts";
 import { composeFleetHealthVerdict } from "./fleet-health.ts";
 import {
   type PinnedLocalCollectorManifestResult,
-  deviceProfileOverStored,
   readPinnedLocalCollectorManifest,
   storedProfileIsLater,
   readLocalCollectorArtifactDigest,
@@ -2013,8 +2012,9 @@ async function ensureReferenceConnectorCatalogEntry(
     await withConnectorLifecycleLock(connectorLifecycleDataDir(), String(pinned.connector_id), async () => {
       const stored = await getReadableConnectorManifest(pinned.connector_id);
       if (storedProfileIsLater(pinned, stored)) return;
-      await registerConnector(deviceProfileOverStored(pinned, stored), {
+      await registerConnector(await deviceProfileToStore(pinned), {
         backfillRetrievalIndexes: false,
+        keepServerMadeSourceId: true,
         // The server's own shipped manifest: a trusted publication, so it may
         // supersede the accepted content recorded for its version.
         replaceAcceptedDigest: true,

@@ -7493,6 +7493,11 @@ export async function registerConnector(
     skipIfAlreadyRegistered?: boolean;
     skipManifestPersistence?: boolean;
     /**
+     * Take everything but the source id from this manifest when the server made up the stored one. The refresh of a
+     * profile that ships with the server sets it, so no issued grant changes without the owner.
+     */
+    keepServerMadeSourceId?: boolean;
+    /**
      * The installer verified the manifest's `source_declaration` against the package it installed.
      * Only such a declaration may retire the server's synthetic connector source identity.
      */
@@ -7512,7 +7517,9 @@ export async function registerConnector(
   }
   // The retained identity is read here and re-checked under the publication lock in
   // persistManifestAndAdvanceGenerations, which is what makes the choice atomic.
-  const storageContext = await retainedStorageContextForConnector(storageConnectorIdOf(manifest));
+  const storageContext = await retainedStorageContextForConnector(storageConnectorIdOf(manifest), {
+    keepServerMadeSourceId: options.keepServerMadeSourceId === true,
+  });
   const { connectorId, storedManifest } = normalizeConnectorManifestForStorage(manifest, storageContext);
   if (!options.skipManifestPersistence) {
     await maybeRegisterConnectorPhaseForTest("before-manifest-persisted", { connectorId, manifest: storedManifest });
@@ -7625,6 +7632,8 @@ export interface ConnectorManifestStorageContext {
   readonly retainedConnectorId?: string;
   /** A current source.id already admitted for this registration, retained in its declaration extension. */
   readonly retainedDeclaredSourceId?: string;
+  /** The server made up the retained source id, and the incoming manifest is to be stored under it. */
+  readonly keepsServerMadeSourceId?: boolean;
 }
 
 function storageConnectorIdOf(manifest: Record<string, unknown>): unknown {
@@ -7651,7 +7660,10 @@ function sourceIdOfDeclaration(declaration: Record<string, unknown> | undefined)
  * lock or transaction that persists the result. A pre-projection row keeps its connector key,
  * so an update without a declaration preserves the absence of a retained source identity.
  */
-export function retainedStorageContext(previousManifest: unknown): ConnectorManifestStorageContext {
+export function retainedStorageContext(
+  previousManifest: unknown,
+  options: { keepServerMadeSourceId?: boolean } = {}
+): ConnectorManifestStorageContext {
   const declaration = sourceDeclarationOf(previousManifest);
   const previous = manifestRecordOf(previousManifest);
   const id = previous && storageConnectorIdOf(previous);
@@ -7660,16 +7672,20 @@ export function retainedStorageContext(previousManifest: unknown): ConnectorMani
     ...(declaration === undefined ? {} : { retainedSourceDeclaration: declaration }),
     ...(typeof id === "string" ? { retainedConnectorId: id } : {}),
     ...(declaredSourceId === undefined ? {} : { retainedDeclaredSourceId: declaredSourceId }),
+    ...(options.keepServerMadeSourceId && isSyntheticConnectorProjection(previous) ? { keepsServerMadeSourceId: true } : {}),
   };
 }
 
 /** The declaration currently retained under a connector key, read before the registration transaction. */
-async function retainedStorageContextForConnector(connectorId: unknown): Promise<ConnectorManifestStorageContext> {
+async function retainedStorageContextForConnector(
+  connectorId: unknown,
+  options: { keepServerMadeSourceId?: boolean } = {}
+): Promise<ConnectorManifestStorageContext> {
   if (!isNonEmptyString(connectorId)) {
     return {};
   }
   const row = await getConnectorCatalogStore().getManifestById(connectorId);
-  return retainedStorageContext(row?.manifest);
+  return retainedStorageContext(row?.manifest, options);
 }
 
 /** A retained source identity that a registration moves to the identity its verified declaration names. */
@@ -7754,8 +7770,8 @@ function syntheticConnectorSourceMove(
 }
 
 /**
- * Core Section 5: a retained source identity is never replaced by a registration that names another one,
- * except for a verified install replacing the server's synthetic connector identity.
+ * A retained source identity is never replaced by a registration that names another one. This server makes one
+ * exception of its own, which Core does not name: a verified install replaces the server's synthetic connector identity.
  * Returns that move, or null when the identity is unchanged.
  */
 export function retainedSourceIdentityChange(
@@ -8132,6 +8148,10 @@ export function normalizeConnectorManifestForStorage(
     connector_id: connectorId,
     connector_key: connectorId,
   };
+  if (context.keepsServerMadeSourceId) {
+    delete storedManifest.source_declaration;
+    if (isRecord(storedManifest.source)) delete storedManifest.source.id;
+  }
   if (!storedManifest.manifest_uri && isNonEmptyString(manifest.connector_id)) {
     const originalConnectorId = manifest.connector_id.trim();
     if (originalConnectorId !== connectorId) {
@@ -8223,6 +8243,11 @@ export async function getReadableConnectorManifest(connectorId: unknown): Promis
     if ((error as { code?: unknown })?.code === "connector_invalid") return null;
     throw error;
   }
+}
+
+/** The manifest as it is stored, unchecked: also one that this server can no longer read. */
+export async function getStoredConnectorManifest(connectorId: string): Promise<DbRow | null> {
+  return manifestRecordOf((await getConnectorManifestRow(connectorId))?.manifest) ?? null;
 }
 
 async function getConnectorManifestRow(connectorId: string): Promise<DbRow | null> {

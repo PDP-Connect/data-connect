@@ -1,8 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { getReadableConnectorManifest, registerConnector } from "../auth.ts";
+import { getStoredConnectorManifest, normalizeConnectorManifestForStorage, registerConnector } from "../auth.ts";
 import { canonicalConnectorKeyFromManifest } from "../connector-key.ts";
+import { validateConnectorManifest } from "../connector-manifest-validation.ts";
 import { deviceProfileOverStored, pinnedLocalCollectorManifest } from "../local-collector-profiles.ts";
 import { systemScope } from "../person-scope.ts";
 import { markRenamedRecords } from "../records-renamed-notice.ts";
@@ -32,7 +33,22 @@ import type { InstalledManifestProvenance } from "./index.ts";
 async function effectiveManifest(manifest: Record<string, unknown>): Promise<Record<string, unknown>> {
   const connectorId = manifest.connector_id;
   const pinned = typeof connectorId === "string" ? pinnedLocalCollectorManifest(connectorId) : null;
-  return pinned ? deviceProfileOverStored(pinned, await getReadableConnectorManifest(connectorId)) : manifest;
+  return pinned ? deviceProfileToStore(pinned) : manifest;
+}
+
+/**
+ * The pinned profile over what is stored, also when this server can no longer read the stored manifest as a whole: what
+ * was collected before must stay declared. Kinds of record that it cannot read either are left out, so the connector
+ * itself works again.
+ */
+export async function deviceProfileToStore<T extends Record<string, unknown>>(pinned: T): Promise<T> {
+  const merged = deviceProfileOverStored(pinned, await getStoredConnectorManifest(String(pinned.connector_id)));
+  try {
+    validateConnectorManifest(normalizeConnectorManifestForStorage(merged).storedManifest, "invalid_request");
+    return merged;
+  } catch {
+    return pinned;
+  }
 }
 
 // A manifest publication queues repair rows for every connection of the connector, whoever owns it.
@@ -46,6 +62,7 @@ export const installedConnectorManifestRegistration = {
   ): Promise<string> {
     const effective = await effectiveManifest(manifest);
     const connectorId = await registerConnector(effective, {
+      keepServerMadeSourceId: effective !== manifest,
       queueDerivedRepair: true,
       replaceAcceptedDigest: true,
       skipDerivedRepair: true,

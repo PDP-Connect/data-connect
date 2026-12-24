@@ -6,13 +6,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { __setRegisterConnectorPhaseHookForTest, getConnectorManifest, registerConnector } from "../server/auth.ts";
+import { __setRegisterConnectorPhaseHookForTest, getConnectorManifest, registerConnector, retainedSourceIdentityChange } from "../server/auth.ts";
 import { createFileConnectorInstallStore } from "../server/connector-install/index.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { __setLocalCollectorProfilesDirectoryForTest, __setLocalCollectorReleaseForTest } from "../server/local-collector-profiles.ts";
 import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
+import { snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "../server/source-declaration-legacy-collection.ts";
 import { compileDeviceAttemptContext } from "../server/routes/ref-device-exporters.ts";
 import { lineOutcomeOf } from "../operations/rs-records-ingest/index.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
@@ -28,6 +29,10 @@ const AT = "2026-08-13T00:00:00.000Z";
 const LATER = "2026-08-14T00:00:00.000Z";
 const TARGET = { connector_id: KEY, connector_instance_id: INSTANCE };
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
+const OLD_SOURCE = `https://registry.pdpp.dev/connectors/${KEY}`;
+const PUBLISHED_SOURCE = `https://registry.pdpp.dev/sources/${KEY}`;
+const sourceIdOf = (value: unknown) =>
+  (value as { source_declaration?: { source?: { id?: string } } } | null)?.source_declaration?.source?.id;
 const digest = `sha256:${"a".repeat(64)}`;
 
 function manifest(key: string, semantics: "append_only" | "mutable_state", extraStreams: readonly string[] = []) {
@@ -84,7 +89,31 @@ async function recordData(readRecord: ReadRecord) {
   return typeof value === "string" ? JSON.parse(value) : value;
 }
 
-async function exerciseRefresh(t: TestContext, readRecord: ReadRecord) {
+/**
+ * Stores the connector as an early version of this server did, with a source id that the server made up, and pins the
+ * later profile in the shape that ships: it names a published source id and carries no declaration of its own.
+ */
+async function storeAsEarlyServerDid(readable: boolean) {
+  const first: Record<string, unknown> = { ...manifest(KEY, "append_only", ["retired"]) };
+  delete first.source_declaration;
+  const older = snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest(first, {
+    connectorImplementationId: OLD_SOURCE,
+    publisherId: "https://pdpp.dev/reference-implementation",
+    sourceId: OLD_SOURCE,
+  });
+  // An early profile could state its listing in words that today's validation refuses to read.
+  const capabilities = readable ? first.capabilities : { ...(first.capabilities as object), public_listing: { listed: true, status: "proven" } };
+  const row = [JSON.stringify({ ...first, capabilities, source_declaration: older }), KEY];
+  if (isPostgresStorageBackend()) await postgresQuery("UPDATE connectors SET manifest = $1::jsonb WHERE connector_id = $2", row);
+  else getDb().prepare("UPDATE connectors SET manifest = ? WHERE connector_id = ?").run(...row);
+  if (readable) assert.equal(sourceIdOf(await getConnectorManifest(KEY)), OLD_SOURCE);
+  else await assert.rejects(getConnectorManifest(KEY), { code: "connector_invalid" });
+  const later: Record<string, unknown> = { ...manifest(KEY, "mutable_state"), source: { id: PUBLISHED_SOURCE, display: { name: KEY } } };
+  delete later.source_declaration;
+  return later;
+}
+
+async function exerciseRefresh(t: TestContext, readRecord: ReadRecord, early: false | "readable" | "unreadable") {
   const dir = scratch(t);
   const store = createFileConnectorInstallStore(join(dir, "installs"));
   await registerConnector(manifest(KEY, "append_only"));
@@ -94,8 +123,10 @@ async function exerciseRefresh(t: TestContext, readRecord: ReadRecord) {
   assert.equal(beforeContext.streams?.events?.appendOnly, true);
   assert.equal(lineOutcomeOf(await ingestRecord(TARGET, original, { attemptContext: beforeContext })), "applied");
   assert.deepEqual(await recordData(readRecord), original.data);
+  const sourceBefore = early ? OLD_SOURCE : sourceIdOf(await getConnectorManifest(KEY));
+  const later = early ? await storeAsEarlyServerDid(early === "readable") : manifest(KEY, "mutable_state");
 
-  pin(KEY, manifest(KEY, "mutable_state"));
+  pin(KEY, later);
   pin(MISSING, manifest(MISSING, "mutable_state"));
   writeFileSync(join(dir, `${INVALID}.pin.json`), "invalid");
   const lines: string[] = [];
@@ -106,7 +137,22 @@ async function exerciseRefresh(t: TestContext, readRecord: ReadRecord) {
   const options = { installStore: store, log: (message: string) => lines.push(message) };
   await reconcilePolyfillManifests(options);
   const refreshed = await getConnectorManifest(KEY);
-  assert.equal((refreshed?.streams as { semantics: string }[])[0]?.semantics, "mutable_state");
+  assert.equal((refreshed?.streams as { semantics: string }[])[0]?.semantics, "mutable_state", lines.join("\n"));
+  assert.equal(sourceIdOf(refreshed), sourceBefore, "a refresh by the server never changes the source id that grants name");
+  if (early) {
+    const names = (refreshed?.streams as { name: string }[]).map((stream) => stream.name);
+    assert.deepEqual(names, ["events", "retired"], "a kind of record that the later profile no longer lists stays declared");
+    const declared = refreshed?.source_declaration as { declaration_version?: string; publisher?: { id?: string } };
+    assert.equal(declared.publisher?.id, "https://pdpp.dev/reference-implementation");
+    const olderVersion = snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest(
+      { ...manifest(KEY, "append_only", ["retired"]), source_declaration: undefined },
+      { connectorImplementationId: OLD_SOURCE, publisherId: "https://pdpp.dev/reference-implementation", sourceId: OLD_SOURCE }
+    ).declaration_version;
+    assert.notEqual(declared.declaration_version, olderVersion, "other content under the same source id has its own version");
+    const catalog = JSON.stringify(withFixtureSourceDeclaration({ ...later, source_declaration: undefined }));
+    const move = retainedSourceIdentityChange(KEY, refreshed, catalog, { verifiedSourceDeclaration: true });
+    assert.equal(move?.from, OLD_SOURCE, "a verified catalog install can still replace the made-up id afterwards");
+  }
   assert.deepEqual(await recordData(readRecord), original.data, "the previous record survived the refresh");
   assert.equal(await getConnectorManifest(MISSING), null, "an unenrolled pin is never registered");
   assert.equal((await getConnectorManifest(INVALID))?.version, "1.0.0");
@@ -126,36 +172,39 @@ async function exerciseRefresh(t: TestContext, readRecord: ReadRecord) {
   assert.deepEqual(await recordData(readRecord), changed.data);
 }
 
-test("startup refreshes a stored local-only profile and preserves device records on SQLite", async (t) => {
-  initDb(":memory:");
-  t.after(() => closeDb());
-  await exerciseRefresh(t, async () => (getDb().prepare(
-    "SELECT record_json FROM records WHERE connector_instance_id = ? AND stream = ? AND record_key = ?"
-  ).get(INSTANCE, "events", "e1") as { record_json: unknown } | undefined)?.record_json);
-});
-
-test("startup refreshes a stored local-only profile and preserves device records on PostgreSQL", {
-  skip: POSTGRES_URL ? false : "a dedicated PostgreSQL test database is not configured",
-}, async (t) => {
-  initDb(":memory:");
-  await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL as string });
-  const clear = async () => {
-    for (const table of ["record_changes", "records", "version_counter"]) {
-      await postgresQuery(`DELETE FROM ${table} WHERE connector_instance_id = $1`, [INSTANCE]);
-    }
-    for (const key of [KEY, INVALID, MISSING]) await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [key]);
-  };
-  t.after(async () => {
-    await clear();
-    await closePostgresStorage();
-    closeDb();
+for (const early of [false, "readable", "unreadable"] as const) {
+  const label = early ? `, stored by an early server (${early} today)` : "";
+  test(`startup refreshes a stored local-only profile and preserves device records on SQLite${label}`, async (t) => {
+    initDb(":memory:");
+    t.after(() => closeDb());
+    await exerciseRefresh(t, async () => (getDb().prepare(
+      "SELECT record_json FROM records WHERE connector_instance_id = ? AND stream = ? AND record_key = ?"
+    ).get(INSTANCE, "events", "e1") as { record_json: unknown } | undefined)?.record_json, early);
   });
-  await clear();
-  await exerciseRefresh(t, async () => (await postgresQuery(
-    "SELECT record_json FROM records WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3",
-    [INSTANCE, "events", "e1"]
-  )).rows[0]?.record_json);
-});
+
+  test(`startup refreshes a stored local-only profile and preserves device records on PostgreSQL${label}`, {
+    skip: POSTGRES_URL ? false : "a dedicated PostgreSQL test database is not configured",
+  }, async (t) => {
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL as string });
+    const clear = async () => {
+      for (const table of ["record_changes", "records", "version_counter"]) {
+        await postgresQuery(`DELETE FROM ${table} WHERE connector_instance_id = $1`, [INSTANCE]);
+      }
+      for (const key of [KEY, INVALID, MISSING]) await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [key]);
+    };
+    t.after(async () => {
+      await clear();
+      await closePostgresStorage();
+      closeDb();
+    });
+    await clear();
+    await exerciseRefresh(t, async () => (await postgresQuery(
+      "SELECT record_json FROM records WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3",
+      [INSTANCE, "events", "e1"]
+    )).rows[0]?.record_json, early);
+  });
+}
 
 test("an installed connector with a local pin uses the verified local manifest in the installed pass", async (t) => {
   initDb(":memory:");

@@ -48,9 +48,10 @@ const JSON_EXTENSION_RE = /\.json$/;
 // auth.js is still JavaScript; the imported functions are typed
 // loosely below since their full signatures land with the auth.js
 // migration slice. Until then we narrow the surface used here.
-import { getConnectorManifest, listInstalledConnectorKeys, normalizeConnectorManifestForStorage, registerConnector } from "./auth.ts";
+import { getConnectorManifest, listInstalledConnectorKeys, normalizeConnectorManifestForStorage, registerConnector, retainedStorageContext } from "./auth.ts";
 import { markShippedConnectorDefinitionIfEqual } from "./connector-definition-store.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
+import { deviceProfileToStore } from "./connector-install/manifest-registration.ts";
 import { deviceProfileOverStored, listLocalCollectorProfileKeys, pinnedLocalCollectorManifest, readPinnedLocalCollectorManifest, storedDeviceOnlyProfileKeys, storedProfileIsLater } from "./local-collector-profiles.ts";
 // records.js is also still JavaScript. The invalidation helper is
 // scoped to the reconciliation flip path; see the design notes under
@@ -67,6 +68,7 @@ type RegisterConnector = (
     backfillRetrievalIndexes?: boolean;
     queueDerivedRepair?: boolean;
     replaceAcceptedDigest?: boolean;
+    keepServerMadeSourceId?: boolean;
     requireExistingManifest?: boolean;
     skipDerivedRepair?: boolean;
     skipIfAlreadyRegistered?: boolean;
@@ -343,19 +345,21 @@ async function applyShippedManifest(
   existingOnly = false
 ): Promise<{ ok: boolean }> {
   try {
+    const keepServerMadeSourceId = pinnedLocalCollectorManifest(connectorId) !== null;
     // A device-only profile queues its record-column and search repair in the manifest transaction, as an install does;
     // the maintenance sweep works through it, also after a stop.
     await registerConnectorTyped(
       shipped,
       existingOnly
         ? {
+            keepServerMadeSourceId,
             queueDerivedRepair: true,
             replaceAcceptedDigest: true,
             requireExistingManifest: true,
             skipDerivedRepair: true,
             skipIfAlreadyRegistered: true,
           }
-        : { backfillRetrievalIndexes: false, replaceAcceptedDigest: true }
+        : { backfillRetrievalIndexes: false, keepServerMadeSourceId, replaceAcceptedDigest: true }
     );
     log(`[manifest-reconcile] updated ${connectorId} from ${entryName}`);
     return { ok: true };
@@ -594,7 +598,8 @@ async function reconcileEntry(source: ShippedManifestSource, ctx: EntryContext):
     // scheduler startup. Do not invalidate records here; we cannot safely
     // fingerprint an invalid persisted manifest, and ordinary capability
     // metadata repairs should preserve owner data.
-    return reconcileInvalidPersistedManifestEntry(loadedEntry.shipped, connectorId, entryName, ctx.log, source.existingOnly);
+    const repaired = deviceProfile ? await deviceProfileToStore(loadedEntry.shipped) : loadedEntry.shipped;
+    return reconcileInvalidPersistedManifestEntry(repaired, connectorId, entryName, ctx.log, source.existingOnly);
   }
   if (!persisted) {
     if (source.existingOnly) return { skipped: 1 };
@@ -625,7 +630,11 @@ async function reconcileEntry(source: ShippedManifestSource, ctx: EntryContext):
     }
     effective = deviceProfileOverStored(effective, stored);
   }
-  const { connectorId: storageId, storedManifest } = normalizeConnectorManifestForStorage(effective);
+  // As the registration stores a device profile: under the source id that an early server made up, when it did.
+  const { connectorId: storageId, storedManifest } = normalizeConnectorManifestForStorage(
+    effective,
+    deviceProfile ? retainedStorageContext(persisted, { keepServerMadeSourceId: true }) : {}
+  );
   if (manifestsEqual(storedManifest, persisted)) {
     if (source.existingOnly) return { unchanged: 1 };
     // Do not restamp a racing replacement, or re-register/repair unchanged data.
