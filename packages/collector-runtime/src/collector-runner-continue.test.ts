@@ -50,11 +50,16 @@ interface SentRecord extends SourceRecord {
 const CONNECTOR_SCRIPT = `
 import { readFileSync } from "node:fs";
 const [, , sourcePath, killAfter, coverage] = process.argv;
+// The driver names itself. Once it is dead, ppid is whatever adopted this process: never kill that.
+const driver = Number(process.env.TEST_COLLECTOR_DRIVER_PID);
+const killDriver = () => {
+  if (driver > 1 && process.ppid === driver) process.kill(driver, "SIGKILL");
+};
 const write = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
 process.stdin.once("data", () => {
   const records = JSON.parse(readFileSync(sourcePath, "utf8"));
   records.forEach((record, index) => {
-    if (String(index) === killAfter) process.kill(process.ppid, "SIGKILL");
+    if (String(index) === killAfter) killDriver();
     const data = { ...record.data };
     if (data.read_at === "$now") data.read_at = process.hrtime.bigint().toString();
     write({
@@ -74,6 +79,7 @@ process.stdin.once("data", () => {
 
 const DRIVER_SCRIPT = `
 import { runCollectorConnector } from ${JSON.stringify(join(import.meta.dirname, "collector-runner.ts"))};
+process.env.TEST_COLLECTOR_DRIVER_PID = String(process.pid);
 await runCollectorConnector(JSON.parse(process.argv[2]));
 `;
 

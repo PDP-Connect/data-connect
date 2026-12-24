@@ -141,7 +141,7 @@ if (POSTGRES_URL) {
             hasLock();
             await letGo;
           });
-          await locked;
+          await Promise.race([locked, publication]);
         }
         // All pages are read; the end of the pass takes the lock itself.
         if (phase === "after-verification") {
