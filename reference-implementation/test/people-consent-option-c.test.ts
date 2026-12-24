@@ -419,6 +419,13 @@ test("a request for several sources this server does not have names them all, on
       assert.ok(page.text.includes(reason), "every missing source once, in the order of the request");
       assert.doesNotMatch(page.text, /Unknown source|\{ id/u, "no code on the page");
     }
+    const program = await actor.as("/consent/review", {
+      method: "POST",
+      headers: { Accept: "application/json", Cookie: cookie },
+      body: new URLSearchParams({ [OWNER_CSRF_FIELD_NAME]: csrf, confirm_reviewed_decision: "1", request_uri: String(request_uri) }),
+    });
+    assert.ok(program.status >= 400, "a program that asks for JSON is told that it was refused");
+    assert.ok((JSON.parse(program.text) as { error?: unknown }).error, "and gets JSON, also when it sends a form");
   });
 });
 

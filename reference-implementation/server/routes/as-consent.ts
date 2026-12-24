@@ -1096,7 +1096,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
         // The request itself cannot be met: the person reads why on the page that lets them send the app back. A choice
         // of theirs that cannot be used is refused below, because they can choose again.
         const accessDenied = err instanceof Error && "code" in err && err.code === "access_denied";
-        if (isOwnerOnlyRefusal(err) && (accessDenied || (err as { owner_reason?: string }).owner_reason) && !isClientCall(req)) {
+        if (isOwnerOnlyRefusal(err) && (accessDenied || (err as { owner_reason?: string }).owner_reason) && !isClientCall(req) && req.accepts(["html", "json"]) !== "json") {
           const requestUri = await resolveConsentReviewRequestUri(req).catch(() => null);
           if (requestUri) {
             res.send(renderUnmetRequestHtml(

@@ -155,6 +155,23 @@ test("an approval says the time only beside another one of the same day", async 
   const write = { date: (at: string) => at.slice(0, 10), time: (at: string) => at.slice(11, 16) };
   const at = "2026-12-04T10:00:00Z";
   assert.equal(approvedOn(at, [at, "2026-12-05T10:00:00Z"], write), "2026-12-04");
-  assert.equal(approvedOn(at, [at, "2026-12-04T10:00:30Z"], write), "2026-12-04", "a time that says nothing new is left out");
+  const later = "2026-12-04T10:00:30Z";
+  const plain = (value: string) => approvedOn(value, [later, at], write).replace(/\u00a0/g, " ");
+  assert.equal(plain(at), "2026-12-04 at 10:00 (1 of 2)", "two approvals of one minute never read the same");
+  assert.equal(plain(later), "2026-12-04 at 10:00 (2 of 2)");
   assert.equal(approvedOn(at, [at, "2026-12-04T15:00:00Z"], write).replace(/\u00a0/g, " "), "2026-12-04 at 10:00");
+});
+
+test("limits from two approvals read as two parts, not as one narrower limit", async () => {
+  const { appAccessLimitLines } = await import("./app-access-words.ts");
+  const row = {
+    limitedKinds: [{ name: "Messages", limits: [
+      { selectedFields: 2, since: "2026-12-01", totalFields: 10 },
+      { selectedFields: 5, totalFields: 10, until: "2026-12-12" },
+      { selectedFields: 5, totalFields: 10, until: "2026-12-12" },
+    ] }, { name: "Calls", limits: [] }],
+  } as unknown as Parameters<typeof appAccessLimitLines>[0];
+  assert.deepEqual(appAccessLimitLines(row).map((line) => line.replace(/\u00a0/g, " ")), [
+    "Messages: 2 of 10 fields \u00b7 from Dec 1, 2026, and also 5 of 10 fields \u00b7 through Dec 12, 2026",
+  ]);
 });

@@ -26,11 +26,15 @@ export const NO_APP_CAN_READ = "No app can read this.";
 
 const APPROVALS = { one: "approval", other: "approvals" };
 
-/** When an approval was given: the day, with the time when another one beside it was given that day at another time. */
+/** When an approval was given: the day, with the time when another one beside it was given that day, numbered when both say the same time. */
 export function approvedOn(at: string, beside: readonly string[], write: { date: (at: string) => string; time: (at: string) => string }): string {
   const day = write.date(at);
   const time = write.time(at);
-  return beside.some((other) => write.date(other) === day && write.time(other) !== time) ? dayAtTime(day, time) : day;
+  const sameDay = [...new Set([at, ...beside])].filter((other) => write.date(other) === day);
+  if (sameDay.length === 1) return day;
+  const sameTime = sameDay.filter((other) => write.time(other) === time).sort((a, b) => Date.parse(a) - Date.parse(b));
+  const number = sameTime.length > 1 ? ` (${sameTime.indexOf(at) + 1} of ${sameTime.length})` : "";
+  return `${dayAtTime(day, time)}${number}`;
 }
 
 /** One removable row: a single approval, or several that only end together. `days` are theirs, oldest first. */
@@ -65,10 +69,13 @@ export function appAccessKindLine(row: AppAccess["sourceAccess"][number], langua
   return (kinds.length > 5 ? [...kinds.slice(0, 3), `${formatCount(kinds.length - 3, language)} more`] : kinds).join(" · ");
 }
 
-/** The limits the person chose, one line for each limited kind, in the words of the approval page. */
+/**
+ * The limits the person chose, one line for each limited kind, in the words of the approval page. Limits from several
+ * approvals each let the app read their own part, so they are joined as "and also", never as one narrower limit.
+ */
 export function appAccessLimitLines(row: AppAccess["sourceAccess"][number], language = "en-US"): string[] {
-  return [...new Set((row.limitedKinds ?? []).flatMap(({ name, limits }) =>
-    limits.map((limit) => `${name}: ${limitSummary(limit, language)}`)))];
+  return [...new Set((row.limitedKinds ?? []).filter(({ limits }) => limits.length).map(({ name, limits }) =>
+    `${name}: ${[...new Set(limits.map((limit) => limitSummary(limit, language)))].join(", and also ")}`))];
 }
 
 /** What a reading app can read, in the same words on the list and on its page: "Steam: Your owned games". */

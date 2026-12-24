@@ -9418,13 +9418,23 @@ export function applyUntilNarrowing(narrowed: StreamSelection, requestedUntil: u
   narrowed.time_constraint = { ...staged, until: requestedUntil };
 }
 
+/** The start the owner chose, alone or in a window. A refusal names that choice, so the page can say which one. */
+function applyStartChoice(narrowed: StreamSelection, requestedSince: unknown, sourceLabel: string): void {
+  try {
+    applySinceNarrowing(narrowed, requestedSince, sourceLabel);
+  } catch (err) {
+    if (isAuthError(err)) err.param = START_NARROWING_PARAM;
+    throw err;
+  }
+}
+
 /** Both ends of the owner's window. Each end is optional; `since` applies first, so `until` is checked against it. */
 function applyWindowNarrowing(narrowed: StreamSelection, window: unknown, sourceLabel: string): void {
   if (!isRecord(window)) {
     throw bindingError("invalid_request", `Narrowed time range for '${sourceLabel}' stream '${narrowed.name}' must be an object`);
   }
   if (window.since !== undefined) {
-    applySinceNarrowing(narrowed, window.since, sourceLabel);
+    applyStartChoice(narrowed, window.since, sourceLabel);
   }
   if (window.until !== undefined) {
     applyUntilNarrowing(narrowed, window.until, sourceLabel);
@@ -9449,13 +9459,7 @@ function narrowResolvedStream(
     }
   }
   if (Object.hasOwn(sinceNarrowing, narrowed.name)) {
-    try {
-      applySinceNarrowing(narrowed, sinceNarrowing[narrowed.name], sourceLabel);
-    } catch (err) {
-      // Names the choice that was refused, so the owner's page can say which one in its own words.
-      if (isAuthError(err)) err.param = START_NARROWING_PARAM;
-      throw err;
-    }
+    applyStartChoice(narrowed, sinceNarrowing[narrowed.name], sourceLabel);
   }
   if (Object.hasOwn(windowNarrowing, narrowed.name)) {
     applyWindowNarrowing(narrowed, windowNarrowing[narrowed.name], sourceLabel);

@@ -134,6 +134,12 @@ test("the page for a request from one source lets the owner share less", async (
       const [stream] = (body.approval_review as { resolved_streams: { time_constraint: { since: string } }[] }).resolved_streams;
       assert.equal(stream?.time_constraint.since, stored, `${since} and ${day}`);
     }
+    const { requestUri: windowed } = await start("2026-12-01T00:00:00Z", "2026-12-01");
+    for (const choice of [{ since: { saved_tracks: "2026-11-30T00:00:00Z" } }, { time_ranges: { saved_tracks: { since: "2026-11-30T00:00:00Z" } } }]) {
+      const refused = await post(`${as}/consent/review`, { request_uri: windowed, source_narrowing: { 0: choice } });
+      assert.equal(refused.status, 400);
+      assert.equal((refused.body.error as { param?: string }).param, "source_narrowing.since", `the refused choice is named: ${JSON.stringify(choice)}`);
+    }
     for (const day of ["2026-11-30", "2026-12-13", "December 2"]) {
       const { requestUri, send } = await start("2026-12-01T00:00:00Z", day);
       const response = await send("text/html");
