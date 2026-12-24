@@ -53,12 +53,12 @@ export async function fetchDownloads(fetchFn: FetchFn): Promise<Downloads> {
 const FILES = new Set(Object.values(NAMES).flatMap((name) => [name, signedName(name)]));
 
 /**
- * Where a download address of this site leads now: the file, or the latest release's page when the file has gone since the page was opened.
- * Null when the address names none of our files. When GitHub does not say, the file: the page only links files it was told exist.
+ * Where a download address of this site leads now: the file, or the latest release's page when the file has gone since the page was opened or GitHub
+ * does not say. Null when the address names none of our files.
  */
 export async function downloadTarget(fetchFn: FetchFn, pathname: string): Promise<string | null> {
   const [, version, name] = /^\/download\/DataConnect_(\d+\.\d+\.\d+)_([\w.-]+)$/.exec(pathname) ?? [];
   if (!version || !name || !FILES.has(name)) return null;
   const file = address(version, name);
-  return (await exists(fetchFn, file).catch(() => true)) ? file : LATEST;
+  return (await exists(fetchFn, file).catch(() => false)) ? file : LATEST;
 }

@@ -125,9 +125,9 @@ test("a file that went after the page was opened leads to the release's page, ne
   assert.equal(response.headers.get("Location"), `${RELEASES}/latest`);
 });
 
-test("when GitHub does not say whether the file is there, the visitor still goes to it", async () => {
-  assert.equal((await follow(file("aarch64.dmg"), github(PUBLISHED, { "aarch64.dmg": 429 }).fetch)).headers.get("Location"), onGitHub("aarch64.dmg"));
-  assert.equal((await follow(file("aarch64.dmg"), () => Promise.reject(new Error("no network")))).headers.get("Location"), onGitHub("aarch64.dmg"));
+test("when GitHub does not say whether the file is there, the visitor goes to the release's page", async () => {
+  assert.equal((await follow(file("aarch64.dmg"), github(PUBLISHED, { "aarch64.dmg": 429 }).fetch)).headers.get("Location"), `${RELEASES}/latest`);
+  assert.equal((await follow(file("aarch64.dmg"), () => Promise.reject(new Error("no network")))).headers.get("Location"), `${RELEASES}/latest`);
 });
 
 test("a download address that names none of our files is the site's own answer, and GitHub is not asked", async () => {
