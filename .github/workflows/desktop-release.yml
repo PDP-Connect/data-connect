@@ -62,6 +62,17 @@ jobs:
             fi
           done
           echo "ready=$ready" >> "$GITHUB_OUTPUT"
+      # DataConnect carries its own copy of the connectors that run on a person's computer. A release with a copy
+      # older than the published one would ship its faults again, so it stops here, before a draft exists.
+      - name: Setup pnpm
+        if: steps.gate.outputs.ready == 'true'
+        uses: ./.github/actions/setup-pnpm
+      - name: Install dependencies
+        if: steps.gate.outputs.ready == 'true'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Require current built-in connectors
+        if: steps.gate.outputs.ready == 'true'
+        run: pnpm --dir packages/local-collector run check:collection-profiles
       - name: Compute version and reserve draft release
         id: prepare
         if: steps.gate.outputs.ready == 'true'
