@@ -20,8 +20,9 @@
  */
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { canonicalConnectorKey } from "./connector-key.ts";
 
 interface LocalCollectorProfilePin {
@@ -85,6 +86,34 @@ export function __setLocalCollectorReleaseForTest(connectorKey: string, release:
   }
 }
 
+/** Discover shipped pin records, not catalog installs or arbitrary profile JSON. */
+export function listLocalCollectorProfileKeys(): string[] {
+  const directory = localCollectorProfilesDirectoryForTest ?? resolve(dirname(fileURLToPath(import.meta.url)), "local-collector-profiles");
+  const keys = new Set([...releaseOverrides.keys()].filter((key) => CONNECTOR_KEY.test(key)));
+  let names: string[];
+  try {
+    names = readdirSync(directory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT" || keys.size === 0) throw error;
+    names = [];
+  }
+  for (const name of names) {
+    if (!name.endsWith(".pin.json")) continue;
+    const key = name.slice(0, -".pin.json".length);
+    if (CONNECTOR_KEY.test(key)) keys.add(key);
+  }
+  return [...keys].sort();
+}
+
+/** A stored device-only profile is independent of the installed connector set. */
+export function storedDeviceOnlyProfileKeys(
+  keys: readonly string[],
+  stored: ReadonlySet<string>,
+  installed: ReadonlySet<string>
+): string[] {
+  return [...new Set(keys)].filter((key) => stored.has(key) && !installed.has(key));
+}
+
 /**
  * The pinned profile for a canonical connector key, or `null` when the local
  * collector does not install that connector. Throws when a present pin or its
@@ -114,7 +143,10 @@ export function pinnedLocalCollectorManifest(connectorId: string): Record<string
 /** Resolve pin state from the same record and profile read used by other callers. */
 export function readPinnedLocalCollectorManifest(connectorId: string): PinnedLocalCollectorManifestResult {
   const connectorKey = canonicalConnectorKey(connectorId) ?? connectorId;
-  const result = readPinnedProfile(connectorKey);
+  const override = releaseOverrides.get(connectorKey);
+  const result: PinnedProfileResult = override
+    ? { kind: "verified", digest: override.artifactDigest, profile: override.manifest }
+    : readPinnedProfile(connectorKey);
   if (result.kind !== "verified") {
     return result;
   }

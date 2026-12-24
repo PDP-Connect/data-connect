@@ -3,7 +3,15 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
+  __setLocalCollectorProfilesDirectoryForTest,
+  __setLocalCollectorReleaseForTest,
+  listLocalCollectorProfileKeys,
+  storedDeviceOnlyProfileKeys,
+  readPinnedLocalCollectorManifest,
   readLocalCollectorArtifactDigest,
   readLocalCollectorProfile,
   readLocalCollectorRelease,
@@ -36,4 +44,30 @@ test("a key that is not a connector key never reaches the filesystem", () => {
   assert.equal(readLocalCollectorProfile("../local-collector-profiles/claude-code"), null);
   assert.equal(readLocalCollectorProfile("claude_code"), null);
   assert.equal(readLocalCollectorProfile(""), null);
+});
+
+
+test("the pin directory and release override enumerate keys once, without opening arbitrary files", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "local-profile-keys-"));
+  __setLocalCollectorProfilesDirectoryForTest(dir);
+  __setLocalCollectorReleaseForTest("fixture-valid", { artifactDigest: `sha256:${"a".repeat(64)}`, manifest: { display_name: "Fixture" } });
+  t.after(() => {
+    __setLocalCollectorReleaseForTest("fixture-valid", null);
+    __setLocalCollectorProfilesDirectoryForTest(null);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  writeFileSync(join(dir, "fixture-valid.pin.json"), "invalid");
+  writeFileSync(join(dir, "fixture-invalid.pin.json"), "invalid");
+  writeFileSync(join(dir, "not-a-pin.json"), "{}");
+  assert.deepEqual(listLocalCollectorProfileKeys(), ["fixture-invalid", "fixture-valid"]);
+  assert.equal(readPinnedLocalCollectorManifest("fixture-invalid").kind, "invalid_pin");
+  assert.deepEqual(readPinnedLocalCollectorManifest("fixture-valid"), {
+    kind: "verified", manifest: { connector_id: "fixture-valid", display_name: "Fixture" },
+  });
+});
+
+test("only stored profiles not already handled by the installed set are selected", () => {
+  assert.deepEqual(storedDeviceOnlyProfileKeys(
+    ["one", "one", "two", "three"], new Set(["one", "two"]), new Set(["two"])
+  ), ["one"]);
 });
