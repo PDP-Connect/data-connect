@@ -389,8 +389,9 @@ docker compose pull && docker compose up -d
 When the app answers again, the server still updates older history and rebuilds
 the search index in the background. You can use everything during that time, but
 searches are slower until the background work is finished. This takes minutes on a
-small server and can take several hours for a database of 120 GB on a slow disk. In
-about the first five minutes, search by meaning can take up to half a minute.
+small server and can take several hours for a database of 120 GB on a slow disk. Until
+then, a search by meaning after a pause can take much longer than the next ones:
+up to three minutes for that database on a slow disk.
 
 **Settings > Troubleshooting** shows the work. It is finished when all of this is
 true:
