@@ -107,6 +107,25 @@ for (const [database, url, skip] of databases) {
     });
   }
 
+  for (const state of ["paused", "revoked"] as const) {
+    test(`a source the owner had ${state} and then signed in to again is active (${database})`, { skip }, async () => {
+      await withJourney(SLACK, url, async (journey) => {
+        assert.equal(await journey.sync(), "run.completed");
+        await journey.put(state);
+        await overwriteAsOlderVersion(journey);
+        const entered = await journey.signIn("second-sign-in");
+        assert.ok(entered.status < 300, JSON.stringify(entered.body));
+        await journey.untilNoSyncRuns();
+        await overwriteAsOlderVersion(journey);
+
+        assert.equal((await repair()).repaired, 1);
+        assert.equal(await journey.status(), "active");
+        assert.equal(await credentialStatus(journey), "active", "the sign-in that works is kept");
+        assert.deepEqual(await journey.reads(), READABLE);
+      });
+    });
+  }
+
   test(`a source that never held anything stays in set-up (${database})`, { skip }, async () => {
     await withJourney(SLACK, url, async (journey) => {
       await journey.deleteSource();

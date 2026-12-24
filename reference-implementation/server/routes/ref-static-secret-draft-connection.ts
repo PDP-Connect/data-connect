@@ -595,7 +595,9 @@ export function mountRefStaticSecretDraftConnection(
             reason:
               instance.status === "draft"
                 ? "Capture the provider static secret onto this draft from the owner session. The connection stays invisible until its first successful ingest."
-                : "Capture the provider static secret onto this existing connection from the owner session. It keeps its records and its status until then.",
+                : reactivated
+                  ? "Capture the provider static secret onto this existing connection from the owner session. It is connected again with its records, and nothing syncs until the new sign-in is stored."
+                  : "Capture the provider static secret onto this existing connection from the owner session. It keeps its records and its status until then.",
             url: `/_ref/connections/${encodeURIComponent(instance.connectorInstanceId)}/static-secret-credential`,
           },
           object: "static_secret_draft_connection",

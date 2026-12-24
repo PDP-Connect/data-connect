@@ -90,7 +90,7 @@ test("a source shown as empty is deleted only if the server still finds it empty
   assert.equal(refused.searchParams.get("message"), null);
   assert.equal(
     refused.searchParams.get("error"),
-    "Northwind has saved records now, so it was not removed. Nothing was erased. Choose below what to do with them.",
+    "Northwind has saved records, or records that could not be saved, so it was not removed. Nothing was erased. Choose below what to do with them.",
   );
 });
 

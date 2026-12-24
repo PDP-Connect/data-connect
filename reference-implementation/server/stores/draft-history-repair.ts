@@ -119,7 +119,8 @@ async function decideStatus(
   system: SystemScope,
   row: DraftRow,
   bindingKind: unknown,
-  hasCredential: boolean
+  hasCredential: boolean,
+  since: string
 ): Promise<RepairedStatus> {
   requireSystemScope(system);
   const [last] = await rows<{ event_type: string }>(
@@ -128,7 +129,7 @@ async function decideStatus(
        AND occurred_at >= ?
      ORDER BY event_seq DESC
      LIMIT 1`,
-    [row.connector_instance_id, row.created_at]
+    [row.connector_instance_id, since]
   );
   if (last?.event_type.endsWith(".revoke")) return "revoked";
   if (last?.event_type.endsWith(".pause")) return "paused";
@@ -235,7 +236,10 @@ async function repairDraft(system: SystemScope, row: DraftRow, input: DraftHisto
      FROM connector_instance_credentials WHERE connector_instance_id = ? LIMIT 1`,
     [row.connector_instance_id]
   );
-  const status = await decideStatus(system, row, binding.kind, credential !== undefined);
+  const signInWorked = credential?.status === "active" && (await readRunThatReadData(system, row, credential.stored_at));
+  // A pause or a disconnect from before a sign-in that has worked since is over: that sign-in connected the source again.
+  const since = signInWorked ? credential.stored_at : row.created_at;
+  const status = await decideStatus(system, row, binding.kind, credential !== undefined, since);
   const now = input.now?.() ?? new Date().toISOString();
   const repair: Repair = {
     binding: JSON.stringify({
@@ -244,7 +248,7 @@ async function repairDraft(system: SystemScope, row: DraftRow, input: DraftHisto
     }),
     connectorInstanceId: row.connector_instance_id,
     now,
-    refuseCredential: credential?.status === "active" && !(await readRunThatReadData(system, row, credential.stored_at)),
+    refuseCredential: credential?.status === "active" && !signInWorked,
     status,
   };
   return isPostgresStorageBackend() ? await writePostgres(system, repair) : writeSqlite(system, repair);

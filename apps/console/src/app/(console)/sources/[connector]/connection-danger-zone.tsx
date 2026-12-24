@@ -295,7 +295,7 @@ function RemoveForm({
 	appNames,
 	canKeep,
 	dataHome,
-	neverConnected,
+	neverConnected: offeredAsEmpty,
 	uploaded,
 	activeRunId,
 	connectionId,
@@ -333,9 +333,14 @@ function RemoveForm({
 	const [typed, setTyped] = useState("");
 	const whyNotYetId = useId();
 	const [removalError, setRemovalError] = useState<string | null>(null);
+	// The server may hold something this page did not know of. After a refusal the person confirms with the name.
+	const [askForName, setAskForName] = useState(false);
+	const neverConnected = offeredAsEmpty && !askForName;
 	async function remove(formData: FormData) {
 		setRemovalError(null);
-		setRemovalError((await removeConnectionInPlaceAction(formData)) ?? null);
+		const refusal = (await removeConnectionInPlaceAction(formData)) ?? null;
+		setRemovalError(refusal);
+		if (refusal) setAskForName(true);
 	}
 	const keepOffered = canKeep && !neverConnected;
 	const { language } = usePersonDate();

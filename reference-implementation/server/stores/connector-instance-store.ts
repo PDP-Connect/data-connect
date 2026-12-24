@@ -646,8 +646,9 @@ function assertDeletableConnection(
   return instance;
 }
 
-// The caller told the owner there was nothing to erase. Records can arrive after it looked, so this is checked inside
-// the delete's own transaction: throwing here rolls the whole delete back.
+// The caller told the owner there was nothing to erase. Records can arrive after it looked, and records the server could
+// not accept are kept too, so both are checked inside the delete's own transaction: throwing here rolls the whole delete
+// back.
 function assertNoRecordsErased(instance: ReturnType<typeof assertDeletableConnection>, recordCount: number): void {
   if (recordCount === 0) return;
   const { connectorInstanceId, ownerSubjectId } = instance;
@@ -1453,8 +1454,8 @@ export function createSqliteConnectorInstanceStore() {
         // (no inner transaction of its own), so it is atomic with the schedule /
         // device / row deletes below.
         const recordCount = purge.deleteRecordRowsSqlite(connectorInstanceId);
-        if (onlyIfEmpty) assertNoRecordsErased(instance, recordCount);
-        purge.deleteRecordRejectionsSqlite(connectorInstanceId, instance.ownerSubjectId);
+        const refusedCount = purge.deleteRecordRejectionsSqlite(connectorInstanceId, instance.ownerSubjectId);
+        if (onlyIfEmpty) assertNoRecordsErased(instance, recordCount + refusedCount);
         exec(referenceQueries.connectorInstancesDeleteManifestWriteViolationsByConnectorInstance, [
           connectorInstanceId,
         ]);
@@ -2447,8 +2448,8 @@ export function createPostgresConnectorInstanceStore() {
           // Record-family + blob + attention purge runs against the SAME client,
           // so it is atomic with the schedule / device / row deletes below.
           const recordCount = await purge.deleteRecordRowsPostgres(client, connectorInstanceId);
-          if (onlyIfEmpty) assertNoRecordsErased(instance, recordCount);
-          await purge.deleteRecordRejectionsPostgres(client, connectorInstanceId, instance.ownerSubjectId);
+          const refusedCount = await purge.deleteRecordRejectionsPostgres(client, connectorInstanceId, instance.ownerSubjectId);
+          if (onlyIfEmpty) assertNoRecordsErased(instance, recordCount + refusedCount);
           await client.query("DELETE FROM manifest_write_violations WHERE connector_instance_id = $1", [
             connectorInstanceId,
           ]);

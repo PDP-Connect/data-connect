@@ -119,6 +119,7 @@ interface ScheduleRow {
 interface ConnectorNamespace {
   readonly connectorId: string;
   readonly connectorInstanceId: string;
+  readonly status?: string;
 }
 
 interface ConnectorInstanceTombstoneRow {
@@ -1556,14 +1557,15 @@ export function mountRefConnectionRevoke(app: AppLike, ctx: MountRefConnectorsCo
         });
         await ctx.restoreDraftWithHistory?.(target.connectorInstanceId);
         // A paused source can be disconnected too: pausing is not a reason to keep a sign-in the owner wants gone.
+        // The state a half set-up source gets back can itself be "disconnected": then this request has nothing left to do.
         const namespace = await resolveRefConnectionNamespace(ctx, req, connectorInstanceId, {
-          allowStatuses: ["active", "paused"],
+          allowStatuses: target.status === "draft" ? ["active", "paused", "revoked"] : ["active", "paused"],
         });
         connectionId = namespace.connectorInstanceId;
         connectorKey = ctx.canonicalConnectorKey(namespace.connectorId) ?? namespace.connectorId;
         const stamp = ctx.now ? ctx.now() : new Date().toISOString();
         const trace = buildConnectionControlAuditTrace(ctx, res);
-        const revoked = await Promise.resolve(
+        const revoked = namespace.status === "revoked" ? { revokedAt: stamp, status: "revoked" } : await Promise.resolve(
           ctx.updateConnectorInstanceStatus(namespace.connectorInstanceId, {
             credentialStateChange: {
               actorId: ownerSubjectId,

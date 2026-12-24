@@ -56,6 +56,32 @@ for (const [database, url, skip] of databases) {
     });
   }
 
+  test(`a source with only a record the server could not accept is not deleted as empty (${database})`, { skip }, async () => {
+    await withJourney(SLACK, url, async (journey) => {
+      await journey.untilNoSyncRuns();
+      await emptySource(journey);
+      const sent = await journey.sendUnreadableRecord();
+      assert.equal(sent.body.records_rejected, 1, JSON.stringify(sent.body));
+      const refused = await journey.remove(ONLY_IF_EMPTY);
+      assert.equal(refused.status, 409, JSON.stringify(refused.body));
+      assert.equal(errorCode(refused), "connection_has_records");
+      const deleted = await journey.remove();
+      assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+    }, { keep: true });
+  });
+
+  test(`a source that was disconnected before it was left in set-up is disconnected, not refused (${database})`, { skip }, async () => {
+    await withJourney(SLACK, url, async (journey) => {
+      await bring(journey, "revoked");
+      await overwriteAsOlderVersion(journey);
+      const disconnected = await journey.disconnect();
+      assert.equal(disconnected.status, 200, JSON.stringify(disconnected.body));
+      assert.equal(disconnected.body.status, "revoked");
+      assert.equal(await journey.status(), "revoked");
+      assert.equal(await journey.recordCount(), 1);
+    });
+  });
+
   test(`disconnecting a source left in set-up keeps its records as disconnecting any other does (${database})`, {
     skip,
   }, async () => {

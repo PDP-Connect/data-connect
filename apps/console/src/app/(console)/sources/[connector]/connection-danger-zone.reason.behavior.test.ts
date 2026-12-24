@@ -25,9 +25,10 @@ Object.assign(globalThis, {
   window: dom.window,
 });
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: dom.window.navigator });
+let refusal: string | undefined;
 mock.module(new URL("./actions.ts", import.meta.url).href, {
   namedExports: {
-    removeConnectionInPlaceAction: async () => undefined,
+    removeConnectionInPlaceAction: async () => refusal,
     resetAndSyncConnectionAction: async () => ({ ok: true }),
   },
 });
@@ -111,6 +112,27 @@ test("a source with nothing to erase is deleted without its name, and the form t
     assert.equal(sent.confirm_delete, "conn_1");
     assert.equal("typed_name" in sent, false);
   }, { inactive: true, neverConnected: true });
+});
+
+test("after the server finds something to erase, the form asks for the name", async () => {
+  refusal = "It was not removed.";
+  // React reads the form with the page's own FormData.
+  const nodeFormData = globalThis.FormData;
+  globalThis.FormData = dom.window.FormData as unknown as typeof FormData;
+  try {
+    await mounted(async (container) => {
+      const form = container.querySelector<HTMLFormElement>("form");
+      assert.ok(form);
+      await act(async () => form.requestSubmit());
+      assert.match(container.textContent ?? "", /It was not removed\./);
+      assert.equal(container.querySelector('input[name="nothing_to_erase"]'), null);
+      assert.ok(container.querySelector("#confirm-delete-input"));
+      assert.doesNotMatch(container.textContent ?? "", /nothing to erase/);
+    }, { inactive: true, neverConnected: true });
+  } finally {
+    refusal = undefined;
+    globalThis.FormData = nodeFormData;
+  }
 });
 
 test("a source that may hold records never says there is nothing to erase", async () => {

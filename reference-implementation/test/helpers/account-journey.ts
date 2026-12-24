@@ -142,6 +142,19 @@ export class Journey {
   #appToken = "";
   #ownerToken = "";
 
+  /** Sends a line the server cannot accept. It keeps the line, and the owner can read it. */
+  async sendUnreadableRecord(): Promise<{ body: Json; status: number }> {
+    return await request(
+      `${this.#rsUrl}/v1/ingest/${this.#account.stream}?connector_id=${this.#account.connector}` +
+        `&connector_instance_id=${this.connectionId}`,
+      {
+        body: "{not a record",
+        headers: { Authorization: `Bearer ${this.#ownerToken}`, "Content-Type": "application/x-ndjson" },
+        method: "POST",
+      }
+    );
+  }
+
   constructor(account: Account, asUrl: string, rsUrl: string) {
     this.#account = account;
     this.#asUrl = asUrl;
