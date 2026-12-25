@@ -44,6 +44,37 @@ export function ownerDeleteHoldsKey(
 }
 
 /**
+ * Whether a record that took the place of another is settled: it is stored, or the owner deleted it. In the second case
+ * the older copy of what they deleted must go too.
+ */
+export function isStoredOrOwnerDeleted(
+	row:
+		| { deleted?: unknown; erased_kept_fields?: unknown }
+		| null
+		| undefined,
+): boolean {
+	return Boolean(row) && (!row?.deleted || ownerDeleteHoldsKey(row));
+}
+
+/**
+ * The stored keys that a delete names in `replaced_by`, each once. Null when the list proves nothing: it is empty,
+ * malformed, or names the record itself. The record then stays.
+ */
+export function replacementKeys(
+	value: unknown,
+	ownKey: string,
+): string[] | null {
+	if (!Array.isArray(value) || value.length === 0) {
+		return null;
+	}
+	const isPart = (part: unknown) => typeof part === "string" && part !== "";
+	const isKey = (key: unknown) =>
+		isPart(key) || (Array.isArray(key) && key.length > 0 && key.every(isPart));
+	const keys = [...new Set(value.map(encodeKey))];
+	return value.every(isKey) && !keys.includes(ownKey) ? keys : null;
+}
+
+/**
  * `ownerDeleteHoldsKey` as a SQL condition on `records`, for both databases. A statement that clears a stream or a
  * connection's records while the connection stays leaves these rows, so only removing the connection forgets an owner's
  * delete. `queries/records/delete/delete-records-by-stream.sql` states the same condition.

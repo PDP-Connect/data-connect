@@ -102,9 +102,11 @@ import { reportInvalidRecordTime } from "./invalid-record-time.ts";
 import {
   EXPIRED_HISTORY_MESSAGE,
   erasedKeptFields,
+  isStoredOrOwnerDeleted,
   OWNER_HELD_ROW_SQL,
   ownerDeleteHoldsKey,
   passedFiltersAtHorizon,
+  replacementKeys,
 } from "./record-erasure.ts";
 import { type ErasedSize, postgresOwnerDeleteHolds } from "./stores/record-erasure-store.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
@@ -341,7 +343,11 @@ interface IngestRecord {
   data?: JsonObject;
   emitted_at?: string;
   key: unknown;
+  /** See RecordEnvelope.only_if_absent in server/records.ts. */
+  only_if_absent?: unknown;
   op?: "upsert" | "delete";
+  /** See RecordEnvelope.replaced_by in server/records.ts. */
+  replaced_by?: unknown;
   stream: string;
 }
 
@@ -2469,6 +2475,23 @@ export async function postgresIngestRecord(
       if (op === "delete" && (!current || current.deleted)) {
         return finishDurableOutcome({ kind: "noop" });
       }
+      if (op !== "delete" && record.only_if_absent && current && !current.deleted) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
+      if (op === "delete" && record.replaced_by !== undefined) {
+        const by = replacementKeys(record.replaced_by, recordKey);
+        const rows = by
+          ? await client.query(
+              `SELECT record_key, deleted, erased_kept_fields
+       FROM records
+       WHERE connector_instance_id = $1 AND stream = $2 AND record_key = ANY($3::text[])`,
+              [connectorInstanceId, stream, by]
+            )
+          : null;
+        if (!by || rows?.rows.filter(isStoredOrOwnerDeleted).length !== by.length) {
+          return finishDurableOutcome({ kind: "noop" });
+        }
+      }
 
       const ingestDisposition =
         op === "delete"
@@ -2638,7 +2661,13 @@ export async function postgresPrepareDeviceRecordGroup(
     // biome-ignore lint/performance/noAwaitInLoops: the group ends at the first record that cannot join it.
     const prepared = await preparePostgresIngest(connectorId, record, options);
     const key = JSON.stringify([prepared.stream, prepared.recordKey]);
-    if (prepared.op === "delete" || prepared.identityError || prepared.recordJson === null || keys.has(key)) {
+    if (
+      prepared.op === "delete" ||
+      record.only_if_absent ||
+      prepared.identityError ||
+      prepared.recordJson === null ||
+      keys.has(key)
+    ) {
       break;
     }
     keys.add(key);

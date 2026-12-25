@@ -118,13 +118,20 @@ export const OBSERVATION_CAPABILITY = "OBSERVATION" as const;
 /** Optional store collection evidence a connector may request for a run. */
 export const RUN_COVERAGE_V1_CAPABILITY = "RUN_COVERAGE_V1" as const;
 
+/**
+ * A host lists it in START when it applies `only_if_absent` and `replaced_by` on a RECORD. A connector sends those two
+ * fields only to such a host: another one drops them, and would store the incomplete copy over the whole one.
+ */
+export const CONDITIONAL_RECORDS_CAPABILITY = "CONDITIONAL_RECORDS" as const;
+
 /** Protocol capabilities that can be advertised by a connector or runtime. */
 export type ConnectorProtocolCapability =
   | typeof STREAM_EVIDENCE_CAPABILITY
   | typeof HOST_BLOB_CAPABILITY
   | typeof DETAIL_COVERAGE_KEY_SETS_CAPABILITY
   | typeof OBSERVATION_CAPABILITY
-  | typeof RUN_COVERAGE_V1_CAPABILITY;
+  | typeof RUN_COVERAGE_V1_CAPABILITY
+  | typeof CONDITIONAL_RECORDS_CAPABILITY;
 
 /**
  * The closed, exhaustive list backing {@link ConnectorProtocolCapability} at
@@ -141,6 +148,7 @@ export const CONNECTOR_PROTOCOL_CAPABILITIES: readonly ConnectorProtocolCapabili
   DETAIL_COVERAGE_KEY_SETS_CAPABILITY,
   OBSERVATION_CAPABILITY,
   RUN_COVERAGE_V1_CAPABILITY,
+  CONDITIONAL_RECORDS_CAPABILITY,
 ];
 
 /**
@@ -154,6 +162,7 @@ export const CONNECTOR_PROTOCOL_CAPABILITIES: readonly ConnectorProtocolCapabili
 export const ELECTIVE_CONNECTOR_PROTOCOL_CAPABILITIES: readonly ConnectorProtocolCapability[] = [
   DETAIL_COVERAGE_KEY_SETS_CAPABILITY,
   RUN_COVERAGE_V1_CAPABILITY,
+  CONDITIONAL_RECORDS_CAPABILITY,
 ];
 
 function isConnectorProtocolCapability(value: unknown): value is ConnectorProtocolCapability {
@@ -368,6 +377,8 @@ export interface StartMessage {
   /** Canonical boundary fingerprint that a terminal coverage verdict must echo. */
   collection_scope?: string;
   detail_gaps?: readonly DetailGapStartEntry[];
+  /** The DETAIL_GAP reasons this host keeps. Absent: an older host, which keeps the ones it knew before this field. */
+  detail_gap_reasons?: readonly string[];
   /**
    * The host advertises the protocol capabilities it implements. Absent means
    * none (an older host). A connector MUST NOT emit empty_keys/unchanged_keys
@@ -485,6 +496,8 @@ export interface DetailGapNetworkPressure {
 
 /** Portable reasons for a retryable `DETAIL_GAP` (`retryable: true`). */
 export const RETRYABLE_DETAIL_GAP_REASONS = [
+  // This version of the connector cannot read this one entry. A later version may.
+  "connector_transform_failed",
   "rate_limited",
   "retry_exhausted",
   "temporary_unavailable",
@@ -861,6 +874,10 @@ export type EmittedMessage =
       data: RecordData;
       emitted_at: string;
       op?: "delete";
+      /** An incomplete copy: store it only where no record has this key. Needs CONDITIONAL_RECORDS. */
+      only_if_absent?: true;
+      /** On a delete: apply it only when every one of these keys is stored. Needs CONDITIONAL_RECORDS. */
+      replaced_by?: readonly string[];
     }
   | { type: "STATE"; stream: string; cursor: unknown }
   | {

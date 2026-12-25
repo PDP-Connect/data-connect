@@ -205,17 +205,20 @@ test("a hydrated key and a gapped key together commit; a key with neither withho
   });
 });
 
-test("a pending or recovered durable gap credits its key; any other status does not", () => {
-  for (const [status, commits] of [
-    ["pending", true],
-    ["recovered", true],
-    ["abandoned", false],
+test("a pending, recovered or set-aside durable gap credits its key; any other status does not", () => {
+  for (const [status, commits, reason] of [
+    ["pending", true, "temporary_unavailable"],
+    ["recovered", true, "temporary_unavailable"],
+    ["terminal", true, "quarantined"],
+    ["terminal", false, "gone"],
+    ["abandoned", false, "quarantined"],
   ] as const) {
     const decision = decideCheckpointCommits(
       detailInput(report({ requiredKeys: ["k"] }), {
         durableGaps: [
           {
             parent_stream: "orders",
+            reason,
             record_key: "k",
             status,
             stream: "details",
@@ -223,7 +226,7 @@ test("a pending or recovered durable gap credits its key; any other status does 
         ],
       })
     );
-    assert.deepEqual(decision.commit, commits ? ["orders"] : [], `status=${status}`);
+    assert.deepEqual(decision.commit, commits ? ["orders"] : [], `status=${status} reason=${reason}`);
   }
 });
 

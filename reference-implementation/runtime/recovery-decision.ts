@@ -51,7 +51,7 @@ export type RecoveryClass =
   | "run_cap_deferred"
   /** Recoverable no-progress stop; normal recovery cadence; NOT source pressure by itself. */
   | "retry_exhausted"
-  /** Transient item/page failure; keep queued until the no-progress threshold. */
+  /** Transient item/page failure, or an entry this connector version cannot read; keep queued until the no-progress threshold. */
   | "temporary_unavailable"
   /** Provider pressure (rate limit / upstream). Arms cooldown; gates pressure retries. */
   | "provider_pressure"
@@ -208,7 +208,7 @@ export function classifyRecoveryReason(reason: string | null | undefined): Recov
   if (normalized === "retry_exhausted") {
     return "retry_exhausted";
   }
-  if (normalized === "temporary_unavailable") {
+  if (normalized === "temporary_unavailable" || normalized === "connector_transform_failed") {
     return "temporary_unavailable";
   }
   return "unknown";

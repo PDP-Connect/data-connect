@@ -15,6 +15,8 @@ export function gapReasonSentence(reason: string | undefined, sourceName: string
       return slowDownCause(sourceName);
     case "temporary_unavailable":
       return "DataConnect could not finish copying these records.";
+    case "connector_transform_failed":
+      return "DataConnect can’t read these records yet.";
     case "retry_exhausted":
       return "DataConnect ran out of retries during the sync.";
     case "run_cap_deferred":

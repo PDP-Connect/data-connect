@@ -200,7 +200,14 @@ import {
   markRetainedSizeStreamDirty,
 } from "./retained-size-read-model.ts";
 import { reportInvalidRecordTime } from "./invalid-record-time.ts";
-import { EXPIRED_HISTORY_MESSAGE, erasedKeptFields, ownerDeleteHoldsKey, passedFiltersAtHorizon } from "./record-erasure.ts";
+import {
+  EXPIRED_HISTORY_MESSAGE,
+  erasedKeptFields,
+  isStoredOrOwnerDeleted,
+  ownerDeleteHoldsKey,
+  passedFiltersAtHorizon,
+  replacementKeys,
+} from "./record-erasure.ts";
 import { erasePostgresRecordContent, eraseSqliteRecordContent } from "./stores/record-erasure-store.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import { sortInstant } from "./sort-instant.ts";
@@ -265,7 +272,11 @@ interface RecordEnvelope {
   data?: unknown;
   emitted_at?: string | null | undefined;
   key: unknown;
+  /** The connector could not read all of this record: store it only where no live record has this key. */
+  only_if_absent?: unknown;
   op?: "delete" | "upsert";
+  /** On a delete: the keys that this record is stored under now. The delete waits until all of them are there. */
+  replaced_by?: unknown;
   stream: string;
 }
 interface AttemptStreamFacts {
@@ -2354,7 +2365,9 @@ function toPostgresRecordInput(record: RecordEnvelope): {
   data?: RecordData;
   emitted_at?: string;
   key: unknown;
+  only_if_absent?: unknown;
   op?: "delete" | "upsert";
+  replaced_by?: unknown;
   stream: string;
 } {
   if (record.data !== undefined && record.data !== null && !isRecordData(record.data)) {
@@ -2368,7 +2381,9 @@ function toPostgresRecordInput(record: RecordEnvelope): {
     stream: record.stream,
     ...(isRecordData(record.data) ? { data: record.data } : {}),
     ...(typeof record.emitted_at === "string" ? { emitted_at: record.emitted_at } : {}),
+    ...(record.only_if_absent === undefined ? {} : { only_if_absent: record.only_if_absent }),
     ...(record.op ? { op: record.op } : {}),
+    ...(record.replaced_by === undefined ? {} : { replaced_by: record.replaced_by }),
   };
 }
 
@@ -2690,6 +2705,24 @@ async function ingestSqliteRecord(
     }
     if (op === "delete" && (!current || current.deleted)) {
       return finishDurableOutcome({ kind: "noop" });
+    }
+
+    if (op !== "delete" && record.only_if_absent && current && !current.deleted) {
+      return finishDurableOutcome({ kind: "noop" });
+    }
+    if (op === "delete" && record.replaced_by !== undefined) {
+      const by = replacementKeys(record.replaced_by, recordKey);
+      const stored = (replacement: string) =>
+        isStoredOrOwnerDeleted(
+          getOne<CurrentRecordRow>(referenceQueries.recordsIngestGetCurrentRecordState, [
+            connectorInstanceId,
+            stream,
+            replacement,
+          ])
+        );
+      if (!by?.every(stored)) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
     }
 
     // The stored record of an append-only stream stays as it is: no version and no change-history row, so neither the

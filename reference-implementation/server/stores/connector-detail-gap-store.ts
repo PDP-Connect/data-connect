@@ -171,6 +171,8 @@ interface PendingGapScope {
 // Scope for the quarantined-terminal-gap requeue, normalized by
 // `normalizeQuarantinedRequeueScope`.
 interface QuarantinedRequeueScope {
+  /** Only entries that another version of the connector set aside, each for one more try. */
+  connectorVersion: string | null;
   connectorId: string;
   connectorInstanceId: string;
   limit: number;
@@ -1160,6 +1162,7 @@ function requeueReasonForQuarantinedGap(gap: DetailGap): string {
     gap?.last_error && typeof gap.last_error === "object" ? (gap.last_error as Record<string, unknown>) : null;
   const previousReason = nonEmptyString(lastError?.reason);
   if (
+    previousReason === "connector_transform_failed" ||
     previousReason === "retry_exhausted" ||
     previousReason === "temporary_unavailable" ||
     previousReason === "run_cap_deferred"
@@ -1210,7 +1213,7 @@ function buildQuarantineRetryLastError(gap: DetailGap, now: string, scopeReason:
 function normalizeQuarantinedRequeueScope(
   connectorId: unknown,
   connectorInstanceId: unknown,
-  options: { limit?: unknown; now?: unknown; reason?: unknown; streams?: unknown } = {}
+  options: { connectorVersion?: unknown; limit?: unknown; now?: unknown; reason?: unknown; streams?: unknown } = {}
 ): QuarantinedRequeueScope {
   const cid = nonEmptyString(connectorId);
   if (!cid) {
@@ -1221,11 +1224,17 @@ function normalizeQuarantinedRequeueScope(
   return {
     connectorId: cid,
     connectorInstanceId: nonEmptyString(connectorInstanceId) || defaultConnectorInstanceId(cid),
+    connectorVersion: nonEmptyString(options.connectorVersion),
     limit: normalizeGapMutationLimit(options.limit),
     now: gapInstantOrNow(nonEmptyString(options.now)),
     reason,
     streams: normalizeStreamScope(options.streams),
   };
+}
+
+/** An operator's retry gets the whole budget again; a new connector version gets one try. */
+function attemptsAfterRequeue(scope: QuarantinedRequeueScope): number {
+  return scope.connectorVersion ? DEFAULT_QUARANTINE_POLICY.maxNoProgressAttempts - 1 : 0;
 }
 
 function sqliteQuarantinedRequeueRows(scope: QuarantinedRequeueScope): DetailGap[] {
@@ -1246,11 +1255,20 @@ function sqliteQuarantinedRequeueRows(scope: QuarantinedRequeueScope): DetailGap
       AND status = 'terminal'
       AND reason = ?
       AND (retryable IS NULL OR retryable <> 0)
+      AND (? IS NULL OR json_extract(last_error_json, '$.connector_version') IS NOT ?)
       ${streamPlaceholders ? `AND stream IN (${streamPlaceholders})` : ""}
     ORDER BY updated_at, created_at
     LIMIT ?
   `,
-      [scope.connectorId, scope.connectorInstanceId, scope.reason, ...(scope.streams ?? []), scope.limit]
+      [
+        scope.connectorId,
+        scope.connectorInstanceId,
+        scope.reason,
+        scope.connectorVersion,
+        scope.connectorVersion,
+        ...(scope.streams ?? []),
+        scope.limit,
+      ]
     ),
   ].map((row) => rowToGap(row) as DetailGap);
 }
@@ -1268,7 +1286,7 @@ function requeueSqliteQuarantinedRows(rows: DetailGap[], scope: QuarantinedReque
       UPDATE connector_detail_gaps
       SET status = 'pending',
           reason = ?,
-          attempt_count = 0,
+          attempt_count = ?,
           last_attempt_at = NULL,
           next_attempt_after = NULL,
           last_error_json = ?,
@@ -1282,6 +1300,7 @@ function requeueSqliteQuarantinedRows(rows: DetailGap[], scope: QuarantinedReque
     `,
       [
         requeueReasonForGap(gap, scope.reason),
+        attemptsAfterRequeue(scope),
         encodeJson(buildQuarantineRetryLastError(gap, scope.now, scope.reason)),
         scope.now,
         gap.gap_id,
@@ -1305,10 +1324,11 @@ async function postgresQuarantinedRequeueRows(scope: QuarantinedRequeueScope): P
       AND reason = $3
       AND (retryable IS NULL OR retryable <> 0)
       AND ($4::text[] IS NULL OR stream = ANY($4::text[]))
+      AND ($6::text IS NULL OR last_error_json->>'connector_version' IS DISTINCT FROM $6::text)
     ORDER BY updated_at, created_at
     LIMIT $5
   `,
-    [scope.connectorId, scope.connectorInstanceId, scope.reason, scope.streams, scope.limit]
+    [scope.connectorId, scope.connectorInstanceId, scope.reason, scope.streams, scope.limit, scope.connectorVersion]
   );
   return (result.rows as DetailGapRow[]).map((row) => rowToGap(row) as DetailGap);
 }
@@ -1325,7 +1345,7 @@ async function requeuePostgresQuarantinedRows(
       UPDATE connector_detail_gaps
       SET status = 'pending',
           reason = $1,
-          attempt_count = 0,
+          attempt_count = $8,
           last_attempt_at = NULL,
           next_attempt_after = NULL,
           last_error_json = $2::jsonb,
@@ -1345,6 +1365,7 @@ async function requeuePostgresQuarantinedRows(
         scope.connectorId,
         scope.connectorInstanceId,
         scope.reason,
+        attemptsAfterRequeue(scope),
       ]
     );
     requeued += Number(updated.rowCount || 0);
@@ -1456,7 +1477,9 @@ function upsertSqlitePendingGap(input: UpsertGapInput): DetailGap | null {
       -- On a row that already carries a known value it preserves BOTH the stored
       -- boolean and its paired reason; a fresh explicit boolean replaces the
       -- pair atomically (latest valid observation wins, like every other column).
-      reason = CASE WHEN excluded.retryable IS NULL AND connector_detail_gaps.retryable IS NOT NULL
+      -- A set-aside entry that a sync meets again stays set aside, with its cause and the version that tried it.
+      reason = CASE WHEN connector_detail_gaps.status = 'terminal' AND connector_detail_gaps.reason = 'quarantined' THEN connector_detail_gaps.reason
+                    WHEN excluded.retryable IS NULL AND connector_detail_gaps.retryable IS NOT NULL
                     THEN connector_detail_gaps.reason ELSE excluded.reason END,
       retryable = COALESCE(excluded.retryable, connector_detail_gaps.retryable),
       -- §10-A: 'terminal' is always sticky — a terminalized gap must not be
@@ -1497,7 +1520,8 @@ function upsertSqlitePendingGap(input: UpsertGapInput): DetailGap | null {
       next_attempt_after = excluded.next_attempt_after,
       -- Explanatory metadata is never written over a stored permanent
       -- classification by an unclassified observation.
-      last_error_json = CASE WHEN excluded.retryable IS NULL AND connector_detail_gaps.retryable = 0
+      last_error_json = CASE WHEN connector_detail_gaps.status = 'terminal' AND connector_detail_gaps.reason = 'quarantined' THEN connector_detail_gaps.last_error_json
+                             WHEN excluded.retryable IS NULL AND connector_detail_gaps.retryable = 0
                              THEN connector_detail_gaps.last_error_json ELSE excluded.last_error_json END,
       last_run_id = excluded.last_run_id,
       updated_at = excluded.updated_at
@@ -1514,7 +1538,9 @@ function upsertSqlitePendingGap(input: UpsertGapInput): DetailGap | null {
       -- On a row that already carries a known value it preserves BOTH the stored
       -- boolean and its paired reason; a fresh explicit boolean replaces the
       -- pair atomically (latest valid observation wins, like every other column).
-      reason = CASE WHEN excluded.retryable IS NULL AND connector_detail_gaps.retryable IS NOT NULL
+      -- A set-aside entry that a sync meets again stays set aside, with its cause and the version that tried it.
+      reason = CASE WHEN connector_detail_gaps.status = 'terminal' AND connector_detail_gaps.reason = 'quarantined' THEN connector_detail_gaps.reason
+                    WHEN excluded.retryable IS NULL AND connector_detail_gaps.retryable IS NOT NULL
                     THEN connector_detail_gaps.reason ELSE excluded.reason END,
       retryable = COALESCE(excluded.retryable, connector_detail_gaps.retryable),
       -- §10-A: see the mirrored ON CONFLICT(gap_id) branch above for the
@@ -1530,7 +1556,8 @@ function upsertSqlitePendingGap(input: UpsertGapInput): DetailGap | null {
       next_attempt_after = excluded.next_attempt_after,
       -- Explanatory metadata is never written over a stored permanent
       -- classification by an unclassified observation.
-      last_error_json = CASE WHEN excluded.retryable IS NULL AND connector_detail_gaps.retryable = 0
+      last_error_json = CASE WHEN connector_detail_gaps.status = 'terminal' AND connector_detail_gaps.reason = 'quarantined' THEN connector_detail_gaps.last_error_json
+                             WHEN excluded.retryable IS NULL AND connector_detail_gaps.retryable = 0
                              THEN connector_detail_gaps.last_error_json ELSE excluded.last_error_json END,
       last_run_id = excluded.last_run_id,
       updated_at = excluded.updated_at
@@ -2248,6 +2275,20 @@ export function createSqliteConnectorDetailGapStore() {
       return { attemptedUnsettled, lost, released };
     },
 
+    /**
+     * Opens again what another version of the connector set aside, up to 100 entries a sync, each for one try. The
+     * version that tries stamps itself on what it sets aside, so no entry gets a second try from the same version.
+     */
+    // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
+    async reopenSetAsideGapsForConnectorVersion(
+      connectorId: string,
+      connectorInstanceId: string,
+      connectorVersion: string
+    ): Promise<RequeueResult> {
+      const scope = normalizeQuarantinedRequeueScope(connectorId, connectorInstanceId, { connectorVersion });
+      return requeueSqliteQuarantinedRows(sqliteQuarantinedRequeueRows(scope), scope);
+    },
+
     // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
     async requeueQuarantinedTerminalGapsForConnectorInstance(
       connectorId: string,
@@ -2371,7 +2412,9 @@ async function upsertPostgresPendingGap(
       scope_json = EXCLUDED.scope_json,
       -- retryable: see the SQLite upsert. A NULL observation preserves BOTH the stored
       -- boolean and its paired reason; a fresh explicit boolean replaces the pair.
-      reason = CASE WHEN EXCLUDED.retryable IS NULL AND connector_detail_gaps.retryable IS NOT NULL
+      -- A set-aside entry that a sync meets again stays set aside, with its cause and the version that tried it.
+      reason = CASE WHEN connector_detail_gaps.status = 'terminal' AND connector_detail_gaps.reason = 'quarantined' THEN connector_detail_gaps.reason
+                    WHEN EXCLUDED.retryable IS NULL AND connector_detail_gaps.retryable IS NOT NULL
                     THEN connector_detail_gaps.reason ELSE EXCLUDED.reason END,
       retryable = COALESCE(EXCLUDED.retryable, connector_detail_gaps.retryable),
       -- §10-A: 'terminal' is always sticky — a terminalized gap must not be
@@ -2408,7 +2451,8 @@ async function upsertPostgresPendingGap(
         ELSE 'pending'
       END,
       next_attempt_after = EXCLUDED.next_attempt_after,
-      last_error_json = CASE WHEN EXCLUDED.retryable IS NULL AND connector_detail_gaps.retryable = 0
+      last_error_json = CASE WHEN connector_detail_gaps.status = 'terminal' AND connector_detail_gaps.reason = 'quarantined' THEN connector_detail_gaps.last_error_json
+                             WHEN EXCLUDED.retryable IS NULL AND connector_detail_gaps.retryable = 0
                              THEN connector_detail_gaps.last_error_json ELSE EXCLUDED.last_error_json END,
       last_run_id = EXCLUDED.last_run_id,
       updated_at = EXCLUDED.updated_at
@@ -3043,6 +3087,15 @@ export function createPostgresConnectorDetailGapStore() {
         attemptedUnsettled += Number(row.lease_attempted || 0) === 1 ? 1 : 0;
       }
       return { attemptedUnsettled, lost, released };
+    },
+
+    async reopenSetAsideGapsForConnectorVersion(
+      connectorId: string,
+      connectorInstanceId: string,
+      connectorVersion: string
+    ): Promise<RequeueResult> {
+      const scope = normalizeQuarantinedRequeueScope(connectorId, connectorInstanceId, { connectorVersion });
+      return requeuePostgresQuarantinedRows(await postgresQuarantinedRequeueRows(scope), scope);
     },
 
     async requeueQuarantinedTerminalGapsForConnectorInstance(

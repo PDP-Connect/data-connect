@@ -25,7 +25,8 @@
  *      declares: a parent with no detail records (an empty parent) can list
  *      its key as hydrated, and withholding it would stall its cursor on
  *      every run; or
- *    - a pending or recovered durable DETAIL_GAP for the same stream, key and
+ *    - a pending or recovered durable DETAIL_GAP, or one that was set aside and
+ *      waits for the next connector version, for the same stream, key and
  *      parent boundary. Declared `gap_keys` alone account for nothing.
  *    Runtime-specific `empty_keys`, `unchanged_keys` and `optional_skip_keys`
  *    are not accounting. They neither credit a key nor release a checkpoint.
@@ -44,6 +45,8 @@
  * Pure: no I/O, no clock. The runtime collects the inputs while the run
  * streams, calls this once at DONE, then records the gaps and commits.
  */
+
+import { QUARANTINE_CLASS } from "./recovery-quarantine.ts";
 
 /**
  * One DETAIL_COVERAGE report for one (state_stream, detail stream) boundary,
@@ -76,6 +79,7 @@ export function coveredRequiredKeys(report: CoverageReport): string[] {
 /** The fields of a durable detail-gap row that can credit a required key. */
 export interface DurableGapEvidence {
   parent_stream?: string | null;
+  reason?: string | null;
   record_key?: string | number | null;
   status?: string;
   stream?: string;
@@ -227,7 +231,8 @@ function coverageShortfalls(input: CheckpointCommitInput, stateStream: string): 
 }
 
 /**
- * Keys of pending or recovered durable gaps for `stream` under `stateStream`.
+ * Keys of pending, recovered or set-aside durable gaps for `stream` under `stateStream`. A set-aside gap is kept and
+ * opened again for the next connector version, so holding the position for it would only read everything again.
  * A gap with no parent can stand for a single-parent stream only; for a
  * multi-parent stream it cannot say which boundary it belongs to.
  */
@@ -237,7 +242,7 @@ function durableGapKeys(input: CheckpointCommitInput, stream: string, stateStrea
   for (const gap of input.durableGaps) {
     if (
       gap.stream === stream &&
-      (gap.status === "pending" || gap.status === "recovered") &&
+      (gap.status === "pending" || gap.status === "recovered" || isSetAside(gap)) &&
       (gap.parent_stream ? gap.parent_stream === stateStream : !hasMultipleParents) &&
       gap.record_key !== null &&
       gap.record_key !== undefined
@@ -246,6 +251,10 @@ function durableGapKeys(input: CheckpointCommitInput, stream: string, stateStrea
     }
   }
   return keys;
+}
+
+function isSetAside(gap: DurableGapEvidence): boolean {
+  return gap.status === "terminal" && gap.reason === QUARANTINE_CLASS;
 }
 
 function omissionsOwnedBy(input: CheckpointCommitInput, stateStream: string): WithholdReason[] {
