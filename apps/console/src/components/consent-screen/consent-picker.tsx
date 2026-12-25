@@ -27,7 +27,6 @@ import {
   approvalLabels,
   approvalNothingCopied,
   approvalPickerNote,
-  approvalSentenceName,
   approvalSourceMatches,
   approvalSourceSearchFrom,
   approvalSourceWords,

@@ -125,7 +125,7 @@ export function approvalRowAccounts(rows: readonly { readonly key: string; reado
         return;
       }
       let number = 1;
-      let numbered = "";
+      let numbered: string;
       do numbered = label === "Account" ? `Account ${number++}` : `${label} · Account ${number++}`;
       while (taken.has(numbered));
       taken.add(numbered);
