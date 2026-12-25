@@ -7658,6 +7658,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     handleError,
     hashDeviceSecret,
     ingestRecord,
+    insertOrReplayRecordRejection: insertOrReplayHostedRecordRejection,
     isDeviceSemanticAttemptSupported: supportsDeviceSemanticAttemptDeadline,
       maintainRecordIndexes,
     makeConnectorInstanceSourceBindingKey,

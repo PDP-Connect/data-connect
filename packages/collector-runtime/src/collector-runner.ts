@@ -61,6 +61,7 @@ import type {
   TerminalRunCommitRequest,
 } from "./local-device-client.ts";
 import {
+  accountsForEveryRecord,
   LocalDeviceClient,
   LocalDeviceHttpError,
   LocalDeviceReceiptValidationError,
@@ -966,8 +967,9 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     const recoveredLeases = outbox.recoverExpiredLeases({
       sourceInstanceId: config.sourceInstanceId,
     });
-    const drainOutbox = () =>
-      drainCollectorOutbox({
+    let recordsRefused = 0;
+    const drainOutbox = async () => {
+      const drain = await drainCollectorOutbox({
         ...(config.abortSignal ? { abortSignal: config.abortSignal } : {}),
         client,
         connectorId: config.connector.connector_id,
@@ -976,6 +978,9 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
         policy,
         sourceInstanceId: config.sourceInstanceId,
       });
+      recordsRefused += drain.recordsRefused;
+      return drain;
+    };
     // The run id the server orders this run by, and the one its terminal
     // record names. Registered before the scan, so every record the scan
     // admits is ordered after any earlier run's proof.
@@ -1083,6 +1088,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       done,
       durableAdmission,
       durableDebt,
+      recordsRefused,
       streamResult,
     });
     const hasTypedTerminalEvidence = typedTerminalFacts !== null;
@@ -1585,6 +1591,8 @@ function buildTypedTerminalCoverageFacts(input: {
   done: Extract<EmittedMessage, { type: "DONE" }> | null;
   durableAdmission: boolean;
   durableDebt: number;
+  /** Records the server kept as refused. A receipt names no stream, so they hold back every stream's claim. */
+  recordsRefused: number;
   streamResult: StreamConnectorIntoOutboxResult;
 }): readonly TerminalCoverageFact[] | null {
   if (input.done?.status !== "succeeded" || input.streamResult.scanBudgetExceeded) {
@@ -1608,7 +1616,8 @@ function buildTypedTerminalCoverageFacts(input: {
     } else if (evidenceRequired) {
       evidenceDebt = 1;
     }
-    const detailComplete = skipCount === 0 && evidenceDebt === 0;
+    const missing = skipCount + evidenceDebt + input.recordsRefused;
+    const detailComplete = missing === 0;
     // Completeness and checkpoint eligibility are separate: this signal only
     // reflects whether the runtime admitted this run's durable effects.
     const checkpointEligible = input.durableAdmission;
@@ -1619,7 +1628,7 @@ function buildTypedTerminalCoverageFacts(input: {
         checkpoint_eligible: checkpointEligible,
         detail_complete: detailComplete,
         durable_admission: input.durableAdmission,
-        outstanding_debt: Math.min(Number.MAX_SAFE_INTEGER, input.durableDebt + skipCount + evidenceDebt),
+        outstanding_debt: Math.min(Number.MAX_SAFE_INTEGER, input.durableDebt + missing),
         stream_evidence_consistent: evidenceConsistent,
       },
       scoped: stream.scoped,
@@ -3032,6 +3041,8 @@ export interface DrainCollectorOutboxResult {
   durationBudgetExceeded: boolean;
   failed: number;
   iterations: number;
+  /** Records in the acknowledged batches that the server kept as refused instead of storing. */
+  recordsRefused: number;
   sent: number;
   /** Acknowledged-this-pass counts broken down by outbox row kind. */
   sentByKind: Readonly<Partial<Record<LocalDeviceOutboxItem["kind"], number>>>;
@@ -3042,6 +3053,7 @@ const NOTHING_DRAINED: DrainCollectorOutboxResult = Object.freeze({
   durationBudgetExceeded: false,
   failed: 0,
   iterations: 0,
+  recordsRefused: 0,
   sent: 0,
   sentByKind: Object.freeze({}),
 });
@@ -3114,6 +3126,7 @@ async function runCollectorOutboxDrain(input: DrainCollectorOutboxInput): Promis
     durationBudgetExceeded: false,
     failed: 0,
     iterations: 0,
+    recordsRefused: 0,
     sent: 0,
     sentByKind,
   };
@@ -3287,7 +3300,7 @@ async function drainClaimedOutboxItem(
       leaseEpoch: item.lease_epoch,
       leaseMs: input.policy.leaseMs,
     });
-    const terminalAck = await sendOutboxItem(input.client, current, {
+    const { recordsRefused = 0, terminalAck } = await sendOutboxItem(input.client, current, {
       ...(input.blobUpload ? { blobUpload: input.blobUpload } : {}),
       ...(input.spool ? { spool: input.spool } : {}),
     });
@@ -3297,6 +3310,7 @@ async function drainClaimedOutboxItem(
       leaseEpoch: current.lease_epoch,
       ...(terminalAck ? { terminalAck } : {}),
     });
+    result.recordsRefused += recordsRefused;
     result.sent += 1;
     sentByKind[current.kind] = (sentByKind[current.kind] ?? 0) + 1;
   } catch (error) {
@@ -3407,12 +3421,17 @@ function terminalRunAck(response: Awaited<ReturnType<LocalDeviceClient["commitTe
   };
 }
 
+interface SentOutboxItem {
+  recordsRefused?: number;
+  terminalAck?: TerminalRunAck;
+}
+
 async function sendOutboxItem(
   client: Pick<LocalDeviceClient, "ackLocalCollectorGap" | "ingestBatch" | "putSourceInstanceState"> &
     Partial<Pick<LocalDeviceClient, "commitTerminalRun">>,
   item: LocalDeviceOutboxItem,
   deps: SendOutboxItemDeps = {}
-): Promise<TerminalRunAck | undefined> {
+): Promise<SentOutboxItem> {
   if (item.kind === "record_batch") {
     const payload = assertRecordBatchPayload(item.payload, item.id);
     if (payload.records.length === 0) {
@@ -3428,7 +3447,7 @@ async function sendOutboxItem(
     });
     const receipt = await client.ingestBatch(request);
     assertAcceptedIngestBatchReceipt(receipt, request.records.length);
-    return;
+    return { recordsRefused: receipt.rejected_record_count };
   }
   if (item.kind === "checkpoint") {
     const payload = assertCheckpointPayload(item.payload, item.id);
@@ -3436,13 +3455,14 @@ async function sendOutboxItem(
       sourceInstanceId: payload.sourceInstanceId,
       state: payload.state,
     });
-    return;
+    return {};
   }
   if (item.kind === "terminal_run_commit") {
     if (!client.commitTerminalRun) {
       throw new OutboxPayloadShapeError("collector client does not support terminal_run_commit; upgrade required");
     }
-    return terminalRunAck(await client.commitTerminalRun(assertTerminalRunCommitPayload(item.payload, item.id)));
+    const payload = assertTerminalRunCommitPayload(item.payload, item.id);
+    return { terminalAck: terminalRunAck(await client.commitTerminalRun(payload)) };
   }
   if (item.kind === "gap") {
     // Validate first so a malformed gap dead-letters via OutboxPayloadShapeError
@@ -3461,11 +3481,11 @@ async function sendOutboxItem(
       ...(payload.firstSeenRunId ? { last_run_id: payload.firstSeenRunId } : {}),
       ...(payload.details ? { details: payload.details } : {}),
     });
-    return;
+    return {};
   }
   if (item.kind === "blob_upload") {
     await sendBlobUploadItem(item, deps);
-    return;
+    return {};
   }
   throw new OutboxPayloadShapeError(`unsupported outbox kind ${item.kind} for id ${item.id}`);
 }
@@ -3474,12 +3494,9 @@ function assertAcceptedIngestBatchReceipt(receipt: IngestBatchReceipt, submitted
   if (
     receipt?.object !== "device_ingest_batch_result" ||
     receipt.status !== "accepted" ||
-    receipt.accepted_record_count !== submittedRecordCount ||
-    receipt.rejected_record_count !== 0
+    !accountsForEveryRecord(receipt, submittedRecordCount)
   ) {
-    throw new LocalDeviceReceiptValidationError(
-      "device ingest batch response rejected records or omitted durable admission counts"
-    );
+    throw new LocalDeviceReceiptValidationError("device ingest batch response does not account for every record");
   }
 }
 

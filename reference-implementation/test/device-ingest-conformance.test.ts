@@ -899,6 +899,7 @@ interface DriverSnapshot {
 
 interface Driver {
   asUrl: string;
+  rsUrl: string;
   changes: (instanceId: string, key: string) => Promise<number>;
   derivedState: (instanceId: string) => Promise<DerivedState>;
   diagnostics: (device: EnrolledDevice, sourceInstanceId: string) => Promise<DiagnosticsSnapshot["source"]>;
@@ -1035,6 +1036,7 @@ function createDriver({
 
   const driver: Driver = {
     asUrl,
+    rsUrl: `http://localhost:${server.rsPort}`,
     async changes(instanceId, key) {
       const row = await sql.one(
         `SELECT COUNT(*) AS count FROM record_changes
@@ -3834,6 +3836,140 @@ async function runAttemptFailureServerLogOracle(driver: Driver): Promise<void> {
   );
 }
 
+async function issueOwnerToken(asUrl: string): Promise<string> {
+  const form = async (path: string, fields: Record<string, string>): Promise<Record<string, unknown>> => {
+    const response = await fetch(`${asUrl}${path}`, { body: new URLSearchParams(fields), method: "POST" });
+    const text = await response.text();
+    return path === "/device/approve" ? {} : (JSON.parse(text) as Record<string, unknown>);
+  };
+  const started = await form("/oauth/device_authorization", { client_id: "pdpp_cli" });
+  await form("/device/approve", { subject_id: "owner_local", user_code: stringField(started, "user_code") });
+  const issued = await form("/oauth/token", {
+    client_id: "pdpp_cli",
+    device_code: stringField(started, "device_code"),
+    grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+  });
+  return stringField(issued, "access_token");
+}
+
+function hostedIngest(driver: Driver, device: EnrolledDevice, ownerToken: string, records: readonly DeviceRecord[]) {
+  const query = new URLSearchParams({
+    connector_id: device.connector_id,
+    connector_instance_id: device.connector_instance_id,
+  });
+  return fetch(`${driver.rsUrl}/v1/ingest/messages?${query}`, {
+    body: records.map(({ record_key: key, ...record }) => JSON.stringify({ key, ...record })).join("\n"),
+    headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/x-ndjson" },
+    method: "POST",
+  });
+}
+
+// PostgreSQL jsonb refuses a NUL and half of a surrogate pair; SQLite stores both. A source can hold either.
+async function runUnstorableTextOracle(driver: Driver): Promise<void> {
+  const device = await enrollConfiguredDevice(driver, "unstorable-text");
+  const ownerToken = await issueOwnerToken(driver.asUrl);
+  const send = {
+    device: async (records: DeviceRecord[]) => {
+      const response = await driver.ingest(device, batch(device, nextId("unstorable"), records));
+      assert.equal(response.status, 201, JSON.stringify(response.body));
+    },
+    hosted: async (records: DeviceRecord[]) => {
+      const response = await hostedIngest(driver, device, ownerToken, records);
+      const body = await response.text();
+      assert.equal(response.status, 200, body);
+      assert.equal((JSON.parse(body) as Record<string, unknown>).records_rejected, 0, body);
+    },
+  };
+  await runSerial(["device", "hosted"] as const, async (route) => {
+    const key = `${route}-key\u0000`;
+    const storedKey = `${route}-key\uFFFD`;
+    const records = [
+      deviceRecord(`${route}-before`, "before"),
+      deviceRecord(key, "nul \u0000, half \ud83d, other half \ude00, whole \u{1F600}", {
+        nested: { count: 2, empty: null, list: ["ok", "\ud83d"], "name\u0000": true },
+      }),
+      deviceRecord(`${route}-after`, "after"),
+    ];
+    await send[route](records);
+    await send[route](records);
+
+    assert.deepEqual(
+      (await driver.record(device.connector_instance_id, storedKey))?.record_json,
+      {
+        ...records[1]?.data,
+        content: "nul \uFFFD, half \uFFFD, other half \uFFFD, whole \u{1F600}",
+        id: storedKey,
+        nested: { count: 2, empty: null, list: ["ok", "\uFFFD"], "name\uFFFD": true },
+        session_id: `session-${storedKey}`,
+      },
+      `${route}: only the broken characters are replaced`
+    );
+    await runSerial([`${route}-before`, storedKey, `${route}-after`], async (stored) => {
+      assert.equal(
+        await driver.changes(device.connector_instance_id, stored),
+        1,
+        `${route}: sending ${JSON.stringify(stored)} again is not a new version`
+      );
+    });
+  });
+
+  const client = new LocalDeviceClient({
+    baseUrl: driver.asUrl,
+    deviceId: device.device_id,
+    deviceToken: device.device_token,
+  });
+  await client.putSourceInstanceState({
+    sourceInstanceId: device.source_instance_id,
+    state: { messages: { after: "title \ud83d", page: 3 } },
+  });
+  const saved = await client.getSourceInstanceState({ sourceInstanceId: device.source_instance_id });
+  assert.deepEqual(saved.state.messages, { after: "title \uFFFD", page: 3 }, "the position is saved");
+}
+
+async function runRefusedRecordOracle(driver: Driver): Promise<void> {
+  const device = await enrollConfiguredDevice(driver, "refused-record");
+  const client = new LocalDeviceClient({
+    baseUrl: driver.asUrl,
+    deviceId: device.device_id,
+    deviceToken: device.device_token,
+  });
+  const refused = deviceRecord("refused", "kept as a receipt", { fields: { id: "another-id" } });
+  const mixed = batch(device, nextId("mixed"), [
+    deviceRecord("good-before", "before"),
+    refused,
+    deviceRecord("good-after", "after"),
+  ]);
+  const receipt = await client.ingestBatch(mixed as Parameters<typeof client.ingestBatch>[0]);
+  assert.equal(receipt.accepted_record_count, 2);
+  assert.equal(receipt.rejected_record_count, 1);
+  assert.ok(await driver.record(device.connector_instance_id, "good-before"));
+  assert.ok(await driver.record(device.connector_instance_id, "good-after"));
+  assert.equal(await driver.record(device.connector_instance_id, "refused"), null);
+
+  const replay = await driver.ingest(device, mixed);
+  assert.equal(replay.status, 201);
+  assert.equal(bodyOf(replay).rejected_record_count, 1, "a replay answers the same");
+
+  // The same record in a later batch, alone: the queue still moves, and the receipt is not duplicated.
+  const alone = await driver.ingest(device, batch(device, nextId("alone"), [refused], 2));
+  assert.equal(alone.status, 201, JSON.stringify(alone.body));
+  assert.equal(bodyOf(alone).accepted_record_count, 0);
+  assert.equal(bodyOf(alone).rejected_record_count, 1);
+
+  const ownerToken = await issueOwnerToken(driver.asUrl);
+  const listed = await fetch(
+    `${driver.asUrl}/_ref/connections/${encodeURIComponent(device.connector_instance_id)}/record-rejections`,
+    { headers: { Accept: "application/json", Authorization: `Bearer ${ownerToken}` } }
+  );
+  const rejections = (await listed.json()) as { data: Record<string, unknown>[] };
+  assert.equal(listed.status, 200, JSON.stringify(rejections));
+  assert.deepEqual(
+    rejections.data.map(({ reason_code, stream }) => ({ reason_code, stream })),
+    [{ reason_code: "invalid_record_identity", stream: "messages" }],
+    "the person can see the refused record"
+  );
+}
+
 const ORACLES: [string, (driver: Driver) => Promise<void>][] = [
   ["phase fault/resume matrix", runPhaseFaultMatrix],
   ["full durable prefix settles under an expired deadline", runFullPrefixDeadlineOracle],
@@ -3846,6 +3982,8 @@ const ORACLES: [string, (driver: Driver) => Promise<void>][] = [
   ["registration/backfill ordering", runManifestRegistrationOracle],
   ["device/direct writer collision matrix", runWriterCollisionOracle],
   ["version-CAS stale-overwrite adversarial matrix", runVersionCasOracle],
+  ["text the database cannot hold", runUnstorableTextOracle],
+  ["one refused record does not stop its neighbours", runRefusedRecordOracle],
 ];
 
 for (const [name, oracle] of ORACLES) {

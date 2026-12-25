@@ -438,6 +438,21 @@ export class LocalDeviceReceiptValidationError extends Error {
   }
 }
 
+/** Whether a receipt says of each submitted record that the server stored it or kept it as refused. */
+export function accountsForEveryRecord(
+  receipt: { accepted_record_count?: unknown; rejected_record_count?: unknown },
+  submitted: number
+): boolean {
+  const { accepted_record_count: accepted, rejected_record_count: rejected } = receipt;
+  return (
+    Number.isSafeInteger(accepted) &&
+    Number.isSafeInteger(rejected) &&
+    (accepted as number) >= 0 &&
+    (rejected as number) >= 0 &&
+    (accepted as number) + (rejected as number) === submitted
+  );
+}
+
 export class LocalDeviceClient {
   readonly #baseUrl: URL;
   readonly #deviceId: string | undefined;
@@ -491,12 +506,9 @@ export class LocalDeviceClient {
       if (
         response?.object !== "device_ingest_batch_result" ||
         response.status !== "accepted" ||
-        response.accepted_record_count !== request.records.length ||
-        response.rejected_record_count !== 0
+        !accountsForEveryRecord(response, request.records.length)
       ) {
-        throw new LocalDeviceReceiptValidationError(
-          "device ingest batch response rejected records or omitted durable admission counts"
-        );
+        throw new LocalDeviceReceiptValidationError("device ingest batch response does not account for every record");
       }
       return {
         accepted_record_count: response.accepted_record_count as number,

@@ -39,6 +39,7 @@ import {
 import { readAppReadingProjection } from "./app-history.ts";
 import { findRunScope, type RunStreamScope } from "./run-scope.ts";
 import { findSavingResumeTry } from "./saving-resume-try.ts";
+import { storableText } from "./storable-text.ts";
 
 export const APP_ACCESS_EVENTS_SQL = `SELECT g.grant_id, e.connector_instance_id,
   NULL::text AS last_read_at,
@@ -504,7 +505,7 @@ function serializeData(inputData: unknown, source: SourceObject | null): string 
   if (source) {
     data.source = source;
   }
-  return JSON.stringify(data);
+  return JSON.stringify(storableText(data));
 }
 
 /**

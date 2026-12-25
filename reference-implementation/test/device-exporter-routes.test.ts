@@ -918,9 +918,6 @@ test("device ingest preserves op and rejects unsupported op or malformed data be
       ["null-upsert-data", { data: null }],
       ["missing-upsert-data", {}],
       ["null-delete-data", { data: null, op: "delete" }],
-      ["delete-data-without-key-field", { data: { ignored: true }, op: "delete" }],
-      ["empty-delete-data", { data: {}, op: "delete" }],
-      ["identity-mismatch", { data: { id: "private-data-sentinel" } }],
     ];
     assert.notEqual(
       bodyHash([{ data: { id: "same-key" }, op: "upsert", record_key: "same-key", stream: "messages" }]),
@@ -938,9 +935,6 @@ test("device ingest preserves op and rejects unsupported op or malformed data be
       };
       if (suffix === "missing-upsert-data") {
         Reflect.deleteProperty(record, "data");
-      }
-      if (suffix === "identity-mismatch") {
-        record.record_key = "different-key";
       }
       const records = [record];
       const batch = {

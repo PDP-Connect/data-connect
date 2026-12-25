@@ -27,6 +27,7 @@
 
 import { createHash } from "node:crypto";
 import type { CollectionScope } from "@pdpp/reference-contract/evidence";
+import { storableText } from "../../lib/storable-text.ts";
 import {
   handleLocalDeviceRunStart,
   handleLocalDeviceTerminalCollection,
@@ -42,13 +43,14 @@ import { presentHeartbeatHealth } from "../heartbeat-lease.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../hosted-ingest-limits.ts";
 import type { PinnedLocalCollectorManifestResult } from "../local-collector-profiles.ts";
 import { buildStoredCollectionScope, COLLECTION_SCOPE_STATE_KEY } from "../local-collection-scope.ts";
-import { assertRecordIdentity, normalizePrimaryKey } from "../record-expand-helpers.ts";
+import { normalizePrimaryKey, recordIdentityError } from "../record-expand-helpers.ts";
 import {
   type CollectionRevisionEventInput,
   isCollectionRevisionUnavailable,
   issueCollectionRunSequence,
   recordCollectionRevisionEvent,
 } from "../stores/collection-revision-store.ts";
+import type { InsertOrReplayRecordRejectionInput } from "../stores/record-rejection-store.ts";
 import { commitTerminalRun, findTerminalRunReceipt } from "../stores/terminal-run-commit-store.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 import {
@@ -564,6 +566,7 @@ export interface MountRefDeviceExportersContext {
   // Hashing and sanitization
   hashDeviceSecret: (value: string) => string;
   ingestRecord: (storageTarget: StorageTarget, record: unknown, options?: unknown) => Promise<unknown>;
+  insertOrReplayRecordRejection: (input: InsertOrReplayRecordRejectionInput) => Promise<unknown>;
   isDeviceSemanticAttemptSupported: () => boolean;
 
   maintainRecordIndexes: (
@@ -1311,14 +1314,14 @@ function normalizeDeviceIngestRecord(record: unknown, index: number) {
   };
 }
 
-function normalizeDeviceIngestRecords(records: unknown): unknown[] {
+function normalizeDeviceIngestRecords(records: unknown): NormalizedDeviceRecord[] {
   if (!Array.isArray(records) || records.length === 0) {
     const err = new Error("records must be a non-empty array") as Error & { code: string; param: string };
     err.code = "invalid_request";
     err.param = "records";
     throw err;
   }
-  return records.map(normalizeDeviceIngestRecord);
+  return records.map((record, index) => normalizeDeviceIngestRecord(storableText(record), index));
 }
 
 function attemptContextError(message: string): Error {
@@ -1381,27 +1384,24 @@ function attemptStreamFacts(rawStreams: unknown[]): Record<string, DeviceAttempt
   return streams;
 }
 
-function validateAttemptRecords(records: unknown[], streams: DeviceAttemptContext["streams"]): void {
+function assertDeclaredStreams(records: unknown[], streams: DeviceAttemptContext["streams"]): void {
   for (const [index, value] of records.entries()) {
-    const record = value as { stream?: unknown; key?: unknown; data?: unknown };
-    const facts = typeof record.stream === "string" ? streams[record.stream] : null;
-    if (!facts) {
+    const { stream } = value as { stream?: unknown };
+    if (!(typeof stream === "string" && streams[stream])) {
       throw attemptContextError(`records[${index}].stream is not declared by the connector manifest`);
-    }
-    try {
-      assertRecordIdentity(facts.primaryKey, record.key, record.data);
-    } catch {
-      // Identity guards are intentionally detailed for general server writes,
-      // but device envelopes must never reflect key/data values or raw guard
-      // messages. The index is enough to repair the collector payload.
-      // biome-ignore lint/style/useErrorCause: This compatibility path preserves the established error shape and propagation.
-      throw attemptContextError(`records[${index}] has invalid record identity`);
     }
   }
 }
 
+type NormalizedDeviceRecord = ReturnType<typeof normalizeDeviceIngestRecord>;
+
+/** Whether a record's data holds its own key. No retry can repair one that does not. */
+function hasRecordIdentity(record: NormalizedDeviceRecord, streams: DeviceAttemptContext["streams"]): boolean {
+  return recordIdentityError(streams[record.stream]?.primaryKey, record.key as string | string[], record.data) === null;
+}
+
 /**
- * Pure except for the one manifest read: validate every record and reduce the
+ * Pure except for the one manifest read: check every record's stream and reduce the
  * manifest to the exact facts the durable and index seams require.  This is
  * deliberately performed before `ensureProcessingBatch`; malformed new input
  * therefore cannot leave a resumable reservation behind.
@@ -1430,7 +1430,7 @@ export async function compileDeviceAttemptContext(
       semanticFields: [],
     };
   }
-  validateAttemptRecords(records, streams);
+  assertDeclaredStreams(records, streams);
   const requiresSemanticWork = records.some((record) => {
     // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
     const stream = (record as { stream?: unknown }).stream;
@@ -2515,6 +2515,7 @@ export function mountRefDeviceExporterIngestBatches(app: AppLike, ctx: MountRefD
           connectorId,
           connectorInstanceId: connectorInstance.connectorInstanceId,
           deviceId,
+          ownerSubjectId: connectorInstance.ownerSubjectId,
           records: normalizeDeviceIngestRecords(canonical.records),
           sourceConnectorMatches,
           sourceInstanceId,
@@ -2623,7 +2624,8 @@ async function processDeviceIngestBatch(
     bodyHash: string;
     batchSeq: number;
     connectorInstanceId: string;
-    records: unknown[];
+    ownerSubjectId: string;
+    records: NormalizedDeviceRecord[];
     sourceConnectorMatches: boolean;
   }
 ): Promise<void> {
@@ -2635,7 +2637,8 @@ async function processDeviceIngestBatch(
     bodyHash,
     batchSeq,
     connectorInstanceId,
-    records,
+    ownerSubjectId,
+    records: submitted,
     sourceConnectorMatches,
   } = params;
   const identity = { batchSeq, bodyHash, connectorId, connectorInstanceId, sourceInstanceId };
@@ -2687,7 +2690,27 @@ async function processDeviceIngestBatch(
 
     // Accepted replays returned above intentionally do not consult the current
     // manifest or semantic backend. Every new/processing attempt does.
-    const attemptContext = await compileDeviceAttemptContext(ctx, connectorId, records);
+    const attemptContext = await compileDeviceAttemptContext(ctx, connectorId, submitted);
+    // One record without a usable identity must not hold back the others or the
+    // batches behind it. Keep it as a receipt the person can see, and go on.
+    const records = submitted.filter((record) => hasRecordIdentity(record, attemptContext.streams));
+    if (records.length < submitted.length) {
+      await observeRefusedBatch(connectorInstanceId);
+      for (const [inputIndex, record] of submitted.entries()) {
+        if (!hasRecordIdentity(record, attemptContext.streams)) {
+          // biome-ignore lint/performance/noAwaitInLoops: receipts are written one at a time, like records.
+          await ctx.insertOrReplayRecordRejection({
+            connectorId,
+            connectorInstanceId,
+            inputIndex,
+            ownerSubjectId,
+            rawLine: JSON.stringify(record),
+            reasonCode: "invalid_record_identity",
+            stream: record.stream,
+          });
+        }
+      }
+    }
     const phaseFaultRequestIdentity = Object.freeze({ batchId, deviceId });
 
     maybeDeviceIngestStoreFault("before-ensure-processing-batch");
@@ -2858,7 +2881,7 @@ async function processDeviceIngestBatch(
         connector_instance_id: connectorInstanceId,
         device_id: deviceId,
         object: "device_ingest_batch_result",
-        rejected_record_count: 0,
+        rejected_record_count: submitted.length - records.length,
         source_instance_id: sourceInstanceId,
         status: "accepted",
       };
