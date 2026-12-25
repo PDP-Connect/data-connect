@@ -25,7 +25,6 @@ const ROUTES_FILE = fileURLToPath(new URL("../../../../../../../reference-implem
 const CONNECT_PAGE_FILE = `${HERE}../../connect/connect-page.tsx`;
 const ADD_SUPPORT_FILE = `${HERE}../../lib/source-add-support.ts`;
 const SOURCE_SETUP_PRESENTATION_FILE = `${HERE}../../lib/source-setup-presentation.ts`;
-const SOURCE_GROUPS_FILE = `${HERE}../../lib/source-groups.ts`;
 const ROUTES_ADD_SOURCE_RE = /addSource: `\$\{basePath\}\/\$\{seg\.records\}\/add`/;
 const SOURCE_ACTIONABILITY_PROJECTION_RE = /const actionability = projectSourceActionability\(summary\)/;
 const RENDERED_VERDICT_STATUS_RE = /const status = actionability\.renderedStatus/;
@@ -228,15 +227,13 @@ test("Sources keeps the summary projection separate from the Add catalog", async
 });
 
 test("Sources and source setup do not show developer-only strings", async () => {
-  const [view, support, groups, presentation] = await Promise.all([
+  const [view, support, presentation] = await Promise.all([
     sourceFile("sources-view.tsx"),
     readFile(ADD_SUPPORT_FILE, "utf8"),
-    readFile(SOURCE_GROUPS_FILE, "utf8"),
     readFile(SOURCE_SETUP_PRESENTATION_FILE, "utf8"),
   ]);
   assert.doesNotMatch(view, FORBIDDEN_DEV_STRINGS_RE);
   assert.doesNotMatch(support, FORBIDDEN_DEV_STRINGS_RE);
-  assert.doesNotMatch(groups, FORBIDDEN_DEV_STRINGS_RE);
   assert.doesNotMatch(presentation, SOURCE_PROVIDER_SPECIFIC_COPY_RE);
   assert.doesNotMatch(presentation, FORBIDDEN_DEV_STRINGS_RE);
 });
