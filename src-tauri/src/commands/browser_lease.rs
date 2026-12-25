@@ -82,18 +82,27 @@ pub(super) fn end_left_over_browsers(
 }
 
 fn end_if_left_over(lease: &RunLease, profile_dir: &Path) -> bool {
-    let is_recorded_browser = || {
-        is_same_process(lease.pid, lease.started_at_ticks)
-            && process_uses_profile(lease.pid, profile_dir) == Some(true)
+    // `None`: the recorded process runs, but not whether it uses the profile.
+    // It gets no signal then, and it does not count as ended.
+    let holds_profile = || {
+        if !is_same_process(lease.pid, lease.started_at_ticks) {
+            return Some(false);
+        }
+        process_uses_profile(lease.pid, profile_dir)
     };
     // 0 and negative numbers name process groups, and 1 is the system's own.
-    if lease.pid <= 1 || !is_recorded_browser() {
+    if lease.pid <= 1 {
         return true;
+    }
+    match holds_profile() {
+        Some(true) => {}
+        Some(false) => return true,
+        None => return false,
     }
     match decide(lease, std::process::id() as i32) {
         ReapDecision::Reaped { pid, .. } => {
             log::warn!("Ending host browser {pid}, left over by app session {}", lease.owner_pid);
-            end_process_group(pid, is_recorded_browser)
+            end_process_group(pid, holds_profile)
         }
         _ => false,
     }
@@ -102,22 +111,22 @@ fn end_if_left_over(lease: &RunLease, profile_dir: &Path) -> bool {
 /// Ask the browser to quit, then force it. The match is checked again before
 /// each signal.
 #[cfg(unix)]
-fn end_process_group(pid: i32, is_recorded_browser: impl Fn() -> bool) -> bool {
+fn end_process_group(pid: i32, holds_profile: impl Fn() -> Option<bool>) -> bool {
     use super::pdpp_browser::{wait_for_process_group_members_exit, BROWSER_STOP_WAIT};
 
     for signal in [libc::SIGTERM, libc::SIGKILL] {
-        if unsafe { libc::getpgid(pid) } != pid || !is_recorded_browser() {
+        if unsafe { libc::getpgid(pid) } != pid || holds_profile() != Some(true) {
             break;
         }
         unsafe {
             libc::kill(-pid, signal);
         }
         let deadline = Instant::now() + BROWSER_STOP_WAIT;
-        while is_recorded_browser() && Instant::now() < deadline {
+        while holds_profile() != Some(false) && Instant::now() < deadline {
             std::thread::sleep(POLL_INTERVAL);
         }
     }
-    if is_recorded_browser() {
+    if holds_profile() != Some(false) {
         return false;
     }
     // The helpers follow the browser. They do not hold the profile.
@@ -128,36 +137,53 @@ fn end_process_group(pid: i32, is_recorded_browser: impl Fn() -> bool) -> bool {
 /// Windows ends the browser with the app (`KillOnCloseJob`), and has no start
 /// time to match, so no lease is ever written there.
 #[cfg(not(unix))]
-fn end_process_group(_pid: i32, _is_recorded_browser: impl Fn() -> bool) -> bool {
+fn end_process_group(_pid: i32, _holds_profile: impl Fn() -> Option<bool>) -> bool {
     let _ = (POLL_INTERVAL, Instant::now());
     false
 }
 
 /// Whether the live process was started on this profile. `None` when its
-/// command line cannot be read. An ended process that nobody has collected yet
-/// has an empty command line and uses no profile.
+/// command line cannot be read, or does not tell.
 pub(super) fn process_uses_profile(pid: i32, profile_dir: &Path) -> Option<bool> {
-    let expected = format!("--user-data-dir={}", profile_dir.display());
     #[cfg(target_os = "linux")]
     {
         let command_line = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-        Some(
-            command_line
-                .split(|byte| *byte == 0)
-                .any(|argument| argument == expected.as_bytes()),
-        )
+        let arguments: Vec<&[u8]> = command_line.split(|byte| *byte == 0).collect();
+        arguments_name_profile(&arguments, profile_dir)
     }
     #[cfg(target_os = "macos")]
     {
+        use std::os::unix::ffi::OsStrExt;
         let system = sysinfo::System::new_all().ok()?;
         let process = system.process(sysinfo::Pid::from_u32(pid.try_into().ok()?))?;
-        Some(process.cmd().iter().any(|argument| *argument == *expected))
+        let arguments: Vec<&[u8]> = process.cmd().iter().map(|argument| argument.as_bytes()).collect();
+        arguments_name_profile(&arguments, profile_dir)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        let _ = (pid, expected);
+        let _ = (pid, profile_dir);
         None
     }
+}
+
+/// Chromium on Linux replaces its arguments by one text, joined with spaces, so
+/// a single argument that does not name the profile proves nothing. An ended
+/// process that nobody has collected yet has no arguments and uses no profile.
+#[cfg(unix)]
+fn arguments_name_profile(arguments: &[&[u8]], profile_dir: &Path) -> Option<bool> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let expected = [b"--user-data-dir=", profile_dir.as_os_str().as_bytes()].concat();
+    let arguments: Vec<&[u8]> = arguments.iter().copied().filter(|argument| !argument.is_empty()).collect();
+    if arguments.iter().any(|argument| *argument == expected) {
+        return Some(true);
+    }
+    let [joined] = arguments[..] else {
+        return Some(false);
+    };
+    let expected = [b" ", &expected[..], b" "].concat();
+    let joined = [joined, b" "].concat();
+    joined.windows(expected.len()).any(|part| part == expected).then_some(true)
 }
 
 #[cfg(all(test, unix))]
@@ -173,6 +199,21 @@ mod tests {
     struct TestBrowser(Child);
 
     impl TestBrowser {
+        /// Like Chromium on Linux: all of its command line is one argument.
+        fn start_joined(command_line: &str) -> Self {
+            Self(
+                Command::new("sh")
+                    .arg0(command_line)
+                    // Without arguments, `sh` reads this pipe, and waits.
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .process_group(0)
+                    .spawn()
+                    .expect("start a test browser"),
+            )
+        }
+
         fn start(profile_dir: &Path) -> Self {
             Self(
                 Command::new("python3")
@@ -254,6 +295,41 @@ mod tests {
         assert!(surface.end_left_over());
         assert!(!browser.is_running());
         assert_eq!(surface.lease(), None);
+    }
+
+    #[test]
+    fn a_browser_with_a_joined_command_line_is_ended() {
+        let surface = Surface::new();
+        for rest in ["", " --no-first-run about:blank"] {
+            let mut browser = TestBrowser::start_joined(&format!(
+                "/opt/google/chrome/chrome --headless=new --user-data-dir={}{rest}",
+                surface.profile().display()
+            ));
+            surface.record_left_over(&browser, |_| {});
+
+            assert!(surface.end_left_over());
+            assert!(!browser.is_running());
+            assert_eq!(surface.lease(), None);
+        }
+    }
+
+    #[test]
+    fn a_joined_command_line_that_does_not_name_the_profile_keeps_it_in_use() {
+        let surface = Surface::new();
+        let profile = surface.profile();
+        for command_line in [
+            format!("/opt/chrome --user-data-dir={}4 about:blank", profile.display()),
+            format!("/opt/chrome --user-data-dir={}/Default", profile.display()),
+            "/opt/chrome --type=browser".to_string(),
+        ] {
+            let mut browser = TestBrowser::start_joined(&command_line);
+            surface.record_left_over(&browser, |_| {});
+
+            assert_eq!(process_uses_profile(browser.0.id() as i32, &profile), None, "{command_line}");
+            assert!(!surface.end_left_over(), "{command_line}");
+            assert!(browser.is_running(), "{command_line}");
+            assert!(surface.lease().is_some());
+        }
     }
 
     #[test]

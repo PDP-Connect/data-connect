@@ -1517,6 +1517,34 @@ wait "$server_pid"
         path
     }
 
+    /// `fake_browser` with the command line of a real Chromium on Linux, which
+    /// is one text, joined with spaces.
+    fn fake_browser_with_a_joined_command_line(temp: &TempDir) {
+        let path = fake_browser(temp);
+        fs::write(
+            temp.path().join("fake-browser-body.sh"),
+            r#"python3 "$FAKE_DEVTOOLS" "$FAKE_PROFILE" &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; exit 0' TERM INT
+wait "$server_pid"
+"#,
+        )
+        .expect("write fake browser body");
+        crate::test_executable::write(
+            &path,
+            r#"#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    --user-data-dir=*) export FAKE_PROFILE="${arg#*=}" ;;
+  esac
+done
+export FAKE_DEVTOOLS="$(dirname "$0")/fake-devtools.py"
+exec python3 -c 'import os, sys; os.execv("/bin/sh", [" ".join(sys.argv[1:])])' "$0" "$@" \
+  < "$(dirname "$0")/fake-browser-body.sh"
+"#,
+        );
+    }
+
     fn start_test_host(temp: &TempDir) -> BrowserSurfaceHost {
         BrowserSurfaceHost::start_with_browser(
             temp.path().join("app-data"),
@@ -2807,7 +2835,11 @@ exit 133
     #[test]
     fn a_browser_left_over_by_a_killed_app_does_not_block_the_next_sync() {
         let temp = tempfile::tempdir().expect("tempdir");
-        fake_browser(&temp);
+        if cfg!(target_os = "linux") {
+            fake_browser_with_a_joined_command_line(&temp);
+        } else {
+            fake_browser(&temp);
+        }
         let mut app = Command::new(std::env::current_exe().expect("test binary"))
             .args([
                 "--ignored",
@@ -2846,6 +2878,42 @@ exit 133
         let uses_profile = super::super::browser_lease::process_uses_profile;
         assert_eq!(uses_profile(next as i32, &profile), Some(true));
         assert_ne!(uses_profile(left_over as i32, &profile), Some(true), "it was ended");
+        #[cfg(target_os = "linux")]
+        assert!(
+            fs::read(format!("/proc/{left_over}/cmdline")).unwrap_or_default().is_empty(),
+            "it was ended"
+        );
+    }
+
+    /// A browser that the app has no record of, for example from an older version.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unknown_browser_with_a_joined_command_line_keeps_its_profile() {
+        use std::os::unix::process::CommandExt;
+        let temp = tempfile::tempdir().expect("tempdir");
+        let host = start_test_host(&temp);
+        let profile = host.state.profile_dir("github", "cin-github").expect("profile dir");
+        let lock = profile.join("SingletonLock");
+        for argument in [format!("--user-data-dir={}", profile.display()), "--unreadable".into()] {
+            let mut owner = Command::new("sh")
+                .arg0(format!("/opt/google/chrome/chrome {argument} about:blank"))
+                .stdin(Stdio::piped())
+                .spawn()
+                .expect("start isolated fake profile owner");
+            symlink(format!("{}-{}", hostname(), owner.id()), &lock).expect("write fake Chromium lock");
+
+            let refused = host
+                .state
+                .recover_or_refuse_profile(&profile, &HashMap::new())
+                .is_err();
+
+            let still_running = owner.try_wait().expect("check owner").is_none();
+            let _ = owner.kill();
+            let _ = owner.wait();
+            assert!(refused, "{argument}");
+            assert!(still_running, "{argument}");
+            fs::remove_file(&lock).expect("the lock is left in place");
+        }
     }
 
     #[cfg(target_os = "linux")]
