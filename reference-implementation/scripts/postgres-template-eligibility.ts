@@ -328,6 +328,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/search-index-reconcile-scope-isolation.postgres.test.ts",
   "test/search-index-repair-correctness.postgres.test.ts",
   "test/search-index-repeated-rebuild.postgres.test.ts",
+  "test/search-index-position.postgres.test.ts",
   // Lexical cleanup debt over seeded rows; does not observe schema bootstrap.
   "test/search-reconcile-g1-postgres.test.ts",
   // Semantic cleanup debt over seeded vectors; does not observe schema bootstrap.
@@ -363,6 +364,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/access-lock-order.test.ts",
   // Builds a records index against the fence's lock and needs the deadlock on a database no earlier run has touched.
   "test/people-fence-index-build.test.ts",
+  // Starts a server on a table of an older version: the change that the bootstrap makes to it is the subject.
+  "test/word-search.postgres.test.ts",
   // Verifies dirty-mark behavior on a cold scratch database for both backend call paths.
   "test/search-index-dirty-mark-behavior.postgres.test.ts",
   "test/absent-only-grant-expiry-postgres.test.ts",

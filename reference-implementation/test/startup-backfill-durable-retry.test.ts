@@ -7,13 +7,19 @@ import { join } from "node:path";
 import test from "node:test";
 import pino from "pino";
 import { registerConnector } from "../server/auth.ts";
-import { withConnectorInstanceControlPlaneWrite } from "../server/connector-instance-write-coordinator.ts";
+import {
+  ConnectorInstanceAdmissionError,
+  withConnectorInstanceControlPlaneWrite,
+} from "../server/connector-instance-write-coordinator.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { sleepUnlessAborted, startServer } from "../server/index.ts";
 import { LocalTransformerExecutorError } from "../server/local-transformer-executor.ts";
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/postgres-test-database-guard.ts";
 import { ingestRecord } from "../server/records.ts";
+import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import { __setLexicalBackfillPhaseHookForTest, lexicalIndexBackfillForManifest } from "../server/search.ts";
 import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconcile.ts";
 import { computeSemanticEntries, makeStubBackend } from "../server/search-semantic.ts";
 import { queueStartupSearchIndexRetry } from "../server/startup-search-index-retry.ts";
@@ -34,6 +40,7 @@ const RETAINED_PG_TABLES = [
   "lexical_search_meta",
   "search_index_dirty",
   "records",
+  "connector_instances",
 ];
 
 /** Rows a finished test leaves in the shared database would make the next restart a no-op. */
@@ -472,6 +479,7 @@ async function startOverRetainedRecord({
   retainedScopeKeys = [],
   semanticRetrievalSupported,
   source = manifest,
+  update,
 }: {
   backend: unknown;
   fault?: false | "once" | "twice" | "always";
@@ -479,6 +487,8 @@ async function startOverRetainedRecord({
   retainedScopeKeys?: string[];
   semanticRetrievalSupported?: boolean;
   source?: typeof manifest;
+  /** The description an update brings: the words are indexed under `source` first. */
+  update?: typeof manifest;
 }) {
   const dir = mkdtempSync(join(tmpdir(), "startup-retry-"));
   const dbPath = join(dir, "db.sqlite");
@@ -505,6 +515,23 @@ async function startOverRetainedRecord({
   for (const scopeKey of retainedScopeKeys) {
     // biome-ignore lint/performance/noAwaitInLoops: A handful of fixed rows.
     await insertRetainedBlob(pg, source.connector_id, scopeKey);
+  }
+  if (update) {
+    // The word pass at start visits only sources with an active connection.
+    await createRequestConnectorInstanceStore().upsert({
+      connectorId: source.connector_id,
+      connectorInstanceId: "cin_startup_retry",
+      createdAt: "2026-07-16T00:00:00.000Z",
+      displayName: source.display_name,
+      ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+      sourceBinding: { account: "startup-retry" },
+      sourceBindingKey: "startup-retry",
+      sourceKind: "account",
+      status: "active",
+      updatedAt: "2026-07-16T00:00:00.000Z",
+    });
+    await lexicalIndexBackfillForManifest({ manifest: source as never });
+    await registerConnector(update, { backfillRetrievalIndexes: false, replaceAcceptedDigest: true });
   }
   if (pg) {
     await postgresQuery("DELETE FROM search_index_dirty");
@@ -591,12 +618,12 @@ async function startOverRetainedRecord({
   };
 }
 
-function failingEmbeddingBackend() {
+function failingEmbeddingBackend(code: string = "transformer_deadline") {
   const stub = makeStubBackend();
   return {
     ...stub,
     embedDocument: async () => {
-      throw new LocalTransformerExecutorError("transformer_deadline");
+      throw new LocalTransformerExecutorError(code);
     },
   };
 }
@@ -639,9 +666,92 @@ test("a semantic backend that is configured but unavailable at startup queues a 
   const run = await startOverRetainedRecord({ backend: { ...makeStubBackend(), available: () => false } });
   try {
     await run.server.startupBackfillDone;
-    assert.equal((await retainedTickets()).length, 1);
+    const tickets = await retainedTickets();
+    assert.deepEqual(tickets.map((ticket) => ticket.needsFullCheck), [false], "the saved position stays");
   } finally {
     await run.finish();
+  }
+});
+
+for (const [what, code, needsFullCheck] of [
+  ["did not get its turn keeps the saved position", "transformer_work_busy", false],
+  ["failed asks for a full check", "transformer_deadline", true],
+] as const) {
+  test(`a start whose search work ${what}`, async () => {
+    const run = await startOverRetainedRecord({ backend: failingEmbeddingBackend(code) });
+    try {
+      await run.server.startupBackfillDone;
+      assert.deepEqual((await retainedTickets()).map((ticket) => ticket.needsFullCheck), [needsFullCheck]);
+    } finally {
+      await run.finish();
+    }
+  });
+}
+
+/** The records that word search can find by their subject. */
+async function recordsFoundBySubject(): Promise<string[]> {
+  const sql =
+    "SELECT record_key FROM lexical_search_index WHERE connector_instance_id = 'cin_startup_retry' AND field = 'subject' ORDER BY record_key";
+  const rows = configuredPostgresTestUrl
+    ? (await postgresQuery<{ record_key: string }>(sql)).rows
+    : getDb().prepare(sql).all<{ record_key: string }>();
+  return rows.map((row) => row.record_key);
+}
+
+test("a start that loses its turn inside a word rebuild asks for a full check", async () => {
+  const wordsFrom = (field: string) => ({
+    ...manifest,
+    streams: manifest.streams.map((stream) => ({
+      ...stream,
+      query: { search: { lexical_fields: [field], semantic_fields: ["subject"] } },
+    })),
+  });
+  // The first pass indexes the subjects. The second is the start's rebuild for the update: its page
+  // stands, and then the source is busy.
+  let passes = 0;
+  __setLexicalBackfillPhaseHookForTest((point) => {
+    if (point === "before-meta-publication") {
+      passes += 1;
+    } else if (point === "after-page-upsert" && passes === 2) {
+      throw new ConnectorInstanceAdmissionError();
+    }
+  });
+  try {
+    const run = await startOverRetainedRecord({
+      backend: makeStubBackend(),
+      source: wordsFrom("subject"),
+      update: wordsFrom("id"),
+    });
+    try {
+      await run.server.startupBackfillDone;
+      __setLexicalBackfillPhaseHookForTest(null);
+      assert.equal(passes, 2);
+      assert.deepEqual(await recordsFoundBySubject(), [], "the page of the new description replaced the subjects");
+      const asked = (await retainedTickets()).map((ticket) => ticket.needsFullCheck);
+
+      // The earlier description returns: the finished mark of the first pass matches it again.
+      const earlier = wordsFrom("subject");
+      await registerConnector(earlier, { backfillRetrievalIndexes: false, replaceAcceptedDigest: true });
+      await lexicalIndexBackfillForManifest({ manifest: earlier as never });
+      await ingestRecord(
+        { connector_id: manifest.connector_id, connector_instance_id: "cin_startup_retry" },
+        {
+          data: { id: "k2", subject: "arrived after the return" },
+          emitted_at: "2026-07-17T00:00:00.000Z",
+          key: "k2",
+          stream: "items",
+        },
+        { deferIndexes: true }
+      );
+      await runSearchIndexDirtyReconcileRound();
+      assert.deepEqual(await retainedTickets(), [], "the repair finished");
+      assert.deepEqual(await recordsFoundBySubject(), ["k1", "k2"]);
+      assert.deepEqual(asked, [true]);
+    } finally {
+      await run.finish();
+    }
+  } finally {
+    __setLexicalBackfillPhaseHookForTest(null);
   }
 });
 

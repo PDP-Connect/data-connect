@@ -226,9 +226,9 @@ function lexicalBackfillTests(kit: BackendKit) {
 // semanticIndexBackfillForManifest. The backfill awaits (record page reads, the
 // embedding call, the per-instance write lock, the manifest check) before each
 // write. The writers, and the await directly before each:
-//   backfill progress upsert ... rebuildSemanticBackfillInstance <- "before-progress-upsert"
-//   field-batch vector publish . rebuildSemanticIndexForStream   <- the embedding call
-//   meta upsert, progress delete rebuildSemanticBackfillInstance <- "after-verification"
+//   backfill progress upsert ... beginSemanticPass            <- "before-progress-upsert"
+//   field-batch vector publish . indexChangedSemanticRecords  <- the embedding call
+//   meta upsert, progress delete finishSemanticPass           <- "after-verification"
 // Awaits before the progress upsert (meta, progress and record page reads, the
 // manifest check) only read and lead to that upsert. The page and orphan prune
 // writes delete only rows that are obsolete in whichever database holds them

@@ -79,13 +79,14 @@ function gate() {
   return { open, opened };
 }
 
-const mark = (stream: string) =>
+/** With a full check, the pass reads every record; without one, a finished source has nothing to read. */
+const mark = (stream: string, needsFullCheck = false) =>
   withPostgresTransaction((client) =>
     markSearchIndexDirtyPostgres(
       client,
       { connectorId: CONNECTOR, connectorInstanceId: INSTANCE, stream },
       new Date().toISOString(),
-      false
+      needsFullCheck
     )
   );
 
@@ -130,7 +131,7 @@ async function withLargeStream(name: string, run: () => Promise<void>) {
 if (POSTGRES_URL) {
   test("a pass does not wait for a manifest publication while it reads", { concurrency: false }, async () => {
     await withLargeStream("lock", async () => {
-      await mark("large");
+      await mark("large", true);
       const { opened: letGo, open: release } = gate();
       let publication: Promise<void> | null = null;
       __setSemanticRepairPhaseHookForTest(async (phase) => {

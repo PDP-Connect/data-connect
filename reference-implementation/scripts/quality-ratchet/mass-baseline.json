@@ -107,7 +107,6 @@
     "server/reference-root-landing.ts": 4,
     "server/reference-topology.ts": 10,
     "server/request-helpers.ts": 15,
-    "server/retrieval-startup-backfill.ts": 7,
     "server/routes/_owner-connection-helpers.ts": 1,
     "server/routes/as-agent-connect.ts": 29,
     "server/routes/as-authorize.ts": 36,

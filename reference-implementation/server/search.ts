@@ -67,6 +67,7 @@ import {
 import { assertOwnerSearchFilterAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
+import { ftsUserTextQuery, lexicalIndexFingerprint, withPostgresSearchDocuments } from "./search-words.ts";
 import {
   postgresLexicalCandidateLimit,
   postgresLexicalIndexCountByStream,
@@ -92,6 +93,8 @@ import {
   postgresLexicalRecordsPageNonDeleted,
   postgresLexicalRecordsPageAfterVersion,
   postgresLexicalSearch,
+  postgresLexicalStreamGaps,
+  type LexicalStreamGap,
 } from "./postgres-search.ts";
 import { readPostgresRecordResetGeneration } from "./postgres-records.ts";
 import type { PostgresTransactionClient } from "./postgres-storage.ts";
@@ -107,11 +110,10 @@ import { type PageTurns, searchStarted, wordPages } from "./search-priority.ts";
 import { assertCurrentStorageGeneration, currentStorageGeneration } from "./storage-generation.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
 import { setSqliteLexicalSecureDelete } from "./stores/lexical-index-settings-store.ts";
-import { countDirtySearchIndexScopes } from "./stores/search-index-dirty-store.ts";
+import { countDirtySearchIndexScopes, isSearchIndexScopeUnproven } from "./stores/search-index-dirty-store.ts";
 import { nowIso, zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
 type JsonObject = Record<string, unknown>;
-const FTS_TERM_SEPARATOR = /\s+/;
 interface LexicalManifestStream {
   name: string;
   query?: { search?: { lexical_fields?: string[] } };
@@ -171,6 +173,8 @@ type LexicalQueryPlanEntry = SearchLexicalPlanEntry & {
 };
 interface LexicalSearchResult {
   candidateWindowLimit: number;
+  /** False while the index of a searched stream may not hold every word of its records. */
+  indexComplete: boolean;
   hits: LexicalHit[];
   rankedCandidateCount: number;
   truncated: boolean;
@@ -846,7 +850,7 @@ export async function applyLexicalFieldsWithClient(
   await postgresLexicalMetaUpsertFingerprintWithClient(client, {
     connectorId,
     connectorInstanceId,
-    fieldsFingerprint: fingerprintSearchFields(computed.declared),
+    fieldsFingerprint: lexicalIndexFingerprint(computed.declared),
     stream,
     updatedAt: new Date().toISOString(),
   });
@@ -892,7 +896,7 @@ export function applyLexicalFieldsSync({
     connectorId,
     connectorInstanceId,
     stream,
-    fingerprintSearchFields(computed.declared),
+    lexicalIndexFingerprint(computed.declared),
     new Date().toISOString(),
   ]);
 }
@@ -971,6 +975,7 @@ async function rebuildLexicalFetchRecordsPage(
         [
           resolvedConnectorInstanceId,
           stream,
+          after.version,
           after.version,
           after.recordKey,
           after.version,
@@ -1482,6 +1487,7 @@ function indexLexicalChangesForStream({
     // A full pass saves no position until it publishes.
     const savedThrough = fullPassFingerprint === null ? completeThrough : null;
     let nextIndexed = indexed;
+    const postgresEntries = usePostgres ? await withPostgresSearchDocuments(entries) : [];
     // Validate the declaration and current record versions in the same
     // bounded transaction as this page's inserts and related pruning.
     await withLexicalBackfillWrite(
@@ -1502,7 +1508,7 @@ function indexLexicalChangesForStream({
         await postgresLexicalIndexInsertManyWithClient(client, {
           connectorId,
           connectorInstanceId: resolvedConnectorInstanceId,
-          entries,
+          entries: postgresEntries,
           stream,
         });
         await postgresLexicalIndexPrunePageWithClient(client, {
@@ -1918,7 +1924,7 @@ async function backfillLexicalStream({
     stream,
   });
 
-  const newFingerprint = fingerprintSearchFields(declaredFields);
+  const newFingerprint = lexicalIndexFingerprint(declaredFields);
   // The reset generation is read before anything else the pass trusts (saved position,
   // newest version, pages), and every write below re-checks it under the instance lock.
   const resetEpoch = await readLexicalResetEpoch(connectorInstanceId);
@@ -2979,6 +2985,7 @@ async function buildSnapshot({
                 manifest.connector_instance_id,
             }
           : {}),
+        manifest,
         planEntries: planEntries as LexicalQueryPlanEntry[],
         q,
       }),
@@ -3044,7 +3051,7 @@ async function buildSnapshot({
  * Fold per-source FTS facts into the operation-level recall/count disclosure.
  *
  * `perConnectorResults` is one entry per searched source (binding), each:
- *   { hits, rankedCandidateCount, truncated, candidateWindowLimit }
+ *   { hits, rankedCandidateCount, truncated, candidateWindowLimit, indexComplete }
  * where `rankedCandidateCount` is the number of distinct records this source
  * contributed, `truncated` is true when at least one of the source's
  * (stream, field) SQL queries filled its backend's candidate window, and
@@ -3052,8 +3059,11 @@ async function buildSnapshot({
  * Postgres=effective outer clamp).
  *
  * Honesty rules:
- *   - If NO source truncated, the ranked set is the complete caller-visible
- *     match set: count is `exact`, recall is `all_matches` / complete.
+ *   - If NO source truncated and every searched index is complete, the ranked
+ *     set is the complete caller-visible match set: count is `exact`, recall is
+ *     `all_matches` / complete.
+ *   - If NO source truncated but an index is not complete, the count is a
+ *     `lower_bound` and recall is `unknown` / incomplete.
  *   - If ANY source truncated, the count is a `lower_bound` (more matches may
  *     exist beyond the window) and recall is `candidate_window` / incomplete.
  *   - Window facts (`ranked_candidate_count`, `candidate_window_limit`,
@@ -3073,6 +3083,22 @@ function computeSnapshotRecallMeta(perConnectorResults: LexicalSearchResult[]): 
   const truncatedResults = perConnectorResults.filter((r) => r.truncated);
   const truncatedSourceCount = truncatedResults.length;
   const anyTruncated = truncatedSourceCount > 0;
+
+  if (!(anyTruncated || perConnectorResults.every((r) => r.indexComplete))) {
+    // No window cut the matches, but an index that is still being built or
+    // repaired can lack some, so this is what was found, not all there is.
+    return {
+      count: rankedCandidateCount,
+      count_accuracy: "lower_bound",
+      recall: {
+        complete: false,
+        ranked_candidate_count: rankedCandidateCount,
+        ranking_scope: "unknown",
+        sources_searched_count: sourcesSearched,
+        truncated: false,
+      },
+    };
+  }
 
   if (!anyTruncated) {
     // Every searched source returned strictly fewer rows than the cap, so the
@@ -3137,21 +3163,60 @@ function computeSnapshotRecallMeta(perConnectorResults: LexicalSearchResult[]): 
 async function runFtsQueryForConnector({
   connectorId,
   connectorInstanceId,
+  manifest,
   planEntries,
   q,
   allowsSnippets,
 }: {
   connectorId: string;
   connectorInstanceId?: string | null;
+  manifest: LexicalManifest;
   planEntries: LexicalQueryPlanEntry[];
   q: string;
   allowsSnippets: boolean;
 }): Promise<LexicalSearchResult> {
   const resolvedConnectorInstanceId = resolveLexicalConnectorInstanceId(connectorId, connectorInstanceId);
+  // Read before the search: a rebuild that ends in between then only makes the answer more careful.
+  const gaps = await lexicalStreamGaps({ connectorInstanceId: resolvedConnectorInstanceId, manifest, planEntries });
   const branchArgs = { allowsSnippets, connectorId, planEntries, q, resolvedConnectorInstanceId };
-  return await (isPostgresStorageBackend()
-    ? runFtsQueryForConnectorPostgres(branchArgs)
+  const result = await (isPostgresStorageBackend()
+    ? runFtsQueryForConnectorPostgres({ ...branchArgs, gaps })
     : runFtsQueryForConnectorSqlite(branchArgs));
+  return { ...result, indexComplete: gaps.size === 0 };
+}
+
+/** The searched streams whose word index may not hold everything; see `postgresLexicalStreamGaps`. */
+async function lexicalStreamGaps({
+  connectorInstanceId,
+  manifest,
+  planEntries,
+}: {
+  connectorInstanceId: string;
+  manifest: LexicalManifest;
+  planEntries: readonly LexicalQueryPlanEntry[];
+}): Promise<Map<string, LexicalStreamGap>> {
+  const streams = planEntries.map((entry) => {
+    const declared = manifest.streams.find((candidate) => candidate.name === entry.streamName) as
+      | LexicalManifestStream
+      | undefined;
+    return {
+      fields: entry.searchableFields,
+      fingerprint: lexicalIndexFingerprint(declared?.query?.search?.lexical_fields ?? []),
+      stream: entry.streamName,
+    };
+  });
+  if (isPostgresStorageBackend()) {
+    return await postgresLexicalStreamGaps({ connectorInstanceId, streams });
+  }
+  const gaps = new Map<string, LexicalStreamGap>();
+  for (const { fingerprint, stream } of streams) {
+    const saved = getOne<LexicalMetaRow>(referenceQueries.searchMetaGetFingerprintByStream, [connectorInstanceId, stream]);
+    const rebuilding = saved !== undefined && saved !== null && saved.fields_fingerprint !== fingerprint;
+    if (rebuilding || isSearchIndexScopeUnproven({ connectorInstanceId, stream })) {
+      gaps.set(stream, { oldWords: false });
+    }
+  }
+  return gaps;
 }
 
 // Both FTS backends can return several field matches for a record. Keep the
@@ -3286,26 +3351,26 @@ async function queryPostgresFtsPlanEntry({
   connectorId,
   connectorInstanceId,
   entry,
+  oldWords,
   q,
-  candidateWindowLimit,
 }: {
   connectorId: string;
   connectorInstanceId: string;
   entry: LexicalQueryPlanEntry;
+  oldWords: boolean;
   q: string;
-  candidateWindowLimit: number;
 }): Promise<LexicalPostgresQueryResult | null> {
   const candidateRecordKeys = await resolvePostgresPlanEntryCandidateRecordKeys({ connectorInstanceId, entry });
   if (Array.isArray(candidateRecordKeys) && candidateRecordKeys.length === 0) {
     return null;
   }
-  const rows = await postgresLexicalSearch({
+  const { rows, windowFilled } = await postgresLexicalSearch({
     connectorId,
     connectorInstanceId,
     // Request the inner candidate-CTE size; `postgresLexicalSearch` clamps
-    // the returned rows to <=100, so `candidateWindowLimit` (the effective
-    // cap) is what bounds `rows.length`.
+    // the rows it ranks to <=100 (`postgresEffectiveCandidateWindowLimit`).
     limit: postgresLexicalCandidateLimit(),
+    oldWords,
     q,
     recordKeys: candidateRecordKeys,
     searchableFields: entry.searchableFields,
@@ -3315,7 +3380,7 @@ async function queryPostgresFtsPlanEntry({
     rows: Array.isArray(candidateRecordKeys)
       ? rows.filter((row) => candidateRecordKeys.includes(row.record_key))
       : rows,
-    truncated: rows.length >= candidateWindowLimit,
+    truncated: windowFilled,
   };
 }
 
@@ -3326,16 +3391,18 @@ async function queryPostgresFtsPlanEntry({
 async function runFtsQueryForConnectorPostgres({
   connectorId,
   resolvedConnectorInstanceId,
+  gaps,
   planEntries,
   q,
   allowsSnippets,
 }: {
   connectorId: string;
+  gaps: ReadonlyMap<string, LexicalStreamGap>;
   resolvedConnectorInstanceId: string;
   planEntries: LexicalQueryPlanEntry[];
   q: string;
   allowsSnippets: boolean;
-}): Promise<LexicalSearchResult> {
+}): Promise<Omit<LexicalSearchResult, "indexComplete">> {
   let truncated = false;
   const candidateWindowLimit = postgresEffectiveCandidateWindowLimit();
   const collapsed = new Map<string, LexicalCollapsedHit>();
@@ -3343,10 +3410,10 @@ async function runFtsQueryForConnectorPostgres({
     planEntries.map(async (entry) => ({
       entry,
       queryResult: await queryPostgresFtsPlanEntry({
-        candidateWindowLimit,
         connectorId,
         connectorInstanceId: resolvedConnectorInstanceId,
         entry,
+        oldWords: gaps.get(entry.streamName)?.oldWords ?? false,
         q,
       }),
     }))
@@ -3452,9 +3519,9 @@ function runFtsQueryForConnectorSqlite({
   planEntries: LexicalQueryPlanEntry[];
   q: string;
   allowsSnippets: boolean;
-}): LexicalSearchResult {
+}): Omit<LexicalSearchResult, "indexComplete"> {
   let truncated = false;
-  const ftsQuery = buildFtsUserTextQuery(q);
+  const ftsQuery = ftsUserTextQuery(q);
   const candidateWindowLimit = SQLITE_LEXICAL_CANDIDATE_WINDOW_LIMIT;
   // Build one query per stream-field plan entry, scoped to this connector
   // and the (stream, field) pair. This guarantees the index is only ever
@@ -3541,15 +3608,6 @@ function authoredTimestampFromRecordJson(recordJson: unknown): string | null {
     }
   }
   return null;
-}
-
-function buildFtsUserTextQuery(q: string): string {
-  const terms = String(q || "")
-    .trim()
-    .split(FTS_TERM_SEPARATOR)
-    .filter((term) => term.length > 0)
-    .map((term) => `"${term.replaceAll('"', '""')}"`);
-  return terms.length > 0 ? terms.join(" ") : '""';
 }
 
 function roundRobinMerge(perConnectorHits: LexicalHit[][]): LexicalHit[] {

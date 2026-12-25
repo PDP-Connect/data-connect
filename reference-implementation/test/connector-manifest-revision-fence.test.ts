@@ -27,6 +27,7 @@ import {
 } from "../server/records.ts";
 import { __setLexicalBackfillPhaseHookForTest, lexicalIndexBackfillForManifest } from "../server/search.ts";
 import { reconcileSearchIndexDirtyScope } from "../server/search-index-reconcile.ts";
+import { lexicalIndexFingerprint } from "../server/search-words.ts";
 import {
   configureSemanticBackend,
   encodeScopeKey,
@@ -177,7 +178,7 @@ async function assertStaleLexicalPageRejected(pauseAt = "before-instance-fence")
       : getDb()
           .prepare("SELECT fields_fingerprint FROM lexical_search_meta WHERE connector_instance_id=? AND stream=?")
           .get(connectorInstanceId, stream);
-    assert.equal(meta?.fields_fingerprint, '["title"]');
+    assert.equal(meta?.fields_fingerprint, lexicalIndexFingerprint(["title"]));
   } finally {
     resume.release();
     __setLexicalBackfillPhaseHookForTest(null);
@@ -871,7 +872,7 @@ async function assertLexicalCleanupCannotRemoveReintroducedStream(removed: boole
       : getDb()
           .prepare("SELECT fields_fingerprint FROM lexical_search_meta WHERE connector_instance_id=? AND stream=?")
           .get(connectorInstanceId, stream);
-    assert.equal(meta?.fields_fingerprint, '["title"]');
+    assert.equal(meta?.fields_fingerprint, lexicalIndexFingerprint(["title"]));
   } finally {
     resume.release();
     __setLexicalBackfillPhaseHookForTest(null);
@@ -966,7 +967,7 @@ async function assertLexicalOnlyLivePublicationFenced(): Promise<void> {
       : getDb()
           .prepare("SELECT fields_fingerprint FROM lexical_search_meta WHERE connector_instance_id=?")
           .get<{ fields_fingerprint: string }>(connectorInstanceId);
-    assert.equal(meta?.fields_fingerprint, '["title"]');
+    assert.equal(meta?.fields_fingerprint, lexicalIndexFingerprint(["title"]));
     assert.match(String(publicationError), MANIFEST_REVISION_CHANGED);
     assert.equal(await countDirtySearchIndexScopes(), 0);
   } finally {

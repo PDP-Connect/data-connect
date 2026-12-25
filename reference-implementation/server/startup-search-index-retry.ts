@@ -23,7 +23,11 @@ export function manifestDeclaresSemanticFields(manifest: { streams?: unknown }):
 }
 
 /** Startup-only caller effect: reconcile failures own their revision/backoff. */
-export async function queueStartupSearchIndexRetry(manifest: Manifest, generation: number): Promise<void> {
+export async function queueStartupSearchIndexRetry(
+  manifest: Manifest,
+  generation: number,
+  needsFullCheck = true
+): Promise<void> {
   assertCurrentStorageGeneration(generation);
   const connectorId = manifest.connector_id;
   const pin = manifest.storage_binding?.connector_instance_id || manifest.connector_instance_id;
@@ -39,6 +43,7 @@ export async function queueStartupSearchIndexRetry(manifest: Manifest, generatio
         connectorId,
         connectorInstanceId,
         generation,
+        needsFullCheck,
       });
     } catch (error) {
       failures.push(

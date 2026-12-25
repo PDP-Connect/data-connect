@@ -198,7 +198,7 @@ if (POSTGRES_URL) {
       ]
     );
 
-    const hits = await postgresLexicalSearch({
+    const { rows: hits } = await postgresLexicalSearch({
       connectorId: CONNECTOR_ID,
       connectorInstanceId: INSTANCE_ID,
       limit: 10,
