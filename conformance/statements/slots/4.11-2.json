@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "4.11-2",
+    "status": "not-used",
+    "reason": "Not signed: the suite decides this rule by a test, so a statement cannot close it.",
+    "evidenceMethod": "exchange",
+    "role": "resource-server",
+    "level": "must",
+    "coreLine": 589,
+    "coreText": "For an owner token, the target MUST fall within its subject, source, connection, and operation scope; no client grant is required or synthesized.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "4.11-2"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "DataConnect issues one kind of owner token, for everything one person has on this server: the function that issues it takes the person and no source, connection or operation (reference-implementation/server/auth.ts:16618-16622). Each owner read takes only connections of the person the token was issued to: active, paused and disconnected ones (reference-implementation/server/records.ts:9427-9457). A linked record is returned only from those connections, and no client grant is made for it. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

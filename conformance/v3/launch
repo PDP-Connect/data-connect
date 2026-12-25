@@ -10,6 +10,9 @@
 #   launch up [--config <json>]   boot the server, write $PDPP_ENV_FILE once ready, stay in the foreground
 #   launch down                   stop the server of $PDPP_STATE_DIR
 #   launch release                nothing left to remove after down; exits 0
+#   launch fault <name> [--arg <value>]                        change the stored state of the stopped server
+#   launch fault --change <change> --grant <id> [--selector <value>]
+#                                 stop the running server, change one stored grant, start it again on the same state
 #
 # The suite sets PDPP_STATE_DIR, PDPP_ENV_FILE and one port per listener (PDPP_LISTEN_AS, PDPP_LISTEN_RS).
 # `up` loads no records: the suite seeds its own through the declaration and ingest routes. The server runs in the
@@ -105,14 +108,77 @@ PY
 verb="${1:-}"
 [ $# -gt 0 ] && shift
 config='{}'
+fault=""
+fault_args=()
+change=""
+grant=""
+clock_mode=""
+clock_seconds=""
+if [ "$verb" = fault ] && [ $# -gt 0 ] && [ "$1" != --change ]; then fault="$1"; shift; fi
 while [ $# -gt 0 ]; do
   case "$1" in
   --config) config="${2:?--config needs a value}"; shift 2 ;;
+  --arg | --selector) fault_args+=("${2?$1 needs a value}"); shift 2 ;;
+  --change) change="${2:?--change needs a value}"; shift 2 ;;
+  --grant) grant="${2:?--grant needs a value}"; shift 2 ;;
+  --advance) clock_mode=advance; clock_seconds="${2:?--advance needs seconds}"; shift 2 ;;
+  --set-back) clock_mode=set-back; clock_seconds="${2:?--set-back needs seconds}"; shift 2 ;;
   *) die "unknown option $1" ;;
   esac
 done
 
+# The library that moves the wall clock of one process (Debian and Ubuntu package libfaketime).
+faketime_library() {
+  local file
+  for file in /usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1 /usr/lib/aarch64-linux-gnu/faketime/libfaketime.so.1 "${HOME:-/nonexistent}/.local/lib/faketime/libfaketime.so.1"; do
+    [ -f "$file" ] && { printf '%s' "$file"; return 0; }
+  done
+  return 1
+}
+# Stops the running server, runs the given command while it is down, and waits until `up` has started it again.
+# `up` stays in the foreground and owns the server. While `hold` exists it waits for the change instead of ending (it
+# writes `held` when it does, so `hold` is not removed before `up` has seen it), then starts the server again, issues a
+# new bearer for the owner and writes `resumed`.
+while_stopped() {
+  ACTIVE="$PDPP_STATE_DIR/active-server"
+  { IFS= read -r pid && IFS= read -r stamp && IFS= read -r state; } < "$ACTIVE/identity" || die "no server is running"
+  rm -f -- "$ACTIVE/resumed" "$ACTIVE/held"
+  : > "$ACTIVE/hold"
+  trap 'rm -f -- "$ACTIVE/hold"' EXIT
+  stop_instance "$pid" "$stamp" "$state"
+  local status=0 said deadline
+  said="$("$@")" || status=$?
+  deadline=$((SECONDS + 100))
+  until [ -f "$ACTIVE/held" ]; do
+    [ "$SECONDS" -lt "$deadline" ] || die "the launcher that owns the server did not see it stop"
+    sleep 0.1
+  done
+  rm -f -- "$ACTIVE/hold"
+  until [ -f "$ACTIVE/resumed" ]; do
+    [ -d "$ACTIVE" ] || die "the launcher that owns the server ended after the change"
+    [ "$SECONDS" -lt "$deadline" ] || die "the server did not come back after the change"
+    sleep 0.2
+  done
+  [ "$status" = 0 ] || exit "$status"
+  [ -z "$said" ] || printf '%s\n' "$said"
+}
+
 case "$verb" in
+clock)
+  : "${PDPP_STATE_DIR:?the suite sets PDPP_STATE_DIR}"
+  [ -n "$clock_mode" ] || die "clock needs --advance or --set-back"
+  { [[ "$clock_seconds" =~ ^[0-9]+$ ]] && [ "$clock_seconds" -gt 0 ]; } || die "clock takes a whole number of seconds above 0"
+  faketime_library > /dev/null || not_offered "verb clock (no libfaketime on this host)"
+  # Moves add up until `up` runs again; only the wall clock moves, never the clock that measures durations.
+  move_clock() {
+    local offset
+    offset="$(cat -- "$PDPP_STATE_DIR/clock-offset" 2> /dev/null || echo 0)"
+    if [ "$clock_mode" = advance ]; then offset=$((offset + clock_seconds)); else offset=$((offset - clock_seconds)); fi
+    printf '%s' "$offset" > "$PDPP_STATE_DIR/clock-offset"
+  }
+  while_stopped move_clock
+  exit 0
+  ;;
 prepare)
   [ -f "$RI/server/index.ts" ] || die "no reference-implementation/server/index.ts under $REPO"
   [ -d "$REPO/node_modules" ] || die "the repository is not installed; run: pnpm install --frozen-lockfile"
@@ -133,23 +199,121 @@ down)
   stop_instance "$pid" "$stamp" "$state"
   exit 0
   ;;
+fault)
+  : "${PDPP_STATE_DIR:?the suite sets PDPP_STATE_DIR}"
+  state_fault() { node "$HERE/hooks/state-fault.mjs" "$@"; }
+  serving_instance() {
+    { IFS= read -r pid && IFS= read -r stamp; } < "$PDPP_STATE_DIR/active-server/identity" || die "no server is running"
+    [ "$(process_start "$pid")" = "$stamp" ] || die "the server that is named does not run"
+    printf 'pid %s started %s\n' "$pid" "$stamp"
+  }
+  if [ -z "$change" ]; then
+    [ -n "$fault" ] || die "fault needs a name"
+    if [ "$fault" = serving-instance ]; then
+      serving_instance
+      exit 0
+    fi
+    if [ "$fault" = wall-clock-offset ]; then
+      # A wall clock the fault sets stays set at every later start, until it is set to 0; `up` does not clear it.
+      faketime_library > /dev/null || not_offered "fault wall-clock-offset (no libfaketime on this host)"
+      [[ "${fault_args[0]:-}" =~ ^-?[0-9]+$ ]] || die "wall-clock-offset needs --arg <whole seconds>"
+      printf '%s' "${fault_args[0]}" > "$PDPP_STATE_DIR/wall-clock-offset"
+      exit 0
+    fi
+    if [ "$fault" = child-write-arm ] || [ "$fault" = child-write-observe ]; then
+      serving="$(serving_instance)"
+      state_fault "$fault" "$PDPP_STATE_DIR/instance/data" "${fault_args[0]:-}" "$serving"
+      exit
+    fi
+    if [ "$fault" = outbound-mark ] || [ "$fault" = outbound-since ]; then
+      [ -f "$PDPP_STATE_DIR/outbound-connects.trace" ] || not_offered "fault $fault (the instance was not started with traceConnects)"
+      python3 -I - "$fault" "$PDPP_STATE_DIR/outbound-connects.trace" "${fault_args[0]:-0}" <<'PY'
+import json, re, sys
+name, path, arg = sys.argv[1:4]
+lines = open(path, errors="replace").read().split("\n")
+if name == "outbound-mark":
+    print(len(lines) - 1)
+    sys.exit()
+pattern = re.compile(r"connect\(\d+, \{sa_family=AF_(INET6?), sin6?_port=htons\((\d+)\)[^}]*?(?:inet_addr\(\"([^\"]+)\"\)|inet_pton\(AF_INET6, \"([^\"]+)\")")
+found = []
+for line in lines[int(arg):]:
+    hit = pattern.search(line)
+    if hit:
+        found.append({"family": "inet6" if hit.group(1) == "INET6" else "inet", "address": hit.group(3) or hit.group(4) or "", "port": int(hit.group(2))})
+print(json.dumps(found))
+PY
+      exit 0
+    fi
+    if [ "$fault" = outbound-open ]; then
+      [ -f "$PDPP_STATE_DIR/outbound-connects.trace" ] || not_offered "fault $fault (the instance was not started with traceConnects)"
+      serving_instance > /dev/null
+      IFS= read -r pid < "$PDPP_STATE_DIR/active-server/identity"
+      python3 -I "$HERE/hooks/open-connections.py" "$pid"
+      exit
+    fi
+    if [ "$fault" = operator-receipt ]; then
+      node "$HERE/hooks/operator-receipt.mjs" "$PDPP_STATE_DIR/instance/server.log" "${fault_args[0]:-}"
+      exit
+    fi
+    if [ "$fault" = declaration-fetch ]; then
+      # A separate download from a registry the hook starts; the running instance is not touched.
+      cd "$RI" && TMPDIR="$PDPP_STATE_DIR" node --import tsx "$HERE/hooks/declaration-retrieval.mjs" "${fault_args[0]:-}"
+      exit
+    fi
+    state_fault --offers "$fault" || not_offered "fault $fault"
+    if [[ "$fault" = evidence-write-* || "$fault" = record-store-* || "$fault" = history-store-* ]]; then
+      serving_instance > /dev/null
+      state_fault "$fault" "$PDPP_STATE_DIR/instance/data"
+      exit
+    fi
+    if [ "$fault" != history-devices ]; then
+      exec 9>"$PDPP_STATE_DIR/launcher.lock"
+      flock -w 10 9 || die "the server still runs on this state"
+    fi
+    state_fault "$fault" "$PDPP_STATE_DIR/instance/data" ${fault_args[@]+"${fault_args[@]}"} 9>&-
+    exit
+  fi
+  state="$PDPP_STATE_DIR/instance"
+  while_stopped state_fault --change "$change" "$state/data" "$grant" ${fault_args[@]+"${fault_args[@]}"}
+  exit 0
+  ;;
 up) ;;
 *) not_offered "verb ${verb:-<none>}" ;;
 esac
 
 : "${PDPP_STATE_DIR:?the suite sets PDPP_STATE_DIR}"
 : "${PDPP_ENV_FILE:?the suite sets PDPP_ENV_FILE}"
-unknown="$(CONFIG="$config" python3 -I -c '
-import json, os
+# Builds: durable needs nothing, because every boot keeps its store under $PDPP_STATE_DIR. lifetimes sets how long an
+# access token works (PDPP_ACCESS_TOKEN_LIFETIME_SECONDS and PDPP_ONE_TIME_ACCESS_SECONDS, 5 to 600); the server has no setting for another lifetime.
+# secondOwner invites a second person to the same server and signs them in, as the People page does.
+# It is on unless a configuration turns it off: a grant of another person is part of the ordinary recovery checks.
+# traceConnects runs the server under strace, which records every connect call it makes from outside its process; the
+# faults outbound-mark and outbound-since read that record.
+applied="$(CONFIG="$config" python3 -I -c '
+import json, os, sys
 c = json.loads(os.environ["CONFIG"] or "{}")
 if not isinstance(c, dict):
     raise SystemExit("configuration must be an object")
-unsupported = [k for k, v in c.items() if k != "durable" and v]
-if "durable" in c and not isinstance(c["durable"], bool):
-    unsupported.append("durable")
-print(",".join(sorted(unsupported)))')"
-[ -z "$unknown" ] || not_offered "configuration $unknown (the server has no setting for it)"
-
+unsupported = [k for k, v in c.items() if k not in ("durable", "lifetimes", "secondOwner", "traceConnects") and v]
+unsupported += [k for k in ("durable", "secondOwner", "traceConnects") if k in c and not isinstance(c[k], bool)]
+lifetimes = c.get("lifetimes") or {}
+unsupported += ["lifetimes." + k for k in lifetimes if k != "accessToken"]
+token = lifetimes.get("accessToken")
+if token is not None and not (isinstance(token, int) and 5 <= token <= 600):
+    unsupported.append("lifetimes.accessToken")
+print("unknown:" + ",".join(sorted(unsupported)) if unsupported
+      else "token:%s:%s" % ("" if token is None else token, ("second" if c.get("secondOwner", True) else "") + ("+trace" if c.get("traceConnects") else "")))')"
+case "$applied" in
+unknown:*) not_offered "configuration ${applied#unknown:} (the server has no setting for it)" ;;
+token:*)
+  applied="${applied#token:}"
+  ACCESS_TOKEN_SECONDS="${applied%:*}"
+  SECOND_OWNER="${applied#*:}"
+  TRACE_CONNECTS=""
+  case "$SECOND_OWNER" in *+trace) TRACE_CONNECTS=1; SECOND_OWNER="${SECOND_OWNER%+trace}" ;; esac
+  ;;
+*) die "the configuration could not be read" ;;
+esac
 
 product_commit > /dev/null
 python3 -I -c 'import os, signal; assert hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal")' || die "a Linux pidfd-capable Python is required"
@@ -166,8 +330,9 @@ STATE="$STATE_ROOT/instance"
 exec 9>"$STATE_ROOT/launcher.lock"
 flock -n 9 || die "another instance owns this state directory"
 mkdir -p -- "$ACTIVE" "$STATE/data"
-rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity"
+rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity" "$ACTIVE/hold" "$ACTIVE/held" "$ACTIVE/resumed"
 JAR=""
+SECOND_JAR=""
 ENV_TMP=""
 child_stamp=""
 pid=""
@@ -182,8 +347,9 @@ cleanup_instance() {
     wait "$pid" 2>/dev/null || true
   fi
   [ -z "$JAR" ] || rm -f -- "$JAR"
+  [ -z "$SECOND_JAR" ] || rm -f -- "$SECOND_JAR"
   [ -z "$ENV_TMP" ] || rm -f -- "$ENV_TMP"
-  rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity"
+  rm -f -- "$ACTIVE/identity.tmp" "$ACTIVE/identity" "$ACTIVE/hold" "$ACTIVE/held" "$ACTIVE/resumed"
   rmdir -- "$ACTIVE"
   exit "$status"
 }
@@ -195,40 +361,69 @@ OWNER_PASSWORD="$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32)
 # The credential a resource server presents to POST /introspect. Both halves are new on every start.
 RS_CLIENT_ID="conformance-rs-$(python3 -I -c 'import secrets; print(secrets.token_hex(8))')"
 RS_CLIENT_SECRET="$(python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))')"
+# The id the server keeps the first owner under. This launcher chooses it, so the suite never learns it from an answer.
+OWNER_SUBJECT="owner_local"
 AS="http://127.0.0.1:$AS_PORT"
 RS="http://127.0.0.1:$RS_PORT"
 JAR="$STATE/owner.cookies"
+[ -s "$STATE/credential.key" ] || python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))' > "$STATE/credential.key"
 
 cd -- "$RI"
 # The pre-registered client must exist before the server opens the store: this boot's callback listener is its redirect.
 PDPP_DATA_DIR="$STATE/data" node --import tsx "$HERE/clients.ts" "$STATE/data/pdpp.sqlite" \
   "http://127.0.0.1:$(port CALLBACK)/callback" >> "$STATE/server.log" 2>&1 < /dev/null ||
   die "the pre-registered client could not be stored; private log withheld"
-env -i PATH="$PATH" HOME="$STATE" \
-  PDPP_DATA_DIR="$STATE/data" PDPP_DB_PATH="$STATE/data/pdpp.sqlite" \
-  AS_PORT="$AS_PORT" RS_PORT="$RS_PORT" PDPP_BIND_HOST=127.0.0.1 \
-  AS_PUBLIC_URL="$AS" RS_PUBLIC_URL="$RS" \
-  PDPP_OWNER_PASSWORD="$OWNER_PASSWORD" \
-  PDPP_RS_INTROSPECTION_CLIENT_ID="$RS_CLIENT_ID" PDPP_RS_INTROSPECTION_CLIENT_SECRET="$RS_CLIENT_SECRET" \
-  PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 PDPP_SEMANTIC_EMBEDDING_BACKEND=local \
-  node --import tsx server/index.ts >> "$STATE/server.log" 2>&1 < /dev/null &
-pid=$!
-child_stamp="$(process_start "$pid")"
-printf '%s\n' "$pid" "$child_stamp" "$STATE" > "$ACTIVE/identity.tmp"
-mv -- "$ACTIVE/identity.tmp" "$ACTIVE/identity"
-
-ready=false
-deadline=$((SECONDS + 120))
-while [ "$SECONDS" -lt "$deadline" ]; do
-  kill -0 "$pid" 2>/dev/null || die "the server exited during start; private log withheld"
-  if curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$AS/.well-known/oauth-authorization-server" &&
-     curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$RS/.well-known/oauth-protected-resource"; then
-    ready=true
-    break
+TRACE=()
+rm -f -- "$PDPP_STATE_DIR/outbound-connects.trace"
+if [ -n "$TRACE_CONNECTS" ]; then
+  command -v strace > /dev/null || not_offered "configuration traceConnects (no strace on this host)"
+  # strace is the parent, so the kernel lets it trace the server; --kill-on-exit ends the server whenever strace ends.
+  TRACE=(strace -f -qq --kill-on-exit -e trace=connect -o "$PDPP_STATE_DIR/outbound-connects.trace")
+fi
+rm -f -- "$PDPP_STATE_DIR/clock-offset"
+start_server() {
+  local offset set_back moved=() sign=""
+  offset="$(cat -- "$PDPP_STATE_DIR/clock-offset" 2> /dev/null || echo 0)"
+  set_back="$(cat -- "$PDPP_STATE_DIR/wall-clock-offset" 2> /dev/null || echo 0)"
+  offset=$((offset + set_back - ${FIRST_BOOT_SET_BACK:-0}))
+  if [ "$offset" != 0 ]; then
+    if [ "$offset" -gt 0 ]; then sign=+; fi
+    moved=(env "LD_PRELOAD=$(faketime_library)" "FAKETIME=$sign${offset}s" FAKETIME_DONT_FAKE_MONOTONIC=1)
   fi
-  sleep 0.5
-done
-[ "$ready" = true ] || die "both discovery documents did not answer before the startup deadline; private log withheld"
+  env -i PATH="$PATH" HOME="$STATE" \
+    PDPP_DATA_DIR="$STATE/data" PDPP_DB_PATH="$STATE/data/pdpp.sqlite" \
+    AS_PORT="$AS_PORT" RS_PORT="$RS_PORT" PDPP_BIND_HOST=127.0.0.1 \
+    AS_PUBLIC_URL="$AS" RS_PUBLIC_URL="$RS" \
+    PDPP_OWNER_PASSWORD="$OWNER_PASSWORD" PDPP_OWNER_SUBJECT_ID="$OWNER_SUBJECT" \
+    PDPP_RS_INTROSPECTION_CLIENT_ID="$RS_CLIENT_ID" PDPP_RS_INTROSPECTION_CLIENT_SECRET="$RS_CLIENT_SECRET" \
+    PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE="$STATE/credential.key" \
+    PDPP_ACCESS_TOKEN_LIFETIME_SECONDS="$ACCESS_TOKEN_SECONDS" \
+    PDPP_ONE_TIME_ACCESS_SECONDS="$ACCESS_TOKEN_SECONDS" \
+    PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 PDPP_SEMANTIC_EMBEDDING_BACKEND=local \
+    ${TRACE[@]+"${TRACE[@]}"} ${moved[@]+"${moved[@]}"} node --import tsx server/index.ts >> "$STATE/server.log" 2>&1 < /dev/null &
+  pid=$!
+  child_stamp="$(process_start "$pid")"
+  printf '%s\n' "$pid" "$child_stamp" "$STATE" > "$ACTIVE/identity.tmp"
+  mv -- "$ACTIVE/identity.tmp" "$ACTIVE/identity"
+
+  ready=false
+  deadline=$((SECONDS + 120))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    kill -0 "$pid" 2>/dev/null || die "the server exited during start; private log withheld"
+    if curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$AS/.well-known/oauth-authorization-server" &&
+       curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "$RS/.well-known/oauth-protected-resource"; then
+      ready=true
+      break
+    fi
+    sleep 0.5
+  done
+  [ "$ready" = true ] || die "both discovery documents did not answer before the startup deadline; private log withheld"
+}
+# The first boot of a state runs two hours back, so the sync made then has ended in an hour that is over. The server
+# starts again at the real time before the suite sees it.
+FIRST_BOOT_SET_BACK=0
+if [ ! -s "$STATE/connections.json" ] && faketime_library > /dev/null; then FIRST_BOOT_SET_BACK=7200; fi
+start_server
 
 csrf_of() { python3 -I -c 'import re,sys; m=re.search(r"name=\"_csrf\" value=\"([^\"]+)\"", sys.stdin.read()); print(m.group(1) if m else "")'; }
 json_of() { python3 -I -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
@@ -247,39 +442,135 @@ if not (metadata.get("resource") == sys.argv[1] and sys.argv[2] in metadata.get(
 ' "$RS" "$AS")" || die "resource server metadata was not JSON"
 [ -z "$rs_mismatch" ] || die "the resource server advertised identities other than its suite listeners: $rs_mismatch"
 
-# The owner's bearer, through the deployed owner-agent entry: sign in with the password, register a public client,
-# ask for a device code, approve it as the signed-in owner, redeem it.
-page="$(curl_ -c "$JAR" -b "$JAR" "$AS/owner/login?method=password")" || die "GET /owner/login failed"
-csrf="$(printf '%s' "$page" | csrf_of)"
-[ -n "$csrf" ] || die "the sign-in page carried no _csrf field"
-code="$(curl --disable --noproxy '*' -sS -o /dev/null -w '%{http_code}' -c "$JAR" -b "$JAR" -X POST "$AS/owner/login" \
-  --data-urlencode "password=$OWNER_PASSWORD" --data-urlencode "_csrf=$csrf" --data-urlencode "return_to=/device")"
-case "$code" in 2* | 30*) ;; *) die "POST /owner/login answered $code" ;; esac
-grep -q pdpp_owner_session "$JAR" || die "the sign-in set no owner session cookie"
-client="$(curl_ -X POST "$AS/oauth/register" -H 'Content-Type: application/json' \
-  --data '{"client_name":"pdpp-conformance-owner-agent","redirect_uris":["http://127.0.0.1/pdpp-conformance-owner-agent"],"token_endpoint_auth_method":"none"}' | json_of client_id)" ||
-  die "public client registration failed"
-device="$(curl_ -X POST "$AS/oauth/device_authorization" --data-urlencode "client_id=$client")" || die "device authorization failed"
-user_code="$(printf '%s' "$device" | json_of user_code)"
-device_code="$(printf '%s' "$device" | json_of device_code)"
-page="$(curl_ -c "$JAR" -b "$JAR" "$AS/device?user_code=$user_code")" || die "GET /device failed"
-csrf="$(printf '%s' "$page" | csrf_of)"
-[ -n "$csrf" ] || die "the device page carried no _csrf field"
-code="$(curl --disable --noproxy '*' -sS -o /dev/null -w '%{http_code}' -c "$JAR" -b "$JAR" -X POST "$AS/device/approve" \
-  --data-urlencode "user_code=$user_code" --data-urlencode "_csrf=$csrf")"
-case "$code" in 2* | 30*) ;; *) die "POST /device/approve answered $code" ;; esac
-OWNER_TOKEN="$(curl_ -X POST "$AS/oauth/token" --data-urlencode "client_id=$client" --data-urlencode "device_code=$device_code" \
-  --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:device_code' | json_of access_token)" || die "owner token redemption failed"
+# An owner's bearer, through the deployed owner-agent entry: the signed-in owner of cookie jar $1 approves a device code
+# of a public client, and the client redeems it. The request for the code
+# carries the owner's session, because a server with two people binds a code to the person who asked for it.
+owner_bearer() {
+  local jar="$1" client device user_code device_code page csrf code
+  client="$(curl_ -X POST "$AS/oauth/register" -H 'Content-Type: application/json' \
+    --data '{"client_name":"pdpp-conformance-owner-agent","redirect_uris":["http://127.0.0.1/pdpp-conformance-owner-agent"],"token_endpoint_auth_method":"none"}' | json_of client_id)" ||
+    die "public client registration failed"
+  device="$(curl_ -b "$jar" -X POST "$AS/oauth/device_authorization" --data-urlencode "client_id=$client")" ||
+    die "device authorization failed"
+  user_code="$(printf '%s' "$device" | json_of user_code)"
+  device_code="$(printf '%s' "$device" | json_of device_code)"
+  page="$(curl_ -c "$jar" -b "$jar" "$AS/device?user_code=$user_code")" || die "GET /device failed"
+  csrf="$(printf '%s' "$page" | csrf_of)"
+  [ -n "$csrf" ] || die "the device page carried no _csrf field"
+  code="$(curl --disable --noproxy '*' -sS -o /dev/null -w '%{http_code}' -c "$jar" -b "$jar" -X POST "$AS/device/approve" \
+    --data-urlencode "user_code=$user_code" --data-urlencode "_csrf=$csrf")"
+  case "$code" in 2* | 30*) ;; *) die "POST /device/approve answered $code" ;; esac
+  curl_ -X POST "$AS/oauth/token" --data-urlencode "client_id=$client" --data-urlencode "device_code=$device_code" \
+    --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:device_code' | json_of access_token ||
+    die "owner token redemption failed"
+}
+# The signed-in browser session the owner's own pages and controls take. It lasts longer than any run.
+session_of() { awk '$6 == "pdpp_owner_session" { print $7 }' "$1"; }
+
+# Signs the first owner in with the password and leaves the session in cookie jar $JAR.
+sign_in_owner() {
+  local page csrf code
+  page="$(curl_ -c "$JAR" -b "$JAR" "$AS/owner/login?method=password")" || die "GET /owner/login failed"
+  csrf="$(printf '%s' "$page" | csrf_of)"
+  [ -n "$csrf" ] || die "the sign-in page carried no _csrf field"
+  code="$(curl --disable --noproxy '*' -sS -o /dev/null -w '%{http_code}' -c "$JAR" -b "$JAR" -X POST "$AS/owner/login" \
+    --data-urlencode "signInName=first" --data-urlencode "password=$OWNER_PASSWORD" --data-urlencode "_csrf=$csrf" --data-urlencode "return_to=/device")"
+  case "$code" in 2* | 30*) ;; *) die "POST /owner/login answered $code" ;; esac
+}
+sign_in_owner
+OWNER_SESSION="$(session_of "$JAR")"
+[ -n "$OWNER_SESSION" ] || die "the sign-in set no owner session cookie"
+OWNER_TOKEN="$(owner_bearer "$JAR")" || die "no bearer for the owner"
+# The connections stay the same when the suite starts this state again.
+if [ ! -s "$STATE/connections.json" ]; then
+  AS="$AS" RS="$RS" OWNER_SESSION="$OWNER_SESSION" OWNER_TOKEN="$OWNER_TOKEN" node "$HERE/hooks/connections.mjs" > "$STATE/connections.tmp" ||
+    die "the suite's connections could not be added"
+  if [ "$FIRST_BOOT_SET_BACK" != 0 ]; then
+    AS="$AS" RS="$RS" OWNER_SESSION="$OWNER_SESSION" node "$HERE/hooks/first-sync.mjs" "$STATE/first-sync" \
+      "$(json_of FIXTURE_CONNECTION < "$STATE/connections.tmp")" || die "the first sync could not be made"
+    stop_instance "$pid" "$child_stamp" "$STATE" "$$"
+    wait "$pid" 2> /dev/null || true
+    FIRST_BOOT_SET_BACK=0
+    start_server
+    sign_in_owner
+    OWNER_SESSION="$(session_of "$JAR")"
+    OWNER_TOKEN="$(owner_bearer "$JAR")" || die "no bearer for the owner"
+  fi
+  mv -- "$STATE/connections.tmp" "$STATE/connections.json"
+fi
+
+# The second person joins as people do: the first owner names themselves, makes an invitation, and the second person
+# accepts it with a password of their own. Accepting signs them in.
+SECOND_OWNER_SESSION=""
+SECOND_OWNER_TOKEN=""
+if [ -n "$SECOND_OWNER" ]; then
+  SECOND_JAR="$STATE/second-owner.cookies"
+  # Keep the generated fixture password inside the private throwaway state, not the env receipt.
+  local_password_file="$STATE/second-owner.fixture-password"
+  [ ! -L "$local_password_file" ] || die "unsafe second owner fixture state"
+  if [ -s "$local_password_file" ]; then
+    page="$(curl_ -c "$SECOND_JAR" -b "$SECOND_JAR" "$AS/owner/login?method=password")" || die "GET /owner/login for second fixture owner failed"
+    csrf="$(printf '%s' "$page" | csrf_of)"
+    [ -n "$csrf" ] || die "the second fixture owner sign-in carried no _csrf field"
+    code="$(curl --disable --noproxy '*' -sS -o /dev/null -w '%{http_code}' -c "$SECOND_JAR" -b "$SECOND_JAR" -X POST "$AS/owner/login" \
+      --data-urlencode "signInName=second" --data-urlencode "password@$local_password_file" \
+      --data-urlencode "_csrf=$csrf" --data-urlencode "return_to=/device")"
+    case "$code" in 2* | 30*) ;; *) die "POST /owner/login for second fixture owner answered $code" ;; esac
+  else
+  json_post() { curl_ -c "$1" -b "$1" -X POST "$AS$2" -H 'Content-Type: application/json' --data "$3"; }
+  json_post "$JAR" /owner/people/first-invite '{"signInName":"first","name":"First Owner"}' > /dev/null ||
+    die "the first owner could not start inviting"
+  invite="$(json_post "$JAR" /owner/people/invites '{"name":"Second Owner"}' | json_of link)" || die "no invitation was made"
+  accepted="$(INVITE="${invite#*#token=}" python3 -I -c '
+import json, os, secrets
+print(json.dumps({"token": os.environ["INVITE"], "signInName": "second", "password": secrets.token_urlsafe(32)}))')"
+    # Write the same synthetic password used by invitation acceptance; never print it.
+    printf '%s' "$accepted" | python3 -I -c 'import json,sys; sys.stdout.write(json.load(sys.stdin)["password"])' > "$local_password_file.tmp"
+    json_post "$SECOND_JAR" /owner/invite/accept "$accepted" > /dev/null || die "the invitation was not accepted"
+    mv -- "$local_password_file.tmp" "$local_password_file"
+  fi
+  SECOND_OWNER_SESSION="$(session_of "$SECOND_JAR")"
+  [ -n "$SECOND_OWNER_SESSION" ] || die "accepting the invitation set no owner session cookie"
+  SECOND_OWNER_TOKEN="$(owner_bearer "$SECOND_JAR")" || die "no bearer for the second owner"
+  # Keep this separate from the first owner cache and environment contract.
+  if [ ! -s "$STATE/second-owner-connection.json" ]; then
+    AS="$AS" RS="$RS" OWNER_SESSION="$SECOND_OWNER_SESSION" OWNER_TOKEN="$SECOND_OWNER_TOKEN" node "$HERE/hooks/connections.mjs" --second-owner > "$STATE/second-owner-connection.tmp" ||
+      die "the second owner fixture connection could not be added"
+    mv -- "$STATE/second-owner-connection.tmp" "$STATE/second-owner-connection.json"
+  fi
+  rm -f -- "$SECOND_JAR"
+fi
 rm -f -- "$JAR"
 
 # The env file holds only launcher.envNames in the assembled parameters (contract section 6.4).
-ENV_TMP="$(mktemp -- "$PDPP_ENV_FILE.XXXXXXXX")"
-OWNER_TOKEN="$OWNER_TOKEN" OWNER_PASSWORD="$OWNER_PASSWORD" \
-  RS_CLIENT_ID="$RS_CLIENT_ID" RS_CLIENT_SECRET="$RS_CLIENT_SECRET" python3 -I -c '
-import json, os
-print(json.dumps({n: os.environ[n] for n in ("OWNER_TOKEN", "OWNER_PASSWORD", "RS_CLIENT_ID", "RS_CLIENT_SECRET")}))' > "$ENV_TMP"
-chmod 600 -- "$ENV_TMP"
-mv -- "$ENV_TMP" "$PDPP_ENV_FILE"
+write_env() {
+  local ENV_TMP
+  ENV_TMP="$(mktemp -- "$PDPP_ENV_FILE.XXXXXXXX")"
+  OWNER_TOKEN="$OWNER_TOKEN" OWNER_PASSWORD="$OWNER_PASSWORD" OWNER_SESSION="$OWNER_SESSION" \
+    OWNER_SUBJECT="$OWNER_SUBJECT" SECOND_OWNER_TOKEN="$SECOND_OWNER_TOKEN" SECOND_OWNER_SESSION="$SECOND_OWNER_SESSION" \
+    RS_CLIENT_ID="$RS_CLIENT_ID" RS_CLIENT_SECRET="$RS_CLIENT_SECRET" python3 -I -c '
+import json, os, sys
+names = ["OWNER_TOKEN", "OWNER_PASSWORD", "OWNER_SESSION", "OWNER_SUBJECT", "RS_CLIENT_ID", "RS_CLIENT_SECRET"]
+names += [n for n in ("SECOND_OWNER_TOKEN", "SECOND_OWNER_SESSION") if os.environ[n]]
+connections = {k: v for path in sys.argv[1:] for k, v in json.load(open(path)).items()}
+print(json.dumps({**{n: os.environ[n] for n in names}, **connections}))' "$STATE/connections.json" ${SECOND_OWNER:+"$STATE/second-owner-connection.json"} > "$ENV_TMP"
+  chmod 600 -- "$ENV_TMP"
+  mv -- "$ENV_TMP" "$PDPP_ENV_FILE"
+}
+write_env
 
-wait "$pid" || true
-die "the server (PID $pid) stopped"
+while true; do
+  wait "$pid" || true
+  [ -f "$ACTIVE/hold" ] || die "the server (PID $pid) stopped"
+  # `launch fault --change` stopped it: the same server starts again once the stored grant is changed.
+  : > "$ACTIVE/held"
+  while [ -f "$ACTIVE/hold" ]; do sleep 0.2; done
+  rm -f -- "$ACTIVE/held"
+  start_server
+  # Every start issues a new bearer for the owner (identities.owner.renewedAtStart); the session and the rest stay.
+  sign_in_owner
+  OWNER_TOKEN="$(owner_bearer "$JAR")" || die "no bearer for the owner after the change"
+  rm -f -- "$JAR"
+  write_env
+  : > "$ACTIVE/resumed"
+done

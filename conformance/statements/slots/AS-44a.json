@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "AS-44a",
+    "status": "not-used",
+    "reason": "Not signed: the suite decides this rule by a test, so a statement cannot close it.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2560,
+    "coreText": "Meets [Lifecycle durability](#lifecycle-durability): records terminal events before acknowledging them, in a history that no restore or failover through a path its mechanism detects can make an enforcement point treat as current while it omits an acknowledged terminal event.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-44a"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "An ending or deletion request is saved before it is confirmed, with SQLite (reference-implementation/server/auth.ts:16997-17020; reference-implementation/server/index.ts:5206) and with PostgreSQL (reference-implementation/server/auth.ts:17030-17031). DataConnect declares no restore path as detected (reference-implementation/server/access-history-durability.ts:6-25), so there is no detected path on which a history without an acknowledged event could be treated as current. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

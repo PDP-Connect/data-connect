@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "AS-56b",
+    "status": "not-used",
+    "reason": "Not signed: the suite decides this rule by a test, so a statement cannot close it.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2572,
+    "coreText": "Distinguishes parties acting for the client.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-56b"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The final review wording distinguishes independent recipients from parties acting for the client by excepting only \"services working on its behalf\" from the ban on passing data to \"anyone else\" (reference-implementation/vendor/display/src/identity/approval-words.ts:740-743). The same wording is used on the single-source and several-source final review pages through the shared final held-data renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:3562-3566) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3213-3218). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

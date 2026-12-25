@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.21-21b",
+    "status": "not-used",
+    "reason": "Not signed: the suite decides this rule by a test, so a statement cannot close it.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1739,
+    "coreText": "The AS MAY rate-limit the operation with HTTP 429, but MUST admit at least one query per grant per retry interval from each client.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.21-21b"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The query of ended access has no rate limit, and it never answers 429 (reference-implementation/server/routes/as-grant-lifecycle.ts:69-97). When the server cannot answer for the moment it sends 503 with `Retry-After`. So no client is held back from asking about any of its grants. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

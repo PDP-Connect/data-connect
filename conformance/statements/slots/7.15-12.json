@@ -1,0 +1,27 @@
+{
+  "_slot": {
+    "recordId": "7.15-12",
+    "status": "reading",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1576,
+    "coreText": "For `delete`, it MUST show the statements that [Erasure](#erasure) requires.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.15-12"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The delete choice says what the request covers and which copies may remain; that the app learns of it only when it gets an answer from this server; that it tries at least once a day while it runs, that a try is not a received request, and that there is no maximum delay (reference-implementation/vendor/display/src/identity/approval-words.ts:828-840). It also says that the app must stop using the data as soon as it can after it receives the request and delete it within 30 days, or sooner if its retention limit ends first; that apps that follow the PDPP rules must do this, and that it is not proof that the data is gone; and what the app may do if this server never answers again (reference-implementation/vendor/display/src/identity/approval-words.ts:866-895). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>",
+  "readings": [
+    "096f4915b69ecfb4e45f36fcd9b870319bdd5c44ef495b7f501876f73420997e",
+    "1832f8069528f627da485098afa4c299bfaa27f25aca47e74c03206d681d2433"
+  ]
+}

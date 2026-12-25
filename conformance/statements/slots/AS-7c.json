@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "AS-7c",
+    "status": "not-used",
+    "reason": "Not signed: the suite decides this rule by a test, so a statement cannot close it.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2520,
+    "coreText": "If `client_claims` are rendered during final review, binds the normalized exact claims into the immutable final approval artifact and review revision, and preserves that binding in retained consent evidence, without adding them to the resolved grant or RS enforcement.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-7c"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The app's commitments are taken word for word, without entries that are blank or not text, and stored in the approval record before its digest is made, for one source and for each of several sources (reference-implementation/server/auth.ts:5380-5388; reference-implementation/server/auth.ts:5515-5532; reference-implementation/server/auth.ts:5652-5670). The kept evidence repeats them with the app's name, or with its ID when it gave no name (reference-implementation/server/grant-consent-evidence.ts:60-69). They are not part of the grant that is made, and the code of the data routes does not read them (reference-implementation/server/core-source-authorization.ts:833-858; reference-implementation/server/auth.ts:10208-10225). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

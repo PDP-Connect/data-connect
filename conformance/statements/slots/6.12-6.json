@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.12-6",
+    "status": "held",
+    "reason": "Not signed: the text does not yet hold for approving an assistant or signing in from another device.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1220,
+    "coreText": "The AS MUST perform that step within the authenticated owner's review interaction.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.12-6"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "When a request cannot be met for a reason only the owner may know, the server keeps it with the reason (reference-implementation/server/auth.ts:8843-8900). The reason is shown on the review page, which needs the owner's signed-in session (reference-implementation/server/routes/as-consent.ts:985-1001). The accounts that fit are looked up with that person's ID, for one source (reference-implementation/server/auth.ts:10891-10901) and for each of several sources (reference-implementation/server/auth.ts:10103-10110). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

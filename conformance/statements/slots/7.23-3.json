@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "7.23-3",
+    "status": "not-used",
+    "reason": "Not signed: the suite decides this rule by a test, so a statement cannot close it.",
+    "evidenceMethod": "isolated-control",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1816,
+    "coreText": "The AS MUST record each terminal event durably before it acknowledges the event to the owner or to a client.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.23-3"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "An ended access and a deletion request are saved in one database transaction before the server confirms them (reference-implementation/server/auth.ts:16997-17020). With SQLite, a request that changes something is answered only after the saved change has been flushed to the disk (reference-implementation/server/index.ts:5206). With PostgreSQL, the answer is sent after the transaction has been committed. If saving fails, the request gets an error and no confirmation. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}
