@@ -39,6 +39,7 @@ import { assertConnectorManifestStreamSubsetWithClient } from "./connector-manif
 import { assertManifestReadAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { semanticScopeByteBounds } from "./postgres-semantic-key-index.ts";
 import { utcSpelling, utcSpellingSql } from "./sort-instant.ts";
+import { markRecordDerivedRepairPendingPostgres } from "./stores/record-derived-repair-store.ts";
 import {
   type BulkChunkBudget,
   isPostgresStorageBackend,
@@ -812,9 +813,10 @@ function manifestConnectorId(manifest: ConnectorManifest | null | undefined): st
 
 /**
  * Repair manifest-derived cursor values without entering the ingest writer
- * fence. The update is set-based and derives its value from each row's
- * current JSON payload, so a manifest refresh can restore the canonical sort
- * key while retrieval-index maintenance is intentionally disabled.
+ * fence. Only a stream that holds a wrong value is repaired, page by page, so
+ * no statement locks a whole stream. A manifest refresh can so restore the
+ * canonical sort key while retrieval-index maintenance is intentionally
+ * disabled.
  */
 export async function postgresBackfillRecordCursorValuesForManifest(
   manifest: ConnectorManifest
@@ -830,23 +832,39 @@ export async function postgresBackfillRecordCursorValuesForManifest(
   const streamFacts = manifest.streams
     .map((manifestStream) => ({
       cursorField: nonEmptyJsonField(manifestStream?.cursor_field),
+      definition: recordDerivedColumnsStream(manifestStream),
       stream: typeof manifestStream?.name === "string" ? manifestStream.name : null,
     }))
-    .filter((facts): facts is { cursorField: string; stream: string } => Boolean(facts.stream && facts.cursorField));
+    .filter((facts): facts is typeof facts & { cursorField: string; stream: string } =>
+      Boolean(facts.stream && facts.cursorField)
+    );
 
-  const derived = utcSpellingSql("(record_json ->> $3)");
-  const updated = await streamFacts.reduce(async (previous, { stream, cursorField }) => {
+  const updated = await streamFacts.reduce(async (previous, { definition, stream, cursorField }) => {
     const total = await previous;
-    const result = await postgresQuery(
-      `UPDATE records
-          SET cursor_value = ${derived}
+    // Reading takes no lock on the rows, and finds nothing in the usual case.
+    const wrong = await postgresQuery(
+      `SELECT DISTINCT connector_instance_id
+         FROM records
         WHERE connector_id = $1
           AND stream = $2
           AND deleted = FALSE
-          AND cursor_value IS DISTINCT FROM ${derived}`,
+          AND cursor_value IS DISTINCT FROM ${utcSpellingSql("(record_json ->> $3)")}`,
       [connectorId, stream, cursorField]
     );
-    return total + Number(result.rowCount || 0);
+    return wrong.rows.reduce(async (streamPrevious, { connector_instance_id: connectorInstanceId }) => {
+      const streamTotal = await streamPrevious;
+      const scope = { connectorId, connectorInstanceId: String(connectorInstanceId), stream };
+      try {
+        const budget: BulkChunkBudget = { chunkSize: RECORD_DERIVED_REPAIR_PAGE };
+        return streamTotal + (await repairRecordDerivedColumnsStream({ ...scope, budget, manifest, manifestStream: definition }));
+      } catch {
+        // A sync holds the records, or the database is slow: the background repair does it, and tries again if it must.
+        await withPostgresTransaction((client) =>
+          markRecordDerivedRepairPendingPostgres(client, scope, new Date().toISOString())
+        );
+        return streamTotal;
+      }
+    }, Promise.resolve(total));
   }, Promise.resolve(0));
   return { updated };
 }
@@ -971,6 +989,28 @@ export async function postgresRepairRecordDerivedColumnsPage(input: {
   };
 }
 
+/** `postgresRepairRecordDerivedColumnsPage` for one stream of one connection, from its first record to its last. */
+async function repairRecordDerivedColumnsStream(input: {
+  readonly budget: BulkChunkBudget;
+  readonly connectorId: string;
+  readonly connectorInstanceId: string;
+  readonly manifest: ConnectorManifest;
+  readonly manifestStream: ManifestStream;
+  readonly stream: string;
+}): Promise<number> {
+  const manifest = input.manifest as unknown as Record<string, unknown>;
+  let afterRecordKey: string | null = null;
+  let updated = 0;
+  for (;;) {
+    const page = await postgresRepairRecordDerivedColumnsPage({ ...input, afterRecordKey, manifest });
+    updated += page.updated;
+    if (page.done) {
+      return updated;
+    }
+    afterRecordKey = page.lastRecordKey;
+  }
+}
+
 export async function postgresBackfillRecordSortPositionsForManifest(
   manifest: ConnectorManifest
 ): Promise<{ updated: number }> {
@@ -1005,26 +1045,15 @@ export async function postgresBackfillRecordSortPositionsForManifest(
     [connectorId, streamFacts.map(({ stream }) => stream)]
   );
   const repairBudget: BulkChunkBudget = { chunkSize: RECORD_DERIVED_REPAIR_PAGE };
-  const backfillStream = async (connectorInstanceId: string, facts: (typeof streamFacts)[number]): Promise<number> => {
-    let afterRecordKey: string | null = null;
-    let updated = 0;
-    for (;;) {
-      const page = await postgresRepairRecordDerivedColumnsPage({
-        afterRecordKey,
-        budget: repairBudget,
-        connectorId,
-        connectorInstanceId,
-        manifest: manifest as unknown as Record<string, unknown>,
-        manifestStream: manifestStreamFromFacts(facts),
-        stream: facts.stream,
-      });
-      updated += page.updated;
-      if (page.done) {
-        return updated;
-      }
-      afterRecordKey = page.lastRecordKey;
-    }
-  };
+  const backfillStream = (connectorInstanceId: string, facts: (typeof streamFacts)[number]): Promise<number> =>
+    repairRecordDerivedColumnsStream({
+      budget: repairBudget,
+      connectorId,
+      connectorInstanceId,
+      manifest,
+      manifestStream: manifestStreamFromFacts(facts),
+      stream: facts.stream,
+    });
   const updated = await instances.rows.reduce(async (previous, { connector_instance_id: connectorInstanceId }) => {
     const total = await previous;
     if (!connectorInstanceId) {

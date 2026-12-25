@@ -26,7 +26,7 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { systemScope } from "../server/person-scope.ts";
 import { postgresBackfillRecordCursorValuesForManifest } from "../server/postgres-records.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { queueOffsetSortValueRepairs, runRecordDerivedRepairRound } from "../server/record-derived-repair.ts";
 import { ingestRecord, queryRecords } from "../server/records.ts";
 import { sortInstant, utcSpelling, utcSpellingSql } from "../server/sort-instant.ts";
@@ -375,6 +375,44 @@ const POSTGRES_CASES: Array<[string, Case]> = [
       await postgresQuery("UPDATE records SET cursor_value = NULL WHERE record_key LIKE 'o%'");
       await postgresBackfillRecordCursorValuesForManifest(manifest as never);
       await assertOffsetOrder(read);
+    },
+  ],
+  [
+    "dated: a refresh repairs a long stream in pages, and leaves records that a sync holds to the background repair",
+    async (store) => {
+      const read = await seedConnection(store, DATED, OFFSET_ROWS);
+      const manifest = manifestFor(`null-cursor-pagination-${caseCounter}`);
+      const instanceId = `cin_null_cursor_pagination_${caseCounter}`;
+      await postgresQuery(
+        `INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, semantic_time, version, primary_key_text)
+         SELECT connector_id, connector_instance_id, stream, 'a' || lpad(n::text, 4, '0'),
+                jsonb_build_object('id', 'a' || lpad(n::text, 4, '0'), 'updated_at', '2026-03-01T09:00:00-08:00'),
+                emitted_at, semantic_time, 100 + n, 'a' || lpad(n::text, 4, '0')
+           FROM records, generate_series(1, 600) AS n WHERE connector_instance_id = $1 AND record_key = 'o1'`,
+        [instanceId]
+      );
+      await postgresQuery("UPDATE records SET cursor_value = record_json ->> 'updated_at' WHERE connector_instance_id = $1", [instanceId]);
+      const wrong = async () => {
+        const { rows } = await postgresQuery<{ n: string }>(
+          "SELECT count(*) AS n FROM records WHERE connector_instance_id = $1 AND cursor_value LIKE '%-08:00'",
+          [instanceId]
+        );
+        return Number(rows[0]?.n);
+      };
+      assert.equal(await wrong(), 602);
+      const sync = await getPostgresPool().connect();
+      try {
+        await sync.query("BEGIN");
+        await sync.query("SELECT 1 FROM records WHERE connector_instance_id = $1 AND record_key = 'o5' FOR UPDATE", [instanceId]);
+        await postgresBackfillRecordCursorValuesForManifest(manifest as never);
+        assert.equal(await wrong(), 90, "512 records are repaired beside the one that the sync holds");
+      } finally {
+        await sync.query("ROLLBACK");
+        sync.release();
+      }
+      const { completed, failed } = await runRecordDerivedRepairRound(systemScope("test busy sort values"));
+      assert.deepEqual([completed, failed, await wrong()], [1, 0, 0]);
+      assert.equal((await read({ limit: 1, order: "desc" })).data[0]?.id, "o5");
     },
   ],
   [
