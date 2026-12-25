@@ -32,6 +32,7 @@ import { createTraceContext, emitSpineEvent, type SpineTraceContext } from "../.
 import { isSignInPageUnexpected, SIGN_IN_PAGE_UNEXPECTED } from "../../lib/sync-cause.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../../server/connector-run-config.ts";
 import type { SchedulerRunHistoryRecord } from "../../server/stores/scheduler-store.ts";
+import { shouldFanoutAssistanceProgress } from "../../server/web-push-notifications.ts";
 import type { ConnectorEnvironmentBinding } from "../connector-child-environment.ts";
 import { type LaunchAuthority, runConnector } from "../index.ts";
 import {
@@ -47,6 +48,7 @@ import type {
   RefreshOwnerToken,
   ConnectorSchedule,
   GetStateHandler,
+  AssistanceHandler,
   InteractionHandler,
   IsManagedConnectorHandler,
   RegisterRunCancellationHandler,
@@ -122,6 +124,7 @@ export interface RunExecutorDeps {
    */
   logger?: RunBaseLogger;
   maxRunWallClockMs: number;
+  onAssistance?: AssistanceHandler;
   onInteraction: InteractionHandler;
   /** Test-only completion signal for the durable local-only phase event. */
   onLocalOnlyPhaseLatchedForTest?: () => void;
@@ -863,6 +866,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     isManagedConnector,
     logger: baseLogger = NOOP_RUN_BASE_LOGGER,
     maxRunWallClockMs,
+    onAssistance,
     onInteraction,
     onConnectorSpawnedForTest,
     onRunComplete,
@@ -1988,8 +1992,17 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       ...(ingestRetrySleepForTest ? { ingestRetrySleep: ingestRetrySleepForTest } : {}),
       manifest,
       onInteraction: wrappedInteraction,
-      onProgress: () => {
-        // no-op; progress is driven by the runtime's own logging.
+      onProgress: (message) => {
+        // Everything else is stored by the runtime itself.
+        if (shouldFanoutAssistanceProgress(message as Record<string, unknown> | undefined)) {
+          onAssistance?.({
+            ...(message as Record<string, unknown>),
+            connector_display_name: displayNameForScheduledConnector(manifest, connectorId),
+            connector_id: connectorId,
+            connector_instance_id: connectorInstanceId,
+            run_id: currentRunIdBox.value,
+          });
+        }
       },
       onStarted: (run) => {
         currentRunIdBox.value = typeof run?.run_id === "string" ? run.run_id : null;

@@ -30,6 +30,7 @@ import type {
   UnresolvedAttentionEvidence,
 } from "../runtime/scheduler.ts";
 import { createScheduler } from "../runtime/scheduler.ts";
+import type { AssistanceHandler, ScheduledAssistance } from "../runtime/scheduler-domain-types.ts";
 import { SOURCE_PRESSURE_GAP_REASONS } from "../runtime/scheduler-source-pressure-cooldown.ts";
 import { getConnectorManifest } from "./auth.ts";
 import { buildConnectionScopedRunEnvResolver } from "./connection-scoped-run-env.ts";
@@ -49,6 +50,7 @@ import type { StaticSecretCredentialStore } from "./stores/static-secret-run-cre
 import {
   buildSchedulerPushText,
   createWebPushSubscriptionStore,
+  fanoutAssistanceWebPush,
   fanoutEscalationWebPush,
   fanoutPendingInteractionWebPush,
   resolveWebPushConfig,
@@ -483,6 +485,61 @@ export function createEscalationDelivery({
       logger.warn?.(`[scheduler] §10-F escalation push failed for ${connectorId} (${reason}): ${message}`);
     }
     return undefined;
+  };
+}
+
+/**
+ * Sends the notice of a scheduled run that asks for a step in another app, as the run controller does for a run a person
+ * starts. Both scheduler wirings install it.
+ */
+export function createAssistanceDelivery({
+  logger,
+  ownerSubjectId,
+  resolveRecipients,
+  webPushConfig,
+  webPushSubscriptionStore,
+}: Omit<EscalationDeliveryDeps, "controller" | "project">): AssistanceHandler {
+  async function deliver(assistance: ScheduledAssistance): Promise<void> {
+    const { connector_id: connectorId, connector_instance_id: connectorInstanceId, run_id: runId } = assistance;
+    if (!runId) {
+      return;
+    }
+    const target = resolveRecipients
+      ? await resolveRecipients(connectorId, connectorInstanceId)
+      : { ownerSubjectId: ownerSubjectId as string | null, recipients: [ownerSubjectId as string] };
+    const requestId = assistance.assistance_request_id;
+    const attentionStore = getDefaultConnectorAttentionStore();
+    const recordOutcome =
+      target.ownerSubjectId && typeof requestId === "string"
+        ? async ({ state, reason }: { state: string; reason?: string | null }) => {
+            await attentionStore.recordNotificationOutcomeById?.({
+              attentionId: attentionIdFor(connectorInstanceId, runId, requestId),
+              now: new Date().toISOString(),
+              outcome: state,
+              reason: reason || null,
+            });
+          }
+        : null;
+    await Promise.all(
+      target.recipients.map((recipient) =>
+        fanoutAssistanceWebPush({
+          assistance,
+          config: webPushConfig,
+          connectorDisplayName: target.ownerSubjectId ? assistance.connector_display_name : connectorId,
+          log: logger,
+          ownerSubjectId: recipient,
+          recordOutcome,
+          runId,
+          store: webPushSubscriptionStore,
+        })
+      )
+    );
+  }
+  return (assistance) => {
+    deliver(assistance).catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      logger.warn?.(`[scheduler] web push for a request of run ${assistance.run_id} failed: ${message}`);
+    });
   };
 }
 
@@ -937,6 +994,7 @@ export function createReferenceSchedulerManager({
       // announcedBlockedClass) and once when a run ends and leaves its source
       // waiting for a person. Errors are swallowed
       // so a push delivery failure never crashes the scheduler loop.
+      onAssistance: createAssistanceDelivery({ logger, ownerSubjectId, webPushConfig, webPushSubscriptionStore }),
       onHumanRequiredStateEscalation: createEscalationDelivery({
         controller: controller as unknown as EscalationController,
         logger,

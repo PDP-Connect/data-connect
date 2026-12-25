@@ -6,7 +6,7 @@
  *
  * Encapsulates the pre-launch gate sequence that `executeRun` runs before
  * dispatching a connector. The cascade order is the invariant:
- *   already running → durable attention → automation policy → readiness → source hold.
+ *   already running → missing key → durable attention → automation policy → readiness → source hold.
  *
  * Extracted from `createScheduler` in scheduler.ts as a narrow factory so
  * the gate logic can be read and tested without owning the full scheduler closure.
@@ -53,6 +53,10 @@ export interface PreRunGateDeps {
   readinessChecker: SchedulerReadinessChecker;
   recordAndNotify: (record: RunRecord) => RunRecord;
   runtime: PreRunGateRuntimeState;
+  /** Tells the person that the source waits for them. It handles its own failure. */
+  tellPerson: (connectorId: string, connectorInstanceId: string) => void;
+  /** Whether the source's newest stored entry is already the skip that `buildNeedsHumanSkip` makes. */
+  wasToldBefore: (connectorInstanceId: string) => Promise<boolean>;
 }
 
 // ─── Gate decision type ──────────────────────────────────────────────────────
@@ -142,6 +146,8 @@ function buildUnresolvedAttentionSkip(
   };
 }
 
+export const NEEDS_HUMAN_SKIP_ERROR = "needs_human_attention: automatic run skipped until owner provides input";
+
 function buildNeedsHumanSkip(connectorId: string, connectorInstanceId?: string): RunRecord {
   return {
     attempt: 0,
@@ -149,7 +155,7 @@ function buildNeedsHumanSkip(connectorId: string, connectorInstanceId?: string):
     completedAt: nowIso(),
     connectorId,
     connectorInstanceId: connectorInstanceId ?? null,
-    error: "needs_human_attention: automatic run skipped until owner provides input",
+    error: NEEDS_HUMAN_SKIP_ERROR,
     knownGaps: [],
     recordsEmitted: 0,
     source: buildScheduledRunSource(connectorId),
@@ -205,6 +211,7 @@ export interface PreRunGate {
     key: string,
     policy: ReturnType<typeof projectRunAutomationPolicy>
   ) => GateDecision;
+  gateMissingKey: (connectorId: string, connectorInstanceId: string, key: string) => Promise<GateDecision>;
   gateSourceHold: (connectorId: string, connectorInstanceId: string, key: string) => Promise<GateDecision>;
   probeUnresolvedAttention: (
     connectorId: string,
@@ -226,6 +233,8 @@ export function createPreRunGate(deps: PreRunGateDeps): PreRunGate {
     readinessChecker,
     runtime,
     recordAndNotify,
+    tellPerson,
+    wasToldBefore,
   } = deps;
 
   async function probeUnresolvedAttention(
@@ -322,16 +331,49 @@ export function createPreRunGate(deps: PreRunGateDeps): PreRunGate {
     }
   }
 
+  /**
+   * Records once why the schedule went quiet. A hold that a run led to raised its push when that run ended. A key goes
+   * bad without a run, so that push is raised here; the stored skip keeps a restart from raising it again.
+   */
+  async function waitForPerson(
+    hold: SourceHold & { readonly start: "person" },
+    connectorId: string,
+    connectorInstanceId: string,
+    key: string
+  ): Promise<GateDecision> {
+    if (runtime.notifiedNeedsHumanSkips.has(key)) {
+      return SILENT;
+    }
+    const keyMissing = hold.reason === "key_missing";
+    if (keyMissing && (await wasToldBefore(connectorInstanceId))) {
+      return {
+        commit: () => {
+          runtime.notifiedNeedsHumanSkips.add(key);
+        },
+        kind: "silent",
+      };
+    }
+    return skipWith(() => {
+      runtime.notifiedNeedsHumanSkips.add(key);
+      if (keyMissing) {
+        tellPerson(connectorId, connectorInstanceId);
+      }
+      return recordAndNotify(buildNeedsHumanSkip(connectorId, connectorInstanceId));
+    });
+  }
+
+  /** Comes before the attention gate, which also stops a source without a good key but tells nobody. */
+  async function gateMissingKey(connectorId: string, connectorInstanceId: string, key: string): Promise<GateDecision> {
+    const hold = await readSourceHold(connectorId, connectorInstanceId);
+    return hold.start === "person" && hold.reason === "key_missing"
+      ? waitForPerson(hold, connectorId, connectorInstanceId, key)
+      : PROCEED;
+  }
+
   async function gateSourceHold(connectorId: string, connectorInstanceId: string, key: string): Promise<GateDecision> {
     const hold = await readSourceHold(connectorId, connectorInstanceId);
     if (hold.start === "person") {
-      // The run that led here raised the push when it ended, so this only records why the schedule went quiet.
-      return runtime.notifiedNeedsHumanSkips.has(key)
-        ? SILENT
-        : skipWith(() => {
-            runtime.notifiedNeedsHumanSkips.add(key);
-            return recordAndNotify(buildNeedsHumanSkip(connectorId, connectorInstanceId));
-          });
+      return waitForPerson(hold, connectorId, connectorInstanceId, key);
     }
     if (hold.start === "later" || (hold.marked && (await hasMarkedRunInProgress(connectorInstanceId)))) {
       return SILENT;
@@ -397,6 +439,7 @@ export function createPreRunGate(deps: PreRunGateDeps): PreRunGate {
     };
 
     const ended =
+      stage(await gateMissingKey(connectorId, connectorInstanceId, key)) ??
       stage(await gateAttention(connectorId, connectorInstanceId, key)) ??
       stage(gateAutomationPolicy(connectorId, connectorInstanceId, key, automationPolicy)) ??
       stage(await decideNotReady(schedule));
@@ -407,6 +450,7 @@ export function createPreRunGate(deps: PreRunGateDeps): PreRunGate {
     decideNotReady,
     gateAttention,
     gateAutomationPolicy,
+    gateMissingKey,
     gateSourceHold,
     probeUnresolvedAttention,
     runAutomaticPreflight,

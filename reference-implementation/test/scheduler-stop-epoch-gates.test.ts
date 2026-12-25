@@ -201,6 +201,7 @@ function gateHarness(
     attention?: UnresolvedAttentionEvidence | null;
     hold?: SourceHold;
     readiness?: SchedulerReadinessResult;
+    toldBefore?: boolean;
   } = {}
 ) {
   const runtime: PreRunGateRuntimeState = {
@@ -209,6 +210,7 @@ function gateHarness(
     notifiedNotReadySkips: new Map(),
   };
   const records: RunRecord[] = [];
+  const told: string[] = [];
   const gate = createPreRunGate({
     getSourceHold: async () => inputs.hold ?? { marked: false, start: "now" },
     hasMarkedRunInProgress: async () => false,
@@ -220,8 +222,12 @@ function gateHarness(
       return record;
     },
     runtime,
+    tellPerson: (_connectorId, connectorInstanceId) => {
+      told.push(connectorInstanceId);
+    },
+    wasToldBefore: async () => inputs.toldBefore === true,
   });
-  return { gate, records, runtime };
+  return { gate, records, runtime, told };
 }
 
 function expectEnding(decision: GateDecision, kind: EndingGateDecision["kind"]): EndingGateDecision {
@@ -259,6 +265,8 @@ const blockedPolicy = projectRunAutomationPolicy({
   triggerKind: "scheduled",
 });
 
+const MISSING_KEY: SourceHold = { crashes: 0, reason: "key_missing", runId: null, start: "person" };
+
 const HOLDING_CASES: readonly HoldingCase[] = [
   {
     decide: (h) => h.gate.gateAttention(CONNECTOR_ID, INSTANCE_ID, KEY),
@@ -287,7 +295,26 @@ const HOLDING_CASES: readonly HoldingCase[] = [
     name: "source hold",
     silentAfter: true,
   },
+  {
+    decide: (h) => h.gate.gateMissingKey(CONNECTOR_ID, INSTANCE_ID, KEY),
+    inputs: { hold: MISSING_KEY },
+    marks: (h) => h.runtime.notifiedNeedsHumanSkips.size,
+    name: "missing key",
+    silentAfter: true,
+  },
 ];
+
+test("a key that went bad tells the person when its skip is committed, and not again after a restart", async () => {
+  const first = gateHarness({ hold: MISSING_KEY });
+  expectSkip(await first.gate.gateMissingKey(CONNECTOR_ID, INSTANCE_ID, KEY)).commit();
+  assert.deepEqual(first.told, [INSTANCE_ID]);
+  const restarted = gateHarness({ hold: MISSING_KEY, toldBefore: true });
+  expectEnding(await restarted.gate.gateMissingKey(CONNECTOR_ID, INSTANCE_ID, KEY), "silent").commit?.();
+  assert.deepEqual([restarted.told, restarted.records], [[], []]);
+  const waits = gateHarness({ hold: WAITS_FOR_PERSON });
+  expectSkip(await waits.gate.gateSourceHold(CONNECTOR_ID, INSTANCE_ID, KEY)).commit();
+  assert.deepEqual(waits.told, [], "the run that led to this hold told the person when it ended");
+});
 
 for (const holding of HOLDING_CASES) {
   test(`a ${holding.name} decision holds its record and announce-once mark until it is committed`, async () => {
@@ -659,6 +686,8 @@ test("a gate evaluation abandoned before it resolved cannot reset the announce-o
       return record;
     },
     runtime,
+    tellPerson: () => undefined,
+    wasToldBefore: async () => false,
   });
   const schedule = buildConnectorSchedule(UNUSED_CONNECTOR);
 

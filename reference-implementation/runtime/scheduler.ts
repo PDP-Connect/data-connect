@@ -32,7 +32,7 @@ import { SOURCE_HISTORY_ROWS } from "./scheduler-backoff.ts";
 import { createDispatchGovernor } from "./scheduler/dispatch-governor.ts";
 import { admitAutomaticStart, bindDispatchEscalation, type DispatchTicket } from "./scheduler/admission.ts";
 import { createEscalationLedger } from "./scheduler/escalation-ledger.ts";
-import { createPreRunGate, type EndingGateDecision } from "./scheduler/pre-run-gate.ts";
+import { createPreRunGate, type EndingGateDecision, NEEDS_HUMAN_SKIP_ERROR } from "./scheduler/pre-run-gate.ts";
 import { createRunExecutor } from "./scheduler/run-executor.ts";
 import { resolveNonNegativeMsOrInfinity } from "./scheduler-config.ts";
 import type { TerminalReason } from "./scheduler-retry-classifier.ts";
@@ -418,6 +418,9 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     rsUrl = process.env.RS_URL || "http://localhost:7663",
     referenceBaseUrl = null,
     onInteraction,
+    onAssistance = () => {
+      // no-op
+    },
     onHumanRequiredStateEscalation = () => {
       // no-op: §10-F escalation is optional; existing callers unaffected
     },
@@ -521,7 +524,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
         console.error(`[scheduler] failed to persist run history for ${record.connectorId}: ${message}`);
         logRunHistoryPersistFailure(record, message);
       });
-      historyWrites = Promise.all([historyWrites, write]);
+      historyWrites = historyWrites.then(() => write);
     }
     onRunComplete(record);
     return record;
@@ -617,6 +620,11 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     readinessChecker,
     recordAndNotify,
     runtime,
+    tellPerson: (connectorId, connectorInstanceId) => void tellPerson(connectorId, connectorInstanceId),
+    wasToldBefore: async (connectorInstanceId) => {
+      const newest = await schedulerStore?.getLatestSettledRunHistoryForProductByConnectionId?.(connectorInstanceId);
+      return newest?.status === "skipped" && newest.error === NEEDS_HUMAN_SKIP_ERROR;
+    },
   });
 
   // The sources whose request for a person was already pushed while the run asked it.
@@ -637,6 +645,10 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     onInteraction: (interaction) => {
       pushedRequests.add(String((interaction as { connector_instance_id?: unknown }).connector_instance_id));
       return onInteraction(interaction);
+    },
+    onAssistance: (assistance) => {
+      pushedRequests.add(assistance.connector_instance_id);
+      onAssistance(assistance);
     },
     ...(onConnectorSpawnedForTest ? { onConnectorSpawnedForTest } : {}),
     ...(retryBackoffForTest ? { retryBackoffForTest } : {}),
@@ -722,6 +734,27 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     };
   }
 
+  const scheduleIsOn = async (connectorInstanceId: string): Promise<boolean> =>
+    !readSchedule || (await readSchedule(connectorInstanceId))?.enabled === true;
+
+  async function tellPerson(connectorId: string, connectorInstanceId: string): Promise<void> {
+    try {
+      await onHumanRequiredStateEscalation({
+        connectorId,
+        connectorInstanceId,
+        reason: "needs_attention",
+        shouldDeliver: () => scheduleIsOn(connectorInstanceId),
+      });
+    } catch (err) {
+      logTellFailure(connectorId, err);
+    }
+  }
+
+  function logTellFailure(connectorId: string, err: unknown): void {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`[scheduler] could not tell the person that ${connectorId} waits for them: ${message}`);
+  }
+
   // Tells the person once, when an automatic run ends and leaves its source waiting for them. A request the run already
   // pushed when it asked is not told again; a browser-surface run pushes its own requests in the controller.
   async function tellPersonIfHeld(schedule: ConnectorSchedule, key: string): Promise<void> {
@@ -733,15 +766,17 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       if (hold.start !== "person" || (hold.reason === "asked" && requestPushed)) {
         return;
       }
-      await onHumanRequiredStateEscalation({
-        connectorId,
-        connectorInstanceId: key,
-        reason: "needs_attention",
-        shouldDeliver: async () => !readSchedule || (await readSchedule(key))?.enabled === true,
-      });
+      if (hold.reason === "key_missing") {
+        // The same single notice as for a key that went bad without a run.
+        const decision = await preRunGate.gateMissingKey(connectorId, key, key);
+        if (decision.kind !== "proceed" && (await scheduleIsOn(key))) {
+          decision.commit?.();
+        }
+        return;
+      }
+      await tellPerson(connectorId, key);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`[scheduler] could not tell the person that ${connectorId} waits for them: ${message}`);
+      logTellFailure(connectorId, err);
     }
   }
 

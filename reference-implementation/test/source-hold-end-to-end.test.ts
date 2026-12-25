@@ -96,9 +96,10 @@ test("closing DataConnect during a sync five times is no crash: the sync starts 
   assert.equal(source.pushes(), 0);
 });
 
-for (const [what, turn, managedBrowser] of [
-  ["a code", "ask-and-hang", true],
-  ["an approval in another app", "ask-elsewhere-and-hang", false],
+// The run controller sends the notice of a source in a managed browser, and not through the store that counts here.
+for (const [what, turn, managedBrowser, notices] of [
+  ["a code", "ask-and-hang", true, 0],
+  ["an approval in another app", "ask-elsewhere-and-hang", false, 1],
 ] as const) {
   test(`a source that asked for ${what} when DataConnect restarted asks once and waits for the person`, async (t) => {
     const source = await install(t, `asks-${turn}`, { 1: turn }, undefined, { managedBrowser, posture: "otp_likely" });
@@ -106,7 +107,7 @@ for (const [what, turn, managedBrowser] of [
     await runs(source, source, 1);
     await until("the open request", () => (managedBrowser ? source.asked.length === 1 : source.assistance() === 1));
     await new Promise((resolve) => setTimeout(resolve, 100));
-    const asked = source.pushes();
+    assert.equal(source.pushes(), notices, "the notice comes while the source is asking");
     for (let restarts = 0; restarts < 2; restarts += 1) {
       await source.restart({ closing });
       await source.quietFor(2 * DAY, DAY);
@@ -114,12 +115,47 @@ for (const [what, turn, managedBrowser] of [
       assert.deepEqual(hold, { crashes: 0, reason: "asked_cut", start: "person" });
       assert.equal(human_attention_needed, true);
     }
-    assert.equal(source.pushes(), asked, "no second notice");
+    assert.equal(source.pushes(), notices, "no second notice");
 
     await source.sync();
     await until("the person's sync", () => source.runs().at(-1) === "succeeded");
     assert.equal((await source.schedule()).hold, null);
     await source.runsAfter(DAY);
+  });
+}
+
+test("a source that asked for an approval in another app and got no answer tells the person once", async (t) => {
+  const source = await install(t, "asks-elsewhere-unanswered", { 1: "ask-elsewhere-and-hang" }, undefined, { posture: "otp_likely" });
+  await source.resume();
+  await until("the open request", () => source.assistance() === 1);
+  source.endHung();
+  await until("the end of the sync", () => source.settledRuns() >= 1);
+  await source.quietFor(2 * DAY, DAY);
+  assert.equal((await source.schedule()).hold?.reason, "asked");
+  assert.equal(source.pushes(), 1);
+});
+
+for (const how of ["refused", "revoked"] as const) {
+  test(`a saved key that is ${how} while nothing is syncing tells the person once, also after a restart`, async (t) => {
+    const source = await install(t, `key-${how}`, {}, undefined, { savedKey: true });
+    await source.pause();
+    await source.saveKey();
+    await source.connect();
+    t.mock.timers.tick(MIN);
+    await source.loseKey(how);
+    await source.quietFor(2 * DAY, DAY);
+    assert.deepEqual((await source.schedule()).hold, { crashes: 0, reason: "key_missing", start: "person" });
+    assert.equal(source.pushes(), 1);
+    await source.restart({ closing });
+    await source.quietFor(2 * DAY, DAY);
+    assert.equal(source.pushes(), 1, "no second notice");
+
+    await source.saveKey();
+    await source.runsAfter(DAY);
+    t.mock.timers.tick(MIN);
+    await source.loseKey(how);
+    await source.quietFor(2 * DAY, DAY);
+    assert.equal(source.pushes(), 2, "a second key that goes bad is a new notice");
   });
 }
 

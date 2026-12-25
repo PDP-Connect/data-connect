@@ -165,6 +165,16 @@ export interface RunRecord {
 }
 
 export type InteractionHandler = (...args: unknown[]) => unknown;
+/** A request the person answers outside DataConnect, with the run it belongs to. */
+export interface ScheduledAssistance {
+  readonly connector_display_name: string;
+  readonly connector_id: string;
+  readonly connector_instance_id: string;
+  readonly run_id: string | null;
+  readonly [field: string]: unknown;
+}
+/** Called when a scheduled run asks for a step in another app. Not awaited; it handles its own failure. */
+export type AssistanceHandler = (assistance: ScheduledAssistance) => void;
 export type RunCompleteHandler = (record: RunRecord) => void;
 export type GetStateHandler = (connectorId: string, connectorInstanceId?: string) => Promise<unknown>;
 export type SetStateHandler = (connectorId: string, state: unknown, connectorInstanceId?: string) => Promise<void>;
@@ -578,6 +588,7 @@ export interface SchedulerOptions {
    * controller.runNow and use the controller watchdog.
    */
   maxRunWallClockMs?: number;
+  onAssistance?: AssistanceHandler;
   onHumanRequiredStateEscalation?: HumanRequiredStateEscalationHandler;
   onInteraction: InteractionHandler;
   onRunComplete?: RunCompleteHandler;
@@ -637,6 +648,14 @@ export interface SchedulerOptions {
     // Optional so fakes without a schedule table keep working. When present, a
     // tick mints its admission ticket from the schedule row, and every launch
     // re-reads the row so a disable or a stop is honoured even by a stale dispatch.
-    Partial<Pick<SchedulerStore, "bumpScheduleGenerations" | "getSchedule" | "reconcileScheduleInvalidations">>;
+    Partial<
+      Pick<
+        SchedulerStore,
+        | "bumpScheduleGenerations"
+        | "getLatestSettledRunHistoryForProductByConnectionId"
+        | "getSchedule"
+        | "reconcileScheduleInvalidations"
+      >
+    >;
   setState?: SetStateHandler;
 }

@@ -92,6 +92,8 @@ function makeGate(summary: Awaited<ReturnType<typeof projectLatestWith>>) {
       return record;
     },
     runtime,
+    tellPerson: () => assert.fail("the attention gate must not tell the person"),
+    wasToldBefore: () => assert.fail("the attention gate must not read what was told"),
   });
   return { gate, recorded, runtime };
 }

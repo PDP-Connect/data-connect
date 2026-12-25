@@ -141,6 +141,7 @@ import { createInstanceIdentityProvider } from "./instance-identity.ts";
 import { ACCEPT_NEW_IDENTITY_ENV, enforceInstanceIdentityPin } from "./instance-identity-pin.ts";
 import { createRecoveryKeyStore } from "./recovery-key-store.ts";
 import {
+  createAssistanceDelivery,
   createEscalationDelivery,
   probeNonPressureRecoverableCount,
   probeSourcePressureGaps,
@@ -11790,11 +11791,10 @@ export function createReferenceSchedulerManager({
   const directRunCancellations = new Map<string, ScheduledRun>();
 
   const sourceHolds = createSourceHolds(schedulerStore);
-  const deliverEscalation = createEscalationDelivery({
-    controller,
+  const delivery = {
     logger,
     ownerSubjectId,
-    resolveRecipients: (connectorId, connectorInstanceId) =>
+    resolveRecipients: (connectorId: string, connectorInstanceId: string | null) =>
       resolvePushRecipients({
         connectorId,
         instanceId: connectorInstanceId,
@@ -11803,7 +11803,8 @@ export function createReferenceSchedulerManager({
       }),
     webPushConfig,
     webPushSubscriptionStore,
-  });
+  };
+  const deliverEscalation = createEscalationDelivery({ controller, ...delivery });
 
   let scheduler: import("../runtime/scheduler.ts").Scheduler | null = null;
   let stopped = false;
@@ -12270,6 +12271,7 @@ export function createReferenceSchedulerManager({
       // consumer re-checks `shouldDeliver` after its verdict projection, so an
       // escalation from a stopped scheduler or a disabled schedule sends no push.
       // Recipients are the people who hold the connection, not the install owner.
+      onAssistance: createAssistanceDelivery(delivery),
       onHumanRequiredStateEscalation: deliverEscalation,
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
       onInteraction: async (...args: unknown[]) => {

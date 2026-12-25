@@ -28,6 +28,8 @@ import {
 } from "../../runtime/controller.ts";
 import { closeDb, getDb } from "../../server/db.ts";
 import { startServer } from "../../server/index.ts";
+import { createSqliteConnectorInstanceCredentialStore } from "../../server/stores/connector-instance-credential-store.ts";
+import { CREDENTIAL_ENCRYPTION_KEY_ENV } from "../../server/stores/credential-encryption.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../../server/stores/connector-instance-store.ts";
 import { resolveCredentialFreeFixtureRunEnv } from "./credential-free-run-fixture.ts";
 import { withFixtureSourceDeclaration } from "./fixture-source-declaration.ts";
@@ -38,7 +40,32 @@ export const PAUSE = 30 * MIN;
 export const TOTAL = 50;
 export const PER_RUN = 10;
 
-export const manifestOf = (connector: string, posture: string) =>
+/** A source that cannot run without a saved key. */
+const SAVED_KEY_SETUP = {
+	setup: {
+		credential_capture: {
+			fields: [
+				{
+					env: ["STAND_IN_KEY"],
+					label: "Key",
+					name: "secret",
+					required: true,
+					secret: true,
+					type: "password",
+				},
+			],
+			kind: "api_key",
+			label: "Key",
+		},
+		modality: "static_secret",
+	},
+};
+
+export const manifestOf = (
+	connector: string,
+	posture: string,
+	savedKey = false,
+) =>
 	withFixtureSourceDeclaration(
 		{
 			capabilities: {
@@ -60,6 +87,7 @@ export const manifestOf = (connector: string, posture: string) =>
 			manifest_uri: `https://registry.pdpp.dev/connectors/${connector}`,
 			protocol_version: "0.1.0",
 			runtime_requirements: { bindings: { network: { required: true } } },
+			...(savedKey ? SAVED_KEY_SETUP : {}),
 			streams: [
 				...["items", "extras"].map((name) => ({
 					name,
@@ -266,8 +294,14 @@ export async function installSources(
 		string,
 		{ always?: Turn | undefined; turns?: Record<number, Turn> }
 	>,
-	{ managedBrowser = false, posture = "none" } = {},
+	{ managedBrowser = false, posture = "none", savedKey = false } = {},
 ) {
+	if (savedKey) {
+		process.env[CREDENTIAL_ENCRYPTION_KEY_ENV] = "synthetic-key-for-this-test-only";
+		t.after(() => {
+			delete process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
+		});
+	}
 	for (const connector of Object.keys(sources)) {
 		assert.ok(!usedNames.has(connector), `${connector} is a source of an earlier test in this file: its cut syncs would end in this one`);
 		usedNames.add(connector);
@@ -395,7 +429,7 @@ export async function installSources(
 	};
 	for (const connector of standIns.keys()) {
 		await api("/connectors", {
-			body: manifestOf(connector, posture),
+			body: manifestOf(connector, posture, savedKey),
 			method: "POST",
 		});
 	}
@@ -403,6 +437,10 @@ export async function installSources(
 	function source(connector: string) {
 		const standIn = standIns.get(connector);
 		assert.ok(standIn);
+		const connection = makeDefaultAccountConnectorInstanceId(
+			"owner_local",
+			connector,
+		);
 		const settledRuns = () => count(connector, "AND status <> 'running'");
 		const schedule = (enabled: boolean) =>
 			api(`/_ref/connectors/${connector}/schedule`, {
@@ -440,6 +478,27 @@ export async function installSources(
 				return found;
 			},
 			reads: standIn.reads,
+			/** Saves a key, also in place of one that is no longer good. */
+			saveKey: () =>
+				createSqliteConnectorInstanceCredentialStore().capture({
+					connectorInstanceId: connection,
+					credentialKind: "api_key",
+					now: new Date().toISOString(),
+					ownerSubjectId: "owner_local",
+					secret: "synthetic-key",
+				}),
+			/** The saved key stops being good while nothing is syncing. */
+			loseKey: (how: "refused" | "revoked") => {
+				const at = new Date().toISOString();
+				const store = createSqliteConnectorInstanceCredentialStore();
+				return how === "revoked"
+					? store.revoke({ connectorInstanceId: connection, now: at })
+					: store.markRejected({
+							connectorInstanceId: connection,
+							reason: "credential_rejected",
+							rejectedAt: at,
+						});
+			},
 			/** A person starts a sync. */
 			sync: () =>
 				api(`/_ref/connectors/${connector}/run`, { body: {}, method: "POST" }),
