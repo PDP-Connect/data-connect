@@ -38,6 +38,7 @@ import { canonicalConnectorKey } from "./connector-key.ts";
 import { assertConnectorManifestStreamSubsetWithClient } from "./connector-manifest-write-fence.ts";
 import { assertManifestReadAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { semanticScopeByteBounds } from "./postgres-semantic-key-index.ts";
+import { utcSpelling, utcSpellingSql } from "./sort-instant.ts";
 import {
   type BulkChunkBudget,
   isPostgresStorageBackend,
@@ -708,7 +709,7 @@ function cursorValue(data: JsonObject | null, manifestStream: ManifestStream | n
     return null;
   }
   const value = data?.[field];
-  return value === undefined || value === null ? null : String(value);
+  return value === undefined || value === null ? null : utcSpelling(String(value));
 }
 
 // SEMANTIC time (when the thing happened) to stamp on a record at ingest, for
@@ -829,21 +830,16 @@ export async function postgresBackfillRecordCursorValuesForManifest(
     }))
     .filter((facts): facts is { cursorField: string; stream: string } => Boolean(facts.stream && facts.cursorField));
 
+  const derived = utcSpellingSql("(record_json ->> $3)");
   const updated = await streamFacts.reduce(async (previous, { stream, cursorField }) => {
     const total = await previous;
     const result = await postgresQuery(
       `UPDATE records
-          SET cursor_value = CASE
-                WHEN record_json ? $3 THEN record_json ->> $3
-                ELSE NULL
-              END
+          SET cursor_value = ${derived}
         WHERE connector_id = $1
           AND stream = $2
           AND deleted = FALSE
-          AND cursor_value IS DISTINCT FROM CASE
-                WHEN record_json ? $3 THEN record_json ->> $3
-                ELSE NULL
-              END`,
+          AND cursor_value IS DISTINCT FROM ${derived}`,
       [connectorId, stream, cursorField]
     );
     return total + Number(result.rowCount || 0);

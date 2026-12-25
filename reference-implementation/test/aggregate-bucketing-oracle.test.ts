@@ -43,6 +43,18 @@ test("bucketStartForGranularity buckets by the zone wall-clock, not UTC", () => 
   assert.equal(bucketStartForGranularity("2026-07-02T02:00:00Z", "day", "America/New_York"), "2026-07-01");
 });
 
+test("bucketStartForGranularity keeps a plain date on its own calendar day in every zone", () => {
+  for (const zone of ["America/Los_Angeles", "UTC", "Asia/Kolkata", "Pacific/Kiritimati"]) {
+    assert.equal(bucketStartForGranularity("2026-03-01", "day", zone), "2026-03-01", zone);
+    assert.equal(bucketStartForGranularity("2026-06-29", "week", zone), "2026-06-29", zone);
+    assert.equal(bucketStartForGranularity("2026-03-01", "month", zone), "2026-03-01", zone);
+    assert.equal(bucketStartForGranularity("2026-04-01", "quarter", zone), "2026-04-01", zone);
+    assert.equal(bucketStartForGranularity("2026-01-01", "year", zone), "2026-01-01", zone);
+    // A date has no hour of its own: its one sub-day group starts the day, in the zone the key names.
+    assert.equal(bucketStartForGranularity("2026-03-01", "hour", zone), "2026-03-01T00:00:00+00:00", zone);
+  }
+});
+
 test("bucketStartForGranularity qualifies hour/minute keys with the zone's UTC offset", () => {
   // 2026-07-02T15:37Z is 11:37 EDT (-04:00); the same wall-clock key in winter is -05:00.
   assert.equal(bucketStartForGranularity(T, "hour", "America/New_York"), "2026-07-02T11:00:00-04:00");

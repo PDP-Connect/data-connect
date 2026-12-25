@@ -34,6 +34,7 @@ import {
 } from "./postgres-storage.ts";
 import { semanticTimeStreamFacts, sqliteRepairSemanticTimesPage } from "./records.ts";
 
+import { queueNextOffsetSortValueRepairs } from "./stores/offset-sort-value-store.ts";
 import type { RecordDerivedRepairScope } from "./stores/record-derived-repair-store.ts";
 
 interface PendingRepair extends RecordDerivedRepairScope {
@@ -414,6 +415,23 @@ function defaultStopGraceMs(): number {
 
 function noop(): void {
   // Settling is all that matters here.
+}
+
+/**
+ * Older versions stored a time with a UTC offset as its sort value. Queue each stream that has one, once per database:
+ * one connection per transaction until none is left or the time is over. A round then stores the values again, in
+ * UTC. SQLite computes the order when it reads and stores no sort value.
+ */
+export async function queueOffsetSortValueRepairs(
+  system: SystemScope,
+  options: { readonly maxDurationMs?: number } = {}
+): Promise<void> {
+  requireSystemScope(system);
+  if (!isPostgresStorageBackend()) return;
+  const deadline = Date.now() + (options.maxDurationMs ?? Number.POSITIVE_INFINITY);
+  while (Date.now() < deadline && (await queueNextOffsetSortValueRepairs(system))) {
+    await eventLoopTurn();
+  }
 }
 
 /**
