@@ -113,9 +113,7 @@ test("status actions use their existing handlers and the remaining actions use a
   // The shared Needs you list assigns emphasis. RowAction uses it for the status action.
   assert.match(view, /const tone = useNeedActionTone\(\);/);
   assert.match(view, /action\.kind === "resume" && instance\.connectionId[\s\S]*action=\{resumeAction\}/);
-  assert.match(view, /primaryVerdictAction\?\.kind === "reattach_schedule"[\s\S]*action=\{resumeScheduleAction\}/);
   assert.match(page, /resumeAction=\{resumeConnectionAction\}/);
-  assert.match(page, /resumeScheduleAction=\{resumeConnectorScheduleAction\}/);
   assert.match(page, /runNowAction=\{runConnectorNowAction\}/);
   // DIRECTION.md, status row 3: “Set up again” keeps the detail page's existing Add address.
   assert.match(view, /action\.kind === "set_up_again"[\s\S]*source_q=\$\{encodeURIComponent\(instance\.connectorId\)\}/);
@@ -270,7 +268,7 @@ test("every unfinished setup shows as a row with Continue", () => {
   const router = { back() {}, forward() {}, push() {}, replace() {}, refresh() {}, prefetch: async () => {}, hmrRefresh() {} };
   const action = async () => {};
   const run = async () => ({ ok: true as const, run_id: "run", trace_id: "trace" });
-  const render = (summaries: Parameters<typeof toSourcesView>[0]) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: router as never }, createElement(SourcesView, { instances: toSourcesView(summaries), interactive: false, reactivateAction: action, resumeAction: action, resumeScheduleAction: action, runNowAction: run })));
+  const render = (summaries: Parameters<typeof toSourcesView>[0]) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: router as never }, createElement(SourcesView, { instances: toSourcesView(summaries), interactive: false, reactivateAction: action, resumeAction: action, runNowAction: run })));
   // An unfinished setup always shows as a row under "Setup unfinished" with "Continue", with or without evidence of sign-in or records.
   const retired = render([empty]);
   assert.match(retired, /Setup unfinished/);

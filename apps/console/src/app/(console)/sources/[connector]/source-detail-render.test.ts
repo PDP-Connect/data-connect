@@ -10,7 +10,7 @@ import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { recountRenderCounts } from "../../../../../../../reference-implementation/test/fixtures/recount-render-counts.ts";
-import { hasPrimaryOwnerLocalDeviceRemediation } from "../../lib/source-actionability.ts";
+import { hasPrimaryOwnerLocalDeviceRemediation, primaryRequiredAction } from "../../lib/source-actionability.ts";
 import type { RefConnectorSummary } from "../../lib/ref-client.ts";
 import { canStartSync, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "../../lib/source-status-words.ts";
 import { AGREEMENT_STATES, agreementPractice } from "./agreement-practice.ts";
@@ -155,7 +155,6 @@ mock.module(new URL("./actions.ts", import.meta.url).href, {
     renameConnectionAction: async () => ({ ok: true, display_name: "Name" }),
     resetAndSyncConnectionAction: async () => ({ ok: true }),
     resumeConnectionAction: async () => {},
-    resumeConnectorScheduleAction: async () => {},
     resumeSetupConnectionAction: async () => {},
     revokeConnectionAction: async () => {},
   },
@@ -2083,4 +2082,17 @@ test("a removed source's page offers the return only where signing in again reac
   for (const returns of [false, undefined]) {
     assert.deepEqual(await offered("provider_auth_account", returns), { buttons: ["Set up again"], needsNewSetup: true }, String(returns));
   }
+});
+
+test("a switched-off schedule the server asks to resume still offers Sync now on the source page", async () => {
+  const base = buildRecoveryDemoModel(12, true);
+  const action = { affects: [], audience: "owner", cta: "Resume schedule", kind: "reattach_schedule", satisfied_when: { kind: "schedule_attached_and_enabled" }, surface: { kind: "schedule" }, terminal: false, urgency: "soon" };
+  const schedule = { ...base.source.schedule, enabled: false, effective_mode: "paused", scheduler_backoff: null, next_due_at: null };
+  const rendered_verdict = { ...base.source.rendered_verdict!, required_actions: [action] };
+  const source = { ...base.source, source_kind: "account", status: "active", schedule, manual_start: { admitted: true }, owner_state: { ...base.source.owner_state, owner_of_state: "owner", resolver: "owner_paused" }, rendered_verdict } as never;
+  // The page's primary action comes from the shared classifier, which drops this one.
+  const dom = await sourcePage({ ...base, schedule, source, connectionRenderedVerdict: rendered_verdict, connectionPrimaryAction: primaryRequiredAction(rendered_verdict as never) } as typeof base);
+  const labels = [...dom.window.document.querySelectorAll("button, a")].map((node) => node.textContent?.trim());
+  assert.ok(labels.includes("Sync now"), labels.join(" | "));
+  assert.ok(!labels.includes("Resume schedule"));
 });

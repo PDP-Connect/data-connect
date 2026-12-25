@@ -199,7 +199,6 @@ test("status copy rendered for every seeded scenario avoids banned words", () =>
           interactive: false,
           reactivateAction: noopFormAction,
           resumeAction: noopFormAction,
-          resumeScheduleAction: noopFormAction,
           runNowAction: noopRunNowAction,
         })
       )
@@ -235,7 +234,6 @@ function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingIn
         pagingInPlay,
         reactivateAction: noopFormAction,
         resumeAction: noopFormAction,
-        resumeScheduleAction: noopFormAction,
         runNowAction: noopRunNowAction,
       }) })
     )
@@ -965,4 +963,17 @@ test("sources that need installing again are in Needs you, with no Waiting more 
   assert.match(html, /Needs you · 2/);
   assert.doesNotMatch(html, /Waiting more than a week/);
   assert.match(html, /2 data sources need installing again\./);
+});
+
+const RESUME_SCHEDULE_VERDICT = { channel: "calm", forward_statement: "", annotations: [], streams: [], pill: { label: "Healthy", tone: "green" }, required_actions: [{ affects: [], audience: "owner", cta: "Resume schedule", kind: "reattach_schedule", satisfied_when: { kind: "schedule_attached_and_enabled" }, surface: { kind: "schedule" }, terminal: false, urgency: "soon" }] };
+
+test("a switched-off schedule the server asks to resume still offers Sync now on the list", () => {
+  const base = buildSourcesDemoSummaries("healthy").find((candidate) => candidate.source_kind === "account" || candidate.source_kind === undefined)!;
+  const schedule = { ...(base.schedule ?? {}), object: "schedule", interval_seconds: 3600, enabled: false, effective_mode: "paused", human_attention_needed: false, ineligibility_reason: null, scheduler_backoff: null, next_due_at: null };
+  const summary = { ...base, schedule, manual_start: { admitted: true }, owner_state: { ...base.owner_state, owner_of_state: "owner", resolver: "owner_paused" }, rendered_verdict: RESUME_SCHEDULE_VERDICT } as never;
+  const [instance] = toSourcesView([summary], { now: NOW });
+  assert.ok(instance);
+  const html = renderSourcesView([instance], false, true);
+  assert.doesNotMatch(html, /Resume schedule/);
+  assert.ok(/<button\b[^>]*>Sync now<\/button>/.test(html) || sourceRowMenuItems(instance).some((item) => item.kind === "sync"), "Sync now is on the row or in its menu");
 });

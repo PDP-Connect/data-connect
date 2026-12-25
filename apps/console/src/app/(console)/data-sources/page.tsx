@@ -52,7 +52,6 @@ import {
   purgeBrowserProfileAction,
   reactivateConnectionAction,
   resumeConnectionAction,
-  resumeConnectorScheduleAction,
 } from "../sources/[connector]/actions.ts";
 import { runConnectorNowAction } from "../sources/actions.ts";
 import { UPDATES_READ_DEADLINE_MS, withinDeadline } from "../sources/connector-updates-read.ts";
@@ -146,7 +145,6 @@ export default async function RecordsIndexPage({
               interactive={false}
               reactivateAction={reactivateConnectionAction}
               resumeAction={resumeConnectionAction}
-              resumeScheduleAction={resumeConnectorScheduleAction}
               runNowAction={runConnectorNowAction}
               updatesReadyDemo={updatesReadyDemo}
             />
@@ -218,7 +216,6 @@ export default async function RecordsIndexPage({
               pagingInPlay={isPagedRequest(pageState) || page.hasMore}
               reactivateAction={reactivateConnectionAction}
               resumeAction={resumeConnectionAction}
-              resumeScheduleAction={resumeConnectorScheduleAction}
               runNowAction={runConnectorNowAction}
               runtimeAdvisory={runtimeAdvisory}
               updatesReady={updatesReady}

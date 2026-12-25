@@ -34,7 +34,6 @@ function listElement(updates: Promise<UpdatesReadyModel | null | "unavailable">,
         interactive: false,
         reactivateAction: noopFormAction,
         resumeAction: noopFormAction,
-        resumeScheduleAction: noopFormAction,
         runNowAction: noopRunNowAction,
         updatesReady: updates,
       })

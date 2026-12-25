@@ -77,7 +77,6 @@ import {
   deriveAutoPausedBanner,
   derivePrimaryRowAction,
   type PrimaryRowAction,
-  syncActionIdleLabel,
 } from "../../lib/connection-evidence.ts";
 import { isBrowserSessionBoundConnection } from "../../lib/connection-modality.ts";
 import { CONNECTOR_INSTALL_INVALID_CODE, connectorInstallKey, isConnectorNotInstalled } from "../../lib/connector-implementation.ts";
@@ -116,7 +115,7 @@ import {
 import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
 import { gapDetailSentences, shareKindsSaid } from "../../lib/not-copied-words.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
-import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canStartSync as sourceCanStartSync, manifestCredentialKind, manualStartWithheld, scheduleArmed, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canStartSync as sourceCanStartSync, manifestCredentialKind, scheduleArmed, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
 import { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection } from "../connection-id.ts";
@@ -132,7 +131,6 @@ import {
   pauseConnectionAction,
   reactivateConnectionAction,
   resumeConnectionAction,
-  resumeConnectorScheduleAction,
   resumeSetupConnectionAction,
 } from "./actions.ts";
 import { acknowledgeConnectionLossAction, confirmCoverageHorizonAction } from "./confirmation-actions.ts";
@@ -950,7 +948,6 @@ export function ConnectorPageView({
     language,
     zone,
   });
-  const syncIdleLabel = syncActionIdleLabel(overview.lastRun?.status);
   const restoring = source.connector_implementation?.state === "restoring";
   const renderedAt = new Date(now);
   const lastSynced = installedFilesInvalid ? sourceDateLabel(lastSuccessfulSync(source), zone, language, renderedAt.getTime()) : null;
@@ -960,8 +957,6 @@ export function ConnectorPageView({
   // One input for the status words and the sentence above the sections, so both read the same schedule fact.
   const statusOptions = { language, now: renderedAt, offset, zone, serviceName, updateReady, viewerCanUpdateConnectors, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[] };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
-  // The status words decide whether any manual start is offered; this page adds none of its own against them.
-  const scheduleSyncAvailable = !restoring && connectionPrimaryAction?.kind === "reattach_schedule" && primaryAction.kind === "sync" && !manualStartWithheld(source);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
   // What did not copy and is not a main-line fact: one sentence per cause, with counts, in the Details fold below.
   // Each kind is worded once: Details leaves out a count the main line above already said.
@@ -1107,7 +1102,6 @@ export function ConnectorPageView({
               currentLabel={deviceSource ? collectorDeviceName(connectionLabelSeed, serviceName) ?? "" : connectionLabelSeed}
               typeName={serviceName}
             /> : null}
-            {scheduleSyncAvailable ? ( <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel={syncIdleLabel} initialRunning={running} row={{}} variant="outline" /> ) : null}
             {pausable ? <PauseConnectionSection connectionId={renameSelector} language={language} /> : null}
             <CredentialRepairLinks
               revoked={revoked}
@@ -1740,20 +1734,6 @@ function RenderedVerdictHeaderAction({
       >
         {label ?? action.cta}
       </Link>
-    );
-  }
-  if (action.kind === "reattach_schedule") {
-    // Resume remains the primary action that satisfies
-    // `schedule_attached_and_enabled`. An owner-runnable connection can also
-    // sync once without re-enabling its automatic schedule.
-    return (
-      <form action={resumeConnectorScheduleAction}>
-        <input name="connector_id" type="hidden" value={connectorId} />
-        {connectionId ? <input name="connection_id" type="hidden" value={connectionId} /> : null}
-        <PendingButton data-testid="detail-action-reattach-schedule" type="submit" tone={filled ? "filled" : "outlined"} pendingLabel="Working…">
-          {label ?? action.cta}
-        </PendingButton>
-      </form>
     );
   }
   return (

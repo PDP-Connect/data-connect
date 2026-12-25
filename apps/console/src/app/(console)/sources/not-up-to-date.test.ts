@@ -49,7 +49,7 @@ function render(instances: readonly SourceInstanceView[], pagingInPlay = false):
   const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: {} as never },
     createElement(PersonDateProvider, { settings: { language: "en-US", zone: 0 }, children: createElement(SourcesView, {
       instances: [...instances], interactive: true, pagingInPlay, reactivateAction: noop, resumeAction: noop,
-      resumeScheduleAction: noop, runNowAction: async () => ({ ok: true as const, run_id: "r", trace_id: "r" }),
+      runNowAction: async () => ({ ok: true as const, run_id: "r", trace_id: "r" }),
     }) })));
   return new JSDOM(html).window.document;
 }

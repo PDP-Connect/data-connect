@@ -32,8 +32,6 @@ import {
   reactivateConnection,
   resetConnectionState,
   resumeConnection,
-  resumeConnectionSchedule,
-  resumeConnectorSchedule,
   revokeConnection,
   runConnectionNow,
   runConnectorNow,
@@ -170,22 +168,6 @@ export async function pauseConnectorScheduleAction(formData: FormData) {
   try {
     await (connectionId ? pauseConnectionSchedule(connectionId) : pauseConnectorSchedule(connectorId));
     message = "Schedule paused";
-  } catch (err) {
-    error = errorMessage(err);
-  }
-  redirect(connectorHref(routeId, message, error));
-}
-
-export async function resumeConnectorScheduleAction(formData: FormData) {
-  const connectorId = asString(formData.get("connector_id"));
-  const connectionId = asString(formData.get("connection_id"));
-  const routeId = connectionId || connectorId;
-  await requireDashboardAccess(connectorHref(routeId));
-  let message: string | undefined;
-  let error: string | undefined;
-  try {
-    await (connectionId ? resumeConnectionSchedule(connectionId) : resumeConnectorSchedule(connectorId));
-    message = "Schedule resumed";
   } catch (err) {
     error = errorMessage(err);
   }

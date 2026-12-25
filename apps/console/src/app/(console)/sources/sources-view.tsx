@@ -39,7 +39,6 @@ interface SourcesViewProps {
   pagingInPlay?: boolean;
   reactivateAction: FormAction;
   resumeAction: FormAction;
-  resumeScheduleAction: FormAction;
   runNowAction: RunNowAction;
   runtimeAdvisory?: SourcesRuntimeAdvisory | null;
   updatesReady?: Promise<UpdatesReadyModel | null | "unavailable">;
@@ -84,7 +83,6 @@ export function SourcesView({
   pagingInPlay = false,
   reactivateAction,
   resumeAction,
-  resumeScheduleAction,
   runNowAction,
   runtimeAdvisory,
   updatesReady,
@@ -111,7 +109,7 @@ export function SourcesView({
     );
   }
 
-  const rowProps: RowProps = { interactive, reactivateAction, resumeAction, resumeScheduleAction, runNowAction };
+  const rowProps: RowProps = { interactive, reactivateAction, resumeAction, runNowAction };
   const groups = groupSourcesForList(filteredRows, sort);
   // Everything that needs the person is in Needs you, however long it has
   // waited; an old row is marked by its age in its group, not a box of its own.
@@ -200,7 +198,6 @@ type RowProps = {
   interactive: boolean;
   reactivateAction: FormAction;
   resumeAction: FormAction;
-  resumeScheduleAction: FormAction;
   runNowAction: RunNowAction;
 };
 
@@ -248,7 +245,6 @@ function SourceRow({
   interactive,
   reactivateAction,
   resumeAction,
-  resumeScheduleAction,
   runNowAction,
   continueSetup = false,
   statusShown = true,
@@ -269,7 +265,6 @@ function SourceRow({
   interactive: boolean;
   reactivateAction: FormAction;
   resumeAction: FormAction;
-  resumeScheduleAction: FormAction;
   runNowAction: RunNowAction;
 }) {
   const router = useRouter();
@@ -338,7 +333,7 @@ function SourceRow({
         pending={pending}
         onSync={() => startSync(false, statusAction?.retryOlderItems)}
         resumeAction={resumeAction}
-        resumeScheduleAction={resumeScheduleAction}
+       
       /> : null}
       <SourceRowMenu
         instance={instance}
@@ -351,7 +346,7 @@ function SourceRow({
         onSync={() => startSync()}
         onReprocess={() => startSync(true)}
         resumeAction={resumeAction}
-        resumeScheduleAction={resumeScheduleAction}
+       
         onSyncAgain={() => setConfirmingReactivate(true)}
       />
       {confirmingReactivate && instance.connectionId ? (
@@ -373,13 +368,12 @@ function rowOffersWayBack(instance: SourceInstanceView): boolean {
   return (instance.statusWords.row === 10 || instance.statusWords.row === 3) && instance.statusWords.action !== null;
 }
 
-function RowAction({ instance, interactive, pending, onSync, resumeAction, resumeScheduleAction }: {
+function RowAction({ instance, interactive, pending, onSync, resumeAction }: {
   instance: SourceInstanceView;
   interactive: boolean;
   pending: boolean;
   onSync: () => void;
   resumeAction: FormAction;
-  resumeScheduleAction: FormAction;
 }) {
   const tone = useNeedActionTone();
   const action = instance.statusWords.action;
@@ -397,15 +391,6 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
   if (action.kind === "resume" && instance.connectionId) {
     return (
       <form action={resumeAction} className="rr-g-need-action">
-        <input name="connection_id" type="hidden" value={instance.connectionId} />
-        <PendingButton disabled={!interactive} type="submit" tone={tone} pendingLabel="Working…">{action.label}</PendingButton>
-      </form>
-    );
-  }
-  if (action.kind === "server_cta" && instance.primaryVerdictAction?.kind === "reattach_schedule" && instance.connectionId) {
-    return (
-      <form action={resumeScheduleAction} className="rr-g-need-action">
-        <input name="connector_id" type="hidden" value={instance.connectorId} />
         <input name="connection_id" type="hidden" value={instance.connectionId} />
         <PendingButton disabled={!interactive} type="submit" tone={tone} pendingLabel="Working…">{action.label}</PendingButton>
       </form>
@@ -436,7 +421,7 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
   );
 }
 
-function SourceRowMenu({ instance, interactive, manualStartShown, rowActionShown, syncAgainShown, phoneSync, pending, onSync, onReprocess, resumeAction, resumeScheduleAction, onSyncAgain }: {
+function SourceRowMenu({ instance, interactive, manualStartShown, rowActionShown, syncAgainShown, phoneSync, pending, onSync, onReprocess, resumeAction, onSyncAgain }: {
   instance: SourceInstanceView;
   interactive: boolean;
   manualStartShown: boolean;
@@ -448,7 +433,6 @@ function SourceRowMenu({ instance, interactive, manualStartShown, rowActionShown
   onSync: () => void;
   onReprocess: () => void;
   resumeAction: FormAction;
-  resumeScheduleAction: FormAction;
   onSyncAgain: () => void;
 }) {
   const menuItems = sourceRowMenuItems(instance, interactive).filter(item =>
@@ -461,7 +445,7 @@ function SourceRowMenu({ instance, interactive, manualStartShown, rowActionShown
         <Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}>
           <Menu.Popup className="rr-s-menu">
             {phoneSync ? <Menu.Item className="rr-s-menu__item rr-s-phone-only" disabled={!interactive || pending} onClick={onSync}>{phoneSync}</Menu.Item> : null}
-            {rowActionShown || manualStartShown ? null : <RowAction instance={instance} interactive={interactive} pending={pending} onSync={onSync} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} />}
+            {rowActionShown || manualStartShown ? null : <RowAction instance={instance} interactive={interactive} pending={pending} onSync={onSync} resumeAction={resumeAction} />}
             {menuItems.slice(0, -1).map((item) => {
               if (item.kind === "sync") {
                 return <Menu.Item className="rr-s-menu__item" disabled={!interactive || pending} key={item.kind} onClick={onSync}>{item.label}</Menu.Item>;
