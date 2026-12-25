@@ -180,6 +180,18 @@
   content: none;
 }
 
+/* "Exclude" shows on the row you point at or reach by keyboard, and where it is on. It keeps its place, so nothing
+   moves; a device without hover shows it on every row. */
+@media (hover: hover) {
+  .explore-page .rr-x-facet-not:not(.is-on) {
+    opacity: 0;
+  }
+
+  .explore-page .rr-x-facet-row:is(:hover, :focus-within) .rr-x-facet-not {
+    opacity: 1;
+  }
+}
+
 .explore-page .rr-x-facet.is-on {
   color: var(--foreground);
   background: var(--muted);
