@@ -59,18 +59,7 @@ The public artifact is the suite's assessment, not server logs, and a complete m
 
 CI compares the joined public assessment to `conformance/scripts/assessment-baseline.json`. A lost pass, new fail, new error or dropped fail is red. Other worsened or missing records are listed for review. The compact file keeps pass/fail/error as individual rows, plus only role and ID indexes for other verdicts so disappeared records remain visible. The full public JSON and Markdown are still the published evidence.
 
-To record or refresh the baseline, download `dataconnect-conformance-assessment` from one trusted, complete run at the intended pins. Check the suite revision, Core text, run date, verdicts and evidence gaps. Generate the compact baseline from the JSON and commit it alongside the matching suite-generated public JSON and Markdown.
-
-```sh
-mkdir -p conformance/reports
-node conformance/scripts/compare-result.mjs --record /path/to/extracted/assessment.json --out assessment-baseline.next.json
-# Review the compact diff before replacing the committed baseline.
-mv assessment-baseline.next.json conformance/scripts/assessment-baseline.json
-cp /path/to/extracted/assessment.json conformance/reports/assessment.json
-cp /path/to/extracted/assessment.md conformance/reports/assessment.md
-```
-
-**First publication:** older artifacts had JSON only. Use the next complete run that uploads both files, not a hand-written Markdown summary, and remove the first-publication note from the repository README when committing the pair.
+To refresh the baseline, download `dataconnect-conformance-assessment` from one complete run at the intended pins, check its verdicts and evidence gaps, and run `node conformance/scripts/compare-result.mjs --record assessment.json --out conformance/scripts/assessment-baseline.json`. Read the diff before you commit it.
 
 The workflow uploads the joined assessment before running the gate, so a complete measurement can supply the artifact even when the old baseline is missing or incompatible. Do not refresh to suppress an unexplained regression. A targeted re-measurement of regressions is a follow-up; this workflow uses the joined verdict directly.
 
@@ -82,9 +71,14 @@ A rule that no test can observe has a statement in `conformance/statements/slots
 2. Sign: `PDPP_SUITE_DIR=<suite checkout> conformance/sign-statements.sh`. It shows every statement before it signs. Hold back a statement that is not true in every case: set its `_slot.status` to `held` and say why in `reason`. A statement about words that
    the product shows has status `reading` and names the digests of the captured words in `readings`; when the words
    change, read them again and update both. A statement for a rule that only a test can decide has status `not-used`.
-3. Commit the signed copies and dispatch the workflow on the measured commit with `statements_ref` set to the commit that holds them.
+3. Copy what it wrote to `conformance/statements/signed` and run `conformance/scripts/record-result.mjs` with the same folder. It adds the signatures to the result and writes `conformance/reports`. Commit both.
 
-A signature is valid only for the commit it names. Pull request and weekly runs measure without signatures, and the result then shows those rules as not run.
+A signature is valid only for the commit it names. CI measures without signatures and shows those rules as not run.
+
+## Known differences from the standard
+
+- An update of the source catalogue can change a source's name inside access that was already given. Core says that a grant does not change (lines 804, 1329, 1415).
+- The rules in the "Open" table of [the result](../reports/assessment.md) have no answer yet. Where a statement was not signed, the table says why.
 
 ## When the suite moves on
 
