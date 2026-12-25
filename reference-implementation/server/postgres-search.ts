@@ -835,6 +835,8 @@ export async function postgresLexicalSearch({
   return result.rows;
 }
 
+const SEMANTIC_INDEX_WRITER_MARK = "set_config('pdpp.semantic_index_writer', 'on', true)";
+
 /**
  * Says that this transaction is one of the server's own index writers. The
  * triggers on `semantic_search_blob` then keep the saved positions, which any
@@ -842,7 +844,7 @@ export async function postgresLexicalSearch({
  * pass; one that says it must keep the entries right for the records.
  */
 export async function postgresMarkSemanticIndexWriter(client: PostgresTransactionClient): Promise<void> {
-  await client.query("SELECT set_config('pdpp.semantic_index_writer', 'on', true)");
+  await client.query(`SELECT ${SEMANTIC_INDEX_WRITER_MARK}`);
 }
 
 export const POSTGRES_SEMANTIC_EXACT_DELETE_SQL = `WITH RECURSIVE stream_scopes(scope_key) AS (
@@ -1433,8 +1435,9 @@ export async function postgresDeleteCurrentDerivedRows(
 ): Promise<void> {
   requireSystemScope(system);
   if (!candidates.length) return;
+  // Each row that is read also marks the index writer (see postgresMarkSemanticIndexWriter): no extra round trip.
   const current = await client.query<{ record_key: string }>(
-    `SELECT r.record_key FROM records r
+    `SELECT r.record_key, ${SEMANTIC_INDEX_WRITER_MARK} FROM records r
        JOIN unnest($3::text[], $4::bigint[]) AS planned(record_key, version)
          ON planned.record_key = r.record_key AND planned.version = r.version
       WHERE r.connector_instance_id = $1 AND r.stream = $2 AND r.deleted = TRUE
@@ -1448,7 +1451,6 @@ export async function postgresDeleteCurrentDerivedRows(
     "DELETE FROM lexical_search_index WHERE connector_instance_id = $1 AND stream = $2 AND record_key = ANY($3::text[])",
     [connectorInstanceId, stream, keys]
   );
-  await postgresMarkSemanticIndexWriter(client);
   await client.query(
     POSTGRES_SEMANTIC_EXACT_DELETE_SQL,
     [connectorInstanceId, ...semanticScopeByteBounds(stream), keys, []]

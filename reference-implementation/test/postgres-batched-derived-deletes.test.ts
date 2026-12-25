@@ -31,6 +31,8 @@ test("1,000 planned deletes use three SQL statements per chunk and preserve a re
         Array.from({length: 500}, (_, index) => ({recordKey: String(index + start), version: 1})));
     }
     assert.equal(statements.length, 6);
+    const writer = await client.query("SELECT current_setting('pdpp.semantic_index_writer', true) AS mark");
+    assert.equal(writer.rows[0].mark, "on", "without the mark the triggers would drop the saved search positions");
     const lexical = await client.query("SELECT connector_instance_id, stream, record_key FROM lexical_search_index ORDER BY 1,2,3");
     assert.deepEqual(lexical.rows, [
       {connector_instance_id:"a", stream:"other", record_key:"1"},
