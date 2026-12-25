@@ -29,7 +29,7 @@ import { getCollectionTerminalEvent } from "../../../syncs/[runId]/collected-kin
 import { mapRunHandleStatusToDisplay } from "../../../syncs/[runId]/run-terminal-status.ts";
 import { flowPreview, flowPreviewState, previewFacts, previewStatus } from "../../flow-preview.ts";
 import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
-import { displayCredentialRecoveryHint } from "../../../lib/sync-cause.ts";
+import { displayRecoveryHint } from "../../../lib/sync-cause.ts";
 import { refErrorCode } from "../../../lib/static-secret-refusal.ts";
 import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { isRetryableAttempt, resolveConnectionSetupPolling } from "./connect-status-poll.ts";
@@ -49,7 +49,7 @@ function firstValue(value: string | string[] | undefined): string | undefined {
 /** The terminal event's connector error as the list row's run summary carries it. */
 function terminalConnectorError(event: ReturnType<typeof getCollectionTerminalEvent>): unknown {
   const data = event?.data;
-  const displayHint = displayCredentialRecoveryHint(data?.connector_error_recovery_hint);
+  const displayHint = displayRecoveryHint(data?.connector_error_recovery_hint);
   if (typeof data?.connector_error_code !== "string" && !displayHint) {
     return undefined;
   }

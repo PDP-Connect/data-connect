@@ -490,18 +490,19 @@ test("PostgreSQL: a succeeded terminal event stores no runtime failure fields (r
 // The connector's own DONE.error stays authoritative when it exists: the
 // runtime-authored fallback must not overwrite a more specific,
 // connector-reported explanation.
-test("only the bounded credential-refresh display claim is retained in the connector error", async () => {
+test("only the claims that ask for the person are retained in the connector error", async () => {
   const dbPath = makeTemporaryDbPath("pdpp-run-history-display-claim-");
   initDb(dbPath);
   try {
     const base = { code: null, message: "Synthetic source asked for replacement details.", retryable: false };
     let oldShape: string | null | undefined;
     for (const [name, hint, kept] of [
-      ["absent", undefined, false],
-      ["bare", "refresh_credentials", true],
-      ["object", { action: "refresh_credentials" }, true],
-      ["other", "retry_by_runtime", false],
-      ["unknown", "made_up", false],
+      ["absent", undefined, null],
+      ["bare", "refresh_credentials", "refresh_credentials"],
+      ["object", { action: "refresh_credentials" }, "refresh_credentials"],
+      ["step", "manual_action_required", "manual_action_required"],
+      ["other", "retry_by_runtime", null],
+      ["unknown", "made_up", null],
     ] as const) {
       const runId = "run_display_claim_" + name, connectorInstanceId = "cin_display_claim_" + name;
       await emitSpineEvent(startedEvent(runId, connectorInstanceId));
@@ -518,7 +519,7 @@ test("only the bounded credential-refresh display claim is retained in the conne
         },
       });
       const stored = readRunHistoryRow(runId)?.connector_error_json;
-      assert.deepEqual(JSON.parse(stored ?? "null"), kept ? { ...base, recovery_hint: "refresh_credentials" } : base);
+      assert.deepEqual(JSON.parse(stored ?? "null"), kept ? { ...base, recovery_hint: kept } : base);
       if (name === "absent") oldShape = stored;
       else if (!kept) assert.equal(stored, oldShape, "unsupported claims do not change the stored bytes");
     }

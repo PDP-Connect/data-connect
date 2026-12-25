@@ -16,6 +16,8 @@ const prefixedCode = (codes: string) => new RegExp(`^(?:[a-z0-9]+_)*(?:${codes})
 const REJECTED_SIGN_IN_CODE = prefixedCode("http_401|auth_failed|invalid_credentials|authentication_failed|login_failed|credential_rejected|credential_invalid|credentials_invalid|stored_credential_rejected");
 /** The source could not tell a refused sign-in from a check it wants the person to finish: either way the person signs in again. */
 const SIGN_IN_OR_CHALLENGE_CODE = prefixedCode("source_auth_or_challenge");
+/** The source names an ended or missing session: the step it asks for is a new sign-in, whatever its hint says. */
+const SESSION_ENDED_CODE = /(?:^|_)session_(?:expired|inactive|required|failed)$/;
 /** A bounded identifier safe to show and to match: lowercase letters, digits and underscores. */
 const SAFE_IDENTIFIER = /^[a-z0-9_]{1,80}$/;
 /** The form connectors throw with a detail behind the code: "reddit_auth_failed: 401 on /me". The code stands first and ends at the colon. */
@@ -29,10 +31,13 @@ const NOT_REACHED = /\b(?:econnrefused|econnreset|enotfound|eai_again|etimedout|
 /** The closed `DONE.error.recovery_hint` vocabulary of the collection profile. `unknown` says nothing, so it counts as no hint. */
 const RECOVERY_ACTIONS = ["retry_by_runtime", "retry_on_connector_upgrade", "refresh_credentials", "manual_action_required", "update_selector", "upstream_unblock", "not_retriable"];
 
-/** Preserve only the credential-refresh claim for display; never a runtime recovery decision. */
-export function displayCredentialRecoveryHint(value: unknown): "refresh_credentials" | undefined {
+/** The two claims that ask for the person: a new key or sign-in, or a step at the source. */
+export type DisplayRecoveryHint = "refresh_credentials" | "manual_action_required";
+
+/** Preserve only the claims that ask for the person, for display; never a runtime recovery decision. */
+export function displayRecoveryHint(value: unknown): DisplayRecoveryHint | undefined {
   const action = typeof value === "string" ? value : value && typeof value === "object" && !Array.isArray(value) ? (value as { action?: unknown }).action : undefined;
-  return action === "refresh_credentials" ? action : undefined;
+  return action === "refresh_credentials" || action === "manual_action_required" ? action : undefined;
 }
 
 export interface SyncCauseEvidence { reason?: string | null; error?: string | null; connector_error?: unknown }
@@ -452,7 +457,8 @@ function causeOf(evidence: SyncCauseEvidence, name: string, { viewerIsRunOwner =
   const typedStop = Object.hasOwn(STOP_CODES, typedReason) && !CONNECTOR_REPORTED_CODES.includes(typedReason) ? STOP_CODES[typedReason] : undefined;
   if (typedStop) return stopCause(typedStop === STOPS.stoppedByYou && !viewerIsRunOwner ? STOPS.stopped : typedStop, name);
   // Connector hints are display claims; an explicit rejection code retains its existing result.
-  const hints = recoveryActionsOf(evidence.connector_error).filter((hint) => hint !== "refresh_credentials" || !reasonGiven || !REJECTED_SIGN_IN_CODE.test(reasonGiven));
+  const hints = recoveryActionsOf(evidence.connector_error).filter((hint) => !reasonGiven ||
+    !((hint === "refresh_credentials" && REJECTED_SIGN_IN_CODE.test(reasonGiven)) || (hint === "manual_action_required" && SESSION_ENDED_CODE.test(reasonGiven))));
   // A connector's own ask can come from any refusal, a block or a rate limit included, so the words promise no more than a
   // try. In a gap list the runtime has checked the hint.
   if (hints.includes("refresh_credentials")) return { sentence: Array.isArray(evidence.connector_error) ? `${name} asked for a new sign-in.` : `${name} didn’t let DataConnect in. Signing in again may help.`, action: "Sign in again", known: true, needsPerson: true, newSignInAsked: true };

@@ -19,7 +19,7 @@ import { describeErrorText } from "./describe-error.ts";
 import { redirectToOwnerLogin } from "./login-redirect.ts";
 import { getAsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { isCredentialRefusal, refErrorCode } from "./static-secret-refusal.ts";
-import { displayCredentialRecoveryHint } from "./sync-cause.ts";
+import { type DisplayRecoveryHint, displayRecoveryHint } from "./sync-cause.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
 export { readEarlyFeatures, saveEarlyFeature } from "./app-config-client.ts";
 import { viewerOwnsRun } from "./viewer-owns-run.ts";
@@ -110,7 +110,7 @@ export interface RunStatusEnvelope {
   connector_instance_id: string | null;
   failure: {
     connector_error_message: string | null;
-    connector_error_recovery_hint?: "refresh_credentials";
+    connector_error_recovery_hint?: DisplayRecoveryHint;
     message: string | null;
     origin: string | null;
     reason: string | null;
@@ -209,7 +209,7 @@ function normalizeRunFailure(value: unknown): RunStatusEnvelope["failure"] {
     return null;
   }
   const failure = value as Record<string, unknown>;
-  const displayHint = displayCredentialRecoveryHint(failure.connector_error_recovery_hint);
+  const displayHint = displayRecoveryHint(failure.connector_error_recovery_hint);
   return {
     connector_error_message:
       typeof failure.connector_error_message === "string" ? failure.connector_error_message : null,

@@ -64,7 +64,7 @@ import {
   type RunKey,
   searchSpine,
 } from "../lib/spine.ts";
-import { displayCredentialRecoveryHint } from "../lib/sync-cause.ts";
+import { displayRecoveryHint } from "../lib/sync-cause.ts";
 import { buildEventPayload } from "../operations/as-client-event-subscriptions/index.ts";
 import type {
   ConnectorIdentityPageBoundary,
@@ -12011,7 +12011,7 @@ export function createReferenceSchedulerManager({
             if (typeof terminalData.connector_error_retryable === "boolean") {
               connectorError.retryable = terminalData.connector_error_retryable;
             }
-            const displayHint = displayCredentialRecoveryHint(terminalData.connector_error_recovery_hint);
+            const displayHint = displayRecoveryHint(terminalData.connector_error_recovery_hint);
             if (displayHint) {
               connectorError.recovery_hint = displayHint;
             }
