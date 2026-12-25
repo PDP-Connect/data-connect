@@ -58,9 +58,10 @@ export const sourceRemovalCopy = {
 	reset: (name: string, credentialKind?: string | null, firstCopy = false) =>
 		`${firstCopy ? `Copies all of ${name} for the first time.` : `Starts over and copies all of ${name} again.`} Your records and ${keptSecretWord(credentialKind)} are kept while it runs.`,
 	disconnect: (name: string, appNames: readonly string[] | null) => {
-		// The apps clause is said only where an approved app is known to read this source.
-		const readers = appNames?.length ? ", and apps you approved can still read them" : "";
-		return `Stops syncing and signs DataConnect out of ${name}. Your records stay here${readers}.`;
+		const kept = `Stops syncing and signs DataConnect out of ${name}. Your records stay here`;
+		// Not known which apps can read this source: say what is true of any that can.
+		if (appNames === null) return `${kept}. Apps that can read them still can.`;
+		return appNames.length > 0 ? `${kept}, and apps you approved can still read them.` : `${kept}.`;
 	},
 	delete: (name: string) =>
 		`Deletes your ${name} records from DataConnect. This cannot be undone. Apps keep any copies they already took.`,

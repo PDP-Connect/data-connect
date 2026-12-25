@@ -151,7 +151,7 @@ test("a pending or failed Apps read keeps the general consequence without a link
     await click(container, "Remove Northwind, work");
     const verifyFallback = () => {
       const description = keptRecordsDescription(container);
-      assert.equal(description.textContent, "Stops syncing and signs DataConnect out of Northwind, work. Your records stay here.");
+      assert.equal(description.textContent, "Stops syncing and signs DataConnect out of Northwind, work. Your records stay here. Apps that can read them still can.");
       assert.equal(description.querySelector("a"), null);
     };
     verifyFallback();

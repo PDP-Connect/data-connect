@@ -43,7 +43,6 @@ export function RunInteractionForm({ runId, interactionId, kind, message, fields
   const submitTone = inNeedsRow ? needActionTone : "filled";
   const [isPending, startTransition] = useTransition();
   const [state, setState] = useState<RunInteractionActionState>({ ...INITIAL, error: previewError ?? null });
-  const [confirmingCancel, setConfirmingCancel] = useState(false);
 
   function submitWithStatus(formData: FormData, status: "success" | "cancelled") {
     if (preview) return;
@@ -66,13 +65,9 @@ export function RunInteractionForm({ runId, interactionId, kind, message, fields
     submitWithStatus(formData, "success");
   }
 
-  function handleCancel() {
-    setConfirmingCancel(true);
-  }
-
-  function confirmCancel() {
+  /** Skipping acts at once: nothing saved is lost, and the person can sync again. */
+  function skip() {
     submitWithStatus(new FormData(), "cancelled");
-    setConfirmingCancel(false);
   }
 
   const effectiveFields =
@@ -126,28 +121,14 @@ export function RunInteractionForm({ runId, interactionId, kind, message, fields
           <StateMark tone="attention">{state.error}</StateMark>
         </p>
       ) : null}
-      {confirmingCancel ? (
-        <fieldset className="rr-g-stack">
-          <legend>Cancel this request? DataConnect stops waiting for your answer.</legend>
-          <div className="rr-g-buttons">
-            <Button tone="danger" disabled={isPending} onClick={confirmCancel} type="button">
-              Yes, cancel interaction
-            </Button>
-            <Button tone="outlined" disabled={isPending} onClick={() => setConfirmingCancel(false)} type="button">
-              Keep answering
-            </Button>
-          </div>
-        </fieldset>
-      ) : (
-        <div className="rr-g-form__submit">
-          <Button tone={submitTone} disabled={isPending} type="submit">
-            {isPending ? "Submitting…" : effectiveSubmitLabel}
-          </Button>
-          {kind !== "credentials" ? <Button tone="outlined" disabled={isPending} onClick={handleCancel} type="button">
-            {kind === "otp" ? "Skip" : "Cancel"}
-          </Button> : null}
-        </div>
-      )}
+      <div className="rr-g-form__submit">
+        <Button tone={submitTone} disabled={isPending} type="submit">
+          {isPending ? "Submitting…" : effectiveSubmitLabel}
+        </Button>
+        {kind !== "credentials" ? <Button tone="outlined" disabled={isPending} onClick={skip} type="button">
+          Skip
+        </Button> : null}
+      </div>
     </form>
   );
 }
