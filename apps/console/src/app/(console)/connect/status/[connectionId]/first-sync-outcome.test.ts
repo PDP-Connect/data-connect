@@ -613,6 +613,38 @@ test("while a sync runs the page offers no filled action and shows what has arri
   assert.equal(queued.note, "You can leave this page. DataConnect will keep syncing.");
 });
 
+test("a connector's numbers show how far the sync is; without them the page is as before", async () => {
+  const live = status({ running: true, setup_state: "first_sync_running" });
+  const facts = { ...noCounts, signedIn: true, pendingSignIn: null };
+  const html = await markup(firstSyncOutcome(live, "Amazon", { ...facts, runProgress: { count: 240, total: 1300, minutesLeft: 18 } }));
+  assert.match(visibleText(html), /240 of 1,300, about 18 minutes left\./);
+  assert.match(html, /aria-valuenow="18"[^>]*role="progressbar"/);
+  const without = await markup(firstSyncOutcome(live, "Amazon", facts));
+  assert.doesNotMatch(without, /progressbar/);
+  assert.equal(without, await markup(firstSyncOutcome(live, "Amazon", { ...facts, runProgress: null })));
+  // A run that waits for its sign-in window has not begun to copy.
+  assert.equal(firstSyncOutcome(live, "Amazon", { ...facts, runStatus: "starting_surface", runProgress: { count: 1, total: 2, minutesLeft: null } }).progress?.done, null);
+});
+
+test("on the person's own computer the page says what leaving needs, for a sync and for an import", () => {
+  const live = status({ running: true, setup_state: "first_sync_running" });
+  const facts = { ...noCounts, pendingSignIn: null, onThisComputer: true };
+  const words = "You can leave this page. Keep your computer awake and DataConnect running.";
+  assert.equal(firstSyncOutcome(live, "Amazon", facts).note, words);
+  assert.equal(firstSyncOutcome({ ...live, setup_kind: "manual_upload" }, "Amazon", facts).note, words);
+  assert.equal(firstSyncOutcome(status(), "Amazon", facts, "run_newer").note, words);
+});
+
+test("a finished sync names what the connector says it never copies, apart from what is still missing", async () => {
+  const streams = [{ name: "orders", display: { label: "Purchases", detail: "What you bought. Gift receipts are not included." } }] as NonNullable<FirstSyncFacts["streams"]>;
+  const worked = await markup(firstSyncOutcome(status(), "Amazon", { ...withOrders, streams }));
+  assert.match(visibleText(worked).replace(/\s+/g, " "), /Not included Purchases Gift receipts are not included\./);
+  assert.doesNotMatch(worked, /Still missing/);
+  const partial = visibleText(await markup(firstSyncOutcome(status(), "Amazon", { ...withOrders, streams, gaps: [retryable] }))).replace(/\s+/g, " ");
+  assert.match(partial, /Still missing .*Not included Purchases Gift receipts/);
+  assert.doesNotMatch(await markup(firstSyncOutcome(status(), "Amazon", withOrders)), /Not included/);
+});
+
 test("an unreadable result says the sync may still have worked", () => {
   const outcome = firstSyncOutcome(status(), "Amazon", { ...noCounts, resultUnavailable: true });
   assert.equal(outcome.title, "We couldn’t show the Amazon result right now.");
