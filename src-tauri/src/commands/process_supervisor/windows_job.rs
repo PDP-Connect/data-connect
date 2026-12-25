@@ -3,7 +3,7 @@
 //! A Windows Job Object that kills every process in it when its last handle
 //! closes.
 //!
-//! The supervisor holds one job per sidecar. When the app dies for any reason
+//! The supervisor holds one job per sidecar, and the browser host one per browser. When the app dies for any reason
 //! (Task Manager, crash, power-off of the session) the kernel closes the app's
 //! handle and terminates the sidecar and its descendants. Windows has no
 //! parent-death signal for plain child processes, so this is the kernel-level
@@ -23,7 +23,7 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 
-pub(super) struct KillOnCloseJob(HANDLE);
+pub(in crate::commands) struct KillOnCloseJob(HANDLE);
 
 // A job handle is a kernel object handle: any thread may use or close it.
 unsafe impl Send for KillOnCloseJob {}
@@ -35,7 +35,7 @@ impl KillOnCloseJob {
     /// returns is not in the job. The window is the time between `spawn()` and
     /// this call. Nested jobs (Windows 8 and later) let the assignment succeed
     /// even when the app itself runs inside a job.
-    pub(super) fn adopt(child: &Child) -> io::Result<Self> {
+    pub(in crate::commands) fn adopt(child: &Child) -> io::Result<Self> {
         // SAFETY: plain Win32 calls with valid arguments. `job` owns the
         // handle from creation on, so every early return closes it.
         unsafe {
