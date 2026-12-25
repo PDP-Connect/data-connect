@@ -256,8 +256,8 @@ test("an approval is one line: when it was allowed, how many data sources, and w
 });
 
 // Sweep 12-14 row 41: the approval line said fewer data sources than "What it can read" lists
-// (archived entries are listed but drop out of the connection's sourceKeys). One count, and it is the list's.
-test("a single connection's approval line counts the sources listed under What it can read", async () => {
+// (archived entries are listed but drop out of the connection's sourceKeys). The list is the one place that says it.
+test("a single connection's approval line gives no count of its own beside the list under What it can read", async () => {
   const source = (id: string, connection: string) => ({ ...grant(id), source: { kind: "connector" as const, id: "gmail", connector_id: "gmail", connection_id: connection } });
   const wide = { ...registration("cli_local", "localhost"), returns_to_this_computer: true, sources: [source("g1", "mail-a"), source("g2", "mail-b"), source("g3", "mail-c")] };
   const app = groupGrantAccessByApp([wide])[0];
@@ -266,8 +266,9 @@ test("a single connection's approval line counts the sources listed under What i
   app.connections[0].sourceKeys = app.connections[0].sourceKeys.slice(0, 2);
   render(React.createElement(AppPage, { app }));
   const text = document.body.textContent ?? "";
-  assert.match(text, /3 data sources/, "the count matches the three rows listed");
-  assert.doesNotMatch(text, /2 data sources/);
+  assert.match(text, /You approved this app on /);
+  assert.equal(text.match(/Gmail/g)?.length, 3, "the three rows are listed");
+  assert.doesNotMatch(text, /\d data sources/);
 });
 
 test("a group that returns to a verified address says so quietly, and Remove all access is not the first control", async () => {

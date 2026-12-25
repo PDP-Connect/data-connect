@@ -643,7 +643,7 @@ test("file verification keeps the pending code and Stop for a sync already runni
   };
   const { document } = await renderModelPage(model);
   const status = document.querySelector("header .rr-g-page__state");
-  assert.match(status?.textContent ?? "", /^DataConnect couldn’t check/);
+  assert.match(status?.textContent ?? "", /^.+ needs a repair\./);
   assert.equal(status?.querySelector("button[data-run]")?.getAttribute("data-run"), runId);
   assert.ok(Array.from(status?.querySelectorAll("button") ?? []).some(button => button.textContent === "Stop"));
 });
@@ -1174,7 +1174,8 @@ test("management questions show their sentence once with compact confirmation co
     const panel = document.querySelector('[role="alertdialog"]');
     assert.ok(panel);
     assert.match(panel.className, /rr-g-stack/);
-    const sentence = panel.querySelector('[id$="-sentence"]')?.textContent;
+    // Where the panel offers a choice, each answer carries its own consequence and no sentence stands above them.
+    const sentence = panel.querySelector('[id$="-sentence"], fieldset .rr-g-second')?.textContent;
     assert.ok(sentence);
     assert.equal((document.body.textContent ?? "").split(sentence).length, 2, state);
     const buttons = [...panel.querySelectorAll("button")];

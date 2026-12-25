@@ -59,7 +59,8 @@ test("Explore keeps keyboard focus in the phone filter dialog and returns it on 
 
           await page.setViewportSize({ width: 1280, height: 900 })
           await expect(page.getByRole("button", { name: /^Steam/ }).first()).toBeVisible()
-          await trigger.click()
+          // The list is on the page at this width, so nothing has to open it.
+          await expect(trigger).toBeHidden()
           await expect(dialog).toBeHidden()
         } finally {
           await owner.close()

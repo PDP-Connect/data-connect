@@ -1484,7 +1484,7 @@ test("Home groups multiple sources with the same action and keeps links to each 
     HREFS.source(sources[1]!.connection_id), HREFS.source(sources[0]!.connection_id),
   ]);
   assert.equal(data.needs[0]?.detail, "Old books and Ava’s messages");
-  assert.equal(data.needs[0]?.syncNote, "Not synced since Sep 1");
+  assert.equal(data.needs[0]?.syncNote, "Not synced since Sep\u00a01");
 });
 
 test("Home caps Sources at five and orders syncing, retrying and last synced", () => {
@@ -1764,6 +1764,18 @@ function needSince(at: string, name: string, overrides: Partial<RefConnectorSumm
   };
 }
 
+/** A source whose sign-in ended, dated the same way. Unlike a repair, this need leaves the top of Home after a week. */
+function signInSince(at: string, name: string, overrides: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
+  const source = needSince(at, name);
+  return {
+    ...source,
+    connector_implementation: undefined,
+    last_run: { ...source.last_run!, failure_reason: "session_expired" },
+    owner_state: { ...source.owner_state!, resolver: "needs_owner", owner_of_state: "owner" },
+    ...overrides,
+  };
+}
+
 const homeOf = (sources: RefConnectorSummary[], extra: Partial<HomeInputs> = {}) =>
   buildHomeViewModel({ ...{ ...base({ sourcePage: { hasMore: false, kind: "ok", sources } }), ...extra } as HomeInputs, language: "en-US" });
 
@@ -1795,9 +1807,9 @@ test("the repair group counts only what Data sources lists in it", () => {
 });
 
 test("a need is recent for exactly seven days, and a request is dated by when it was made", () => {
-  assert.equal(homeOf([needSince(new Date(NOW.getTime() - 7 * DAY).toISOString(), "Edge")]).olderNeeds, null);
-  assert.ok(homeOf([needSince(new Date(NOW.getTime() - 7 * DAY - 60_000).toISOString(), "Edge")]).olderNeeds);
-  const home = homeOf([needSince(ago(20), "Orders")], { approvals: [approval("a-new", "Atlas", ago(1)), approval("a-old", "Northstar", ago(10))] });
+  assert.equal(homeOf([signInSince(new Date(NOW.getTime() - 7 * DAY).toISOString(), "Edge")]).olderNeeds, null);
+  assert.ok(homeOf([signInSince(new Date(NOW.getTime() - 7 * DAY - 60_000).toISOString(), "Edge")]).olderNeeds);
+  const home = homeOf([signInSince(ago(20), "Orders")], { approvals: [approval("a-new", "Atlas", ago(1)), approval("a-old", "Northstar", ago(10))] });
   assert.deepEqual(home.needs.map((need) => need.kind), ["approval"]);
   assert.deepEqual(home.olderNeeds, [
     { href: "/sources#older-source-needs", line: "1 data source has been waiting more than a week" },
@@ -1808,7 +1820,7 @@ test("a need is recent for exactly seven days, and a request is dated by when it
 });
 
 test("a failure streak is dated by when the streak began, only while it is the streak behind the need", () => {
-  const streak = (since: string | null, lastSuccess: string | null, count = 3) => needSince(ago(0.04), "Library", {
+  const streak = (since: string | null, lastSuccess: string | null, count = 3) => signInSince(ago(0.04), "Library", {
     connection_health: health({ last_success_at: lastSuccess }),
     scheduled_failure_streak: count,
     ...(since === null ? {} : { scheduled_failure_streak_since: since }),
@@ -1823,16 +1835,16 @@ test("a failure streak is dated by when the streak began, only while it is the s
   assert.equal(homeOf([streak(null, ago(95))]).olderNeeds, null);
   assert.equal(homeOf([streak(null, ago(95))]).needsVisible, true);
   // The reference says the streak is not behind the failure shown (a later manual run): the current run dates it.
-  const manual = (failedAt: string) => needSince(failedAt, "Library", { connection_health: health({ last_success_at: ago(95) }), scheduled_failure_streak: 3, scheduled_failure_streak_since: null });
+  const manual = (failedAt: string) => signInSince(failedAt, "Library", { connection_health: health({ last_success_at: ago(95) }), scheduled_failure_streak: 3, scheduled_failure_streak_since: null });
   assert.equal(homeOf([manual(ago(0.04))]).olderNeeds, null, "a manual failure today is a row, whatever old scheduled streak sits behind it");
   assert.deepEqual(homeOf([manual(ago(0.04))]).needs.map((need) => need.name), ["Library"]);
   assert.ok(homeOf([manual(ago(40))]).olderNeeds, "and a manual failure 40 days ago is old, not unknown");
   // One failure that is not a streak is dated by the failed run itself.
   assert.equal(homeOf([streak(null, ago(95), 1)]).olderNeeds, null);
-  assert.ok(homeOf([needSince(ago(40), "Library", { scheduled_failure_streak: 1 })]).olderNeeds);
+  assert.ok(homeOf([signInSince(ago(40), "Library", { scheduled_failure_streak: 1 })]).olderNeeds);
   // One failure, even when the reference reports a start for it: the failed run's end dates it, not its start.
   // A long run that began 8 days ago and failed today began needing the person today.
-  const longRun = needSince(ago(0.04), "Library", { scheduled_failure_streak: 1, scheduled_failure_streak_since: ago(8) });
+  const longRun = signInSince(ago(0.04), "Library", { scheduled_failure_streak: 1, scheduled_failure_streak_since: ago(8) });
   assert.equal(homeOf([longRun]).olderNeeds, null);
   assert.deepEqual(homeOf([longRun]).needs.map((need) => need.name), ["Library"]);
 });

@@ -291,8 +291,8 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
     const reason = pausedScheduleReason(summary, deviceName);
     if (scheduleState) return [scheduleState, reason].filter(Boolean).join(". ");
     // The cadence menu is the statement of how often it syncs; the line under the name only adds what the menu cannot
-    // say (a local device, a source with no schedule, a policy that stops it).
-    if (!confirmedOff && (localDevice || !schedule || schedule.ineligibility_reason)) return scheduleSentence(summary, observedAt, deviceName);
+    // say (a local device, a policy that stops it). "Only when you choose Sync now" is the menu's own words.
+    if (!confirmedOff && (localDevice || schedule?.ineligibility_reason)) return scheduleSentence(summary, observedAt, deviceName);
     return undefined;
   };
   if (presentation === "plain") return (

@@ -162,6 +162,12 @@
   font-size: var(--text-small);
 }
 
+/* Why a source needs attention is read no smaller than when it last synced. */
+.rr-s-row__status,
+.rr-s-row__status .rr-s-row__status-part {
+  font-size: var(--text-second);
+}
+
 /* A status with a time: the time is one unbreakable item. When it wraps to its
    own line its dot sits in the clipped left margin, so no line ends or begins
    with " ·". */
@@ -617,11 +623,6 @@
     line-height: var(--leading-second);
     max-width: 100%;
     min-width: 0;
-  }
-
-  /* Why a source needs attention is read no smaller than when it last synced. */
-  .rr-s-row__status {
-    font-size: var(--text-second);
   }
 
   .rr-g-need-row .rr-s-row__status-when {

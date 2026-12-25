@@ -38,7 +38,7 @@ export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames:
     // The current line would repeat the stop's own words, so only another kind of current state is added.
     const repeatsStop = row.currentState !== undefined && [true, false].some(byItself => row.currentState!.replace(/^Now: /,"").startsWith(resolved.stop!.head(name, byItself, savingLimitMs)));
     const otherCurrent = row.currentState && !repeatsStop ? currentPart : "";
-    return `${resolved.stop.list(retryPending)}${row.could_not_start ? ` · ${formatCount(row.could_not_start, language)} could not start` : ""}${missing}${otherCurrent}`;
+    return `${pastSyncWords(resolved.stop.list(retryPending))}${row.could_not_start ? ` · ${formatCount(row.could_not_start, language)} could not start` : ""}${missing}${otherCurrent}`;
   }
   if (row.last_outcome === "failed" && resolved) {
     const cause = resolved.sentence;

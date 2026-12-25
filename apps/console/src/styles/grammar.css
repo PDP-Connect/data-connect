@@ -1457,6 +1457,8 @@ button.rr-g-chip:focus-visible {
 .rr-g-needs > .rr-g-group > .rr-g-group__body > .rr-g-needs-list > li:last-child,
 .rr-g-needs > .rr-g-group > .rr-g-group__body > .rr-g-needs-list > li:last-child > .rr-g-need-more > li:last-child { border-bottom: 0; }
 .rr-g-need-names { margin: 0; padding-bottom: var(--row-pad); }
+/* The names are the row's second line, so nothing stands between them and what they belong to. */
+.rr-g-need-copy > .rr-g-row:has(+ .rr-g-need-names) { min-height: 0; padding-block-end: 0; }
 .rr-g-need-row[data-menu] { padding-right: var(--need-row-menu-clearance); }
 .rr-g-need-row > :is(.rr-g-row, .rr-g-need-copy) { flex: 1 1 var(--need-row-text-width); min-width: 0; }
 .rr-g-need-row > .rr-g-need-action { flex: none; margin: 0; max-width: 100%; }

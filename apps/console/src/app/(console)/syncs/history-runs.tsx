@@ -37,7 +37,7 @@ type FoldedSyncs = {
  */
 function unfinishedRunLine(row: SyncEntry, source: HistorySource | undefined, name: string, label: string | null): string {
   const cause = resolveSyncCause(row.evidence ?? { error: row.cause }, source?.serviceName ?? name, { viewerIsRunOwner: source?.viewerIsRunOwner ?? false, credentialKind: source?.credentialKind })
-  if (cause.stop) return cause.stop.list(retryPendingForRun(source, row.id, row.trigger, cause.stop))
+  if (cause.stop) return pastSyncWords(cause.stop.list(retryPendingForRun(source, row.id, row.trigger, cause.stop)))
   return row.outcome === "failed" ? pastSyncWords(cause.sentence) : (label ?? "")
 }
 

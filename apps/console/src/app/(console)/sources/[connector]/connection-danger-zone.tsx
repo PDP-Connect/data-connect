@@ -20,6 +20,7 @@ import {
 	REMOVE_ERASE_SUBMIT_LABEL,
 	REMOVE_KEEP_CHOICE,
 	REMOVE_RECORDS_QUESTION,
+	removalChangedNothing,
 	removeSourceConsequence,
 	removeSourceLabel,
 } from "./source-detail-copy.ts";
@@ -360,7 +361,7 @@ function RemoveForm({
 	const fallback = sourceRemovalCopy.disconnect(serviceName, null);
 	// Said directly above the buttons. The one failure that happens before anything is touched says so.
 	const refusal = removalError ? (
-		<p role="alert"><StateMark tone="attention">{removalError === APP_ACCESS_REMOVAL_FAILED ? `${removeName} was not removed. Nothing changed. Try again.` : removalError}</StateMark></p>
+		<p role="alert"><StateMark tone="attention">{removalError === APP_ACCESS_REMOVAL_FAILED ? removalChangedNothing(removeName) : removalError}</StateMark></p>
 	) : null;
 	const choices = keepOffered ? (
 		<fieldset className="rr-g-stack">

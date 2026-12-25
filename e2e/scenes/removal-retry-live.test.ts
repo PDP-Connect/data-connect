@@ -85,7 +85,7 @@ for (const mode of ["keep", "erase"] as const) {
           const start = new URL(page.url()).pathname
           const trace = observeRemoval(stack.proxies[0]!)
           await submit.click()
-          const error = page.getByRole("alert").filter({ hasText: /Could not check this data source|Access could not be removed/ })
+          const error = page.getByRole("alert").filter({ hasText: /Steam was not removed\. Nothing changed\. Try again\./ })
           await expect(error).toBeVisible({ timeout: 12_000 })
           assert.equal(new URL(page.url()).pathname, start)
           assert.ok(trace.reads.length >= 1)

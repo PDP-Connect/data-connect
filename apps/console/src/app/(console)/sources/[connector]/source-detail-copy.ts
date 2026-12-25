@@ -11,6 +11,8 @@ export const REMOVE_RECORDS_QUESTION = "What should happen to its saved records?
 export const REMOVE_ERASE_LABEL = "Also delete its saved records";
 export const REMOVE_ERASE_SUBMIT_LABEL = "Remove and delete records";
 
+/** A removal that stopped before it changed anything. */
+export const removalChangedNothing = (name: string) => `${name} was not removed. Nothing changed. Try again.`;
 export const removeSourceLabel = (name: string) => `Remove ${name}`;
 export const removeSourceConsequence = (name: string) =>
   `Stops syncing ${name}. You choose whether to keep its saved records.`;

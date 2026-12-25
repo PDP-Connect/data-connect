@@ -85,6 +85,6 @@ export function syncingOnSchedule(summaries: readonly RefConnectorSummary[]): nu
 }
 export function scheduleSummaryLine(total: number, scheduled: number, partial: boolean): string {
   // All of them on a schedule is one count, not the same count twice.
-  if (!partial && total > 0 && scheduled === total) return `${dataSources(total)}, ${total === 1 ? "" : "all "}syncing on a schedule.`;
+  if (!partial && total > 0 && scheduled === total) return `${dataSources(total)}, ${countForm(total, { one: "syncing", other: "all syncing" })} on a schedule.`;
   return `${dataSources(total)} · ${scheduled} syncing on a schedule${partial ? " on this page" : ""}.`;
 }
