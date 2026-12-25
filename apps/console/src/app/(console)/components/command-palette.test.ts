@@ -422,7 +422,20 @@ test("failed audit actions use activity wording and keep their search keywords",
   );
   assert.ok(failedActivity);
   assert.equal(failedActivity.title, "Failed activity");
+  assert.equal(failedActivity.href, "/activity?only_failed=true", "the parameter Activity's own filter reads");
   assert.deepEqual(failedActivity.keywords, ["audit", "trace", "failure", "failed", "debug"]);
+});
+
+test("Failed syncs opens Sync history with its Only problems filter on", () => {
+  const failed = listDashboardCommands({ basePath: "", mode: "live", segments: CONSOLE_SEGMENTS }).find((c) => c.id === "quick-failed-runs");
+  assert.equal(failed?.href, "/sync-history?only_problems=true");
+});
+
+test("a page has the same name in the jump dialog as in the menu", () => {
+  const labels = new Map(NAV_DESTINATIONS.map(({ href, label }) => [href, label]));
+  const pages = listDashboardCommands({ basePath: "", mode: "live", segments: CONSOLE_SEGMENTS }).filter((c) => c.kind === "jump" && labels.has(c.href));
+  assert.ok(pages.length >= 10);
+  assert.deepEqual(pages.map((c) => [c.href, c.title]), pages.map((c) => [c.href, labels.get(c.href)]));
 });
 
 test("Connect nav command is present in live mode", () => {

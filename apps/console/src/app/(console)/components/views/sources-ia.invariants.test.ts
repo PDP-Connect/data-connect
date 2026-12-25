@@ -86,7 +86,7 @@ test("each existing list control L1–L21 still has a visible destination", asyn
     ["L10 source page link", /label: "Open this data source"/],
     // DIRECTION.md, “Data sources /sources”: menu copy does not expose server next-action wording.
     ["L11 next step", /statusWords\.action/],
-    ["L12 sync/reprocess", /runConnectorNowAction[\s\S]*Reprocess all exports/],
+    ["L12 sync/reprocess", /runConnectorNowAction[\s\S]*Read the files again/],
     ["L13 add export", /Add another export/],
     ["L14 details", /Open this data source/],
     ["L15 revoke", /REMOVE_KEEP_LABEL/],
@@ -123,7 +123,7 @@ test("status actions use their existing handlers and the remaining actions use a
   // DIRECTION.md, “Data sources /sources”: Sync now is omitted for server actions owned by another surface.
   assert.match(model, /if \(canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere && !instance\.manualStartWithheld\) \{\s*items\.push\(\{ kind: "sync"/);
   assert.match(model, /kind: "add_export"[\s\S]*Add another export/);
-  assert.match(model, /kind: "reprocess"[\s\S]*Reprocess all exports/);
+  assert.match(model, /kind: "reprocess"[\s\S]*Read the files again/);
   assert.match(view, /setConfirmingRevoke\(true\)/);
   assert.match(view, /setConfirmingReactivate\(true\)/);
   assert.match(view, /data-testid="sources-revoke-ceremony"/);
@@ -206,7 +206,7 @@ test("manual upload rows keep their import actions and existing-source route", a
   ]);
   // DIRECTION.md, “Data sources /sources”: the pure menu model supplies the existing import actions.
   assert.match(model, /label: "Add another export"/);
-  assert.match(model, /label: "Reprocess all exports"/);
+  assert.match(model, /label: "Read the files again"/);
   assert.match(model, /instance\.manualUploadHref/);
   assert.match(model, /connection_id/);
   // DIRECTION.md, “Data sources /sources”: the menu renders the model's remaining controls.

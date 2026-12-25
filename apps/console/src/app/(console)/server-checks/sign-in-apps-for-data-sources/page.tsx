@@ -15,6 +15,7 @@ import { GroupForm } from "../../deployment/provider-apps/group-form.tsx";
 import { developersTrail } from "../../settings/settings-trail.ts"
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Sign-in apps for data sources" };
 
 interface PageParams {
   error?: string;

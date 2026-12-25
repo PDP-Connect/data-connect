@@ -11,7 +11,7 @@ import type { HomeData } from "./standing-view-model.ts";
 import { ADD_SOURCE_INTRO, INVITED_ADD_SOURCE_INTRO } from "./home-copy.ts";
 import { NeedsBlock } from "./standing-overview.tsx";
 import { SkipSetup } from "./skip-setup.tsx";
-/** Home for a person with no data source yet. With one source Home is Today; see `needsHomeSetup`. */
+/** Home for a person with no data source yet. With one source it is StandingOverview; see `needsHomeSetup`. */
 export function HomeSetup({ data, offeredSourcesSlot, invited = false }: { data: HomeData; offeredSourcesSlot?: ReactNode; invited?: boolean }) {
   return (
     <TaskPage

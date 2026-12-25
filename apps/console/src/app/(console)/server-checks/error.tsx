@@ -6,7 +6,7 @@
 import { createReadErrorBoundary } from "../components/read-error-boundary.tsx";
 import { DetailLoadingSkeleton } from "../components/route-loading.tsx";
 
-export default createReadErrorBoundary("Server checks", {
+export default createReadErrorBoundary("This page", {
   loading: (
     <div data-testid="deployment-read-recovering">
       <DetailLoadingSkeleton label="deployment status" />

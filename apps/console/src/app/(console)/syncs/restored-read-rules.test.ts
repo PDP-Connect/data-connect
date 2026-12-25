@@ -32,7 +32,7 @@ mock.module(new URL("../history/server-day.ts", import.meta.url).href, {
   namedExports: { readPersonDateSettings: async () => ({language: "en-US", zone: 0}), readPersonOffset: async () => 0 },
 });
 mock.module(new URL("./load-history-runs.ts", import.meta.url).href, {
-  namedExports: { loadHistoryRuns: async () => ({ runs: [], moreRuns: [] }) },
+  namedExports: { loadHistoryRuns: async () => ({ days: [], runs: [], moreRuns: [] }) },
 });
 mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => children },

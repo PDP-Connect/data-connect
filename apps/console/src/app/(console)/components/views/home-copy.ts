@@ -84,5 +84,5 @@ export function homeFullAccessLine(count: number): string {
 
 export const HOME_RECORD_ROW_LIMIT = 6;
 
-/** The summary read failed while Today can still show its other sections. */
+/** The summary read failed while Home can still show its other sections. */
 export const HOME_SUMMARY_NOT_UPDATED = "Couldn’t update this page.";

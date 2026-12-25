@@ -18,7 +18,7 @@ const record = (connector: string, stream: string, data: Record<string, unknown>
   connector_id: connector, connector_instance_id: connector, stream, data,
   record_key: stream, emitted_at: "2026-11-19T12:00:00Z", object: "timeline_record" as const,
 });
-test("round-4: shipped GitHub, Chase and Steam declarations determine names and Today eligibility", async () => {
+test("round-4: shipped GitHub, Chase and Steam declarations determine names and Home eligibility", async () => {
   const entries = await presentTimelineRecords([
     record("github", "user", {id: "u1", login: "sam", name: null}),
     record("github", "user_stats", {id: "s1", user_id: "g-user_id", followers: 2}),

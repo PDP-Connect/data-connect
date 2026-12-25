@@ -218,8 +218,8 @@ function buildLiveOnlyQuickActions(basePath: string, segments: DashboardSegments
       title: "Give a script full access",
     },
     {
-      description: "Activity entries that failed.",
-      href: `${basePath}/${segments.traces}?status=failed`,
+      description: "Times an app was refused something it may not read.",
+      href: `${basePath}/${segments.traces}?only_failed=true`,
       id: "quick-failed-traces",
       keywords: ["audit", "trace", "failure", "failed", "debug"],
       kind: "action",
@@ -227,8 +227,8 @@ function buildLiveOnlyQuickActions(basePath: string, segments: DashboardSegments
       title: "Failed activity",
     },
     {
-      description: "Syncs that did not finish.",
-      href: `${basePath}/${segments.runs}?status=failed`,
+      description: "Syncs that had a problem.",
+      href: `${basePath}/${segments.runs}?only_problems=true`,
       id: "quick-failed-runs",
       keywords: ["sync", "syncs", "run", "failure", "failed", "connector"],
       kind: "action",

@@ -81,9 +81,9 @@ function OwnerAgentOnboardingCard({ entrypoint }: { entrypoint: string }) {
         </div>
         <Link
           className={buttonClass({ tone: "outlined" })}
-          href="/server-checks"
+          href="/settings/troubleshooting"
         >
-          Review deployment metadata
+          Open Troubleshooting
         </Link>
       </div>
       <div className="mt-4 flex items-start gap-2">

@@ -80,6 +80,7 @@ const SOURCES_PATH = "/data-sources";
 const REFERENCE_REVISION = process.env.PDPP_REFERENCE_REVISION?.trim() || undefined;
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: productPageNames.dataSources };
 
 const SCHEME_RE = /^https?:\/\//;
 

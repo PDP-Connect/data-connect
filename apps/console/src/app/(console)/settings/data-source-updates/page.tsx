@@ -54,7 +54,7 @@ export default async function DataSourcePackagesPage() {
         {catalogNotice || error ? (
           <div className="rr-g-stack" role="status">
             <p><StateMark tone="attention">{catalogNotice ?? packagesCopy.readFailed}</StateMark></p>
-            <Link className={buttonClass()} href="/server-checks">{packagesCopy.serverChecks}</Link>
+            <Link className={buttonClass()} href="/settings/troubleshooting">{packagesCopy.troubleshooting}</Link>
             {error ? <SupportCopy kind="load_failed" /> : null}
           </div>
         ) : null}

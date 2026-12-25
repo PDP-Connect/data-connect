@@ -36,6 +36,7 @@
  * second surface ever needs them.
  */
 
+import { productPageNames } from "@pdpp/display/product-words";
 import { redirect } from "next/navigation";
 import type { ComponentProps, ReactElement } from "react";
 import { readKindTotal } from "./explore-kind-total.ts";
@@ -97,6 +98,7 @@ function parsePeekData(bodyJson: string | null): Record<string, unknown> {
 }
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: productPageNames.explore };
 
 type ExploreCanvasProps = ComponentProps<typeof ExploreCanvas>;
 

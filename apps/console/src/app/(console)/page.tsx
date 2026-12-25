@@ -75,6 +75,7 @@ import {
 } from "./lib/ref-client.ts";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: productPageNames.home };
 
 const HREFS: HomeHrefs = {
   addSource: "/sources/add",
@@ -286,7 +287,7 @@ async function HomeSummaryRegion({ read, deploymentHref, reloadHref }: {
 }
 
 function HomePending() {
-  return <ListPage id="home-pending" title={productPageNames.today}>
+  return <ListPage id="home-pending" title={productPageNames.home}>
     <BoundedLoading>
       <p className="rr-g-second" role="status">Checking today’s overview…</p>
       <div className="rr-g-split">
@@ -358,7 +359,7 @@ async function HomeSignInHelpNotice() {
 }
 
 /**
- * The Server checks headline, read only when Home's empty state would say
+ * The Troubleshooting headline, read only when Home's empty state would say
  * nothing needs the person. A failed diagnostics read is unknown, not ready:
  * the caller leaves the headline null and Home uses the checking words.
  */
@@ -391,7 +392,7 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
     inputs = { ...inputs, apps: { status: "read", reads: await appsRead } };
     data = buildHomeViewModel({ ...inputs, language, zone, offset, clock });
   }
-  // Decided from what is known at first paint: with a data source Home is Today, whether or not apps have been read.
+  // Decided from what is known at first paint: with a data source Home is the page below, whether or not apps have been read.
   const setup = !skipped && needsHomeSetup({
     noSources: data.firstRun || data.noSources,
     known: !data.dataSourceError && data.appsState !== "failed" && !data.summaryError,

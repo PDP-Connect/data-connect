@@ -70,7 +70,8 @@ test("a removal-only day comes before the existing app day, and Earlier still re
     const access=await loadActivity({only_access:"true"});
     assert.deepEqual(access.removals,[]);
     assert.equal(access.removalsTruncated, false);
-    assert.equal(removalQueries.length,reads,"an access filter should never request admin removals");
+    assert.deepEqual((await loadActivity({only_failed:"true"})).removals,[]);
+    assert.equal(removalQueries.length,reads,"an access or failure filter should never request admin removals");
   } finally {
     removalRows=[];
     removalTruncated = false;

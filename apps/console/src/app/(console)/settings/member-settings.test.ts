@@ -93,12 +93,12 @@ async function settings(isAdmin: boolean): Promise<string> {
   return as(isAdmin, async () => renderToStaticMarkup(await Page({})))
 }
 
-test("a member’s Settings has no Updates group; the admin’s keeps it", async () => {
+test("a member’s Settings has no Data source updates row; the admin’s keeps it", async () => {
   const member = await settings(false)
-  assert.doesNotMatch(member, /Updates/)
+  assert.doesNotMatch(member, /Data source updates/)
   assert.doesNotMatch(member, /See the latest version/)
   const adminHtml = await settings(true)
-  assert.match(adminHtml, /Updates/)
+  assert.match(adminHtml, /Data source updates/)
   assert.doesNotMatch(adminHtml, /See the latest version/)
   assert.match(adminHtml, /data sources up to date/)
 })
