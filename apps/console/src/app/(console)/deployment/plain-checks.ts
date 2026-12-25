@@ -142,7 +142,9 @@ export function plainServerChecks(
     expected &&
     address.replace(/\/$/, "") !== expected.replace(/\/$/, "")
   const warm = inputs.embeddingWarmStatus
+  const unsupportedIntelMac = warm?.reason === "intel_mac_unsupported"
   const searchOff =
+    unsupportedIntelMac ||
     !inputs.embeddingBackendConfigured ||
     warm?.mode === "lexical_only" ||
     (inputs.embeddingModelCachePresent === false &&
@@ -190,17 +192,19 @@ export function plainServerChecks(
       name: "Search",
       status: searchStatus,
       ...(searchUnchecked ? { couldNotRun: true } : {}),
-      sentence: searchOff
-        ? "Search by words works. Search by meaning is off."
-        : inputs.embeddingBackendAvailable && inputs.embeddingModelCachePresent
-          ? "Search by words and by meaning works."
-          : warm?.status === "failed"
-            ? "Search by meaning could not start. Search by words still works."
-            : warm?.status === "downloading"
-              ? "Search by meaning is getting ready. Search by words works."
-              : warm?.status === "not_started"
-                ? "Search by meaning has not started yet. Search by words works."
-                : "DataConnect could not check search by meaning. Search by words works.",
+      sentence: unsupportedIntelMac
+        ? "Search by meaning does not work on Macs with an Intel chip. Search by words works."
+        : searchOff
+          ? "Search by words works. Search by meaning is off."
+          : inputs.embeddingBackendAvailable && inputs.embeddingModelCachePresent
+            ? "Search by words and by meaning works."
+            : warm?.status === "failed"
+              ? "Search by meaning could not start. Search by words still works."
+              : warm?.status === "downloading"
+                ? "Search by meaning is getting ready. Search by words works."
+                : warm?.status === "not_started"
+                  ? "Search by meaning has not started yet. Search by words works."
+                  : "DataConnect could not check search by meaning. Search by words works.",
       ...(searchStatus === "warn" ? { action: "Restart DataConnect." } : {}),
     },
     {

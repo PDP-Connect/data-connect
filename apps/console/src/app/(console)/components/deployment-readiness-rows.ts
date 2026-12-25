@@ -203,6 +203,13 @@ export function embeddingCacheRow(inputs: ServerInputs): ReadinessRow {
     };
   }
   const warmStatus = inputs.embeddingWarmStatus;
+  if (warmStatus?.reason === "intel_mac_unsupported") {
+    return {
+      check: "Embedding cache",
+      detail: "Search by meaning does not work on Macs with an Intel chip. Search by words works.",
+      status: "info",
+    };
+  }
   if (
     warmStatus?.mode === "lexical_only" ||
     (inputs.embeddingModelCachePresent === false && inputs.embeddingDownloadAllowed === false)
