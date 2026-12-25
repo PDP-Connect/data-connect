@@ -29,7 +29,7 @@ import { currentConnectorInstallId } from "../connector-id-rename-migration.ts";
 import { assertCurrentStorageGeneration, currentStorageGeneration } from "../storage-generation.ts";
 import { canonicalConnectorKey } from "../connector-key.ts";
 import { BindingDeclarationError, parseManifestJsonText } from "../../runtime/binding-declarations.ts";
-import { snapshotSourceDeclaration } from "../source-declaration.ts";
+import { deepFreezeJson, snapshotSourceDeclaration } from "../source-declaration.ts";
 import {
   assertConnectorLifecycleAvailable,
   clearConnectorLifecycleUninstalled,
@@ -574,6 +574,14 @@ export async function inspectActiveConnector(
   if (!active) {
     return { status: "none" };
   }
+  return verifyActiveConnector(store, connectorId, active);
+}
+
+function verifyActiveConnector(
+  store: ConnectorInstallStore,
+  connectorId: string,
+  active: ConnectorInstallRecord
+): ActiveConnectorInspection {
   if (active.connectorId !== connectorId) {
     return { reason: "active connector id mismatch", status: "invalid" };
   }
@@ -591,6 +599,57 @@ export async function inspectActiveConnector(
     };
   }
 }
+
+interface RememberedManifest {
+  readonly manifest: Record<string, unknown>;
+  /** The whole saved record as it was before the check, so a field that is added later counts too. */
+  readonly record: string;
+}
+
+/** One entry for each connector and data folder. It outlives the stores, which are made for each request. */
+const rememberedManifests = new Map<string, RememberedManifest>();
+
+/**
+ * The manifest of the active install for a page or a search, or null when there is none that verifies. The first call
+ * makes the full check of `inspectActiveConnector`; later calls read the saved record and use what that check found as
+ * long as the record is the same, without reading the files again.
+ *
+ * The saved digests fix the content of the manifest, so the answer is right for the record even if a file changed since.
+ * It does NOT say that the files are still right: whatever starts a connector, or prepares its start, must use
+ * `inspectActiveConnector`. The manifest is shared by all callers and frozen.
+ */
+export async function readActiveConnectorManifest(
+  store: ConnectorInstallStore,
+  connectorId: string
+): Promise<Record<string, unknown> | null> {
+  const key = JSON.stringify([connectorId, connectorDataDir(store.dataDir)]);
+  let active: ConnectorInstallRecord | null;
+  try {
+    active = await store.getActive(connectorId);
+  } catch {
+    return null;
+  }
+  if (!active) {
+    rememberedManifests.delete(key);
+    return null;
+  }
+  const record = JSON.stringify(active);
+  const remembered = rememberedManifests.get(key);
+  if (remembered?.record === record) {
+    return remembered.manifest;
+  }
+  rememberedManifests.delete(key);
+  const inspected = verifyActiveConnector(store, connectorId, active);
+  if (inspected.status !== "active") {
+    return null;
+  }
+  const manifest = deepFreezeJson(inspected.record.manifest);
+  rememberedManifests.set(key, { manifest, record });
+  return manifest;
+}
+
+const connectorDataDir = (dataDir?: string): string =>
+  resolve(dataDir ?? process.env.PDPP_DATA_DIR ?? join(process.cwd(), "data"));
 
 /**
  * Every active install whose recorded bytes still verify, in store order.
@@ -711,8 +770,7 @@ function parseProfileText(text: string): unknown {
 function verifyStoredRecord(root: string, active: ConnectorInstallRecord, dataDir?: string): ConnectorInstallRecord {
   assertStoredRecordMetadata(active);
   const normalizedRoot = resolve(root);
-  const configuredDataDir = resolve(dataDir ?? process.env.PDPP_DATA_DIR ?? join(process.cwd(), "data"));
-  const expectedRoot = resolve(configuredDataDir, "connectors", active.connectorId, active.digest);
+  const expectedRoot = resolve(connectorDataDir(dataDir), "connectors", active.connectorId, active.digest);
   if (normalizedRoot !== expectedRoot || resolve(active.root) !== normalizedRoot) {
     throw new Error("Active connector root is outside the connector data directory.");
   }
