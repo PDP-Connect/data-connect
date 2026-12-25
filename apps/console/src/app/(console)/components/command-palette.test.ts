@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import { NAV_DESTINATIONS, NAV_GROUPS } from "@pdpp/brand-react/navigation";
 import { LEGACY_SEGMENTS } from "@pdpp/operator-ui/components/command-registry";
 import { CONSOLE_SEGMENTS } from "@pdpp/operator-ui/components/views/routes";
+import { GIVE_FULL_ACCESS } from "../deployment/tokens/script-access-label.ts";
 import { listDashboardCommands, matchDashboardCommands } from "../lib/actions.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
@@ -332,6 +333,7 @@ test("actions registry exposes quick-owner-token in live mode pointing to /deplo
   const all = listDashboardCommands({ basePath: "", mode: "live", segments: CONSOLE_SEGMENTS });
   const ownerToken = all.find((c) => c.id === "quick-owner-token");
   assert.ok(ownerToken, "quick-owner-token must exist in live mode");
+  assert.equal(ownerToken.title, GIVE_FULL_ACCESS);
   assert.equal(ownerToken.href, "/server-checks/access-for-scripts-and-tools");
   assert.equal(ownerToken.section, "Quick action");
 });

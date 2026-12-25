@@ -802,7 +802,7 @@ button.rr-g-row {
 }
 }
 
-/* The add row of an empty or open list: "+ Create a token". */
+/* The add row of an empty or open list: "+ Give a script full access". */
 .rr-g-row--add .rr-g-row__name {
   color: var(--primary);
 }

@@ -61,7 +61,7 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
       inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
     }
     if (!apps) {
-      Object.assign(demoAppsReads(inputs), { appRegistrations: [], ownerClients: [] });
+      Object.assign(demoAppsReads(inputs), { appRegistrations: [], fullAccessCount: 0, ownerClients: [] });
       if (sources) {
         // Several source syncs fill another page of Activity without any app access.
         demoAppsReads(inputs).tracesHaveMore = true;
@@ -110,7 +110,7 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
 
 test("Today reports an unavailable app read instead of prompting as if there were no apps", async () => {
   const inputs = buildDemoInputs("calm", homeHrefs);
-  Object.assign(demoAppsReads(inputs), { appRegistrations: [], ownerClients: [], grantsFailed: true });
+  Object.assign(demoAppsReads(inputs), { appRegistrations: [], fullAccessCount: 0, ownerClients: [], grantsFailed: true });
   const data = buildHomeViewModel({ ...inputs, language: "en-US" });
   const { StandingOverview } = await import("./components/views/standing-overview.tsx");
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));

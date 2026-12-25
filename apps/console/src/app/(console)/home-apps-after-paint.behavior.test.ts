@@ -18,6 +18,17 @@ mock.module(new URL("./settings/admin-page-guard.ts", import.meta.url).href, { e
 let setupSkipped = false;
 mock.module("next/headers", { exports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: (name: string) => name === "dc-setup-skipped" && setupSkipped ? { value: "1" } : undefined }) } });
 
+// What the server lists as full access: the scripts' own clients, and every live key. Null: the key list could not be read.
+let fullClients: unknown[] = [];
+let fullKeys: unknown[] | null = [];
+mock.module(new URL("./settings/owner-sessions-data.ts", import.meta.url).href, { exports: {
+  loadOwnerSessionInventory: async () => {
+    if (fullKeys === null) throw new Error("key list unavailable");
+    return { enabled: true, isAdmin: true, sessions: [], bearers: fullKeys };
+  },
+  personMayChangeInstall: async () => false,
+} });
+
 // Each test sets what the server answers and which apps read stays open until `release()`.
 let sources: unknown[] = [];
 let appsGate: Promise<void> = Promise.resolve();
@@ -48,7 +59,7 @@ mock.module(new URL("./lib/data-source.ts", import.meta.url).href, { exports: { 
 const refClient = {
   listAppAccess: async () => { appAccessReads++; await appsGate; if (appsFail) throw new Error("apps unavailable"); return list(); },
   listAppLastReads: async () => [],
-  listOwnerIssuedClients: async () => list(),
+  listOwnerIssuedClients: async () => ({ ...list(), data: fullClients }),
 };
 mock.module(new URL("./lib/ref-client.ts", import.meta.url).href, { exports: refClient });
 mock.module(new URL("./apps/load-apps.ts", import.meta.url).href, { exports: {
@@ -73,6 +84,8 @@ const HREFS = { addSource: "/sources/add", approval: (id: string) => `/a/${id}`,
 const page = import("./page.tsx");
 
 async function reset() {
+  fullClients = [];
+  fullKeys = [];
   const { buildDemoInputs } = await demoInputs;
   sources = buildDemoInputs("calm", HREFS).sourcePage.sources;
   appsFail = false; appAccessReads = 0; approvalReads = 0; appNames = [];
@@ -520,4 +533,28 @@ test("a failed data source read shows Today and the source error without waiting
     assert.match(html, /Today/);
     assert.match(html, /Couldn’t load data sources\./);
   } finally { release(); }
+});
+
+test("Home counts the scripts Apps lists under Full access: not a small approval, and with the key the console was given", async () => {
+  await reset();
+  appNames = ["Atlas"];
+  // An app with one small approval holds a live token, which is not full access.
+  fullClients = [{ client_id: "Atlas", client_name: "Atlas", created_at: "2026-12-01T12:00:00Z", active_token_count: 1, full_access_tokens: [] }];
+  const { default: Page } = await page;
+  const small = await appsHtml(await Page({ searchParams: Promise.resolve({}) }));
+  assert.match(small, /Atlas/);
+  assert.doesNotMatch(small, /full access/);
+
+  fullKeys = [{ id: "console-key", clientId: "dataconnect-console", label: "DataConnect console", createdAt: "2026-12-01T12:00:00Z", expiresAt: null }];
+  assert.match(await appsHtml(await Page({ searchParams: Promise.resolve({}) })), />1 script or tool has full access</);
+
+  // Two keys of one script are one row on Apps, so one script here.
+  fullKeys = [...fullKeys, { id: "console-key-2", clientId: "dataconnect-console", label: "DataConnect console", createdAt: "2026-12-02T12:00:00Z", expiresAt: null }];
+  assert.match(await appsHtml(await Page({ searchParams: Promise.resolve({}) })), />1 script or tool has full access</);
+
+  // A read that may have missed some gives no number.
+  fullKeys = null;
+  const unknown = await appsHtml(await Page({ searchParams: Promise.resolve({}) }));
+  assert.match(unknown, /Atlas/);
+  assert.doesNotMatch(unknown, /full access/);
 });

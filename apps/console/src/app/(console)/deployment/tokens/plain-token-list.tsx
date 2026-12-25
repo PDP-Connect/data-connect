@@ -30,11 +30,11 @@ export function PlainTokenList({
   add?: React.ReactNode
 }) {
   return (
-    <RowGroup label="Tokens">
+    <RowGroup label="Scripts and tools">
       {groups.length ? (
         groups.map(group => <TokenRow key={group.key} group={group} practice={practice} />)
       ) : (
-        <EmptyRows note="No tokens yet." />
+        <EmptyRows note="No script or tool has full access yet." />
       )}
       {add}
     </RowGroup>

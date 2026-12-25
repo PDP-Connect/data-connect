@@ -57,6 +57,8 @@ export interface HomeAppsReads {
   appRegistrations?: AppAccess[];
   grantsFailed: boolean;
   grantsHaveMore: boolean;
+  /** Scripts and tools with full access, as Apps lists them. Null: the check did not finish, so not a number. */
+  fullAccessCount: number | null;
   ownerClients: OwnerIssuedClient[];
   ownerClientsFailed: boolean;
   ownerClientsHaveMore: boolean;
@@ -178,8 +180,8 @@ export type HomeAppsState = "not-read" | "failed" | "empty" | "incomplete" | "so
 
 export interface HomeData {
   addSourceHref: string;
-  /** Full-access sign-ins in use. Null while the apps are unread or the read was short: not zero, not known. */
-  activeTokenCount: number | null;
+  /** Scripts and tools with full access. Null while the apps are unread or the read was short: not zero, not known. */
+  fullAccessCount: number | null;
   allAppsHref: string;
   allAppsLink: string | null;
   allTokensLink: boolean;
@@ -526,21 +528,19 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
         ...(endSoon ? { endSoon } : {}),
       };
     });
-  const activeTokenCount = (reads?.ownerClients ?? []).reduce((sum, client) => sum + Math.max(0, client.active_token_count), 0);
   // More owner-made clients than one page is not a failure: show what was read
   // and link to the full list instead of a count that may be short.
-  const tokenReadIncomplete = reads !== null && (reads.ownerClientsFailed || reads.ownerClientsHaveMore);
+  const fullAccessCount = reads === null || reads.ownerClientsFailed || reads.ownerClientsHaveMore ? null : reads.fullAccessCount;
   const appError = reads !== null && (reads.grantsFailed || reads.tracesFailed || reads.ownerClientsFailed);
   // More Activity rows do not make the app-access list incomplete.
   const appsEmpty =
     reads !== null &&
     apps.length === 0 &&
-    activeTokenCount === 0 &&
+    fullAccessCount === 0 &&
     !reads.grantsFailed &&
     !reads.grantsHaveMore &&
-    !reads.tracesFailed &&
-    !tokenReadIncomplete;
-  const appsIncomplete = reads !== null && apps.length === 0 && (reads.grantsHaveMore || tokenReadIncomplete);
+    !reads.tracesFailed;
+  const appsIncomplete = reads !== null && apps.length === 0 && (reads.grantsHaveMore || fullAccessCount === null);
   const appsState: HomeAppsState = reads === null ? "not-read" : appError ? "failed" : appsEmpty ? "empty" : appsIncomplete ? "incomplete" : "some";
   const needsReadFailed = input.approvalsFailed;
   const needsReadIncomplete = needsReadFailed || input.approvalsHaveMore;
@@ -553,7 +553,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     !needsReadIncomplete &&
     reads !== null &&
     apps.length === 0 &&
-    activeTokenCount === 0 &&
+    fullAccessCount === 0 &&
     !appError &&
     !reads.grantsHaveMore &&
     !reads.tracesHaveMore;
@@ -604,7 +604,6 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
       ? `All ${countWords(connectedSources.length, { one: "data source", other: "data sources" }, language)}`
       : null;
   return {
-    activeTokenCount: reads === null || tokenReadIncomplete ? null : activeTokenCount,
     allAppsHref: input.hrefs.grants,
     allAppsLink: reads !== null && !reads.grantsFailed && (reads.grantsHaveMore || apps.length > HOME_APP_LIMIT)
       ? homeAllApps(reads.grantsHaveMore ? null : apps.length) : null,
@@ -613,6 +612,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     appsState,
     appsHref: input.hrefs.connect,
     dataSourceCount,
+    fullAccessCount,
     dataSourceError: sourceReadFailed,
     partialSourceCount: input.sourcePage.kind === "ok" && input.sourcePage.hasMore ? input.sourcePage.sources.length : null,
     dataSources,

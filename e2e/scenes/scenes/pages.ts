@@ -52,9 +52,10 @@ export const pageScenes = [
   defineScene({
     id: "home-one-source-no-apps",
     journey: "home",
-    // One source and no app: Home is Today, and the Apps section carries the one call to connect an assistant.
+    // One source and no app: Home is Today, and the Apps section offers to connect one. The scene's own key has full access,
+    // so the section says that, never that nothing can read the data.
     pages: [
-      { absent: ["Set up DataConnect"], also: [{ in: "Apps that can read your data", text: "Connect an app" }], expect: "No app can read your data yet.", heading: "Today", path: "/" },
+      { absent: ["Set up DataConnect", "No app can read your data yet."], also: [{ in: "Apps that can read your data", text: "Connect an app" }], expect: "1 script or tool has full access", heading: "Today", path: "/" },
       {
         absent: ["Set up DataConnect", "No app can read your data yet.", "No data sources yet", "Your newest records will appear here."],
         also: ["Reload"],
@@ -416,7 +417,7 @@ export const pageScenes = [
       { expect: "Data source updates", name: "packages", path: "/settings/data-source-updates" },
       { expect: "For developers", name: "for-developers", path: "/settings/for-developers" },
       { expect: "Data sources still in development", name: "legacy-developer-mode", path: "/settings#developer-mode" },
-      { expect: "Tokens", name: "tokens", path: "/server-checks/access-for-scripts-and-tools" },
+      { expect: "Scripts and tools with full access", name: "tokens", path: "/server-checks/access-for-scripts-and-tools" },
       { expect: "Notifications", name: "notifications", path: "/notifications" },
       { expect: "Privacy", name: "privacy", path: "/privacy" },
       { expectedConsole: [{ match: "status of 409", why: "The scene stack has no background service, so the reachability reads answer 409 and the page says so." }], expect: "Troubleshooting", name: "technical", path: "/settings/technical" },

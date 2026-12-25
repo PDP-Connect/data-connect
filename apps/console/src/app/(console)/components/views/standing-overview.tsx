@@ -250,13 +250,13 @@ export function AppsBlock({ data }: { data: HomeData }) {
           {data.allAppsLink}
         </Link>
       ) : null}
-      {data.activeTokenCount !== null && data.activeTokenCount > 0 ? (
+      {data.fullAccessCount !== null && data.fullAccessCount > 0 ? (
         // Lead decision (home-pictures 7): a quiet line under the apps, not set like an app name.
         <Link
           className={`${SECOND_LINE} block py-3 tabular-nums underline underline-offset-4 hover:text-foreground   `}
           href={data.allAppsHref}
         >
-          {homeFullAccessLine(data.activeTokenCount)}
+          {homeFullAccessLine(data.fullAccessCount)}
         </Link>
       ) : null}
       {data.appsState === "empty" && !lead ? (

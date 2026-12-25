@@ -79,7 +79,7 @@ export function homeSourcesSummary(total: number, syncedToday: number | null, la
 }
 
 export function homeFullAccessLine(count: number): string {
-  return `${count.toLocaleString("en-US")} ${count === 1 ? "script or tool" : "scripts or tools"} can read everything`;
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "script or tool has" : "scripts or tools have"} full access`;
 }
 
 export const HOME_RECORD_ROW_LIMIT = 6;

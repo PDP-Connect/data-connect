@@ -207,9 +207,10 @@ export const peopleScenes = [
         path: "/data-sources",
       },
       {
-        // Its own page: which apps can read it, and an app offered, since the approval chooser offers it.
-        absent: ["Sync now", "No app can read your data yet.", "Account 1", "Account 2"],
-        also: ["No app can read this.", "Connect an app"],
+        // Its own page: what can read it (here the scene's own key, which has full access), and an app offered, since the
+        // approval chooser offers it.
+        absent: ["Sync now", "No app can read this.", "No app can read your data yet.", "Account 1", "Account 2"],
+        also: [{ in: "Full access", text: "DataConnect console" }, "Connect an app"],
         expect: "Saved from a data source that was removed.",
         name: "before-invite-unowned-archived-page",
         path: "/data-sources/{conn:removed}",
