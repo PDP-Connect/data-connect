@@ -299,6 +299,8 @@ test("the summary counts checks that could not run separately from actionable ch
   const unreachable = plainServerChecks(unchecked, model.address, { state: "unreachable" })
   assert.equal(checksHeadline(unreachable, undefined, { otherCheckStatus: "unavailable" }), "3 checks could not run. Everything else is working.")
   assert.deepEqual(unreachable.map(checkWord), ["Working", "Working", "Working", "Not checked", "Not checked"])
+  assert.equal(checkWord({ name: "Search", sentence: "Search by meaning is getting ready.", status: "info" }), undefined)
+  assert.equal(checksHeadline(rows, undefined, { otherCheckStatus: "checking" }), "DataConnect could not check search by meaning.")
 })
 
 test("Home excludes the browser probe even when a server check follows it", () => {

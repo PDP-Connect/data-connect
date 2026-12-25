@@ -254,7 +254,7 @@ export function checksHeadline(
     ? ""
     : unrun.length <= 2 && unrun.every(Boolean)
       ? `DataConnect could not check ${unrun.join(" or ")}.`
-      : `${countWords(unrun.length, { one: "check", other: "checks" }, language)} could not run."
+      : `${countWords(unrun.length, { one: "check", other: "checks" }, language)} could not run.`
   if (blocked) {
     const message = `DataConnect can’t work until ${countWords(blocked, { one: "thing is", other: "things are" }, language)} fixed.`
     return [message, unavailableMessage].filter(Boolean).join(" ")
@@ -273,11 +273,12 @@ export function checksHeadline(
   return EVERYTHING_WORKING
 }
 
-/** The one word a check ends in. A check still running ends in none. */
+/** The one word a check ends in. One still running, or whose part is still getting ready, ends in none. */
 export function checkWord(row: PlainCheck): "Working" | "Needs a look" | "Not checked" | undefined {
   if (row.status === "unknown") return undefined
   if (row.couldNotRun) return "Not checked"
-  return row.status === "error" || row.status === "warn" ? "Needs a look" : "Working"
+  if (row.status === "info") return undefined
+  return row.status === "ok" ? "Working" : "Needs a look"
 }
 
 /**

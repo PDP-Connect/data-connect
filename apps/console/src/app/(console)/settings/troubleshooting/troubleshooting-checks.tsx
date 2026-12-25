@@ -25,7 +25,8 @@ export function TroubleshootingChecks({ appVersion, desktop, inputs, restart, tr
   /** The closed "Technical details": what a person never needs in order to act. */
   children: ReactNode;
 }) {
-  const [remoteAccessCheck, setRemoteAccessCheck] = useState<RemoteAccessCheckStatus>();
+  // It has not answered yet, so the headline must not say that everything works.
+  const [remoteAccessCheck, setRemoteAccessCheck] = useState<RemoteAccessCheckStatus>("checking");
   const [details, setDetails] = useState<HTMLDivElement | null>(null);
   return (
     <CheckPage technicalFold={<><div className="rr-g-group" ref={setDetails} />{children}</>} title="Troubleshooting" trail={trail}>
