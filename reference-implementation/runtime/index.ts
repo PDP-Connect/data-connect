@@ -156,6 +156,7 @@ import {
   validateProgressProviderBudget,
 } from "./progress-validators.ts";
 import { assertValidRecordEnvelope } from "./record-message-validator.ts";
+import { longestRecordWaitMs } from "./record-wait.ts";
 import { classifyRecoveryGap } from "./recovery-decision.ts";
 import { DEFAULT_QUARANTINE_POLICY } from "./recovery-quarantine.ts";
 import { isSlowedDownReason } from "./recovery-reason-codes.ts";
@@ -3986,6 +3987,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // The key and data, digits as written, of each record that holds a whole number JavaScript cannot keep.
   const exactRecords = new WeakMap<object, { data: unknown; key: unknown }>();
   const BATCH_SIZE = Number(process.env.PDPP_RUNTIME_BATCH_SIZE) || 500;
+  /** When the source sent its first record: signing in before that can take minutes. */
+  let firstRecordAt: number | null = null;
+  /** When the first record since the last `flushIfWaitedLong` was buffered. */
+  let firstWaitsSince: number | null = null;
 
   function countBufferedRecords(): number {
     return Object.values(recordBatch).reduce((sum, batch) => sum + (batch?.length || 0), 0);
@@ -5226,6 +5231,16 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     recordBatch[stream] = [];
   }
 
+  /** Saves what is buffered once a record has waited long enough, so a slow source can be searched while it syncs. */
+  async function flushIfWaitedLong(): Promise<void> {
+    const now = performance.now();
+    if (firstWaitsSince === null || now - firstWaitsSince < longestRecordWaitMs(now - (firstRecordAt ?? now))) {
+      return;
+    }
+    firstWaitsSince = null;
+    await flushAll();
+  }
+
   async function emitDetailGapRecovered(gap: DurableDetailGap): Promise<void> {
     await emitSpineEventTracked({
       actor_id: connectorId,
@@ -5830,6 +5845,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
 
       try {
         await handleMsg(msg);
+        // DONE saves what is left itself, before the run's last event.
+        if (msg.type !== "DONE") {
+          await flushIfWaitedLong();
+        }
       } catch (caught) {
         if (terminalStopRequested()) {
           return;
@@ -6799,6 +6818,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       const streamBatch = recordBatch[stream] ?? [];
       recordBatch[stream] = streamBatch;
       streamBatch.push(record);
+      firstRecordAt ??= performance.now();
+      firstWaitsSince ??= performance.now();
       if (streamBatch.length >= BATCH_SIZE) {
         await flushBatch(stream);
       }
