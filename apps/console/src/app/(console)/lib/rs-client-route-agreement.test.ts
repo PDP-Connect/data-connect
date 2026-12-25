@@ -295,3 +295,21 @@ test("a search in a part of the data carries its scope, and a search of everythi
   }
   assert.deepEqual(sent.map((header) => header && JSON.parse(decodeURIComponent(header))), [scope, null, scope, null]);
 });
+
+test("the server accepts every parameter that the console sends with a search", async (t) => {
+  const { searchRecordsHybrid, searchRecordsLexical } = await client;
+  const operations = "../../../../../../reference-implementation/operations";
+  const { parseSearchLexicalParams } = await import(`${operations}/rs-search-lexical/index.ts`);
+  const { parseSearchHybridParams } = await import(`${operations}/rs-search-hybrid/index.ts`);
+  let query: Record<string, string> = {};
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    query = Object.fromEntries(new URL(String(input)).searchParams);
+    return Response.json({ data: [], has_more: false, object: "list" });
+  });
+  await searchRecordsLexical("q", { cursor: "c", limit: 25, streams: ["notes"] });
+  assert.deepEqual(Object.keys(query).sort(), ["cursor", "limit", "q", "streams"]);
+  assert.doesNotThrow(() => parseSearchLexicalParams(query));
+  await searchRecordsHybrid("q", { limit: 25, streams: ["notes"] });
+  assert.deepEqual(Object.keys(query).sort(), ["limit", "q", "streams"]);
+  assert.doesNotThrow(() => parseSearchHybridParams(query));
+});

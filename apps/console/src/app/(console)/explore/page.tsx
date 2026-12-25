@@ -155,7 +155,6 @@ export default async function RecordsExplorerPage({
     // reaches the true earliest record, not a client reverse of the loaded window.
     order?: string;
     // P2: search sort toggle ("relevance"|"recent") and single-page search cursor.
-    search_sort?: string;
     cursor?: string;
     // Recent merged-timeline lens: accumulating cursor TRAIL (`cursors=c1,c2,…`).
     // "Load more" appends the next_cursor so prior pages stay visible (the recent

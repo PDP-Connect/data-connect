@@ -66,8 +66,8 @@ function searching({ hybrid, words }: { hybrid?: Answer; words: Answer }) {
       scopes.push({ kind: "hybrid", scope: opts?.scope });
       return (hybrid as Answer)();
     },
-    searchRecordsLexical: (_q: string, opts?: { order?: string; scope?: SearchScope }) => {
-      scopes.push({ kind: opts?.order ?? "words", scope: opts?.scope });
+    searchRecordsLexical: (_q: string, opts?: { scope?: SearchScope }) => {
+      scopes.push({ kind: "words", scope: opts?.scope });
       return words();
     },
   } as unknown as DashboardDataSource;
@@ -89,11 +89,11 @@ for (const [name, params, expected] of [
     const scope = { ...EVERYTHING, ...expected };
     const meaning = searching({ hybrid: answer, words: answer });
     await assembleExplorerData({ ...params, q: "coffee" }, meaning.ds, "https://rs.test");
-    const recent = searching({ hybrid: answer, words: answer });
-    await assembleExplorerData({ ...params, q: "coffee", search_sort: "recent" }, recent.ds, "https://rs.test");
-    assert.ok(meaning.scopes.some(({ kind }) => kind === "hybrid"));
-    assert.ok(recent.scopes.some(({ kind }) => kind === "recent"));
-    for (const sent of [...meaning.scopes, ...recent.scopes]) {
+    const words = searching({ words: answer });
+    await assembleExplorerData({ ...params, q: "coffee" }, words.ds, "https://rs.test");
+    assert.equal(meaning.scopes[0]?.kind, "hybrid");
+    assert.equal(words.scopes[0]?.kind, "words");
+    for (const sent of [...meaning.scopes, ...words.scopes]) {
       assert.deepEqual(sent.scope, scope, sent.kind);
     }
   });
@@ -120,4 +120,28 @@ test("a search that found something does not say that not everything was searche
   const data = await assembleExplorerData({ connection: "cin_ynab", q: "coffee" }, searching({ words }).ds, "https://rs.test");
   assert.equal(data.feed.length, 1);
   assert.equal(codes(data).includes("search_empty_unproven"), false);
+});
+
+for (const [name, params, unsearched] of [
+  ["one source", { connection: "cin_ynab" }, "this data source"],
+  ["several sources", { connection: ["cin_ynab", "cin_chase"] }, "your data"],
+  ["everything", {}, "your data"],
+] as const) {
+  test(`the sentence names what could not be searched: ${name}`, async () => {
+    const { ds } = searching({ words: () => Promise.resolve(page([], false)) });
+    const data = await assembleExplorerData({ ...params, q: "coffee" }, ds, "https://rs.test");
+    assert.deepEqual(
+      data.warnings.filter((warning) => warning.code === "search_empty_unproven").map((warning) => warning.message),
+      [`Nothing found yet. Part of ${unsearched} could not be searched. Try again later.`]
+    );
+  });
+}
+
+test("an old address that asks for the newest results first opens the normal search", async () => {
+  const answer: Answer = () => Promise.resolve(page([hit("ynab"), hit("chase")]));
+  const old = searching({ hybrid: answer, words: answer });
+  const params: Record<string, string> = { q: "coffee", search_sort: "recent" };
+  const data = await assembleExplorerData(params, old.ds, "https://rs.test");
+  assert.deepEqual(data.feed.map((entry) => entry.recordId), ["ynab_1", "chase_1"]);
+  assert.deepEqual(old.scopes, [{ kind: "hybrid", scope: EVERYTHING }]);
 });

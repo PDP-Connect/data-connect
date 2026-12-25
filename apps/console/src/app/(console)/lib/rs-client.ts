@@ -654,7 +654,7 @@ function searchScopeHeader(scope: SearchScope | undefined): Record<string, strin
  */
 export async function searchRecordsLexical(
   query: string,
-  opts: { streams?: string[]; limit?: number; cursor?: string; order?: "relevance" | "recent"; scope?: SearchScope } = {}
+  opts: { streams?: string[]; limit?: number; cursor?: string; scope?: SearchScope } = {}
 ): Promise<SearchResultPage> {
   await verifyDashboardSession();
   const token = await getOwnerToken();
@@ -665,11 +665,6 @@ export async function searchRecordsLexical(
   }
   if (typeof opts.cursor === "string" && opts.cursor) {
     url.searchParams.set("cursor", opts.cursor);
-  }
-  // order=recent produces genuine emitted_at DESC ordering within the lexical
-  // candidate window. Default (omit or "relevance") keeps BM25 score order.
-  if (opts.order === "recent") {
-    url.searchParams.set("order", "recent");
   }
   // Repeated `streams=` entries — server normalizes to an array.
   for (const s of opts.streams ?? []) {

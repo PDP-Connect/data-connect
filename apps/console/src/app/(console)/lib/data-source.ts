@@ -243,7 +243,7 @@ export interface DashboardDataSource {
   ) => Promise<SearchResultPage>;
   searchRecordsLexical: (
     query: string,
-    opts?: { streams?: string[]; limit?: number; cursor?: string; order?: "relevance" | "recent"; scope?: SearchScope }
+    opts?: { streams?: string[]; limit?: number; cursor?: string; scope?: SearchScope }
   ) => Promise<SearchResultPage>;
   searchRecordsSemantic: (
     query: string,

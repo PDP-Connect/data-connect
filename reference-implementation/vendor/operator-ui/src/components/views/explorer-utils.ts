@@ -247,7 +247,6 @@ export interface ExplorerWarning {
     | "search_page_limited"
     // Nothing was found, and the search can't prove that it looked at everything it was asked for.
     | "search_empty_unproven"
-    | "search_cursor_unavailable"
     // Explore restarted from the top because the server refused the page position (the console's restart redirect).
     | "explore_restarted";
   message: string;
@@ -460,11 +459,6 @@ export interface RecordsExplorerData {
    * back as `cursor` in the URL to advance the lexical result set.
    */
   searchNextCursor: string | null;
-  /**
-   * Active sort mode for search results: "relevance" (default, global top-N ranked)
-   * or "recent" (chronological, exhaustively pageable via keyset cursor for single-stream).
-   */
-  searchSort: "relevance" | "recent";
   /** Connection ids currently selected (INCLUDE). */
   selectedConnectionIds: string[];
   /** Stream names currently selected (INCLUDE). */

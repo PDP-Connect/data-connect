@@ -9,12 +9,12 @@
  * params survive which navigation) are unit-testable without rendering the canvas.
  *
  * URL state (`q`, `connection`, `stream`, `since`, `until`, `peek`, `order`,
- * `search_sort`, `cursor`, `cursors`, `anchor`) is the single source of truth: the
+ * `cursor`, `cursors`, `anchor`) is the single source of truth: the
  * SSR re-fetch in `page.tsx` re-assembles the feed from these params, so every
  * server-backed interaction navigates by building one of these hrefs.
  *
  * THE FEED-DEFINING vs PIN-PRESERVING DISTINCTION (the anchor-leak fix):
- *   A feed-defining change (query / search_sort / connection / stream / since /
+ *   A feed-defining change (query / connection / stream / since /
  *   until / an order FLIP newest↔oldest) starts a brand-new snapshot, so it MUST
  *   drop BOTH the cursor trail AND the snapshot `anchor`. A stale anchor leaking
  *   into the next Load-more would pin the new feed to the wrong snapshot timestamp
@@ -49,8 +49,6 @@ export interface HrefOpts {
   excludeStreams?: readonly string[];
   peek?: string;
   query?: string;
-  /** Search sort mode: "relevance" (default, ranked) or "recent" (chronological). */
-  searchSort?: "relevance" | "recent";
   since?: string;
   streams?: readonly string[];
   until?: string;
@@ -74,7 +72,6 @@ export interface NavigateState {
   excludeStreams: readonly string[];
   order: SortOrder;
   query: string;
-  searchSort: "relevance" | "recent";
   since: string;
   snapshotAnchor: string | null;
   streams: readonly string[];
@@ -111,8 +108,6 @@ export interface NavigateOpts {
   order?: SortOrder;
   peek?: string;
   query?: string;
-  /** Search sort mode — resets cursor when changed. */
-  searchSort?: "relevance" | "recent";
   since?: string;
   streams?: string[];
   until?: string;
@@ -122,8 +117,8 @@ export interface NavigateOpts {
  * Local href builder over the explore base path. Mirrors operator-ui's
  * `buildExplorerHref` param contract (q / connection* / stream* / since / until
  * / peek) but takes a plain base-path string so no function-bearing object
- * crosses the RSC boundary. Adds the merged-timeline params (search_sort /
- * cursor / cursors / anchor) the assembler reads.
+ * crosses the RSC boundary. Adds the merged-timeline params (cursor / cursors /
+ * anchor) the assembler reads.
  */
 export function buildHref(base: string, opts: HrefOpts): string {
   const params = new URLSearchParams();
@@ -151,17 +146,12 @@ export function buildHref(base: string, opts: HrefOpts): string {
   if (opts.peek) {
     params.set("peek", opts.peek);
   }
-  // Search sort mode: only set in URL when non-default ("recent"). Clearing the
-  // sort or changing query drops the cursor so pagination resets.
-  if (opts.searchSort === "recent") {
-    params.set("search_sort", "recent");
-  }
   if (opts.cursor) {
     params.set("cursor", opts.cursor);
   }
   // Recent-lens accumulating trail: comma-joined so the whole trail is one param
   // (mirrors the per-stream pager's `cursors`). Omitted when empty so changing the
-  // query/sort/filters/range resets pagination back to page 1.
+  // query/filters/range resets pagination back to page 1.
   if (opts.cursors && opts.cursors.length > 0) {
     params.set("cursors", opts.cursors.join(","));
   }
@@ -178,8 +168,7 @@ export function buildHref(base: string, opts: HrefOpts): string {
 }
 
 /**
- * True when a navigation REDEFINES the feed membership (query, search_sort,
- * connection, stream, or since/until range). A feed-defining change starts a
+ * True when a navigation REDEFINES the feed membership (query, connection, stream, or since/until range). A feed-defining change starts a
  * brand-new snapshot, so it MUST drop BOTH the cursor trail AND the snapshot
  * `anchor` — otherwise a stale anchor leaks into the next Load-more (and into the
  * "N new" count), pinning the new feed to the wrong snapshot timestamp.
@@ -198,7 +187,6 @@ export function buildHref(base: string, opts: HrefOpts): string {
 export function isFeedDefiningNavigation(opts: NavigateOpts): boolean {
   return (
     opts.query !== undefined ||
-    opts.searchSort !== undefined ||
     opts.connectionIds !== undefined ||
     opts.excludeConnectionIds !== undefined ||
     opts.streams !== undefined ||
@@ -243,7 +231,7 @@ export function buildNavigateHref(explorePath: string, state: NavigateState, opt
   // that carries order forward) is NOT a flip and keeps the trail. The `order`
   // param itself is appended below by `withOrderSuffix`.
   const orderChanged = opts.order !== undefined && opts.order !== state.order;
-  // A feed-defining change (query / search_sort / connection / stream / since /
+  // A feed-defining change (query / connection / stream / since /
   // until / order flip) AND the "N new" pill (clearCursor) both reset the feed:
   // drop the trail AND the anchor so the next load takes a FRESH snapshot. Only
   // Load-more and pure peek/selection moves carry the anchor forward for stability.
@@ -251,7 +239,7 @@ export function buildNavigateHref(explorePath: string, state: NavigateState, opt
   const forwardAnchor = resetFeed ? undefined : (state.snapshotAnchor ?? undefined);
   // Recent-lens pagination: Load-more APPENDS to the current trail (accumulate).
   // Every OTHER navigation resets the trail — exactly like the single `cursor`
-  // resets today — so changing query/sort/filters/range starts from page 1.
+  // resets today — so changing query/filters/range starts from page 1.
   // The feed trail survives every non-resetting navigation (Load-more appends to it;
   // peek / order / load-more-upcoming carry it forward unchanged so the accumulated
   // PAST feed does not collapse to page 1 when the owner peeks a record or pages the
@@ -276,7 +264,6 @@ export function buildNavigateHref(explorePath: string, state: NavigateState, opt
     excludeStreams: opts.excludeStreams ?? state.excludeStreams,
     peek: opts.peek,
     query: opts.query ?? state.query,
-    searchSort: opts.searchSort ?? (state.searchSort === "recent" ? "recent" : undefined),
     since: opts.since ?? state.since,
     streams: opts.streams ?? state.streams,
     until: opts.until ?? state.until,

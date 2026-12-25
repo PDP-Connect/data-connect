@@ -13,7 +13,7 @@
  * This component consumes the SAME `RecordsExplorerData` the live page already
  * assembles via `assembleExplorerData(...)` (see page.tsx). It renders that
  * shape; it never calls a data source itself. URL state (`q`, `connection`,
- * `stream`, `since`, `until`, `peek`, `order`, `search_sort`, `cursor`,
+ * `stream`, `since`, `until`, `peek`, `order`, `cursor`,
  * `anchor`) is the source of truth — every server-backed interaction navigates
  * with a local `buildHref`, so the SSR re-fetch stays authoritative. Client-only
  * operators filter the already-loaded feed in the browser.
@@ -24,8 +24,7 @@
  * descriptor; it never invents a completeness claim the descriptor does not
  * permit. The count line uses the exact total only for the current scope
  * (`scopeCount`); the search header label comes straight
- * from `feedHeaderLabel(descriptor)`; the exhaustive "Browse all matching
- * records" door appears only for descriptors that can page to the end.
+ * from `feedHeaderLabel(descriptor)`.
  *
  * ── SERVER-DECLARED SIGNALS (no client-side reinvention) ──────────
  *   - Blobs / images: every feed entry and peek field carries a server-declared
@@ -47,7 +46,6 @@ import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
 import type { ViewerTimeZone } from "./record-calendar-day.ts";
 import { Button } from "../components/button.tsx";
 import { ChosenFilter } from "../components/chosen-filter.tsx";
-import { FilterPill } from "../components/filter-pill.tsx";
 import { RecordRow, RecordRunRow } from "../components/record-row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { newRecordsBadge } from "../components/views/home-copy.ts";
@@ -275,7 +273,6 @@ interface DateNormalizeState {
   order: SortOrder;
   peek?: string;
   query: string;
-  searchSort: "relevance" | "recent";
   selectedConnectionIds: readonly string[];
   selectedStreams: readonly string[];
   since: string;
@@ -309,7 +306,6 @@ function dateNormalizedHref(explorePath: string, state: DateNormalizeState): str
       // Preserve a peeked record from a shared `?q=after:X&peek=Y` link.
       peek: state.peek,
       query: dateLift.rest,
-      searchSort: state.searchSort === "recent" ? "recent" : undefined,
       // Only the endpoint the URL actually typed overrides the canonical window; the
       // other side is carried forward from the existing window (never stacks/clears).
       since: dateNav.since ?? state.since,
@@ -1512,47 +1508,14 @@ function FeedControls({
   );
 }
 
-// ─── Descriptor-driven search header ──────────────────────────────
+// ─── Search header ────────────────────────────────────────────────
 //
-// The header label and the available controls are CONSTRAINED by the
-// set-descriptor. A relevance_bounded set cannot claim "newest first" or
-// "complete"; only a descriptor that is time-ordered AND pages to the end may
-// offer an in-set recency toggle, and only such a descriptor may advertise the
-// exhaustive "Browse all matching records, newest first" door. For a bounded
-// sample (relevance_bounded — the candidate-window recall case) we offer the
-// honest chronological escape instead: it does not claim to surface ALL matches.
+// How many results, worded by the set-descriptor. A search has one order, the best match first, so there is no sort.
 
-export function SearchHeader({
-  data,
-  buildSearchSortHref,
-  shown,
-}: {
-  data: RecordsExplorerData;
-  buildSearchSortHref: (searchSort: "relevance" | "recent") => string;
-  shown: number;
-}) {
-  // One line: how many results, and the sort. A bounded sample is ordered by relevance only: it is
-  // never offered a "newest first" sort. Its way out is a quiet link to the chronological list.
-  if (data.descriptor.kind === "relevance_bounded") {
-    return (
-      <div className="rr-g-filters">
-        <p className="rr-g-second">{exploreResultsLine(data.descriptor, shown)}</p>
-        <div className="rr-g-links">
-          <a href={buildSearchSortHref("recent")}>Browse matching records, newest first</a>
-        </div>
-      </div>
-    );
-  }
+export function SearchHeader({ data, shown }: { data: RecordsExplorerData; shown: number }) {
   return (
     <div className="rr-g-filters">
       <p className="rr-g-second">{exploreResultsLine(data.descriptor, shown)}</p>
-      <FilterPill
-        label="Sort"
-        options={[
-          { href: buildSearchSortHref("relevance"), label: "Best match", selected: data.searchSort !== "recent" },
-          { href: buildSearchSortHref("recent"), label: "Newest first", selected: data.searchSort === "recent" },
-        ]}
-      />
     </div>
   );
 }
@@ -2547,7 +2510,7 @@ function FeedBody({
   const zone = useViewerTimeZone(dayZone);
   const { language } = usePersonDate();
   // Grouping by date would move a lower-ranked result ahead of a better match.
-  const rankedResults = data.fromSearch && data.searchSort !== "recent";
+  const rankedResults = data.fromSearch;
   const past = useMemo(() => {
     if (rankedResults) return [];
     const group = kindChosen ? groupFeedDaysNoBursts : groupFeedWithBursts;
@@ -2974,7 +2937,6 @@ export function ExploreCanvas({
       order,
       peek: data.peek ? explorerPeekParam(data.peek) : undefined,
       query: data.query,
-      searchSort: data.searchSort === "recent" ? "recent" : "relevance",
       selectedConnectionIds: data.selectedConnectionIds,
       selectedStreams: data.selectedStreams,
       since: data.since,
@@ -2993,7 +2955,6 @@ export function ExploreCanvas({
     data.excludeStreams,
     data.since,
     data.until,
-    data.searchSort,
     data.peek,
     explorePath,
     order,
@@ -3098,7 +3059,6 @@ export function ExploreCanvas({
           excludeStreams: optimisticSelectionRef.current.excludeStreams,
           order,
           query: data.query,
-          searchSort: data.searchSort === "recent" ? "recent" : "relevance",
           since: data.since,
           snapshotAnchor: data.snapshotAnchor,
           streams: optimisticSelectionRef.current.streams,
@@ -3118,7 +3078,6 @@ export function ExploreCanvas({
       data.query,
       data.since,
       data.until,
-      data.searchSort,
       data.snapshotAnchor,
       data.cursorTrail,
       data.upcomingTrail,
@@ -3396,7 +3355,6 @@ export function ExploreCanvas({
         excludeStreams,
         peek: data.peek ? explorerPeekParam(data.peek) : undefined,
         query: data.query,
-        searchSort: data.searchSort === "recent" ? "recent" : undefined,
         since: data.since,
         streams: selectedStreams,
         until: data.until,
@@ -3404,7 +3362,6 @@ export function ExploreCanvas({
     [
       data.peek,
       data.query,
-      data.searchSort,
       data.since,
       data.until,
       explorePath,
@@ -3487,19 +3444,6 @@ export function ExploreCanvas({
     }
     return exactRecordMatchHref(recordsBasePath, id, [...data.feed, ...data.upcoming]);
   }, [draft, data.query, data.feed, data.upcoming, recordsBasePath]);
-
-  const buildSearchSortHref = useCallback(
-    (searchSort: "relevance" | "recent") =>
-      rememberedSavedViewHref(buildHref(explorePath, {
-        connectionIds: selectedConnectionIds,
-        query: data.query,
-        since: data.since,
-        streams: selectedStreams,
-        until: data.until,
-        searchSort,
-      }), rememberedViewScope),
-    [data.query, data.since, data.until, explorePath, rememberedViewScope, selectedConnectionIds, selectedStreams]
-  );
 
   // D2 (review-gated 2026-06-22): the inspector is a 3rd column ONLY when a
   // record is selected/peeked. With no selection the grid is 2-col (rail | feed)
@@ -3670,9 +3614,9 @@ export function ExploreCanvas({
           warnings={feedStateOnly ? data.warnings.filter((warning) => warning.code === "explore_restarted") : data.warnings}
         />
 
-        {/* ── Descriptor-driven search header (escape ramps + recall-honest sort) ── */}
+        {/* ── Descriptor-driven search header ── */}
         {!feedStateOnly && data.fromSearch && data.query && visibleFeed.length > 0 ? (
-          <SearchHeader buildSearchSortHref={buildSearchSortHref} data={data} shown={visibleFeed.length} />
+          <SearchHeader data={data} shown={visibleFeed.length} />
         ) : null}
 
         {/* The redundant feed-level read-request disclosure was REMOVED (feedback
