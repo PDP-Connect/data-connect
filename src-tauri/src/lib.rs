@@ -10,6 +10,8 @@ mod attach_identity;
 #[cfg(desktop)]
 mod attach_window;
 #[cfg(desktop)]
+mod claude_extension;
+#[cfg(desktop)]
 mod console_port;
 mod launch_args;
 #[cfg(desktop)]

@@ -26,6 +26,7 @@ import { appSourceCount } from "../apps/unused-apps.ts";
 import { type ReactNode, useState } from "react";
 import { approvedFromWait } from "./connect-status.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
+import { AddWithFile, OPENED_ELSEWHERE } from "./add-with-file.tsx";
 import { assistantNeedsAddressKind, inlineAssistantName, namedAssistantName, selectedAssistant } from "./assistants.ts";
 import { awaitingCopyValue, LOCAL_APP_GUIDANCE, MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED, worksWhileAwake } from "./remote-access.ts";
 import type { ServerAddress } from "./server-address.ts";
@@ -58,6 +59,7 @@ function NoSourcesNote({ name }: { name: string }) {
 export function ConnectView({
   apps,
   appId,
+  openedHere = false,
   questions = [],
   latestRead,
   latestReadFailed = false,
@@ -75,6 +77,8 @@ export function ConnectView({
 }: {
   apps: AppAccess[];
   appId?: string;
+  /** An app on this computer can be added with a file: the person opened the DataConnect app's pages there. */
+  openedHere?: boolean;
   questions?: string[];
   latestRead?: LatestAppRead | undefined;
   latestReadFailed?: boolean;
@@ -132,7 +136,7 @@ export function ConnectView({
         intro="Choose the assistant you use. It reads only what you allow."
       >
         <RowGroup label="Your assistant">
-          <AssistantRows sameComputer={sameComputer} />
+          <AssistantRows openedHere={openedHere} sameComputer={sameComputer} />
         </RowGroup>
         {unknownServer && sameWifiPaused === undefined && member ? <p className="rr-g-second">{MEMBER_ADDRESS_ASK}</p> : null}
         {unknownServer && unread ? <AddressUnread href="/connect" /> : null}
@@ -293,14 +297,20 @@ export function ConnectView({
     );
   }
   const assistantName = namedAssistantName(assistant);
-  const blocked = !mcpUrl || assistantNeedsAddressKind(assistant.id, serverAddress.kind);
+  // An app added with a file uses the address this page was opened at, whatever address the server gives other apps.
+  const withFile = assistant.addsWithFile;
+  // An app added with a file is added on DataConnect's own computer; anywhere else the page only says so.
+  const elsewhere = Boolean(withFile) && !openedHere;
+  const blocked = !withFile && (!mcpUrl || assistantNeedsAddressKind(assistant.id, serverAddress.kind));
+  // An assistant on this computer that has its address needs nothing from remote access, so its trouble does not stop the steps.
+  const serviceDown = passwordGate?.serviceDown === true && (blocked || assistant.runsOn !== "this-computer");
   const steps: SetupStep[] = [];
   const passwordMissing = passwordGate?.status === "missing";
-  const setupBlocked = blocked || passwordMissing;
+  const setupBlocked = blocked || passwordMissing || elsewhere;
   // `remoteAccess` is given only where DataConnect runs in the desktop app, on a computer that sleeps.
   const awakeNote = remoteAccess && assistant.runsOn === "internet" ? <p className="rr-g-second">{worksWhileAwake(assistant.name)}</p> : null;
   const addLink = mcpUrl && serverAddress.kind === "public" && mcpUrl.startsWith("https://") ? assistant.addLinkForAddress?.(mcpUrl) : undefined;
-  if (passwordGate && (passwordGate.status !== "set" || passwordGate.returned)) {
+  if (passwordGate && !elsewhere && (passwordGate.status !== "set" || passwordGate.returned)) {
     steps.push({
       title: CHOOSE_PASSWORD,
       state: passwordGate.status === "set" ? "done" : "current",
@@ -319,7 +329,7 @@ export function ConnectView({
       ) : undefined,
     });
   }
-  if (sameWifiPaused !== undefined) {
+  if (sameWifiPaused !== undefined && !withFile) {
     steps.push({
       title: "Server address",
       state: "current",
@@ -380,7 +390,17 @@ export function ConnectView({
       ),
     });
   }
-  steps.push({
+  if (withFile) steps.push(openedHere ? {
+    title: `Add DataConnect to ${inlineName}`,
+    state: passwordMissing ? "later" : "current",
+    content: passwordMissing ? undefined : (
+      <>
+        {noSources ? <NoSourcesNote name={inlineName} /> : null}
+        <AddWithFile get={withFile.get} help={assistant.help} />
+      </>
+    ),
+  } : { title: `Add DataConnect to ${inlineName}`, state: "current", content: <p className="rr-g-second">{OPENED_ELSEWHERE}</p> });
+  else steps.push({
     title: `Add DataConnect in ${inlineName}`,
     state: setupBlocked ? "later" : "current",
     content: setupBlocked || !mcpUrl ? (
@@ -424,6 +444,7 @@ export function ConnectView({
   } else if (!pending.length) {
     requestStatus = (
       <>
+        {withFile ? <p className="rr-g-second">Your browser opens. Choose what {inlineName} can read and press “{approvalLabels.allow}”.</p> : null}
         <StateMark tone="accent">Waiting for {inlineName} to ask to read your data.</StateMark>
         <p className="rr-g-second">This page updates when {inlineName} asks.</p>
         <ProviderSignInHint />
@@ -438,7 +459,7 @@ export function ConnectView({
       : requestStatus,
   });
   return (
-    <TaskPage intro={assistant.plans?.full} title={`Connect ${assistantName ?? "another app"}`} technical="/connect-an-app/technical">
+    <TaskPage title={`Connect ${withFile ? "the " : ""}${assistantName ?? "another app"}`} technical="/connect-an-app/technical">
       {/* Remote access is the job of the person who runs the server: a member, or a person whose role was not read, gets no notice and makes no read of it. */}
       {member || unread || passwordGate?.serviceDown ? null : <StayOnNotice />}
       {pending.length ? (
@@ -450,9 +471,9 @@ export function ConnectView({
             </Row>
           </RowGroup>
         </>
-      ) : passwordGate?.serviceDown ? (
+      ) : serviceDown ? (
         // One cause, said once in place of the steps: no step shows a failure of its own.
-        <FailureNotice retry={<Button tone="outlined" onClick={passwordGate.checkAgain} type="button">{TRY_AGAIN_LABEL}</Button>}>
+        <FailureNotice retry={<Button tone="outlined" onClick={passwordGate?.checkAgain} type="button">{TRY_AGAIN_LABEL}</Button>}>
           {DATACONNECT_NOT_RUNNING}
         </FailureNotice>
       ) : <Steps steps={steps} />}

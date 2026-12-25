@@ -16,7 +16,12 @@ export const SERVER_ADDRESS_UNCHECKED = "DataConnect could not check how this se
 export const LOCAL_APP_GUIDANCE = "Apps on this computer can connect now.";
 /** Under an app that runs on this computer when this server has no address from outside. */
 export const RUNS_ON_THIS_COMPUTER = "Runs on this computer, so it needs no remote access.";
-/** The same, under an app the page does not know. */
+/** The two rows for Claude, when both are offered: where each one is used. */
+export const ON_THIS_COMPUTER = "On this computer. Needs no remote access.";
+export const CLAUDE_ON_THE_INTERNET = "For claude.ai and your phone. Needs remote access.";
+/** Under any other assistant that runs on the internet. */
+export const ON_THE_WEB = "On the web. Needs remote access.";
+/** The same as `RUNS_ON_THIS_COMPUTER`, under an app the page does not know. */
 export const IF_IT_RUNS_ON_THIS_COMPUTER = "If it runs on this computer, it needs no remote access.";
 /** What a sleeping computer means for an assistant on the internet, when DataConnect runs on the person's own computer. */
 export const worksWhileAwake = (assistant: string) => `${assistant} can reach your data only while your computer is on, awake and running DataConnect.`;

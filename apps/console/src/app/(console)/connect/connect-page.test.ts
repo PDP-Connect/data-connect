@@ -10,10 +10,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { mcpEndpoint } from "./remote-access.ts";
 import { classifyServerAddress } from "./server-address.ts";
 import { ConnectView } from "./connect-page.tsx";
-import { assistants, assistantNeedsAddress } from "./assistants.ts";
+import { offeredAssistants } from "./assistant-instructions.ts";
+import { assistantNeedsAddress } from "./assistants.ts";
 import { buildAppPractice } from "../apps/app-practice.ts";
 Object.assign(globalThis, { React });
 type ViewProps = Parameters<typeof ConnectView>[0];
+// The assistants that are given an address. The one added with a file: add-with-file.test.ts.
+const assistants = offeredAssistants(false);
 function render({ origin, serverAddress, ...props }: Omit<ViewProps, "serverAddress"> & {
   origin: string;
   serverAddress?: ViewProps["serverAddress"];
@@ -710,7 +713,7 @@ test("the password step tells the command-copy assistant what it will paste", ()
   assert.doesNotMatch(html, /The address to paste|aria-label="Command"/);
 });
 
-test("ChatGPT shows the four steps ChatGPT’s pages use, the plan note, and the Plugins link", () => {
+test("ChatGPT shows the four steps ChatGPT’s pages use, the help note, and the Plugins link", () => {
   const html = render({
     apps: [],
     appId: "chatgpt",
@@ -724,8 +727,8 @@ test("ChatGPT shows the four steps ChatGPT’s pages use, the plan note, and the
   assert.match(steps[1]!, /Under “Connection”, keep “Server URL” and paste the address below\. Leave “Authentication” on “OAuth”\. Tick “I understand and want to continue”, then choose “Create as a plugin”\. This can take up to a minute\.$/);
   assert.match(steps[2]!, /^ChatGPT then shows “Continue to” and the name you typed\. Press it\./);
   assert.equal(steps[3], "In a new chat, use @ to choose it.");
-  const note = [...doc.querySelectorAll("p.rr-g-second")].find((p) => p.textContent?.startsWith("ChatGPT’s menus differ by plan"));
-  assert.equal(note?.textContent, "ChatGPT’s menus differ by plan. If yours does not show these names, see ChatGPT’s help.");
+  const note = [...doc.querySelectorAll("p.rr-g-second")].find((p) => p.textContent?.startsWith("If your ChatGPT does not show"));
+  assert.equal(note?.textContent, "If your ChatGPT does not show these names, see ChatGPT’s help.");
   assert.equal(doc.querySelector("ol.rr-g-steps + p")?.textContent, note?.textContent);
   assert.equal(doc.querySelector('a[href="https://chatgpt.com/plugins"]')?.textContent?.includes("Open ChatGPT"), true);
   assert.ok(doc.querySelector('a[href^="https://help.openai.com/"]'));
@@ -742,7 +745,7 @@ test("the button word in ChatGPT’s step 3 is the approval page’s button word
   assert.ok(step?.endsWith(`then press “${approvalLabels.allow}”.`));
 });
 
-test("only ChatGPT carries the plan note", () => {
+test("only ChatGPT carries the help note", () => {
   for (const app of assistants) assert.equal(app.note !== undefined, app.id === "chatgpt");
 });
 
@@ -764,23 +767,12 @@ test("with no data sources, Connect says so before the address and links to addi
   }
 });
 
-test("the plans an assistant works on are said in the list and before the steps", () => {
-  const list = render({ apps: [], origin: "https://data.example" });
-  for (const app of assistants.filter((assistant) => assistant.plans)) {
-    assert.ok(list.includes(app.plans!.short), app.id);
-    const html = render({ apps: [], appId: app.id, origin: "https://data.example" });
-    assert.ok(html.indexOf(app.plans!.full) >= 0 && html.indexOf(app.plans!.full) < html.indexOf("rr-g-steps"), app.id);
-    // Also before the person sets up an address for it.
-    assert.ok(render({ apps: [], appId: app.id, origin: "http://localhost:18700", serverAddress: loopbackServer }).includes(app.plans!.full), app.id);
-  }
-});
-
 test("Add to Claude opens Claude with this address, only for an address Claude can reach, and the steps stay", () => {
   const links = (html: string) => [...new JSDOM(html).window.document.querySelectorAll("a")].filter((node) => node.textContent === "Add to Claude");
   const html = render({ apps: [], appId: "claude", origin: "https://data.example" });
   const [link] = links(html);
   assert.equal(new URL(link!.href).searchParams.get("connectorUrl"), "https://data.example/mcp");
-  assert.match(html, /This button is for personal plans\. On Team and Enterprise, an owner adds it first\./);
+  assert.ok(html.includes("If an organization manages your Claude, its owner has to add DataConnect first."));
   assert.match(html, /Or add it by hand:/);
   assert.match(html, /Add custom connector/);
   for (const [appId, serverAddress] of [

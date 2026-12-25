@@ -14,7 +14,7 @@ const base = { kind: "unknown" } as const;
 const HOST_SETUP = "host-setup-panel";
 
 /** Renders Connect for a desktop-run server and reports what the person sees and which admin-only reads it made. */
-async function connectOnDesktop(serverAddress: ServerAddress, answer: unknown = { ok: true, data: { passwordSet: false } }) {
+async function connectOnDesktop(serverAddress: ServerAddress, answer: unknown = { ok: true, data: { passwordSet: false } }, appId = "chatgpt") {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/connect?app=chatgpt" });
   const previousFetch = globalThis.fetch;
   Object.assign(globalThis, { React, self: dom.window, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
@@ -30,7 +30,7 @@ async function connectOnDesktop(serverAddress: ServerAddress, answer: unknown = 
   try {
     await act(async () => {
       root.render(
-        <RefreshConnect appId="chatgpt" desktop initial={initial} remoteAccess={<div data-testid={HOST_SETUP}>Remote access</div>} />,
+        <RefreshConnect appId={appId} desktop openedHere initial={initial} remoteAccess={<div data-testid={HOST_SETUP}>Remote access</div>} />,
       );
     });
     return {
@@ -77,6 +77,18 @@ test("when DataConnect is not running the page says so once, in place of the ste
   assert.match(seen.text, /Try again/);
   assert.doesNotMatch(seen.text, /could not check whether a password|Choose a password|Get an address|Add DataConnect in|background service|computer that hosts/);
   assert.equal(seen.hostSetupShown, false, "no step draws a failure of its own");
+});
+
+test("an assistant on this computer can be added while remote access cannot be checked", async () => {
+  const down = { ok: false, code: "host_supervisor_unavailable", message: "x" };
+  const here = { kind: "this-computer", address: "http://localhost:7664", mcpUrl: "http://localhost:7664/mcp" } as const;
+  for (const [appId, step] of [["claude-desktop", /You need the Claude app on this computer/], ["claude-code", /claude mcp add/], ["codex", /codex mcp add/]] as const) {
+    const seen = await connectOnDesktop(here, down, appId);
+    assert.doesNotMatch(seen.text, /can’t check remote access right now/, appId);
+    assert.match(seen.text, step, appId);
+  }
+  const needsAddress = await connectOnDesktop({ ...base }, down, "claude-code");
+  assert.match(needsAddress.text, /can’t check remote access right now/, "with no address there is nothing to add yet");
 });
 
 test("a failed read that is not the service being down keeps the steps and the password step's own words", async () => {

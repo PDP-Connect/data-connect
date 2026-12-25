@@ -4,12 +4,13 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { readFile, realpath, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { HostCapabilities } from "@tnunamak/gozar";
+import type { ObservedConsole } from "../instance-identity.ts";
 import { ownerPasswordOwnerSet } from "../owner-password-owner-set.ts";
 import { offRemoteAccessConfig } from "../remote-access-config.ts";
 import { createRemoteAccessConfigStore, remoteAccessConfigPath } from "../remote-access-store.ts";
 import { isCredentialEncryptionConfigured } from "../stores/credential-encryption.ts";
 import { ReachabilityError } from "./approvals.ts";
-import { consoleChallengeHeader, consoleProof, consoleProofHeader, consoleProofPath, launcherPid } from "./console-proof.ts";
+import { consoleChallengeHeader, consoleProof, consoleProofHeader, consoleProofPath, consoleRunHeader, launcherPid } from "./console-proof.ts";
 import { createRemoteAccessRoute } from "./factory.ts";
 import { CHOSEN_WAY_FILE, type StartedReachability } from "./host.ts";
 import type { HostSettingsBridge } from "./host-settings.ts";
@@ -35,7 +36,7 @@ async function desktopLease(dataDir: string, label: "console" | "reference-imple
   return raw;
 }
 
-async function observedConsole(dataDir: string, proofKey: string): Promise<Lease> {
+async function observedConsole(dataDir: string, proofKey: string): Promise<Lease & { run: string }> {
   const [reference, console] = await Promise.all([
     desktopLease(dataDir, "reference-implementation"),
     desktopLease(dataDir, "console"),
@@ -54,12 +55,28 @@ async function observedConsole(dataDir: string, proofKey: string): Promise<Lease
     signal: AbortSignal.timeout(2000),
   });
   const proof = response.headers.get(consoleProofHeader);
-  if (response.status !== 204 || !proof || !/^[0-9a-f]{64}$/.test(proof) ||
-      !timingSafeEqual(Buffer.from(proof, "hex"), Buffer.from(consoleProof(proofKey, challenge, console.pid, console.port), "hex"))) {
+  const run = response.headers.get(consoleRunHeader);
+  if (response.status !== 204 || !run || !proof || !/^[0-9a-f]{64}$/.test(proof) ||
+      !timingSafeEqual(Buffer.from(proof, "hex"), Buffer.from(consoleProof(proofKey, challenge, console.pid, console.port, run), "hex"))) {
     await response.body?.cancel();
     throw new ReachabilityError("host_supervisor_unavailable");
   }
-  return console;
+  return { ...console, run };
+}
+
+/**
+ * The desktop app's console as it answers now, or null: not the desktop app, no console yet, or another program on its
+ * port. The console proves itself with the key the desktop app gave both processes. Asked anew each time.
+ */
+export async function observeConsole(dataDir: string): Promise<ObservedConsole | null> {
+  const proofKey = process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF;
+  if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1" || !proofKey) return null;
+  try {
+    const { port, run } = await observedConsole(await realpath(dataDir), proofKey);
+    return { id: run, port };
+  } catch {
+    return null;
+  }
 }
 
 /**

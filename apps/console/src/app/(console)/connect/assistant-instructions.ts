@@ -8,13 +8,13 @@ import { chatGptMark, claudeCodeMark, claudeMark } from "./assistant-icons.ts";
 interface AssistantPresentation {
   readonly id: string;
   readonly name: string;
+  /** What a sentence calls it, where that is not `name`. */
+  readonly inSentence?: string;
   readonly icon: ConnectorIconLike | null;
   readonly url: string | null;
   /** "unknown": the person did not say which app it is, so the page cannot say where it runs. */
   readonly runsOn: "internet" | "this-computer" | "unknown";
   readonly checkedAt: string;
-  /** Which of the assistant's plans can add DataConnect, as its own help says: `short` in the list, `full` before the steps. */
-  readonly plans?: { readonly short: string; readonly full: string };
   readonly help: string | null;
   readonly steps: readonly string[];
   /** One line of small text under the steps. */
@@ -24,6 +24,11 @@ interface AssistantPresentation {
   readonly addLinkForAddress?: (address: string) => string;
   /** Who that link is for, said beside it. */
   readonly addLinkNote?: string;
+  /**
+   * An app on this computer that is added with a file, DataConnect.mcpb, and not with an address. It is offered only
+   * where the person opened DataConnect on the computer it runs on: `get` is where to get the app.
+   */
+  readonly addsWithFile?: { readonly get: string };
 }
 
 export const ASSISTANT_SERVER_NAME = "dataconnect";
@@ -37,11 +42,6 @@ export const assistantInstructions: readonly AssistantPresentation[] = [
     runsOn: "internet",
     url: "https://chatgpt.com/plugins",
     checkedAt: "2026-12-24",
-    // OpenAI's help lists these plans and is silent on the others, so nothing here says that another plan cannot.
-    plans: {
-      short: "ChatGPT’s help names the Business, Enterprise and Edu plans.",
-      full: "ChatGPT’s help names the Business, Enterprise and Edu plans, in a web browser. On Business, an admin or owner has to add it. On another plan, first look for “Add custom MCP server” on ChatGPT’s “Plugins” page. If it is not there, choose another assistant.",
-    },
     help: "https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt",
     steps: [
       "Open ChatGPT’s “Plugins” page, press “Add”, then choose “Add custom MCP server”.",
@@ -49,7 +49,20 @@ export const assistantInstructions: readonly AssistantPresentation[] = [
       `ChatGPT then shows “Continue to” and the name you typed. Press it. DataConnect opens in your browser: sign in if it asks, choose what ChatGPT may read, then press “${approvalLabels.allow}”.`,
       "In a new chat, use @ to choose it.",
     ],
-    note: "ChatGPT’s menus differ by plan. If yours does not show these names, see ChatGPT’s help.",
+    note: "If your ChatGPT does not show these names, see ChatGPT’s help.",
+  },
+  {
+    // The program in the file gives itself this name too (claude-extension/dataconnect.mjs), so Apps and this row agree.
+    name: "Claude desktop app",
+    id: "claude-desktop",
+    inSentence: "Claude",
+    icon: claudeMark,
+    runsOn: "this-computer",
+    url: null,
+    checkedAt: "2026-12-25",
+    addsWithFile: { get: "https://claude.com/download" },
+    help: "https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop",
+    steps: [],
   },
   {
     name: "Claude",
@@ -58,12 +71,8 @@ export const assistantInstructions: readonly AssistantPresentation[] = [
     runsOn: "internet",
     url: "https://claude.ai/customize/connectors",
     checkedAt: "2026-12-24",
-    plans: {
-      short: "Works on every Claude plan, also Free.",
-      full: "Works on every Claude plan. On Free you can add one custom connector. On Team and Enterprise, an owner adds it first, then each person connects.",
-    },
     addLinkForAddress: claudeAddLink,
-    addLinkNote: "This button is for personal plans. On Team and Enterprise, an owner adds it first.",
+    addLinkNote: "If an organization manages your Claude, its owner has to add DataConnect first.",
     help: "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",
     steps: [
       "Open “Customize”, then “Connectors”. Press “Add”, then “Add custom connector”.",
@@ -108,6 +117,11 @@ export const assistantInstructions: readonly AssistantPresentation[] = [
     steps: ["Give your app the address above. Follow its help page to add a remote server."],
   },
 ];
+
+/** The assistants a person can add from where they are: one that is added with a file only on DataConnect's own computer. */
+export function offeredAssistants(openedHere: boolean) {
+  return assistantInstructions.filter((app) => openedHere || !app.addsWithFile);
+}
 
 function shellArgument(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;

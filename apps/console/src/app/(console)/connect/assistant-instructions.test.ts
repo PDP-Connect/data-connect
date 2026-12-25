@@ -35,7 +35,6 @@ test("the Claude link carries the address whole, and no other assistant claims t
   assert.deepEqual(assistantInstructions.filter((assistant) => assistant.addLinkForAddress).map((assistant) => assistant.id), ["claude"]);
 });
 
-test("every assistant on the internet says which plans work; the words claim no more than its help does", () => {
-  for (const assistant of assistantInstructions) assert.equal(Boolean(assistant.plans), assistant.runsOn === "internet", assistant.id);
-  assert.doesNotMatch(Object.values(row("chatgpt").plans!).join(" "), /Free|Plus|\bPro\b|\bGo\b/, "ChatGPT’s help says nothing about these");
+test("no assistant’s row or page talks about its plans: those are the assistant’s to say, and they change", () => {
+  assert.doesNotMatch(JSON.stringify(assistantInstructions), /\bplans?\b/iu);
 });

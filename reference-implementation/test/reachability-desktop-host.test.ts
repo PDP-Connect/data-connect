@@ -1,13 +1,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createPublicKey, randomBytes, verify } from "node:crypto";
 import { once } from "node:events";
-import { chmod, lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { chmod, lstat, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { createServer, request as httpRequest } from "node:http";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { askFromThisComputer } from "../server/this-computer-question.ts";
 import { respondToConsoleProof } from "../server/reachability/console-proof.ts";
+import { INSTANCE_PROOF_DOMAIN, THIS_COMPUTER_PROOF_DOMAIN } from "../server/instance-identity.ts";
 import { startDesktopReachability } from "../server/reachability/desktop-host.ts";
 import { projectHostSettings } from "../server/reachability/host-settings.ts";
 import { settleDesktopGozarHome } from "../server/reachability/socket-home.ts";
@@ -24,7 +26,8 @@ import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
 const scratch = () => privateTempRoot("rhd-");
 
-test("desktop host accepts the owned console port only with the current parent lease and proof", async (t) => {
+/** A console that proves itself, with the leases and settings that the desktop app gives its server. */
+async function supervisedConsole(t: TestContext) {
   const root = await scratch();
   t.after(() => rm(root, { recursive: true, force: true }));
   const dataDir = join(root, "unified");
@@ -49,9 +52,9 @@ test("desktop host accepts the owned console port only with the current parent l
       else process.env[key] = value;
     }
   });
-  let proveIdentity = true;
+  const identity = { proven: true };
   const console = createServer((request, response) => {
-    if (!proveIdentity) {
+    if (!identity.proven) {
       response.writeHead(204).end();
       return;
     }
@@ -72,6 +75,95 @@ test("desktop host accepts the owned console port only with the current parent l
   const reference = (pid: number) => writeFile(join(leases, "reference-implementation.json"), JSON.stringify({
     ...lease, pid, label: "reference-implementation",
   }));
+  return { address, dataDir, identity, reference };
+}
+
+test("a program on this computer is told the port the server sees its own console on, signed, and nothing else", async (t) => {
+  const { address, dataDir, identity, reference } = await supervisedConsole(t);
+  await reference(process.ppid);
+  const { startServer } = await import("../server/index.ts");
+  const startup = await startServer({ asPort: 0, rsPort: 0, dbPath: ":memory:", bindHost: "127.0.0.1", quiet: true, ownerAuthPassword: "" });
+  try {
+    // What the server says of its own console to a program on this computer, before that program sends a key.
+    const send = (body: object, headers: Record<string, string> = {}, port = startup.asPort) =>
+      new Promise<{ body: Record<string, unknown>; status: number }>((resolve, reject) => {
+        const asking = httpRequest({
+          headers: { "content-type": "application/json", ...headers }, host: "127.0.0.1", method: "POST", path: "/owner/this-computer", port,
+        }, (response) => {
+          let text = "";
+          response.on("data", (part) => { text += part; });
+          response.on("end", () => resolve({ body: JSON.parse(text), status: response.statusCode ?? 0 }));
+        });
+        asking.once("error", reject);
+        asking.end(JSON.stringify(body));
+      });
+    const folder = join(process.env.HOME!, ".dataconnect", "claude");
+    const ask = (more: object = {}, headers: Record<string, string> = {}, port?: number) => askFromThisComputer(async (name) => {
+      const question = await readFile(join(folder, `ask-${name}`), "utf8");
+      return { ...(await send({ ask: name, ...more }, headers, port)), question };
+    });
+    const signs = (body: Record<string, unknown>, text: string) => verify(null, Buffer.from(text), createPublicKey({
+      format: "der", key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(String(body.public_key), "base64url")]), type: "spki",
+    }), Buffer.from(String(body.signature), "base64url"));
+    const first = await ask();
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal(first.body.port, address.port);
+    const answered = (port: number, question: string) => `dataconnect-this-computer-v1\n127.0.0.1:${port}\n${first.body.console}\n${question}`;
+    assert.ok(signs(first.body, answered(address.port, first.question)));
+    assert.equal(first.body.offered, false, "the switch is off until the person turns it on");
+    // From elsewhere nobody can leave a question here. The gate in front of DataConnect's own ways gives this computer's
+    // address, and the visitor chooses the host name: nothing in the request tells.
+    const { createGate } = await import(new URL("gate.mjs", import.meta.resolve("@tnunamak/gozar")).href) as {
+      createGate: (port: number) => Promise<{ close: () => Promise<void>; port: number }>;
+    };
+    const gate = await createGate(startup.asPort);
+    try {
+      const old = { ask: randomBytes(16).toString("base64url"), nonce: randomBytes(32).toString("base64url") };
+      for (const [headers, port] of [[{}, gate.port], [{ host: "127.0.0.1:7664" }, gate.port], [{ host: "data.example" }, gate.port], [{}, startup.asPort]] as const) {
+        const answer = await send(old, headers, port);
+        assert.equal(answer.status, 404, JSON.stringify(headers));
+        assert.doesNotMatch(JSON.stringify(answer.body), /signature|public_key|offered/u);
+      }
+      // This account's own program is answered on every way: it is on this computer.
+      assert.equal((await ask({}, {}, gate.port)).status, 200);
+    } finally {
+      await gate.close();
+    }
+    // Another program on another port that passes the question on gets a signature for the real port only.
+    const passedOn = await ask({ port: 1 }, { host: "127.0.0.1:1", "x-forwarded-host": "127.0.0.1:1", "x-forwarded-port": "1" });
+    assert.equal(passedOn.body.port, address.port);
+    assert.ok(!signs(passedOn.body, answered(1, passedOn.question)));
+    assert.equal(passedOn.body.console, first.body.console, "one run keeps its name");
+    // Only a plain file with a question, under a plain name.
+    const secret = join(folder, "secret");
+    await writeFile(secret, "s".repeat(43));
+    const named = (letter: string) => letter.repeat(22);
+    await Promise.all([
+      symlink(secret, join(folder, `ask-${named("l")}`)), mkdir(join(folder, `ask-${named("d")}`)),
+      writeFile(join(folder, `ask-${named("s")}`), "short"), writeFile(join(folder, `ask-${named("o")}`), "not base64url! ".repeat(3).slice(0, 43)),
+    ]);
+    for (const name of [undefined, 7, "", "../secret", `${named("l")}/../secret`, named("l"), named("d"), named("s"), named("o")]) {
+      assert.equal((await send({ ask: name })).status, 404, String(name));
+    }
+    // Neither of the server's two proofs can pass for the other.
+    assert.notEqual(THIS_COMPUTER_PROOF_DOMAIN, INSTANCE_PROOF_DOMAIN);
+    await writeFile(join(dataDir, "early-features.json"), JSON.stringify({ claudeDesktop: true }));
+    assert.equal((await ask()).body.offered, true);
+    // Another program holds the port: the server signs nothing.
+    identity.proven = false;
+    const refused = await ask();
+    assert.deepEqual([refused.status, refused.body.signature], [404, undefined]);
+    // Another start of the desktop app owns the console now.
+    identity.proven = true;
+    await reference(process.ppid + 1);
+    assert.equal((await ask()).status, 404);
+  } finally {
+    await closeTestServer(startup);
+  }
+});
+
+test("desktop host accepts the owned console port only with the current parent lease and proof", async (t) => {
+  const { address, dataDir, identity, reference } = await supervisedConsole(t);
   const input = { dataDir, bindHost: "127.0.0.1", owner: "owned-fixture", passwordConfigured: true };
   await reference(process.ppid + 1);
   assert.equal(await startDesktopReachability(input), undefined);
@@ -121,7 +213,7 @@ test("desktop host accepts the owned console port only with the current parent l
   } finally {
     await closeTestServer(startup);
   }
-  proveIdentity = false;
+  identity.proven = false;
   assert.equal(await host.hostSettings!.read().then(value => value.target.known), false);
 });
 

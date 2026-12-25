@@ -637,6 +637,53 @@ function resolveSchemaDetail(value: unknown): "compact" | "full" {
 
 // Handler body for the `schema` tool, extracted out of the tool-definition
 // literal so `buildTools` itself stays under the cognitive-complexity budget.
+interface LastSynced {
+  instance_id: string;
+  last_success_at: string | null;
+}
+
+/**
+ * When each source last brought in this kind of data, so an answer can say how old it is. The stream's own page tells
+ * it (Core "Freshness metadata"); the schema document does not. It is a courtesy: when it cannot be read, or several
+ * sources share the stream name and none was chosen, the schema is answered without it.
+ */
+async function readLastSynced(rs: RsClient, stream: string, connectionId: string | null): Promise<LastSynced[]> {
+  try {
+    const response = await rs.getJson(
+      `/v1/streams/${encodeURIComponent(stream)}`,
+      connectionId ? { query: { connection_id: connectionId } } : {}
+    );
+    const page = response.ok ? objectValue(response.body) : null;
+    const entries = page?.freshness ?? objectValue(page?.data)?.freshness;
+    if (!Array.isArray(entries)) {
+      return [];
+    }
+    return entries.flatMap((item: Json) => {
+      const entry = objectValue(item);
+      return typeof entry?.instance_id === "string"
+        ? [
+            {
+              instance_id: entry.instance_id,
+              last_success_at: typeof entry.last_success_at === "string" ? entry.last_success_at : null,
+            },
+          ]
+        : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+function formatLastSynced(lastSynced: readonly LastSynced[]): string {
+  if (lastSynced.length === 0) {
+    return "";
+  }
+  const lines = lastSynced.map(
+    (entry) => `\nlast_synced instance_id=${formatScalar(entry.instance_id)} at=${entry.last_success_at ?? "unknown"}`
+  );
+  return `${lines.join("")}\nThe data is as new as its last sync (UTC, to the hour). Say so when the person asks about recent things.`;
+}
+
 async function handleSchemaTool(rs: RsClient, providerUrl: string, args: JsonObject): Promise<McpToolResult> {
   const stream = typeof args.stream === "string" && args.stream ? requireSafeName(args.stream, "stream") : null;
   const connectionId =
@@ -651,19 +698,23 @@ async function handleSchemaTool(rs: RsClient, providerUrl: string, args: JsonObj
   // loudly here instead of silently downgrading the response grade.
   const detail = resolveSchemaDetail(args.detail);
   if (detail === "compact") {
-    const compactResponse = await rs.getJson("/v1/schema", {
-      query: {
-        view: "compact",
-        ...(stream ? { stream } : {}),
-        ...(connectionId ? { connection_id: connectionId } : {}),
-      },
-    });
+    const [compactResponse, lastSynced] = await Promise.all([
+      rs.getJson("/v1/schema", {
+        query: {
+          view: "compact",
+          ...(stream ? { stream } : {}),
+          ...(connectionId ? { connection_id: connectionId } : {}),
+        },
+      }),
+      stream ? readLastSynced(rs, stream, connectionId) : [],
+    ]);
     if (compactResponse.ok) {
       return toSchemaToolResult(compactResponse, providerUrl, {
         detail,
         stream,
         connectionId,
         alreadyCompact: isCompactSchemaBody(compactResponse.body),
+        lastSynced,
       });
     }
     if (!shouldFallbackFromCompactSchemaRequest(compactResponse)) {
@@ -689,7 +740,7 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
   const tools = [
     {
       name: "schema",
-      title: "Get PDPP schema",
+      title: "See what data is here",
       description:
         'Return the grant-scoped PDPP schema document from `GET /v1/schema`. This is the canonical capability source: streams, canonical connector-type metadata (`connector_key`), per-field filter operators (printed per stream after `fields=`), expandable relations (`expand_capabilities`), projection support, search modes, pagination support, count support, and granted connection identities (`connection_id`, `display_name`). Defaults to a compact, token-efficient projection (`detail: "compact"`) so the `schema -> schema(stream) -> schema(stream, connection_id) -> query_records` discovery path stays cheap. Stream names are not globally unique; add `connection_id` to narrow a shared stream to one configured source. `detail: "full"` is allowed only with `stream` and returns deduped exhaustive schema for matching stream rows, preserving raw per-field JSON Schema without duplicate stream arrays. Call this before issuing other tools to discover valid filter, sort, expand, fields, count, aggregate, stream, and connection-disambiguation arguments. Read-only.',
       annotations: READ_ONLY_ANNOTATIONS,
@@ -700,12 +751,12 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
           connection_id: z.string().min(1).optional().describe(SCHEMA_CONNECTION_ID_DESCRIPTION),
         })
         .strict(),
-      outputSchema: z.object(READ_OUTPUT_SCHEMA_SHAPE),
+      outputSchema: z.object({ ...READ_OUTPUT_SCHEMA_SHAPE, last_synced: z.unknown().optional() }),
       handler: (args: JsonObject) => handleSchemaTool(rs, providerUrl, args),
     },
     {
       name: "query_records",
-      title: "Query PDPP records",
+      title: "Read your data",
       description:
         "Query records in a stream via `GET /v1/streams/{stream}/records`. Default returns at most 25 records; `limit` is capped at 100 (enforced at input — a REST client that sends `limit>100` gets `limit_clamped` in `meta.warnings[]`). Page forward with `cursor`; narrow with `fields`. `structuredContent.data` carries the machine envelope; with `fields`, record payloads are narrowed to those fields plus required operational handles. `content[]` previews up to the first 5 records. Forwards all args verbatim. " +
         CANONICAL_SCHEMA_HINT +
@@ -752,7 +803,7 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
     },
     {
       name: "aggregate",
-      title: "Aggregate PDPP records",
+      title: "Count and add up your data",
       description:
         "Compute a single-stream aggregation via `GET /v1/streams/{stream}/aggregate`. Prefer over `query_records` when you only need a count, sum, min/max, distinct count, or grouped/time-bucketed rollup — returns small bucket rows, never record bodies. Metrics: `count`, `sum`, `min`, `max`, `count_distinct` (`field` required for all but `count`). Group with one dimension: `group_by` XOR `group_by_time` (requires `granularity`). Grouped responses include `other_count` (records in groups beyond `limit`) so you can detect top-N truncation without a second call. Groupable fields are advertised by `GET /v1/schema`. Forwards args verbatim. " +
         CANONICAL_SCHEMA_HINT +
@@ -820,7 +871,7 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
     },
     {
       name: "search",
-      title: "Search PDPP records",
+      title: "Search your data",
       description:
         "Search records via `GET /v1/search` (lexical), `/v1/search/semantic`, or `/v1/search/hybrid` per `mode`. Use lexical for exact known terms; semantic is approximate retrieval for conceptual matches. `structuredContent.results` carries the flattened page; `structuredContent.data` carries compact envelope metadata, not a duplicate hit array. Hit ids are self-contained `fetch` handles (the connection is encoded in the id); hits also carry `connection_id` and `connector_key`. Pass `connection_id` to scope, omit to fan in. Page default is 25 hits; `limit` is capped at 100 (enforced at input, and fan-in packages apply it globally). Page forward with `cursor` (lexical/semantic; hybrid does not page). Per-mode capability support is advertised by `GET /v1/schema`. Read-only.",
       annotations: READ_ONLY_ANNOTATIONS,
@@ -857,7 +908,7 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
     },
     {
       name: "fetch",
-      title: "Fetch PDPP search result",
+      title: "Open one search result",
       description:
         "Fetch one record by id: `connection_id/stream:record_id`, e.g. `cin_ab12/invoices:inv_123`. Copy ids from `search` results unchanged. Legacy `stream:record_id` plus `connection_id` also works (stream = text before the first `:`). Returns document fields only (`id`, `title`, `text`, `url`, `metadata`); use `query_records` for canonical PDPP record envelopes. Use `fields` to project the source record before rendering document text/metadata; if the projection excludes every text-like field (`text`, `content`, `body`, `summary`), `text` contains compact JSON for the projected record rather than the full document body. Operational source handles (`id`, stream, `connection_id`, `connector_key`) remain available in `metadata`. On `ambiguous_connection` (409), pick a `connection_id` from `available_connections` in the error and retry. Read-only.",
       annotations: READ_ONLY_ANNOTATIONS,
@@ -903,7 +954,7 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
     },
     {
       name: "read_record_field",
-      title: "Read PDPP record field window",
+      title: "Read a long text in full",
       description: "Read bounded field text by record id or `pdpp://record/...` URI; page by offset, cursor, or q.",
       annotations: READ_ONLY_ANNOTATIONS,
       inputSchema: z
@@ -1395,6 +1446,7 @@ interface SchemaToolResultOptions {
   alreadyCompact?: boolean;
   connectionId?: string | null;
   detail?: "compact" | "full";
+  lastSynced?: readonly LastSynced[];
   stream?: string | null;
 }
 
@@ -1407,7 +1459,7 @@ interface SchemaToolResultOptions {
 function toSchemaToolResult(
   response: RsResponse,
   providerUrl: string,
-  { detail = "compact", stream = null, connectionId = null }: SchemaToolResultOptions = {}
+  { detail = "compact", stream = null, connectionId = null, lastSynced = [] }: SchemaToolResultOptions = {}
 ): McpToolResult {
   if (!response.ok) {
     return errorToolResult(response, providerUrl);
@@ -1429,11 +1481,12 @@ function toSchemaToolResult(
         text: warningText + summarizeSchemaDiscovery(schemaDocument, "PDPP schema", {
           includeFieldDetail: Boolean(stream),
           ...(connectionId ? { connectionId } : {}),
-        }),
+        }) + formatLastSynced(lastSynced),
       },
     ],
     structuredContent: {
       data: schemaDocument as Json,
+      ...(lastSynced.length > 0 ? { last_synced: lastSynced } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
       provider_url: providerUrl,
       request_id: response.requestId,
