@@ -5,6 +5,7 @@ import { assertPostgresConnectionOwnerMayWrite, assertSqliteConnectionOwnerMayWr
 import { createHash, randomBytes } from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
 import { exec, execOn, getMany, getOne, getOneOn, referenceQueries, writeTransaction } from "../../lib/db.ts";
+import { WHOLE_NUMBER_NOT_EXACT } from "../../lib/whole-number-digits.ts";
 import { postgresEmitSpineEventWithClient } from "../../lib/postgres-spine.ts";
 import { emitSqliteSpineEventSynchronously, type SpineEventInput } from "../../lib/spine.ts";
 import { getDb } from "../db.ts";
@@ -596,6 +597,19 @@ function notKept(input: InsertOrReplayRecordRejectionInput): RecordRejectionRece
   return { code: input.reasonCode, inputIndex: input.inputIndex, receiptId: newReceiptId(), replayed: true };
 }
 
+/**
+ * Whether a refused line for which there is no room is answered as refused without being kept. A source can hold any
+ * number of records with a whole number that is too long, and the sync reports each as not collected without its
+ * receipt, so a full store must not stop the sync.
+ */
+function mayGoUnkept(input: InsertOrReplayRecordRejectionInput, error: unknown): boolean {
+  return (
+    input.reasonCode === WHOLE_NUMBER_NOT_EXACT &&
+    error instanceof RecordRejectionStoreError &&
+    (error.code === "record_rejection_connection_quota_exceeded" || error.code === "record_rejection_quota_exceeded")
+  );
+}
+
 /** The primary-key fields the connector's manifest declares for the refused line's stream. */
 function declaredPrimaryKey(manifest: unknown, stream: string): string[] {
   const parsed = (typeof manifest === "string" ? JSON.parse(manifest) : manifest) as {
@@ -635,7 +649,14 @@ export function insertOrReplaySqliteRecordRejectionInTransaction(
   if (existing) {
     return replaySqliteRecordRejection(db, existing.receipt_id, existing.reason_code, input.inputIndex, input.runId);
   }
-  admitSqliteRecordRejectionQuota(db, input, prepared);
+  try {
+    admitSqliteRecordRejectionQuota(db, input, prepared);
+  } catch (error) {
+    if (mayGoUnkept(input, error)) {
+      return notKept(input);
+    }
+    throw error;
+  }
   const receiptId = newReceiptId();
   const createdAt = nowIso();
   execOn(db, referenceQueries.recordRejectionsInsert, [
@@ -956,7 +977,14 @@ export async function insertOrReplayPostgresRecordRejectionWithClient(
       input.runId
     );
   }
-  await admitPostgresRecordRejectionQuota(client, input, prepared);
+  try {
+    await admitPostgresRecordRejectionQuota(client, input, prepared);
+  } catch (error) {
+    if (mayGoUnkept(input, error)) {
+      return notKept(input);
+    }
+    throw error;
+  }
   const receiptId = newReceiptId();
   const createdAt = nowIso();
   await client.query(

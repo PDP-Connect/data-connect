@@ -12,6 +12,7 @@ import { promisify } from "node:util";
 import Database from "./helpers/sqlite-driver.ts";
 import { Pool } from "pg";
 import { writeTransaction } from "../lib/db.ts";
+import { WHOLE_NUMBER_NOT_EXACT } from "../lib/whole-number-digits.ts";
 import { scanDirectPrepareText } from "../scripts/check-direct-prepare-conformance.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
@@ -52,6 +53,26 @@ const SIMULATED_AUDIT_WRITE_FAILURE_RE = /simulated audit write failure/;
 const INJECTED_PAYLOAD_BACKFILL_FAILURE_RE = /injected payload backfill failure/;
 const ROLLBACK_CALLER_TRANSACTION_RE = /rollback caller transaction/;
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
+
+test("a record with a whole number that is too long is the same refusal whenever it was sent", () => {
+  const key = (n: string, emittedAt: string, reasonCode: string = WHOLE_NUMBER_NOT_EXACT, id = "a") =>
+    recordRejectionReplayKey({
+      connectorInstanceId: "cin_test",
+      ownerSubjectId: "owner_a",
+      payload: Buffer.from(`{"key":"${id}","data":{"n":${n}},"emitted_at":"${emittedAt}"}`),
+      reasonCode,
+      stream: "items",
+    });
+  const first = key("1234567890123456789", "2026-01-01T00:00:00Z");
+  assert.equal(key("1234567890123456789", "2026-01-02T00:00:00Z"), first);
+  // JavaScript reads both numbers as the same one.
+  assert.notEqual(key("1234567890123456788", "2026-01-01T00:00:00Z"), first);
+  assert.notEqual(key("1234567890123456789", "2026-01-01T00:00:00Z", WHOLE_NUMBER_NOT_EXACT, "b"), first);
+  assert.notEqual(
+    key("1", "2026-01-01T00:00:00Z", "invalid_record_identity"),
+    key("1", "2026-01-02T00:00:00Z", "invalid_record_identity")
+  );
+});
 
 test("record rejection replay generation and key have one shared golden authority", () => {
   assert.equal(RECORD_REJECTION_GENERATION, "record-rejection-v2");
@@ -848,6 +869,13 @@ test("SQLite record rejection store enforces owner and connection receipt-count 
     store.insertOrReplay({ ...input, inputIndex: 2, rawLine: "connection-three" }),
     (error) => error instanceof RecordRejectionStoreError && error.code === "record_rejection_connection_quota_exceeded"
   );
+  // A record with a whole number that is too long is still refused, but not kept: a full store must not stop a sync.
+  const longNumber = {
+    ...input,
+    rawLine: '{"key":"a","data":{"n":1234567890123456789}}',
+    reasonCode: WHOLE_NUMBER_NOT_EXACT,
+  };
+  assert.equal((await store.insertOrReplay({ ...longNumber, inputIndex: 3 })).code, WHOLE_NUMBER_NOT_EXACT);
   await store.insertOrReplay({
     ...input,
     connectorInstanceId: "cin_b",
@@ -865,6 +893,7 @@ test("SQLite record rejection store enforces owner and connection receipt-count 
     }),
     (error) => error instanceof RecordRejectionStoreError && error.code === "record_rejection_quota_exceeded"
   );
+  await store.insertOrReplay({ ...longNumber, connectorInstanceId: "cin_b", inputIndex: 2, runId: "run_b" });
   await store.insertOrReplay({
     connectorId: "test_connector",
     connectorInstanceId: "cin_c",
@@ -877,6 +906,7 @@ test("SQLite record rejection store enforces owner and connection receipt-count 
     runId: "run_c",
     stream: "items",
   });
+  assert.equal(getDb().prepare("SELECT COUNT(*) AS count FROM record_rejections").get<{ count: number }>()?.count, 4);
   assertSqliteQuotaMatchesRows("owner_a");
   assertSqliteQuotaMatchesRows("owner_b");
 });
@@ -1684,6 +1714,14 @@ test("Postgres record rejection store contract", {
       (error) =>
         error instanceof RecordRejectionStoreError && error.code === "record_rejection_connection_quota_exceeded"
     );
+    // Refused without being kept: the seven receipts deleted below are the ones that were there before.
+    await store.insertOrReplay({
+      ...input,
+      inputIndex: 42,
+      maxConnectionReceipts: 7,
+      rawLine: '{"key":"a","data":{"n":1234567890123456789}}',
+      reasonCode: WHOLE_NUMBER_NOT_EXACT,
+    });
     await store.insertOrReplay({
       ...input,
       connectorInstanceId: "cin_b",

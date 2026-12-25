@@ -35,6 +35,7 @@ import type { HistoryContinuationFact } from "../lib/history-import.ts";
 import type { SpineEventInput, SpineEventRecord } from "../lib/spine.ts";
 import { createTraceContext, emitSpineEvent, getCurrentBootEpoch } from "../lib/spine.ts";
 import { displayRecoveryHint } from "../lib/sync-cause.ts";
+import { parseIfDigitsWouldChange, WHOLE_NUMBER_NOT_EXACT } from "../lib/whole-number-digits.ts";
 import { listInstalledConnectorKeys } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { resolveRunConnectorOptions } from "../server/connector-run-config.ts";
@@ -491,6 +492,8 @@ interface BufferedRecord {
   line: string;
   lineBytes: number;
   op: unknown;
+  /** Reported through `reportUnstorableRecord`; sent only so that the server keeps the refused line. */
+  unstorable: boolean;
 }
 
 /** Whether `next` still fits in one request with `batch`; every line but the first adds one newline. */
@@ -1194,6 +1197,10 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
       (db as InstanceType<typeof DatabaseSync>).exec("BEGIN IMMEDIATE");
       try {
         for (const [index, record] of batch.entries()) {
+          if (record.unstorable) {
+            // The run's own gap answers for this key.
+            continue;
+          }
           const key = encodeKey(record.key);
           const accepted = rejectedIndexes.has(index) ? 0 : 1;
           if (accepted) {
@@ -3959,6 +3966,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     runId,
     store: detailGapStore,
   });
+  // The key and data, digits as written, of each record that holds a whole number JavaScript cannot keep.
+  const exactRecords = new WeakMap<object, { data: unknown; key: unknown }>();
   const BATCH_SIZE = Number(process.env.PDPP_RUNTIME_BATCH_SIZE) || 500;
 
   function countBufferedRecords(): number {
@@ -6711,7 +6720,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // fails and the record is never sent.
       const storedData = await bindHostBlob(msg, stream, data);
 
-      const line = JSON.stringify({ data: storedData, emitted_at, key, op });
+      const exact = exactRecords.get(msg);
+      const line = JSON.stringify({ data: storedData, emitted_at, key, op, ...exact });
       const record: BufferedRecord = {
         data: storedData,
         emitted_at,
@@ -6719,6 +6729,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         line,
         lineBytes: Buffer.byteLength(line, "utf8"),
         op,
+        unstorable: exact !== undefined,
       };
       totalEmitted += 1;
       emittedByStream.set(stream, (emittedByStream.get(stream) || 0) + 1);
@@ -6729,6 +6740,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           record_bytes: record.lineBytes,
         });
         return;
+      }
+      if (record.unstorable) {
+        await reportUnstorableRecord(stream, key, { cause: WHOLE_NUMBER_NOT_EXACT });
       }
       if (!fitsInOneRequest(recordBatch[stream] ?? [], record)) {
         await flushBatch(stream);
@@ -7320,7 +7334,16 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // never put in an error: only its length is (Section 5.10).
       let wire: WireParse;
       try {
-        wire = { ok: true, value: JSON.parse(line) };
+        const value: unknown = JSON.parse(line);
+        wire = { ok: true, value };
+        if (value && (value as ConnectorMessage).type === "RECORD") {
+          const message = parseIfDigitsWouldChange(line) as ConnectorMessage | null;
+          const exact = { data: message?.data, key: message?.key };
+          // Only what is sent to the server counts: a number elsewhere in the message is not stored.
+          if (message && parseIfDigitsWouldChange(JSON.stringify(exact)) !== null) {
+            exactRecords.set(value, exact);
+          }
+        }
       } catch {
         wire = { ok: false };
       }
