@@ -43,8 +43,8 @@ function numbersOf(event: SpineEvent): { count: number; total: number } | null {
 
 /**
  * The newest numbers, while they still describe what the sync is doing: not once that part has reached its total, and
- * not once the sync has moved on to another kind of record. Only a complete timeline counts: a cut-off one holds the
- * oldest events, so its last number is old.
+ * not once the sync has moved on to another kind of record. Only a complete timeline counts: a cut-off one can lack the
+ * reports from which the pace is judged.
  */
 export function getRunProgress(events: readonly SpineEvent[], complete: boolean, now: number): RunProgress | null {
   if (!complete) return null;

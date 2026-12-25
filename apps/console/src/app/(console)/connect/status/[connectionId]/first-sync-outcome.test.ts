@@ -613,6 +613,15 @@ test("while a sync runs the page offers no filled action and shows what has arri
   assert.equal(queued.note, "You can leave this page. DataConnect will keep syncing.");
 });
 
+test("a long sync with a browser sign-in does not go back to getting ready when its first events are no longer read", () => {
+  const live = status({ setup_kind: "browser_session", running: true, setup_state: "first_sync_running", run: { finished_at: null, records_emitted: null, reported_records_emitted: null, run_id: "run_1", started_at: "2026-12-01T10:00:00.000Z", status: "active" } });
+  const title = (facts: Partial<FirstSyncFacts>) => firstSyncOutcome(live, "Amazon", { ...noCounts, timelineComplete: false, ...facts }).title;
+  const copying = firstSyncOutcome(live, "Amazon", { ...noCounts, signedIn: true }).title;
+  assert.equal(title({ onlyNewestEvents: true }), copying);
+  assert.notEqual(title({}), copying, "a timeline that could not be read does not prove the sign-in");
+  assert.notEqual(title({ onlyNewestEvents: true, pendingSignIn: "browser" }), copying, "an open question still comes first");
+});
+
 test("while a sync goes on, the page says what arrived can be asked about, with a question in the source's own words", async () => {
   const live = status({ running: true, setup_state: "first_sync_running" });
   const streams = [{ name: "profile", display: { label: "Your Uber profile" } }, { name: "trips", display: { label: "Your Uber trips" } }] as FirstSyncFacts["streams"];

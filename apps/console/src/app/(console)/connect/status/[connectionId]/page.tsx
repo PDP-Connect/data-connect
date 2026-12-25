@@ -170,6 +170,8 @@ async function readFacts(
       runReadsUnavailable: !runStatusRead.available,
     },
     timelineComplete,
+    // A timeline that could not be read says nothing.
+    onlyNewestEvents: Boolean(timeline) && !timelineComplete,
     resultUnavailable: !(timelineRead.available && runStatusRead.available),
   };
 }

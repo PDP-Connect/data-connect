@@ -102,6 +102,39 @@ await send({ type: "DONE", status: "failed", records_emitted: 1, error: { code: 
   assert.equal(await found(), 1, "and still there afterwards");
 });
 
+// While the save's request runs, Stop interrupts it. Once the server has answered, the save goes on to its end, and the
+// question comes right after it: Stop is pressed in between.
+for (const [kind, question] of [
+  ["INTERACTION", { type: "INTERACTION", request_id: "code", kind: "otp", message: "Enter the code", timeout_seconds: 60 }],
+  ["ASSISTANCE", { type: "ASSISTANCE", progress_posture: "blocked", owner_action: "act_elsewhere", response_contract: "none", message: "Approve on your phone" }],
+] as const) {
+  test(`a stop during the save before a question ends the sync without asking (${kind})`, async (t) => {
+    const { found, sync } = await setUp(t, () => `
+await record("first");
+await send(${JSON.stringify(question)});
+await answer();`,
+      { ...MANIFEST, capabilities: HUMAN_INTERACTION_MANIFEST.capabilities } as typeof MANIFEST);
+    const stop = new AbortController();
+    const asked: string[] = [];
+    const result = await sync({
+      cancelSignal: stop.signal,
+      onAssistanceRequestRecordedForTest: () => asked.push("recorded"),
+      onInteraction: async (message: { request_id: string }) => {
+        asked.push("person");
+        return { request_id: message.request_id, status: "timeout", type: "INTERACTION_RESPONSE" };
+      },
+      onProgress: (message: { type: string }) => {
+        if (message.type === "ingest") stop.abort("owner_cancelled");
+      },
+    });
+    assert.equal(stop.signal.aborted, true, "the stop came during the save");
+    assert.deepEqual(asked, []);
+    assert.equal(result.status, "cancelled");
+    assert.match(String(result.terminal_reason), /^owner_cancel/);
+    assert.equal(await found(), 1, "what was saved stays");
+  });
+}
+
 test("a crash after an early save leaves the place where it was, and the next sync is complete", async (t) => {
   const { dir, found, place, sync } = await setUp(t, (folder) => `
 const again = existsSync(${JSON.stringify(join(folder, "again"))});

@@ -6077,6 +6077,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
       // The person can take minutes to answer: what is here already must not wait for that.
       await flushAll();
+      // Stopped during the save: nobody is asked for a sync that is ending.
+      if (terminalStopRequested()) {
+        return;
+      }
       askedPerson ||= assistanceMsg.owner_action !== "none";
       openStructuredAssistance.set(assistanceRequestId, {
         kind: (assistanceMsg.kind as string | undefined) || "assistance",
@@ -7125,6 +7129,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
       // The person can take minutes to answer, or never do: what is here already must not wait for that.
       await flushAll();
+      // Stopped during the save: the stop found no open question to settle, so one asked now would hold the ending.
+      if (terminalStopRequested()) {
+        return;
+      }
       askedPerson = true;
       pendingInteraction = msg;
       const pendingInteractionViolation = new Promise<InteractionResponse>((_, rejectWaiting) => {

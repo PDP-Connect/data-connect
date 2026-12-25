@@ -59,6 +59,8 @@ export interface FirstSyncFacts {
   readonly copyingStarted?: boolean;
   /** The run timeline was read to its end. A cut-off one cannot show that no batch arrived. */
   readonly timelineComplete?: boolean;
+  /** The run has so many events that only its newest were read; the sign-in and the first batch can be among the others. */
+  readonly onlyNewestEvents?: boolean;
   readonly resultUnavailable?: boolean;
   readonly hasRetainedRecords?: boolean;
   /** Which apps can read this data source. Null or left out: not known, and nothing is said or offered on it. */
@@ -522,7 +524,7 @@ function liveOutcome(status: ConnectionSetupStatus, name: string | null, facts: 
   }
 
   const browserStarting = facts.runStatus === "waiting_for_browser_surface" || facts.runStatus === "starting_surface";
-  const pastSignIn = status.setup_kind !== "browser_session" || facts.signedIn || facts.copyingStarted;
+  const pastSignIn = status.setup_kind !== "browser_session" || facts.signedIn || facts.copyingStarted || facts.onlyNewestEvents;
   const copying = serverRunning && !browserStarting && Boolean(pastSignIn);
   const arrived = copying ? collectedKinds({ ...facts, kinds: facts.arrivedSoFar ?? null }) : [];
   // What a source notes about its own collection is not something a person asks about.
