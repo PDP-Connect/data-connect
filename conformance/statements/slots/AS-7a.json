@@ -1,8 +1,8 @@
 {
   "_slot": {
     "recordId": "AS-7a",
-    "status": "ready",
-    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "status": "held",
+    "reason": "Not signed: the captured summary shows the end date that the server enforces among the app's own declarations, and 6.R1069-1 asks the same question.",
     "evidenceMethod": "exchange",
     "role": "authorization-server",
     "level": "normative-statement",

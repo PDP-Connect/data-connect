@@ -1,0 +1,624 @@
+[
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "4.11-7"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "DataConnect keeps no separate list of these records. It works them out from the change history of the linked records. When a sync session opens, the server notes the newest version of each stream that links can point into (reference-implementation/server/records.ts:8195-8207). The next session finds every linked record that became readable or unreadable since that version, also one deleted and restored in between (reference-implementation/server/change-links.ts:150-168), and returns each record that exists, that the app may read and that links to it in a field the app may read. When that history has been removed, or more than 50,000 linked records changed, or more than 50,000 records link to them, the answer is 410 `cursor_expired` (reference-implementation/server/records.ts:8259; reference-implementation/server/change-links.ts:127-149). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "n4Qu9RUFESmZ2cYPtHLTDrjSXCyCXBcVNeANXbpb6hmue6s9cF8hijrJrxvhwr+Mno2I35IdiR6XuFsBGt4KBQ=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "5.10-7"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The approval page is built as text on the server, and values from a declaration are put into it through one escape function that replaces `&`, `<`, `>` and both quote characters (reference-implementation/server/hosted-ui.ts:102-110). The console shows them as React text, never as raw HTML. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "SygiySs56kdh1Xbj7MwHHDlq2ZHhutwXxHBOhWGMe/TIdVEHNnjY/JpKoqOhuFJEnJrKFgihKpgjtHZ2szJICA=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "5.3-7"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "A time_range on a stream without a consent_time_field fails with 'does not support time_range' (reference-implementation/server/core-source-authorization.ts:307-316). Field selection on a stream whose selection does not support fields fails, while fields ['*'] resolves to all declared properties without that check (reference-implementation/server/core-source-authorization.ts:225-237). Resource selection on a stream whose selection does not support resources likewise fails (reference-implementation/server/core-source-authorization.ts:249-257). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "qJCkTzxTXGJ512W+QZXQ3IpImJgFrh2Kfr/Xz0J4AifZAN07TUE+jfAzwMwYjubqEm3DAxxQREfOoV3wU+NXBA=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "5.6-8"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The date-limit wording shows only the exact bounds and what they are counted by, with no relative history label such as 'last 90 days' (reference-implementation/vendor/display/src/identity/approval-words.ts:971-983). The '90 days' label in the same module is an access-duration choice, not a label for a stream's history bounds (reference-implementation/vendor/display/src/identity/approval-words.ts:501-507). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "68cuoqvThwy8HaoSuARnyyrs9DZ8MUEWT8GaxOaFG0/ipN+7L1/E3grVcmi7PiwG41rmUQrVeAylypRSPuPxBg=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.11-14"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "When a selection names a time_range, resolution rejects the request if the stream declares no consent_time_field (reference-implementation/server/core-source-authorization.ts:307-317). A wildcard time_range is expanded onto every declared stream and validated per stream, so one stream without that field rejects the whole request rather than being silently broadened (reference-implementation/server/core-source-authorization.ts:427-454). The rejection carries code source.authorization_details_invalid (reference-implementation/server/core-source-authorization.ts:110-149), which the PAR route maps to invalid_authorization_details (reference-implementation/server/routes/as-par.ts:115-118). The test 'wildcard time_range rejects, naming a stream without consent_time_field' checks this rejection (reference-implementation/test/core-wildcard-selection-constraints.test.ts:165-185). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "kBnFLYbwj/Y7hSl5/Ln3KKmybFXy/rPAWIJVYsBRCrYX+IDOm5zpT6jFhFMmRxfMmbeq4kAXzqfWxhRr09kYBw=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.11-17"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "A time range with neither start nor end is refused: the request schema asks for `since`, `until` or both. A bound of the wrong type, or a start that is not before the end, is refused as well (reference-implementation/server/core-source-authorization.ts:276-306, reference-implementation/server/core-source-authorization.ts:307-322). The test 'a time_range with no bound is refused, one bound is enough' checks it (reference-implementation/test/core-time-range-date-field.test.ts:141). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "pnBrKOM3+EweGLTTrUdVfkkY2T4HM3yGXlZYndzv5132H+YzoSH4DWwUf5ztbUPh0itTRg9HwG2024MOqfNfBQ=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.11-6"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "Before the final review the server takes the fields that the retained declaration requires and freezes them with the stream (reference-implementation/server/core-source-authorization.ts:782-803; reference-implementation/server/auth.ts:5415-5429). They are part of the stream's fields; a stream whose fields miss one is refused. The technical details list them as \"Always included fields\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2551). The same function writes them into the grant. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "CCQE59SATyIMuqSgtB6J95xmv/Q3VXXhyYMV5kMVsBlQh0AWHpVd6dugaGrIe7a72eAdjC3GxMtSmi6H3Xq5Ag=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.12-23"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "For a pushed request in the standard form the server checks the app's own authentication and registration, keeps the request, and answers with only `request_uri` and `expires_in` (reference-implementation/server/routes/as-par.ts:127-188). The endpoint also takes an older form of its own, whose answer adds the address of the review page (reference-implementation/operations/as-par-create/index.ts:64-68). Neither form approves anything: every step of the review runs behind the owner's own sign-in check, whatever the app proved about itself (reference-implementation/server/routes/as-consent.ts:904). A request that the server cannot meet for a reason only the owner may know gets the same kind of answer (reference-implementation/server/auth.ts:8835-8837). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "9wh0J40UdnOsDI2pEym2XGU3jwoNdl4yDU82TWcyZwXmJNkcCFs3EAzAn6YuKx0Tg9JfvSEAI0eZtxXSTUTlAg=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.12-32"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The accounts that fit a request are looked up only with the ID of the person who reviews it: for one source during the review (reference-implementation/server/auth.ts:10891-10901), for several sources for each one (reference-implementation/server/auth.ts:10103-10110). A request that cannot be met for a reason only the owner may know is shown to the owner as such (reference-implementation/server/routes/as-consent.ts:985-1001). When the owner then declines a request for data that came through the app's sign-in link, the app gets `access_denied` and \"The owner denied the request\", with its own `state` value if it sent one, but no account and no reason (reference-implementation/server/routes/as-consent.ts:1387). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "RxeGa2ZpttClBpza/CkOrobM3zMlUt6wUYImRzpO1PnRPVRcVuIMFrZ9Boc/gkHMI6muX7s9ILJczGSzIUPhAg=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.R1202-1"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "Each bound is held to the format declared for the stream's consent_time_field, and a missing or non-date/date-time field format fails closed (reference-implementation/server/core-source-authorization.ts:276-304). A date field accepts only a full-date and a date-time field only an RFC 3339 date-time with a zone, each naming a real calendar day (reference-implementation/server/record-filters.ts:330-345). Accepted bounds are stored exactly as sent, with no conversion or rounding of the wire spelling (reference-implementation/server/core-source-authorization.ts:322-328). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "zBSLo0eULJZTd4UuIYTWkgSmu/spAKQnbMRJwZuyZbnN0BEOc0CylITgB0TUIxDg5FeIivqxxItObLNw87KiBQ=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "7-1398-5"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "An instance handle is an HMAC over the kind, issuer, client sector, subject id, and stored instance id, with no source or stream in the input, so one instance keeps one handle in every stream of its source and different stored instances get different handles across sources (reference-implementation/server/pairwise-identity.ts:706-735). The sector defaults to the individual client, as oauth-client:<clientId>, and is shared only for a verified OIDC sector host (reference-implementation/server/pairwise-as-context.ts:296-306). Lookup and storage are keyed by issuer, sector, kind, subject, and internal instance id in both PostgreSQL and SQLite, so the same scoped handle is returned rather than a new one minted (reference-implementation/server/pairwise-identity.ts:849-873) (reference-implementation/server/pairwise-identity.ts:933-948). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "xev+1z6fobrpkVFgEpNUXEd9DrrJJdg3AelQIxXNhBcCzlEVhwFG8DiAsLjpyYwjBYIvDjSWvZjmHYHZtclvAA=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "7.2-14"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The approval record is saved with its revision and digest (reference-implementation/server/auth.ts:5672-5706). The evidence kept after approval repeats the commitments word for word, with the name the app gave or, without a name, its ID (reference-implementation/server/grant-consent-evidence.ts:60-69). It also keeps each shown text with its ID, language and exact words (reference-implementation/server/grant-consent-evidence.ts:95). When the app made no commitments, there are none to keep. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "VPH3vrVXOD08fnA223OgQyHjPIAHCxQ3zHVTAjVbnEYQzwg4MY1vSWPBFLUPlph2mQ/We1tyHF4GrQp5h1eqCA=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "7.23-15"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "DataConnect declares that its mechanism detects no restore path (reference-implementation/server/access-history-durability.ts:9). It keeps no loss-detection evidence, so there is none to advance before it acknowledges an ending. The ending itself is saved in the server's database before the answer is sent. After a restore of an older backup the server does not notice the loss, and its durability text tells the owner so. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "jxIJw3JFOtO/snOkeLvuVAinjt4I9klfN1263Il16ilsodA04q1udQAe28Ytlt9rxzeJXe5PWJ7Jq6Hr///6Cw=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "8.14-3"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "An owner's delete marks the record as deleted, adds a delete entry to the change history and removes the content in one transaction (reference-implementation/server/records.ts:6782-6874; reference-implementation/server/records.ts:6724-6740). The content goes from the stored record, from every earlier version, from the server's copies of refused data, from the search vectors, and from files that no other record uses (reference-implementation/server/stores/record-erasure-store.ts:135-250). The word search removes the record shortly after. What stays is the record's ID, its version numbers and times, the deleted mark, and the date fields that a permission still in force uses to limit the data (reference-implementation/server/record-erasure.ts:4-13). From then on no read returns the record, and a sync reports it as deleted. If the connector collects the same item again, it stays deleted (reference-implementation/server/records.ts:2663-2665; reference-implementation/server/postgres-records.ts:2469). Only removing the whole data source forgets that. A delete that comes from the source, not from the owner, removes no content. Backups that the operator made are not changed. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "tf17npSk2dEihQd5wSEfsx7b40Bc8UHRimbglZpLhqBhIMiQulNrUyUBX+CPfRqBRvfqeROoVwDyXglLMndhBQ=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "8.17-9"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "A request without `PDPP-Version`, or with exactly 0.1, is answered under 0.1. Any other value selects nothing (reference-implementation/server/index.ts:2885-2909). Once the token has been checked, the request is refused with 400: `unsupported_version` for another valid name and `invalid_request` for a value that is not one name (reference-implementation/server/index.ts:2913-2919). The server does not try the request again under another version. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "Ch0j/jteKby/g+ZovzIFOA+vdtagN1T2SSQlN2WPrRL7id8hVz5s8MM7vBCvtx0Lu6S2or79EQMndGCucEVUCw=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "8.3-11"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "At issuance the AS freezes each stream's schema-required set from the retained declaration into the issued stream grant, including an empty set (reference-implementation/server/core-source-authorization.ts:776-802). Introspection returns that grant's streams inside authorization_details (reference-implementation/server/source-introspection-context.ts:226-250), and the resource side rebuilds its grant from that detail's streams (reference-implementation/server/source-introspection-context.ts:105-124). Client projection adds only the grant's frozen required_fields and never derives them from the current declaration (reference-implementation/operations/read-projection.ts:17-42). The test 'introspection hands the resource server the same required_fields the client was issued' checks the introspection value (reference-implementation/test/grant-required-fields.test.ts:46-60). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "DOVewO1+nIFW6jZP/iO3STjocvUf8jhAtzYa/axqGHTrePC0HxlBv35y9EuFV0NTMuL+9Jmeg+1lUXJ2E1q9BQ=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "8.L2498c"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The server knows one version of this interface, 0.1 (reference-implementation/server/index.ts:2876). A request that names another one gets 400 `unsupported_version` and is not answered as 0.1 (reference-implementation/server/index.ts:2885-2919). One case is open: an app whose grant has version 0.2.0 can filter records, and those replies still say 0.1. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "sAnGcviPYMYL9eOhtZO3x9Rv2R4wj/u2c+9kPPrOWDfRncWCmeiN9leLMHPeUqbrubLBdEGnTorEuXYkn+q8CA=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "AS-11a"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "Stream, field and view names, and the form of record IDs, are checked against the retained declaration before a grant is made (reference-implementation/server/core-source-authorization.ts:207-236; reference-implementation/server/core-source-authorization.ts:245-267; reference-implementation/server/core-source-authorization.ts:414). A selection that fails gives no grant. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "l26Vp5sg9s4aq8Sj1Thsypk7HMoMd06uFvQWgDX/40C9hbWf7T0nSxjLePC1trJUz+co/8P1PBc42giXIyyICQ=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "AS-11c"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "For a stream with a compound key, each entry of `resources` must be the exact minified JSON array of non-empty strings with the declared number of parts (reference-implementation/server/record-key.ts:9-21). For a simple key the entry is taken as it is. No entry is percent-decoded (reference-implementation/server/core-source-authorization.ts:245-267). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "0YFmVhuDCBZFiAtuGmjthh1dBrU8oo5/Jn9nQYJKxZHkFm/ASBybiK0qaIrl0kzOoPVimIpfrFbUwAh72+4sCA=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "AS-27b"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The schema requires `time_range` to carry `since`, `until`, or both, each a date or date-time (reference-implementation/openapi/reference-full.openapi.json:2266-2313). Resolution holds each bound to the consent field's format, refuses an unreal value of that type, and never converts it (reference-implementation/server/core-source-authorization.ts:276-305). A `since` not before `until` is refused in validation and resolution (reference-implementation/server/core-source-authorization.ts:307-328). These failures carry `source.authorization_details_invalid`, returned as `invalid_authorization_details` (reference-implementation/server/routes/as-par.ts:116-118). The test `a bound that is not a real full-date, or not a zoned date-time, is refused when the grant is made` checks invalid bounds (reference-implementation/test/core-time-range-date-field.test.ts:150-175). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "dlNR9kBl/xvZtji1ArkgmSWh2wzA/hUHPQ94MrrQmAPQ8VjvnBZeZF74sCLhU6s+A6cwL2furlb+4Hrh9jl7BQ=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "AS-29a"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The server gives each app its own sector, made from its client ID, and records no other kind for an app (reference-implementation/server/pairwise-as-context.ts:212-223). A handle is an HMAC-SHA256 value over the server's address, the sector and the internal ID, so the same person or account has a different handle for each app (reference-implementation/server/pairwise-identity.ts:706-735). The grant that an app sees has these handles as `subject.id`, `grantors[].id` and instance IDs (reference-implementation/server/pairwise-identity.ts:1181-1226). DataConnect issues no ID Token. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "0B799jlYhwffgomoXsDxVvISMe5XSMrzCr7uPu8PTLrlxZ7SCJOkKoBoRPHBIf1BA1pLEoBgO4lfyntBSdTzCg=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "AS-2c"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The selection is compared with the source's retained declaration while the request is taken in (reference-implementation/server/auth.ts:9055-9056). When it has a valid form but does not fit that declaration, the request is kept and the app gets the same kind of reply as for a request that fits; the owner sees the problem on the review page (reference-implementation/server/auth.ts:8835-8837; reference-implementation/server/routes/as-consent.ts:985-1001). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "NjYv3WWtvBuyu+7YzOIhF3t+hVcEhX/JRaYrYF5aRLBIVbpUdyHVmbcQBhSr4OUegK50frHDTWSLIbzklFPLDA=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "AS-30e"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "A `minimum` that is empty, has other members, names a field twice or with a wildcard, or has a date range without a valid start before a valid end is refused (reference-implementation/server/core-source-authorization.ts:331-355). The app gets `invalid_authorization_details` (reference-implementation/server/routes/as-authorize.ts:200-202). When the owner approves and a minimum is not met, an optional stream is left out; for a required stream, or when no stream is left, the app gets `access_denied` (reference-implementation/server/auth.ts:3161-3185). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "kNGsMi1zaHfpv1+IlBrkQXZ0EN4qcto97RyyrWl6jg5DxXisVI7eelUIbPreii5XMIBYSCjVXjUDghukRrOMAg=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "AS-31a"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The server keeps no standing terms for an app and names the request itself as the recipient terms (reference-implementation/server/grant-consent-evidence.ts:5-7). Single and batch approval artifacts take purpose_code, purpose_description and retention from the current request selection, with retention null when unstated (reference-implementation/server/auth.ts:5517-5520) (reference-implementation/server/auth.ts:5654-5657). Retained consent evidence records recipient_terms with that request-terms id, the declaration version, and the purpose and retention values (reference-implementation/server/grant-consent-evidence.ts:86-91). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "39okzYXUfk3xxcCr9MsnQUlnQ4r3lcgems7SrLXSYID9h2PTyTcPV+uBw2POSeSfxDiMGRUlh1X5brDgn+WoDg=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "AS-53c"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The accounts and streams that fit are looked up first, and only what fits goes into the grant (reference-implementation/server/auth.ts:3149-3158). An optional stream that has no account or does not meet its minimum is left out; a required one gives `access_denied`, and so does a request of which no stream is left (reference-implementation/server/core-source-authorization.ts:690-742; reference-implementation/server/auth.ts:3161-3185). On the page where a person picks the data for an assistant, a type that was picked and then loses its account is not left out: the whole approval is refused with `access_denied` (reference-implementation/server/auth.ts:3199-3201). Details that are malformed, of another type or with a part that DataConnect does not support fail its check (reference-implementation/server/core-source-authorization.ts:531-536) and give `invalid_authorization_details`, from a pushed request (reference-implementation/server/routes/as-par.ts:222-233) and from the authorization page (reference-implementation/server/routes/as-authorize.ts:200-202). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "97PYmAqaFQ6j2EeQ9/Sn1Wjv7CvQ4VwbERwhB6gCrnhS5whj8+2L3H16mqFyveKRuPL9H92vigdVIQFzpMUgAQ=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "RS-2a"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "Each app read uses only the grant's own entry for the stream. A stream outside the grant is refused; the instances, records, dates and sort field come from that entry (reference-implementation/server/records.ts:9427-9445); fields outside it are refused (reference-implementation/server/routes/rs-read.ts:245-254); records and dates are applied to the records before they are returned (reference-implementation/server/record-filters.ts:669). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "+BpM6mgPkkZT8WM75mZ/cnkf0pYvv6UtoivWUgTpYlimFYjwNN5nvzRvVDzM6zcY7SWt8y6a0+PqEhbfREE8Ag=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "S10-revocation-17"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "A keep or delete answer is passed to the same operation that ends the grant (reference-implementation/server/routes/as-grant-revoke.ts:211-213; reference-implementation/operations/as-grant-revoke/index.ts:59-69) and is saved in the same transaction, not after it (reference-implementation/server/auth.ts:17022-17043). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "uQv8rAMVi4Uyo21yOE0gZsGP5iWL2tpBuJOsZWaxb92GSiDyQYOVUyqF0AO9J8yaMg6yKr/+V35FkNT3/zD8CA=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "S10-token-security-5"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The age of a token check is counted from the moment the question was sent. An answer that arrives after its lifetime has ended is not used: the server asks once more, and if that answer is also too late the token counts as inactive (reference-implementation/server/request-introspection-scope.ts:76-90). An answer is shared only between the steps of one assistant request. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "6DO606pmj7zD2s8/jf8NOB+fsOiuBTAK1cTgM67RXia69Scz1YfBwCPNEOHFHB8aGUXpfw9OCSEpFMQqx/ioDg=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "4.3-5"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "Before the owner decides, the review says: \"Each record also shows its ID, its type and which data source it came from, even when you hide fields.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:255-256). It names the identifiers that go with each record and says they stay visible when fields are hidden. The sentence is on the server's own review page: beside the fields where the owner can still choose them (reference-implementation/server/routes/as-consent-ui-helpers.ts:3888), otherwise at the end of the list (reference-implementation/server/routes/as-consent-ui-helpers.ts:1782-1785). It also closes the list of data on the review in the app (apps/console/src/components/consent-screen/consent-screen-client.tsx:1455). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "7778f6c126b1474b3a735c675f969cfae2388fac6bd0303d091f4ce576617790"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "g2N0uj5DBZskmB9YDDDDgpkwM50TpcUdqXF1xoMlwkYNR/zpXsL52fdeTxGcYqBOOaE9kjp3dtOwA3ACGNL5Bg=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "5.6-11"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The same final-review date line names a fixed start, “From <date> (included) onward, with new records as they arrive.”, and contains no rolling or relative-window label (reference-implementation/vendor/display/src/identity/approval-words.ts:965-983). That wording is what the single-source reviewed page renders in its read section (reference-implementation/server/routes/as-consent-ui-helpers.ts:3558-3566). The several-source reviewed page renders the same shared type rows per source (reference-implementation/server/routes/as-consent-ui-helpers.ts:3205-3218). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "cac01fb86d4d5538616e029904635e01633cabf81cc14594b767ed6d6c933f37"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "J5riXP9KQdYS3Q29N/ocSpZkdnoySJI+bKVyir3rYwg5ibEsfo6vLUv1IVfmEA3oQQr4t1oNeqG34//cXRcpBQ=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.16-17"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "Final review calls it an agreed duty, not prevention: “This is a rule it agrees to; DataConnect cannot prevent it.” (reference-implementation/vendor/display/src/identity/approval-words.ts:741-742). It renders outside the fold on narrowable and reviewed single-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784; reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) and selectable and reviewed several-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357; reference-implementation/server/routes/as-consent-ui-helpers.ts:3217), via summary.slice(1) (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "a53e42fa2dbcc5f555c44309c5f5381b651c8b25a0e1eccb95d48665e390bbf3"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "Vs1GpZ9OXG9VAVTCOpiOkXFY3sS3dOuQpDvKskcI9uWQ7gSn+8Kj2gnZ3v2XCWuaczVfnhAb3miizmymWKmIDQ=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.R1069-2"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "Purpose code and description, preset, minimum and retention have their own heading, \"The app declares\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2601-2626). The app's free-text commitments stand in a separate block, \"What this app says it will do\", under \"The app says\", which ends \"These are the app's own claims, not enforced by your server.\" What the server enforces is under \"Your server enforces\". The review of one source and of several use the same blocks. The test 'the technical details of a final approval keep the app's own words apart from what the server enforces' checks it (reference-implementation/test/approval-review-artifact-rendering.test.ts:1431). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "28767274d1703d3e604a2072f8a9bda874212531f5bab842f4a4263ffe779dd2"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "jL+2r9eIES8BXCMhtTGkWtEqJPMZkT1+J39xx8YBnjqikCXqCcccENNAwGbiX2IiXO1hVA5Ap04mjaClPv9kDA=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.R1286-1"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "Final review states “This app may keep what it has already read.” plus retention/no-limit wording (reference-implementation/vendor/display/src/identity/approval-words.ts:720-721; reference-implementation/vendor/display/src/identity/approval-words.ts:905-913). Its collapsed fold “What happens to data it has read” lists post-access use, deletion/delivery limits, outage, erasure scope/exceptions, stated limits and app-side deletion (reference-implementation/vendor/display/src/identity/approval-words.ts:746-760; reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). It appears on narrowable/reviewed single-source and selectable/reviewed several-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784; reference-implementation/server/routes/as-consent-ui-helpers.ts:3565; reference-implementation/server/routes/as-consent-ui-helpers.ts:3357; reference-implementation/server/routes/as-consent-ui-helpers.ts:3217). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "29d47dd7ef4f07dd7a7f81cde42d61df157ab2ef3f8949c718529cacc0102600"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "mhhi8ijyKHTTApMka376lYCdiMe0QP9CCFnXfuAtyTMlG1Q/ZvwbusbRidI9d/N7obFuGsqHUyh7Ofgl2mPCBg=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.R1288-1"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The final review says, in its held-data details, \"<app> may keep using data it received for the approved purpose after access ends. You can ask it to delete that data at any time.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:745-746). The wording is for ordinary grants, which this server issues without processing permission (reference-implementation/vendor/display/src/identity/approval-words.ts:735-736). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "27c4dd803540c4b1651cd270893b9605adc79d0fe790e7985bc7b9bb9774d22e"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "ed7+M0AMOy8mlb58nlRSEABbPUgUjXyU15Nwj68mgpC6Adc8T2HdpJXG/Y+uNFqIna2UCFrRTMdGGaqAR1fgDQ=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.R1290-1"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "With no stated limit the final review says \"<app> states no limit for keeping your data. It may keep the data until it receives a deletion request.\"; with a limit it states the duration and any delete/anonymize promise, noting DataConnect cannot enforce it (reference-implementation/vendor/display/src/identity/approval-words.ts:901-913). Single-source pages pass the request retention into that sentence (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783), and several-source pages build it per source card (reference-implementation/server/routes/as-consent-ui-helpers.ts:3113-3124) for both batch final reviews (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "7ebe9257f4192477a812eaca5ee0ba9c2d9a78ec256241a902f144ce87fc391a"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "Vur+rYqJ8ZP0+GhdepC0fNQCWt+GHmsfneiUYvIU0OYwqxSAur5ZhnM7rNqlCC8O6bmpF83Jm237fKS3L70nDA=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.R1291-1"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The final review held-data details say \"<app> may keep using data it received for the approved purpose after access ends. You can ask it to delete that data at any time.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:745-746). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "867987e0ad4ce19b5300f4f077f7eae79eb2d43afc62b034ca95d0400dcf7375"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "FNIkMTzjfalz+dBcY4NjXxCajH9ZVjyt68hV5oBBKfh6bbpt78poY1AtnkraZQzKKb4NMgCSeEcg0JtA+gkGDA=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.R1292-1"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The final review held-data details say \"<app> learns of a deletion request made here only when it next gets an answer from this server. While running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:747-748). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "34c2ead2a0bfa08d74e935d65f02c6c6ce3634f8f503e6b54e571112916cff8b"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "avcK+HpZw8v3NiXRiTwHNtQkZXWZGHc2Xby5mYBm5WR0zvzm4TkZQeQoo1H5R+JxuPYAwTxtk6BmVIYZRgJGAw=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.R1293-1"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The final review held-data details say \"<app> may fail to get an answer when it checks. There is no maximum delay before it learns of your request.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:749-750). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "fa3f2cbf000ce7bc4b7cb6ea2d3e1dcf3f7c612f2b202b32d657e6d17e5b895d"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "ky66TjJw/PbBt9tXVmeXWamK7UMQpDKzpuTEN4FwoYj0dlkFtWd6VrssGnDw5fnBI5OP/rtWFozaleKtJFEPAw=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.R1294-1"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The final review held-data details say \"<app> does not check while it is not running. It learns of your request only when it next runs and gets an answer.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:751-752). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "2e5c102ee7e4ee90476141a007ca23d7136902ff355e1e4abda90e33dd79f011"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "wd9ENKEUyfHRqdGY2r6gB0NKW8NI1+MRw1iBkuIUfkDXBWY0Dqsc6kD2c+axiU4XNge7ygk+3QSVfiIJlAd+BA=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.R1297-1"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The final review held-data details say \"Deleting data from <app> covers everything it received, what it derives from it, processors’ copies and backups. Exceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:755-756). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "5ee8a8d9f0a304222b20142fc51d54daaf2fd4adc05cf84ce49ae516543345bb"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "Rl7Ro11HPbM158nBnzk6N+7Cl08Bpxq2DneMXphwiSidtReRcb+XZ3KDCk/EE+vnZ5mJO/XPhAthx0WYoF9VCg=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.R1298-1"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The final review held-data details say \"<app> must still follow any stated time limit for keeping data. You can decline access if no limit is stated.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:757-758). The stated limit or its absence is itself shown on single-source final reviews (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783) and per source on several-source final reviews (reference-implementation/server/routes/as-consent-ui-helpers.ts:3113-3124) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357), with the no-limit wording at (reference-implementation/vendor/display/src/identity/approval-words.ts:905-907). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "d5b46dcec956e25a3cd4dd20133c73fbf652e4a758181c6c790d4b2e5d98970d"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "UbFLsOLg4M/gAwSV0+PV0kFqwqKg8uVTGsXJZd1C9YeiJMlG7v/nCxqtXW+9wcUHy3MhOH4xX72D3lnOodt7Aw=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "6.R1299-1"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The final review shows, in its held-data details, the exact wording “If <app> offers deletion, choosing it there binds it at once as an instruction. This is not instant physical deletion.”, with the app name substituted (reference-implementation/vendor/display/src/identity/approval-words.ts:759-760). That disclosure is rendered on the reviewed single-source page and on the narrowable single-source page (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783). It is likewise rendered on the reviewed several-source page and on the narrowable several-source page (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "c9e145eb33e571dfa150e4d8eb988e6836fb153335a99a192a52da28d9e5f15e"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "t+fl3iWozJKQT4kWGBy3xIIY3mOFGCBgGz644OTTgmVcTvHw1MfWG/UgpQcPm7SSOo1wQ+C2Hz/716djzXzHDg=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "7.12-2"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The per-grant ending review attaches the delete statements to that grant's delete option (reference-implementation/operations/as-owner-endings/index.ts:164-172). The owner is told \"Your request covers all data [app] received under this access, what it derives from that data, and the copies its processors and backups hold\" and \"Some copies may remain: legally required copies, only for that obligation; parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and copies [app] acquired independently, under another permission that still allows them\" (reference-implementation/vendor/display/src/identity/approval-words.ts:828-839). It also says the app \"must stop using the data as soon as it can and delete it within 30 days\" once it receives the request (reference-implementation/vendor/display/src/identity/approval-words.ts:888-893). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "49ff675ccb93ff7cb282a91f9870c3e2a5da2406f65b8020f50bbf6f2799ee2e"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "rmbslIxmgiuKsu/4C+s5xqXXDHb+vneJxjfLzTqWDH2qlESAW7kQM6mHyb99BMAT7m9mSsDDP/ojL4atSpyRCA=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "7.15-12"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The delete choice says what the request covers and which copies may remain; that the app learns of it only when it gets an answer from this server; that it tries at least once a day while it runs, that a try is not a received request, and that there is no maximum delay (reference-implementation/vendor/display/src/identity/approval-words.ts:828-840). It also says that the app must stop using the data as soon as it can after it receives the request and delete it within 30 days, or sooner if its retention limit ends first; that apps that follow the PDPP rules must do this, and that it is not proof that the data is gone; and what the app may do if this server never answers again (reference-implementation/vendor/display/src/identity/approval-words.ts:866-895). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "096f4915b69ecfb4e45f36fcd9b870319bdd5c44ef495b7f501876f73420997e",
+      "1832f8069528f627da485098afa4c299bfaa27f25aca47e74c03206d681d2433"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "uegQZ62+HAkgYecry8DMbuAuQyEEgaZJRBbh5jYZJ/7BdMVkyqykd4NKMfnKyjZCWZQgevletmesJN3cBEfiCA=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "7.22-7"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The recovery review states exactly: \"This lets the app look up whether the permissions below have ended, report that it erased the data, and send in an erasure request for them. It gives no read or processing authority: the app can't see or use any of your data through it.\" (reference-implementation/server/stores/lifecycle-recovery-review.ts:57-58). That statement is rendered on the recovery disclosure surface above the listed grants (reference-implementation/server/stores/lifecycle-recovery-review.ts:89-94) and is also carried as the statement field in the JSON form of the same review (reference-implementation/server/stores/lifecycle-recovery-review.ts:61-76). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "3eea9e4a4edd7d44015ca67cbe637876be32044417c6e213516f19ba3b2c7047"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "7pZT7q/zSHd44/vCYFdCKWqCE7V95BHnYuOn8cqpji8mPRcumGkrQQ3QDbCmw/cVSNPzWbs0jf0zCykGNwXqAg=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "AS-45"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "Final review shows, in exact words, \"Removing access stops new reads.\" and that the app \"may keep what it has already read\" (reference-implementation/vendor/display/src/identity/approval-words.ts:720-722), plus \"may keep using data it received for the approved purpose after access ends. You can ask it to delete that data at any time.\" with deletion-delivery limits and exceptions (reference-implementation/vendor/display/src/identity/approval-words.ts:735-763). This held-data disclosure is rendered on the reviewed single final page and the non-reviewed single page (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783) and on reviewed and non-reviewed batch pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357), through renderFinalHeldDataDisclosure (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "29d47dd7ef4f07dd7a7f81cde42d61df157ab2ef3f8949c718529cacc0102600"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "t2iQI283adUiWZI1dF91huDbswvs4aqm64vpdZtBa5zEjYtjIFPCXxqpxhX0O40QLGwpgRhsDD0Am2JI+tZhBQ=="
+  },
+  {
+    "kind": "self-signed",
+    "requirementIds": [
+      "AS-56c"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "statement": "The final review does not claim technical prevention: it says \"This is a rule it agrees to; DataConnect cannot prevent it.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:740-743). Ordinary grants are issued without processing permission, and any non-empty or non-array processing_permissions value is rejected outright with no substitution or fallback to ordinary access, while an empty set is treated as ordinary access (reference-implementation/server/core-source-authorization.ts:498-505). The test \"processing permissions fail closed before consent, while an empty set permits ordinary access\" in test/security-consent-risk-disclosure.test.ts checks this rejection. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+    "readings": [
+      "070e655106519ed7530b665b349e1b2bac73253bc50ebed2811865e7636510e6"
+    ],
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "RIdfZ6546uQB2bIBjsWZ7J/gFdlt36CdjMgGUU5omWA+2Ry2dDDreIzlUDGIP4lrpYLOs0FCZw1AWvWvJ0hhAQ=="
+  }
+]

@@ -1,7 +1,7 @@
 {
   "_slot": {
     "recordId": "7.22-7",
-    "status": "ready",
+    "status": "reading",
     "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
     "evidenceMethod": "isolated-control",
     "role": "authorization-server",
@@ -15,9 +15,12 @@
     "7.22-7"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The recovery review states exactly: \"This lets the app look up whether the permissions below have ended, report that it erased the data, and send in an erasure request for them. It gives no read or processing authority: the app can't see or use any of your data through it.\" (reference-implementation/server/stores/lifecycle-recovery-review.ts:57-58). That statement is rendered on the recovery disclosure surface above the listed grants (reference-implementation/server/stores/lifecycle-recovery-review.ts:89-94) and is also carried as the statement field in the JSON form of the same review (reference-implementation/server/stores/lifecycle-recovery-review.ts:61-76). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "The recovery review states exactly: \"This lets the app look up whether the permissions below have ended, report that it erased the data, and send in an erasure request for them. It gives no read or processing authority: the app can't see or use any of your data through it.\" (reference-implementation/server/stores/lifecycle-recovery-review.ts:57-58). That statement is rendered on the recovery disclosure surface above the listed grants (reference-implementation/server/stores/lifecycle-recovery-review.ts:89-94) and is also carried as the statement field in the JSON form of the same review (reference-implementation/server/stores/lifecycle-recovery-review.ts:61-76). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",
-  "signature": "<FILLED_BY sign-statements>"
+  "signature": "<FILLED_BY sign-statements>",
+  "readings": [
+    "3eea9e4a4edd7d44015ca67cbe637876be32044417c6e213516f19ba3b2c7047"
+  ]
 }

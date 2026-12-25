@@ -1,8 +1,8 @@
 {
   "_slot": {
     "recordId": "7.12-3",
-    "status": "ready",
-    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "status": "held",
+    "reason": "Not signed: the words that the test captures for keep leave out the server's sentence about data that another access does not cover.",
     "evidenceMethod": "isolated-control",
     "role": "authorization-server",
     "level": "must",

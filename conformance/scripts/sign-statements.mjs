@@ -9,6 +9,7 @@
 
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { wordSlots } from "./word-slots.mjs";
 
 const statements = join(import.meta.dirname, "..", "statements");
 
@@ -31,5 +32,6 @@ await runCli((argv) =>
     componentLabels: { product: "the DataConnect build", config: "the configuration" },
     voidDeclarationReason: "void: signed for another build or configuration",
     pinsProductPath: "conformance/v3",
+    slotReaders: [wordSlots(join(statements, "slots"))],
   })
 );

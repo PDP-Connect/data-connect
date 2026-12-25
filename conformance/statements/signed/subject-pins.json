@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "note": "Computed by the run from the pins and files of the kit it ran. artifactSha256 is [product, ...components by name].",
+  "artifactSha256": [
+    "9b92653383a1c6607da037ddb5ca32222f801e97c9e79b2d9f33da0ea093b993"
+  ],
+  "configSha256": "36813b4516a754197f66ffa13e764fdbd7795f7574fc375cc7be6680d46b1be1",
+  "components": {
+    "product": {
+      "commit": "90a8f090ce7d7d7d86b9f43fc7c9a9daebd5651f",
+      "sha256": "9b92653383a1c6607da037ddb5ca32222f801e97c9e79b2d9f33da0ea093b993"
+    }
+  }
+}

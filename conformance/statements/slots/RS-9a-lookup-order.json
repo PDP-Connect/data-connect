@@ -1,8 +1,8 @@
 {
   "_slot": {
     "recordId": "RS-9a-lookup-order",
-    "status": "ready",
-    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "status": "not-used",
+    "reason": "Not signed: the suite decides this rule by a test, so a statement cannot close it.",
     "evidenceMethod": "exchange",
     "role": "resource-server",
     "level": "normative-statement",

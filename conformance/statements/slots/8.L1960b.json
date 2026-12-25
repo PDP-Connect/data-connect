@@ -1,8 +1,8 @@
 {
   "_slot": {
     "recordId": "8.L1960b",
-    "status": "ready",
-    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "status": "not-used",
+    "reason": "Not signed: the suite decides this rule by a test, so a statement cannot close it.",
     "evidenceMethod": "exchange",
     "role": "resource-server",
     "level": "normative-statement",

@@ -1,7 +1,7 @@
 {
   "_slot": {
     "recordId": "6.16-17",
-    "status": "ready",
+    "status": "reading",
     "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
     "evidenceMethod": "exchange",
     "role": "authorization-server",
@@ -15,9 +15,12 @@
     "6.16-17"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "Final review calls it an agreed duty, not prevention: “This is a rule it agrees to; DataConnect cannot prevent it.” (reference-implementation/vendor/display/src/identity/approval-words.ts:741-742). It renders outside the fold on narrowable and reviewed single-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784; reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) and selectable and reviewed several-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357; reference-implementation/server/routes/as-consent-ui-helpers.ts:3217), via summary.slice(1) (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "Final review calls it an agreed duty, not prevention: “This is a rule it agrees to; DataConnect cannot prevent it.” (reference-implementation/vendor/display/src/identity/approval-words.ts:741-742). It renders outside the fold on narrowable and reviewed single-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784; reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) and selectable and reviewed several-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357; reference-implementation/server/routes/as-consent-ui-helpers.ts:3217), via summary.slice(1) (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",
-  "signature": "<FILLED_BY sign-statements>"
+  "signature": "<FILLED_BY sign-statements>",
+  "readings": [
+    "a53e42fa2dbcc5f555c44309c5f5381b651c8b25a0e1eccb95d48665e390bbf3"
+  ]
 }

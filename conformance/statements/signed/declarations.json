@@ -1,0 +1,185 @@
+[
+  {
+    "kind": "declaration",
+    "feature": "blob-range",
+    "answer": "DataConnect does not offer blob-range on this deployment",
+    "evidence": "`reference-implementation/server/routes/rs-read.ts:4122-4242` always sends the whole file. The server reads no `Range` header and sends no `Accept-Ranges`. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "core": "2370 applies \"if range requests are supported\".",
+    "testIds": [
+      "family:8.L2370a/captured-blob-range-advertisement"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "nMAeWGdXhKZ6INxlKnw4O6T61uxwS3k0GIW+D0vpzRoTaGGVp3No48Y8lzhkBegOhIfPT7oCxy5lBa2lJIWaBA=="
+  },
+  {
+    "kind": "declaration",
+    "feature": "evidence-profiles",
+    "answer": "DataConnect does not offer evidence-profiles on this deployment",
+    "evidence": "`reference-implementation/operations/rs-protected-resource-metadata/index.ts:188-267` builds the whole list of capabilities the resource server advertises; none is an evidence profile. No server code composes, checks or delivers a record evidence item. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "core": "443-466: evidence is an optional binding; its rules bind a server that offers a profile.",
+    "testIds": [
+      "family:4.7-29b/profile-evidence-items-have-no-verification-marker",
+      "family:4.7-8a/pinned-profile-evidence-conditions",
+      "legacy:4.7-3/proof-covers-refs",
+      "legacy:RS-28/evidence-disclosure-is-stable-across-hidden-only-change"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "+yUEYjGId+cBpA9A6sAWED6r/e34Jm20rLWOYD7PGcUgsP4LXa4cPzrKmexntS1Y8X7R8Ommv0j5wCf4CNfdCQ=="
+  },
+  {
+    "kind": "declaration",
+    "feature": "history-compaction",
+    "answer": "DataConnect does not offer history-compaction on this deployment",
+    "evidence": "The grant history is held in `reference-implementation/server/stores/grant-lifecycle-operation.ts` and `reference-implementation/server/stores/grant-lifecycle-storage.ts`; neither removes or shortens the record of a finished grant. `reference-implementation/server/people-purge.ts:127` removes a person's grants only when that person is removed from the server; it is not a compaction. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "core": "1829 permits compaction of resolved history. It is an option of the server.",
+    "testIds": [
+      "family:7.23-36b/token-history-compaction",
+      "legacy:AS-44/terminal-record-omits-deleted-source-value"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "qmztMf4w5akiGc/yuRDXG0pO2Am3Ps5DCARzh8q48qgKmrOiFvGtEZsoC7LlxEnJzshwu2UxassgU4l80D9mAg=="
+  },
+  {
+    "kind": "declaration",
+    "feature": "identifier-election",
+    "answer": "DataConnect does not offer identifier-election on this deployment",
+    "evidence": "`reference-implementation/server/pairwise-identity.ts` and `reference-implementation/server/pairwise-as-bindings.ts:86` give every app its own identifiers for the person and the connections. The approval page has no choice that sends another identifier. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "core": "1433 permits a shared identifier only when the owner chooses it for that client. The per-app rule of 1429 is measured separately.",
+    "testIds": [
+      "family:7.4-4/authorization-family-chosen-identifier-binding",
+      "family:7.4-5/authorization-family-stable-identifier-election",
+      "legacy:7.4-4/chosen-identifier-and-receiving-client-bound-in-artifact-and-retained-evidence",
+      "legacy:7.4-5/later-grant-keeps-the-subject-identifier-after-the-election-changes"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "6FWpNOK0ao0hPjPyEuOL19byFYV277RrpimUR/z8Zdm3uJB6aa9/bTG/gukp6ZPjJII716Bmd/9Cm9tCZgi+BA=="
+  },
+  {
+    "kind": "declaration",
+    "feature": "introspection-cache",
+    "answer": "DataConnect does not offer introspection-cache on this deployment",
+    "evidence": "`reference-implementation/server/index.ts:8281-8290` asks the authorization server on every data request. `reference-implementation/server/request-introspection-scope.ts:48-51` lets the steps of one assistant request share one answer; the answer is dropped when that request ends, and each use checks its age and the token's end. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "core": "1819: a resource server MAY authorize a later read from a cached introspection result.",
+    "testIds": [
+      "family:D1a-6/restore-keeps-cached-introspection-limits",
+      "legacy:AS-44/D1-restored-history-cannot-compute-a-positive-introspection",
+      "legacy:RS-3/D1a-late-introspection-past-token-expiry-records",
+      "legacy:RS-3/D1a-late-introspection-past-token-expiry-signed-blob",
+      "legacy:RS-3/D1a-late-positive-introspection-cannot-authorize-records",
+      "legacy:RS-3/D1a-late-positive-introspection-cannot-authorize-signed-blob",
+      "legacy:RS-3/D1a-no-positive-cache-authorizes-after-revocation",
+      "legacy:RS-3/D1a-restored-cache-honors-original-read-deadline",
+      "legacy:RS-3/D1a-restored-cache-keeps-original-lifetime"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "jP6RZF/y2DhGGlg3lI5JHkuLUzmWIHX8k5NBmVzaNnLtVqHo45uZQmyhVpP6ZukYKxV8wUpDFCARFAtBiF5iCg=="
+  },
+  {
+    "kind": "declaration",
+    "feature": "provider-actions",
+    "answer": "DataConnect does not offer provider-actions on this deployment",
+    "evidence": "`reference-implementation/server/routes/rs-mutation.ts:623-1156` holds the write routes: blob upload, event subscriptions, record deletion and ingest. None passes an action to the original service. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "core": "1975-1985: permission for an action is separate, and an action receipt is optional.",
+    "testIds": [
+      "family:8.2-1/a-data-grant-alone-does-not-authorize-a-provider-action",
+      "legacy:RS-27/action-only-receipt",
+      "legacy:RS-27/disclosure-failure-order",
+      "legacy:RS-27/independent-read-and-action-rights"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "WEnAsYSWY4/aWsdGlIs2p17fOiCDwc4fxpbvm5P+eZ036cAR2BlSvgVXVOWWjx5idh755e5xvBz30apjDo9lDA=="
+  },
+  {
+    "kind": "declaration",
+    "feature": "rate-limit",
+    "answer": "DataConnect does not offer rate-limit on this deployment",
+    "evidence": "No data route counts requests. The server limits wrong passwords (`reference-implementation/server/owner-password-check.ts:126`), wrong command-line codes (`reference-implementation/server/routes/as-device-ui.ts:348`) and new app registrations (`reference-implementation/server/routes/as-dcr.ts:152`). Those are routes of the authorization server, not of the resource server. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "core": "2431 describes the answer to too many requests; it binds a server that sets such a limit.",
+    "testIds": [
+      "family:8.L2431a/rate-limit-exhaustion-refusal",
+      "family:8.L2431b/rate-limit-refusal-retry-after"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "9wPnOTaSusBFIcpaxqoXctf4hAdNFgYz71e7d+otYqCG4DZyn1cOCEH/MeFSmtQE6Mu6KTk88+I0h74A01FiBQ=="
+  },
+  {
+    "kind": "declaration",
+    "feature": "representative-approval",
+    "answer": "DataConnect does not offer representative-approval on this deployment",
+    "evidence": "`reference-implementation/server/routes/as-consent.ts:10-12`: the approval page and its two decisions take the session of the person whose data it is. No grant is issued with `grantors`. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "core": "1443-1453: the rules bind an authorization server that issues a grant with `grantors`.",
+    "testIds": [
+      "family:7-1390-10/authorization-family-representative-grantor-ids-are-pairwise",
+      "family:AS-23a/authorization-family-same-revision-representative-approval",
+      "legacy:AS-23/approval-surface-states-the-subject-and-capacity",
+      "legacy:AS-23/artifact-and-retained-evidence-bind-each-grantor-and-capacity",
+      "legacy:AS-23/authority-is-verified-before-subject-information-and-approval",
+      "legacy:AS-23/each-listed-grantor-approves-the-same-final-revision-before-issuance",
+      "legacy:AS-23/grantor-identity-never-becomes-the-subject",
+      "legacy:AS-23/unauthorized-grantor-sees-no-subject-information-and-cannot-approve",
+      "legacy:AS-52/representative-authority-precedes-private-review"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "/BL4QAnTMUshcjaojrpywj0QKOdqIk0x42vnV2wMF7wUgZ0QKZR8M50o7RPFLIyg2GoGXxuCdVIn2xWxsxwTCg=="
+  },
+  {
+    "kind": "declaration",
+    "feature": "self-contained-jwt",
+    "answer": "DataConnect does not offer self-contained-jwt on this deployment",
+    "evidence": "Access tokens are random values that are looked up in the token table. `reference-implementation/server/index.ts:8281-8290` asks the authorization server about each one. The only signed token the server checks is the sign-in service's answer, `reference-implementation/server/people-oidc.ts:368`. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "core": "2018: self-contained tokens are allowed as an optimization.",
+    "testIds": [
+      "legacy:RS-3/signed-token-refused-after-revocation-before-expiry"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "fTZ7Nwluv5ws0lQRpMsIXTp0mSUqI4iUkvqMTpbREhX/8//fF6g0mVVhCTjR4Qljmx5yt5bmrXM8XYue6eV+Aw=="
+  },
+  {
+    "kind": "declaration",
+    "feature": "signed-blob-redirect",
+    "answer": "DataConnect does not offer signed-blob-redirect on this deployment",
+    "evidence": "`reference-implementation/server/routes/rs-read.ts:4122-4242` is the one route that returns a file. It ends in `reference-implementation/server/routes/rs-read.ts:4227`, which sends the stored bytes and no redirect. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+    "core": "2364-2374: signed retrieval is an optional storage delegation, not required for direct byte serving.",
+    "testIds": [
+      "family:8.L2373a/blob-location-verifies-with-storage-authority",
+      "family:RS-18e/captured-separated-signed-blob-deadline",
+      "legacy:RS-1/get-blob-bytes",
+      "legacy:RS-18/loopback-signed-url-expires-by-cache-deadline",
+      "legacy:RS-18/loopback-signed-url-expires-by-grant-deadline",
+      "legacy:RS-18/loopback-signed-url-expires-by-introspection-deadline",
+      "legacy:RS-18/loopback-signed-url-expires-by-token-deadline"
+    ],
+    "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
+    "issuedAt": "2026-12-25T22:12:20Z",
+    "expiresAt": "2027-03-25T22:12:20Z",
+    "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+    "signature": "6lNZzZG402DCyjM0wcJ5zW1zqsoIYf/m4d2uPQL86LPro+L8RrHlNPxN6CPcQn4cgFtuR9YgGQDjsg+zk3OoDA=="
+  }
+]
