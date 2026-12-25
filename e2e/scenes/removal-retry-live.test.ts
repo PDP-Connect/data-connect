@@ -46,7 +46,7 @@ function observeRemoval(proxy: Awaited<ReturnType<typeof startStack>>["proxies"]
   return { reads, writes, recover() { timeOut = false; proxy.delayMs = 0 } }
 }
 
-for (const mode of ["list", "erase"] as const) {
+for (const mode of ["keep", "erase"] as const) {
   test(`${mode} retries the same source removal after its summary times out`, {
     skip: !consoleBuildId(repoRoot) && "no console build",
     timeout: 90_000,
@@ -66,18 +66,18 @@ for (const mode of ["list", "erase"] as const) {
           const page = await owner.newPage()
           await page.goto(`${stack.baseUrl}/data-sources`, { waitUntil: "networkidle" })
           const nameInput = page.getByRole("textbox", { name: "Type the data source name to confirm deletion" })
-          const confirmation = mode === "list"
-            ? page.getByRole("checkbox", { name: /Stop syncing this data source/ })
-            : page.getByRole("radio", { name: /Also delete its saved records/ })
-          const submit = page.getByRole("button", { name: mode === "list" ? "Remove and keep records" : "Delete the records and remove", exact: true })
-          if (mode === "list") {
+          const confirmation = page.getByRole("radio", { name: mode === "keep" ? /Keep its saved records/ : /Also delete its saved records/ })
+          const submit = page.getByRole("button", { name: mode === "keep" ? "Remove and keep records" : "Delete the records and remove", exact: true })
+          // The list's "Remove…" opens the removal section of the source's own page, where both choices are.
+          if (mode === "keep") {
             await page.getByRole("button", { name: /^More actions for Steam/ }).first().click()
-            await page.getByRole("menuitem", { name: /disconnect|remove/i }).first().click()
-            await confirmation.check()
+            await page.getByRole("menuitem", { name: "Remove…" }).click()
           } else {
             await page.getByRole("link", { name: /^Steam(?: |$)/ }).first().click()
-            await page.getByRole("button", { name: /^Remove Steam/ }).first().click()
-            await confirmation.check()
+          }
+          await page.getByRole("button", { name: /^Remove Steam/ }).first().click()
+          await confirmation.check()
+          if (mode === "erase") {
             await nameInput.fill("Not Steam")
             await expect(submit).toBeDisabled()
             await nameInput.fill("Steam")
@@ -95,15 +95,15 @@ for (const mode of ["list", "erase"] as const) {
           const stayedChecked = await confirmation.isChecked()
           if (mode === "erase") await expect(nameInput).toHaveValue("Steam")
           trace.recover()
-          await (mode === "list" ? page.getByRole("button", { name: "Try again", exact: true }) : submit).click()
+          await submit.click()
           const outcome = page.getByText(/Steam is disconnected\.|Steam is removed\.|This could not be done\. Try again\./).first()
           await expect(outcome).toBeVisible({ timeout: 12_000 })
           await capture(page, outcome, `${mode}-retry`)
 
           assert.equal(stayedChecked, true, "the confirmation should stay selected after a timeout")
-          await expect(outcome).toContainText(mode === "list" ? "Steam is disconnected." : "Steam is removed.")
+          await expect(outcome).toContainText(mode === "keep" ? "Steam is disconnected." : "Steam is removed.")
           const connection = encodeURIComponent(trace.reads[0]!)
-          assert.deepEqual(trace.writes, [mode === "list" ? `POST /_ref/connections/${connection}/revoke` : `DELETE /_ref/connections/${connection}`])
+          assert.deepEqual(trace.writes, [mode === "keep" ? `POST /_ref/connections/${connection}/revoke` : `DELETE /_ref/connections/${connection}`])
         } finally {
           await owner.close()
           for (const proxy of stack.proxies) {

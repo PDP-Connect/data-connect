@@ -23,7 +23,7 @@ const fixtureFriend = record("friends", fixtureFriendKey, {
 const rateLimitedFriends = skip("friends", "rate_limited", "Steam asked to slow down (rate_limited)")
 
 export const sourceRowScenes = [
-  sourceRow("row-3-disconnected", "Steam: disconnected", [ok, { on: "a", owner: "revoke" }], "Disconnected", "Steam"),
+  sourceRow("row-3-disconnected", "Steam: disconnected", [ok, { on: "a", owner: "revoke" }], "Removed · 1", "Steam"),
   sourceRow("row-4-not-installed", "Steam: its program is not installed any more", [ok, { uninstall: "a" }], "Reinstall"),
   sourceRow("row-6-first-sync-zero", "Steam: first sync found no records", [steam("a", { messages: [done(0)] })], "couldn’t confirm that any Steam records were saved", "Steam"),
   sourceRow(
