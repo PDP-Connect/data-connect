@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildOwnerConnectorCatalog, type OwnerConnectorTemplateLike } from "../../lib/connection-catalog.ts";
 import { sourceSetupAction } from "../../lib/source-setup-presentation.ts";
-import { supportsProviderAuth } from "./[connectorId]/provider-auth-support.ts";
+import { providerAuthBlockKind, supportsProviderAuth } from "./[connectorId]/provider-auth-support.ts";
 
 function template(args: {
   connectorKey: string;
@@ -87,7 +87,14 @@ test("every connector the Add page sends to provider authorization passes the su
   }
 });
 
-test("connectors without provider authorization are not found", () => {
+test("a source that cannot be signed in to this way says why", () => {
+  const kind = (connectorId: string) => providerAuthBlockKind(catalog.find((entry) => entry.connectorKey === connectorId));
+  assert.equal(kind("blocked-provider"), "provider-settings");
+  assert.equal(kind("key-source"), "unsupported");
+  assert.equal(kind("missing"), "unsupported");
+});
+
+test("connectors without provider authorization do not pass the support check", () => {
   assert.equal(supportsProviderAuth(catalog, "blocked-provider"), false);
   assert.equal(supportsProviderAuth(catalog, "key-source"), false);
   assert.equal(supportsProviderAuth(catalog, "missing"), false);

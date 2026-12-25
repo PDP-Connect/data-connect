@@ -197,7 +197,7 @@ export const peopleScenes = [
         also: [
           "Steam · Account 1",
           "Steam · Account 2",
-          "These data sources no longer sync.",
+          "These no longer sync.",
           { in: "Removed · 1", text: "Steam" },
           { in: "Removed · 1", text: "Saved from a data source that was removed." },
         ],

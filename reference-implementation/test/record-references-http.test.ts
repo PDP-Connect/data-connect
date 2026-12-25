@@ -23,8 +23,8 @@ import { findStoredIdLeaks } from "./helpers/stored-id-leak-scan.ts";
 // read that target, and otherwise as exactly `source_id`, `stream` and `redacted: true`.
 
 const LIST = "/v1/streams/mentions/records";
-const to = (stream: string, record_id: string, source_id = SOURCE_ID) => ({ record_id, source_id, stream });
-const resolved = (stream: string, id: string, instance_id: string) => ({ ...to(stream, id), instance_id });
+const to = (stream: string, record_id: string | string[], source_id = SOURCE_ID) => ({ record_id, source_id, stream });
+const resolved = (stream: string, id: string | string[], instance_id: string) => ({ ...to(stream, id), instance_id });
 const redacted = (stream: string, source_id = SOURCE_ID) => ({ redacted: true, source_id, stream });
 
 async function mention(id: string, target: unknown): Promise<void> {
@@ -107,4 +107,62 @@ test("the owner gets a pointer to any of their own records of that connection", 
 	assert.deepEqual(targets(await fx.owner(`${LIST}?connector_id=${CONNECTOR_ID}`)), expected);
 	const detail = await fx.owner(`${LIST}/found?connector_id=${CONNECTOR_ID}&instance_id=${OWNER_A}`);
 	assert.deepEqual(targets(detail), { found: expected.found });
+});
+
+test("an app gets a pointer in a wrong form as a redacted one, and the owner gets it as stored", async (t) => {
+	const fx = await makeFixture(t, { withReferenceStream: true });
+	const good = to("parents", "parent-a");
+	const wrong = {
+		"extra-member": { ...good, note: "private note" },
+		"number-id": { ...good, record_id: 4217 },
+		"list-with-number": { ...good, record_id: ["parent-a", 4217] },
+		"empty-list": { ...good, record_id: [] },
+		"empty-id": { ...good, record_id: "" },
+		"stored-instance": { ...good, instance_id: INTERNAL_A },
+		"object-source": { ...good, source_id: { name: "private source" } },
+	};
+	for (const [id, target] of Object.entries(wrong)) await mention(id, target);
+	await mention("in-a-list", [{ label: "kept", links: [{ ...good, note: "private note" }] }]);
+	// Two of the three members do not make a pointer.
+	await mention("ordinary", { source_id: "a", stream: "b" });
+
+	const expected = {
+		...Object.fromEntries(Object.keys(wrong).map((id) => [id, redacted("parents")])),
+		"in-a-list": [{ label: "kept", links: [redacted("parents")] }],
+		"object-source": redacted("parents", ""),
+		ordinary: { source_id: "a", stream: "b" },
+	};
+	const list = await fx.client(LIST);
+	assert.deepEqual(targets(list), expected);
+	for (const reply of [list, await fx.client(`${LIST}/extra-member?instance_id=${CLIENT_A}`)]) {
+		for (const secret of ["private", "parent-a", "4217", INTERNAL_A]) {
+			assert.ok(!reply.text.includes(secret), secret);
+		}
+	}
+	const own = targets(await fx.owner(`${LIST}?connector_id=${CONNECTOR_ID}`));
+	for (const id of ["extra-member", "number-id", "list-with-number", "empty-list", "empty-id", "object-source"] as const) {
+		assert.deepEqual(own[id], wrong[id]);
+	}
+});
+
+// Core, "Compound key encoding": `resource_ref.record_id` keeps the native `string | string[]` type.
+test("a pointer to a record with a key of several parts holds the parts as a list", async (t) => {
+	const fx = await makeFixture(t, { withReferenceStream: true });
+	const pair = ["a b", "c/d"];
+	await ingestRecord(
+		{ connector_id: CONNECTOR_ID, connector_instance_id: INTERNAL_A },
+		{ data: { left: "a b", right: "c/d" }, emitted_at: "2026-03-01T00:00:00Z", key: pair, stream: "pairs" },
+	);
+	await mention("found", to("pairs", pair));
+	await mention("other-order", to("pairs", ["c/d", "a b"]));
+	await mention("not-a-pair", to("parents", ["parent-a"]));
+	const expected = (instance: string) => ({
+		found: resolved("pairs", pair, instance),
+		"not-a-pair": redacted("parents"),
+		"other-order": redacted("pairs"),
+	});
+	assert.deepEqual(targets(await fx.client(LIST)), expected(CLIENT_A));
+	assert.deepEqual(targets(await fx.owner(`${LIST}?connector_id=${CONNECTOR_ID}`)), expected(OWNER_A));
+	regrant(fx, "pairs", { resources: [JSON.stringify(["c/d", "a b"])] });
+	assert.deepEqual(targets(await fx.client(LIST)), { ...expected(CLIENT_A), found: redacted("pairs") });
 });

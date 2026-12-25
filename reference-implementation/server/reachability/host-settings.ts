@@ -9,6 +9,8 @@ export type HostSettings = {
   mode: "off" | "lan" | "route";
   /** Saved LAN preference, with the supervised desktop's actual LAN bind paused. */
   lanPaused?: DesktopLanPauseReason;
+  /** The saved settings cannot be read. They count as on until the owner turns them off. */
+  unreadable?: true;
   password: Observation<boolean>;
   port: Observation<number | null>;
   target: Observation<string>;
@@ -49,6 +51,7 @@ export function projectHostSettings(settings: HostSettings): HostSettings {
     confinement: observation(settings.confinement),
     mode: settings.mode,
     ...(lanPaused ? { lanPaused } : {}),
+    ...(settings.unreadable ? { unreadable: true as const } : {}),
     password: observation(settings.password),
     port: observation(settings.port),
     revision: settings.revision,

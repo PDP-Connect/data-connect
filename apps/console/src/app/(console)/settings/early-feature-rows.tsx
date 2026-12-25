@@ -11,6 +11,11 @@ import { saveEarlyFeatureAction } from "./early-feature-actions.ts";
 const COPY = {
   chat: { title: "Chat", uses: "Ask questions about the records you have copied.", limits: "Chat can miss context or give the wrong answer." },
   developmentSources: { title: DEVELOPMENT_SOURCES_SWITCH.label, uses: "Try additional sources from Add a data source.", limits: "Their setup or sync may stop working." },
+  claudeDesktop: {
+    title: "Claude app on this computer",
+    uses: "Connect Claude without remote access. This adds it to Connect an app. You need the DataConnect app.",
+    limits: "This way is not yet proven in the real Claude app. Turning it off does not stop an extension you already installed: it keeps its access, and it can ask for new access.",
+  },
   deviceSources: { title: DEVICE_SOURCES_SWITCH.label, uses: "Copy data from a phone or computer this server cannot reach.", limits: "Setting one up still means typing commands." },
 } satisfies Record<EarlyFeature, { title: string; uses: string; limits: string }>;
 

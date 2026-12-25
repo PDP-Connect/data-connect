@@ -50,7 +50,7 @@ const PAGE_RENDERS_DANGER_ZONE_RE = /<ConnectionDangerZone/;
 const DZ_CONNECTION_ID_FIELD_RE = /name="connection_id"/;
 const DZ_DELETE_ACTION_RE = /action=\{remove\}/;
 
-const ACT_REVOKE_FN_RE = /export async function revokeConnectionAction/;
+const ACT_REVOKE_FN_RE = /export async function removeConnectionInPlaceAction/;
 const ACT_DELETE_FN_RE = /export async function deleteConnectionAction/;
 const ACT_REQUIRE_ACCESS_RE = /requireDashboardAccess/;
 const ACT_CONFIRM_REVOKE_RE = /confirm_revoke/;
@@ -106,8 +106,8 @@ test("a connector with no addressable connection renders disabled guidance, not 
 test("revoke copy retains records, stops future collection, and says it signs out the browser session", async () => {
   const src = await read(DANGER_ZONE_FILE);
   assert.match(src, /Stops syncing and signs DataConnect out of/);
-  assert.match(src, /recordsKept\(language\)/);
-  assert.match(src, /if \(appNames === null\) return .*Apps that can read them still can/);
+  assert.match(src, /Your records stay here/);
+  assert.match(src, /appNames\?\.length === 0 \? kept : .*Apps that can read them still can/);
 });
 
 test("the danger zone submits the exact connection without referring to sibling sessions", async () => {
@@ -132,7 +132,7 @@ test("delete and revoke surface a failed browser-session purge and offer the ret
 
 test("delete copy erases this connection, discloses grants, and offers cancel-run for an in-flight run", async () => {
   const src = await read(DANGER_ZONE_FILE);
-  assert.match(src, /Deletes DataConnect’s saved copy for/);
+  assert.match(src, /Deletes your \$\{name\} records from DataConnect\./);
   assert.match(src, /This cannot be undone/);
   assert.match(src, /Apps keep any copies they already took/);
   assert.match(src, /Stop the sync and delete/);
@@ -149,8 +149,8 @@ test("delete requires reproducing the connection id before the destructive submi
 
 test("lifecycle actions use their group title without a bordered red box", async () => {
   const src = await read(DANGER_ZONE_FILE);
-  // GRAMMAR.md 4: Remove is its own group, labelled, last.
-  assert.match(src, /<RowGroup id="danger-zone" label="Remove">/);
+  // GRAMMAR.md 4: Remove is its own group, last. Its one row says Remove, so the group has no heading.
+  assert.match(src, /<RowGroup id="danger-zone">/);
   assert.doesNotMatch(src, /<details|<summary/);
 });
 
@@ -217,7 +217,7 @@ test("on a rejected key the Manage section does not repeat the top button", asyn
 test("Copy everything again is replaced by its reason while the connector is not installed", async () => {
   const zone = await readFile(fileURLToPath(new URL("./connection-danger-zone.tsx", import.meta.url)), "utf8");
   assert.match(zone, /connectorNotInstalled \?/);
-  assert.match(zone, /needs \{serviceName\} to be installed again/);
+  assert.match(zone, /needs \{serviceName\} to be repaired/);
   const page = await readFile(fileURLToPath(new URL("./source-page.tsx", import.meta.url)), "utf8");
   assert.match(page, /<ConnectionDangerZone[^>]*connectorNotInstalled=\{connectorNotInstalled\}/);
 });

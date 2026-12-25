@@ -181,7 +181,8 @@ function narrowScope(actor: BearerActor, filters: { streams?: readonly string[] 
 function newSubscriptionId(): string {
   return `sub_${randomBytes(12).toString("hex")}`;
 }
-function newEventId(): string {
+/** Random only: an id that held a time would tell the receiver when the event was made. */
+export function newEventId(): string {
   return `evt_${randomBytes(12).toString("hex")}`;
 }
 /**

@@ -457,7 +457,8 @@ export interface SearchLexicalResultItem {
    * uniform form across read surfaces.
    */
   display_name?: string;
-  emitted_at: string;
+  /** Only for the owner. Core: "A client-token response MUST NOT include `emitted_at`". */
+  emitted_at?: string;
   evidence_excerpts?: SearchLexicalEvidenceExcerpt[];
   matched_fields: string[];
   object: "search_result";
@@ -836,7 +837,7 @@ function buildResultItem(
 ): SearchLexicalResultItem {
   const item: SearchLexicalResultItem = {
     connector_id: hit.connectorId,
-    emitted_at: hit.emittedAt,
+    ...(isOwner ? { emitted_at: hit.emittedAt } : {}),
     matched_fields: hit.matchedFields,
     object: "search_result",
     record_key: hit.recordKey,

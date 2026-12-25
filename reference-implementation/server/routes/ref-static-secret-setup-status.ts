@@ -34,7 +34,10 @@ import {
   type SetupStatusMaterialMetadata,
   type SetupStatusRun,
 } from "../../runtime/static-secret-setup-status.ts";
-import { type ConnectorManifestLike, staticSecretCredentialCaptureFromManifest } from "../connection-setup-plan.ts";
+import {
+  type ConnectorManifestLike,
+  staticSecretCredentialCaptureFromManifest,
+} from "../connection-setup-plan.ts";
 import { readCollectionFactsFromTerminalData } from "../runtime-collection-facts.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 

@@ -307,3 +307,25 @@ test("a changed approval states cost, readers and address in the way's own plain
   const bare = stepView(step({ kind: "approve", reason: "changed", target: "127.0.0.1:37807" }));
   assert.deepEqual(bare.changes, ["The way this address is set up has changed. What it costs and who can read it have not."]);
 });
+
+test("for an assistant on the internet, the way that keeps its address, is free and is not read by its service comes first", () => {
+  const facts = (provider: boolean | null, cost: "free" | "paid" | "unknown") =>
+    ({ cost: { kind: cost, summary: "" }, readers: { provider, others: [], metadata: [] } }) as unknown as NonNullable<ReturnType<typeof way>["disclosures"]>;
+  const good = way("good:attached", "Good", { addressMayChange: false, disclosures: facts(false, "free") });
+  const rows = (ways: ReturnType<typeof way>[]) =>
+    wayRows({ ways, absent: [] }, { name: "Claude", reach: "internet" }).map((row) => [row.id, row.recommended]);
+
+  const worse = [
+    way("changes:session", "Changes", { addressMayChange: true, disclosures: facts(false, "free") }),
+    way("read:attached", "Read", { addressMayChange: false, disclosures: facts(true, "free") }),
+    way("not-known:attached", "Reader not known", { addressMayChange: false, disclosures: facts(null, "free") }),
+    way("paid:attached", "Paid", { addressMayChange: false, disclosures: facts(false, "paid") }),
+    way("price:attached", "Price not known", { addressMayChange: false, disclosures: facts(false, "unknown") }),
+    way("silent:attached", "States nothing", { addressMayChange: false, disclosures: null }),
+  ];
+  assert.deepEqual(rows([...worse, good]), [["good:attached", true], ...worse.map((other) => [other.id, false])]);
+  assert.deepEqual(rows(worse), worse.map((other) => [other.id, false]), "none is recommended when none states all three");
+  assert.deepEqual(rows([good, way("good-too:attached", "Good too", { addressMayChange: false, disclosures: facts(false, "free") })]), [["good:attached", true], ["good-too:attached", false]]);
+  // The settings page has no assistant to choose for: the server's order, and nothing recommended.
+  assert.deepEqual(wayRows({ ways: [...worse, good], absent: [] }, undefined).map((row) => [row.id, row.recommended]), [...worse, good].map((other) => [other.id, false]));
+});

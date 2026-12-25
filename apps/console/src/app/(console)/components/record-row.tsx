@@ -49,16 +49,19 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
   const subtitle = sourceList ? row.subtitle : undefined;
   const sourceName = hideSource ? undefined : account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined;
   const { context, preview } = exploreRecordSecondParts(entry, { account: sourceName, hideKind });
-  const second = subtitle ?? ([context, preview].filter(Boolean).join(" · ") || undefined);
   const lead = subtitle === undefined && !entry.preview?.author && !entry.preview?.declaredAuthor ? recordLead(entry) : undefined;
-  const wrapsSourceName = !lead && subtitle === undefined && context !== undefined && (sourceName?.includes(" · ") || hasSourceAddress(context));
+  // A record without text of its own still says whose it is, like every other row.
+  const said = lead?.text ?? preview;
+  const saidClass = lead?.muted ? "rr-g-record-second text-muted-foreground" : "rr-g-record-second";
+  const second = subtitle ?? ([context, said].filter(Boolean).join(" · ") || undefined);
+  const wrapsSourceName = subtitle === undefined && context !== undefined && (sourceName?.includes(" · ") || hasSourceAddress(context));
   return (
     <Row
       name={<span className="rr-g-record-name">{row.title}</span>}
-      second={lead ? <span className={lead.muted ? "rr-g-record-second text-muted-foreground" : "rr-g-record-second"} title={lead.text}>{lead.text}</span> : wrapsSourceName ? <>
+      second={wrapsSourceName ? <>
         <span className="rr-g-record-second rr-g-record-second--source" title={context}><SourceName value={context} /></span>
-        {preview ? <span className="rr-g-record-second" title={preview}><span className="rr-g-record-preview-separator">{" · "}</span>{preview}</span> : null}
-      </> : second === undefined ? undefined : <span className="rr-g-record-second" title={second}>{second}</span>}
+        {said ? <span className={saidClass} title={said}><span className="rr-g-record-preview-separator">{" · "}</span>{said}</span> : null}
+      </> : second === undefined ? undefined : <span className={saidClass} title={second}>{second}</span>}
       oneLine={!wrapsSourceName}
       mark={hideMark || hideSource ? undefined : <ConnectorMark connectorId={entry.connectorId} name={row.source} />}
       href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}

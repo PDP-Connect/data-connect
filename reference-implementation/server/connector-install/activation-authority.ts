@@ -16,6 +16,7 @@ import {
 import { getDb } from "../db.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import type { ConnectorInstallRecord } from "./index.ts";
+import { lockConnectionsOfConnector, lockConnectorForDefinitionChange } from "../connector-definition-store.ts";
 import { nowIso } from "../utc-timestamp.ts";
 
 export interface ConnectorActivation {
@@ -145,11 +146,8 @@ export async function publishConnectorActivation(record: ConnectorInstallRecord)
     values = await withPostgresTransaction(async (client) => {
       await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
       await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_activation'), hashtext($1))", [id]);
-      const registry = await client.query<{ manifest: unknown }>(
-        "SELECT manifest FROM connectors WHERE connector_id=$1 FOR UPDATE",
-        [id]
-      );
-      const previous = registry.rows[0]?.manifest;
+      const previous = await lockConnectorForDefinitionChange(client, id);
+      await lockConnectionsOfConnector(client, id);
       const initial = activationValues(record, retainedStorageContext(previous));
       const identityMove = retainedSourceIdentityChange(id, previous, initial.canonicalManifestJson, identityOptions);
       const derived = activationValues(record, retainedStorageContext(previous), previous);

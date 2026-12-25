@@ -278,6 +278,8 @@ export class Journey {
     await this.saveRecord();
     assert.equal(await this.status(), "active");
     await this.approveApp(manifest);
+    // Signing in started a sync. A test that then changes the key and asks for a sync would join that one.
+    await this.untilNoSyncRuns();
   }
 
   /** Saves the one record of the source. */

@@ -10,10 +10,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { mcpEndpoint } from "./remote-access.ts";
 import { classifyServerAddress } from "./server-address.ts";
 import { ConnectView } from "./connect-page.tsx";
-import { assistants, assistantNeedsAddress } from "./assistants.ts";
+import { offeredAssistants } from "./assistant-instructions.ts";
+import { assistantNeedsAddress } from "./assistants.ts";
 import { buildAppPractice } from "../apps/app-practice.ts";
 Object.assign(globalThis, { React });
 type ViewProps = Parameters<typeof ConnectView>[0];
+// The assistants that are given an address. The one added with a file: add-with-file.test.ts.
+const assistants = offeredAssistants(false);
 function render({ origin, serverAddress, ...props }: Omit<ViewProps, "serverAddress"> & {
   origin: string;
   serverAddress?: ViewProps["serverAddress"];
@@ -194,8 +197,8 @@ test("internet assistants wait for an address while the desktop command uses the
       serverAddress: loopbackDesktop,
       remoteAccess: React.createElement("p", null, "Existing turn-on component"),
     });
-    if (app.id === "claude-code" || app.id === "other") {
-      assert.ok(html.includes(app.id === "claude-code" ? 'aria-label="Command"' : 'aria-label="Server address"'));
+    if (app.runsOn !== "internet") {
+      assert.ok(html.includes(app.commandForAddress ? 'aria-label="Command"' : 'aria-label="Server address"'));
       assert.ok(html.includes("This address works only on this computer."));
       assert.ok(html.includes("http://127.0.0.1:7665/mcp"));
       assert.ok(!html.includes("localhost:18700"));
@@ -227,7 +230,7 @@ test("Claude Code shows only the command with adjacent transport dashes", () => 
   const serverAddress = classifyServerAddress({ mcp_resource: address });
   const props = { origin: "https://browser.example", apps: [], serverAddress };
   const html = render({ ...props, appId: "claude-code" });
-  assert.ok(html.includes(`>claude mcp add --transport http &#x27;dataconnect&#x27; &#x27;${address}&#x27;</code>`));
+  assert.ok(html.includes(`>claude mcp add --transport http --scope user &#x27;dataconnect&#x27; &#x27;${address}&#x27;</code>`));
   assert.doesNotMatch(html, /aria-label="Server address"/);
   assert.ok(render({ ...props, appId: "other" }).includes(`>${address}</code>`));
 });
@@ -638,6 +641,12 @@ test("desktop keeps its address options and public or unknown addresses omit the
   const base = { apps: [] };
   const desktop = render({ ...base, origin: "http://localhost:18700", appId: "chatgpt", serverAddress: loopbackDesktop, remoteAccess: "Desktop address options" });
   assert.match(desktop, /Desktop address options/);
+  // The desktop app is not a server the person sets up.
+  assert.doesNotMatch(desktop, /Server setup guide|setup guide shows how|public address that starts with|Docker/);
+  assert.ok(desktop.includes("ChatGPT can reach your data only while your computer is on, awake and running DataConnect."));
+  const unread = render({ ...base, origin: "http://localhost:18700", serverAddress: { kind: "unknown" }, remoteAccess: "Desktop address options" });
+  assert.match(unread, /DataConnect could not check how this server is reached\./);
+  assert.doesNotMatch(unread, /Server setup guide/);
   assert.doesNotMatch(desktop, /Other ways/, "More ways is part of the list; it no longer links away");
   assert.ok(desktop.includes("Apps on this computer can connect now."));
   assert.doesNotMatch(desktop, /Claude Code/);
@@ -704,7 +713,7 @@ test("the password step tells the command-copy assistant what it will paste", ()
   assert.doesNotMatch(html, /The address to paste|aria-label="Command"/);
 });
 
-test("ChatGPT shows the four steps ChatGPT’s pages use, the plan note, and the Plugins link", () => {
+test("ChatGPT shows the four steps ChatGPT’s pages use, the help note, and the Plugins link", () => {
   const html = render({
     apps: [],
     appId: "chatgpt",
@@ -718,8 +727,8 @@ test("ChatGPT shows the four steps ChatGPT’s pages use, the plan note, and the
   assert.match(steps[1]!, /Under “Connection”, keep “Server URL” and paste the address below\. Leave “Authentication” on “OAuth”\. Tick “I understand and want to continue”, then choose “Create as a plugin”\. This can take up to a minute\.$/);
   assert.match(steps[2]!, /^ChatGPT then shows “Continue to” and the name you typed\. Press it\./);
   assert.equal(steps[3], "In a new chat, use @ to choose it.");
-  const note = [...doc.querySelectorAll("p.rr-g-second")].find((p) => p.textContent?.startsWith("ChatGPT’s menus differ by plan"));
-  assert.equal(note?.textContent, "ChatGPT’s menus differ by plan. If yours does not show these names, see ChatGPT’s help.");
+  const note = [...doc.querySelectorAll("p.rr-g-second")].find((p) => p.textContent?.startsWith("If your ChatGPT does not show"));
+  assert.equal(note?.textContent, "If your ChatGPT does not show these names, see ChatGPT’s help.");
   assert.equal(doc.querySelector("ol.rr-g-steps + p")?.textContent, note?.textContent);
   assert.equal(doc.querySelector('a[href="https://chatgpt.com/plugins"]')?.textContent?.includes("Open ChatGPT"), true);
   assert.ok(doc.querySelector('a[href^="https://help.openai.com/"]'));
@@ -736,7 +745,7 @@ test("the button word in ChatGPT’s step 3 is the approval page’s button word
   assert.ok(step?.endsWith(`then press “${approvalLabels.allow}”.`));
 });
 
-test("only ChatGPT carries the plan note", () => {
+test("only ChatGPT carries the help note", () => {
   for (const app of assistants) assert.equal(app.note !== undefined, app.id === "chatgpt");
 });
 
@@ -756,4 +765,29 @@ test("with no data sources, Connect says so before the address and links to addi
       assert.doesNotMatch(withSources, /no data sources yet/i, `${app.id} noSources=${String(present)}`);
     }
   }
+});
+
+test("Add to Claude opens Claude with this address, only for an address Claude can reach, and the steps stay", () => {
+  const links = (html: string) => [...new JSDOM(html).window.document.querySelectorAll("a")].filter((node) => node.textContent === "Add to Claude");
+  const html = render({ apps: [], appId: "claude", origin: "https://data.example" });
+  const [link] = links(html);
+  assert.equal(new URL(link!.href).searchParams.get("connectorUrl"), "https://data.example/mcp");
+  assert.ok(html.includes("If an organization manages your Claude, its owner has to add DataConnect first."));
+  assert.match(html, /Or add it by hand:/);
+  assert.match(html, /Add custom connector/);
+  for (const [appId, serverAddress] of [
+    ["claude", loopbackDesktop],
+    ["claude", { kind: "public", address: "http://data.example", mcpUrl: "http://data.example/mcp" }],
+    ["chatgpt", { kind: "public", address: "https://data.example", mcpUrl: "https://data.example/mcp" }],
+  ] as const) {
+    assert.equal(links(render({ apps: [], appId, origin: "https://data.example", serverAddress })).length, 0, `${appId} ${serverAddress.kind}`);
+  }
+});
+
+test("a sleeping computer is named only where DataConnect runs on one, and only for an assistant on the internet", () => {
+  const awake = /only while your computer is on, awake and running DataConnect/;
+  const page = (appId: string, remoteAccess?: string) => render({ apps: [], appId, origin: "https://data.example", ...(remoteAccess ? { remoteAccess } : {}) });
+  assert.match(page("claude", "Desktop address options"), awake);
+  assert.doesNotMatch(page("claude"), awake, "a server does not sleep");
+  assert.doesNotMatch(page("claude-code", "Desktop address options"), awake);
 });

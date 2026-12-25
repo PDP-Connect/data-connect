@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { OwnerGrantRecord } from "../operations/as-owner-endings/index.ts";
+import type { AffectedGrant, OwnerGrantRecord } from "../operations/as-owner-endings/index.ts";
 import { type AccessEndingsRouteContext, mountRefAccessEndings } from "../server/routes/ref-access-endings.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 
@@ -85,6 +85,12 @@ function mount() {
   }
 
   return { owner, calls, gate, authority, routes, errors, writes, warns, ctx, request };
+}
+
+/** What the review of this grant says about a delete. */
+async function deleteStatements(f: ReturnType<typeof mount>, id: string): Promise<readonly string[] | undefined> {
+  const { body } = await f.request(reviewPath, { query: { action: "revoke", grant_id: id } });
+  return (body as { grants: AffectedGrant[] }).grants[0]?.options.delete.statements;
 }
 
 test("both routes put owner session and read authority before the handler", async () => {
@@ -192,7 +198,7 @@ test("a receipt read failure leaves the recorded ending response intact", async 
   const { body } = await f.request(endPath, { body: { action: "revoke", grant_ids: ["one"], dispositions: { one: "delete" } } });
   assert.deepEqual(body, {
     object: "access_ending_result", complete: true,
-    grants: [{ grant_id: "one", state: "recorded", ended: true, disposition: "delete" }],
+    grants: [{ grant_id: "one", state: "recorded", ended: true, disposition: "delete", statements: await deleteStatements(f, "one") }],
   });
   assert.equal(f.writes.length, 1);
   assert.deepEqual(f.errors, []);
@@ -216,7 +222,10 @@ test("end passes erasure scope only when a grant is chosen for deletion", async 
       object: "access_ending_result",
       complete: true,
       grants: [
-        { grant_id: "one", state: "recorded", ended: true, disposition: choice },
+        {
+          grant_id: "one", state: "recorded", ended: true, disposition: choice,
+          ...(choice === "delete" && { statements: await deleteStatements(f, "one") }),
+        },
         { grant_id: "two", state: "recorded", ended: true, disposition: "keep" },
       ],
     });

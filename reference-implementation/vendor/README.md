@@ -49,6 +49,14 @@ records an append-only stream kept as they were although the batch sent differen
 That line was added to `src/reference/index.ts` and `dist/reference/index.js`, and the same
 tree was repacked. The inferred types in `dist/reference/index.d.ts` are not regenerated.
 
+**Update (2026-12-25): `emitted_at` is optional in a search result.** Core lets no
+client-token response carry `emitted_at`, so only the owner's search results have it. The
+name was taken out of the `required` lists of `searchRecordsLexical`,
+`searchRecordsSemantic` and `searchRecordsHybrid` in `src/public/index.ts` and
+`dist/public/index.js`, and the same tree was repacked. The field itself is still described.
+The same change is needed upstream in `PDP-Connect/pdpp`
+`packages/reference-contract/src/public/index.ts`, or the next re-vendor drops it.
+
 `reference-implementation/package.json` depends on it via
 `"file:./vendor/pdpp-reference-contract-0.1.0.tgz"`.
 

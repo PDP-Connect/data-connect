@@ -14,15 +14,18 @@ import { SourceStatusText } from "../components/source-status-text.tsx";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import type { RefConnectorSummary, RefSchedule } from "../lib/ref-client.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
-import { AUTOMATIC_SYNC_OFF, sourceStatusWords } from "../lib/source-status-words.ts";
+import { MANUAL_SCHEDULE_WORDS, sourceAnswer } from "../lib/source-status-words.ts";
 import { activeScheduleRunId, scheduleEnabled, scheduleIntervalSeconds } from "../lib/schedule-evidence.ts";
 import { formatTotalRecordsLabel } from "../lib/total-records-label.ts";
 import { pausedScheduleReason, scheduleChoices, scheduleRefusalReason, scheduleSentence, scheduleStateSentence } from "./schedule-presentation.ts";
 import { formatIntervalWords } from "./schedule-cadence-words.ts";
-import { deleteScheduleAction, pauseScheduleAction, resumeScheduleAction, upsertScheduleAction } from "./actions.ts";
+import { deleteScheduleAction, pauseSyncingAction, resumeSyncingAction, upsertScheduleAction } from "./actions.ts";
+import { recordsKept } from "@pdpp/display/standing-words";
+import { lastSuccessfulSync, sourceLastSyncAge } from "../lib/schedule-words.ts";
+import { withoutLastSync } from "../sources/source-row-status.tsx";
 import { visibleTimeout } from "./visible-timeout.ts";
 import { SourceCadenceControl } from "../components/source-cadence-control.tsx";
-import { Button } from "../components/button.tsx";
+import { Button, buttonClass } from "../components/button.tsx";
 
 interface ScheduleRowProps {
   waitRecommendation?: React.ReactNode | undefined;
@@ -151,7 +154,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   const initialJitterSeconds = scheduleIntervalSeconds(summary.schedule?.jitter_seconds);
   const [every, setEvery] = useState(() => formatIntervalForInput(initialIntervalSeconds));
   const [jitter, setJitter] = useState(() => formatIntervalForInput(initialJitterSeconds));
-  const [toast, setToast] = useState<{ kind: "error" | "warning"; message: string; turnsOn?: boolean } | null>(null);
+  const [toast, setToast] = useState<{ kind: "error" | "warning"; message: string; turnsOn?: boolean; text?: string; unlessPaused?: boolean } | null>(null);
 
   const showToast = useCallback((kind: "error" | "warning", message: string, turnsOn = false) => {
     setToast({ kind, message, turnsOn });
@@ -171,18 +174,18 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   }, [confirmedOff, serverSchedule]);
 
 
-  const handleSave = useCallback((choice?: string, preservePause = false) => {
+  const handleSave = useCallback((choice?: string) => {
     startTransition(async () => {
       const res = await upsertScheduleAction(summary.connector_id, {
         // connection_id is non-optional in the current contract; connector_instance_id
         // is a real legacy-server fallback (see recordsHrefForSummary above).
         connectionId: summary.connection_id ?? summary.connector_instance_id ?? null,
-        enabled: !preservePause,
+        enabled: true,
         every: choice ?? every,
         jitter: jitter || undefined,
       });
       if (!res.ok) {
-        showToast("error", res.message, !preservePause);
+        showToast("error", res.message, true);
         return;
       }
       if (res.policy_warning) {
@@ -194,35 +197,18 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
     });
   }, [summary.connection_id, summary.connector_id, summary.connector_instance_id, every, jitter, router, showToast]);
 
-  const handlePause = useCallback(() => {
+  const changeSyncing = useCallback((action: typeof pauseSyncingAction, failed: string) => {
     startTransition(async () => {
-      const res = await pauseScheduleAction(
-        summary.connector_id,
-        // connection_id is non-optional in the current contract; connector_instance_id
-        // is a real legacy-server fallback (see recordsHrefForSummary above).
-        summary.connection_id ?? summary.connector_instance_id ?? null
-      );
+      // connection_id is non-optional in the current contract; connector_instance_id
+      // is a real legacy-server fallback (see recordsHrefForSummary above).
+      const res = await action(summary.connection_id ?? summary.connector_instance_id ?? summary.connector_id);
       if (!res.ok) {
-        showToast("error", res.message);
+        // A Pause refused because the source was already paused somewhere else did what was asked.
+        setToast({ kind: "error", message: res.message, text: failed, unlessPaused: action === pauseSyncingAction });
       }
       router.refresh();
     });
-  }, [summary.connection_id, summary.connector_id, summary.connector_instance_id, router, showToast]);
-
-  const handleResume = useCallback(() => {
-    startTransition(async () => {
-      const res = await resumeScheduleAction(
-        summary.connector_id,
-        // connection_id is non-optional in the current contract; connector_instance_id
-        // is a real legacy-server fallback (see recordsHrefForSummary above).
-        summary.connection_id ?? summary.connector_instance_id ?? null
-      );
-      if (!res.ok) {
-        showToast("error", res.message, true);
-      }
-      router.refresh();
-    });
-  }, [summary.connection_id, summary.connector_id, summary.connector_instance_id, router, showToast]);
+  }, [summary.connection_id, summary.connector_id, summary.connector_instance_id, router]);
 
   const handleDelete = useCallback(() => {
     startTransition(async () => {
@@ -269,12 +255,12 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   // ineligible, so the scheduler skips it. Surface the reason instead of
   // implying the row is running.
   const ineligibilityReason = schedule?.ineligibility_reason ?? null;
-  const sourceStatus = sourceStatusWords(confirmedOff ? { ...summary, schedule: null } : summary, { ...dates, now: new Date() });
+  const sourceStatus = sourceAnswer(confirmedOff ? { ...summary, schedule: null } : summary, { ...dates, now: new Date() });
   const frequency = localDevice
     ? "On this device"
     : schedule
       ? formatIntervalWords(schedule.interval_seconds)
-      : confirmedOff ? AUTOMATIC_SYNC_OFF : "Manual";
+      : confirmedOff ? MANUAL_SCHEDULE_WORDS : "Manual";
   let nextSync: string | null = null;
   if (localDevice) {
     nextSync = "Next sync not known";
@@ -283,11 +269,38 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   } else if (schedule?.enabled) {
     nextSync = "Next sync not known";
   } else if (schedule) {
-    nextSync = "Next sync paused";
+    nextSync = "Next sync not scheduled";
   }
 
-  // A paused, turned-off or sign-in-waiting schedule says so; the cadence menu alone would imply it runs.
+  // A paused or sign-in-waiting source says so; the cadence menu alone would imply it runs.
   const scheduleState = scheduleStateSentence(summary);
+  // Pause and Resume act on the connection, as on the source's page. A device source is paused at its device.
+  const paused = summary.status === "paused";
+  const shownToast = toast?.unlessPaused && paused ? null : toast;
+  const syncingButton = localDevice || summary.status === "draft" || summary.status === "revoked" || !(paused || schedule)
+    ? null
+    : {
+        label: paused ? "Resume" : "Pause",
+        press: () => changeSyncing(paused ? resumeSyncingAction : pauseSyncingAction, `${displayName} could not be ${paused ? "resumed" : "paused"}. Try again.`),
+      };
+  // The same step the list and the source's page give: a recovered archive resumes by signing in, on its page.
+  const resumesBySigningIn = paused && sourceStatus.action?.kind === "repair_credential";
+  // A paused source's menu shows the frequency it goes back to. A schedule that is off is the "Only when you choose" choice.
+  const chosenSeconds = schedule && enabled === false ? null : intervalSeconds;
+  // A source that cannot sync or waits for the person keeps its schedule, so the row gives the reason Data sources gives.
+  const stopped = !paused && (sourceStatus.problem || sourceStatus.needsYou) ? withoutLastSync(sourceStatus.words) : "";
+  const lastSync = paused ? null : sourceLastSyncAge(
+    lastSuccessfulSync(summary) ?? (localDevice ? summary.local_device_progress?.last_ingest_at : null), observedAt, dates)?.text;
+  const secondLine = () => {
+    if (paused && !localDevice) return `Paused. It won’t sync until you resume it. ${recordsKept(dates.language)}`;
+    const reason = pausedScheduleReason(summary, deviceName);
+    if (scheduleState && !stopped) return [scheduleState, reason].filter(Boolean).join(". ");
+    // The cadence menu is the statement of how often it syncs; the line under the name only adds what the menu cannot
+    // say (a local device, a policy that stops it). "Only when you choose Sync now" is the menu's own words.
+    if (!confirmedOff && (localDevice || schedule?.ineligibility_reason)) return scheduleSentence(summary, observedAt, deviceName);
+    return undefined;
+  };
+  const scheduleLine = [secondLine(), lastSync].filter(Boolean).join(" · ");
   if (presentation === "plain") return (
     <li className="rr-g-rowitem">
       <Row
@@ -299,29 +312,28 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
                 seconds,
                 label: formatIntervalWords(seconds).replace(/^Every/u, "About every"),
               }])}
-              disabled={isPending || practice}
+              disabled={isPending || practice || paused}
               name={displayName}
-              seconds={intervalSeconds}
+              seconds={chosenSeconds}
               onSelect={(seconds) => {
                 if (seconds === null) handleDelete();
-                else handleSave(`${seconds}s`, schedule !== null && !enabled);
+                else handleSave(`${seconds}s`);
               }}
             />
-            {schedule ? <Button tone="outlined" aria-label={`${enabled ? "Pause" : "Resume"} syncing ${displayName}`} disabled={isPending || practice} onClick={enabled ? handlePause : handleResume}>{enabled ? "Pause" : "Resume"}</Button> : null}
+            {resumesBySigningIn && syncingButton
+              ? <Link aria-label={`Resume syncing ${displayName}`} className={buttonClass({ tone: "outlined" })} href={recordsHref}>Resume</Link>
+              : syncingButton ? <Button tone="outlined" aria-label={`${syncingButton.label} syncing ${displayName}`} disabled={isPending || practice} onClick={syncingButton.press}>{syncingButton.label}</Button> : null}
           </div>
         ) : undefined}
         label="schedule"
         mark={connectorIcon !== undefined ? <ConnectorMark connectorId={summary.connector_id} icon={connectorIcon} name={displayName} /> : undefined}
         name={<Link href={recordsHref}>{displayName}</Link>}
-        second={confirmedOff ? AUTOMATIC_SYNC_OFF : scheduleState ? [scheduleState, pausedScheduleReason(summary, deviceName)].filter(Boolean).join(". ") : schedule && !enabled ? "Paused" :
-          // The cadence menu is the statement of how often it syncs; the line under the name
-          // only adds what the menu cannot say (a local device, a manual-only source, a pause reason).
-          localDevice || !schedule || schedule.ineligibility_reason
-            ? [scheduleSentence(summary, observedAt, deviceName), pausedScheduleReason(summary, deviceName)].filter(Boolean).join(". ")
-            : pausedScheduleReason(summary, deviceName) ?? undefined}
+        second={stopped
+          ? <>{stopped}{scheduleLine ? <span className="rr-g-need-note">{scheduleLine}</span> : null}</>
+          : scheduleLine || undefined}
       >
-        {schedule?.enabled ? waitRecommendation : null}
-        {toast ? <div className="rr-g-stack" role="status"><p>{toast.kind === "warning" ? "The schedule changed with a warning." : scheduleRefusalReason(summary, displayName, toast.turnsOn === true) ?? "This change could not be saved. Try again."}</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(toast.message)}>Copy details for support</Button></div></div> : null}
+        {schedule?.enabled && !paused ? waitRecommendation : null}
+        {shownToast ? <div className="rr-g-stack" role="status"><p>{shownToast.text ?? (shownToast.kind === "warning" ? "The schedule changed with a warning." : scheduleRefusalReason(summary, displayName, shownToast.turnsOn === true) ?? "This change could not be saved. Try again.")}</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(shownToast.message)}>Copy details for support</Button></div></div> : null}
       </Row>
     </li>
   );
@@ -360,17 +372,9 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
 
           {/* Status + action buttons — full-width row on mobile, right-pinned on sm+ */}
           <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {syncingButton ? <Button tone="outlined" disabled={isPending} onClick={syncingButton.press}>{syncingButton.label}</Button> : null}
             {schedule && enabled !== null && (
               <>
-                {enabled ? (
-                  <Button tone="outlined" disabled={isPending} onClick={handlePause}>
-                    Pause
-                  </Button>
-                ) : (
-                  <Button tone="outlined" disabled={isPending} onClick={handleResume}>
-                    Resume
-                  </Button>
-                )}
                 <ScheduleEditButton
                   intervalSeconds={intervalSeconds}
                   isPending={isPending}
@@ -406,13 +410,13 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
           />
         )}
 
-        {toast && (
+        {shownToast && (
           <p
             aria-live="polite"
-            className={toast.kind === "error" ? "pdpp-caption text-destructive" : "pdpp-caption text-attention"}
+            className={shownToast.kind === "error" ? "pdpp-caption text-destructive" : "pdpp-caption text-attention"}
             role="status"
           >
-            {toast.message}
+            {shownToast.message}
           </p>
         )}
 

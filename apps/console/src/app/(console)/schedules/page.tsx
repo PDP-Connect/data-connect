@@ -19,7 +19,7 @@ import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, RowGroup } from "../components/row.tsx";
 import { NO_DATA_SOURCES_YET } from "../components/source-empty-words.ts";
 import { ScheduleRow } from "./schedule-row.tsx";
-import { buildSchedulePractice, scheduledSources, scheduleSummaryLine } from "./schedule-presentation.ts";
+import { buildSchedulePractice, scheduledSources, scheduleSummaryLine, syncingOnSchedule } from "./schedule-presentation.ts";
 import { SchedulesPoller } from "./schedules-poller.tsx";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
@@ -90,7 +90,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
   return (
     <RecordroomShellWithPalette>
       <SchedulesPoller enabled={hasActiveRun} />
-      <ListPage summary={summaries.length > 0 ? scheduleSummaryLine(summaries.length, summaries.filter((s) => s.source_kind !== "local_device" && s.schedule?.enabled).length, page.hasMore) : undefined} title="Schedules">
+      <ListPage summary={summaries.length > 0 ? scheduleSummaryLine(summaries.length, syncingOnSchedule(summaries), page.hasMore) : undefined} title="Schedules">
         {summaries.length > 0 ? (
           <ul className="rr-g-group__body">
             {summaries.map((summary) => (

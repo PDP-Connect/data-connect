@@ -174,8 +174,8 @@ async function fetchInstallCatalog(boundedCatalog: boolean, retryToken?: string,
   return { entries: [...parsed.data], fetchedAt: parsed.fetchedAt, fresh: parsed.fresh, loading: parsed.loading, refusal: parsed.refusal, setupAvailability: parsed.setupAvailability, skipped: parsed.skipped };
 }
 
-async function fetchInstallStatus(): Promise<ConnectorInstallStatus[]> {
-  const payload = await connectorInstallFetch("/v1/owner/connector-install/status");
+async function fetchInstallStatus(init?: RequestInit): Promise<ConnectorInstallStatus[]> {
+  const payload = await connectorInstallFetch("/v1/owner/connector-install/status", init);
   const parsed = parseConnectorInstallStatusResponse(payload);
   // A skipped catalog entry only hides one package offer. A skipped status
   // entry loses an installed-package fact, and the card would then render
@@ -189,8 +189,8 @@ async function fetchInstallStatus(): Promise<ConnectorInstallStatus[]> {
   return [...parsed.data];
 }
 
-export async function listConnectorInstallStatus(): Promise<ConnectorInstallStatus[]> {
-  return fetchInstallStatus();
+export async function listConnectorInstallStatus(init?: RequestInit): Promise<ConnectorInstallStatus[]> {
+  return fetchInstallStatus(init);
 }
 
 export async function listConnectorLocalSources(): Promise<ConnectorLocalSource[]> {
@@ -238,6 +238,36 @@ async function readInstallCatalog(boundedCatalog: boolean, retryToken?: string, 
   }
 }
 
+const SECOND_STATUS_READ_TIMEOUT_MS = 5000;
+
+/**
+ * Start both reads together. Only a successful status that arrived first needs another read. When that second read
+ * fails for a passing reason, the first answer stays: the server checks each install again before it acts on it.
+ */
+function startInstallReads<C, S>(
+  readCatalog: () => Promise<C>,
+  readStatus: (init?: RequestInit) => Promise<S>,
+  canRefreshStatus: (status: S) => boolean,
+  canRefreshCatalog: (catalog: C) => boolean
+): { catalog: Promise<C>; status: Promise<S> } {
+  let catalogSettled = false;
+  const catalog = readCatalog().finally(() => { catalogSettled = true; });
+  const status = readStatus().then(async (first) => {
+    if (catalogSettled || !canRefreshStatus(first)) return first;
+    let offer: C;
+    try { offer = await catalog; } catch { return first; }
+    if (!canRefreshCatalog(offer)) return first;
+    // Within one page Next answers a repeated GET with the first response. A signal of its own makes this a new request.
+    const second = await readStatus({ signal: AbortSignal.timeout(SECOND_STATUS_READ_TIMEOUT_MS) }).catch((error: unknown) => {
+      unstable_rethrow(error);
+      if (!isConnectorInstallRouteUnavailableError(error) && isDeterministicSourcesReadError(error)) throw error;
+      return null;
+    });
+    return second !== null && canRefreshStatus(second) ? second : first;
+  });
+  return { catalog, status };
+}
+
 /** Add data can publish independently authorized offers before it knows their installed state. */
 export function startConnectorInstallCatalogAndStatus({ boundedCatalog = false, retryToken, preferKept = false }: {
   boundedCatalog?: boolean;
@@ -247,16 +277,19 @@ export function startConnectorInstallCatalogAndStatus({ boundedCatalog = false, 
   catalog: Promise<ConnectorInstallCatalogRead | null>;
   status: Promise<readonly ConnectorInstallStatus[] | null>;
 } {
-  const catalog = readInstallCatalog(boundedCatalog, retryToken, preferKept).catch((error: unknown) => {
-    if (isConnectorInstallRouteUnavailableError(error)) return null;
-    throw error;
-  });
-  const status = listConnectorInstallStatus().catch((error: unknown) => {
-    unstable_rethrow(error);
-    if (!isConnectorInstallRouteUnavailableError(error) && isDeterministicSourcesReadError(error)) throw error;
-    return null;
-  });
-  return { catalog, status };
+  return startInstallReads(
+    () => readInstallCatalog(boundedCatalog, retryToken, preferKept).catch((error: unknown) => {
+      if (isConnectorInstallRouteUnavailableError(error)) return null;
+      throw error;
+    }),
+    (init) => listConnectorInstallStatus(init).catch((error: unknown) => {
+      unstable_rethrow(error);
+      if (!isConnectorInstallRouteUnavailableError(error) && isDeterministicSourcesReadError(error)) throw error;
+      return null;
+    }),
+    (status) => status !== null,
+    (catalog) => catalog !== null && !catalog.catalogUnavailableReason
+  );
 }
 
 /**
@@ -291,18 +324,22 @@ export async function getConnectorInstallSnapshot(
 }
 
 async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?: string, includeLocalSources = false, preferKept = false, allowUnknownStatus = false): Promise<ConnectorInstallSnapshot> {
-  let statusUnavailable = false;
   // Settle every leg before judging any of them, so the outcome does not
   // depend on which route answers first.
-  const [catalogLeg, statusLeg, localSourcesLeg] = await Promise.allSettled([
-    readInstallCatalog(boundedCatalog, retryToken, preferKept),
-    fetchInstallStatus().catch((err: unknown) => {
+  const { catalog, status } = startInstallReads(
+    () => readInstallCatalog(boundedCatalog, retryToken, preferKept),
+    (init) => fetchInstallStatus(init).then((rows) => ({ rows, unavailable: false }), (err: unknown) => {
       if (allowUnknownStatus && isTransientInstallStatusReadError(err)) {
-        statusUnavailable = true;
-        return [];
+        return { rows: [], unavailable: true };
       }
       throw err;
     }),
+    (read) => !read.unavailable,
+    (offer) => !offer.catalogUnavailableReason
+  );
+  const [catalogLeg, statusLeg, localSourcesLeg] = await Promise.allSettled([
+    catalog,
+    status,
     // Developer local sources are optional: a server without them still has
     // package facts worth showing.
     includeLocalSources ? listConnectorLocalSources().catch((err: unknown) =>
@@ -324,8 +361,8 @@ async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?
   return {
     ...catalogLeg.value,
     localSources: localSourcesLeg.value,
-    status: statusLeg.value,
-    ...(statusUnavailable ? { statusUnavailable: true } : {}),
+    status: statusLeg.value.rows,
+    ...(statusLeg.value.unavailable ? { statusUnavailable: true } : {}),
   };
 }
 

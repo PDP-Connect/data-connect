@@ -243,14 +243,6 @@ export function pauseConnectionSchedule(connectionId: string) {
   return postScheduleMutationAt(connectionControlPath(connectionId, "/schedule/pause"), "schedule pause failed");
 }
 
-export function resumeConnectorSchedule(connectorId: string) {
-  return postScheduleMutationAt(connectorControlPath(connectorId, "/schedule/resume"), "schedule resume failed");
-}
-
-export function resumeConnectionSchedule(connectionId: string) {
-  return postScheduleMutationAt(connectionControlPath(connectionId, "/schedule/resume"), "schedule resume failed");
-}
-
 /**
  * Answer the current pending interaction for a controller-managed run via
  * the reference-only `POST /_ref/runs/:runId/interaction` control surface.

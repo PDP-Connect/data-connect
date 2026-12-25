@@ -14,7 +14,18 @@ import {
 import * as hostedUi from "../server/hosted-ui.ts";
 import { computeHostedMcpDecisionDigest } from "../server/hosted-mcp-decision-digest.ts";
 import { mountAsAuthorize } from "../server/routes/as-authorize.ts";
+import {
+  buildConsentClientDisplay,
+  resolveHostedMcpPickerSnapshot,
+  type ConsentPickerCapabilities,
+} from "../server/routes/as-consent-ui-helpers.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
+
+/** The digest the approval page would carry for this harness's client. */
+async function reviewDigestFor(caps: ConsentPickerCapabilities): Promise<string> {
+  const client = buildConsentClientDisplay({ registration_mode: "pre_registered_public" }, {} as never);
+  return (await resolveHostedMcpPickerSnapshot(caps, scopeFor("owner_test"), client)).digest;
+}
 
 type CapturedRouteHandler = (...args: unknown[]) => unknown;
 
@@ -42,28 +53,29 @@ test("POST /oauth/authorize/mcp-package reports an active-binding storage failur
     },
   };
 
+  const consentPickerCaps: ConsentPickerCapabilities = {
+    canonicalConnectorKey: () => null,
+    encodeHostedMcpSelection,
+    encodeHostedMcpStreamSelection,
+    getConnectorManifest: async () => ({
+      connector_id: "connector_under_test",
+      source_declaration: {
+        source: { id: "https://example.test/connectors/under-test", kind: "connector" },
+      },
+      streams: [{ name: "declared_stream" }],
+    }),
+    hostedMcpSourceKey,
+    isInternalConnectorId: () => false,
+    listActiveBindingsForGrant: async () => {
+      throw new Error("injected storage failure");
+    },
+    listRegisteredConnectorIds: async () => [],
+    listKnownEmptyStreams: async () => [],
+    projectBindingForWire: () => null,
+  };
   mountAsAuthorize(app, {
     asPublicUrl: null,
-    consentPickerCaps: {
-      canonicalConnectorKey: () => null,
-      encodeHostedMcpSelection,
-      encodeHostedMcpStreamSelection,
-      getConnectorManifest: async () => ({
-        connector_id: "connector_under_test",
-        source_declaration: {
-          source: { id: "https://example.test/connectors/under-test", kind: "connector" },
-        },
-        streams: [{ name: "declared_stream" }],
-      }),
-      hostedMcpSourceKey,
-      isInternalConnectorId: () => false,
-      listActiveBindingsForGrant: async () => {
-        throw new Error("injected storage failure");
-      },
-      listRegisteredConnectorIds: async () => [],
-      listKnownEmptyStreams: async () => [],
-      projectBindingForWire: () => null,
-    },
+    consentPickerCaps,
     consentStore: {} as never,
     consentUi: {} as never,
     createHostedMcpGrantPackage: async () => {
@@ -102,6 +114,7 @@ test("POST /oauth/authorize/mcp-package reports an active-binding storage failur
         code_challenge_method: "S256",
         redirect_uri: "https://client.example/callback",
         response_type: "code",
+        review_digest: await reviewDigestFor(consentPickerCaps),
         selection: encodeHostedMcpSelection({ connectionId: null, connectorId: "connector_under_test" }),
         stream: encodeHostedMcpStreamSelection({
           connectionId: null,
@@ -141,6 +154,24 @@ test("a failed mint can reopen the approval, but a code issuance failure leaves 
   let revokedReason: string | undefined;
   const sourceKey = hostedMcpSourceKey({ connectionId: null, connectorId: "connector_under_test" });
 
+  const consentPickerCaps: ConsentPickerCapabilities = {
+    canonicalConnectorKey: () => null,
+    encodeHostedMcpSelection,
+    encodeHostedMcpStreamSelection,
+    getConnectorManifest: async () => ({
+      connector_id: "connector_under_test",
+      source_declaration: {
+        source: { id: "https://example.test/connectors/under-test", kind: "connector" },
+      },
+      streams: [{ name: "declared_stream" }],
+    }),
+    hostedMcpSourceKey,
+    isInternalConnectorId: () => false,
+    listActiveBindingsForGrant: async () => [{ connector_id: "connector_under_test", status: "active" }],
+    listRegisteredConnectorIds: async () => [],
+    listKnownEmptyStreams: async () => [],
+    projectBindingForWire: () => null,
+  };
   mountAsAuthorize(app, {
     asPublicUrl: null,
     consentChallengeStore: {
@@ -187,24 +218,7 @@ test("a failed mint can reopen the approval, but a code issuance failure leaves 
         return true;
       },
     },
-    consentPickerCaps: {
-      canonicalConnectorKey: () => null,
-      encodeHostedMcpSelection,
-      encodeHostedMcpStreamSelection,
-      getConnectorManifest: async () => ({
-        connector_id: "connector_under_test",
-        source_declaration: {
-          source: { id: "https://example.test/connectors/under-test", kind: "connector" },
-        },
-        streams: [{ name: "declared_stream" }],
-      }),
-      hostedMcpSourceKey,
-      isInternalConnectorId: () => false,
-      listActiveBindingsForGrant: async () => [{ connector_id: "connector_under_test", status: "active" }],
-      listRegisteredConnectorIds: async () => [],
-      listKnownEmptyStreams: async () => [],
-      projectBindingForWire: () => null,
-    },
+    consentPickerCaps,
     consentStore: {} as never,
     consentUi: {
       ...hostedUi,
@@ -259,6 +273,7 @@ test("a failed mint can reopen the approval, but a code issuance failure leaves 
           grantExpiry: "",
           sources: [{ sourceKey, streamNames: ["declared_stream"] }],
         }),
+        review_digest: await reviewDigestFor(consentPickerCaps),
         selection: encodeHostedMcpSelection({ connectionId: null, connectorId: "connector_under_test" }),
         stream: encodeHostedMcpStreamSelection({
           connectionId: null,

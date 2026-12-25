@@ -236,7 +236,15 @@ export function primaryRequiredAction(verdict: RefRenderedVerdict | null | undef
   if (action?.kind === "wait" && action.audience === "none" && action.satisfied_when.kind === "none") {
     return null;
   }
-  return action;
+  return isScheduleChoice(action) ? null : action;
+}
+
+/**
+ * The server asks to turn a switched-off schedule back on. A source with no timer is one of the frequencies a person
+ * can choose, so the console never offers that as a step.
+ */
+function isScheduleChoice(action: RefRequiredAction | null): boolean {
+  return action?.kind === "reattach_schedule";
 }
 
 export function primaryOwnerSatisfiableAction(
@@ -357,7 +365,8 @@ export function formatPrimaryVerdictAction(
   if (!verdict) {
     return null;
   }
-  const action = verdict.required_actions[0] ?? null;
+  const first = verdict.required_actions[0] ?? null;
+  const action = isScheduleChoice(first) ? null : first;
   if (!action) {
     return null;
   }

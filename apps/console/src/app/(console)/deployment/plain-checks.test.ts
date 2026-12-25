@@ -6,6 +6,7 @@ import {
   buildServerPractice,
   plainServerChecks,
   checksHeadline,
+  checkWord,
 } from "./plain-checks.ts"
 for (const state of [
   "fine",
@@ -110,7 +111,7 @@ for (const state of [null, "building"] as const) {
   test(`storage with index state ${state} cannot claim everything is working`, () => {
     const model = buildServerPractice("fine")!;
     const rows = plainServerChecks({ ...model.inputs, vectorIndexState: state }, model.address, model.probe);
-    const storage = rows.find(row => row.name === "Storage")!;
+    const storage = rows.find(row => row.name === "Search index")!;
     assert.equal(storage.status, "warn");
     assert.doesNotMatch(storage.sentence, /stored and indexed/);
     assert.doesNotMatch(checksHeadline(rows), /Everything is working/);
@@ -135,7 +136,7 @@ for (const fieldCount of [0, 2]) {
       },
     } as unknown as import("../lib/ref-client.ts").DeploymentDiagnostics;
     const rows = plainServerChecks(extractReadinessInputs(report), model.address, model.probe);
-    const storage = rows.find(row => row.name === "Storage")!;
+    const storage = rows.find(row => row.name === "Search index")!;
     assert.equal(storage.status, "ok");
     assert.match(storage.sentence, /No search-index problems were reported/);
     assert.doesNotMatch(storage.sentence, /stored and indexed/);
@@ -188,7 +189,7 @@ test("the sign-in the server reports is the one the page shows", async () => {
 function storageRow(vectorIndexHealth: NonNullable<Parameters<typeof plainServerChecks>[0]["vectorIndexHealth"]>, state: "built" | "stale" = "stale") {
   const model = buildServerPractice("fine")!
   const inputs = { ...model.inputs, vectorIndexHealth, vectorIndexState: state }
-  return plainServerChecks(inputs, model.address, model.probe).find((row) => row.name === "Storage")!
+  return plainServerChecks(inputs, model.address, model.probe).find((row) => row.name === "Search index")!
 }
 
 test("search catching up is not a warning and asks for nothing", () => {
@@ -234,7 +235,7 @@ test("search with no search model states that cause and offers no restart that c
 test("a healthy index keeps a bounded claim and an older server still warns", () => {
   assert.equal(storageRow({ behind_sources: [], cause: null, kind: "ok" }, "built").sentence, "No search-index problems were reported.")
   const model = buildServerPractice("fine")!
-  const old = plainServerChecks({ ...model.inputs, vectorIndexState: "stale" }, model.address, model.probe).find((row) => row.name === "Storage")!
+  const old = plainServerChecks({ ...model.inputs, vectorIndexState: "stale" }, model.address, model.probe).find((row) => row.name === "Search index")!
   assert.match(old.sentence, /could not tell why/)
   assert.equal(old.status, "warn")
 })
@@ -282,7 +283,7 @@ test("older servers cannot give a reason for each failing source", () => {
 
 test("a search status that could not be read says so and is never ok", () => {
   const model = buildServerPractice("fine")!
-  const row = plainServerChecks({ ...model.inputs, vectorIndexHealth: null, vectorIndexKind: "sqlite-vec", vectorIndexState: null }, model.address, model.probe).find((r) => r.name === "Storage")!
+  const row = plainServerChecks({ ...model.inputs, vectorIndexHealth: null, vectorIndexKind: "sqlite-vec", vectorIndexState: null }, model.address, model.probe).find((r) => r.name === "Search index")!
   assert.match(row.sentence, /could not check the search index/)
   assert.equal(row.status, "warn")
 })
@@ -291,10 +292,15 @@ test("the summary counts checks that could not run separately from actionable ch
   const model = buildServerPractice("fine")!
   const unchecked = { ...model.inputs, embeddingBackendAvailable: false, embeddingModelCachePresent: null }
   const rows = plainServerChecks(unchecked, model.address, model.probe)
-  assert.equal(checksHeadline(rows), "1 check could not run.")
-  assert.equal(checksHeadline(rows, undefined, { otherCheckStatus: "unavailable" }), "2 checks could not run.")
+  assert.equal(checksHeadline(rows), "DataConnect could not check search by meaning. Everything else is working.")
+  assert.equal(checksHeadline(rows, undefined, { otherCheckStatus: "unavailable" }), "DataConnect could not check search by meaning or remote access. Everything else is working.")
   const actionable = [...rows, { name: "Other", sentence: "This needs attention.", status: "warn" as const }]
-  assert.equal(checksHeadline(actionable), "1 check needs attention. 1 check could not run.")
+  assert.equal(checksHeadline(actionable), "1 check needs attention. DataConnect could not check search by meaning.")
+  const unreachable = plainServerChecks(unchecked, model.address, { state: "unreachable" })
+  assert.equal(checksHeadline(unreachable, undefined, { otherCheckStatus: "unavailable" }), "3 checks could not run. Everything else is working.")
+  assert.deepEqual(unreachable.map(checkWord), ["Working", "Working", "Working", "Not checked", "Not checked"])
+  assert.equal(checkWord({ name: "Search", sentence: "Search by meaning is getting ready.", status: "info" }), undefined)
+  assert.equal(checksHeadline(rows, undefined, { otherCheckStatus: "checking" }), "DataConnect could not check search by meaning.")
 })
 
 test("Home excludes the browser probe even when a server check follows it", () => {

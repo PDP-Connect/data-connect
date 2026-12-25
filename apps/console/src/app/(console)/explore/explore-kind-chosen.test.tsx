@@ -176,7 +176,7 @@ test("typing a local link filter hides the whole-kind total in both places", asy
       data, kindTotal, explorePath: "/explore", order: "newest", peekRelationships: null, recordsBasePath: "/records",
     })));
     assert.equal(container.querySelector(".rr-x-source-entry .rr-x-facet__n")?.textContent, "1,500");
-    const search = container.querySelector('input[aria-label="Search or filter"]');
+    const search = container.querySelector('input[aria-label="Search your records"]');
     assert.ok(search);
     await React.act(async () => { fireEvent.change(search, { target: { value: "has:link" } }); });
     assert.doesNotMatch(container.textContent ?? "", /1,500/u);

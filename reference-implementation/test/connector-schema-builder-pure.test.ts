@@ -120,15 +120,15 @@ test("buildStreamMetadataEntry: granted_connections attached ONLY when an array 
   assert.deepEqual(withArray.granted_connections, [{ connection_id: "ci-1" }]);
 });
 
-test("buildStreamMetadataEntry: default freshness is unknown when none supplied", () => {
+test("buildStreamMetadataEntry: no freshness member when none is supplied", () => {
   const entry = buildStreamMetadataEntry({ manifestStream: { ...baseStream, primary_key: "id" } });
-  assert.equal((entry.freshness as { status: string }).status, "unknown");
+  assert.equal("freshness" in entry, false);
 });
 
 test("buildStreamMetadataEntry: an explicit freshness object is passed through verbatim", () => {
   const freshness = { captured_at: "2024-01-01T00:00:00.000Z", status: "current" as const };
   const entry = buildStreamMetadataEntry({ freshness, manifestStream: { ...baseStream, primary_key: "id" } });
-  assert.equal(entry.freshness, freshness, "supplied freshness wins over the default");
+  assert.equal(entry.freshness, freshness, "the supplied freshness");
 });
 
 test("buildStreamMetadataEntry: an owner entry builds field_capabilities and expand_capabilities from the manifest", () => {

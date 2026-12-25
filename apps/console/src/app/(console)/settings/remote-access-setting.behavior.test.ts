@@ -9,6 +9,7 @@ import * as React from "react";
 import { act, createElement } from "react";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
+import { buildSettingsPractice } from "./settings-practice.ts";
 import { needsYou, onAt, snapshot, way } from "./remote-access-snapshots.fixture.ts";
 
 const passwordWindowAvailable = true;
@@ -253,6 +254,19 @@ test("an assistant on the internet sees only internet ways", async () => {
     assert.doesNotMatch(text(), /Tailscale/u);
     assert.match(text(), /You then have to add the new address to ChatGPT\./u);
   }, { assistantName: "ChatGPT", assistantReach: "internet" });
+});
+
+test("one way is recommended first for an assistant, the others follow under Other ways, and each still says who can read it", async () => {
+  const practice = buildSettingsPractice("ways", "test")!;
+  const ways = () => practice.request("/ways") as Promise<Result>;
+  await withScreen({ "/state": stateOf(null), "/ways": ways }, async ({ text, container }) => {
+    const order = ["Recommended", "Tailscale · public address", "cannot read it", "Other ways", "Temporary address", "can read it."].map((words) => text().indexOf(words));
+    assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1]!)), `${order}: ${text()}`);
+    assert.equal(container.querySelectorAll("fieldset button[aria-label^='Turn on']").length, 2);
+  }, { assistantName: "Claude", assistantReach: "internet" });
+  await withScreen({ "/state": stateOf(null), "/ways": ways }, async ({ text }) => {
+    assert.doesNotMatch(text(), /Recommended|Other ways/u, "the settings page chooses for no assistant");
+  });
 });
 
 test("a computer that cannot run remote access says so and lists no ways", async () => {
@@ -687,6 +701,23 @@ test("a saved same-Wi-Fi setting that is no longer offered says so, and Turn off
     assert.doesNotMatch(text(), /Paused|turns back on by itself/u);
     await press("Turn off");
     assert.doesNotMatch(text(), /Same Wi-Fi only/u);
+  });
+});
+
+test("remote access settings that can't be read say so, and Turn off replaces them", async () => {
+  let saved: Record<string, unknown> = { revision: "r1", mode: "route", unreadable: true, password: { known: true, value: true }, port: { known: true, value: null }, target: { known: true, value: "x" } };
+  const answer = (call: { body?: unknown }) => {
+    if (!call.body) return ok({ known: true, value: saved });
+    saved = { ...saved, mode: "off", unreadable: undefined };
+    return ok(saved);
+  };
+  await withScreen({ "/state": stateOf(null), "/host-settings": answer }, async ({ calls, press, text }) => {
+    assert.match(text(), /DataConnect couldn’t read its remote access settings\s*An address you set up earlier may still be on\./u);
+    assert.doesNotMatch(text(), /\bOff\b/u, "an older tunnel can run on settings only this page can't read");
+    await press("Turn off");
+    assert.deepEqual(calls.find((call) => call.url === "/host-settings" && call.body)?.body, { expectedRevision: "r1", mode: "off", port: null, acknowledgeDisconnect: true });
+    assert.doesNotMatch(text(), /couldn’t read its remote access settings/u);
+    assert.match(text(), /\bOff\b/u);
   });
 });
 

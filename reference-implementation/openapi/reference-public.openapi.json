@@ -11349,7 +11349,6 @@
                           "stream",
                           "record_key",
                           "connector_id",
-                          "emitted_at",
                           "matched_fields"
                         ],
                         "type": "object"
@@ -11937,7 +11936,6 @@
                           "stream",
                           "record_key",
                           "connector_id",
-                          "emitted_at",
                           "matched_fields",
                           "retrieval_mode"
                         ],
@@ -12557,7 +12555,6 @@
                           "stream",
                           "record_key",
                           "connector_id",
-                          "emitted_at",
                           "matched_fields",
                           "retrieval_mode",
                           "retrieval_sources"

@@ -152,12 +152,9 @@ import { createInterface } from "node:readline";
 const reads = ${JSON.stringify(readsPath)};
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
 let answered;
+const markOf = (nth) => ${JSON.stringify(hungPath)} + "/" + nth;
 // Hangs until the test takes this run's mark away, and then ends by itself: nothing here signals a process by its number.
-const hang = (nth) => {
-  const mark = ${JSON.stringify(hungPath)} + "/" + nth;
-  writeFileSync(mark, "");
-  return setInterval(() => existsSync(mark) || process.exit(1), 20);
-};
+const hang = (nth) => setInterval(() => existsSync(markOf(nth)) || process.exit(1), 20);
 createInterface({ input: process.stdin }).on("line", async (line) => {
   const start = JSON.parse(line);
   if (start.type === "INTERACTION_RESPONSE") return answered(start);
@@ -169,6 +166,8 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   const read = Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
   if (turn === "fail-stretch") read.pop();
   if (turn === "crash" || turn === "fail") read.length = 0;
+  // Before anything the test can see: it may take the mark away as soon as it sees this run.
+  if (turn?.endsWith("hang")) writeFileSync(markOf(nth), "");
   appendFileSync(reads, JSON.stringify(read) + "\\n");
   if (turn === "crash") process.exit(1);
   if (turn === "fail") {

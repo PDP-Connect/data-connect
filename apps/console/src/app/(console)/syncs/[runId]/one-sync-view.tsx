@@ -7,6 +7,7 @@ import { buttonClass } from "../../components/button.tsx";
 import { SyncNowButton } from "../../sources/[connector]/sync-now-button.tsx";
 import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
+import { RunProgressLine } from "../../components/run-progress.tsx";
 import { LiveRunStatus } from "../../components/live-run-status.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import Link from "next/link";
@@ -84,6 +85,7 @@ export function OneSyncView({ model, offset, zone = offset, language, now = cloc
     mark={<ConnectorMark connectorId={m.connector} name={m.name} />}
     state={<div className="rr-g-stack" data-testid="sync-state">
       <p><LiveRunStatus active={runActive}><StateMark tone={tone}>{sentence}</StateMark></LiveRunStatus></p>
+      {m.outcome === "syncing" && !waitingForSave && m.progress ? <RunProgressLine language={language} progress={m.progress} /> : null}
       {storedCount ? <p>{storedCount}</p> : null}
       {rejectionWarning && !rejectionIsHeadline ? <p>{rejectionWarning}</p> : null}
       {unexpectedSignIn ? <p>{cause.sentence}</p> : null}

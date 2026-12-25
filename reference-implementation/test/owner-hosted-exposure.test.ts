@@ -292,7 +292,7 @@ test("S-1: hosted posture WITH a password boots and serves", async () => {
 });
 
 // ── S-2: hosted POST /connectors requires an owner session ───────────────────
-test("S-2: hosted posture gates POST /connectors behind owner session; GET detail stays open", async () => {
+test("S-2: hosted posture gates POST /connectors behind owner session; so is GET detail", async () => {
   await withHostedEnv(async () => {
     await withServer({ ownerAuthPassword: TEST_PASSWORD }, async ({ asUrl }) => {
       // Unauthenticated upsert is rejected — a bumped manifest version cannot
@@ -316,12 +316,22 @@ test("S-2: hosted posture gates POST /connectors behind owner session; GET detai
       });
       assert.equal(authed.status, 201, "authenticated owner can register a connector manifest");
 
-      // GET /connectors/:id (manifest read) remains unauthenticated — it carries
-      // no user data and the client-side connect flow needs it.
-      const detail = await fetch(`${asUrl}/connectors/${encodeURIComponent(SPOTIFY_MANIFEST.connector_id)}`, {
-        headers: { Accept: "application/json" },
-      });
-      assert.equal(detail.status, 200, "manifest read stays open");
+      // Which connectors this server holds is the owner's own state: without a
+      // session, a held one and an unknown one get the same answer.
+      const read = async (connectorId: string, headers: Record<string, string> = {}) => {
+        const answer = await fetch(`${asUrl}/connectors/${encodeURIComponent(connectorId)}`, {
+          headers: { Accept: "application/json", ...headers },
+        });
+        const { error } = (await answer.json()) as { error?: { code: string; message: string } };
+        return { code: error?.code, message: error?.message, status: answer.status };
+      };
+      const held = await read(SPOTIFY_MANIFEST.connector_id);
+      assert.equal(held.status, 401);
+      assert.equal(held.code, "owner_session_required");
+      assert.deepEqual(await read("no_such_connector"), held);
+      const signedIn = { Cookie: cookie ?? "" };
+      assert.equal((await read(SPOTIFY_MANIFEST.connector_id, signedIn)).status, 200);
+      assert.equal((await read("no_such_connector", signedIn)).status, 404);
     });
   });
 });

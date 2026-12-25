@@ -96,9 +96,7 @@ BEGIN
 END;
 `;
 
-export const POSTGRES_GRANT_FIRST_ENDING_SCHEMA = `
-CREATE OR REPLACE FUNCTION pdpp_remember_grant_first_ending() RETURNS trigger
-LANGUAGE plpgsql AS $pdpp$
+const POSTGRES_GRANT_FIRST_ENDING_BODY = `
 DECLARE
   observed_at timestamptz := date_trunc('milliseconds', clock_timestamp());
   expiry timestamptz;
@@ -131,7 +129,24 @@ BEGIN
     WHERE pdpp_lifecycle_grants.ending IS NULL;
   RETURN NEW;
 END;
-$pdpp$;
+`;
+
+/** Compared with the installed function at startup, so an up-to-date database replaces nothing. */
+export const POSTGRES_GRANT_FIRST_ENDING_FUNCTION = {
+  argNames: null,
+  body: POSTGRES_GRANT_FIRST_ENDING_BODY,
+  createSql: `CREATE OR REPLACE FUNCTION pdpp_remember_grant_first_ending() RETURNS trigger
+LANGUAGE plpgsql AS $pdpp$${POSTGRES_GRANT_FIRST_ENDING_BODY}$pdpp$`,
+  identityArgs: "",
+  language: "plpgsql",
+  name: "pdpp_remember_grant_first_ending",
+  returnType: "trigger",
+  strict: false,
+  volatility: "v",
+} as const;
+
+/** Run after the function exists. Creates the trigger only when it is missing. */
+export const POSTGRES_GRANT_FIRST_ENDING_TRIGGER_SCHEMA = `
 DO $pdpp$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'grants'::regclass AND tgname = 'pdpp_remember_grant_first_ending') THEN

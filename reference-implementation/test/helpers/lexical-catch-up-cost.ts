@@ -472,10 +472,10 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
       await ingest(0, existing);
       let next = existing;
       let writes = 0;
-      const { pages } = await lexicalPass({
+      await lexicalPass({
         onPhase: async (phase) => {
           // A writer that adds a full page at every page boundary; it stops after a few so a pass that
-          // chases the newest version still ends and fails the page count below.
+          // chases the newest version still ends and fails the row count below.
           if (phase === "after-page-upsert" && writes < 4) {
             writes += 1;
             await ingest(next, next + PAGE);
@@ -483,8 +483,9 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
           }
         },
       });
-      assert.equal(pages, 3, `the pass reads the ${existing} records that existed when it began, read ${pages} pages`);
-      assert.equal(await indexedRows(), existing);
+      // Pages are not counted: the writer's time counts as the page's time, so on a slow machine the pass takes
+      // smaller pages, and more of them, for the same records.
+      assert.equal(await indexedRows(), existing, "the pass reads only the records that existed when it began");
       await lexicalPass();
       assert.equal(await indexedRows(), next, "the next pass reads what arrived meanwhile");
     });

@@ -39,6 +39,7 @@ import {
 import { readAppReadingProjection } from "./app-history.ts";
 import { findRunScope, type RunStreamScope } from "./run-scope.ts";
 import { findSavingResumeTry } from "./saving-resume-try.ts";
+import { storableText } from "./storable-text.ts";
 
 export const APP_ACCESS_EVENTS_SQL = `SELECT g.grant_id, e.connector_instance_id,
   NULL::text AS last_read_at,
@@ -298,6 +299,7 @@ interface SpineEventPageOptions {
   readonly subjectId: string;
   readonly cursor?: string | null;
   readonly limit?: number | string | null;
+  readonly newest?: boolean;
 }
 
 interface SpineCorrelationFilters {
@@ -504,7 +506,7 @@ function serializeData(inputData: unknown, source: SourceObject | null): string 
   if (source) {
     data.source = source;
   }
-  return JSON.stringify(data);
+  return JSON.stringify(storableText(data));
 }
 
 /**
@@ -1671,17 +1673,18 @@ export async function postgresListSpineEventsPage(
   const result = await postgresQuery<SpineEventRow>(
     `SELECT * FROM spine_events
      WHERE ${column} = $1 AND event_seq > $2 AND ${spineOwnerPredicate("$4")}
-     ORDER BY event_seq ASC
+     ORDER BY event_seq ${opts.newest ? "DESC" : "ASC"}
      LIMIT $3`,
     [id, cursorSeq, limit + 1, opts.subjectId]
   );
   const truncated = result.rows.length > limit;
   const rows = result.rows.slice(0, limit);
+  if (opts.newest) rows.reverse();
   const last = rows.at(-1);
   return {
     events: rows.map(hydrate).filter(isPresent),
     limit,
-    next_cursor: truncated ? encodeEventCursor(last?.event_seq) : null,
+    next_cursor: truncated && !opts.newest ? encodeEventCursor(last?.event_seq) : null,
     truncated,
   };
 }

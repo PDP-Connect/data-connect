@@ -13,7 +13,9 @@ const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const distDir = path.join(packageRoot, "dist");
 
 await rm(distDir, { force: true, recursive: true });
-await execFileAsync("npx", ["tsc", "--project", "tsconfig.build.json"], {
+// `npm run` and `pnpm run` put tsc on the PATH. Not npx: on Windows it quotes the
+// name, and pnpm's starter then looks in the wrong folder (npm/cli#10344).
+await execFileAsync("tsc", ["--project", "tsconfig.build.json"], {
   cwd: packageRoot,
   shell: platform === "win32",
 });

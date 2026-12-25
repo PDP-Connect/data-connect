@@ -188,7 +188,7 @@ test("finished pages keep the shared heading wrapper, button gaps and missing-ro
     assert.doesNotMatch(header.textContent ?? "", /Step /);
     if (state === "connected-missing-some") {
       const groups = Array.from(dom.window.document.querySelectorAll(".rr-g-group"));
-      assert.deepEqual(groups.map(node => node.querySelector(".rr-g-group__label")?.textContent), ["Copied", "Still missing"]);
+      assert.deepEqual(groups.map(node => node.querySelector(".rr-g-group__label")?.textContent), ["Copied", "Still missing", "Not included"]);
       assert.ok(groups[1]?.querySelector(".rr-g-row")?.textContent?.includes("Returns"));
       const text = dom.window.document.body.textContent ?? "";
       assert.equal(text.includes("Not copied"), false);

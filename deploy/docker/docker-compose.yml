@@ -4,7 +4,8 @@
 #                is public and proxies to AS/RS listeners inside the container.
 #   postgres   - durable storage with pgvector (semantic search index)
 #
-# Setup (see ./README.md for the full runbook):
+# Setup (full guide:
+# https://github.com/PDP-Connect/data-connect/blob/main/deploy/docker/README.md#production):
 #   download this file, .env.example, and generate-secrets.sh together
 #   cp .env.example .env
 #   bash generate-secrets.sh --write .env
@@ -56,7 +57,7 @@ services:
       # reference server prints a one-time setup token; claim the install at
       # /setup and choose the password there. The encryption key is required.
       PDPP_OWNER_PASSWORD: ${PDPP_OWNER_PASSWORD:-}
-      PDPP_CREDENTIAL_ENCRYPTION_KEY: ${PDPP_CREDENTIAL_ENCRYPTION_KEY:?generate into .env — see deploy/docker/README.md}
+      PDPP_CREDENTIAL_ENCRYPTION_KEY: ${PDPP_CREDENTIAL_ENCRYPTION_KEY:?run this first, bash generate-secrets.sh --write .env}
       # Pending rejected source lines remain recoverable until their connection
       # is deleted. Bound their aggregate bytes per owner; leave blank for the
       # reference server's 10 MiB default.
@@ -66,7 +67,7 @@ services:
       PDPP_EMBEDDING_DOWNLOAD_ALLOWED: ${PDPP_EMBEDDING_DOWNLOAD_ALLOWED:-1}
       PDPP_EMBEDDING_CACHE_DIR: /var/lib/pdpp/transformers
       # `restart: unless-stopped` above is the real supervisor this asserts;
-      # see docker-compose.yml (repo root) for the full rationale. Never set
+      # the docker-compose.yml in the repository's root folder says why. Never set
       # this to 1 without an equivalent restart policy backing it.
       PDPP_LOCAL_TRANSFORMER_SUPERVISOR_RESTART_CONTRACT: "1"
       PDPP_REFERENCE_OPERATIONAL_DEFAULTS: "1"
@@ -141,7 +142,9 @@ services:
     volumes:
       - pdpp-postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pdpp -d pdpp"]
+      # Over TCP: while a new database is being set up, a temporary server that
+      # soon stops already answers on the socket. A restore must not start on it.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pdpp -d pdpp"]
       interval: 5s
       timeout: 3s
       retries: 20

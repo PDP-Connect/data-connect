@@ -20,6 +20,9 @@ import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declarati
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 import { killChildAt } from "./helpers/crash-harness.ts";
 
+// Index writes wait until a source was not saved to for a while. No test here is about that wait.
+process.env.PDPP_INGEST_BACKGROUND_QUIET_MS = "1";
+
 function target(connectorInstanceId: string) {
   return { connector_id: "crash-gap-lex", connector_instance_id: connectorInstanceId };
 }

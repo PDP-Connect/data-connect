@@ -601,7 +601,8 @@ export interface SearchResultHit {
   connector_id: string;
   connector_instance_id?: string;
   display_name?: string;
-  emitted_at: string;
+  /** When the server saved the record. Only the owner reads it. */
+  emitted_at?: string;
   matched_fields: string[];
   object: "search_result";
   record_key: string;

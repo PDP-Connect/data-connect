@@ -44,7 +44,9 @@ test("same failed-sync evidence gives every current surface the history cause an
     const shared={...source,display_name:"Northwind",connector_display_name:"Northwind",last_run:{...source.last_run!,status:"failed",failure_reason:reason},owner_state:{...source.owner_state!,resolver:"system_degraded" as const}};
     const history=resolveSyncCause({reason},"Northwind");
     assert.equal(history.sentence,sentence);assert.equal(history.action,label);
-    assert.equal(sourceStateSentence(shared,{now:new Date(),name:"Northwind"}).text,sentence);
+    assert.equal(sourceStateSentence(shared,{now:new Date(),name:"Northwind"}).text,reason === "rate_limited" ? `${sentence} Wait a while, then try again.` : sentence);
+    // With no sync coming by itself, the Sources surfaces add what to do about a slow-down.
+    const surfaceSentence = reason === "rate_limited" ? `${sentence} Wait a while, then try again.` : sentence;
     // A slow-down has no history action, but the Sources surfaces show a quiet, unfilled retry (not Needs you).
     const surfaceLabel = reason === "rate_limited" ? "Try again" : label;
     const words=sourceStatusWords(shared,{now:new Date()});
@@ -56,8 +58,8 @@ test("same failed-sync evidence gives every current surface the history cause an
     const home = homeModel.dataSources[0]?.status ?? needing?.status;
     assert.ok(home);
     if (label === "Sign in again") assert.equal(needing?.status.action?.label, label);
-    for(const status of [list,home]) {assert.equal(status.words,sentence);assert.equal(status.action?.label ?? null,surfaceLabel);}
-    assert.equal(words.words,sentence);assert.equal(words.action?.label ?? null,surfaceLabel);
+    for(const status of [list,home]) {assert.equal(status.words,surfaceSentence);assert.equal(status.action?.label ?? null,surfaceLabel);}
+    assert.equal(words.words,surfaceSentence);assert.equal(words.action?.label ?? null,surfaceLabel);
   }
 });
 test("day counts describe copied records, including singular and zero",()=>{

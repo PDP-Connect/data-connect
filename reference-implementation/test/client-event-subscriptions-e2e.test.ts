@@ -34,6 +34,7 @@ import { getSubscriptionSummary } from "../server/stores/client-event-subscripti
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -98,7 +99,8 @@ async function approveClientGrant(
   asUrl: string,
   connectorId: string,
   streamName: string,
-  limits: { resources?: string[]; time_range?: { since: string } } = {}
+  limits: { resources?: string[]; time_range?: { since: string } } = {},
+  clientId = "longview"
 ): Promise<string> {
   const par = (
     await fetchJson<ParResponse>(`${asUrl}/oauth/par`, {
@@ -113,7 +115,7 @@ async function approveClientGrant(
             type: "https://pdpp.dev/data-access",
           },
         ],
-        client_id: "longview",
+        client_id: clientId,
       }),
       headers: { "Content-Type": "application/json" },
       method: "POST",
@@ -316,6 +318,7 @@ interface SubscriptionCreateBody {
 interface SubscriptionDetailBody {
   authority_kind?: string;
   grant_id?: string | null;
+  scope?: { streams: Array<{ instance_ids?: string[]; name: string }> };
   status?: string;
   subscription_id?: string;
 }
@@ -327,6 +330,7 @@ interface SubscriptionListBody {
 interface RecordEnvelope {
   data?: { id?: string; [key: string]: unknown };
   id?: string;
+  instance_id?: string;
   [key: string]: unknown;
 }
 
@@ -482,6 +486,22 @@ test("client event subscriptions deliver signed hints end-to-end", async () => {
     assert.ok(Array.isArray(readResp.body.data));
     const visible = readResp.body.data.find((r) => r.id === "artist_e2e_1" || r.data?.id === "artist_e2e_1");
     assert.ok(visible, "client must be able to read the changed record");
+
+    // The app knows the account by one name: the handle on the records it reads.
+    assert.match(visible.instance_id ?? "", /^inst_v1_/);
+    assert.equal(recordsHitData.connection_id, visible.instance_id, "the notice names the account as the records do");
+    const subscriptionUrl = `${rsUrl}/v1/event-subscriptions/${subscription_id}`;
+    const headers = { Authorization: `Bearer ${clientToken}`, "Content-Type": "application/json" };
+    const one = await fetchJson<SubscriptionDetailBody>(subscriptionUrl, { headers });
+    const listed = await fetchJson<SubscriptionListBody>(`${rsUrl}/v1/event-subscriptions`, { headers });
+    const changed = await fetchJson<{ subscription: SubscriptionDetailBody }>(subscriptionUrl, {
+      body: JSON.stringify({ enabled: true }),
+      headers,
+      method: "PATCH",
+    });
+    for (const shown of [one.body, listed.body.data[0], changed.body.subscription]) {
+      assert.deepEqual(shown?.scope?.streams, [{ instance_ids: [visible.instance_id], name: "top_artists" }]);
+    }
   } finally {
     await receiver.close();
     await closeTestServer(server);
@@ -556,6 +576,106 @@ test("an app limited to a time range and named records hears about changes insid
     await closeTestServer(server);
   }
 });
+
+// Core "Incremental sync": an app cannot infer that a field outside its grant changed. "Response records": it is not told
+// when a record was emitted. "Pairwise identifiers": two apps know one account by different names.
+for (const backend of ["SQLite", "PostgreSQL"] as const) {
+  const databaseUrl = backend === "PostgreSQL" ? configuredPostgresTestUrl : undefined;
+  test(`${backend}: each app hears only of changes its own sync shows, by its own name for the account, with no exact time`, {
+    skip: backend === "PostgreSQL" && !databaseUrl ? "PDPP_TEST_POSTGRES_URL is not set" : false,
+  }, async () => {
+    const server = (await startServer({
+      ownerAuthSubjectId: TEST_OWNER,
+      asPort: 0,
+      dbPath: ":memory:",
+      ...(databaseUrl ? { databaseUrl, storageBackend: "postgres" as const } : {}),
+      preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+      quiet: true,
+      rsPort: 0,
+    })) as TestServer;
+    const asUrl = `http://localhost:${server.asPort}`;
+    const rsUrl = `http://localhost:${server.rsPort}`;
+    const receivers = [await startReceiver(), await startReceiver()];
+    const isChange = (e: ReceiverEvent) => e.payload?.type === "pdpp.records.changed";
+    try {
+      const manifest = JSON.parse(readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8"));
+      const registered = await fetch(`${asUrl}/connectors`, {
+        body: JSON.stringify(manifest),
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(registered.status, 201);
+      await seedE2eConnectorInstance(manifest.connector_id);
+      const ownerToken = await issueOwnerDeviceToken(asUrl);
+      const apps: { receiver: Receiver; token: string }[] = [];
+      for (const [index, clientId] of ["longview", "concert_recommendation_app"].entries()) {
+        const receiver = receivers[index];
+        assert.ok(receiver);
+        // biome-ignore lint/performance/noAwaitInLoops: one approval at a time, as a person gives them.
+        const token = await approveClientGrant(asUrl, manifest.connector_id, "top_artists", {}, clientId);
+        const created = await fetchJson<SubscriptionCreateBody>(`${rsUrl}/v1/event-subscriptions`, {
+          body: JSON.stringify({ callback_url: receiver.url }),
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          method: "POST",
+        });
+        assert.equal(created.status, 201);
+        const statusUrl = `${rsUrl}/v1/event-subscriptions/${created.body.subscription_id}`;
+        const deadline = Date.now() + 5000;
+        for (let status = ""; status !== "active"; ) {
+          assert.ok(Date.now() < deadline, "the subscription is not active");
+          await new Promise((r) => setTimeout(r, 25));
+          status = (await fetchJson<SubscriptionDetailBody>(statusUrl, { headers: { Authorization: `Bearer ${token}` } })).body.status ?? "";
+        }
+        apps.push({ receiver, token });
+      }
+
+      const store = async (data: Record<string, unknown>, emitted_at: string) => {
+        const stored = await fetch(`${rsUrl}/v1/ingest/top_artists?connector_id=${encodeURIComponent(manifest.connector_id)}`, {
+          body: JSON.stringify({ data: { id: "artist", ...data }, emitted_at, key: "artist" }),
+          headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/x-ndjson" },
+          method: "POST",
+        });
+        assert.equal(stored.status, 200);
+      };
+      const nextChange = async (receiver: Receiver, seen: number) => {
+        const event = await waitForReceiverEvent(receiver, (e) => receiver.events.filter(isChange).indexOf(e) === seen);
+        return { body: event.body, payload: payloadOf(event) };
+      };
+
+      await store({ name: "First", popularity: 1 }, "2026-03-01T10:17:03.123Z");
+      const names: unknown[] = [];
+      for (const { receiver, token } of apps) {
+        const { body, payload } = await nextChange(receiver, 0);
+        const read = await fetchJson<RecordsListBody>(
+          `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(payload.data.changes_since ?? "")}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        assert.deepEqual(read.body.data.map((record) => record.instance_id), [payload.data.connection_id]);
+        names.push(payload.data.connection_id);
+        assert.doesNotMatch(body, /10:17:03/, "when the record was emitted");
+        assert.match(payload.time ?? "", /^\d{4}-\d\d-\d\dT\d\d:00:00\.000Z$/, "the hour, and nothing finer");
+        assert.match(String(payload.id), /^evt_[0-9a-f]{24}$/, "the id of a notice holds no time");
+      }
+      assert.equal(new Set(names).size, 2, "the two apps cannot match the account by its name");
+
+      // The grant covers id and name. A wrong notice about the first change would arrive before the one about the second.
+      await store({ name: "First", popularity: 2 }, "2026-03-02T10:17:03.123Z");
+      await store({ name: "Second", popularity: 2 }, "2026-03-03T10:17:03.123Z");
+      for (const { receiver, token } of apps) {
+        const { payload } = await nextChange(receiver, 1);
+        const read = await fetchJson<RecordsListBody>(
+          `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(payload.data.changes_since ?? "")}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        assert.deepEqual(read.body.data.map((record) => record.data?.name), ["Second"]);
+        assert.equal(receiver.events.filter(isChange).length, 2, "nothing is said about the hidden change");
+      }
+    } finally {
+      await Promise.all(receivers.map((receiver) => receiver.close()));
+      await closeTestServer(server);
+    }
+  });
+}
 
 test("grant revoke disables subscription and notifies client", async () => {
   const server = (await startServer({

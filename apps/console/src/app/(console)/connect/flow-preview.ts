@@ -9,7 +9,7 @@ export const previewStates = {
   launch: ["opening", "could-not-open", "busy", "lost-contact"],
   browser: ["card", "card-plain", "card-error", "opening", "browser-step", "browser-code", "browser-code-rejected", "browser-trouble", "stop-question", "signed-in", "needs-details", "needs-details-rejected", "approve"],
   details: ["empty", "rejected"],
-  status: ["copying", "needs-you", "connected-missing-some", "timed-out", "busy", "stopped", "failed", "never-started"],
+  status: ["copying", "copying-no-numbers", "copying-some-arrived", "copying-no-app", "copied", "needs-you", "connected-missing-some", "timed-out", "busy", "stopped", "failed", "never-started"],
   provider: ["plain", "already-have-one", "could-not-start"],
 } as const;
 
@@ -34,10 +34,11 @@ export const flowPreview = {
   busyError: SECURE_BROWSER_BUSY,
   fields: [{ format: "email" as const, label: "Northwind email", name: "email", required: true }, { format: "password" as const, label: "Northwind password", name: "password", required: true }],
   kinds: [{ count: 42, kind: "orders" }],
+  streams: [{ name: "orders", display: { label: "Your orders", detail: "Orders and their items. Gift receipts are not included." } }],
 };
 
 export function previewStatus(state: string): ConnectionSetupStatus {
-  const copying = state === "copying";
+  const copying = state.startsWith("copying");
   return {
     account_identity: null, connection_id: flowPreview.connectionId, connector_id: "northwind", created_at: null,
     credential: { captured_at: null, credential_kind: null, present: false, rotated_at: null },
@@ -46,16 +47,21 @@ export function previewStatus(state: string): ConnectionSetupStatus {
     object: "connection_setup_status", pending: copying, running: copying,
     run: { finished_at: null, records_emitted: null, reported_records_emitted: null, run_id: flowPreview.runId, started_at: null, status: state === "never-started" ? "surface_failed" : copying ? "active" : "completed" },
     setup_kind: "browser_session", setup_material: { captured_at: null, kind: "browser_session", label: "Sign-in", present: false },
-    setup_state: copying ? "first_sync_running" : state === "needs-you" ? "awaiting_browser_login" : state === "connected-missing-some" ? "active" : "first_sync_failed",
+    setup_state: copying ? "first_sync_running" : state === "needs-you" ? "awaiting_browser_login" : state === "connected-missing-some" || state === "copied" ? "active" : "first_sync_failed",
     status: "active", terminal_setup_disposition: null, updated_at: null,
   };
 }
 
 export function previewFacts(state: string): FirstSyncFacts {
   return {
-    kinds: state === "copying" || state === "never-started" ? null : flowPreview.kinds,
+    kinds: state.startsWith("copying") || state === "never-started" ? null : flowPreview.kinds,
     schedule: null,
-    signedIn: state === "copying",
+    signedIn: state.startsWith("copying"),
+    ...(state.startsWith("copying") ? { pendingSignIn: null, onThisComputer: true } : {}),
+    arrivedSoFar: state === "copying-some-arrived" || state === "copying-no-app" ? flowPreview.kinds : null,
+    apps: state === "copying-some-arrived" ? [{ name: "Claude", kinds: ["orders"] }] : state === "copying-no-app" ? "none" : null,
+    runProgress: state === "copying" ? { count: 240, total: 1300, minutesLeft: 18 } : null,
+    streams: flowPreview.streams,
     timelineComplete: true,
     runStatus: state === "never-started" ? "surface_failed" : state === "busy" ? "deferred" : undefined,
     failureReason: state === "timed-out" ? "assistance_timed_out" : state === "stopped" ? "owner_cancelled" : null,

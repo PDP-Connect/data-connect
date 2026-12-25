@@ -114,7 +114,7 @@ function isSearchHybridSourceResult(value: unknown): value is SearchHybridSource
   if (
     !isRecord(value) ||
     typeof value.connector_id !== "string" ||
-    (typeof value.emitted_at !== "string" && value.emitted_at !== null) ||
+    (typeof value.emitted_at !== "string" && (value.emitted_at ?? null) !== null) ||
     !Array.isArray(value.matched_fields) ||
     !value.matched_fields.every((field) => typeof field === "string") ||
     typeof value.record_key !== "string" ||

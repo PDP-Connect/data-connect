@@ -26,7 +26,7 @@ test("desktop password branches control the command", () => {
   assert.match(render(undefined), /aria-label="Command"/);
   assert.match(render("set", true), /data-state="done"/);
   for (const assistant of assistants) {
-    const html = renderToStaticMarkup(<ConnectView apps={[]} appId={assistant.id} serverAddress={address} passwordGate={{ status: "missing", returned: false, setPassword: () => {}, checkAgain: () => {} }} />);
+    const html = renderToStaticMarkup(<ConnectView apps={[]} appId={assistant.id} openedHere serverAddress={address} passwordGate={{ status: "missing", returned: false, setPassword: () => {}, checkAgain: () => {} }} />);
     assert.match(html, /Choose a password/);
     assert.doesNotMatch(html, /aria-label="(?:Command|Server address)"/);
   }

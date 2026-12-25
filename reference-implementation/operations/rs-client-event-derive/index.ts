@@ -6,7 +6,11 @@
  *
  * Pure function: given a committed record-change descriptor and the active
  * client event subscriptions, produce the (projection-safe) envelopes that
- * should be enqueued for delivery. The output is a hint, not a record body —
+ * should be enqueued for delivery. It decides by names alone: the source, the
+ * stream, the account and the subscription's own filter. Whether an app may
+ * learn of the change is the decision of its own changes read
+ * (`clientLearnsOfChange` in server/records.ts), which the caller asks before
+ * it enqueues. The output is a hint, not a record body —
  * derivation never returns field values, projected data, or resource ids
  * outside the subscription's bound scope snapshot.
  *
@@ -17,19 +21,13 @@
  *   that.
  */
 
-import { passesTimeConstraint } from "../../server/record-filters.ts";
-
 export interface RecordChangeDescriptor {
   readonly connectionId?: string | null;
   readonly connectorId: string;
   readonly connectorInstanceId: string;
-  readonly data?: Readonly<Record<string, unknown>> | null;
   readonly emittedAt: string;
   /** Owner subject for the changed connector instance, when known. */
   readonly ownerSubjectId?: string | null;
-  /** The live record before an edit or delete, so that leaving a time limit is a change too. */
-  readonly previousData?: Readonly<Record<string, unknown>> | null;
-  readonly recordKey?: string | null;
   readonly stream: string;
   /** Monotonic per (connector_instance, stream) version from `record_changes`. */
   readonly version: number;
@@ -38,8 +36,8 @@ export interface RecordChangeDescriptor {
 export interface SubscriptionScopeStream {
   readonly instance_ids?: readonly string[];
   readonly name: string;
+  /** The grant's own limits, kept for the owner to see. The changes read enforces them, from the grant itself. */
   readonly resources?: readonly string[];
-  /** As the grant holds it. `type` decides how a value is read, the same as in a records read. */
   readonly time_constraint?: {
     field: string;
     since?: string | null;
@@ -89,21 +87,6 @@ function findScopeStream(scope: SubscriptionScope, stream: string): Subscription
   return scope.streams.find((s) => s.name === stream) ?? scope.streams.find((s) => s.name === "*") ?? null;
 }
 
-function changePassesTimeConstraint(
-  change: RecordChangeDescriptor,
-  constraint: SubscriptionScopeStream["time_constraint"]
-): boolean {
-  if (!constraint) {
-    return true;
-  }
-  try {
-    return [change.data, change.previousData].some((data) => passesTimeConstraint(data ?? null, constraint));
-  } catch {
-    // Every read refuses a grant with a malformed limit, so there is nothing to tell this app. The others still hear.
-    return false;
-  }
-}
-
 function inGrantScope(scope: SubscriptionScope, change: RecordChangeDescriptor): boolean {
   const filterList = scope.filters?.streams;
   if (filterList && !filterList.includes(change.stream)) {
@@ -113,16 +96,7 @@ function inGrantScope(scope: SubscriptionScope, change: RecordChangeDescriptor):
     return false;
   }
   const match = findScopeStream(scope, change.stream);
-  if (!match) {
-    return false;
-  }
-  if (!(Array.isArray(match.instance_ids) && match.instance_ids.includes(change.connectorInstanceId))) {
-    return false;
-  }
-  if (match.resources?.length && !(change.recordKey && match.resources.includes(change.recordKey))) {
-    return false;
-  }
-  return changePassesTimeConstraint(change, match.time_constraint);
+  return Boolean(match?.instance_ids?.includes(change.connectorInstanceId));
 }
 
 function subscriptionCanSeeChange(sub: ActiveSubscription, change: RecordChangeDescriptor): boolean {
@@ -155,16 +129,13 @@ export function deriveClientEventsFromRecordChange(
     if (!subscriptionCanSeeChange(sub, change)) {
       continue;
     }
-    const scopeStream = findScopeStream(sub.scope, change.stream);
-    const includeConnectionId =
-      sub.authorityKind === "trusted_owner_agent" ||
-      scopeStream?.name === "*" ||
-      Boolean(scopeStream?.instance_ids?.length);
     out.push({
       data: {
-        ...(sub.authorityKind === "trusted_owner_agent" ? { connector_id: change.connectorId } : {}),
         stream: change.stream,
-        ...(includeConnectionId ? { connection_id: change.connectionId ?? null } : {}),
+        // Stored names, so only for the owner's own agent. An app knows the account by its handle, which the caller adds.
+        ...(sub.authorityKind === "trusted_owner_agent"
+          ? { connection_id: change.connectionId ?? null, connector_id: change.connectorId }
+          : {}),
         change_count_hint: 1,
         // The records list answers with versions above the token's, so it points just before this change.
         changes_since: changesAfter(sub, change, Math.max(0, change.version - 1)),
