@@ -2308,6 +2308,7 @@ test(
       });
       await credentialStore.markRejected({
         connectorInstanceId: STATIC_SECRET_INSTANCE_ID,
+        fingerprint: (await credentialStore.getMetadata(STATIC_SECRET_INSTANCE_ID))?.fingerprint ?? null,
         reason: "provider_rejected_synthetic",
         rejectedAt: "2026-05-20T12:05:00.000Z",
       });

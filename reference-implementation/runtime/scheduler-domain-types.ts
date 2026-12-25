@@ -21,6 +21,7 @@ import type { SchedulerStore } from "../server/stores/scheduler-store.ts";
 import type { DispatchTicket } from "./scheduler/admission.ts";
 import type { ConnectorEnvironmentBinding } from "./connector-child-environment.ts";
 import type { LaunchAuthority } from "./index.ts";
+import type { SavedKeyStore } from "./refused-saved-key.ts";
 import type { RunBaseLogger } from "./run-logger.ts";
 import type { PendingPressureGap } from "./scheduler-source-pressure-cooldown.ts";
 
@@ -577,6 +578,11 @@ export interface SchedulerOptions {
   referenceBaseUrl?: string | null;
   registerRunCancellation?: RegisterRunCancellationHandler;
   resolveStaticSecretRunEnv?: ResolveStaticSecretRunEnv | null;
+  /**
+   * Where a run launched here marks the saved key it used when the provider
+   * refuses it (`refused-saved-key.ts`). Absent: no key is marked.
+   */
+  savedKeyStore?: SavedKeyStore | null;
   rsUrl?: string;
   /**
    * Admits each attempt that `runConnector` launches directly: the scheduler
