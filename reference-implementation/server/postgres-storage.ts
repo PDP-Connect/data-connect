@@ -5088,6 +5088,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     await migratePostgresOwnerDeviceAuthWrongAttempts(client);
     await migratePostgresSemanticEmbeddingToVector(scope, client, log);
     await ensurePostgresLexicalScopedGinIndex(client, log);
+    await ensurePostgresLexicalScopeStatistics(client, log);
     await ensurePostgresAppHistoryTimeIndex(client, log);
     await ensurePostgresClientReadTimeIndex(client, log);
     await ensurePostgresRecordsCanonicalCountIndex(client, log);
@@ -8506,6 +8507,67 @@ async function ensurePostgresLexicalScopedGinIndex(
        USING GIN (connector_instance_id, stream, document)`
   );
   log(`[PDPP] Lexical search migration: scoped GIN index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
+}
+
+const LEXICAL_SCOPE_STATISTICS_TARGET = 300;
+
+/**
+ * Tell PostgreSQL that connection, stream and field go together. It otherwise
+ * multiplies three separate estimates, expects a handful of rows in a scope
+ * that holds 100,000, and reads the whole scope through the primary key
+ * instead of asking the word index. Statistics exist only after an ANALYZE.
+ * One runs here once, for two minutes at most, and never stops the start; if it
+ * does not finish, autovacuum or the nightly VACUUM (ANALYZE) fills them in, and
+ * search works as before until then.
+ */
+export async function ensurePostgresLexicalScopeStatistics(
+  client: PoolClient,
+  log: StorageLog = NOOP_STORAGE_LOG
+): Promise<void> {
+  const existing = await client.query<{ target: number | null; filled: boolean }>(
+    `SELECT e.stxstattarget AS target,
+            EXISTS (SELECT 1 FROM pg_stats_ext s
+                     WHERE s.statistics_schemaname = current_schema()
+                       AND s.statistics_name = e.stxname) AS filled
+       FROM pg_statistic_ext e
+      WHERE e.stxnamespace = current_schema()::regnamespace
+        AND e.stxname = 'lexical_search_index_scope_stats'`
+  );
+  const [statistics] = existing.rows;
+  if (statistics?.target === LEXICAL_SCOPE_STATISTICS_TARGET && statistics.filled) {
+    return;
+  }
+  const startedAt = Date.now();
+  try {
+    // Two transactions: an ANALYZE that runs out of time must not take the definition with it.
+    await inBoundedTransaction(client, [
+      `CREATE STATISTICS IF NOT EXISTS lexical_search_index_scope_stats (dependencies, mcv)
+         ON connector_instance_id, stream, field FROM lexical_search_index`,
+      `ALTER STATISTICS lexical_search_index_scope_stats SET STATISTICS ${LEXICAL_SCOPE_STATISTICS_TARGET}`,
+    ]);
+    await inBoundedTransaction(client, ["ANALYZE lexical_search_index"]);
+    log(`[PDPP] Lexical search statistics ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
+  } catch (error) {
+    log(
+      `[PDPP] Lexical search statistics are not ready, the next database maintenance or start completes them: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+}
+
+async function inBoundedTransaction(client: PoolClient, statements: readonly string[]): Promise<void> {
+  await client.query("BEGIN");
+  try {
+    await client.query("SET LOCAL lock_timeout = '5s'");
+    await client.query("SET LOCAL statement_timeout = '120s'");
+    for (const statement of statements) {
+      // biome-ignore lint/performance/noAwaitInLoops: one transaction runs its statements in order.
+      await client.query(statement);
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
 }
 
 /**
