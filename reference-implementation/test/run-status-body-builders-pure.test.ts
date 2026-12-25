@@ -176,6 +176,26 @@ test("buildTerminalRunStatusBody: terminal_reason reads data.reason, then data.f
   assert.equal(buildTerminalRunStatusBody("r", succeededTerminal, null, NO_OUTCOMES).terminal_reason, null);
 });
 
+test("run status carries only the claims that ask for the person", () => {
+  const terminal = {
+    ...succeededTerminal,
+    status: "failed" as const,
+    data: { connector_error_message: "Synthetic failure" },
+  };
+  const previous = buildTerminalRunStatusBody("r", terminal, null, NO_OUTCOMES).failure;
+  for (const [hint, expected] of [
+    ["refresh_credentials", "refresh_credentials"],
+    [{ action: "refresh_credentials" }, "refresh_credentials"],
+    ["manual_action_required", "manual_action_required"],
+    ["not_retriable", undefined],
+    ["made_up", undefined],
+  ] as const) {
+    const failure = buildTerminalRunStatusBody("r", { ...terminal, data: { ...terminal.data, connector_error_recovery_hint: hint } }, null, NO_OUTCOMES).failure;
+    assert.deepEqual(failure, expected ? { ...previous, connector_error_recovery_hint: expected } : previous);
+  }
+});
+
+
 // ---------------------------------------------------------------------------
 // buildRecordOutcomes
 // ---------------------------------------------------------------------------

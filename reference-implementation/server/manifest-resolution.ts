@@ -13,7 +13,10 @@ import {
   type SourceDescriptorOptions,
   type TokenInfo,
 } from "./source-descriptor.ts";
-import { resolveOwnerConnectorInstanceNamespace } from "./stores/connector-instance-store.ts";
+import {
+  READABLE_CONNECTION_STATUSES,
+  resolveOwnerConnectorInstanceNamespace,
+} from "./stores/connector-instance-store.ts";
 
 interface OwnerScope {
   owner_subject_id?: string;
@@ -36,6 +39,7 @@ export async function resolveOwnerManifestFromScope(ownerScope: OwnerScope, opts
         // it; if no real connection exists, downstream read binding resolution
         // fails closed instead of creating a phantom zero-record source.
         allowDefaultAccount: false,
+        allowStatuses: READABLE_CONNECTION_STATUSES,
         connectorId: storageBinding.connector_id,
         ...(storageBinding.connector_instance_id ? { connectorInstanceId: storageBinding.connector_instance_id } : {}),
         connectorInstanceStore: createRequestConnectorInstanceStore(),

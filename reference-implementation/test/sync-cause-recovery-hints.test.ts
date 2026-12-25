@@ -60,6 +60,13 @@ test("not_retriable and retry_by_runtime have their own words for any code, and 
   assert.equal(signInText.action, null);
 });
 
+test("the source's own refresh_credentials promises no more than a try, because a block sends it too", () => {
+  const cause = failed({ message: "HTTP 403", recovery_hint: "refresh_credentials" });
+  assert.equal(cause.sentence, "Jellyfin didn’t let DataConnect in. Signing in again may help.");
+  assert.equal(cause.action, "Sign in again");
+  assert.equal(cause.needsPerson, true);
+});
+
 test("hints inside the gaps array are read as they are on the error", () => {
   const gaps = (action: string) => resolveSyncCause({ connector_error: [{ kind: "run_failed", recovery_hint: { action } }] }, "Jellyfin");
   const signIn = gaps("refresh_credentials");
@@ -71,6 +78,16 @@ test("hints inside the gaps array are read as they are on the error", () => {
   assert.equal(step.needsPerson, true);
   assert.equal(gaps("update_selector").stop?.needsUpdate, true);
   assert.equal(gaps("not_retriable").sentence, "Jellyfin said this sync can’t succeed by trying again. Nothing for you to do.");
+});
+
+test("a manual step hint keeps the sign-in action when the source's code names an ended session", () => {
+  for (const code of ["meta_session_required", "jellyfin_session_failed", "session_expired", "service_session_inactive"]) {
+    const cause = failed({ code, message: "x", recovery_hint: { action: "manual_action_required" } });
+    assert.equal(cause.sentence, "Jellyfin asked for a new sign-in.", code);
+    assert.equal(cause.action, "Sign in again", code);
+  }
+  // Any other code keeps the step's own words.
+  assert.equal(hinted("manual_action_required").sentence, "Jellyfin is waiting for you to finish a step.");
 });
 
 test("a hint outside the closed vocabulary, and unknown, say nothing", () => {

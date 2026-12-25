@@ -136,6 +136,7 @@ for (const [database, url, skip] of databases) {
       await journey.untilNoSyncRuns();
       await createRequestConnectorInstanceCredentialStore().markRejected({
         connectorInstanceId: journey.connectionId,
+        fingerprint: (await journey.storedKey())?.fingerprint ?? null,
         reason: "provider_rejected",
         rejectedAt: new Date().toISOString(),
         stateChange: { cause: "provider_rejected" },

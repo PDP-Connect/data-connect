@@ -27,7 +27,7 @@ export function SyncDayRows({name,day,offset,zone=offset,language="en-US",rows,d
     const source=sources.find(candidate=>candidate.id===row.connection_id);
     const now=source?.currentState && !nowShown.has(`${row.connection_id}:${source.currentState}`) ? source.currentState : null;
     if(now) { nowShown.add(`${row.connection_id}:${now}`); }
-    const resolved=row.outcome === "failed" || row.outcome === "stopped" || row.outcome === "interrupted" || row.outcome === "could_not_start" ? resolveSyncCause(row.evidence ?? {error:row.cause},source?.serviceName ?? name,{viewerIsRunOwner:source?.viewerIsRunOwner ?? false}) : null;
+    const resolved=row.outcome === "failed" || row.outcome === "stopped" || row.outcome === "interrupted" || row.outcome === "could_not_start" ? resolveSyncCause(row.evidence ?? {error:row.cause},source?.serviceName ?? name,{viewerIsRunOwner:source?.viewerIsRunOwner ?? false,credentialKind:source?.credentialKind}) : null;
     // A cause with its own words says whether the sync comes back by itself; it is not always a failure.
     const stop=resolved?.stop;
     const retryByItself=retryPendingForRun(source,row.id,row.trigger,stop);

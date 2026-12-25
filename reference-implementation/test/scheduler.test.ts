@@ -45,6 +45,7 @@ import type { ActiveRunRecord, SchedulerRunHistoryRecord } from "../server/store
 import { getDefaultSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { resolveCredentialFreeFixtureRunEnv } from "./helpers/credential-free-run-fixture.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { holdOfRecords, WAITS_FOR_PERSON } from "./helpers/hold-of-records.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -4373,7 +4374,7 @@ rl.on('line', (line) => {
   }
 });
 
-test("scheduler skips automatic run with needs_human_attention when isNeedsHuman returns true", async () => {
+test("a source that waits for its person records one needs_human_attention skip and starts nothing", async () => {
   const spotifyManifest = JSON.parse(
     readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
   );
@@ -4409,7 +4410,7 @@ test("scheduler skips automatic run with needs_human_attention when isNeedsHuman
         },
       ],
       getState: async () => null,
-      isNeedsHuman: () => true,
+      getSourceHold: async () => WAITS_FOR_PERSON,
       ...intervals,
       onRunSettledForTest: (connectorInstanceId) => settledRuns.push(connectorInstanceId),
       onInteraction: async (interaction: unknown) => cancelledInteractionResponse(interaction),
@@ -5146,7 +5147,7 @@ test("scheduler default readiness checker treats PDPP_NEKO_MANAGED_CONNECTORS as
   }
 });
 
-test("scheduler marks connector as needs-human when automatic run triggers interaction", async () => {
+test("an automatic run whose question nobody answered makes the source wait for its person", async () => {
   const manifest = withFixtureSourceDeclaration(
     {
       capabilities: { human_interaction: ["otp"] },
@@ -5180,7 +5181,7 @@ const rl = createInterface({ input: process.stdin, terminal: false });
 rl.on('line', (line) => {
   const msg = JSON.parse(line);
   if (msg.type === 'INTERACTION_RESPONSE') {
-    process.stdout.write(JSON.stringify({ type: 'DONE', status: 'succeeded', records_emitted: 0 }) + '\\n');
+    process.stdout.write(JSON.stringify({ type: 'DONE', status: 'failed', records_emitted: 0 }) + '\\n');
     process.exit(0);
   }
   if (msg.type !== 'START') return;
@@ -5202,7 +5203,6 @@ rl.on('line', (line) => {
   const completedRuns = new SignaledArray<RunRecord>();
   const settledRuns = new SignaledArray<string>();
   const interactions: SchedulerInteraction[] = [];
-  const markedConnectors: string[] = [];
 
   try {
     const registerResp = await fetchJson(`${asUrl}/connectors`, {
@@ -5229,8 +5229,7 @@ rl.on('line', (line) => {
       ],
       getState: async () => null,
       ...intervals,
-      isNeedsHuman: (connectorId: string) => markedConnectors.includes(connectorId),
-      markNeedsHuman: (connectorId: string) => markedConnectors.push(connectorId),
+      getSourceHold: async () => holdOfRecords(completedRuns),
       onRunSettledForTest: (connectorInstanceId) => settledRuns.push(connectorInstanceId),
       // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
       onInteraction: async (interaction: unknown) => {
@@ -5253,12 +5252,8 @@ rl.on('line', (line) => {
     await settledRuns.waitForState(() => settledRuns.length >= 2, "needs-human skip cleanup", 8000);
     scheduler.stop();
 
-    assert.ok(
-      markedConnectors.includes(manifest.connector_id),
-      "markNeedsHuman should be called when an automatic run triggers an interaction"
-    );
     const [interactionRun, needsHumanSkip] = completedRuns;
-    assert.equal(interactionRun?.status, "succeeded");
+    assert.equal(interactionRun?.status, "failed");
     assert.notEqual(interactionRun?.terminalReason, "interaction_handler_invalid_response");
     assert.equal(interactions[0]?.connector_id, manifest.connector_id);
     assert.equal(interactions[0]?.connector_display_name, manifest.display_name);

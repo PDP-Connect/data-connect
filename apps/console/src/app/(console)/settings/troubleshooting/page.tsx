@@ -22,6 +22,7 @@ import { spaceUsedWords } from "../space-used-words.ts";
 import { personDateWithYear } from "@pdpp/display/date-words";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Troubleshooting" };
 
 interface DeploymentPageParams {
   demo?: string;
@@ -85,7 +86,7 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
           {running}
           <RowGroup label="Remote access"><RemoteAccessSetting appVersion={identity.version} restart={restart} technical /></RowGroup>
           {measurements}
-          <p>Server checks couldn’t load. <a href="/settings/troubleshooting">Check again</a>.</p>
+          <p>The checks couldn’t load. <a href="/settings/troubleshooting">Check again</a>.</p>
           <SupportCopy kind="load_failed" />
         </CheckPage>
       </RecordroomShellWithPalette>

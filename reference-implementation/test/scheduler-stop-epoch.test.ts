@@ -8,7 +8,8 @@
 // owner had just disabled still ran once.
 //
 // These tests pause the automatic-dispatch path at each await gap (governor
-// probe, readiness preflight, credential resolution, state load), stop the
+// probe, readiness preflight, credential resolution, and the state load of a run
+// the scheduler starts without the controller), stop the
 // scheduler while paused, release the gap, and assert nothing is launched and
 // no run record is created. Final admission also re-reads the schedule from the
 // store, so a disable or deletion is honoured even when a stale scheduler
@@ -66,6 +67,9 @@ function buildHarness(stage: Stage | null, store: ReturnType<typeof buildStore>)
   };
 
   const runManagedConnectorViaController: RunManagedConnectorViaController = (id) => {
+    if (stage === "state") {
+      return null; // The scheduler starts this run itself, and then reads the state.
+    }
     controllerCalls.push(id);
     launched.resolve();
     return { run_id: "run_stop_epoch_1", status: "succeeded", trace_id: "trace-stop-epoch" };
@@ -98,7 +102,7 @@ function buildHarness(stage: Stage | null, store: ReturnType<typeof buildStore>)
       await park("state");
       return null;
     },
-    isManagedConnector: () => true,
+    isManagedConnector: () => stage !== "state",
     onInteraction: async () => ({ accepted: true, status: "cancelled" }),
     onRunComplete: (record) => completed.push(record),
     readinessChecker: async () => {

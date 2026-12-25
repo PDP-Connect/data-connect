@@ -13,7 +13,7 @@ const count = (source: string) => rule.violations(source, "apps/console/src/exam
 test("source: page-list-row finds a divided list, a table and a raw list item", () => {
   assert.equal(count(`<ul className="divide-y"><Row /></ul>`), 1);
   assert.equal(count(`<table><tbody /></table>`), 1);
-  // The Remove unused apps confirmation: app names in a plain list.
+  // The question before removing access for several apps: app names in a plain list.
   assert.equal(count(`<ul>{chosen.map(app => <li key={app.id}>{app.name} · {app.place}</li>)}</ul>`), 1);
   // Reading view: keyed step groups and record entries are still entity rows.
   assert.equal(count(`<ol>{items.map(item => item.steps ? <li key={item.id}>{item.steps.map(step => <p key={step.id}>{step.text}</p>)}</li> : <li key={item.id} id={\`record-\${item.id}\`}>{item.text}</li>)}</ol>`), 2);

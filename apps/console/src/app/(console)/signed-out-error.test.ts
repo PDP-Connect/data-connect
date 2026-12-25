@@ -91,11 +91,10 @@ test("the Settings boundary also shows Sign in again for an expired session", as
   assert.equal(signIn.getAttribute("href"), "/owner/login?return_to=%2Fsettings");
 });
 
-test("Server checks is hidden when the desktop marker arrives after the first paint", async (t) => {
+test("a failed page offers Troubleshooting in the desktop app too", async (t) => {
   const { root, window } = rig(t);
-  await act(() => root.render(createElement(CommandPaletteProvider, { children: createElement(ErrorPage, { error: generic(), onRetry: () => {}, pageName: "Apps" }) })));
-  assert.match(text(window), /Server checks/, "in a browser the link shows");
   (window as unknown as { __PDPP_DESKTOP_WEBVIEW__?: boolean }).__PDPP_DESKTOP_WEBVIEW__ = true;
-  await act(() => { window.dispatchEvent(new window.Event("load")); });
-  assert.doesNotMatch(text(window), /Server checks/, "the late marker hides it");
+  await act(() => root.render(createElement(CommandPaletteProvider, { children: createElement(ErrorPage, { error: generic(), onRetry: () => {}, pageName: "Apps" }) })));
+  const link = [...window.document.querySelectorAll("a")].find((a) => a.textContent === "Troubleshooting");
+  assert.equal(link?.getAttribute("href"), "/settings/troubleshooting");
 });

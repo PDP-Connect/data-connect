@@ -17,6 +17,11 @@
  *     this change (`ORDER BY emitted_at DESC NULLS LAST, primary_key_text DESC`
  *     with an OR-shaped seek), with many rows tied on `emitted_at`.
  *
+ * A stream with a `cursor_field` had the same fault newest first: its nulls come
+ * last, an order `idx_pg_records_stream_cursor` does not have. The last test
+ * proves its pages read that index, and keep their order across the records
+ * that have a cursor value and those that have none.
+ *
  * It runs only where PostgreSQL is configured (PDPP_TEST_POSTGRES_URL).
  */
 
@@ -83,7 +88,7 @@ const manifest = withFixtureSourceDeclaration(
 );
 
 /** Rows tied on `emitted_at` (40 distinct values over 1500 rows), every 13th row deleted. */
-async function seed(): Promise<void> {
+async function seed(fillerRows = FILLER_ROWS): Promise<void> {
   await registerConnector(manifest);
   const store = createPostgresConnectorInstanceStore();
   for (const id of [TARGET_ID, FILLER_ID]) {
@@ -113,7 +118,7 @@ async function seed(): Promise<void> {
     `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted, primary_key_text)
      SELECT $1, $2, $3, 'f' || g, '{}'::jsonb, '2026-02-01T00:00:00.000Z', 1, false, 'f' || g
        FROM generate_series(1, $4::int) g`,
-    [CONNECTOR_ID, FILLER_ID, STREAM, FILLER_ROWS]
+    [CONNECTOR_ID, FILLER_ID, STREAM, fillerRows]
   );
   await postgresQuery("ANALYZE records", []);
 }
@@ -324,6 +329,64 @@ if (configuredPostgresTestUrl) {
               assert.ok(statement, `${order} ${label}: the statement was captured`);
               const text = await plan(statement);
               assert.match(text, /Index Scan(?: Backward)? using idx_pg_records_key_order\b/u, `${order} ${label}: reads the index\n${text}`);
+              assert.ok(!SORT_NODE.test(text), `${order} ${label}: does not sort\n${text}`);
+            }
+          }
+        } finally {
+          await closePostgresStorage();
+          closeDb();
+        }
+      }
+    );
+  });
+  test("a stream with a cursor field reads one page from its index, newest and oldest first, nulls last", async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: configuredPostgresTestUrl as string,
+        databaseName: `pdpp_test_cursor_list_${process.pid}_${Date.now().toString(36)}`,
+      },
+      async (databaseUrl) => {
+        initDb(":memory:");
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        try {
+          await seed(2000);
+          // 40 distinct values, so many records tie; every 9th record has none.
+          await postgresQuery(
+            `UPDATE records SET cursor_value = CASE WHEN right(record_key, 6)::int % 9 = 0 THEN NULL ELSE emitted_at END
+              WHERE connector_instance_id = $1`,
+            [TARGET_ID]
+          );
+          await postgresQuery("ANALYZE records", []);
+          const cursorManifest = structuredClone(manifest) as unknown as { streams: Json[] };
+          Object.assign(cursorManifest.streams[0] as Json, { cursor_field: "at" });
+          for (const order of ["desc", "asc"] as const) {
+            const dir = order === "asc" ? "ASC" : "DESC";
+            // biome-ignore lint/performance/noAwaitInLoops: one walk, then its plans, for each direction.
+            const expected = await postgresQuery<{ record_key: string }>(
+              `SELECT record_key FROM records WHERE connector_instance_id = $1 AND stream = $2 AND deleted = FALSE
+                ORDER BY cursor_value ${dir} NULLS LAST, primary_key_text ${dir}`,
+              [TARGET_ID, STREAM]
+            );
+            const ids: string[] = [];
+            const sent = await captureListStatements(async () => {
+              let params: Json = { limit: PAGE_SIZE, order };
+              for (let page = 0; page < 1000; page += 1) {
+                // biome-ignore lint/performance/noAwaitInLoops: each page needs the previous cursor.
+                const result = (await queryRecords(
+                  binding, STREAM, ownerRead as never, params as never, cursorManifest as never
+                )) as unknown as ListPage;
+                ids.push(...result.data.map((record) => String(record.id)));
+                if (!result.has_more) return;
+                params = { cursor: result.next_cursor, limit: PAGE_SIZE, order };
+              }
+              throw new Error(`${order} walk did not end`);
+            }, "cursor_value AS cursor_value");
+            assert.deepEqual(ids, expected.rows.map((row) => row.record_key), `${order}: every live record once, nulls last`);
+            for (const [label, statement] of [["first page", sent[0]], ["after cursor", sent[1]], ["last page", sent.at(-1)]] as const) {
+              assert.ok(statement, `${order} ${label}: the statement was captured`);
+              const text = await plan(statement);
+              assert.match(text, /Index Scan(?: Backward)? using idx_pg_records_stream_cursor\b/u, `${order} ${label}: reads the index\n${text}`);
               assert.ok(!SORT_NODE.test(text), `${order} ${label}: does not sort\n${text}`);
             }
           }

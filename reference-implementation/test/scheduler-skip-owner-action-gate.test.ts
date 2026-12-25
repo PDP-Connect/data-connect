@@ -82,15 +82,18 @@ function makeGate(summary: Awaited<ReturnType<typeof projectLatestWith>>) {
     notifiedNotReadySkips: new Map<string, string>(),
   };
   const gate = createPreRunGate({
+    getSourceHold: () => assert.fail("the attention gate must not read the source's runs"),
+    hasMarkedRunInProgress: () => assert.fail("the attention gate must not read other runs"),
     hasUnresolvedAttention: () => unresolvedOwnerActionEvidenceFromSummary(summary),
-    isNeedsHuman: () => false,
-    onHumanRequiredStateEscalation: () => assert.fail("the attention gate must not send an escalation"),
+    isRunActive: () => false,
     readinessChecker: () => ({ ready: true }),
     recordAndNotify: (record) => {
       recorded.push(record);
       return record;
     },
     runtime,
+    tellPerson: () => assert.fail("the attention gate must not tell the person"),
+    wasToldBefore: () => assert.fail("the attention gate must not read what was told"),
   });
   return { gate, recorded, runtime };
 }
@@ -146,4 +149,16 @@ eachBackend("a dispatched credential rejection still stops the next automatic ru
   assert.equal(resultingSkip.status, "skipped");
   assert.equal(resultingSkip.error, PRIOR_SKIP_ERROR);
   assert.deepEqual(recorded, [resultingSkip]);
+});
+
+eachBackend("the newest settled entry leaves out those from before the clock was set back, when asked", async () => {
+  const store = createSchedulerStore();
+  const now = "2026-05-19T12:00:00.000Z";
+  const newest = async (endedBy?: string) =>
+    (await store.getLatestSettledRunHistoryForProductByConnectionId?.(CONNECTION_ID, endedBy))?.runId ?? null;
+  await store.appendRunHistory({ ...priorSuccess, completedAt: "2026-05-29T12:00:00.000Z", runId: "run_future" });
+  assert.equal(await newest(now), null);
+  await store.appendRunHistory({ ...priorSuccess, completedAt: now, runId: "run_now" });
+  assert.equal(await newest(now), "run_now");
+  assert.equal(await newest(), "run_future");
 });

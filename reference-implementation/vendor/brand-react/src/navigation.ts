@@ -23,7 +23,7 @@ export interface NavGroup {
 }
 
 /**
- * Pages for someone who runs the server (Tokens, Collectors, Webhooks, Server checks, sign-in apps)
+ * Pages for someone who runs the server (Tokens, Collectors, Webhooks, Troubleshooting, sign-in apps)
  * are not in the menu: Settings > For developers lists them. They belong to the Settings section.
  */
 export const DEVELOPER_PAGE_PREFIXES = ["/server-checks", "/device-exporters", "/webhooks"] as const;

@@ -16,7 +16,9 @@
  *   - `GET /v1/streams/:s/records/:id` — same as above.
  *   - `GET /v1/streams/:s`          — same as above.
  *   - `GET /v1/search[/...]`        — fan out, tailor streams[] per child
- *                                     grant, merge results.
+ *                                     grant, mix the results, and page with
+ *                                     one cursor that holds a position per
+ *                                     source.
  *   - `GET /v1/blobs/:id` (getRaw)  — require source selector → single child.
  *
  *   - `POST   /v1/event-subscriptions`           — require source selector.
@@ -34,6 +36,7 @@
  * Spec: openspec/changes/add-hosted-mcp-grant-packages/
  */
 
+import { createHash } from "node:crypto";
 import {
   type HeaderParams,
   type QueryParams,
@@ -47,6 +50,8 @@ import type { ConnectorSchemaItem } from "../operations/rs-schema-get/index.ts";
 const AMBIGUOUS_CONNECTION_LIST_LIMIT = 12;
 const EVENT_SUB_PATH_PATTERN = /^\/v1\/event-subscriptions\/([^/]+)$/;
 const PARSABLE_POSITIVE_INTEGER_PATTERN = /^[1-9]\d*$/;
+const PACKAGE_SEARCH_CURSOR_PREFIX = "pkg1";
+const DEFAULT_SEARCH_LIMIT = 25;
 const STREAM_PATH_PATTERN = /^\/v1\/streams\/([^/]+)/;
 const TEST_EVENT_PATH_PATTERN = /^\/v1\/event-subscriptions\/([^/]+)\/test-event$/;
 const TRAILING_SLASH_PATTERN = /\/$/;
@@ -126,6 +131,24 @@ interface SchemaAggregate {
   streams: JsonRow[];
 }
 type SearchHit = JsonObject;
+/** One source while a page of search results is put together. */
+interface SearchSource {
+  child: PackageChild;
+  /** Where this source's next page starts; null is its start. */
+  cursor: string | null;
+  /** The source has nothing left to read, failed, or stopped. */
+  done: boolean;
+  /** The source failed on an earlier page and has not answered since. */
+  failedBefore: boolean;
+  failure: PackageRsResponse | null;
+  /** The source's first answer for this page. Its counts cover the whole search, not only the page. */
+  first: PackageRsResponse | null;
+  /** The source has more hits but gave no cursor to reach them. */
+  hasUnreachableHits: boolean;
+  hits: SearchHit[];
+  /** The source did not move past its position, on this page or an earlier one. It is not asked again. */
+  stopped: boolean;
+}
 interface SchemaResponseContract {
   bearer: unknown;
   connectors: ConnectorSchemaItem[];
@@ -434,16 +457,62 @@ class PackageRsClient {
       return selected.child.client.getJson(path, rsRequestOptions({ headers, query: stripPackageSelectors(query) }));
     }
 
-    const results = await Promise.all(
-      this.children.map(({ member, client }) => {
-        const childQuery = searchQueryForChild(query, member);
-        if (childQuery === null) {
-          return emptySearchResponse();
-        }
-        return client.getJson(path, rsRequestOptions({ headers, query: childQuery }));
-      })
-    );
-    return mergeSearchEnvelopes(this.children, results, path, query);
+    const limit = parsePositiveInt(query?.limit) ?? DEFAULT_SEARCH_LIMIT;
+    // Combined search has no cursor, so each source gets one full-size request.
+    const canPage = path !== "/v1/search/hybrid";
+    const cursor = canPage ? firstNonEmptyString(query?.cursor) : undefined;
+    const sources = cursor
+      ? resumeSearchSources(this.children, cursor, path, query)
+      : this.children.map((child) => newSearchSource(child, null));
+    if (!sources) {
+      return typedError(
+        "invalid_cursor",
+        "Cursor is malformed, or belongs to another search. Run the search again without a cursor.",
+        this.children,
+        { includeAvailableConnections: false, param: "cursor", status: 400 }
+      );
+    }
+
+    const ask = async (asked: SearchSource[], total: number) => {
+      await Promise.all(
+        asked.map(async (source, index) => {
+          const share = Math.floor(total / asked.length) + (index < total % asked.length ? 1 : 0);
+          const pageQuery = canPage
+            ? { ...query, cursor: source.cursor ?? undefined, limit: Math.max(1, share) }
+            : { ...query, limit };
+          const childQuery = searchQueryForChild(pageQuery, source.child.member);
+          const response =
+            childQuery === null
+              ? emptySearchResponse()
+              : await source.child.client.getJson(path, rsRequestOptions({ headers, query: childQuery }));
+          receiveSearchPage(source, response);
+        })
+      );
+    };
+
+    // Each source is asked for its share of the page, so that its cursor
+    // points right after the hits shown here. The first page asks every
+    // source, also when there are more sources than places on the page.
+    if (!cursor) {
+      await ask(sources, limit);
+    }
+    for (;;) {
+      const missing = limit - takeHitsInTurn(sources, limit).hits.length;
+      const open = sources.filter((source) => !source.done).slice(0, missing);
+      if (!canPage || missing <= 0 || open.length === 0) {
+        break;
+      }
+      await ask(open, missing);
+    }
+    return mergeSearchEnvelopes({
+      canPage,
+      limit,
+      memberCount: this.children.length,
+      path,
+      query,
+      resumed: Boolean(cursor),
+      sources,
+    });
   }
 
   async sourceRequiredJson(
@@ -806,7 +875,7 @@ function grantedStreamNames(member: PackageRsMember): Set<string> | null {
   return new Set(names);
 }
 
-function emptySearchResponse(): PackageRsResponse {
+function emptySearchResponse(): Extract<PackageRsResponse, { ok: true }> {
   return {
     body: {
       data: [],
@@ -995,6 +1064,14 @@ function aggregateSchemaChildEnvelope(aggregate: SchemaAggregate, envelope: Sche
   }
 }
 
+function sourceUnavailableWarning({ member }: PackageChild, status: number): JsonRow {
+  return {
+    code: "source_unavailable",
+    message: `Source ${member.connection_id || member.source?.id || member.grant_id} returned ${status}`,
+    source: memberSourceTag(member),
+  };
+}
+
 function mergeSchemaEnvelopes(children: PackageChild[], results: PackageRsResponse[]): PackageRsResponse {
   // The canonical /v1/schema response shape is
   //   { data: { object: 'schema', connectors: [{ object:'connector',
@@ -1031,12 +1108,14 @@ function mergeSchemaEnvelopes(children: PackageChild[], results: PackageRsRespon
     streams: [],
   };
 
+  const warnings: JsonRow[] = [];
   results.forEach((r, i) => {
-    if (!r.ok) {
-      return;
-    }
     const child = children[i];
     if (!child) {
+      return;
+    }
+    if (!r.ok) {
+      warnings.push(sourceUnavailableWarning(child, r.status));
       return;
     }
     aggregateSchemaChildEnvelope(aggregate, normalizeSchemaChildEnvelope(child, r));
@@ -1061,6 +1140,7 @@ function mergeSchemaEnvelopes(children: PackageChild[], results: PackageRsRespon
       member_count: children.length,
       partial: results.some((r) => !r.ok),
     },
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
   return { ...ok, body: baseBody };
 }
@@ -1085,11 +1165,7 @@ function mergeListEnvelopes(children: PackageChild[], results: PackageRsResponse
       const packageMeta = isRecord(meta.package) ? meta.package : {};
       packageMeta.partial = true;
       meta.package = packageMeta;
-      warnings.push({
-        code: "source_unavailable",
-        message: `Source ${child.member.connection_id || child.member.source?.id || child.member.grant_id} returned ${r.status}`,
-        source: memberSourceTag(child.member),
-      });
+      warnings.push(sourceUnavailableWarning(child, r.status));
       return;
     }
     const body = responseBody(r);
@@ -1126,32 +1202,34 @@ function placeSearchHitsInEnvelope(baseBody: JsonObject, limitedHits: SearchHit[
   }
 }
 
-function packageSearchRecall(results: PackageRsResponse[], mergedHitCount: number, hasCursor: boolean): JsonObject {
+function packageSearchRecall(sources: SearchSource[], distinctHitCount: number, partOfSearch: boolean): JsonObject {
   let sourcesSearched = 0;
   let truncatedSources = 0;
   let truncated = false;
-  let complete = !hasCursor;
-  for (const result of results) {
-    const body = responseBody(result);
-    const meta = result.ok && isRecord(body) && isRecord(body.meta) ? body.meta : {};
+  let complete = !partOfSearch;
+  let largestChildCount = 0;
+  for (const { first, hits } of sources) {
+    const body = first?.ok ? responseBody(first) : null;
+    const meta = isRecord(body) && isRecord(body.meta) ? body.meta : {};
     const recall = isRecord(meta.recall) ? meta.recall : {};
     sourcesSearched += typeof recall.sources_searched_count === "number" ? recall.sources_searched_count : 0;
     truncatedSources += typeof recall.truncated_source_count === "number" ? recall.truncated_source_count : 0;
     truncated ||= recall.truncated === true;
+    largestChildCount = Math.max(largestChildCount, typeof meta.count === "number" ? meta.count : 0);
     // Exact child counts describe the whole child snapshot, including hits
     // off its current page. Only the merged hits have been deduplicated.
-    complete &&=
-      meta.count_accuracy === "exact" && recall.complete === true && meta.count === extractSearchHits(body).length;
+    complete &&= meta.count_accuracy === "exact" && recall.complete === true && meta.count === hits.length;
   }
   const rankingScope = truncated ? "candidate_window" : "unknown";
   return {
-    count: mergedHitCount,
+    // Two sources may hold the same record, so their counts cannot be added.
+    count: complete ? distinctHitCount : Math.max(distinctHitCount, largestChildCount),
     count_accuracy: complete ? "exact" : "lower_bound",
     recall: {
       complete,
       ranking_scope: complete ? "all_matches" : rankingScope,
       // These are the distinct candidates available to the package merge.
-      ranked_candidate_count: mergedHitCount,
+      ranked_candidate_count: distinctHitCount,
       ...(sourcesSearched > 0 ? { sources_searched_count: sourcesSearched } : {}),
       ...(truncatedSources > 0 ? { truncated_source_count: truncatedSources } : {}),
       truncated,
@@ -1159,72 +1237,236 @@ function packageSearchRecall(results: PackageRsResponse[], mergedHitCount: numbe
   };
 }
 
-function mergeSearchEnvelopes(
+function newSearchSource(child: PackageChild, cursor: string | null, mark = ""): SearchSource {
+  const stopped = mark === STOPPED_SOURCE_MARK;
+  return {
+    child,
+    cursor,
+    done: stopped,
+    failedBefore: mark === FAILED_SOURCE_MARK,
+    failure: null,
+    first: null,
+    hasUnreachableHits: false,
+    hits: [],
+    stopped,
+  };
+}
+
+function receiveSearchPage(source: SearchSource, response: PackageRsResponse): void {
+  source.first ??= response;
+  if (!response.ok) {
+    source.done = true;
+    source.failure = response;
+    return;
+  }
+  source.failedBefore = false;
+  const body = responseBody(response);
+  const tag = memberSourceTag(source.child.member);
+  const hits = extractSearchHits(body);
+  for (const hit of hits) {
+    source.hits.push(decorateSearchHitWithSource(hit, tag));
+  }
+  const data = isRecord(body) && isRecord(body.data) ? body.data : {};
+  const next = isRecord(body) ? firstNonEmptyString(body.next_cursor, data.next_cursor) : undefined;
+  source.stopped = hits.length === 0 && next !== undefined && next === source.cursor;
+  source.cursor = next ?? null;
+  source.done = !next || source.stopped;
+  source.hasUnreachableHits = !next && searchBodyHasMore(body);
+}
+
+/**
+ * Take one hit from each source in turn until the page is full. Scores of
+ * different sources cannot be compared, so rank within the source decides.
+ */
+function takeHitsInTurn(
+  sources: SearchSource[],
+  limit: number
+): { distinctCount: number; hits: SearchHit[]; unused: Set<SearchSource> } {
+  const seen = new Set<string>();
+  const hits: SearchHit[] = [];
+  const unused = new Set<SearchSource>();
+  const longest = Math.max(0, ...sources.map((source) => source.hits.length));
+  for (let rank = 0; rank < longest; rank += 1) {
+    for (const source of sources) {
+      const hit = source.hits[rank];
+      const key = hit && searchHitDedupeKey(hit);
+      if (!(hit && key) || seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      if (hits.length < limit) {
+        hits.push(hit);
+      } else {
+        unused.add(source);
+      }
+    }
+  }
+  return { distinctCount: seen.size, hits, unused };
+}
+
+// -------- package search cursor --------
+//
+// `pkg1.<search>.<source>~<child cursor>.<source>~<child cursor>…`: one entry
+// for each source that has more hits. An empty child cursor means that none of
+// the source's hits was shown yet. Each child cursor still carries its own
+// binding to the query and the grant, and the child checks it.
+//
+// `~f` after an entry marks a source that failed: it is asked again from the
+// same place. `~s` marks one that stopped: it is only named as missing.
+
+const FAILED_SOURCE_MARK = "f";
+const STOPPED_SOURCE_MARK = "s";
+
+function shortHash(value: string): string {
+  return createHash("sha256").update(value).digest("base64url").slice(0, 10);
+}
+
+function searchFingerprint(path: string, query: QueryParams | undefined): string {
+  const search = Object.entries(query ?? {}).filter(([name]) => name !== "cursor" && name !== "limit");
+  return shortHash(JSON.stringify([path, search.sort(([a], [b]) => (a < b ? -1 : 1))]));
+}
+
+function encodePackageSearchCursor(sources: SearchSource[], path: string, query: QueryParams | undefined): string {
+  return [
+    PACKAGE_SEARCH_CURSOR_PREFIX,
+    searchFingerprint(path, query),
+    ...sources.map((source) => {
+      const entry = [shortHash(source.child.member.grant_id), Buffer.from(source.cursor ?? "").toString("base64url")];
+      if (source.stopped) {
+        entry.push(STOPPED_SOURCE_MARK);
+      } else if (isFailedSource(source)) {
+        entry.push(FAILED_SOURCE_MARK);
+      }
+      return entry.join("~");
+    }),
+  ].join(".");
+}
+
+function isFailedSource(source: SearchSource): boolean {
+  return source.failure !== null || source.failedBefore;
+}
+
+function missingSourceWarning({ child, failure, stopped }: SearchSource): JsonRow {
+  const name = child.member.connection_id || child.member.source?.id || child.member.grant_id;
+  let what = "failed on an earlier page and was not asked again yet";
+  if (stopped) {
+    what = "stopped before its last results";
+  } else if (failure) {
+    what = `returned ${failure.status}`;
+  }
+  return { code: "source_unavailable", message: `Source ${name} ${what}`, source: memberSourceTag(child.member) };
+}
+
+/** The sources a cursor still has to read, or null when it is not a cursor of this search. */
+function resumeSearchSources(
   children: PackageChild[],
-  results: PackageRsResponse[],
+  cursor: string,
   path: string,
-  query: QueryParams = {}
-): PackageRsResponse {
-  const ok = results.find((r) => r.ok);
-  if (!ok) {
-    return firstResponse(results);
+  query: QueryParams | undefined
+): SearchSource[] | null {
+  const [prefix, fingerprint, ...entries] = cursor.split(".");
+  if (prefix !== PACKAGE_SEARCH_CURSOR_PREFIX || fingerprint !== searchFingerprint(path, query)) {
+    return null;
+  }
+  const childByKey = new Map(children.map((child) => [shortHash(child.member.grant_id), child]));
+  const sources: SearchSource[] = [];
+  for (const entry of entries) {
+    const [key = "", childCursor, mark] = entry.split("~");
+    const child = childByKey.get(key);
+    // A source that left the package, or an entry that was cut short, would
+    // silently drop hits.
+    if (!child || childCursor === undefined) {
+      return null;
+    }
+    if (mark !== undefined && mark !== FAILED_SOURCE_MARK && mark !== STOPPED_SOURCE_MARK) {
+      return null;
+    }
+    childByKey.delete(key);
+    sources.push(newSearchSource(child, Buffer.from(childCursor, "base64url").toString("utf8") || null, mark));
+  }
+  return sources.length > 0 ? sources : null;
+}
+
+function mergeSearchEnvelopes({
+  canPage,
+  limit,
+  memberCount,
+  path,
+  query,
+  resumed,
+  sources,
+}: {
+  canPage: boolean;
+  limit: number;
+  memberCount: number;
+  path: string;
+  query: QueryParams | undefined;
+  resumed: boolean;
+  sources: SearchSource[];
+}): PackageRsResponse {
+  const answered = sources.map((source) => source.first).find((response) => response?.ok === true);
+  // A source known to be missing from earlier pages must be named on this one
+  // too, so such a page is an empty, partial answer and not a bare error.
+  if (!(answered || sources.some((source) => source.failedBefore || source.stopped))) {
+    return firstResponse(sources.flatMap((source) => (source.first ? [source.first] : [])));
+  }
+  const ok = answered ?? emptySearchResponse();
+
+  const failed = sources.filter(isFailedSource);
+  const stopped = sources.filter((source) => source.stopped);
+  const warnings = [...failed, ...stopped].map(missingSourceWarning);
+  let totalScanned = 0;
+  for (const { first } of sources) {
+    const body = first?.ok ? responseBody(first) : null;
+    if (isRecord(body) && isRecord(body.data) && typeof body.data.scanned === "number") {
+      totalScanned += body.data.scanned;
+    }
   }
 
-  const requestedLimit = parsePositiveInt(query.limit) ?? 25;
-  const mergedHits: SearchHit[] = [];
-  const warnings: JsonRow[] = [];
-  let totalScanned = 0;
-  let childHasMore = false;
+  const { distinctCount, hits, unused } = takeHitsInTurn(sources, limit);
+  // Only the first page can leave a source out, and then it leaves out all of
+  // that source's hits: with more sources than places, each was asked for one.
+  // Such a source comes first on the next page, from its start.
+  const waiting = [...unused].map((source) => ({ ...source, cursor: null }));
+  const unread = sources.filter((source) => !(source.done || unused.has(source) || isFailedSource(source)));
+  const open = [...waiting, ...unread.filter((source) => !source.first), ...unread.filter((source) => source.first)];
+  // A failed source alone gets one more page. When it was asked there and
+  // failed again, the search ends, so a source that keeps failing cannot
+  // make it go on for ever.
+  const retry = failed.some((source) => !(source.failure && source.failedBefore));
+  const remaining = canPage && (open.length > 0 || retry) ? [...failed, ...open, ...stopped] : [];
 
-  results.forEach((r, i) => {
-    const child = children[i];
-    if (!child) {
-      return;
-    }
-    if (!r.ok) {
-      warnings.push({
-        code: "source_unavailable",
-        message: `Source ${child.member.connection_id || child.member.source?.id || child.member.grant_id} returned ${r.status}`,
-        source: memberSourceTag(child.member),
-      });
-      return;
-    }
-    const hits = extractSearchHits(responseBody(r));
-    for (const hit of hits) {
-      mergedHits.push(decorateSearchHitWithSource(hit, memberSourceTag(child.member)));
-    }
-    const body = responseBody(r);
-    const data = isRecord(body) && isRecord(body.data) ? body.data : {};
-    if (typeof data.scanned === "number") {
-      totalScanned += data.scanned;
-    }
-    if (searchBodyHasMore(body)) {
-      childHasMore = true;
-    }
-  });
-
-  const dedupedHits = dedupeSearchHits(mergedHits);
-  const limitedHits = dedupedHits.slice(0, requestedLimit);
-  const truncated = dedupedHits.length > limitedHits.length;
-  const sourceMix = sourceMixForHits(limitedHits);
   const rawBody = responseBody(ok);
   const baseBody: JsonObject = isRecord(rawBody) ? { ...rawBody } : {};
-  placeSearchHitsInEnvelope(baseBody, limitedHits, totalScanned);
-  baseBody.has_more = truncated || childHasMore || baseBody.has_more === true;
+  // The first source's own paging fields say nothing about the other sources.
+  delete baseBody.next_cursor;
+  if (isRecord(baseBody.data)) {
+    const data = { ...baseBody.data };
+    delete data.has_more;
+    delete data.next_cursor;
+    baseBody.data = data;
+  }
+  placeSearchHitsInEnvelope(baseBody, hits, totalScanned);
+  baseBody.has_more = remaining.length > 0 || unused.size > 0 || sources.some((source) => source.hasUnreachableHits);
+  if (remaining.length > 0) {
+    baseBody.next_cursor = encodePackageSearchCursor(remaining, path, query);
+  }
   const firstChildMeta = isRecord(baseBody.meta) ? { ...baseBody.meta } : {};
   delete firstChildMeta.count;
   delete firstChildMeta.count_accuracy;
   delete firstChildMeta.recall;
   baseBody.meta = {
     ...firstChildMeta,
-    ...(path === "/v1/search" ? packageSearchRecall(results, dedupedHits.length, Boolean(query.cursor)) : {}),
+    ...(path === "/v1/search"
+      ? packageSearchRecall(sources, distinctCount, resumed || remaining.length > 0 || warnings.length > 0)
+      : {}),
     package: {
-      fanout_limit: requestedLimit,
-      member_count: children.length,
-      merged_hit_count: dedupedHits.length,
+      fanout_limit: limit,
+      member_count: memberCount,
+      merged_hit_count: distinctCount,
       partial: warnings.length > 0,
-      returned_hit_count: limitedHits.length,
-      source_mix: sourceMix,
+      returned_hit_count: hits.length,
+      source_mix: sourceMixForHits(hits),
     },
   };
   if (warnings.length > 0) {
@@ -1275,20 +1517,6 @@ function decorateSearchHitWithSource(hit: SearchHit, fallbackSource: SourceTag):
       ? { display_name: firstNonEmptyString(hit.display_name, source.display_name) }
       : {}),
   };
-}
-
-function dedupeSearchHits(hits: SearchHit[]): SearchHit[] {
-  const seen = new Set();
-  const out: SearchHit[] = [];
-  for (const hit of hits) {
-    const key = searchHitDedupeKey(hit);
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    out.push(hit);
-  }
-  return out;
 }
 
 function searchHitDedupeKey(hit: SearchHit): string {

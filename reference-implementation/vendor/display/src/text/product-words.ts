@@ -25,5 +25,4 @@ export const productPageNames = {
   settings: "Settings",
   setup: "Set up DataConnect",
   syncHistory: "Sync history",
-  today: "Today",
 } as const;

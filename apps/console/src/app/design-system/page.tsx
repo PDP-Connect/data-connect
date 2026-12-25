@@ -114,7 +114,7 @@ function GrammarSpecimens() {
             <Row name="Plain row" second="No trailing" />
           </RowGroup>
           <RowGroup label="Empty list, with its add row">
-            <EmptyRows add={{ href: "#create", label: "Create a token" }} note="Tokens you create appear here." />
+            <EmptyRows add={{ href: "#create", label: "Give a script full access" }} note="Scripts you give full access appear here." />
           </RowGroup>
           <RowGroup label="Empty list, nothing to add here">
             <EmptyRows note="No app has read your data yet." />

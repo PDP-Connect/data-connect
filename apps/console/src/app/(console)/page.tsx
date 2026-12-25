@@ -13,6 +13,7 @@ import { homeActivityLine } from "./components/views/home-activity.ts";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { loadHomeSourcePages } from "./lib/home-source-pages.ts";
 import { historySourcesOf } from "./history/source-names.ts";
+import { groupFullAccess, loadFullAccess } from "./apps/full-access.ts";
 import { loadApps } from "./apps/load-apps.ts";
 import type { AppAccess as ProjectedApp } from "./apps/app-access.ts";
 import { DayCut } from "./history/day-cut-client.tsx";
@@ -74,6 +75,7 @@ import {
 } from "./lib/ref-client.ts";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: productPageNames.home };
 
 const HREFS: HomeHrefs = {
   addSource: "/sources/add",
@@ -129,13 +131,17 @@ async function readHomeApps(
 ): Promise<HomeAppsReads> {
   // One read each: loadApps takes the access list and approvals this page already started.
   const appAccess = listAppAccess();
-  const [grants, traces, ownerClients, projectedApps] = await Promise.all([
+  const clientsRead = listOwnerIssuedClients();
+  const [grants, traces, ownerClients, projectedApps, full] = await Promise.all([
     safeRead("grants", () => appAccess, listFallback<AppAccess>()),
     safeRead("traces", () => ds.listTraces({ limit: 6 }), listFallback<TraceSummary>()),
-    safeRead("owner_clients", () => listOwnerIssuedClients(), listFallback<OwnerIssuedClient>()),
+    safeRead("owner_clients", () => clientsRead, listFallback<OwnerIssuedClient>()),
     safeRead("apps", async () => (await loadApps(undefined, { appAccess, approvals })).apps, [] as ProjectedApp[]),
+    loadFullAccess(undefined, clientsRead),
   ]);
   return {
+    // The rows Apps lists under Full access, by the same rules; a check that did not finish gives no number.
+    fullAccessCount: full.incomplete || projectedApps.issue !== null ? null : groupFullAccess(full.apps, projectedApps.value).rows.length,
     appRegistrations: grants.value.data,
     grantsFailed: grants.issue !== null || projectedApps.issue !== null,
     grantsHaveMore: grants.value.has_more,
@@ -281,7 +287,7 @@ async function HomeSummaryRegion({ read, deploymentHref, reloadHref }: {
 }
 
 function HomePending() {
-  return <ListPage id="home-pending" title={productPageNames.today}>
+  return <ListPage id="home-pending" title={productPageNames.home}>
     <BoundedLoading>
       <p className="rr-g-second" role="status">Checking today’s overview…</p>
       <div className="rr-g-split">
@@ -353,7 +359,7 @@ async function HomeSignInHelpNotice() {
 }
 
 /**
- * The Server checks headline, read only when Home's empty state would say
+ * The Troubleshooting headline, read only when Home's empty state would say
  * nothing needs the person. A failed diagnostics read is unknown, not ready:
  * the caller leaves the headline null and Home uses the checking words.
  */
@@ -386,7 +392,7 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
     inputs = { ...inputs, apps: { status: "read", reads: await appsRead } };
     data = buildHomeViewModel({ ...inputs, language, zone, offset, clock });
   }
-  // Decided from what is known at first paint: with a data source Home is Today, whether or not apps have been read.
+  // Decided from what is known at first paint: with a data source Home is the page below, whether or not apps have been read.
   const setup = !skipped && needsHomeSetup({
     noSources: data.firstRun || data.noSources,
     known: !data.dataSourceError && data.appsState !== "failed" && !data.summaryError,

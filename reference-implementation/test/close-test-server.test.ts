@@ -61,6 +61,7 @@ test("closeTestServer stops workers, awaits teardown, and is idempotent", async 
         workerStops += 1;
         clearInterval(timer);
       },
+      tellAboutCrashes: async () => undefined,
     },
   });
 

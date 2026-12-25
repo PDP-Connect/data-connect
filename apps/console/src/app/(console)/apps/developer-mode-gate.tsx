@@ -6,11 +6,12 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { ListPage } from "../components/page-kinds.tsx";
+import { DEVELOPMENT_SOURCES_SWITCH } from "../lib/early-feature-flags.ts";
 import { useDevelopmentSources } from "../lib/early-features-context.tsx";
 
 /** The switch that opens developer pages, in Early features. */
-export const DEVELOPER_SWITCH_LABEL = "Data sources still in development";
-export const DEVELOPER_SWITCH_HREF = "/settings#early-feature-development-sources";
+export const DEVELOPER_SWITCH_LABEL = DEVELOPMENT_SOURCES_SWITCH.label;
+export const DEVELOPER_SWITCH_HREF = `/settings#${DEVELOPMENT_SOURCES_SWITCH.id}`;
 
 export function DeveloperModeGate({ children, title }: { children: ReactNode; title?: string }) {
   const enabled = useDevelopmentSources();
@@ -32,7 +33,7 @@ export function DeveloperModeAccessTools() {
   return (
     <nav aria-label="Developer tools" className="rr-g-developer-tools">
       <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/apps/grant-packages">Packages</Link>
-      <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/apps/request">Developer request tool</Link>
+      <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/apps/request">Test an access request</Link>
     </nav>
   );
 }

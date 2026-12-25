@@ -220,7 +220,7 @@ const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;
 async function authedFetch(
   path: string,
   params?: Record<string, string | string[] | number | undefined | null>,
-  options: { browsePlacement?: boolean; browseText?: boolean; redirect?: RequestRedirect; signal?: AbortSignal } = {}
+  options: { browsePlacement?: boolean; browseText?: boolean; redirect?: RequestRedirect; signal?: AbortSignal; skipFreshness?: boolean } = {}
 ) {
   // DAL gate. Memoized via React.cache, so fanned-out sibling fetches verify
   // exactly once per render — see ./verify-session.ts.
@@ -244,6 +244,7 @@ async function authedFetch(
         Authorization: `Bearer ${token}`,
         ...(options.browseText && { "x-dc-browse-text": "1" }),
         ...(options.browsePlacement && { "x-dc-browse-placement": "1" }),
+        ...(options.skipFreshness && { "x-dc-skip-freshness": "1" }),
       },
       ...(options.redirect ? { redirect: options.redirect } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
@@ -284,6 +285,7 @@ export async function listStreams(connectorId: string, opts: ConnectionReadOptio
   return body.data ?? [];
 }
 
+/** A stream's metadata without `freshness`, which no page shows and which is slow to work out on a long history. */
 export async function getStreamMetadata(
   connectorId: string,
   stream: string,
@@ -293,7 +295,7 @@ export async function getStreamMetadata(
     connection_id: opts.connectionId,
     connector_id: connectorId,
     connector_instance_id: opts.connectionId ? undefined : opts.connectorInstanceId,
-  }, opts.signal ? { signal: opts.signal } : {})) as StreamMetadata;
+  }, { skipFreshness: true, ...(opts.signal && { signal: opts.signal }) })) as StreamMetadata;
 }
 
 export async function queryRecords(

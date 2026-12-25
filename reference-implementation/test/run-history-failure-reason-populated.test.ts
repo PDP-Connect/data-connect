@@ -32,13 +32,13 @@ import test from "node:test";
 
 import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts";
 import {
-  createRunExecutor,
   type RunExecutorDeps,
   type RunExecutorRuntimeState,
 } from "../runtime/scheduler/run-executor.ts";
 import type { ConnectorSchedule, RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { RunConfigBlockedError } from "../server/connector-run-config.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { recordedLaunch } from "./helpers/recorded-launch.ts";
 import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
 const CONNECTOR_ID = "https://registry.pdpp.org/connectors/failure-reason-populated";
@@ -85,7 +85,7 @@ function freshRuntime(): RunExecutorRuntimeState {
 }
 
 function makeHarness(runtime: RunExecutorRuntimeState, runConnectorImpl?: RunExecutorDeps["runConnectorImpl"]): {
-  launchRun: ReturnType<typeof createRunExecutor>["launchRun"];
+  launchRun: ReturnType<typeof recordedLaunch>;
 } {
   const deps: RunExecutorDeps = {
     admitLaunch: bundledLaunchAdmission,
@@ -96,9 +96,6 @@ function makeHarness(runtime: RunExecutorRuntimeState, runConnectorImpl?: RunExe
     }),
     getState: async () => null,
     isManagedConnector: () => false,
-    markNeedsHuman: () => {
-      // Out of scope for this oracle.
-    },
     maxRunWallClockMs: 0,
     onInteraction: async () => ({ status: "cancelled" }),
     onRunComplete: () => {
@@ -123,7 +120,7 @@ function makeHarness(runtime: RunExecutorRuntimeState, runConnectorImpl?: RunExe
       // Out of scope for this oracle.
     },
   };
-  return { launchRun: createRunExecutor(deps).launchRun };
+  return { launchRun: recordedLaunch(deps) };
 }
 
 function schedule(connectorPath: string): ConnectorSchedule {

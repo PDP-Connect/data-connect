@@ -74,7 +74,7 @@ import {
 } from "./connection-id-request.ts";
 import {
   AmbiguousConnectionError,
-  listActiveBindingsForGrant,
+  listReadableConnections,
   projectBindingForWire,
   resolveRecordIdentityForBinding,
   resolveRequestBindings,
@@ -170,6 +170,7 @@ import {
   assertReadableStringField,
   buildWindowEnvelope,
   classifyFieldType,
+  countChars,
   fieldWindowError,
   normalizeWindowSelector,
   sqliteFieldJsonPath,
@@ -319,7 +320,7 @@ interface VersionAllocationRow {
 type DurableIngestOutcome =
   | { kind: "noop" }
   | { kind: "conflict" }
-  | { kind: "changed"; op: "delete" | "upsert"; selfHeal: boolean; version: number };
+  | { kind: "changed"; op: "delete" | "upsert"; previousJson: string | null; selfHeal: boolean; version: number };
 interface RecordIngestOutcome {
   accepted: boolean;
   changed: boolean;
@@ -689,6 +690,8 @@ interface ReadRequestBinding {
 interface SyncStateOptions {
   allowedStreams?: Iterable<string> | null;
   grantId?: string | null;
+  /** Whose connection it is; a write that moves its start date back needs it. */
+  person?: PersonScope;
 }
 interface StreamVisibleRow {
   emitted_at: string;
@@ -747,11 +750,16 @@ interface IndexWorkWaiter {
   settled: boolean;
   timer: NodeJS.Timeout;
 }
-interface ClientEventChange {
+export interface ClientEventChange {
   connectionId: string;
   connectorId: string;
   connectorInstanceId: string;
+  /** The record after the change; null for a delete. */
+  data: RecordData | null;
   emittedAt: string;
+  /** The live record before the change; null when there was none. */
+  previousData: RecordData | null;
+  recordKey: string;
   stream: string;
   version: number | null;
 }
@@ -828,6 +836,15 @@ function parseStoredRecordData(recordJson: string): RecordData {
     throw new Error("[records] stored record_json must contain an object");
   }
   return parsed;
+}
+
+/** For the change notice after a committed write: unreadable stored JSON must not turn that write into an error. */
+function previousRecordData(recordJson: string | null): RecordData | null {
+  try {
+    return recordJson === null ? null : parseStoredRecordData(recordJson);
+  } catch {
+    return null;
+  }
 }
 
 function asSqliteBindValue(value: unknown): BindValue {
@@ -2242,9 +2259,12 @@ async function ingestPostgresRecord(
 ): Promise<RecordIngestOutcome> {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  const outcome = toRecordIngestOutcome(
-    await postgresIngestRecord(storageTarget, toPostgresRecordInput(record), toPostgresIngestOptions(options))
+  const stored = await postgresIngestRecord(
+    storageTarget,
+    toPostgresRecordInput(record),
+    toPostgresIngestOptions(options)
   );
+  const outcome = toRecordIngestOutcome(stored);
   if (isChangedRecordIngestOutcome(outcome)) {
     const { stream } = record;
     // The write's size delta, or the mark that says it is missing, committed with the record.
@@ -2268,7 +2288,10 @@ async function ingestPostgresRecord(
       connectionId: connectorInstanceId,
       connectorId,
       connectorInstanceId,
+      data: record.op !== "delete" && isRecordData(record.data) ? record.data : null,
       emittedAt: record.emitted_at ?? nowIso(),
+      previousData: stored.previousData ?? null,
+      recordKey: encodeKey(record.key),
       stream,
       version: outcome.version ?? null,
     });
@@ -2600,7 +2623,13 @@ async function ingestSqliteRecord(
     });
 
     crashPoint("ingest:before-commit");
-    return finishDurableOutcome({ kind: "changed", op, selfHeal, version: nextVersion });
+    return finishDurableOutcome({
+      kind: "changed",
+      op,
+      previousJson: current && !current.deleted ? current.record_json : null,
+      selfHeal,
+      version: nextVersion,
+    });
   });
   crashPoint("ingest:after-commit-before-ack");
 
@@ -2639,7 +2668,10 @@ async function ingestSqliteRecord(
     connectionId: connectorInstanceId,
     connectorId,
     connectorInstanceId,
+    data: op !== "delete" && isRecordData(data) ? data : null,
     emittedAt: effectiveEmittedAt,
+    previousData: previousRecordData(outcome.previousJson),
+    recordKey,
     stream,
     version: outcome.version,
   });
@@ -3048,52 +3080,16 @@ async function maintainRecordIndexesWithinPermit(
         assertCurrentStorageGeneration(generation);
         // Match repair's instance -> publication -> derived DML order, including deletes.
         await lockConnectorManifestPublication(client, connectorId);
-        // Reuse the existing locked read to capture an exact next prefix.
-        // The ordered lane can publish that prefix even if later, distinct
-        // canonical records committed already; startup still sees their debt.
-        const current = await client.query<{
-          version: string;
-          deleted: boolean;
-          verifiedVersion: string | null;
-          verifiedDirtyRevision: string | null;
-          scopeVersion: string | null;
-          scopeDirtyRevision: string | null;
-        }>(
-          `SELECT r.version::text AS version, r.deleted, carry.*
-             FROM records r
-             LEFT JOIN LATERAL (
-               SELECT r.version::text AS "verifiedVersion",
-                      (m.verified_dirty_revision + 1)::text AS "verifiedDirtyRevision",
-                      v.max_version::text AS "scopeVersion", d.revision::text AS "scopeDirtyRevision"
-                 FROM semantic_search_meta m
-                 JOIN version_counter v USING (connector_instance_id, stream)
-                 JOIN search_index_dirty d USING (connector_instance_id, stream)
-                WHERE $4::boolean AND m.connector_instance_id = r.connector_instance_id AND m.stream = r.stream
-                  AND m.verified_through_version = r.version - 1
-                  AND m.verified_dirty_revision >= 0 AND m.verified_dirty_revision < d.revision
-                  AND v.max_version >= r.version AND d.needs_full_check = 0
-                  AND d.revision - m.verified_dirty_revision = v.max_version - m.verified_through_version
-                  AND NOT EXISTS (SELECT 1 FROM semantic_search_backfill_progress s
-                                  WHERE s.connector_instance_id = r.connector_instance_id AND s.stream = r.stream)
-                FOR UPDATE OF m
-             ) carry ON TRUE
-            WHERE r.connector_instance_id = $1 AND r.stream = $2 AND r.record_key = $3
-            FOR UPDATE OF r`,
-          [connectorInstanceId, stream, recordKey, op !== "delete" && !!computedSemantic && Number.isSafeInteger(expectedVersion)]
+        const current = await client.query<{ version: string; deleted: boolean }>(
+          `SELECT version::text AS version, deleted FROM records
+            WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3
+            FOR UPDATE`,
+          [connectorInstanceId, stream, recordKey]
         );
         const selected = current.rows[0];
         if (!isRecordStillCurrent(selected, expectedVersion, op)) {
           return;
         }
-        const startupProof = selected?.verifiedVersion === String(expectedVersion) &&
-          selected.verifiedDirtyRevision !== null && selected.scopeVersion !== null && selected.scopeDirtyRevision !== null
-          ? {
-              verifiedVersion: selected.verifiedVersion,
-              verifiedDirtyRevision: selected.verifiedDirtyRevision,
-              scopeVersion: selected.scopeVersion,
-              scopeDirtyRevision: selected.scopeDirtyRevision,
-            }
-          : undefined;
         if (op === "delete") {
           await lexicalModule.applyLexicalDeleteWithClient(client, { connectorInstanceId, recordKey, stream });
           await semanticModule.applySemanticDeleteWithClient(client, { connectorInstanceId, recordKey, stream });
@@ -3115,7 +3111,6 @@ async function maintainRecordIndexesWithinPermit(
             connectorInstanceId,
             recordKey,
             stream,
-            startupProof,
           });
         }
       },
@@ -3410,17 +3405,21 @@ function zonedOffsetSuffix(epochMs: number, timeZone: string, parts = zonedParts
   return `${sign}${pad2(Math.floor(abs / 60))}:${pad2(abs % 60)}`;
 }
 
+const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
 /**
  * Calendar-truncate the instant `value` to the start of its `granularity`
- * bucket in `timeZone`, returning a stable ISO key string. Returns `null`
+ * bucket in `requestedZone`, returning a stable ISO key string. Returns `null`
  * when the value is null or unparseable so the caller can route it to the
- * single null bucket.
+ * single null bucket. A plain date is a calendar day, not an instant, so no
+ * zone moves it: it is read in UTC, the zone it is parsed in.
  */
-export function bucketStartForGranularity(value: unknown, granularity: string, timeZone: string): string | null {
+export function bucketStartForGranularity(value: unknown, granularity: string, requestedZone: string): string | null {
   const epochMs = parseDateValue(value);
   if (epochMs === null) {
     return null;
   }
+  const timeZone = CALENDAR_DAY.test(String(value).trim()) ? "UTC" : requestedZone;
   const local = zonedParts(epochMs, timeZone);
   const { year, month, day, hour, minute, second } = local;
   const offsetSuffix = () => zonedOffsetSuffix(epochMs, timeZone, local);
@@ -5785,9 +5784,45 @@ export function listRowsForAggregation(connectorInstanceId: string, stream: stri
   return backend.listRowsForAggregation({ connectorInstanceId, stream });
 }
 
+/** Given when the caller merges several connections: the part keeps every group and leaves the currency check to the caller. */
+interface AggregatePart {
+  currencies: Set<string>;
+}
+
+/** The field with each record's currency, or null when the amounts have none or all have the same declared one. */
+function currencyFieldOf(fieldSchema: JsonSchema | null): string | null {
+  const money = (fieldSchema?.x_pdpp_money ?? {}) as { currency?: unknown; currency_field?: unknown };
+  const currency = fieldSchema?.x_pdpp_currency ?? money.currency;
+  const currencyField = fieldSchema?.x_pdpp_currency_field ?? money.currency_field;
+  return typeof currency !== "string" && typeof currencyField === "string" ? currencyField : null;
+}
+
+/** 100 dollars and 100 yen have no sum, and neither is the larger: refuse one answer over amounts in several currencies. */
+function rejectMixedCurrencies(
+  currencies: ReadonlySet<string>,
+  metric: string,
+  fieldSchema: JsonSchema | null,
+  streamGrant: StreamGrant | undefined
+): void {
+  if (currencies.size < 2) {
+    return;
+  }
+  const currencyField = currencyFieldOf(fieldSchema);
+  // An app that may not read the currency field is told nothing about it, not even that currencies are the reason.
+  if (!currencyField || (streamGrant?.fields && !streamGrant.fields.includes(currencyField))) {
+    throw invalidQueryError(`${metric} is not available for these records: their values cannot be combined`);
+  }
+  const codes = [...currencies].sort();
+  throw invalidQueryError(
+    `${metric} is not available: the matching records are in more than one currency (${codes.join(", ")}). ` +
+      `Ask for one currency at a time with a filter on '${currencyField}'`
+  );
+}
+
 interface LocalAggregateAccumulator {
   bestComparable: number | string | null;
   bestValue: unknown;
+  currencies: Set<string>;
   distinctValues: Set<string>;
   groups: Map<string, AggregateGroup>;
   sum: number;
@@ -5840,6 +5875,11 @@ function accumulateAggregateRow(
     return;
   }
   const comparable = coerceComparableValue(value, fieldSchema);
+  const currencyField = comparable === null ? null : currencyFieldOf(fieldSchema);
+  const currency = currencyField ? rawData[currencyField] : null;
+  if (typeof currency === "string" && currency.trim()) {
+    acc.currencies.add(currency.trim().toUpperCase());
+  }
   if (request.metric === "sum") {
     if (typeof comparable === "number" && Number.isFinite(comparable)) {
       acc.sum += comparable;
@@ -5860,7 +5900,8 @@ function accumulateAggregateRow(
 function applyAggregateGrouping(
   response: AggregateResponse,
   request: ReturnType<typeof normalizeAggregateRequest>,
-  acc: LocalAggregateAccumulator
+  acc: LocalAggregateAccumulator,
+  part: AggregatePart | null
 ): boolean {
   const isScalarGroup = Boolean(request.groupBy);
   const groups = isScalarGroup ? acc.groups : acc.timeBuckets;
@@ -5871,8 +5912,13 @@ function applyAggregateGrouping(
     return false;
   }
   const sorted = [...groups.values()].sort((left, right) => compareMergedBuckets(left, right, isScalarGroup));
-  response.groups = sorted.slice(0, request.limit);
   response.limit = request.limit;
+  if (part) {
+    // A group outside this connection's top can be in the top of all connections together.
+    response.groups = sorted;
+    return true;
+  }
+  response.groups = sorted.slice(0, request.limit);
   response.other_count = sorted.slice(request.limit).reduce((total, group) => total + group.count, 0);
   return true;
 }
@@ -5903,7 +5949,8 @@ export async function aggregateRecords(
   stream: string,
   grant: ReadGrant,
   requestParams: RequestParams = {},
-  manifest: ReadManifest | null = null
+  manifest: ReadManifest | null = null,
+  part: AggregatePart | null = null
 ) {
   assertManifestReadAuthority(manifest?.streams ? { streams: manifest.streams } : null, stream, { actor: "internal" });
   const connectorId = connectorIdForStorageTarget(storageTarget);
@@ -5930,6 +5977,7 @@ export async function aggregateRecords(
   const acc: LocalAggregateAccumulator = {
     bestComparable: null,
     bestValue: null,
+    currencies: part?.currencies ?? new Set<string>(),
     distinctValues: new Set<string>(),
     groups: new Map<string, AggregateGroup>(),
     sum: 0,
@@ -5952,6 +6000,9 @@ export async function aggregateRecords(
 
     accumulateAggregateRow(acc, rawData, aggregateRequest, aggregateFieldSchema);
   }
+  if (!part) {
+    rejectMixedCurrencies(acc.currencies, aggregateRequest.metric, aggregateFieldSchema, streamGrant);
+  }
 
   const response: AggregateResponse = {
     // The in-process floor is exact; only a future accelerated estimator
@@ -5970,7 +6021,7 @@ export async function aggregateRecords(
     time_zone: aggregateRequest.timeZone,
   };
 
-  if (!applyAggregateGrouping(response, aggregateRequest, acc)) {
+  if (!applyAggregateGrouping(response, aggregateRequest, acc, part)) {
     response.value = aggregateScalarValue(aggregateRequest, acc);
   }
 
@@ -6235,7 +6286,7 @@ export async function getRecordFieldWindow(
 
   const window = buildWindowEnvelope({
     limit: selector.limit,
-    matchEndChars: selector.mode === "query" && matchStart !== null ? matchStart + selector.query.length : null,
+    matchEndChars: selector.mode === "query" && matchStart !== null ? matchStart + countChars(selector.query) : null,
     matchStartChars: matchStart,
     offset: windowOffset,
     text: row.window_text ?? "",
@@ -8685,15 +8736,18 @@ export async function aggregateRecordsAcrossBindings(
     isTimeBucket,
     metric: String(metric),
   };
+  const part: AggregatePart = { currencies: new Set<string>() };
   const results = await mapWithConcurrency(
     bindings,
     fanInReadConcurrency(opts),
     (binding) => {
       const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
-      return aggregateRecords(target, stream, grant, perBindingParams, manifest);
+      return aggregateRecords(target, stream, grant, perBindingParams, manifest, part);
     },
     fanInMapOptions(opts)
   );
+  const streamGrant = grant.streams.find((entry) => entry.name === stream);
+  rejectMixedCurrencies(part.currencies, foldContext.metric, aggregateFieldSchema, streamGrant);
 
   for (const result of results) {
     foldBindingAggregate(acc, result, foldContext);
@@ -8738,14 +8792,11 @@ function buildAggregateResponse(
     time_zone: responseShape.time_zone,
   };
   if (isScalarGroup || isTimeBucket) {
-    const groupedResponse: AggregateResponse = {
-      ...response,
-      groups: [...mergedBuckets.values()]
-        .sort((left, right) => compareMergedBuckets(left, right, isScalarGroup))
-        .slice(0, mergedLimit ?? undefined),
-    };
+    const sorted = [...mergedBuckets.values()].sort((left, right) => compareMergedBuckets(left, right, isScalarGroup));
+    const groupedResponse: AggregateResponse = { ...response, groups: sorted.slice(0, mergedLimit ?? undefined) };
     if (mergedLimit !== null) {
       groupedResponse.limit = mergedLimit;
+      groupedResponse.other_count = sorted.slice(mergedLimit).reduce((total, group) => total + group.count, 0);
     }
     if (meta && Object.keys(meta).length) {
       groupedResponse.meta = meta;
@@ -9024,8 +9075,8 @@ export async function resolveReadRequestBindings({
   const connectorInstanceIdHint = storageBinding?.connector_instance_id || null;
   const streamGrant = streamName ? (grant?.streams?.find((s) => s.name === streamName) ?? null) : null;
   const authorizedInstanceIds = ownerRead
-    ? (await listActiveBindingsForGrant({ connectorId, ownerSubjectId })).map(
-        (binding) => binding.connectorInstanceId
+    ? (connectorId ? await listReadableConnections(person, connectorId) : []).map(
+        (connection) => connection.connectorInstanceId
       )
     : streamName
       ? (streamGrant?.instance_ids ?? [])
@@ -9071,9 +9122,9 @@ export async function putSyncState(
 ) {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  const { grantId = null, allowedStreams = null } = opts;
+  const { grantId = null, allowedStreams = null, person } = opts;
   const store = getDefaultConnectorStateStore();
-  await store.putState({ connectorId, connectorInstanceId, grantId }, stateMap);
+  await store.putState({ connectorId, connectorInstanceId, grantId, ...(person ? { person } : {}) }, stateMap);
   return store.getState({ connectorId, connectorInstanceId, grantId }, { allowedStreams });
 }
 

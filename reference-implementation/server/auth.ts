@@ -124,6 +124,7 @@ import { getOwnerSessionStore } from "./stores/owner-session-store.ts";
 import { CONNECTOR_RUNTIME_OWNER_CLIENT_ID, CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
 import { connectionEvidenceLagsPostgres, connectionEvidenceLagsSqlite } from "./evidence-generation-lag.ts";
 import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
+import { lexicalIndexFingerprint } from "./search-words.ts";
 import { getSemanticBackend, semanticStreamsBehindBackend } from "./search-semantic.ts";
 import {
   lockOwnerPasswordVerifierRevision,
@@ -147,7 +148,7 @@ import {
   ConnectorInstanceResolutionError,
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
-  makeDefaultAccountConnectorInstanceId,
+  DEFAULT_ACCOUNT_BINDING_KEY,
   resolveOwnerConnectorInstanceNamespace,
 } from "./stores/connector-instance-store.ts";
 import {
@@ -2714,7 +2715,11 @@ async function resolveEligibleInstanceIdsForApproval(
     ? isConfiguredStorageFulfillment(storageBinding)
     : isConfiguredFulfillment(sourceBinding, storageBinding);
   const configuredDefaultInstanceId = configuredFulfillment
-    ? makeDefaultAccountConnectorInstanceId(subjectId, storageBinding.connector_id)
+    ? await connectorInstanceStore.undeletedAccountId({
+        ...DEFAULT_ACCOUNT_BINDING_KEY,
+        connectorId: storageBinding.connector_id,
+        ownerSubjectId: subjectId,
+      })
     : null;
   const explicitIds = Array.from(new Set(streams.flatMap((stream) => stream.instance_ids ?? [])));
   const explicitBindings = await Promise.all(
@@ -4518,7 +4523,7 @@ function derivedInputsByStream(manifest: unknown): Map<string, DerivedInputs> {
       columns: JSON.stringify([entry.cursor_field ?? null, entry.consent_time_field ?? null, entry.primary_key ?? null]),
       search: JSON.stringify([fingerprintSearchFields(lexical), fingerprintSearchFields(semantic)]),
       searchDeclared: lexical.length > 0 || semantic.length > 0,
-      lexicalFingerprint: lexical.length > 0 ? fingerprintSearchFields(lexical) : null,
+      lexicalFingerprint: lexical.length > 0 ? lexicalIndexFingerprint(lexical) : null,
       semanticFingerprint: semantic.length > 0 ? fingerprintSearchFields(semantic) : null,
     });
   }
@@ -5053,7 +5058,13 @@ export async function getPersonalPendingConsent(
     )`;
   const unboundMode = allowUnbound === "single-person" ? 2 : Number(allowUnbound);
   const native = resolveConfiguredNativeStorageBinding();
-  const nativeConnectionId = native ? makeDefaultAccountConnectorInstanceId(subjectId, native.connector_id) : null;
+  const nativeConnectionId = native
+    ? await activeAccountStore().undeletedAccountId({
+        ...DEFAULT_ACCOUNT_BINDING_KEY,
+        connectorId: native.connector_id,
+        ownerSubjectId: subjectId,
+      })
+    : null;
   if (postgres) {
     return await pgOne<PendingConsentRow>(sql.replace("SELECT pending.*", "SELECT pending.*, pending.params_json::text, pending.approval_review_json::text"),
       [value, subjectId, nativeConnectionId, unboundMode, Number(surface !== "waiting"), Number(surface !== "decline")]
@@ -5916,24 +5927,29 @@ function requireNumericObjectKeys(input: Record<string, unknown>, param: string)
 }
 
 interface ReviewedInstanceCheck {
+  /** The configured account may be approved before its first run gives it a row, but not after it was deleted. */
   allowConfiguredFulfillmentDefault: boolean;
   connectorId: string;
   connectorInstanceId: string;
   subjectId: string;
 }
 
-function reviewedInstanceChecksForGrant(input: {
+async function reviewedInstanceChecksForGrant(input: {
   acceptedRevisionFulfillment?: boolean;
   resolvedStreams: ResolvedGrantStream[];
   sourceBinding: SourceBinding;
   storageBinding: StorageBinding;
   subjectId: string;
-}): ReviewedInstanceCheck[] {
+}): Promise<ReviewedInstanceCheck[]> {
   const configuredFulfillment = input.acceptedRevisionFulfillment
     ? isConfiguredStorageFulfillment(input.storageBinding)
     : isConfiguredFulfillment(input.sourceBinding, input.storageBinding);
   const configuredDefaultInstanceId = configuredFulfillment
-    ? makeDefaultAccountConnectorInstanceId(input.subjectId, input.storageBinding.connector_id)
+    ? await activeAccountStore().undeletedAccountId({
+        ...DEFAULT_ACCOUNT_BINDING_KEY,
+        connectorId: input.storageBinding.connector_id,
+        ownerSubjectId: input.subjectId,
+      })
     : null;
   const seen = new Set<string>();
   const checks: ReviewedInstanceCheck[] = [];
@@ -5990,7 +6006,10 @@ function requireSqliteReviewedInstancesActive(checks: ReviewedInstanceCheck[]): 
       check.subjectId,
     ]);
     if (!row) {
-      if (check.allowConfiguredFulfillmentDefault) {
+      const deleted = getDb()
+        .prepare("SELECT 1 FROM connector_instance_tombstones WHERE connector_instance_id = ? AND owner_subject_id = ?")
+        .get(check.connectorInstanceId, check.subjectId);
+      if (check.allowConfiguredFulfillmentDefault && !deleted) {
         continue;
       }
       throw reviewedInstanceChangedError(check.connectorInstanceId);
@@ -6015,7 +6034,12 @@ async function requirePostgresReviewedInstancesActive(
       [check.connectorInstanceId, check.connectorId, check.subjectId]
     );
     if (result.rowCount !== 1) {
-      if (check.allowConfiguredFulfillmentDefault) {
+      // A statement of its own, after the one above waited for a deletion under way: only then does it see the mark.
+      const deleted = await client.query(
+        "SELECT 1 FROM connector_instance_tombstones WHERE connector_instance_id = $1 AND owner_subject_id = $2",
+        [check.connectorInstanceId, check.subjectId]
+      );
+      if (check.allowConfiguredFulfillmentDefault && deleted.rowCount === 0) {
         continue;
       }
       throw reviewedInstanceChangedError(check.connectorInstanceId);
@@ -10166,6 +10190,22 @@ async function persistApprovedBatchRowsAtomically(input: {
   // One reliance decision accepted the identity for the whole batch, so every child
   // grant in it records the same signal.
   const trustSignalJson = serializeTrustSignal(input.trustSignal);
+  // Which accounts to check is settled before the transaction; whether each is still active is read inside it.
+  const reviewedInstanceChecks = (
+    await Promise.all(
+      input.resolvedEntries.map((entry) =>
+        reviewedInstanceChecksForGrant({
+          acceptedRevisionFulfillment: Boolean(
+            readRetainedSourceDeclarationSnapshot(entry.slice).accepted_revision_reference
+          ),
+          resolvedStreams: entry.resolvedStreams,
+          sourceBinding: entry.slice.source_binding as SourceBinding,
+          storageBinding: entry.storageBinding,
+          subjectId: input.subjectId,
+        })
+      )
+    )
+  ).flat();
   if (isPostgresStorageBackend()) {
     return await withPostgresTransaction(async (client) => {
       await requirePersonMayApprovePostgres(client, input.subjectId);
@@ -10188,20 +10228,7 @@ async function persistApprovedBatchRowsAtomically(input: {
         parentPackageId: input.parentPackageId,
         subjectId: input.subjectId,
       });
-      await requirePostgresReviewedInstancesActive(
-        client,
-        input.resolvedEntries.flatMap((entry) =>
-          reviewedInstanceChecksForGrant({
-            acceptedRevisionFulfillment: Boolean(
-              readRetainedSourceDeclarationSnapshot(entry.slice).accepted_revision_reference
-            ),
-            resolvedStreams: entry.resolvedStreams,
-            sourceBinding: entry.slice.source_binding as SourceBinding,
-            storageBinding: entry.storageBinding,
-            subjectId: input.subjectId,
-          })
-        )
-      );
+      await requirePostgresReviewedInstancesActive(client, reviewedInstanceChecks);
       await client.query(
         `INSERT INTO grant_packages(
            package_id, subject_id, client_id, status, package_json,
@@ -10350,19 +10377,7 @@ async function persistApprovedBatchRowsAtomically(input: {
       parentPackageId: input.parentPackageId,
       subjectId: input.subjectId,
     });
-    requireSqliteReviewedInstancesActive(
-      input.resolvedEntries.flatMap((entry) =>
-        reviewedInstanceChecksForGrant({
-          acceptedRevisionFulfillment: Boolean(
-            readRetainedSourceDeclarationSnapshot(entry.slice).accepted_revision_reference
-          ),
-          resolvedStreams: entry.resolvedStreams,
-          sourceBinding: entry.slice.source_binding as SourceBinding,
-          storageBinding: entry.storageBinding,
-          subjectId: input.subjectId,
-        })
-      )
-    );
+    requireSqliteReviewedInstancesActive(reviewedInstanceChecks);
     exec(referenceQueries.authGrantPackagesInsert, [
       input.packageId,
       input.subjectId,
@@ -11058,7 +11073,7 @@ export async function approveGrant(
     grantJson: JSON.stringify(grant),
     issuedAt,
     persistedStorageBinding,
-    reviewedInstanceChecks: reviewedInstanceChecksForGrant({
+    reviewedInstanceChecks: await reviewedInstanceChecksForGrant({
       acceptedRevisionFulfillment: Boolean(readRetainedSourceDeclarationSnapshot(request).accepted_revision_reference),
       resolvedStreams,
       sourceBinding,

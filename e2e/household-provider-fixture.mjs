@@ -261,8 +261,8 @@ function fixtureHandler(callbackUrl, attempts, codes, state) {
   }
 }
 
-/** Starts a test issuer for one explicitly registered callback. The caller owns close(). */
-export async function startHouseholdProviderFixture({ callbackUrl }) {
+/** Starts a test issuer for one explicitly registered callback. The caller owns close(). `port` 0 lets the system pick one. */
+export async function startHouseholdProviderFixture({ callbackUrl, port = 0 }) {
   assertLoopbackOnly()
   const callback = new URL(callbackUrl)
   if (
@@ -346,7 +346,7 @@ export async function startHouseholdProviderFixture({ callbackUrl }) {
         else json(res, 400, { error: "invalid_request" })
       })
     })
-    server.listen(0, loopback)
+    server.listen(port, loopback)
     await once(server, "listening")
     issuer = `https://${loopback}:${server.address().port}`
 

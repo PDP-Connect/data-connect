@@ -69,7 +69,6 @@ test("scheduled static-secret credential rejection suppresses repeated automatic
   const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-static-secret-repair-"));
   const { attemptsPath, connectorPath } = writeCountingConnector(tmpDir);
   const completedRuns: RunRecord[] = [];
-  const needsHuman = new Set();
   let resolveCalls = 0;
 
   const scheduler = createScheduler({
@@ -91,8 +90,11 @@ test("scheduled static-secret credential rejection suppresses repeated automatic
         ownerToken: "owner-token",
       },
     ],
-    isNeedsHuman: (_connectorId, instanceId) => needsHuman.has(instanceId),
-    markNeedsHuman: (_connectorId, instanceId) => needsHuman.add(instanceId),
+    // The key was rejected after the source was last read, so the first start still tries it.
+    getSourceHold: async () =>
+      resolveCalls === 0
+        ? { marked: false, start: "now" }
+        : { crashes: 0, reason: "key_missing", runId: null, start: "person" },
     onInteraction: async () => ({ status: "cancelled" }),
     onRunComplete: (record) => completedRuns.push(record),
     // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
@@ -112,7 +114,7 @@ test("scheduled static-secret credential rejection suppresses repeated automatic
     scheduler.stop();
 
     assert.deepEqual(readAttempts(attemptsPath), [], "connector must not spawn with a rejected stored credential");
-    assert.equal(resolveCalls, 1, "needs-human suppression must prevent repeated credential recovery attempts");
+    assert.equal(resolveCalls, 1, "a source without a usable key must not be tried again");
     const [firstRun] = completedRuns;
     assert.ok(firstRun, "expected at least one completed run");
     assert.equal(firstRun.status, "skipped");

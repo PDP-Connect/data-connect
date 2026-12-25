@@ -54,7 +54,8 @@ export async function listOwnerGrantsForEnding(scope: PersonScope): Promise<read
       purpose_code: text(grant.purpose_code),
       issued_at: row.issued_at,
       access_mode: row.access_mode,
-      read_state: lifecycle?.read_state ?? "unknown",
+      // A grant revoked before this server kept endings has none on record, but every read refuses it.
+      read_state: row.status === "revoked" && (lifecycle?.read_state ?? "unknown") === "unknown" ? "revoked" : lifecycle?.read_state ?? "unknown",
       ended_at: lifecycle?.ended_at ?? null,
       retention: maxDuration === null ? null : { max_duration: maxDuration, on_expiry: text(retention.on_expiry) },
       erasure: lifecycle?.erasure ?? null,

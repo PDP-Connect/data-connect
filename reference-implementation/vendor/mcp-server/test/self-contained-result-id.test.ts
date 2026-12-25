@@ -360,3 +360,44 @@ test("hits without a connection keep plain stream:record_id ids", async () => {
   await client.close();
   await server.close();
 });
+
+test("a record id with slashes, spaces or commas opens with the id that search shows", async () => {
+  const recordIds = ["octocat/hello-world", "prompts:my file, v2.md"];
+  const opened: string[] = [];
+  // biome-ignore lint/suspicious/useAwait: async required to satisfy the Promise<Response>-returning fetch/getJson contract this fixture implements; a synchronous return type is not assignable to the caller's injected dependency.
+  const fetch = async (urlInput: string | Request | URL) => {
+    const url = new URL(urlInput.toString());
+    if (url.pathname === "/v1/search") {
+      return jsonResponse({
+        object: "list",
+        hits: recordIds.map((id) => ({ stream: "starred", record_key: id, connection_id: "cin_aaa" })),
+      });
+    }
+    opened.push(`${url.pathname}?${url.searchParams}`);
+    return jsonResponse({ object: "record", stream: "starred", id: "x", data: { text: "opened" } });
+  };
+  const { client, server } = await connectClient(fetch);
+
+  const search = await client.callTool({ name: "search", arguments: { q: "hello" } });
+  const { results } = search.structuredContent as { results: Array<{ id: string; url: string }> };
+  assert.deepEqual(
+    results.map((result) => result.id),
+    recordIds.map((id) => `cin_aaa/starred:${id}`)
+  );
+  const text = firstText(search);
+  assert.ok(text.includes("1. id=cin_aaa/starred:octocat/hello-world "), text);
+  assert.ok(text.includes('2. id="cin_aaa/starred:prompts:my file, v2.md" '), text);
+
+  for (const { id } of results) {
+    // biome-ignore lint/performance/noAwaitInLoops: the recorded request order is part of the assertion.
+    const fetched = await client.callTool({ name: "fetch", arguments: { id } });
+    assert.equal(fetched.isError, undefined, firstText(fetched));
+  }
+  assert.deepEqual(
+    opened,
+    recordIds.map((id) => `/v1/streams/starred/records/${encodeURIComponent(id)}?connection_id=cin_aaa`)
+  );
+
+  await client.close();
+  await server.close();
+});

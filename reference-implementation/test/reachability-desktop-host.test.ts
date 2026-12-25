@@ -120,7 +120,7 @@ test("desktop host accepts the owned console port only with the current parent l
   assert.equal(await host.hostSettings!.read().then(value => value.target.known), false);
 });
 
-test("both supervised LAN pause reasons reach the host-settings read without becoming a saved preference", async (t) => {
+test("the supervised LAN pause reasons reach the host-settings read without becoming a saved preference", async (t) => {
   const root = await scratch();
   const dataDir = join(root, "unified");
   const leases = join(root, "run");
@@ -149,7 +149,7 @@ test("both supervised LAN pause reasons reach the host-settings read without bec
   }));
   const configPath = join(dataDir, "remote-access.json");
   let previousRevision: string | undefined;
-  for (const reason of ["no_network", "public_address"] as const) {
+  for (const reason of ["no_network", "public_address", "retired"] as const) {
     await writeFile(configPath, JSON.stringify({ posture: "my_devices_only", console_port: null }));
     process.env[reasonEnv] = reason;
     const host = await startDesktopReachability({
@@ -160,7 +160,8 @@ test("both supervised LAN pause reasons reach the host-settings read without bec
       const projected = projectHostSettings(await host.hostSettings!.read());
       assert.equal(projected.mode, "lan");
       assert.equal(projected.lanPaused, reason);
-      assert.deepEqual(await readPausedSameWifiAddress("http://127.0.0.1:12345/mcp", false, host.readPausedLanReason), reason);
+      assert.deepEqual(await readPausedSameWifiAddress("http://127.0.0.1:12345/mcp", false, host.readPausedLanReason),
+        reason === "retired" ? undefined : reason, "Connect treats a mode that is no longer offered as off");
       assert.notEqual(projected.revision, previousRevision);
       previousRevision = projected.revision;
       const saved = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;

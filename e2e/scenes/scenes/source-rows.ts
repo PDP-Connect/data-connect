@@ -80,7 +80,7 @@ export const sourceRowScenes = [
     "row-16-key-rejected",
     "Steam: the saved key stopped working",
     [ok, { run: "a", script: { messages: [failedDone("invalid_credentials", "Steam rejected the key")] }, via: "owner" }],
-    "Steam no longer accepts the saved key",
+    "Steam didn’t accept the key",
     "Steam"
   ),
   sourceRow(

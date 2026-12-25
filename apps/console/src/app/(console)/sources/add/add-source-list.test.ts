@@ -239,6 +239,14 @@ test("a search with no matches hides connected services and shows the empty mess
   assert.doesNotMatch(html, /data-testid="add-source-row-/);
 });
 
+test("a search for a hidden source says where to turn it on instead of saying nothing matches", () => {
+  const hidden = { ...model, rows: model.rows.map((row) => ({ ...row, accountCount: 0, hasKnownAccounts: false, publicTier: "preview" as const })) };
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: hidden, query: "amazon" }));
+  assert.match(html, /Matches for ‘amazon’ are hidden\. To see them, turn on “Data sources still in development” in/);
+  assert.match(html, /href="\/settings#early-feature-development-sources"[^>]*>Early features<\/a>\./);
+  assert.doesNotMatch(html, /No data sources match/);
+});
+
 test("service rows show method and existing account count with an explicit add action", () => {
   const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "" }));
   assert.match(html, />Sign in</);

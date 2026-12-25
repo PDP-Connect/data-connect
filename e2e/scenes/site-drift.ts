@@ -8,7 +8,7 @@ import sharp from "sharp"
 
 /** Existing single-page scenes capture the surfaces photographed for the site. */
 export const sitePages = {
-  "home-many-sources": "Today/Home",
+  "home-many-sources": "Home",
   "explore-member": "Explore",
   "sources-mixed-six": "Data sources",
 } as const
@@ -35,7 +35,7 @@ const sitePersonName = /^site-person--(\d\d-[a-z]+)--(phone|desktop)-(light|dark
 
 /** The twelve pictures the site shows, from scene site-person (see apps/site/notes/shots.md). */
 export const sitePictures = [
-  { page: "01-home", label: "Today" },
+  { page: "01-home", label: "Home" },
   { page: "02-sources", label: "Data sources" },
   { page: "03-explore", label: "Explore" },
 ] as const
@@ -112,7 +112,7 @@ export async function writeSiteBaseline(shotsDir: string, baselinePath: string):
 /**
  * Sanity rules for a fresh set of the twelve site pictures, before any of them is shown.
  * Row tests read the words beside each picture: a record row carries its own time, which
- * normalizeSiteWords marks <time> (the real baseline has 7 on Today and 28 on Explore, both
+ * normalizeSiteWords marks <time> (the real baseline has 7 on Home and 28 on Explore, both
  * sizes; Data sources names all nine sources even on a phone). Blank: the 48x96 signature
  * of a real picture has standard deviation 13.3-38.6 (measured on drift-baseline.json);
  * a flat picture is 0, so under 5 is blank with room on both sides.
@@ -137,7 +137,7 @@ export async function checkSiteShots(shotsDir: string): Promise<string[]> {
         try { raw = await readFile(join(shotsDir, `${name}.txt`), "utf8") } catch { errors.push(`${picture}: missing words file ${name}.txt`); continue }
         const words = normalizeSiteWords(raw)
         const times = words.join("\n").split("<time>").length - 1
-        if (page === "01-home" && times < 3) errors.push(`${picture}: Today shows ${times} record rows, expected at least 3`)
+        if (page === "01-home" && times < 3) errors.push(`${picture}: Home shows ${times} record rows, expected at least 3`)
         if (page === "03-explore" && times < 3) errors.push(`${picture}: Explore shows ${times} rows, expected at least 3`)
         if (page === "02-sources") {
           const named = siteSources.filter(source => words.some(line => line.includes(source)))
@@ -145,7 +145,7 @@ export async function checkSiteShots(shotsDir: string): Promise<string[]> {
         }
         if (page === "01-home") {
           const shown = [...raw.matchAll(/\b(?:1[0-2]|0?[1-9]):[0-5]\d\s?(?:AM|PM)\b/gi)].map(m => m[0].toLowerCase().replace(/\s+/g, ""))
-          if (shown.length >= 3 && new Set(shown).size === 1) errors.push(`${picture}: every Today record row carries the same added time (${shown[0]})`)
+          if (shown.length >= 3 && new Set(shown).size === 1) errors.push(`${picture}: every Home record row carries the same added time (${shown[0]})`)
         }
       }
     }

@@ -189,8 +189,9 @@ test("search is untouched: every stored fingerprint keeps the value the deployed
     assert.equal(fingerprints.fingerprintSearchFields(fields), expected, `${connector} ${name} ${kind}`);
   }
   assert.deepEqual(Object.keys(fingerprints).filter((name) => name !== "default"), ["fingerprintSearchFields"], "no second, content-aware fingerprint format exists");
+  // On PostgreSQL the word index adds how a text is split into words (search-words.ts). That says nothing about content fields either.
   const server = (file: string) => readFileSync(new URL(`../../../../reference-implementation/server/${file}`, import.meta.url), "utf8");
-  for (const file of ["search.ts", "search-semantic.ts", "auth.ts", "search-field-fingerprint.ts"]) {
+  for (const file of ["search.ts", "search-semantic.ts", "auth.ts", "search-field-fingerprint.ts", "search-words.ts"]) {
     assert.doesNotMatch(server(file), /browse-content|declaredRecordContentFields/, `${file} does not read content fields`);
   }
 });

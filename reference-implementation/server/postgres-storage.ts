@@ -1332,15 +1332,19 @@ export function postgresQuery<Row extends QueryResultRow = QueryResultRow>(sql: 
  * quarter of a second spent to run a statement that takes a millisecond. `SET LOCAL` needs a transaction, and a
  * bare `SET` would leak onto the next caller of the pooled connection, so this opens a short transaction around
  * the one statement, as `postgresQueryBounded` does.
+ *
+ * `timeoutMs`, when given, also bounds the statement; past it the call throws `PostgresStatementTimeoutError`. There
+ * is no default: some callers total a whole history and must finish.
  */
 export async function postgresQueryWithoutJit<Row extends QueryResultRow = QueryResultRow>(
   sql: string,
-  params: unknown[] = []
+  params: unknown[] = [],
+  timeoutMs?: number
 ): Promise<{ rowCount: number | null; rows: Row[] }> {
   const client = await getPostgresPool().connect();
   try {
     await client.query("BEGIN");
-    await client.query("SET LOCAL jit = off");
+    await client.query(`SET LOCAL jit = off${timeoutMs ? `; SET LOCAL statement_timeout = ${Math.max(1, Math.floor(timeoutMs))}` : ""}`);
     const result = await client.query<Row>(sql, params);
     await client.query("COMMIT");
     return { rowCount: result.rowCount, rows: result.rows };
@@ -1350,7 +1354,7 @@ export async function postgresQueryWithoutJit<Row extends QueryResultRow = Query
     } catch {
       // Rollback failure must not hide the original statement error.
     }
-    throw err;
+    throw asPostgresStatementTimeoutError(err) ?? err;
   } finally {
     client.release();
   }
@@ -4243,9 +4247,20 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         record_key TEXT NOT NULL,
         field TEXT NOT NULL,
         value TEXT NOT NULL,
-        document TSVECTOR GENERATED ALWAYS AS (to_tsvector('simple', value)) STORED,
+        document TSVECTOR,
         PRIMARY KEY(connector_instance_id, stream, record_key, field)
       );
+      -- The server writes the words (search-words.ts). On a table made before that, the column was
+      -- generated: dropping the expression changes the catalog only (no rewrite, values and indexes stay).
+      DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM pg_attribute
+           WHERE attrelid = 'lexical_search_index'::regclass AND attname = 'document' AND attgenerated <> ''
+        ) THEN
+          ALTER TABLE lexical_search_index ALTER COLUMN document DROP EXPRESSION;
+        END IF;
+      END $$;
       CREATE INDEX IF NOT EXISTS idx_pg_lexical_search_document
         ON lexical_search_index USING GIN(document);
 
@@ -4304,6 +4319,30 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
 
       ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS verified_through_version BIGINT;
       ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS verified_dirty_revision BIGINT;
+      -- The entries of every record up to this version are right for
+      -- indexed_identity (fields, model, storage). NULL: read all records again.
+      ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS indexed_through_version BIGINT;
+      ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS indexed_identity TEXT;
+      -- The full check (its queue revision) that the last full pass answered.
+      ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS full_check_revision BIGINT;
+
+      CREATE TABLE IF NOT EXISTS semantic_search_backfill_progress (
+        connector_id TEXT NOT NULL,
+        connector_instance_id TEXT NOT NULL,
+        stream TEXT NOT NULL,
+        fields_fingerprint TEXT NOT NULL,
+        model_id TEXT NOT NULL,
+        dimensions INTEGER NOT NULL,
+        distance_metric TEXT NOT NULL,
+        cursor_key TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(connector_instance_id, stream)
+      );
+      -- How far the pass is: records up to this version are done, and then
+      -- cursor_key says how far the removal of leftover entries is.
+      ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS indexed_through_version BIGINT;
+      ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS indexed_identity TEXT;
+      ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS full_check_revision BIGINT;
 
       -- Known canonical scope keys invalidate just their stream. Unknown or
       -- malformed spellings invalidate the whole instance, as full proof does.
@@ -4329,26 +4368,54 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       END;
       $$ LANGUAGE plpgsql IMMUTABLE STRICT;
 
-      CREATE OR REPLACE FUNCTION pdpp_invalidate_semantic_proof() RETURNS trigger AS $$
-      BEGIN
-        IF TG_OP = 'INSERT' THEN
-          UPDATE semantic_search_meta m SET verified_through_version = NULL, verified_dirty_revision = NULL
-           FROM (SELECT DISTINCT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream
-                   FROM semantic_new_rows) changed
-           WHERE m.connector_instance_id = changed.connector_instance_id AND (changed.stream IS NULL OR m.stream = changed.stream);
-        ELSIF TG_OP = 'UPDATE' THEN
-          UPDATE semantic_search_meta m SET verified_through_version = NULL, verified_dirty_revision = NULL
-           FROM (SELECT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream FROM semantic_new_rows
-                 UNION SELECT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream FROM semantic_old_rows) changed
-           WHERE m.connector_instance_id = changed.connector_instance_id AND (changed.stream IS NULL OR m.stream = changed.stream);
-        ELSIF TG_OP = 'DELETE' THEN
-          UPDATE semantic_search_meta m SET verified_through_version = NULL, verified_dirty_revision = NULL
-           FROM (SELECT DISTINCT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream
-                   FROM semantic_old_rows) changed
-           WHERE m.connector_instance_id = changed.connector_instance_id AND (changed.stream IS NULL OR m.stream = changed.stream);
-        ELSE
-          UPDATE semantic_search_meta SET verified_through_version = NULL, verified_dirty_revision = NULL;
+      -- An older server puts its own version of this function back, and that one
+      -- leaves the positions when something else changes entries. So after a way
+      -- back to such a server and forward again no position is trusted.
+      DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regprocedure('pdpp_invalidate_semantic_proof()')
+                     AND prosrc NOT LIKE '%indexed_through_version%') THEN
+          UPDATE semantic_search_meta SET indexed_through_version = NULL, indexed_identity = NULL
+           WHERE indexed_through_version IS NOT NULL;
+          UPDATE semantic_search_backfill_progress SET indexed_through_version = NULL
+           WHERE indexed_through_version IS NOT NULL;
         END IF;
+      END $$;
+
+      -- Entries changed by anything but the server's own index writers: saved
+      -- positions no longer hold, so the next pass reads all records again.
+      -- The server's writers say so with pdpp.semantic_index_writer.
+      CREATE OR REPLACE FUNCTION pdpp_invalidate_semantic_proof() RETURNS trigger AS $$
+      DECLARE
+        changed RECORD;
+      BEGIN
+        IF current_setting('pdpp.semantic_index_writer', true) = 'on' THEN
+          RETURN NULL;
+        END IF;
+        IF TG_OP = 'TRUNCATE' THEN
+          UPDATE semantic_search_meta
+             SET verified_through_version = NULL, verified_dirty_revision = NULL,
+                 indexed_through_version = NULL, indexed_identity = NULL;
+          UPDATE semantic_search_backfill_progress SET indexed_through_version = NULL;
+          RETURN NULL;
+        END IF;
+        FOR changed IN EXECUTE
+          'SELECT DISTINCT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream FROM ' ||
+          CASE TG_OP
+            WHEN 'INSERT' THEN 'semantic_new_rows'
+            WHEN 'DELETE' THEN 'semantic_old_rows'
+            ELSE '(SELECT connector_instance_id, scope_key FROM semantic_new_rows
+                   UNION SELECT connector_instance_id, scope_key FROM semantic_old_rows) both_rows'
+          END
+        LOOP
+          UPDATE semantic_search_meta m
+             SET verified_through_version = NULL, verified_dirty_revision = NULL,
+                 indexed_through_version = NULL, indexed_identity = NULL
+           WHERE m.connector_instance_id = changed.connector_instance_id
+             AND (changed.stream IS NULL OR m.stream = changed.stream);
+          UPDATE semantic_search_backfill_progress p SET indexed_through_version = NULL
+           WHERE p.connector_instance_id = changed.connector_instance_id
+             AND (changed.stream IS NULL OR p.stream = changed.stream);
+        END LOOP;
         RETURN NULL;
       END;
       $$ LANGUAGE plpgsql;
@@ -4372,19 +4439,6 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       INSERT INTO semantic_hnsw_index_build(build_key, state, updated_at)
       VALUES ('semantic_hnsw', 'pending', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
       ON CONFLICT (build_key) DO NOTHING;
-
-      CREATE TABLE IF NOT EXISTS semantic_search_backfill_progress (
-        connector_id TEXT NOT NULL,
-        connector_instance_id TEXT NOT NULL,
-        stream TEXT NOT NULL,
-        fields_fingerprint TEXT NOT NULL,
-        model_id TEXT NOT NULL,
-        dimensions INTEGER NOT NULL,
-        distance_metric TEXT NOT NULL,
-        cursor_key TEXT,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY(connector_instance_id, stream)
-      );
 
       -- Retained-size read model (reference-only, owner-facing).
       -- See openspec/changes/add-retained-size-read-model/ for spec delta.
@@ -4614,6 +4668,10 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         stream TEXT NOT NULL,
         dirty INTEGER NOT NULL DEFAULT 1,
         needs_full_check INTEGER NOT NULL DEFAULT 0,
+        -- Marks after the newest one that asked for a full check, so that one has the revision
+        -- (revision - marks_since_full_check). A server from before this column does not count its
+        -- marks: they read as newer full checks, never as ones already done.
+        marks_since_full_check BIGINT NOT NULL DEFAULT 0,
         marked_at TEXT NOT NULL,
         revision BIGINT NOT NULL DEFAULT 0,
         reconciled_at TEXT,
@@ -4646,6 +4704,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS next_attempt_at TEXT;
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0;
+      ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS marks_since_full_check BIGINT NOT NULL DEFAULT 0;
       DO $$ BEGIN
         IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'search_index_dirty' AND column_name = 'needs_full_check') THEN
           ALTER TABLE search_index_dirty ADD COLUMN needs_full_check INTEGER NOT NULL DEFAULT 0;
@@ -5088,6 +5147,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     await migratePostgresOwnerDeviceAuthWrongAttempts(client);
     await migratePostgresSemanticEmbeddingToVector(scope, client, log);
     await ensurePostgresLexicalScopedGinIndex(client, log);
+    await ensurePostgresLexicalScopeStatistics(client, log);
     await ensurePostgresAppHistoryTimeIndex(client, log);
     await ensurePostgresClientReadTimeIndex(client, log);
     await ensurePostgresRecordsCanonicalCountIndex(client, log);
@@ -8508,6 +8568,67 @@ async function ensurePostgresLexicalScopedGinIndex(
   log(`[PDPP] Lexical search migration: scoped GIN index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
 }
 
+const LEXICAL_SCOPE_STATISTICS_TARGET = 300;
+
+/**
+ * Tell PostgreSQL that connection, stream and field go together. It otherwise
+ * multiplies three separate estimates, expects a handful of rows in a scope
+ * that holds 100,000, and reads the whole scope through the primary key
+ * instead of asking the word index. Statistics exist only after an ANALYZE.
+ * One runs here once, for two minutes at most, and never stops the start; if it
+ * does not finish, autovacuum or the nightly VACUUM (ANALYZE) fills them in, and
+ * search works as before until then.
+ */
+export async function ensurePostgresLexicalScopeStatistics(
+  client: PoolClient,
+  log: StorageLog = NOOP_STORAGE_LOG
+): Promise<void> {
+  const existing = await client.query<{ target: number | null; filled: boolean }>(
+    `SELECT e.stxstattarget AS target,
+            EXISTS (SELECT 1 FROM pg_stats_ext s
+                     WHERE s.statistics_schemaname = current_schema()
+                       AND s.statistics_name = e.stxname) AS filled
+       FROM pg_statistic_ext e
+      WHERE e.stxnamespace = current_schema()::regnamespace
+        AND e.stxname = 'lexical_search_index_scope_stats'`
+  );
+  const [statistics] = existing.rows;
+  if (statistics?.target === LEXICAL_SCOPE_STATISTICS_TARGET && statistics.filled) {
+    return;
+  }
+  const startedAt = Date.now();
+  try {
+    // Two transactions: an ANALYZE that runs out of time must not take the definition with it.
+    await inBoundedTransaction(client, [
+      `CREATE STATISTICS IF NOT EXISTS lexical_search_index_scope_stats (dependencies, mcv)
+         ON connector_instance_id, stream, field FROM lexical_search_index`,
+      `ALTER STATISTICS lexical_search_index_scope_stats SET STATISTICS ${LEXICAL_SCOPE_STATISTICS_TARGET}`,
+    ]);
+    await inBoundedTransaction(client, ["ANALYZE lexical_search_index"]);
+    log(`[PDPP] Lexical search statistics ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
+  } catch (error) {
+    log(
+      `[PDPP] Lexical search statistics are not ready, the next database maintenance or start completes them: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+}
+
+async function inBoundedTransaction(client: PoolClient, statements: readonly string[]): Promise<void> {
+  await client.query("BEGIN");
+  try {
+    await client.query("SET LOCAL lock_timeout = '5s'");
+    await client.query("SET LOCAL statement_timeout = '120s'");
+    for (const statement of statements) {
+      // biome-ignore lint/performance/noAwaitInLoops: one transaction runs its statements in order.
+      await client.query(statement);
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}
+
 /**
  * The semantic-proof invalidation triggers on semantic_search_blob. Each
  * definition pattern matches what pg_get_triggerdef renders for the wanted
@@ -8599,8 +8720,14 @@ export async function ensurePostgresSemanticProofTriggers(
     }
     await client.query(
       `UPDATE semantic_search_meta
-          SET verified_through_version = NULL, verified_dirty_revision = NULL
-        WHERE verified_through_version IS NOT NULL OR verified_dirty_revision IS NOT NULL`
+          SET verified_through_version = NULL, verified_dirty_revision = NULL,
+              indexed_through_version = NULL, indexed_identity = NULL
+        WHERE verified_through_version IS NOT NULL OR verified_dirty_revision IS NOT NULL
+           OR indexed_through_version IS NOT NULL`
+    );
+    await client.query(
+      `UPDATE semantic_search_backfill_progress SET indexed_through_version = NULL
+        WHERE indexed_through_version IS NOT NULL`
     );
     await client.query("COMMIT");
   } catch (error) {
@@ -9480,12 +9607,13 @@ async function enqueuePostgresLocalDeviceProjectionRepair(
     // equivalent, so a drift in either shows up as a test failure rather
     // than a silently un-reconciled scope.
     await client.query(
-      `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check)
-       VALUES ($1, $2, $3, 1, $4, 1, 0, 1)
+      `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check, marks_since_full_check)
+       VALUES ($1, $2, $3, 1, $4, 1, 0, 1, 0)
        ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
          connector_id = excluded.connector_id,
          dirty = 1,
          needs_full_check = 1,
+         marks_since_full_check = 0,
          marked_at = excluded.marked_at,
          attempts = CASE WHEN search_index_dirty.operator_parked = 0 THEN 0 ELSE search_index_dirty.attempts END,
          next_attempt_at = CASE WHEN search_index_dirty.operator_parked = 0 THEN NULL ELSE search_index_dirty.next_attempt_at END,

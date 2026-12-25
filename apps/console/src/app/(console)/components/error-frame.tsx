@@ -7,12 +7,11 @@ import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { isAuthFailure } from "../lib/auth-failure.ts";
 import { Button, buttonClass } from "./button.tsx";
-import { offersServerChecks } from "./error-frame-links.ts";
+import { offersTroubleshooting } from "./error-frame-links.ts";
 import { CheckPage } from "./page-kinds.tsx";
 import { RecordroomShellWithPalette } from "./recordroom-shell-with-palette.tsx";
 import { SIGNED_OUT_VERDICT, SignInAgainLink } from "./signed-out.tsx";
 import { SupportCopy } from "./support-copy.tsx";
-import { useDesktopWebview } from "./use-desktop-webview.ts";
 
 /**
  * The one frame every load failure is drawn in: the page header and navigation stay, and the
@@ -35,9 +34,6 @@ export function ErrorPage({
   onRetry: () => void;
   pageName: string;
 }) {
-  // Server checks is for people who run their own server; the desktop app has no such page to send them to,
-  // and a Server checks page that just failed never links to itself.
-  const desktop = useDesktopWebview();
   const pathname = usePathname();
   // A sign-in failure is recognised by its code: the way forward is signing in, and Try again would loop.
   const signedOut = isAuthFailure(error);
@@ -54,9 +50,9 @@ export function ErrorPage({
         <a className={buttonClass({ tone: "outlined" })} href="/">
           Back to Home
         </a>
-        {offersServerChecks(desktop, pathname) ? (
-          <a className={buttonClass({ tone: "outlined" })} href="/server-checks">
-            Server checks
+        {offersTroubleshooting(pathname) ? (
+          <a className={buttonClass({ tone: "outlined" })} href="/settings/troubleshooting">
+            Troubleshooting
           </a>
         ) : null}
         <SupportCopy digest={error.digest} kind="load_failed" />

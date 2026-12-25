@@ -194,6 +194,10 @@ test("the key page, in every state, uses none of the banned words, badges or fol
   assert.match(ready, /Get your key YNAB gives you a key that lets DataConnect read your data\. Open app\.ynab\.com/);
   assert.match(ready, /Paste it here/);
   assert.match(ready, /Connect YNAB/);
+  // A provider that cannot say whose key it is leaves this check to the person.
+  const replacing = visibleText(renderToStaticMarkup(createElement(KeyConnectBody, { ...base, connectionId: "cin_0123456789abcdef01234567", mode: "replace" }))).replace(/\s+/g, " ");
+  assert.match(replacing, /Use a key for the account that this data source already copies\. For another account, add a new data source\./);
+  assert.doesNotMatch(ready, /already copies/);
   const details = visibleText(renderToStaticMarkup(createElement(KeyConnectBody, {
     ...base,
     credentialKind: "username_password",

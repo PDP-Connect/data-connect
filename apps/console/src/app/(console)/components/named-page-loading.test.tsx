@@ -12,10 +12,10 @@ import { NamedPageLoadingSkeleton } from "./named-page-loading.tsx";
 Object.assign(globalThis, { React });
 
 test("a named loading screen has the page's trail, its title and its own name for screen readers", () => {
-  const html = renderToStaticMarkup(createElement(NamedPageLoadingSkeleton, { breadcrumbs: navTrail("/settings", { label: "Tokens for scripts and tools" }), label: "tokens", shape: "list", title: "Tokens for scripts and tools" }));
+  const html = renderToStaticMarkup(createElement(NamedPageLoadingSkeleton, { breadcrumbs: navTrail("/settings", { label: "Scripts and tools with full access" }), label: "tokens", shape: "list", title: "Scripts and tools with full access" }));
   assert.match(html, /aria-label="Breadcrumb"/);
   assert.equal(new JSDOM(html).window.document.querySelector("nav a")?.textContent, navTrail("/settings")[0]?.label);
-  assert.match(html, /<h1[^>]*>Tokens for scripts and tools<\/h1>/);
+  assert.match(html, /<h1[^>]*>Scripts and tools with full access<\/h1>/);
   assert.match(html, /Loading tokens…/);
   assert.match(html, /aria-busy="true"/);
   assert.doesNotMatch(html, /apps|device exporters|event subscriptions|deployment status/);

@@ -25,7 +25,9 @@ import type { ArchivedEntryFacts } from "@pdpp/display";
 import { isPermanentTerminalRow, mergeReasonBuckets, type OpenGapStreamCounts, openGapCountsByStream, pendingGapDetailsByStream, permanentReasonBuckets, type PermanentReasonBucket, type WaitingItem } from "./collection-report-gap-details.ts";
 import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
-import { recordCount, resolveSyncCause, SAVING_STOP_REASONS, savingStopStep } from "../lib/sync-cause.ts";
+import { historyImport, type HistoryImport, type HistoryImportRun } from "../lib/history-import.ts";
+import { type DisplayRecoveryHint, displayRecoveryHint, recordCount, resolveSyncCause, SAVING_STOP_REASONS, savingStopStep } from "../lib/sync-cause.ts";
+import { CUT_WHILE_ASKING_REASON } from "../lib/restart-reasons.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
@@ -147,6 +149,7 @@ import { DEFAULT_INGEST_MAX_BUSY_WAIT_MS } from "../runtime/ingest-retry.ts";
 import { connectorLifecycleDataDir, isConnectorLifecycleUninstalled } from "./connector-lifecycle-lock.ts";
 import {
   classifyConnectorIntentModality,
+  expectedStaticSecretCredentialKind,
   manualUploadSetupFromManifest,
   staticSecretCredentialCaptureFromManifest,
 } from "./connection-setup-plan.ts";
@@ -569,6 +572,8 @@ export interface RuntimeCollectionFactSkip {
 export interface RuntimeCollectionFact {
   readonly checkpoint: string | null;
   readonly collected: number;
+  /** How many of `collected` were older than the owner's start date and not saved. Omitted when zero. */
+  readonly records_before_start_date?: number;
   /** Declared boundary fingerprint measured by this stream. */
   readonly collection_scope?: string;
   readonly considered: number | null;
@@ -625,6 +630,7 @@ export interface ConnectorRunErrorSummary {
   readonly code: string | null;
   readonly message: string | null;
   readonly origin: "runtime" | null;
+  readonly recovery_hint?: DisplayRecoveryHint;
   readonly retryable: boolean | null;
 }
 
@@ -671,6 +677,8 @@ export interface ConnectorRunSummary {
   readonly records_accepted?: number;
   /** Changed copies of records declared never to change, kept unsaved by this run (terminal `records_conflicted`); absent when none. */
   readonly records_not_updated?: number;
+  /** Records older than the owner's start date that the connector sent and this run did not save; absent when none. */
+  readonly records_before_start_date?: number;
   readonly records_emitted?: number | null;
   /**
    * Set while this run waits for DataConnect to finish saving (the server answered a batch busy); `since` is when
@@ -1071,6 +1079,11 @@ export interface ConnectorSummary {
   /** `started_at` of the first failed scheduled run after the last scheduled success, sent only when the newest settled run is that streak's own last failure. `null`: the streak is not behind the current state (a later manual run). Absent: a reference that does not report it. */
   readonly scheduled_failure_streak_since?: string | null;
   /**
+   * An older history is still coming in, read in parts (`historyImport`, the same answer the scheduler starts the next
+   * part from). `continuing`: more is waiting. `stopped`: recent runs said so but got no further. Absent: none under way.
+   */
+  readonly history_import?: { readonly state: HistoryImport["state"] };
+  /**
    * Which automatic try the newest settled run was (`getSavingStop`: 0 when a person or the schedule started it),
    * sent only while that run stopped because DataConnect could not save. With `savingStopStep` it says whether an
    * automatic try is still coming or the last one has failed. `null`: the newest run did not stop that way.
@@ -1169,6 +1182,8 @@ export interface ConnectorSummary {
   readonly revoked_at: string | null;
   readonly schedule: unknown;
   readonly source_binding_kind: string | null;
+  /** What the connection saved to sign in with, as its connector declares it ("api_key", "username_password"). Null when it saved nothing. */
+  readonly credential_kind: string | null;
   /**
    * The connection's source kind and non-secret source-binding kind. Owner
    * surfaces route repair BINDING-FIRST from this: a browser-session binding
@@ -1740,12 +1755,14 @@ function projectConnectorRunError(value: Record<string, unknown> | null | undefi
   if (!(causeChain.length || code || message || retryable !== null || origin)) {
     return null;
   }
+  const displayHint = origin === null ? displayRecoveryHint(value.recovery_hint) : undefined;
   return {
     ...(causeChain.length ? { cause_chain: causeChain } : {}),
     code,
     message,
     origin,
     retryable,
+    ...(displayHint ? { recovery_hint: displayHint } : {}),
   };
 }
 
@@ -1803,6 +1820,9 @@ export function productRunHistoryToConnectorRunSummary(
     ...(recordCount(facts?.records_accepted) !== null ? { records_accepted: facts?.records_accepted as number } : {}),
     ...(recordCount(facts?.records_conflicted) !== null && (facts?.records_conflicted as number) > 0
       ? { records_not_updated: facts?.records_conflicted as number }
+      : {}),
+    ...(recordCount(facts?.records_before_start_date)
+      ? { records_before_start_date: facts?.records_before_start_date as number }
       : {}),
     ...(isActiveRunSummaryStatus(status) && readIngestWaitSince(facts) !== null
       ? { waiting_for_save: { since: readIngestWaitSince(facts) as string } }
@@ -3854,6 +3874,8 @@ export interface CollectionReportEntry {
   readonly checkpoint: string;
   /** Raw per-stream collected count from the runtime fact block (never a verdict). */
   readonly collected: number;
+  /** How many of `collected` were older than the owner's start date and not saved. Omitted when zero. */
+  readonly records_before_start_date?: number;
   /** Known considered denominator, or `unknown` when the connector declared none. */
   readonly considered: ConsideredAxis;
   /** Derived coverage condition from the canonical {@link CoverageAxis} vocabulary. */
@@ -4403,6 +4425,9 @@ function buildCollectionReportEntry(input: {
   return {
     checkpoint: effectiveFact.checkpoint ?? "unknown",
     collected: effectiveFact.collected,
+    ...(effectiveFact.records_before_start_date
+      ? { records_before_start_date: effectiveFact.records_before_start_date }
+      : {}),
     considered: effectiveFact.considered === null ? "unknown" : effectiveFact.considered,
     coverage_condition: coverageCondition,
     coverage_strategy: readCoverageEvidenceStrategy(manifestStream),
@@ -6658,6 +6683,8 @@ function refreshConnectorSummariesCache(
 // projection and the all-connection list on the exact same per-connection code
 // path, so the two cannot drift.
 interface ConnectorSummaryProjectionDeps {
+  /** Per connection whose older history is still coming in. */
+  readonly historyImports: ReadonlyMap<string, HistoryImport>;
   /** Per connection whose newest settled run stopped because DataConnect could not save: which automatic try that run was. */
   readonly savingResumeTries: ReadonlyMap<string, number>;
   /** Per connection whose saving chain ended with its newest run: the last automatic try failed or was cut short, and none comes after it. */
@@ -7017,6 +7044,7 @@ function savingStalledAfterMs(): number {
 }
 
 interface ConnectorSummarySynthesisInput {
+  readonly historyImport: HistoryImport | null;
   readonly savingChainSpent: boolean;
   readonly savingResumeTries: number | null;
   readonly liveCounts: readonly StreamLiveCount[] | null;
@@ -7113,9 +7141,13 @@ interface ConnectorSummarySynthesisInput {
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
-export function sourceWorkForUnknownFailure(input: { run: ConnectorRunSummary | null; schedule: unknown; streak: number | null; nowIso: string; fallback: SourceWorkGroup }): SourceWorkGroup {
+export function sourceWorkForFailure(input: { run: ConnectorRunSummary | null; schedule: unknown; streak: number | null; nowIso: string; fallback: SourceWorkGroup }): SourceWorkGroup {
   const { run, fallback } = input;
-  if (!run || run.status !== "failed" || !["system_issue", "none", "not_measured"].includes(fallback) || resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "Source").known) return fallback;
+  if (!run || run.status !== "failed" || !["system_issue", "none", "not_measured"].includes(fallback)) return fallback;
+  // The cause that words the source's row also decides its group. Only pages read this value; no retry, schedule or alert does.
+  const cause = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "Source");
+  if (cause.needsPerson) return "needs_owner";
+  if (cause.known) return fallback;
   const schedule = input.schedule as { enabled?: boolean; effective_mode?: string; human_attention_needed?: boolean; ineligibility_reason?: string | null } | null;
   // "Scheduled" means the row is armed for automatic runs. Whether the next
   // check is due or overdue does not change that; the scheduler still retries.
@@ -7620,6 +7652,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     ...(olderRecordKinds.length ? { older_record_kinds: olderRecordKinds } : {}),
     ...(recordsRenamed ? { records_renamed: recordsRenamed } : {}),
     scheduled_failure_streak: input.scheduledFailureStreak,
+    ...(input.historyImport ? { history_import: { state: input.historyImport.state } } : {}),
     saving_resume_tries: input.savingResumeTries,
     saving_chain_spent: input.savingChainSpent,
     saving_stalled_after_ms: input.savingResumeTries === null ? null : savingStalledAfterMs(),
@@ -7658,9 +7691,10 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     revoked_at: instance.revokedAt ?? null,
     schedule: localDeviceBacked ? null : schedule,
     source_binding_kind: connectionBindingKind(instance),
+    credential_kind: connectionBindingKind(instance) === "static_secret" ? expectedStaticSecretCredentialKind(instance.connectorId, manifest) : null,
     source_kind: instance.sourceKind,
     source_visibility: sourceVisibility,
-    source_work: sourceWorkForUnknownFailure({ run: authoritativeLastRun, schedule: localDeviceBacked ? null : schedule, streak: input.scheduledFailureStreak, nowIso, fallback: sourceWorkGroupFromOwnerState(ownerState.resolver) }),
+    source_work: sourceWorkForFailure({ run: authoritativeLastRun, schedule: localDeviceBacked ? null : schedule, streak: input.scheduledFailureStreak, nowIso, fallback: sourceWorkGroupFromOwnerState(ownerState.resolver) }),
     status: instance.status,
     stream_count: liveCounts?.length ?? (evidence ? evidence.stream_count : streamRecords.length),
     stream_records: streamRecords,
@@ -7865,8 +7899,6 @@ export interface SetupFailedReason {
   readonly interruptedByRestart: boolean;
 }
 
-const SELF_INFLICTED_RESTART_TERMINAL_REASON = "controller_terminated_while_awaiting_owner_interaction";
-
 /**
  * Reads the true revocation cause a `setup_failed` row's writer already
  * recorded (see `SetupFailedReason` above) rather than reverse-guessing it
@@ -7887,7 +7919,7 @@ export function deriveSetupFailedReason(
   return {
     cause,
     connectorFailureReason: namedConnectorFailureReason(lastRun),
-    interruptedByRestart: lastRun?.terminal_reason === SELF_INFLICTED_RESTART_TERMINAL_REASON,
+    interruptedByRestart: lastRun?.terminal_reason === CUT_WHILE_ASKING_REASON,
   };
 }
 
@@ -8463,6 +8495,7 @@ async function projectConnectorSummaryForInstance(
     instance,
     lastRun,
     lastSuccessfulRun,
+    historyImport: localDeviceBacked ? null : (deps.historyImports.get(connectorInstanceId) ?? null),
     savingChainSpent: deps.savingChainSpent.has(connectorInstanceId),
     savingResumeTries: deps.savingResumeTries.get(connectorInstanceId) ?? null,
     scheduledFailureStreak: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.failures ?? (deps.scheduledFailureStreaks ? 0 : null),
@@ -8538,6 +8571,35 @@ function readLatestRunHistoryBatch(
   return Promise.resolve(
     schedulerStore.listLatestRunHistoryForProductByConnectionIds(connectorInstanceIds, status)
   ).catch(() => null);
+}
+
+/**
+ * The older history still coming in, per connection. Only a connection whose newest success left history to read, or
+ * only fetched left-over details, can have one, so every other connection costs no read. A failed read says nothing.
+ */
+async function readHistoryImports(
+  schedulerStore: SchedulerStore,
+  scope: PersonScope,
+  latestSuccesses: readonly ProductRunHistoryRecord[]
+): Promise<ReadonlyMap<string, HistoryImport>> {
+  const candidates = latestSuccesses.flatMap(({ connectorInstanceId, factsJson }) =>
+    connectorInstanceId && (factsJson?.history_continuation || factsJson?.recovery_only === true) ? [connectorInstanceId] : []
+  );
+  const imports = new Map<string, HistoryImport>();
+  if (candidates.length === 0 || typeof schedulerStore.listHistoryImportRuns !== "function") {
+    return imports;
+  }
+  const runsById = new Map<string, HistoryImportRun[]>();
+  for (const run of await Promise.resolve(schedulerStore.listHistoryImportRuns(scope, candidates)).catch(() => [])) {
+    const runs = runsById.get(run.connectorInstanceId);
+    if (runs) runs.push(run);
+    else runsById.set(run.connectorInstanceId, [run]);
+  }
+  for (const [connectorInstanceId, runs] of runsById) {
+    const found = historyImport(runs);
+    if (found) imports.set(connectorInstanceId, found);
+  }
+  return imports;
 }
 
 function readLatestSettledRunHistoryBatch(
@@ -8851,8 +8913,10 @@ async function loadConnectorSummaryProjectionDeps(
       }
     })
   );
+  const historyImports = await readHistoryImports(schedulerStore, scope, latestSuccessfulRunHistoryRows ?? []);
   return {
     activeRunsByInstanceId,
+    historyImports,
     savingChainSpent,
     savingResumeTries,
     scheduledFailureStreaks: scheduledFailureRows ? new Map(scheduledFailureRows.map(row => [row.connectionId, { failures: row.failures, since: row.since, latestRunId: row.latestRunId }])) : null,

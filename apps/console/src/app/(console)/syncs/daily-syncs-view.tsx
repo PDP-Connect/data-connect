@@ -27,12 +27,12 @@ export function syncCause(cause: string | null, name: string): string | null {
   const result = resolveSyncCause({reason:cause},name);
   return result.known ? result.sentence : null;
 }
-export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames: string[] = [], retryPending = false, viewerIsRunOwner = false, savingLimitMs: number | null = null, language = "en-US"): string {
+export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames: string[] = [], retryPending = false, viewerIsRunOwner = false, savingLimitMs: number | null = null, language = "en-US", credentialKind: string | null = null): string {
   const currentPart = row.currentState ? ` · ${row.currentState}` : "";
   const knownMissing=[...new Set(missingNames.filter(candidate=>candidate!=="records"))];
   const missing = row.missing?.length ? ` · ${knownMissing.length ? joinList(knownMissing, language) : "Some records"} not copied` : "";
   if (!row.ran) { return `Not checked · could not start ${countWords(row.could_not_start, { one: "time", other: "times" }, language)}${currentPart}`; }
-  const resolved = row.last_outcome === "failed" || row.last_outcome === "stopped" || row.last_outcome === "interrupted" ? resolveSyncCause(row.evidence ?? {error:row.cause},name,{viewerIsRunOwner}) : null;
+  const resolved = row.last_outcome === "failed" || row.last_outcome === "stopped" || row.last_outcome === "interrupted" ? resolveSyncCause(row.evidence ?? {error:row.cause},name,{viewerIsRunOwner,credentialKind}) : null;
   if (resolved?.stop) {
     // The current line would repeat the stop's own words, so only another kind of current state is added.
     const repeatsStop = row.currentState !== undefined && [true, false].some(byItself => row.currentState!.replace(/^Now: /,"").startsWith(resolved.stop!.head(name, byItself, savingLimitMs)));
@@ -92,7 +92,7 @@ export function SyncHistoryDays({rows,sources,offset,zone=offset,language,now=ne
       {collapsed ? <p className="rr-g-second">{countWords(fine.length, { one: "data source", other: "data sources" }, language)} checked, no problems</p> : null}
       {shown.map(row=>{
         const source=sources.find(candidate=>candidate.id===row.connection_id);
-        const sentence=syncDaySentence(row,source?.serviceName ?? name(row),row.missing?.map(item=>historyKindName(sources,row.connection_id,item.stream)),retryPendingForRun(source,row.last_run_id,row.last_trigger,row.last_outcome==="failed" ? resolveSyncCause(row.evidence ?? {error:row.cause},source?.serviceName ?? name(row),{viewerIsRunOwner:source?.viewerIsRunOwner ?? false}).stop : undefined),source?.viewerIsRunOwner ?? false,source?.savingLimitMs ?? null, language);
+        const sentence=syncDaySentence(row,source?.serviceName ?? name(row),row.missing?.map(item=>historyKindName(sources,row.connection_id,item.stream)),retryPendingForRun(source,row.last_run_id,row.last_trigger,row.last_outcome==="failed" ? resolveSyncCause(row.evidence ?? {error:row.cause},source?.serviceName ?? name(row),{viewerIsRunOwner:source?.viewerIsRunOwner ?? false}).stop : undefined),source?.viewerIsRunOwner ?? false,source?.savingLimitMs ?? null, language, source?.credentialKind);
         const action=currentActionShown(row) && source?.currentAnswer?.action ? <Link className={buttonClass({ tone: "outlined" })} href={`/data-sources/${encodeURIComponent(row.connection_id)}`}>{historyActionLabel(source?.currentAnswer?.action?.label ?? "", source?.serviceName ?? name(row))}</Link> : null;
         return <Row
           href={historyHref("/sync-history/day",{}, {connection_id:row.connection_id,day,...(demo?{demo:"history-day",fixture:demo}:{})})}

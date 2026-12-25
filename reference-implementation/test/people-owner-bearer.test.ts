@@ -76,6 +76,26 @@ test("each person's console bearer reads that person's own connection and not th
 	}
 });
 
+test("only the console can ask for stream metadata without its freshness, and it loses nothing else", async () => {
+	const { A } = world.people;
+	const minted = await mint(A.sessionCookie, { client_id: "dataconnect-console" });
+	const { access_token: consoleToken } = (await minted.json()) as { access_token: string };
+	const metadata = async (token: string, headers: Record<string, string> = {}) => {
+		const query = new URLSearchParams({ connection_id: A.connectionId, connector_id: A.connectorId });
+		const response = await fetch(`${world.rsUrl}/v1/streams/messages?${query}`, { headers: { Authorization: `Bearer ${token}`, ...headers } });
+		assert.equal(response.status, 200, await response.clone().text());
+		return (await response.json()) as Record<string, unknown>;
+	};
+	const skip = { "x-dc-skip-freshness": "1" };
+	const { freshness, ...rest } = await metadata(consoleToken);
+	assert.ok(Array.isArray(freshness) && freshness.length > 0, "the default answer has the array");
+	const without = await metadata(consoleToken, skip);
+	assert.ok(!("freshness" in without), "the console asked for none");
+	assert.deepEqual(Object.keys(without).sort(), Object.keys(rest).sort());
+	assert.deepEqual(without.field_capabilities, rest.field_capabilities);
+	assert.deepEqual((await metadata(A.ownerToken, skip)).freshness, freshness, "the header does nothing for another client");
+});
+
 test("a request cannot name the person the bearer is for", async () => {
 	const { A, B } = world.people;
 	const response = await mint(B.sessionCookie, { client_id: "dataconnect-console", subject_id: A.subject });

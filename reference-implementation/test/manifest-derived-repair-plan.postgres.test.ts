@@ -13,6 +13,7 @@ import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import { fingerprintSearchFields } from "../server/search-field-fingerprint.ts";
+import { lexicalIndexFingerprint } from "../server/search-words.ts";
 import { backendStorageIdentity, configureSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -154,18 +155,18 @@ async function withInstalled(body: () => Promise<void>): Promise<void> {
 if (configuredPostgresTestUrl) {
   test("PostgreSQL: a version-only update queues a stream whose lexical index metadata is missing or stale, and skips a matching one", async () => {
     await withInstalled(async () => {
-      await lexicalMeta("messages", fingerprintSearchFields(["body"]));
+      await lexicalMeta("messages", lexicalIndexFingerprint(["body"]));
       await publish("1.0.1");
       assert.deepEqual(await queued(), ["notes"], "notes has records and no metadata row");
 
       await clearQueues();
-      await lexicalMeta("notes", fingerprintSearchFields(["subject"]));
+      await lexicalMeta("notes", lexicalIndexFingerprint(["subject"]));
       await levelEvidence(); // the sweep has absorbed the earlier publication
       await publish("1.0.2");
       assert.deepEqual(await queued(), ["notes"], "notes has a stale fields fingerprint");
 
       await clearQueues();
-      await lexicalMeta("notes", fingerprintSearchFields(["body"]));
+      await lexicalMeta("notes", lexicalIndexFingerprint(["body"]));
       await levelEvidence();
       await publish("1.0.3");
       assert.deepEqual(await queued(), [], "matching metadata: nothing to redo");
@@ -174,8 +175,8 @@ if (configuredPostgresTestUrl) {
 
   test("PostgreSQL: a connection with no summary evidence row is not skipped, and is again once the row is level", async () => {
     await withInstalled(async () => {
-      await lexicalMeta("messages", fingerprintSearchFields(["body"]));
-      await lexicalMeta("notes", fingerprintSearchFields(["body"]));
+      await lexicalMeta("messages", lexicalIndexFingerprint(["body"]));
+      await lexicalMeta("notes", lexicalIndexFingerprint(["body"]));
       const removed = await postgresQuery("DELETE FROM connector_summary_evidence WHERE connector_instance_id = $1", [
         INSTANCE_ID,
       ]);
@@ -194,8 +195,8 @@ if (configuredPostgresTestUrl) {
     const backend = makeStubBackend();
     configureSemanticBackend(backend);
     await withInstalled(async () => {
-      await lexicalMeta("messages", fingerprintSearchFields(["body"]));
-      await lexicalMeta("notes", fingerprintSearchFields(["body"]));
+      await lexicalMeta("messages", lexicalIndexFingerprint(["body"]));
+      await lexicalMeta("notes", lexicalIndexFingerprint(["body"]));
       await publish("1.0.1");
       assert.deepEqual(await queued(), ["messages"], "no semantic metadata row");
 

@@ -82,9 +82,9 @@ test("page routes health explanation through ConnectionDiagnostics rendered_verd
 
 test("Latest syncs has no duplicate streak strip or second history action", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
-  // Brief decision 7: each sync appears once and All sync history is the only history link.
+  // Brief decision 7: each sync appears once and All syncs of this source is the only history link.
   assert.doesNotMatch(src, /deriveStreakDots|StreakStrip|streak-strip|Open sync history/);
-  assert.equal((src.match(/>All sync history<\/Link>/g) ?? []).length, 1);
+  assert.equal((src.match(/>All syncs of \{name\}<\/Link>/g) ?? []).length, 1);
   assert.match(src, RE_RECENT_RUNS_SECTION);
 });
 

@@ -4,8 +4,9 @@
 /**
  * L8 tests for §10-F: push escalation on human-required state transitions.
  *
- * Every transition INTO a human-required state (needs_attention via
- * needs_human gate, or blocked via gave_up) emits ONE deduplicated push
+ * Every transition INTO a human-required state (needs_attention when a run
+ * ends and leaves its source waiting for a person, or blocked via gave_up)
+ * emits ONE deduplicated push
  * escalation via an injected `onHumanRequiredStateEscalation` callback.
  * The callback receives { connectorId, connectorInstanceId, reason } where
  * `reason` is 'blocked' or 'needs_attention'.
@@ -13,8 +14,8 @@
  * Dedup contract:
  *   - blocked: fires once per (connector, reasonClass) streak; cleared when
  *     the streak resets (mirroring announcedBlockedClass).
- *   - needs_attention: fires once per (connector, needs_human key) until the
- *     flag clears (mirroring notifiedNeedsHumanSkips).
+ *   - needs_attention: fires once, when the run that causes the wait ends. The
+ *     ticks and restarts that find the source waiting fire nothing.
  *
  * The callback is optional (defaults to no-op) so existing callers without
  * it are unaffected.
@@ -28,6 +29,17 @@ import test from "node:test";
 import { createScheduler } from "../runtime/scheduler.ts";
 import type { ConnectorSchedule } from "../runtime/scheduler-domain-types.ts";
 import type { SchedulerLastRunTimeRecord, SchedulerRunHistoryRecord } from "../server/stores/scheduler-store.ts";
+import { WAITS_FOR_PERSON } from "./helpers/hold-of-records.ts";
+import {
+  buildStore,
+  deferred,
+  directScheduler,
+  drain,
+  eventOrQuiet,
+  HANG_GUARD,
+  INSTANCE_ID,
+  writeConnector,
+} from "./helpers/scheduler-stop-harness.ts";
 
 // ─── Minimal schedule fixture ─────────────────────────────────────────────────
 
@@ -171,50 +183,51 @@ test("§10-F evaluateBackoffDispatch: gave_up emits escalation once per streak",
   assert.equal(blockedCount, 1, "blocked escalation must fire exactly once per streak (dedup)");
 });
 
-// ─── §10-F: needs_human fires escalation exactly once ────────────────────────
+// ─── §10-F: a run that leaves its source waiting fires escalation exactly once ─
 
-test("§10-F gateNeedsHuman: needs_attention escalation fires once per flag-set, not on subsequent ticks", async () => {
-  const connectorId = "push-escalation-needs-human-test";
-  const connectorInstanceId = "push-escalation-needs-human-instance";
-
+test("§10-F needs_attention escalation fires once when a run leaves its source waiting, not on later ticks or a restart", HANG_GUARD, async (t) => {
+  const connector = writeConnector(t, "crash");
   const escalations: EscalationInfo[] = [];
-
-  // The scheduler's gateNeedsHuman path is reached on the FIRST tick when
-  // isNeedsHuman returns true from the start. That first tick is the
-  // immediate startup call to tick(schedule) in startScheduledLoops(). The
-  // preflight gate (gateNeedsHuman) fires the escalation and returns a skip
-  // record without ever calling launchRun — so no connector process is
-  // spawned, and the activeRun lock is released immediately. Subsequent
-  // ticks via setInterval also see isNeedsHuman=true but the
-  // notifiedNeedsHumanSkips map already contains the key, so they are
-  // silently no-op'd (null). This proves dedup.
-  //
-  // We use intervalMs: 50 so the setInterval fires multiple times in the
-  // test window, letting us verify the "fire-once-not-per-tick" contract.
-  // intervalMs: 0 normalises to 60_000ms (the guard), giving only 1 tick.
-
-  const scheduler = createScheduler({
-    connectors: [makeSchedule({ connectorId, connectorInstanceId, intervalMs: 50 })],
-    isNeedsHuman: () => true, // always set — first tick must escalate once
-    onHumanRequiredStateEscalation: (info) => {
-      escalations.push(info);
+  const escalated = deferred<void>();
+  const skipped = deferred<void>();
+  let runs = 0;
+  const { scheduler } = directScheduler(
+    connector.connectorPath,
+    buildStore(() => ({ enabled: true })),
+    {
+      getSourceHold: async () => (runs > 0 ? WAITS_FOR_PERSON : { marked: false, start: "now" }),
+      onHumanRequiredStateEscalation: (info) => {
+        escalations.push(info);
+        escalated.resolve();
+      },
+      onRunComplete: (record) => {
+        if (record.status === "skipped") {
+          skipped.resolve();
+        } else {
+          runs += 1;
+        }
+      },
     },
-    onInteraction: async () => ({ request_id: "", status: "cancelled", type: "INTERACTION_RESPONSE" }),
-  });
+    { maxRetries: 0 }
+  );
+  t.after(() => scheduler.stop());
 
   scheduler.start();
-  // Wait for the immediate tick + several interval ticks (≥ 5 × 50ms).
-  await new Promise((res) => setTimeout(res, 400));
+  await escalated.promise;
+  assert.deepEqual(
+    escalations.map(({ connectorInstanceId, reason }) => [connectorInstanceId, reason]),
+    [[INSTANCE_ID, "needs_attention"]]
+  );
+
+  // The next start finds the source waiting. It records why, and tells nobody again.
   scheduler.stop();
-
-  const attentionCount = escalations.filter((e) => e.reason === "needs_attention").length;
-  assert.ok(attentionCount >= 1, `needs_attention escalation must fire at least once; got ${attentionCount}`);
-  assert.equal(attentionCount, 1, "needs_attention escalation must fire exactly once (dedup across ticks)");
-
-  const first = escalations.find((e) => e.reason === "needs_attention");
-  assert.ok(first, "expected a needs_attention escalation");
-  assert.equal(first.connectorId, connectorId);
-  assert.equal(first.connectorInstanceId, connectorInstanceId);
+  scheduler.start();
+  await eventOrQuiet(skipped.promise);
+  scheduler.stop();
+  scheduler.start();
+  await drain();
+  assert.equal(runs, 1, "a waiting source is not started");
+  assert.equal(escalations.length, 1);
 });
 
 // ─── §10-F: default (no callback) is a no-op ──────────────────────────────────

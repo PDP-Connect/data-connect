@@ -355,7 +355,6 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly connectorInstancesDeleteSourceWebhookRunReceiptsByInstance: MutationQuery;
   readonly connectorInstancesDeleteSummaryEvidenceByConnectorInstance: MutationQuery;
   readonly connectorInstancesDeleteSummaryEvidenceRepairChunkByInstance: MutationQuery;
-  readonly connectorInstancesDeleteTombstoneByBinding: MutationQuery;
   readonly connectorInstancesGetByBinding: ReadOneQuery;
   readonly connectorInstancesGetById: ReadOneQuery;
   readonly connectorInstancesGetByIdForOwner: ReadOneQuery;

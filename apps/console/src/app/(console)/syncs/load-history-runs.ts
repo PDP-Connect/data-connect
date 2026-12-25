@@ -11,13 +11,20 @@ import {
   practiceNow,
   syncDayPractice,
 } from "../history/practice.ts"
-export async function loadHistoryRuns(
-  days: SyncDay[],
+/** The same rule as a day's (`syncDayProblem`), for one sync. */
+function syncProblem(run: SyncEntry): boolean {
+  return ["failed", "stopped", "interrupted", "could_not_start"].includes(run.outcome) || Boolean(run.missing?.length)
+}
+
+/** The syncs of these days. With `onlyProblems`, a day with one problem keeps only that sync, and a day left with none is dropped from `days`. */
+export async function loadHistoryRuns<Day extends SyncDay>(
+  days: Day[],
   offset: number,
   demo?: string,
-  zone: PersonZone = offset
+  zone: PersonZone = offset,
+  onlyProblems = false
 ) {
-  const pages = await Promise.all(
+  const loaded = await Promise.all(
     days.map(async row => ({
       row,
       history: practiceEnabled(demo)
@@ -38,12 +45,18 @@ export async function loadHistoryRuns(
           }),
     }))
   )
+  const pages = loaded
+    .map(({ row, history }) => ({
+      row,
+      runs: (history.mode === "syncs" ? history.data : []).filter(run => !onlyProblems || syncProblem(run)),
+      more: history.has_more,
+    }))
+    .filter(({ runs, more }) => !onlyProblems || runs.length > 0 || more)
   return {
-    runs: pages.flatMap(({ history }) =>
-      history.mode === "syncs" ? history.data : []
-    ) as SyncEntry[],
+    days: pages.map(({ row }) => row),
+    runs: pages.flatMap(({ runs }) => runs),
     moreRuns: pages
-      .filter(({ history }) => history.has_more)
+      .filter(({ more }) => more)
       .map(({ row }) => ({ day: row.day, connection_id: row.connection_id })),
   }
 }

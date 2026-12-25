@@ -181,6 +181,11 @@ function assertQueryValue(query: unknown): asserts query is string {
   }
 }
 
+/** Characters as both databases count them: an emoji is one, not the two units of `length`. */
+export function countChars(text: string): number {
+  return Array.from(text).length;
+}
+
 function decideQueryLimit({
   query,
   before,
@@ -202,7 +207,7 @@ function decideQueryLimit({
     ? boundedLimit
     : // biome-ignore lint/style/noNestedTernary: The existing expression mirrors the protocol’s compact value selection contract.
       hasExplicitContext
-      ? before + query.length + after
+      ? before + countChars(query) + after
       : FIELD_WINDOW_DEFAULT_LIMIT;
   return {
     limit: Math.min(requestedLimit, FIELD_WINDOW_MAX_LIMIT),
@@ -317,7 +322,7 @@ export function buildWindowEnvelope({
   previous_offset_chars: number | null;
 } {
   const start = Math.min(offset, totalChars);
-  const end = Math.min(start + text.length, totalChars);
+  const end = Math.min(start + countChars(text), totalChars);
   const complete = start === 0 && end >= totalChars;
   const hasMore = end < totalChars;
   return {

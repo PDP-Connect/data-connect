@@ -4,7 +4,8 @@
 // When a sync sends changed copies of records the connector declares never change, the server keeps the
 // first copies. The run's terminal event counts them (`records_conflicted`, written only above 0); the run
 // summary the source page reads carries that count as `records_not_updated`, absent when none, and a later
-// clean sync's summary carries nothing. Proved on SQLite here and on PostgreSQL where a dedicated test
+// clean sync's summary carries nothing. Records older than the owner's start date, dropped by the run, follow
+// the same path under `records_before_start_date`. Proved on SQLite here and on PostgreSQL where a dedicated test
 // database is configured, following run-ingest-wait-fact.test.ts.
 
 import assert from "node:assert/strict";
@@ -68,7 +69,7 @@ async function runSync(runId: string, instanceId: string, conflicted: number | n
   await emitSpineEvent(
     event(runId, instanceId, "run.completed", "succeeded", {
       records_emitted: 3,
-      ...(conflicted === null ? {} : { records_conflicted: conflicted }),
+      ...(conflicted === null ? {} : { records_before_start_date: 2, records_conflicted: conflicted }),
     })
   );
 }
@@ -81,12 +82,15 @@ test("SQLite: a terminal records_conflicted count reaches the summary as records
       getDb().prepare("SELECT status, facts_json FROM run_history WHERE run_id = ?").get(runId) as { facts_json: string | null; status: string };
 
     await runSync("run_conflicted_sqlite", instanceId, 3);
-    assert.equal(summaryOf("run_conflicted_sqlite", instanceId, read("run_conflicted_sqlite"))?.records_not_updated, 3);
+    const conflicted = summaryOf("run_conflicted_sqlite", instanceId, read("run_conflicted_sqlite"));
+    assert.equal(conflicted?.records_not_updated, 3);
+    assert.equal(conflicted?.records_before_start_date, 2);
 
     await runSync("run_clean_sqlite", instanceId, null);
     const clean = summaryOf("run_clean_sqlite", instanceId, read("run_clean_sqlite"));
     assert.equal(clean?.records_not_updated, undefined, "a later clean sync clears the count");
     assert.equal(clean && Object.hasOwn(clean, "records_not_updated"), false, "absent, not 0");
+    assert.equal(clean && Object.hasOwn(clean, "records_before_start_date"), false, "absent, not 0");
   } finally {
     closeDb();
   }
@@ -101,7 +105,9 @@ test("PostgreSQL: the same count reaches the summary (skipped: dedicated PDPP_TE
       const instanceId = "cin_not_updated_pg";
       await runSync("run_conflicted_pg", instanceId, 3);
       const row = (await postgresQuery<{ facts_json: unknown; status: string }>("SELECT status, facts_json FROM run_history WHERE run_id = $1", ["run_conflicted_pg"])).rows[0] as { facts_json: unknown; status: string };
-      assert.equal(summaryOf("run_conflicted_pg", instanceId, row)?.records_not_updated, 3);
+      const summary = summaryOf("run_conflicted_pg", instanceId, row);
+      assert.equal(summary?.records_not_updated, 3);
+      assert.equal(summary?.records_before_start_date, 2);
     }
   );
 });

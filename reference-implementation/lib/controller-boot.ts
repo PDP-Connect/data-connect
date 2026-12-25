@@ -21,7 +21,8 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import { getDb } from "../server/db.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
-import { type BootEpoch, emitSpineEvent, setCurrentBootEpoch } from "./spine.ts";
+import { CUT_WHILE_ASKING_REASON } from "./restart-reasons.ts";
+import { type BootEpoch, emitSpineEvent, getCurrentBootEpoch, setCurrentBootEpoch } from "./spine.ts";
 
 export interface BootControllerOpts {
   /** Override for testing; defaults to randomUUID. */
@@ -247,6 +248,39 @@ export async function emitControllerBootedAndStashEpoch(opts: BootControllerOpts
   return triple;
 }
 
+/** How long a shutdown waits for its closing mark before it goes on. */
+const CLOSING_MARK_LIMIT_MS = 1000;
+
+const closingEventId = (bootEpoch: string) => `evt_closing_${bootEpoch}`;
+
+/**
+ * Write down that this process is closing on purpose, so the next start does not take the runs it leaves for the
+ * victims of a crash. Called first in a shutdown, before anything that can hang. Never throws and never holds the
+ * shutdown longer than its limit: a missing mark costs one wrong crash count, a hung shutdown costs a kill.
+ */
+export async function recordControllerClosing(): Promise<void> {
+  const epoch = getCurrentBootEpoch();
+  if (!epoch) {
+    // Not started far enough to have run anything.
+    return;
+  }
+  let limit: NodeJS.Timeout | undefined;
+  const written = emitSpineEvent({
+    actor_id: "controller",
+    actor_type: "runtime",
+    data: { controller_id: epoch.controller_id, epoch: epoch.boot_epoch },
+    event_id: closingEventId(epoch.boot_epoch),
+    event_type: "controller.closing",
+  }).catch(() => null);
+  await Promise.race([
+    written,
+    new Promise((resolve) => {
+      limit = setTimeout(resolve, CLOSING_MARK_LIMIT_MS);
+    }),
+  ]);
+  clearTimeout(limit);
+}
+
 // ─────────────────────────────────────────────────────────────────────────
 // Stage 6: Boot-time abandoned-run reconciler.
 //
@@ -267,6 +301,8 @@ export async function emitControllerBootedAndStashEpoch(opts: BootControllerOpts
 export interface ReconcileResult {
   /** Number of run.abandoned events emitted by THIS call (post-dedup). */
   abandoned: number;
+  /** The runs this call found ended by a crash of DataConnect's process, not by a close. */
+  crashed: readonly { readonly connectorInstanceId: string; readonly runId: string }[];
   /**
    * Number of `run_history` rows still claiming `running` against an
    * already-terminal spine that this call re-projected. Distinct from
@@ -305,7 +341,7 @@ const ABANDONED_AT_BOOT_REASON = "controller_terminated_before_run_finished";
  * next attempt necessarily costs a fresh code. This reason reports that
  * honestly rather than implying a resumable state that does not exist.
  */
-const ABANDONED_AWAITING_INTERACTION_REASON = "controller_terminated_while_awaiting_owner_interaction";
+const ABANDONED_AWAITING_INTERACTION_REASON = CUT_WHILE_ASKING_REASON;
 /** Matches the status `run-history-writer.ts` derives for `run.abandoned`. */
 const ABANDONED_RUN_HISTORY_STATUS = "abandoned";
 
@@ -319,18 +355,62 @@ function terminalReasonFor(orphan: OrphanRow): string {
   return orphan.awaiting_interaction ? ABANDONED_AWAITING_INTERACTION_REASON : ABANDONED_AT_BOOT_REASON;
 }
 
+/** How the process before this one ended, in the desktop app's words; undefined when nothing started this server that knows. */
+export type PreviousExit = "other" | "self";
+
+function previousExitFromEnvironment(): PreviousExit | undefined {
+  const value = process.env.PDPP_PREVIOUS_EXIT;
+  return value === "other" || value === "self" ? value : undefined;
+}
+
+/**
+ * Whether DataConnect closed or crashed under this run. A close says nothing about the source; a crash may be the
+ * source's doing, so `sourceHold` (lib/source-hold.ts) counts it. Null when the run was asking a person: its reason
+ * says what to do about that, however the process ended.
+ */
+function endedByFor(orphan: OrphanRow, previousExit: PreviousExit | undefined): "close" | "crash" | null {
+  if (orphan.awaiting_interaction) {
+    return null;
+  }
+  // A server from before closes were written down cannot have said that it closed.
+  const closed = orphan.closing_recorded || !orphan.closes_are_recorded || previousExit === "other";
+  return closed ? "close" : "crash";
+}
+
+/** What the next start writes about a run whose process ended: on the event and, word for word, on the run's row. */
+function abandonedFacts(orphan: OrphanRow, epoch: BootEpoch, previousExit: PreviousExit | undefined) {
+  const endedBy = endedByFor(orphan, previousExit);
+  return {
+    caused_by_event_id: orphan.event_id,
+    ...(endedBy ? { ended_by: endedBy } : {}),
+    original_boot_epoch: orphan.original_boot_epoch,
+    original_controller_id: orphan.original_controller_id,
+    reason: terminalReasonFor(orphan),
+    reconciled_by_boot_epoch: epoch.boot_epoch,
+    reconciled_by_controller_id: epoch.controller_id,
+    reconciled_by_seq: epoch.seq,
+    source: "recovery_worker",
+  };
+}
+
 interface OrphanRow {
   actor_id: string;
   /**
    * True when this run had an interaction request outstanding at the moment
    * the controller died: at least one `run.interaction_required` /
    * `run.assistance_requested` event whose `interaction_id` never reached a
-   * terminal interaction event. Selected in SQL (rather than derived later)
+   * terminal interaction event, or a structured assistance request (it has no
+   * `interaction_id`) that names something for a person to do and never
+   * closed. Selected in SQL (rather than derived later)
    * so both backends answer the question from the same spine facts.
    *
    * `1`/`0` from SQLite, boolean from Postgres; normalized by `readOrphanRows`.
    */
   awaiting_interaction: boolean;
+  /** The server that started the run writes down when it closes. */
+  closes_are_recorded: boolean;
+  /** That server wrote down that it was closing. */
+  closing_recorded: boolean;
   /**
    * The abandoned run's connection. Carried from the `run.started` event so
    * the `run_history` projection can be fenced by the real run identity —
@@ -358,18 +438,29 @@ interface OrphanRow {
  * NOT swallow this — boot must abort. See design brief §3.4 failure
  * semantics.
  */
-export function reconcileOrphanedRunsAtBoot(epoch: BootEpoch): Promise<ReconcileResult> {
+export function reconcileOrphanedRunsAtBoot(
+  epoch: BootEpoch,
+  { previousExit = previousExitFromEnvironment() }: { readonly previousExit?: PreviousExit | undefined } = {}
+): Promise<ReconcileResult> {
   if (isPostgresStorageBackend()) {
-    return reconcilePostgres(epoch);
+    return reconcilePostgres(epoch, previousExit);
   }
-  return reconcileSqlite(epoch);
+  return reconcileSqlite(epoch, previousExit);
+}
+
+function crashedRuns(orphans: readonly OrphanRow[], previousExit: PreviousExit | undefined): ReconcileResult["crashed"] {
+  return orphans.flatMap((orphan) =>
+    orphan.run_id && orphan.connector_instance_id && endedByFor(orphan, previousExit) === "crash"
+      ? [{ connectorInstanceId: orphan.connector_instance_id, runId: orphan.run_id }]
+      : []
+  );
 }
 
 interface PgClient {
   query: <T = unknown>(sql: string, params?: unknown[]) => Promise<{ rows: T[]; rowCount: number | null }>;
 }
 
-async function reconcilePostgres(epoch: BootEpoch): Promise<ReconcileResult> {
+async function reconcilePostgres(epoch: BootEpoch, previousExit: PreviousExit | undefined): Promise<ReconcileResult> {
   // Single transaction: SELECT orphans, INSERT run.abandoned for each.
   // Unique-violation on spine_run_abandoned_cause_unique → idempotent no-op.
   return await (withPostgresTransaction as (fn: (c: PgClient) => Promise<ReconcileResult>) => Promise<ReconcileResult>)(
@@ -401,7 +492,28 @@ async function reconcilePostgres(epoch: BootEpoch): Promise<ReconcileResult> {
                   'run.assistance_cancelled', 'run.assistance_timed_out'
                 )
             )
-        ) AS awaiting_interaction
+        ) OR EXISTS (
+          -- Structured assistance has no interaction_id; its own id is in the data.
+          SELECT 1 FROM spine_events q
+          WHERE q.run_id = s.run_id
+            AND q.event_type = 'run.assistance_requested'
+            AND q.interaction_id IS NULL
+            AND q.data_json->>'assistance_request_id' IS NOT NULL
+            AND COALESCE(q.data_json->>'owner_action', 'none') <> 'none'
+            AND NOT EXISTS (
+              SELECT 1 FROM spine_events d
+              WHERE d.run_id = q.run_id
+                AND d.data_json->>'assistance_request_id' = q.data_json->>'assistance_request_id'
+                AND d.event_type IN (
+                  'run.assistance_resolved', 'run.assistance_cancelled',
+                  'run.assistance_timed_out', 'run.assistance_escalated'
+                )
+            )
+        ) AS awaiting_interaction,
+        COALESCE(s.data_json->>'closes_are_recorded' = 'true', false) AS closes_are_recorded,
+        EXISTS (
+          SELECT 1 FROM spine_events c WHERE c.event_id = '${closingEventId("")}' || (s.data_json->>'boot_epoch')
+        ) AS closing_recorded
       FROM spine_events s
       WHERE s.event_type = 'run.started'
         AND (s.data_json->>'boot_epoch') IS DISTINCT FROM $1
@@ -426,22 +538,22 @@ async function reconcilePostgres(epoch: BootEpoch): Promise<ReconcileResult> {
       let abandoned = 0;
       for (const orphan of rows) {
         // biome-ignore lint/performance/noAwaitInLoops: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
-        const inserted = await emitRunAbandoned(client, orphan, epoch, "postgres");
+        const inserted = await emitRunAbandoned(client, orphan, abandonedFacts(orphan, epoch, previousExit));
         if (inserted) {
           abandoned += 1;
         }
       }
       const repaired = await repairTerminalRunHistoryDriftPostgres(client);
-      return { abandoned, repaired, selected: rows.length };
+      return { abandoned, crashed: crashedRuns(rows, previousExit), repaired, selected: rows.length };
     }
   );
 }
 
-function reconcileSqlite(epoch: BootEpoch): Promise<ReconcileResult> {
+function reconcileSqlite(epoch: BootEpoch, previousExit: PreviousExit | undefined): Promise<ReconcileResult> {
   const db = getDb();
   // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
   if (!db) {
-    return Promise.resolve({ abandoned: 0, repaired: 0, selected: 0 });
+    return Promise.resolve({ abandoned: 0, crashed: [], repaired: 0, selected: 0 });
   }
   const raw = db as unknown as {
     prepare: (sql: string) => {
@@ -477,7 +589,28 @@ function reconcileSqlite(epoch: BootEpoch): Promise<ReconcileResult> {
                 'run.assistance_cancelled', 'run.assistance_timed_out'
               )
           )
-      ) AS awaiting_interaction
+      ) OR EXISTS (
+        SELECT 1 FROM spine_events q
+        WHERE q.run_id = s.run_id
+          AND q.event_type = 'run.assistance_requested'
+          AND q.interaction_id IS NULL
+          AND json_extract(q.data_json, '$.assistance_request_id') IS NOT NULL
+          AND COALESCE(json_extract(q.data_json, '$.owner_action'), 'none') <> 'none'
+          AND NOT EXISTS (
+            SELECT 1 FROM spine_events d
+            WHERE d.run_id = q.run_id
+              AND json_extract(d.data_json, '$.assistance_request_id') = json_extract(q.data_json, '$.assistance_request_id')
+              AND d.event_type IN (
+                'run.assistance_resolved', 'run.assistance_cancelled',
+                'run.assistance_timed_out', 'run.assistance_escalated'
+              )
+          )
+      ) AS awaiting_interaction,
+      COALESCE(json_extract(s.data_json, '$.closes_are_recorded'), 0) AS closes_are_recorded,
+      EXISTS (
+        SELECT 1 FROM spine_events c
+        WHERE c.event_id = '${closingEventId("")}' || json_extract(s.data_json, '$.boot_epoch')
+      ) AS closing_recorded
     FROM spine_events s
     WHERE s.event_type = 'run.started'
       AND COALESCE(json_extract(s.data_json, '$.boot_epoch'), '') <> ?
@@ -496,50 +629,47 @@ function reconcileSqlite(epoch: BootEpoch): Promise<ReconcileResult> {
     `
   );
   // SQLite has no boolean type: EXISTS(...) yields 1/0, so normalize to the
-  // boolean `OrphanRow.awaiting_interaction` declares before any consumer
-  // reads it. (`0` is falsy in JS, but relying on that would leave the row
-  // shape lying about its own type.)
+  // booleans `OrphanRow` declares before any consumer reads them. (`0` is
+  // falsy in JS, but relying on that would leave the row shape lying about
+  // its own type.)
+  type YesNo = "awaiting_interaction" | "closes_are_recorded" | "closing_recorded";
   const orphans = (
-    selectStmt.all(epoch.boot_epoch, epoch.controller_id, epoch.controller_id) as (Omit<
-      OrphanRow,
-      "awaiting_interaction"
-    > & {
-      awaiting_interaction: unknown;
-    })[]
-  ).map((row) => ({ ...row, awaiting_interaction: Boolean(row.awaiting_interaction) }));
+    selectStmt.all(epoch.boot_epoch, epoch.controller_id, epoch.controller_id) as (Omit<OrphanRow, YesNo> &
+      Record<YesNo, unknown>)[]
+  ).map((row) => ({
+    ...row,
+    awaiting_interaction: Boolean(row.awaiting_interaction),
+    closes_are_recorded: Boolean(row.closes_are_recorded),
+    closing_recorded: Boolean(row.closing_recorded),
+  }));
 
   let abandoned = 0;
   for (const orphan of orphans) {
     // The raw INSERT below carries its own idempotency via the
     // spine_run_abandoned_cause_unique partial index.
     // eslint-disable-next-line no-await-in-loop
-    const inserted = emitRunAbandonedSyncSqlite(orphan, epoch);
+    const inserted = emitRunAbandonedSyncSqlite(orphan, abandonedFacts(orphan, epoch, previousExit));
     if (inserted) {
       abandoned += 1;
     }
   }
   const repaired = repairTerminalRunHistoryDriftSqlite();
-  return Promise.resolve({ abandoned, repaired, selected: orphans.length });
+  return Promise.resolve({
+    abandoned,
+    crashed: crashedRuns(orphans, previousExit),
+    repaired,
+    selected: orphans.length,
+  });
 }
 
 async function emitRunAbandoned(
   client: PgClient,
   orphan: OrphanRow,
-  epoch: BootEpoch,
-  _backend: "postgres" | "sqlite"
+  facts: ReturnType<typeof abandonedFacts>
 ): Promise<boolean> {
   const eventId = `evt_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
   const occurredAt = new Date().toISOString();
-  const dataJson = JSON.stringify({
-    caused_by_event_id: orphan.event_id,
-    original_boot_epoch: orphan.original_boot_epoch,
-    original_controller_id: orphan.original_controller_id,
-    reason: terminalReasonFor(orphan),
-    reconciled_by_boot_epoch: epoch.boot_epoch,
-    reconciled_by_controller_id: epoch.controller_id,
-    reconciled_by_seq: epoch.seq,
-    source: "recovery_worker",
-  });
+  const dataJson = JSON.stringify(facts);
 
   try {
     await client.query(
@@ -579,7 +709,7 @@ async function emitRunAbandoned(
   }
 }
 
-function emitRunAbandonedSyncSqlite(orphan: OrphanRow, epoch: BootEpoch): boolean {
+function emitRunAbandonedSyncSqlite(orphan: OrphanRow, facts: ReturnType<typeof abandonedFacts>): boolean {
   const db = getDb();
   // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
   if (!db) {
@@ -591,16 +721,7 @@ function emitRunAbandonedSyncSqlite(orphan: OrphanRow, epoch: BootEpoch): boolea
 
   const eventId = `evt_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
   const occurredAt = new Date().toISOString();
-  const dataJson = JSON.stringify({
-    caused_by_event_id: orphan.event_id,
-    original_boot_epoch: orphan.original_boot_epoch,
-    original_controller_id: orphan.original_controller_id,
-    reason: terminalReasonFor(orphan),
-    reconciled_by_boot_epoch: epoch.boot_epoch,
-    reconciled_by_controller_id: epoch.controller_id,
-    reconciled_by_seq: epoch.seq,
-    source: "recovery_worker",
-  });
+  const dataJson = JSON.stringify(facts);
 
   try {
     const stmt = raw.prepare(
@@ -918,6 +1039,7 @@ function projectAbandonedRunHistorySqlite(orphan: OrphanRow, at: string, factsJs
            facts_json = json_set(
              COALESCE(facts_json, '{}'),
              '$.caused_by_event_id', json_extract(json(?), '$.caused_by_event_id'),
+             '$.ended_by', json_extract(json(?), '$.ended_by'),
              '$.original_boot_epoch', json_extract(json(?), '$.original_boot_epoch'),
              '$.original_controller_id', json_extract(json(?), '$.original_controller_id'),
              '$.reason', json_extract(json(?), '$.reason'),
@@ -934,6 +1056,7 @@ function projectAbandonedRunHistorySqlite(orphan: OrphanRow, at: string, factsJs
       ABANDONED_RUN_HISTORY_STATUS,
       at,
       terminalReasonFor(orphan),
+      factsJson,
       factsJson,
       factsJson,
       factsJson,

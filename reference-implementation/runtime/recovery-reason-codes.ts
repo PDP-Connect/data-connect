@@ -18,6 +18,15 @@
 export const PROVIDER_PRESSURE_REASONS: ReadonlySet<string> = new Set(["rate_limited", "upstream_pressure"]);
 
 /**
+ * Whether a reason on a skip or a gap says that the source limited how fast it could be read. Connectors put their own
+ * name in front (`discord_rate_limited`, `export_rate_limited`), so this goes by the ending and not by a list. A reason
+ * worded in another way is not recognised.
+ */
+export function isSlowedDownReason(reason: unknown): boolean {
+  return typeof reason === "string" && /(?:^|_)(?:rate_limited|http_429|upstream_pressure(?:_deferred)?)$/.test(reason);
+}
+
+/**
  * Codes requiring owner re-authentication (auth failure, credential expiry).
  */
 export const OWNER_REQUIRED_REASONS: ReadonlySet<string> = new Set(["auth_failure"]);

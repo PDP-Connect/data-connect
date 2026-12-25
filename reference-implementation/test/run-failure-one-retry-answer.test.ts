@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { resolveSyncCause, runFailureRetryability, UNRECOGNISED_REASON_STOP } from "../lib/sync-cause.ts";
 import { buildKnownGap } from "../runtime/connector-gap-bounding.ts";
-import { runRequiresOwnerAuthRepair, shouldRetryRunFailure } from "../runtime/scheduler-retry-classifier.ts";
+import { shouldRetryRunFailure } from "../runtime/scheduler-retry-classifier.ts";
 import { gapRecoveryAction } from "../server/connector-gap-classification.ts";
 
 const unknown = "The last sync stopped. DataConnect couldn’t tell why.";
@@ -21,8 +21,8 @@ test("a connector's retryable claim never becomes the run's retry answer", () =>
     }
   }
   assert.equal(shouldRetryRunFailure({ response_status: 503 }), true);
-  assert.equal(runRequiresOwnerAuthRepair({ known_gaps: [makeGap("refresh_credentials")] }), true);
-  assert.equal(runRequiresOwnerAuthRepair({ known_gaps: [makeGap("unknown")] }), false);
+  assert.equal(shouldRetryRunFailure({ response_status: 503, known_gaps: [makeGap("refresh_credentials")] }), false);
+  assert.equal(shouldRetryRunFailure({ response_status: 503, known_gaps: [makeGap("unknown")] }), true);
 });
 
 test("the technical retry answer comes from the stored gap only", () => {

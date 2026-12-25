@@ -1116,7 +1116,9 @@ fn validate_record(record: &PdppRecord, scope: &ScopePolicy) -> Result<(), Strin
             return Err("PDPP RECORD data contains fields outside START scope".into());
         }
     }
-    if let Some((since, until, field)) = &stream.time_range {
+    // A delete needs only its key fields, so its date, if it has one, decides nothing.
+    let is_delete = record.op.as_deref() == Some("delete");
+    if let Some((since, until, field)) = stream.time_range.as_ref().filter(|_| !is_delete) {
         let value = record
             .data
             .get(field)
@@ -1545,6 +1547,17 @@ readline.createInterface({{ input: process.stdin }}).on('line', line => {{
             let result = supervise_pdpp_connector(&fixture(mode), &scoped(), &options()).unwrap();
             assert_eq!(result.status, PdppRunStatus::Failed, "{mode}");
         }
+    }
+    #[test]
+    fn a_delete_is_never_refused_for_its_date() {
+        for mode in ["delete-key-only", "delete-old-date"] {
+            let result = supervise_pdpp_connector(&fixture(mode), &scoped(), &options()).unwrap();
+            assert_eq!(result.status, PdppRunStatus::Succeeded, "{mode}");
+        }
+        let result =
+            supervise_pdpp_connector(&fixture("upsert-without-date"), &scoped(), &options())
+                .unwrap();
+        assert_eq!(result.status, PdppRunStatus::Failed);
     }
     #[test]
     fn accepts_exact_compound_key_encoding() {

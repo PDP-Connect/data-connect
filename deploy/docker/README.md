@@ -161,17 +161,29 @@ The helper fills the credential encryption key and Postgres password without pri
 
 Leave `PDPP_OWNER_PASSWORD` empty to claim the node at `http://localhost:7662/setup` with the one-time setup token from `docker compose --env-file .env logs core`. Set an owner password in `.env` before starting if you manage that secret separately. A nonempty value bypasses the setup wizard.
 
-For a local port other than 7662, set `PDPP_WEB_PORT` and `PDPP_REFERENCE_ORIGIN` to the same host port in `.env`. The optional variables in `.env.example` are all read by this Compose file. For public access, configure HTTPS and the trusted host as described below.
+For a local port other than 7662, for example 8080, set `PDPP_WEB_PORT=127.0.0.1:8080` and `PDPP_REFERENCE_ORIGIN=http://localhost:8080` in `.env`. The optional variables in `.env.example` are all read by this Compose file. For public access, configure HTTPS and the trusted host as described below.
 
 For a public tunnel or reverse proxy, set `PDPP_REFERENCE_ORIGIN` to its HTTPS
 origin and add its hostname to `PDPP_TRUSTED_HOSTS`. Keep
 `localhost,127.0.0.1` in the list for the Core service's internal requests.
 
-Compose publishes the port on every network interface of the machine. When the
-proxy or tunnel runs on the same machine, set `PDPP_WEB_PORT=127.0.0.1:7662` so
-that other machines cannot reach the plain-HTTP port. A proxy or tunnel that runs
-in a container of its own cannot use that address; connect it as described in
+Compose publishes the port only on the machine it runs on. A proxy or tunnel on
+the same machine can use it. A proxy or tunnel that runs in a container of its own
+cannot use that address; connect it as described in
 [A proxy in its own container](#a-proxy-in-its-own-container).
+
+To open DataConnect from other devices, for example your phone at home, set these in
+`.env`, with your machine's address:
+
+```sh
+PDPP_WEB_PORT=7662
+PDPP_REFERENCE_ORIGIN=http://192.168.1.5:7662
+PDPP_TRUSTED_HOSTS=localhost,127.0.0.1,192.168.1.5
+```
+
+A port without an address is open to every network the machine is on, and the
+connection to it is plain HTTP. For a proxy on another machine, set the port the same
+way, and use the proxy's HTTPS origin and hostname in the other two.
 
 To enable the API-backed Google Maps Data Portability source, create a Google
 OAuth client for your PDPP origin and add the callback URL to Google exactly as
@@ -393,6 +405,12 @@ docker pull ghcr.io/pdp-connect/data-connect/core:latest && docker rm -f pdpp &&
 # or, compose:
 docker compose pull && docker compose up -d
 ```
+
+**If you also replace `docker-compose.yml`:** up to version 0.11.0 it opened the port to
+every network. The newer file opens it only on the machine itself. If other devices or a
+proxy on another machine use the port, set `PDPP_WEB_PORT=7662` in `.env`. If a proxy in
+a container used this machine's address, connect it as described in
+[A proxy in its own container](#a-proxy-in-its-own-container).
 
 **Settings > Troubleshooting** shows the background work. It is finished when all of
 this is true:

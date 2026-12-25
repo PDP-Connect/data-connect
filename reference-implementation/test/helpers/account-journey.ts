@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // One made-up account on a real server, for tests of what happens to a source and its records when its sign-in
-// changes. Only the provider is replaced: the credential check and the connector process refuse "wrong-sign-in", and
-// a sync with "unclear-sign-in" fails without saying why.
+// changes. Only the provider is replaced: the credential check and the connector process refuse "wrong-sign-in", a
+// sync with "unclear-sign-in" fails without saying why, and the credential check says that "other-account" is for
+// another account.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after } from "node:test";
@@ -17,6 +19,7 @@ import {
   createRequestConnectorInstanceCredentialStore,
   createRequestConnectorInstanceStore,
 } from "../../server/request-store-factories.ts";
+import { createSourceHolds } from "../../server/source-holds.ts";
 import { createSchedulerStore } from "../../server/stores/scheduler-store.ts";
 import { closeTestServer } from "./close-test-server.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "../fixtures/demo-clients.ts";
@@ -39,6 +42,8 @@ export interface Account {
   readonly secret: (value: string) => string;
   readonly setupFields: Json;
   readonly stream: string;
+  /** The connector needs no sign-in, so the owner connects it by running it and names no account. */
+  readonly withoutAccount?: true;
 }
 
 // The shipped definitions. The first two cannot check a sign-in until a sync runs; the third checks it at once.
@@ -64,6 +69,26 @@ export const APPLE_CONTACTS: Account = {
   setupFields: { account_email: "made-up@example.com" },
   stream: "address_books",
 };
+export const STEAM: Account = {
+  checksAtOnce: false,
+  connector: "steam",
+  fields: ["id"],
+  file: "steam.json",
+  kind: "api_key",
+  secret: (value) => value,
+  setupFields: { steamid: "76561190000000000" },
+  stream: "owned_games",
+};
+export const YNAB: Account = {
+  checksAtOnce: false,
+  connector: "ynab",
+  fields: ["id"],
+  file: "ynab.json",
+  kind: "personal_access_token",
+  secret: (value) => value,
+  setupFields: {},
+  stream: "budgets",
+};
 export const GMAIL: Account = {
   checksAtOnce: true,
   connector: "gmail",
@@ -75,16 +100,36 @@ export const GMAIL: Account = {
   stream: "labels",
 };
 
+export const POCKET: Account = {
+  checksAtOnce: false,
+  connector: "pocket",
+  fields: ["id"],
+  file: "pocket.json",
+  kind: "none",
+  secret: (value) => value,
+  setupFields: {},
+  stream: "items",
+  withoutAccount: true,
+};
+
 const connectorDir = mkdtempSync(join(tmpdir(), "pdpp-added-again-connector-"));
 const connectorPath = join(connectorDir, "connector.mjs");
 writeFileSync(
   connectorPath,
   `
+import { existsSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-createInterface({ input: process.stdin }).once("line", (line) => {
+createInterface({ input: process.stdin }).once("line", async (line) => {
   const given = line + JSON.stringify(process.env);
-  const refused = given.includes("wrong-sign-in") || given.includes("unclear-sign-in");
-  const done = given.includes("unclear-sign-in")
+  const ending = /ends-with-([A-Za-z0-9_-]+)/.exec(given)?.[1];
+  const { error, file, first } = ending ? JSON.parse(Buffer.from(ending, "base64url").toString()) : {};
+  if (file) writeFileSync(file + ".used", "");
+  while (file && !existsSync(file + ".released")) await new Promise((resolve) => setTimeout(resolve, 10));
+  if (first) process.stdout.write(JSON.stringify(first) + "\\n");
+  const refused = given.includes("wrong-sign-in") || given.includes("unclear-sign-in") || Boolean(ending);
+  const done = ending
+    ? { type: "DONE", status: "failed", records_emitted: 0, error }
+    : given.includes("unclear-sign-in")
     ? { type: "DONE", status: "failed", records_emitted: 0, error: { message: "it did not work", retryable: false } }
     : refused
     ? { type: "DONE", status: "failed", records_emitted: 0, error: { code: "credential_rejected", message: "sign-in refused", retryable: false } }
@@ -94,6 +139,37 @@ createInterface({ input: process.stdin }).once("line", (line) => {
 `,
   "utf8"
 );
+const ending = (value: Json) => `ends-with-${Buffer.from(JSON.stringify(value)).toString("base64url")}`;
+/** A sign-in whose sync fails with exactly this error. */
+export const endsWith = (error: Json): string => ending({ error });
+/** The same, but the sync first asks the person for an approval in another app, and gets none. */
+export const endsWithoutApproval = (error: Json): string =>
+  ending({
+    error,
+    first: {
+      assistance_request_id: "approval",
+      message: "Approve this sign-in in the other app.",
+      owner_action: "act_elsewhere",
+      progress_posture: "blocked",
+      response_contract: "none",
+      type: "ASSISTANCE",
+    },
+  });
+/** The same, but the sync that uses it goes on until `release` is called. */
+export function endsWithOnRelease(error: Json) {
+  const file = join(connectorDir, randomUUID());
+  return {
+    key: ending({ error, file }),
+    release: () => writeFileSync(`${file}.released`, ""),
+    async untilASyncUsesIt(): Promise<void> {
+      for (let attempt = 0; attempt < 400; attempt += 1) {
+        if (existsSync(`${file}.used`)) return;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      throw new Error("no sync used this sign-in");
+    },
+  };
+}
 after(() => rmSync(connectorDir, { force: true, recursive: true }));
 
 async function request(url: string, init: RequestInit = {}): Promise<{ body: Json; status: number }> {
@@ -178,12 +254,26 @@ export class Journey {
     });
   }
 
+  /** Runs the connector by its name, as the owner does for a source without a named account. */
+  async runConnector(): Promise<void> {
+    const started = await post(`${this.#asUrl}/_ref/connectors/${this.#account.connector}/run`, {});
+    assert.equal(started.status, 202, JSON.stringify(started.body));
+    const active = await createRequestConnectorInstanceStore().listActiveByConnector(OWNER, this.#account.connector);
+    assert.equal(active.length, 1, "one source");
+    this.connectionId = String(active[0]?.connectorInstanceId);
+    await this.untilNoSyncRuns();
+  }
+
   async connect(manifest: Json): Promise<void> {
-    const created = await this.addAccount();
-    assert.equal(created.status, 201, JSON.stringify(created.body));
-    this.connectionId = String(created.body.connection_id);
-    const signedIn = await this.signIn("first-sign-in");
-    assert.equal(signedIn.status, 201, JSON.stringify(signedIn.body));
+    if (this.#account.withoutAccount) {
+      await this.runConnector();
+    } else {
+      const created = await this.addAccount();
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      this.connectionId = String(created.body.connection_id);
+      const signedIn = await this.signIn("first-sign-in");
+      assert.equal(signedIn.status, 201, JSON.stringify(signedIn.body));
+    }
     this.#ownerToken = await ownerToken(this.#asUrl);
     await this.saveRecord();
     assert.equal(await this.status(), "active");
@@ -192,21 +282,26 @@ export class Journey {
 
   /** Saves the one record of the source. */
   async saveRecord(): Promise<void> {
+    const saved = await this.sendRecord(this.connectionId);
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  }
+
+  /** Sends the one record to the connection with this id. */
+  sendRecord(connectionId: string) {
     const record = { id: "kept", name: "kept", url: "https://example.com/kept" };
-    const saved = await request(
+    return request(
       `${this.#rsUrl}/v1/ingest/${this.#account.stream}?connector_id=${this.#account.connector}` +
-        `&connector_instance_id=${this.connectionId}`,
+        `&connector_instance_id=${connectionId}`,
       {
         body: JSON.stringify({ data: record, emitted_at: "2026-01-01T00:00:00Z", key: "kept" }),
         headers: { Authorization: `Bearer ${this.#ownerToken}`, "Content-Type": "application/x-ndjson" },
         method: "POST",
       }
     );
-    assert.equal(saved.status, 200, JSON.stringify(saved.body));
   }
 
-  /** The owner approves the app for the source as it is now; the app reads with this approval from here on. */
-  async approveApp(manifest = shippedManifest(this.#account)): Promise<void> {
+  /** The app asks for the source as it is now and the owner reviews the request. The answer approves what was reviewed. */
+  async reviewApp(manifest = shippedManifest(this.#account)): Promise<() => Promise<{ body: Json; status: number }>> {
     const pushed = await post(`${this.#asUrl}/oauth/par`, {
       authorization_details: [
         {
@@ -224,12 +319,19 @@ export class Journey {
       request_uri: pushed.body.request_uri,
       subject_id: OWNER,
     });
-    const approved = await post(`${this.#asUrl}/consent/approve`, {
-      approval_review_revision: review.body.approval_review_revision,
-      confirm_reviewed_decision: "1",
-      request_uri: pushed.body.request_uri,
-    });
-    assert.ok(approved.body.token, JSON.stringify([pushed.body, review.body, approved.body]));
+    assert.ok(review.body.approval_review_revision, JSON.stringify([pushed.body, review.body]));
+    return () =>
+      post(`${this.#asUrl}/consent/approve`, {
+        approval_review_revision: review.body.approval_review_revision,
+        confirm_reviewed_decision: "1",
+        request_uri: pushed.body.request_uri,
+      });
+  }
+
+  /** The owner approves the app for the source as it is now; the app reads with this approval from here on. */
+  async approveApp(manifest = shippedManifest(this.#account)): Promise<void> {
+    const approved = await (await this.reviewApp(manifest))();
+    assert.ok(approved.body.token, JSON.stringify(approved.body));
     this.#appToken = String(approved.body.token);
   }
 
@@ -248,6 +350,17 @@ export class Journey {
       ownerSubjectId: OWNER,
     });
     return stored.secret;
+  }
+
+  /** Puts a sign-in in the place of the stored one, as when the provider stops accepting a key that worked. */
+  async store(value: string): Promise<void> {
+    await createRequestConnectorInstanceCredentialStore().capture({
+      connectorInstanceId: this.connectionId,
+      credentialKind: this.#account.kind as "api_key",
+      now: new Date().toISOString(),
+      ownerSubjectId: OWNER,
+      secret: this.#account.secret(value),
+    });
   }
 
   async put(state: "active" | "paused" | "revoked"): Promise<void> {
@@ -287,6 +400,44 @@ export class Journey {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     return false;
+  }
+
+  storedKey() {
+    return createRequestConnectorInstanceCredentialStore().getMetadata(this.connectionId);
+  }
+
+  /** Why the source waits for a person, as the scheduler and the page read it; null when it does not. */
+  async waitsFor(): Promise<string | null> {
+    const source = { connectorId: this.#account.connector, connectorInstanceId: this.connectionId };
+    const hold = (await createSourceHolds(createSchedulerStore()).read([source])).get(this.connectionId);
+    return hold?.start === "person" ? hold.reason : null;
+  }
+
+  /** Lets the scheduler start one sync, and waits until it has recorded the end. */
+  async scheduledSync(): Promise<void> {
+    await this.untilNoSyncRuns();
+    const lastRun = async () => (await createSchedulerStore().getLatestRunHistoryForConnection(this.connectionId))?.runId;
+    const before = await lastRun();
+    await this.#schedule(true);
+    try {
+      for (let attempt = 0; attempt < 400; attempt += 1) {
+        if ((await lastRun()) !== before) return;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      throw new Error("the scheduler recorded no sync");
+    } finally {
+      await this.#schedule(false);
+    }
+  }
+
+  // The first sync succeeded a moment ago, so the interval is the shortest there is.
+  async #schedule(enabled: boolean): Promise<void> {
+    const saved = await request(`${this.#asUrl}/_ref/connections/${this.connectionId}/schedule`, {
+      body: JSON.stringify({ enabled, interval_seconds: 1 }),
+      headers: JSON_HEADERS,
+      method: "PUT",
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
   }
 
   /** Waits for the sync that saving a sign-in started. */
@@ -391,7 +542,11 @@ export async function withJourney(
       if (!account.checksAtOnce) return { ok: true, skipped: true };
       return secret.includes("wrong-sign-in")
         ? { detail: null, ok: false, reason: "credential_rejected" }
-        : { detail: null, identity: String(account.setupFields.account_email), ok: true };
+        : {
+            detail: null,
+            identity: secret.includes("other-account") ? "other@example.com" : String(account.setupFields.account_email),
+            ok: true,
+          };
     },
   } as unknown as Parameters<typeof startServer>[0]);
   const asUrl = `http://localhost:${server.asPort}`;

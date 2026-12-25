@@ -90,6 +90,33 @@ test("revoking a person's work aborts only runs admitted to that person", async 
   }
 });
 
+test("the apps of a person who loses access are refused, though a disconnected source stays readable", async () => {
+  const { A, B } = world.people;
+  const person = await people.findBySubject(B.subject);
+  assert.ok(person);
+  const store = world.backend === "sqlite"
+    ? createSqliteConnectorInstanceStore()
+    : createPostgresConnectorInstanceStore();
+  const appOpensRecord = async () => {
+    const reply = await fetch(`${world.rsUrl}/v1/streams/messages/records/${encodeURIComponent(B.recordKey)}`, {
+      headers: { Authorization: `Bearer ${B.app.accessToken}` },
+    });
+    return reply.status;
+  };
+  assert.equal(await appOpensRecord(), 200, "control: the app reads while the source syncs");
+  const now = new Date().toISOString();
+  await store.updateStatus(B.connectionId, { revokedAt: now, status: "revoked", updatedAt: now });
+  try {
+    assert.equal(await appOpensRecord(), 200, "control: disconnecting the source alone ends no app's access");
+    assert.equal((await access(A.sessionCookie, person.personId, "remove")).status, 204);
+    assert.equal(await appOpensRecord(), 401, "without access to the server, no app reads for the person");
+    assert.equal((await access(A.sessionCookie, person.personId, "restore")).status, 204);
+    assert.equal(await appOpensRecord(), 401, "the app must ask again after access is given back");
+  } finally {
+    await store.updateStatus(B.connectionId, { revokedAt: null, status: "active", updatedAt: new Date().toISOString() });
+  }
+});
+
 test("pause and bring-back restore sign-in and sources while old credentials stay ended", async () => {
   const { A, B } = world.people;
   const person = await people.findBySubject(B.subject);

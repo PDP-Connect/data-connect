@@ -50,16 +50,16 @@ test("a catalog read failure renders recovery text rather than rejecting the pag
   const html = renderToStaticMarkup(await Page())
   assert.match(html, /Couldn’t check for data source updates/i)
   assert.match(html, /Copy details for support/)
-  assert.match(html, /<a [^>]*href="\/server-checks"[^>]*>Server checks<\/a>/)
+  assert.match(html, /<a [^>]*href="\/settings\/troubleshooting"[^>]*>Troubleshooting<\/a>/)
   assert.doesNotMatch(html, /manifest request|\(500\)/)
 })
 
-test("a kept catalog keeps both versions beside the Server checks recovery", async () => {
+test("a kept catalog keeps both versions beside the Troubleshooting link", async () => {
   catalogOffline = true
   const { default: Page } = await import("../data-source-updates/page.tsx")
   const tree = React.createElement(AppRouterContext.Provider, { value: { refresh() {} } as never }, await Page())
   const html = renderToStaticMarkup(tree)
   assert.match(html, /DataConnect couldn’t reach the update catalog\./)
-  assert.match(html, /href="\/server-checks"[^>]*>Server checks</)
+  assert.match(html, /href="\/settings\/troubleshooting"[^>]*>Troubleshooting</)
   assert.match(html, /1\.2\.3 → 1\.3\.0/)
 })

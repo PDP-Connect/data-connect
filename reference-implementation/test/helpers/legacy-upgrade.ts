@@ -507,13 +507,13 @@ async function storedManifest(backend: LegacyBackend, key: string): Promise<Row>
   return (typeof row.manifest === "string" ? JSON.parse(row.manifest) : row.manifest) as Row;
 }
 
-async function assertPausedReadRefused(urls: LegacyUrls): Promise<void> {
+async function assertPausedStaysReadable(urls: LegacyUrls): Promise<void> {
   const read = await fetchJson(
     `${urls.rsUrl}/v1/streams/repositories/records?connector_id=github&connector_instance_id=cin_github_paused`,
     { headers: { Authorization: `Bearer ${urls.ownerToken}` } }
   );
-  assert.equal(read.status, 400, JSON.stringify(read.body));
-  assert.equal(read.body.error.code, "connector_instance_inactive");
+  assert.equal(read.status, 200, JSON.stringify(read.body));
+  assert.deepEqual(read.body.data.map((record: Row) => record.id), ["rec-cin_github_paused"]);
 }
 
 /** `/update` over HTTP on legacy github with an active and a paused instance. */
@@ -532,7 +532,7 @@ export async function assertUpdatePreservesOwnerRows(backend: LegacyBackend, dat
       "repositories"
     );
     const before = await snapshotOwnerRows(backend);
-    await assertPausedReadRefused(urls);
+    await assertPausedStaysReadable(urls);
     const manifestBefore = await storedManifest(backend, "github");
     assert.equal(manifestBefore.version, "0.5.0");
     assert.equal((manifestBefore.streams as unknown[]).length, 7);
@@ -576,10 +576,8 @@ export async function assertUpdatePreservesOwnerRows(backend: LegacyBackend, dat
     );
     assert.equal((await storedManifest(backend, "github")).version, "0.5.1");
 
-    // The active instance's records stay readable over HTTP. The paused instance's rows
-    // are covered by the storage snapshot above; its owner reads are refused the same way
-    // as before the update (stores/connector-instance-store.ts, same at c82718d4).
-    await assertPausedReadRefused(urls);
+    // The records of both instances stay readable over HTTP, as before the update.
+    await assertPausedStaysReadable(urls);
     const read = await fetchJson(
       `${urls.rsUrl}/v1/streams/repositories/records?connector_id=github&connector_instance_id=cin_github_active`,
       { headers: { Authorization: `Bearer ${urls.ownerToken}` } }

@@ -77,14 +77,14 @@ test("route-map binding keeps live sources and legacy sandbox records distinct",
 });
 
 // Explore brief decision 5: desktop rows open the inspector; phone rows open the full record.
-// message-order-2.md: phone and desktop use Today's RecordRow link.
+// message-order-2.md: phone and desktop use Home's RecordRow link.
 test("LIVE FeedRow: mobile tap routes to the full record detail (R4)", async () => {
   const src = await readFile(LIVE_CANVAS_FILE, "utf8");
   assert.match(src, SHARED_FEED_ROW_RE);
   assert.match(await readFile(SHARED_RECORD_ROW_FILE, "utf8"), CONCRETE_RECORD_ROW_HREF_RE);
 });
 
-// message-order-2.md: phone and desktop use Today's RecordRow link.
+// message-order-2.md: phone and desktop use Home's RecordRow link.
 test("LIVE FeedRow: desktop uses the same record link as the phone", async () => {
   const src = await readFile(LIVE_CANVAS_FILE, "utf8");
   assert.match(src, SHARED_FEED_ROW_RE);
@@ -92,7 +92,7 @@ test("LIVE FeedRow: desktop uses the same record link as the phone", async () =>
 });
 
 // Explore brief decision 5: each row has one title, one kind/source line, and one time.
-// message-order-2.md: phone and desktop use Today's RecordRow link.
+// message-order-2.md: phone and desktop use Home's RecordRow link.
 test("LIVE FeedRow: shows a single kind/source context line without a match excerpt", async () => {
   const src = await readFile(LIVE_CANVAS_FILE, "utf8");
   assert.match(src, SHARED_FEED_ROW_RE);

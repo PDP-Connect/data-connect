@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { offersServerChecks } from "./error-frame-links.ts";
+import { offersTroubleshooting } from "./error-frame-links.ts";
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 
@@ -21,14 +21,15 @@ test("every route's error file renders through the shared frame", () => {
   }
 });
 
-test("a failed page never offers a link to Server checks on a Server checks page, or in the desktop app", () => {
-  assert.equal(offersServerChecks(false, "/explore"), true);
-  assert.equal(offersServerChecks(false, null), true);
-  assert.equal(offersServerChecks(false, "/server-checks"), false);
-  assert.equal(offersServerChecks(false, "/server-checks/sign-in-apps-for-data-sources"), false);
-  assert.equal(offersServerChecks(false, "/server-checks-extra"), true);
-  assert.equal(offersServerChecks(true, "/explore"), false);
-  assert.ok(read("./error-frame.tsx").includes("offersServerChecks("));
+test("a failed page offers Troubleshooting, except on a Troubleshooting page", () => {
+  assert.equal(offersTroubleshooting("/explore"), true);
+  assert.equal(offersTroubleshooting(null), true);
+  assert.equal(offersTroubleshooting("/settings"), true);
+  assert.equal(offersTroubleshooting("/settings/troubleshooting"), false);
+  assert.equal(offersTroubleshooting("/server-checks"), false);
+  assert.equal(offersTroubleshooting("/server-checks/sign-in-apps-for-data-sources"), false);
+  assert.equal(offersTroubleshooting("/server-checks-extra"), true);
+  assert.ok(read("./error-frame.tsx").includes("offersTroubleshooting("));
 });
 
 test("the failure page draws its retry and sign-in actions as shared buttons, not raw buttons", () => {

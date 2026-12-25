@@ -36,11 +36,14 @@ export function ConnectTask({
   step,
   lastCrumb,
   promise,
+  showDefinitionRemoval = true,
   technicalFold,
   children,
 }: {
   /** Where the copy will live ("This saves your Steam data on this computer."), under the page's lead. */
   promise?: string | undefined;
+  /** The removal box belongs where a source is added; a page for a new key leaves it out. */
+  showDefinitionRemoval?: boolean;
   /** Raw facts for whoever runs the server; folded at the foot. */
   technicalFold?: ReactNode;
   /** The trail's last step. Default: "Add a data source"; a source's own page names the source. */
@@ -63,7 +66,7 @@ export function ConnectTask({
       trail={navTrail("/data-sources", ...(lastCrumb ? [lastCrumb] : [{ href: "/data-sources/add", label: "Add a data source" }, { label: title ?? connectHeading(name) }]))}
     >
       {children}
-      <DefinitionRemoval definition={definition} name={name} />
+      {showDefinitionRemoval ? <DefinitionRemoval definition={definition} name={name} /> : null}
     </TaskPage>
   );
 }

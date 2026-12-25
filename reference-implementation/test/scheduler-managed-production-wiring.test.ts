@@ -23,6 +23,7 @@ import { __resetControllerInteractionStateForTests, createController } from "../
 import { emitSpineEvent } from "../lib/spine.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { createReferenceSchedulerManager } from "../server/index.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { getDefaultSchedulerStore } from "../server/stores/scheduler-store.ts";
 import {
   admit,
@@ -71,9 +72,7 @@ async function runScenario(t: import("node:test").TestContext, { ending, how }: 
       awaitRun: () => Promise.resolve("succeeded"),
       browserSurfaceLeaseManager: { isManagedConnector: () => true },
       getActiveRun: () => null,
-      isNeedsHuman: () => false,
       issueRuntimeOwnerToken: () => Promise.resolve("owner-token"),
-      markNeedsHuman: noop,
       runNow: async () => {
         runNowEntered.resolve();
         await runNowGate.promise;
@@ -150,10 +149,13 @@ type HeldStep = "credentials" | "active-run row";
 async function runRealControllerScenario(
   t: import("node:test").TestContext,
   how: "disable" | "none" | "stop",
-  held: HeldStep = "credentials"
+  held: HeldStep = "credentials",
+  failure?: Readonly<Record<string, unknown>>
 ) {
   initDb(":memory:");
   __resetControllerInteractionStateForTests();
+  // The adapter reads the terminal event back as this person.
+  await createPeopleStore().adoptInstallOwner(OWNER);
   seedBackgroundSafeConnection(CONNECTOR_ID, INSTANCE_ID, OWNER);
   const store = getDefaultSchedulerStore();
   await seedEnabledSchedule(store, CONNECTOR_ID, INSTANCE_ID);
@@ -184,14 +186,14 @@ async function runRealControllerScenario(
       await emitSpineEvent({
         actor_id: CONNECTOR_ID,
         actor_type: "runtime",
-        data: { records_emitted: 0 },
-        event_type: "run.completed",
+        data: { connector_instance_id: INSTANCE_ID, records_emitted: 0, ...failure },
+        event_type: failure ? "run.failed" : "run.completed",
         object_id: runId,
         object_type: "run",
         run_id: runId,
-        status: "succeeded",
+        status: failure ? "failed" : "succeeded",
       });
-      return { records_emitted: 0, status: "succeeded" };
+      return { records_emitted: 0, status: failure ? "failed" : "succeeded" };
     },
     schedulerStore: {
       ...store,
@@ -265,10 +267,12 @@ async function runRealControllerScenario(
   await (how === "none" ? completed.promise : eventOrQuiet(completed.promise));
   await realController.drainActiveRuns(1000);
   await drain();
+  const history = await store.listRunHistory(10);
   return {
     activeRunWrites,
     activeRuns: (await store.listActiveRuns()).length,
-    history: (await store.listRunHistory(10)).length,
+    connectorErrors: history.map((record) => record.connectorError ?? null),
+    history: history.length,
     launches: launches.length,
     stamped: (await store.listLastRunTimes()).length,
     statuses,
@@ -280,11 +284,28 @@ test("real controller: a valid scheduled managed run launches exactly once and a
   assert.deepEqual(outcome, {
     activeRunWrites: 1,
     activeRuns: 0,
+    connectorErrors: [null],
     history: 1,
     launches: 1,
     stamped: 1,
     statuses: ["succeeded"],
   });
+});
+
+test("real controller: a scheduled managed run keeps the connector's hints that ask for the person, and no other, in the stored failure", HANG_GUARD, async (t) => {
+  const message = "Sign in to Example again.";
+  for (const [hint, kept] of [["refresh_credentials", { recovery_hint: "refresh_credentials" }], ["manual_action_required", { recovery_hint: "manual_action_required" }], ["retry_by_runtime", {}]] as const) {
+    await t.test(hint, async (sub) => {
+      const outcome = await runRealControllerScenario(sub, "none", "credentials", {
+        connector_error_message: message,
+        connector_error_recovery_hint: hint,
+        connector_error_retryable: false,
+        reason: "connector_reported_failed",
+      });
+      assert.deepEqual(outcome.statuses, ["failed"]);
+      assert.deepEqual(outcome.connectorErrors, [{ message, retryable: false, ...kept }]);
+    });
+  }
 });
 
 for (const held of ["credentials", "active-run row"] as const) {
@@ -296,6 +317,7 @@ for (const held of ["credentials", "active-run row"] as const) {
         // written and is cleared again when admission refuses.
         activeRunWrites: 1,
         activeRuns: 0,
+        connectorErrors: [],
         history: 0,
         launches: 0,
         stamped: 0,

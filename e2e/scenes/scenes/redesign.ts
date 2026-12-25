@@ -156,7 +156,7 @@ export const redesignScenes = [
   }),
   defineScene({
     id: "home-today-three-sources",
-    title: "Today: records from Steam, GitHub and Chase, including balance amounts",
+    title: "Home: records from Steam, GitHub and Chase, including balance amounts",
     steps: [
       steam("a", steamRun(2)),
       { as: "g", connect: "github", first: "auto" },
@@ -165,13 +165,13 @@ export const redesignScenes = [
         done(1),
       ] } },
     ],
-    pages: [{ path: "/", expect: "Today" }],
+    pages: [{ path: "/", expect: "New in your data", heading: "Home" }],
   }),
   defineScene({
     id: "home-setup-skipped",
     // The one place the skip cookie is set on purpose: the skip itself is what this scene tests.
     title: "Home: setup skip is remembered on a fresh page load",
     steps: [{ skipSetup: true }],
-    pages: [{ path: "/", expect: "Today" }],
+    pages: [{ path: "/", expect: "Add a data source", heading: "Home" }],
   }),
 ] as const

@@ -21,7 +21,7 @@ import { markRecordsReadFresh } from "./sources/last-known-read.ts";
 
 const pages = [
   ["Data sources", SourcesError],
-  ["Server checks", DeploymentError],
+  ["This page", DeploymentError],
   ["Schedules", SchedulesError],
   ["Sync history", SyncsError],
   ["Activity", AuditError],
@@ -100,7 +100,7 @@ for (const [page, Boundary] of pages) {
     assert.equal(retry.mock.callCount(), 4, "the failure view stays put");
 
     if (page === "Data sources") {
-      assert.equal(container.querySelector('a[href="/server-checks"]')?.textContent, "Server checks");
+      assert.equal(container.querySelector('a[href="/settings/troubleshooting"]')?.textContent, "Troubleshooting");
     }
     const button = [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === "Try again");
     assert.equal(button?.textContent, "Try again");

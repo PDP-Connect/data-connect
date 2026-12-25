@@ -987,6 +987,37 @@ test("a source whose import stopped at the per-run limit says more history is st
   assert.doesNotMatch(text("retrying", ["connector_child_failure"]), /More history/);
 });
 
+test("a source DataConnect syncs itself says its older history is still coming, and never promises a start the schedule will not make", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(24, true);
+  const schedule = { effective_mode: "automatic", interval_seconds: 86_400, next_due_at: new Date(NOW.getTime() + 20 * 3_600_000).toISOString() };
+  const text = (state: "continuing" | "stopped" | null, enabled: boolean, admitted = true) => {
+    const model = {
+      ...base,
+      schedule: { ...schedule, enabled } as never,
+      source: { ...base.source, manual_start: { admitted } as never, ...(state ? { history_import: { state } } : {}) },
+      sourceInstances: [],
+    };
+    const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
+    return visibleOutsideDetails(new JSDOM(html));
+  };
+
+  const automatic = text("continuing", true);
+  assert.match(automatic, /More history is still to come/);
+  assert.match(automatic, /still importing your older history\. It copies one part at a time and starts the next part on its own\./);
+  const manual = text("continuing", false);
+  assert.match(manual, /Each sync copies the next part/);
+  assert.doesNotMatch(manual, /on its own/);
+  const stopped = text("stopped", true);
+  // Both ways to stop are covered: the saved position stayed where it was, or it moved and nothing new was saved.
+  assert.match(stopped, /There may be more history to copy, but the last syncs made too little progress\. DataConnect will try again at the next check\. The records copied so far are kept\./);
+  assert.doesNotMatch(stopped, /still importing|got no further/);
+  const off = text("stopped", false);
+  assert.match(off, /made too little progress\. To try again, choose Sync now\. The records copied so far are kept\./, "a source that is off promises no next check, and names the step");
+  assert.doesNotMatch(text("stopped", false, false), /choose Sync now/, "a step the server refuses is not named");
+  assert.doesNotMatch(text(null, true), /More history/);
+});
+
 test("a recovery retry floor does not promise an automatic dispatch", async () => {
   const { ConnectionRecoverySummary } = await import("./connection-diagnostics.tsx");
   const model = buildRecoveryDemoModel(16, true);
@@ -1651,9 +1682,24 @@ test("newest records keeps a source’s undated records when the timed kinds hol
   assert.deepEqual(selectNewestRecords([], declarations, 12), []);
 });
 
-test("Browse records is available only when the source has records", async () => {
-  assert.doesNotMatch(visibleOutsideDetails(await renderDemo("status-22")), /Browse records/);
-  assert.match(visibleOutsideDetails(await renderDemo("status-20")), /Browse records/);
+test("the link to browse records is offered only when the source has records", async () => {
+  const browse = async (demo: string) => (await renderDemo(demo)).window.document.querySelectorAll('a[href^="/explore?connection="]:not([href*="stream="])').length;
+  assert.equal(await browse("status-22"), 0);
+  assert.equal(await browse("status-20"), 1);
+});
+
+// Both target pages take the source from the address and show it as a filter the person can remove.
+test("the links from a source to its records and its syncs keep the source, idle and while it syncs", async () => {
+  for (const { model, syncs } of [
+    { model: { ...buildRecoveryDemoModel(16), connectionId: "route/id", connectorInstanceId: "instance id" }, syncs: "/sync-history?connection_id=instance%20id" },
+    { model: { ...buildRecoveryDemoModel(11), connectionId: "route/id", connectorInstanceId: null }, syncs: "/sync-history?connection_id=route%2Fid" },
+  ]) {
+    const { document } = await renderModelPage(model);
+    const links = [...document.querySelectorAll("a")];
+    assert.deepEqual(links.filter((link) => /^All syncs of /.test(link.textContent ?? "")).map((link) => link.getAttribute("href")), [syncs]);
+    assert.deepEqual(links.filter((link) => /^Browse .+ records$/.test(link.textContent ?? "")).map((link) => link.getAttribute("href")), ["/explore?connection=route%2Fid"]);
+    assert.equal(links.some((link) => ["/sync-history", "/explore"].includes(link.getAttribute("href") ?? "")), false);
+  }
 });
 
 test("kept older kinds are disclosed only in the source’s technical details", async () => {
@@ -1711,6 +1757,13 @@ test("the source's page says when changed records were not saved, with a link on
     "1 record changed, but the changes were not saved. The version of the connector that ran the last sync said that these records never change. An update of the connector may change that."
   );
   assert.equal(ready.querySelector('a[href="#source-update"]')?.textContent, "An update of the connector");
+  delete model.source.last_run.records_not_updated;
+
+  model.source.last_run.records_before_start_date = 2;
+  assert.equal(
+    notice(render())?.textContent,
+    "2 records from before this source’s start date were not saved in the last sync."
+  );
 });
 
 function reportEntry(stream: string, extra: Record<string, unknown> = {}) {
@@ -1903,14 +1956,14 @@ test("the source page says No records yet only when every count on the page is a
 });
 
 // Row 36: one place to open the history of syncs, whether or not a sync is running.
-test("Sync history appears once on the source page, running or not", async (t) => {
+test("the link to all syncs appears once on the source page, running or not", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   for (const demo of ["status-11", "status-17", "status-16"]) {
     const text = (await renderDemo(demo)).window.document.body.textContent ?? "";
-    assert.ok((text.match(/Sync history/g) ?? []).length <= 1, `${demo}: Sync history is said at most once`);
+    assert.ok((text.match(/All syncs of/g) ?? []).length <= 1, `${demo}: the link is there at most once`);
   }
-  assert.equal(((await renderDemo("status-11")).window.document.body.textContent?.match(/Sync history/g) ?? []).length, 1, "a running sync still lists the history");
-  assert.equal(((await renderDemo("status-16")).window.document.body.textContent?.match(/Sync history/g) ?? []).length, 1, "a source with past syncs offers the history once");
+  assert.equal(((await renderDemo("status-11")).window.document.body.textContent?.match(/All syncs of/g) ?? []).length, 1, "a running sync still lists the history");
+  assert.equal(((await renderDemo("status-16")).window.document.body.textContent?.match(/All syncs of/g) ?? []).length, 1, "a source with past syncs offers the history once");
 });
 
 test("the remove panel carries the source name and replaces its action row", async () => {

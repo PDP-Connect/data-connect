@@ -4,12 +4,10 @@
 /**
  * Owner connection delete must leave no per-connection rows behind.
  *
- * Default-account connection ids are deterministic (hash of owner +
- * connector), and an explicit owner re-connect clears the tombstone and
- * re-creates the SAME id. Any per-connection table the `deleteConnection`
- * cascade does not erase therefore re-attaches its stale rows to the
- * re-created connection. This suite seeds one row per such table for the
- * deleted connection and for a sibling, deletes, re-creates the same id, and
+ * The owner deleted the connection with its data, so a row that the
+ * `deleteConnection` cascade does not erase stays behind for a connection that
+ * no longer exists. This suite seeds one row per such table for the deleted
+ * connection and for a sibling, deletes, connects the source again, and
  * asserts the deleted connection's rows are gone while the sibling's survive.
  *
  * Deliberately NOT covered (kept by design): spine_events and run_history
@@ -136,7 +134,7 @@ const ORPHAN_TABLES: readonly OrphanTable[] = [
   },
   {
     // The connection as a recovered fragment grouped under another canonical
-    // connection. Left behind, the re-created id would be hidden again.
+    // connection. Nothing may stay behind for the deleted id.
     row: (id) => ({
       canonical_connector_instance_id: "cin_orphans_canonical",
       connector_instance_id: id,
@@ -233,7 +231,7 @@ async function deleteAndRecreate(store: StoreLike): Promise<void> {
     now: LATER,
     ownerSubjectId: OWNER,
   });
-  assert.equal(recreated.connectorInstanceId, TARGET_ID, "re-connect reuses the deterministic connection id");
+  assert.notEqual(recreated.connectorInstanceId, TARGET_ID, "re-connect starts a new connection");
 }
 
 async function assertNoOrphans(backend: Backend): Promise<void> {
@@ -248,11 +246,11 @@ async function assertNoOrphans(backend: Backend): Promise<void> {
       siblingLosses.push(table);
     }
   }
-  assert.deepEqual(leftovers, [], "the re-created connection inherits no rows from the deleted one");
+  assert.deepEqual(leftovers, [], "the deleted connection leaves no rows");
   assert.deepEqual(siblingLosses, [], "the sibling connection keeps its rows");
 }
 
-test("SQLite deleteConnection leaves no per-connection rows for a re-created default-account id", async () => {
+test("SQLite deleteConnection leaves no per-connection rows when the default account is connected again", async () => {
   initDb();
   try {
     const db = getDb();
@@ -274,7 +272,7 @@ test("SQLite deleteConnection leaves no per-connection rows for a re-created def
   }
 });
 
-test("Postgres deleteConnection leaves no per-connection rows for a re-created default-account id (skipped: PDPP_TEST_POSTGRES_URL unset)", {
+test("Postgres deleteConnection leaves no per-connection rows when the default account is connected again (skipped: PDPP_TEST_POSTGRES_URL unset)", {
   skip: !configuredPostgresTestUrl,
 }, async () => {
   const databaseUrl = configuredPostgresTestUrl;

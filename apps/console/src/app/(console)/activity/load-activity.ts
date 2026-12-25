@@ -35,7 +35,7 @@ export async function loadActivity(params: Record<string,string | undefined>) {
   const range = historyRange(offset, now, zone);
   const last = params.date ?? range.last;
   const days = activityPageDays(params);
-  const removalBefore = params.app || params.connection_id || params.only_access === "true"
+  const removalBefore = params.app || params.connection_id || params.only_access === "true" || params.only_failed === "true"
     ? null : connectorRemovalBefore(last, params.before, zone);
   const [registrations,sources,history,definitionRemovals] = await Promise.all([
     listAppAccess(),loadHistorySources(),

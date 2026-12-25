@@ -36,6 +36,7 @@
 			"AS POST /_ref/access-endings"
 		],
 		"console action (console)/apps/page.tsx#denyPracticeAction": [
+			"AS GET /_ref/access-endings/review",
 			"AS GET /_ref/app-access",
 			"AS GET /_ref/app-history/last-read",
 			"AS GET /_ref/approvals",
@@ -766,6 +767,7 @@
 			"AS POST /owner/logout"
 		],
 		"console page /apps": [
+			"AS GET /_ref/access-endings/review",
 			"AS GET /_ref/app-access",
 			"AS GET /_ref/app-history/last-read",
 			"AS GET /_ref/approvals",

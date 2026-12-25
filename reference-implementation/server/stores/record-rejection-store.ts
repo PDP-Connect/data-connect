@@ -554,11 +554,12 @@ function replaySqliteRecordRejection(
   };
 }
 
+/** Takes room for one more receipt; false when the connection or its owner has none left. */
 function admitSqliteRecordRejectionQuota(
   db: SqliteRecordRejectionTransactionHandle,
   input: InsertOrReplayRecordRejectionInput,
   prepared: PreparedRecordRejectionInsert
-): void {
+): boolean {
   execOn(db, referenceQueries.recordRejectionsEnsureQuotaOwner, [input.ownerSubjectId, nowIso()]);
   const connectionCount =
     getOneOn<{ count: number }>(db, referenceQueries.recordRejectionsCountForConnection, [
@@ -566,10 +567,7 @@ function admitSqliteRecordRejectionQuota(
       input.connectorInstanceId,
     ])?.count ?? 0;
   if (connectionCount + 1 > prepared.connectionReceiptQuota) {
-    throw new RecordRejectionStoreError(
-      "record_rejection_connection_quota_exceeded",
-      "Record rejection connection quota is exhausted."
-    );
+    return false;
   }
   const admitted = execOn(db, referenceQueries.recordRejectionsAdmitQuota, [
     prepared.bytes,
@@ -579,18 +577,17 @@ function admitSqliteRecordRejectionQuota(
     prepared.quota,
     prepared.ownerReceiptQuota,
   ]);
-  if (admitted.changes !== 1) {
-    throw new RecordRejectionStoreError(
-      "record_rejection_quota_exceeded",
-      "Record rejection owner quota is exhausted."
-    );
-  }
+  return admitted.changes === 1;
 }
 
 /**
- * A refused copy of a record the owner deleted is not kept. The line is still answered as refused; `replayed` because
- * nothing is stored or counted. Ingest ignores such a copy before this, so only an unreadable-as-sent line (bad UTF-8)
- * or a delete that lands between ingest and here reaches it.
+ * The line is answered as refused, but not kept; `replayed` because nothing is stored or counted. Two cases:
+ *
+ * - A refused copy of a record the owner deleted. Ingest ignores such a copy before this, so only an
+ *   unreadable-as-sent line (bad UTF-8) or a delete that lands between ingest and here reaches it.
+ * - There is no room for another receipt. Refusing is final, so sending the line again never helps, and nothing but
+ *   deleting a connection makes room: an error here would stop every later sync of the owner that meets one refused
+ *   line. The sync goes on instead, and its count of refused records includes this one.
  */
 function notKept(input: InsertOrReplayRecordRejectionInput): RecordRejectionReceipt {
   return { code: input.reasonCode, inputIndex: input.inputIndex, receiptId: newReceiptId(), replayed: true };
@@ -635,7 +632,9 @@ export function insertOrReplaySqliteRecordRejectionInTransaction(
   if (existing) {
     return replaySqliteRecordRejection(db, existing.receipt_id, existing.reason_code, input.inputIndex, input.runId);
   }
-  admitSqliteRecordRejectionQuota(db, input, prepared);
+  if (!admitSqliteRecordRejectionQuota(db, input, prepared)) {
+    return notKept(input);
+  }
   const receiptId = newReceiptId();
   const createdAt = nowIso();
   execOn(db, referenceQueries.recordRejectionsInsert, [
@@ -882,7 +881,7 @@ async function admitPostgresRecordRejectionQuota(
   client: PoolClient,
   input: InsertOrReplayRecordRejectionInput,
   prepared: PreparedRecordRejectionInsert
-): Promise<void> {
+): Promise<boolean> {
   await client.query(
     `INSERT INTO record_rejection_quota(owner_subject_id, pending_payload_bytes, pending_receipt_count, updated_at)
      VALUES($1, 0, 0, $2)
@@ -896,10 +895,7 @@ async function admitPostgresRecordRejectionQuota(
     [input.ownerSubjectId, input.connectorInstanceId]
   );
   if (Number(connectionCount.rows[0]?.count ?? 0) + 1 > prepared.connectionReceiptQuota) {
-    throw new RecordRejectionStoreError(
-      "record_rejection_connection_quota_exceeded",
-      "Record rejection connection quota is exhausted."
-    );
+    return false;
   }
   const admitted = await client.query(
     `UPDATE record_rejection_quota
@@ -911,9 +907,7 @@ async function admitPostgresRecordRejectionQuota(
       AND pending_receipt_count + 1 <= $5`,
     [prepared.bytes, nowIso(), input.ownerSubjectId, prepared.quota, prepared.ownerReceiptQuota]
   );
-  if (admitted.rowCount !== 1) {
-    throw new RecordRejectionStoreError("record_rejection_quota_exceeded", "Record rejection quota is exhausted.");
-  }
+  return admitted.rowCount === 1;
 }
 
 export async function insertOrReplayPostgresRecordRejectionWithClient(
@@ -956,7 +950,9 @@ export async function insertOrReplayPostgresRecordRejectionWithClient(
       input.runId
     );
   }
-  await admitPostgresRecordRejectionQuota(client, input, prepared);
+  if (!(await admitPostgresRecordRejectionQuota(client, input, prepared))) {
+    return notKept(input);
+  }
   const receiptId = newReceiptId();
   const createdAt = nowIso();
   await client.query(

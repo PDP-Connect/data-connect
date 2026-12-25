@@ -3,6 +3,7 @@
 pub mod connector;
 pub mod connector_store;
 pub mod developer_connector_sources;
+mod browser_lease;
 pub mod browser_surface_host;
 #[cfg(desktop)]
 pub mod desktop_settings;

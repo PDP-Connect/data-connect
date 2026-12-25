@@ -33,6 +33,8 @@
  *   `process` / `process.env`.
  */
 
+import { parseIfDigitsWouldChange, WHOLE_NUMBER_NOT_EXACT } from "../../lib/whole-number-digits.ts";
+
 export interface RecordsIngestInput {
   /** Raw NDJSON body as received by the host. */
   readonly body: Buffer | string | null | undefined;
@@ -331,6 +333,15 @@ export function parseLines(
 
 const strictUtf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
+function holdsWholeNumberThatChanges(json: string): boolean {
+  try {
+    return parseIfDigitsWouldChange(json) !== null;
+  } catch {
+    // Not JSON: the parse that follows reports it.
+    return false;
+  }
+}
+
 function parseRecordLines(lines: readonly Buffer[], streamName: string): ParsedRecordLines {
   const lineErrors = new Array<IngestLineFailure | null>(lines.length).fill(null);
   const parsedInputs: ParsedRecordInput[] = [];
@@ -343,6 +354,15 @@ function parseRecordLines(lines: readonly Buffer[], streamName: string): ParsedR
       lineErrors[lineIndex] = {
         code: "invalid_utf8",
         message: "Input line is not valid UTF-8",
+        retryable: false,
+      };
+      continue;
+    }
+    if (holdsWholeNumberThatChanges(decoded)) {
+      // The rejection receipt keeps the line, so the exact digits are not lost while there is room for receipts.
+      lineErrors[lineIndex] = {
+        code: WHOLE_NUMBER_NOT_EXACT,
+        message: "A whole number in this record is too long to be stored exactly",
         retryable: false,
       };
       continue;

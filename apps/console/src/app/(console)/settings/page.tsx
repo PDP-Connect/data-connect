@@ -25,7 +25,6 @@ import { readPersonLanguage } from "../history/server-day.ts"
 import { isInvitedPerson } from "./invited-person.ts"
 import { TurnOnServerSignIn } from "./turn-on-server-sign-in.tsx"
 import { countWords } from "@pdpp/display/plain-words"
-import { SCRIPT_ACCESS_LABEL } from "../deployment/tokens/script-access-label.ts"
 
 export const metadata: Metadata = {
   title: "Settings",
@@ -71,6 +70,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
           <NotificationsRow practice={!!practice} />
           <AppearanceSetting />
           <Row href="/privacy" name="Privacy" />
+          <Row href="/settings/for-developers" name="For developers" second="For people who run a server or write scripts" />
         </RowGroup>
         {canManageServer ? (
           <RowGroup label="This server" note="Only admins see this part.">
@@ -78,7 +78,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
             <Row href="/settings/how-people-sign-in" name="How people sign in" second="Set up a sign-in service for invited people" />
             {managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />}
             <Row href="/settings/storage" name="Storage" second="Space used by each person" />
-            <Row href="/settings/data-source-updates" name="Updates" second={`DataConnect ${identity.version} · ${dataSourceUpdateWords(updates)}`} />
+            <Row href="/settings/data-source-updates" name="Data source updates" second={`DataConnect ${identity.version} · ${dataSourceUpdateWords(updates)}`} />
 
             <Row href="/settings/troubleshooting" name="Troubleshooting" second="Check server health and find what went wrong" />
             {managedDesktopHost && inDesktopApp ? <>{practice ? <Row href="/settings/this-computer" name="This computer" second="Keeps running when the window is closed" /> : <ThisComputerRow />}<Row href="/settings/recovery-code" name="Recovery code" /></> : null}
@@ -86,13 +86,6 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
         ) : null}
         <EarlyFeatureRows canManage={canManageServer && !practice} saved={flags} />
         {!ownerSessions.enabled && !canManageServer ? <TurnOnServerSignIn /> : null}
-        <RowGroup label="For developers">
-          <Row href="/server-checks/access-for-scripts-and-tools" name={SCRIPT_ACCESS_LABEL} />
-          {canManageServer ? <Row href="/server-checks/sign-in-apps-for-data-sources" name="Sign-in apps for data sources" /> : null}
-          <Row href="/webhooks" name="Webhooks" />
-          {flags?.deviceSources ? <Row href="/device-exporters" name="Copy from your own devices · Early" /> : null}
-          <Row href="/settings/for-developers" name="More developer settings" />
-        </RowGroup>
         <AboutSection />
       </ListPage>
     </RecordroomShellWithPalette>

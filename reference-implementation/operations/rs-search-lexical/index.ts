@@ -54,7 +54,7 @@
 
 // ─── Errors ────────────────────────────────────────────────────────────────
 
-import { searchAuthorityKey } from "../search-authority-key.ts";
+import { planEntriesForAuthorityKey, searchAuthorityKey } from "../search-authority-key.ts";
 import { resolveClientBindingConnectorId } from "../search-binding-connector-id.ts";
 
 export type SearchLexicalErrorCode =
@@ -330,11 +330,18 @@ export interface SearchLexicalDependencies {
   }) => Promise<SearchLexicalSnapshot> | SearchLexicalSnapshot;
   /**
    * Format the public `record_url` for one search result. Hosts wire the
-   * concrete implementation: native -> `/v1/streams/<stream>/records/<id>`
-   * (with `?connector_id=` for owner mode); sandbox ->
+   * concrete implementation: native -> `searchRecordUrl`, which names the
+   * account of the hit (`connection_id`) and, for the owner, `connector_id`;
+   * sandbox ->
    * `/sandbox/v1/streams/<stream>/records/<id>`.
    */
-  formatRecordUrl: (args: { stream: string; recordKey: string; connectorId: string; isOwner: boolean }) => string;
+  formatRecordUrl: (args: {
+    stream: string;
+    recordKey: string;
+    connectorId: string;
+    connectorInstanceId?: string | null;
+    isOwner: boolean;
+  }) => string;
   /**
    * Capability advertisement; controls cross-stream and score-emission gates.
    */
@@ -835,6 +842,7 @@ function buildResultItem(
     record_key: hit.recordKey,
     record_url: formatRecordUrl({
       connectorId: hit.connectorId,
+      connectorInstanceId: hit.connectorInstanceId ?? null,
       isOwner,
       recordKey: hit.recordKey,
       stream: hit.stream,
@@ -1136,7 +1144,7 @@ export async function executeSearchLexical(
     plans: perConnectorPlans.map((plan) => ({
       connector_id: plan.connectorId,
       grant: plan.grant,
-      plan_entries: plan.planEntries,
+      plan_entries: planEntriesForAuthorityKey(plan.planEntries),
     })),
     query: {
       filter: params.filter,

@@ -94,7 +94,12 @@ interface ApprovedGrant {
   token: string;
 }
 
-async function approveClientGrant(asUrl: string, connectorId: string, streamName: string): Promise<string> {
+async function approveClientGrant(
+  asUrl: string,
+  connectorId: string,
+  streamName: string,
+  limits: { resources?: string[]; time_range?: { since: string } } = {}
+): Promise<string> {
   const par = (
     await fetchJson<ParResponse>(`${asUrl}/oauth/par`, {
       body: JSON.stringify({
@@ -104,7 +109,7 @@ async function approveClientGrant(asUrl: string, connectorId: string, streamName
             purpose_code: "https://pdpp.dev/purpose/analytics",
             purpose_description: "e2e subscription test",
             source: { id: connectorId, kind: "connector" },
-            streams: [{ fields: ["id", "name"], name: streamName }],
+            streams: [{ fields: ["id", "name"], name: streamName, ...limits }],
             type: "https://pdpp.dev/data-access",
           },
         ],
@@ -477,6 +482,75 @@ test("client event subscriptions deliver signed hints end-to-end", async () => {
     assert.ok(Array.isArray(readResp.body.data));
     const visible = readResp.body.data.find((r) => r.id === "artist_e2e_1" || r.data?.id === "artist_e2e_1");
     assert.ok(visible, "client must be able to read the changed record");
+  } finally {
+    await receiver.close();
+    await closeTestServer(server);
+  }
+});
+
+test("an app limited to a time range and named records hears about changes inside those limits only", async () => {
+  const server = (await startServer({
+    ownerAuthSubjectId: TEST_OWNER,
+    asPort: 0,
+    dbPath: ":memory:",
+    preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+    quiet: true,
+    rsPort: 0,
+  })) as TestServer;
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  const receiver = await startReceiver();
+
+  try {
+    const spotifyManifest = JSON.parse(readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8"));
+    const connectorId = spotifyManifest.connector_id;
+    const registered = await fetch(`${asUrl}/connectors`, {
+      body: JSON.stringify(spotifyManifest),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registered.status, 201);
+    await seedE2eConnectorInstance(connectorId);
+    const ownerToken = await issueOwnerDeviceToken(asUrl);
+    const clientToken = await approveClientGrant(asUrl, connectorId, "top_artists", {
+      resources: ["listed_old", "listed_new"],
+      time_range: { since: "2026-01-01T00:00:00Z" },
+    });
+    const created = await fetchJson<SubscriptionCreateBody>(`${rsUrl}/v1/event-subscriptions`, {
+      body: JSON.stringify({ callback_url: receiver.url }),
+      headers: { Authorization: `Bearer ${clientToken}`, "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(created.status, 201);
+    await waitForReceiverEvent(receiver, (e) => e.payload?.type === "pdpp.subscription.verify");
+    await new Promise((r) => setTimeout(r, 25));
+
+    // The two changes outside the limits come first, so a wrong notice about them would arrive first too.
+    for (const [id, updatedAt] of [
+      ["listed_old", "2025-06-01T00:00:00Z"],
+      ["unlisted_new", "2026-06-01T00:00:00Z"],
+      ["listed_new", "2026-06-01T00:00:00Z"],
+    ]) {
+      // biome-ignore lint/performance/noAwaitInLoops: the order of the changes is part of the test.
+      const ingested = await fetch(`${rsUrl}/v1/ingest/top_artists?connector_id=${encodeURIComponent(connectorId)}`, {
+        body: JSON.stringify({ data: { id, name: id, source_updated_at: updatedAt }, emitted_at: updatedAt, key: id }),
+        headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/x-ndjson" },
+        method: "POST",
+      });
+      assert.equal(ingested.status, 200);
+    }
+
+    const isChange = (e: ReceiverEvent) => e.payload?.type === "pdpp.records.changed";
+    const hint = payloadOf(await waitForReceiverEvent(receiver, isChange)).data;
+    const read = await fetchJson<RecordsListBody>(
+      `${rsUrl}/v1/streams/top_artists/records?changes_since=${encodeURIComponent(hint.changes_since ?? "")}`,
+      { headers: { Authorization: `Bearer ${clientToken}` } }
+    );
+    assert.deepEqual(
+      read.body.data.map((record) => record.id),
+      ["listed_new"]
+    );
+    assert.equal(receiver.events.filter(isChange).length, 1, "nothing is said about the two changes outside the limits");
   } finally {
     await receiver.close();
     await closeTestServer(server);
