@@ -390,7 +390,35 @@ where
             Some(cache_dir) => std::path::PathBuf::from(ensure_cloudflared_available(cache_dir)?),
             None => std::path::PathBuf::from(CLOUDFLARED_BINARY),
         };
-        let mut command = Command::new(&binary_path);
+        self.connect(&binary_path, &url, &token, target.port, &cancellation)?;
+
+        Ok(RemoteAccessHandle {
+            provider_id: self.config.provider_id.clone(),
+            origin: self.origin(),
+            privacy: privacy(),
+        })
+    }
+
+    fn stop(&mut self) -> Result<(), String> {
+        self.stop_owned()
+    }
+
+    fn durable_address(&self) -> DurableAddressState {
+        cloudflare_tunnel_durable_address(&self.hostname)
+    }
+}
+
+impl<R> CloudflareTunnelProvider<R> {
+    /// Starts `binary_path` and waits until it reports a registered connection.
+    fn connect(
+        &mut self,
+        binary_path: &std::path::Path,
+        url: &str,
+        token: &str,
+        forwarded_port: u16,
+        cancellation: &CancellationToken,
+    ) -> Result<(), String> {
+        let mut command = Command::new(binary_path);
         // The tunnel token is NEVER a CLI argument -- argv is readable by
         // any local process via `ps`/`/proc/<pid>/cmdline`. `cloudflared`
         // documents `--token`'s environment-variable equivalent,
@@ -401,8 +429,8 @@ where
         // already gets (keychain storage, never logged, never plaintext on
         // disk; see the module doc comment).
         command
-            .args(["tunnel", "run", "--url", &url])
-            .env("TUNNEL_TOKEN", &token)
+            .args(["tunnel", "run", "--url", url])
+            .env("TUNNEL_TOKEN", token)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -432,42 +460,9 @@ where
             }
         })?;
 
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let (connected_tx, connected_rx) = mpsc::channel();
-        let exited = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-
-        spawn_output_watcher(stdout, stderr, connected_tx, exited.clone());
-
-        if cancellation.is_cancelled() {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Cloudflare tunnel start was cancelled".to_string());
-        }
-
-        match connected_rx.recv_timeout(CONNECT_TIMEOUT) {
-            Ok(Ok(())) => {}
-            Ok(Err(reason)) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("cloudflared failed to connect: {reason}"));
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!(
-                    "cloudflared did not report a registered connection within {CONNECT_TIMEOUT:?}. \
-                     Check that the tunnel token is valid and the hostname is routed to this tunnel \
-                     in the Cloudflare dashboard."
-                ));
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("cloudflared exited before reporting a connection".to_string());
-            }
-        }
-
+        // Recorded before it connects: an app killed during the wait below
+        // leaves cloudflared running, and the next start stops only a tunnel
+        // it has a record of.
         if let Some(hook) = &self.lease_hook {
             let pid = child.id();
             // The child is its own group leader (process_group(0) above), so
@@ -476,7 +471,39 @@ where
             let pgid = Some(pid as i32);
             #[cfg(not(unix))]
             let pgid = None;
-            hook.started(pid, pgid, target.port);
+            hook.started(pid, pgid, forwarded_port);
+        }
+
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let (connected_tx, connected_rx) = mpsc::channel();
+        let exited = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        spawn_output_watcher(stdout, stderr, connected_tx, exited.clone());
+
+        let connected = if cancellation.is_cancelled() {
+            Err("Cloudflare tunnel start was cancelled".to_string())
+        } else {
+            match connected_rx.recv_timeout(CONNECT_TIMEOUT) {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(reason)) => Err(format!("cloudflared failed to connect: {reason}")),
+                Err(mpsc::RecvTimeoutError::Timeout) => Err(format!(
+                    "cloudflared did not report a registered connection within {CONNECT_TIMEOUT:?}. \
+                     Check that the tunnel token is valid and the hostname is routed to this tunnel \
+                     in the Cloudflare dashboard."
+                )),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    Err("cloudflared exited before reporting a connection".to_string())
+                }
+            }
+        };
+        if let Err(reason) = connected {
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(hook) = &self.lease_hook {
+                hook.stopped();
+            }
+            return Err(reason);
         }
 
         self.process = Some(OwnedCloudflaredProcess {
@@ -484,20 +511,7 @@ where
             connected: connected_rx,
             exited,
         });
-
-        Ok(RemoteAccessHandle {
-            provider_id: self.config.provider_id.clone(),
-            origin: self.origin(),
-            privacy: privacy(),
-        })
-    }
-
-    fn stop(&mut self) -> Result<(), String> {
-        self.stop_owned()
-    }
-
-    fn durable_address(&self) -> DurableAddressState {
-        cloudflare_tunnel_durable_address(&self.hostname)
+        Ok(())
     }
 }
 
@@ -1042,6 +1056,70 @@ mod tests {
         );
         assert!(result.is_err());
         assert_eq!(provider.health(), TunnelAgentHealth::Stopped);
+    }
+
+    /// Records what the app would write to its run record, and marks the moment a tunnel is recorded so the
+    /// fake `cloudflared` can see it.
+    #[cfg(unix)]
+    struct RecordingHook {
+        events: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
+        recorded: std::path::PathBuf,
+    }
+
+    #[cfg(unix)]
+    impl CloudflaredLeaseHook for RecordingHook {
+        fn started(&self, _pid: u32, _pgid: Option<i32>, _forwarded_port: u16) {
+            self.events.lock().unwrap().push("started");
+            std::fs::write(&self.recorded, "").unwrap();
+        }
+        fn stopped(&self) {
+            self.events.lock().unwrap().push("stopped");
+        }
+    }
+
+    /// Connects through a fake `cloudflared` that runs `script`, with `$RECORDED` set to the marker file.
+    #[cfg(unix)]
+    fn connect_through(script: &str) -> (Result<(), String>, Vec<&'static str>) {
+        let dir = tempfile::tempdir().unwrap();
+        let recorded = dir.path().join("recorded");
+        let binary = dir.path().join("cloudflared");
+        let source = format!("#!/bin/sh\nRECORDED='{}'\n{script}\n", recorded.display());
+        crate::test_executable::write(&binary, source);
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let hook = RecordingHook { events: events.clone(), recorded };
+        let mut provider = provider("stored-token").with_lease_hook(hook);
+        let connected = provider.connect(
+            &binary,
+            "http://127.0.0.1:4310",
+            "stored-token",
+            4310,
+            &CancellationToken::new(),
+        );
+        let events = events.lock().unwrap().clone();
+        (connected, events)
+    }
+
+    /// An app killed while its tunnel is still connecting leaves that tunnel running. The next start only
+    /// stops a tunnel it has a record of, so the record has to exist before the connection does.
+    #[cfg(unix)]
+    #[test]
+    fn a_tunnel_is_recorded_while_it_is_still_connecting() {
+        let (connected, events) = connect_through(
+            "for _ in $(seq 100); do\n\
+             [ -e \"$RECORDED\" ] && echo 'Registered tunnel connection' && exec sleep 60\n\
+             sleep 0.05\n\
+             done",
+        );
+        assert_eq!(connected, Ok(()));
+        assert_eq!(events, ["started"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tunnel_that_never_connects_leaves_no_record() {
+        let (connected, events) = connect_through("exit 1");
+        assert!(connected.is_err());
+        assert_eq!(events, ["started", "stopped"]);
     }
 
     /// A missing/unreachable `cloudflared` binary must produce a clear,

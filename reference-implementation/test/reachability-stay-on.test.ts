@@ -5,7 +5,7 @@
 // session controller, with a synthetic provider whose effects run in this process. A restart is a
 // release of one route and a boot of a fresh one on the same folders.
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,7 @@ import type { StayOnStatus } from "../server/reachability/stay-on.ts";
 import { waitForFixtureSnapshot } from "./helpers/wait-for-fixture-snapshot.ts";
 import { FIXTURE_WAY, stayOnWorld } from "./fixtures/stay-on-world.ts";
 import { closeHttpServer } from "./helpers/close-test-server.ts";
+import { killChildAt } from "./helpers/crash-harness.ts";
 import { untrustedStatePathReason } from "./helpers/trusted-state-path.ts";
 
 // The library refuses every state path inside the repo's test sandbox (see the helper); there these
@@ -34,9 +35,9 @@ async function scratch(t: TestContext) {
   return { home: join(root, "home"), registryDir: join(root, "registry"), stateDir: join(root, "state") };
 }
 
-async function listener(t: TestContext) {
+async function listener(t: TestContext, port = 0) {
   const server = http.createServer((_req, res) => res.end("app"));
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
   t.after(() => closeHttpServer(server));
   return `127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
 }
@@ -48,7 +49,7 @@ async function boot(
   t: TestContext,
   dirs: Dirs,
   target: string,
-  options: { facts?: Fact[]; currentTarget?: () => Promise<string>; prepare?: () => Promise<void>; registryLineage?: { id: string; replaces: string[] } } = {}
+  options: { facts?: Fact[]; currentTarget?: () => Promise<string>; prepare?: () => Promise<void>; registryLineage?: { id: string; replaces: string[] }; transportIn?: "controller" } = {}
 ) {
   let route: RemoteAccessRoute | null = null;
   const acks: OriginAcknowledgmentRequest[] = [];
@@ -57,6 +58,7 @@ async function boot(
     registryDir: dirs.registryDir,
     ...(options.facts ? { facts: options.facts } : {}),
     ...(options.registryLineage ? { registryLineage: options.registryLineage } : {}),
+    ...(options.transportIn ? { transportIn: options.transportIn } : {}),
     acknowledge: async (request) => {
       acks.push(request);
       if (!route) throw new Error("not up yet");
@@ -221,6 +223,64 @@ test(
     );
   }
 );
+
+/** The tunnel processes running for this install: the library starts one detached controller per open route. */
+async function tunnelProcesses(home: string): Promise<number[]> {
+  const running: number[] = [];
+  for (const pid of await readdir("/proc")) {
+    if (!/^\d+$/u.test(pid)) continue;
+    const command = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "");
+    if (command.includes("--controller\0") && command.includes(`\0${home}/`)) running.push(Number(pid));
+  }
+  return running;
+}
+
+const processExit = async (pid: number, signal: AbortSignal) => {
+  while (await readFile(`/proc/${pid}/cmdline`, "utf8").then((text) => text !== "", () => false)) {
+    signal.throwIfAborted();
+    // Exception: the process is not this test's child, so its exit can only be polled.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+};
+
+// Every other restart here releases the route first. A crash or a force quit does not: the tunnel process is
+// detached and can outlive the app, or die with it, and nothing was saved on the way out.
+for (const { at, name, tunnel } of [
+  { at: "on", name: "its tunnel still running", tunnel: "survives" },
+  { at: "on", name: "its tunnel killed too", tunnel: "dies" },
+  { at: "opening", name: "its tunnel still opening", tunnel: "survives" },
+] as const) {
+  test(
+    `killed with remote access on, ${name}: the next start brings it back with one tunnel`,
+    { ...realLibrary, skip: realLibrary.skip || (process.platform === "linux" ? false : "finds the tunnel processes through /proc") },
+    async (t) => {
+      const dirs = await scratch(t);
+      const portFile = join(dirs.stateDir, "..", "port");
+      await killChildAt(join(import.meta.dirname, "fixtures/stay-on-killed-child.ts"), at, {
+        args: [dirs.home, dirs.registryDir, join(dirs.stateDir, "remote-access-way.json"), OWNER, portFile],
+      });
+      const [left, ...others] = await tunnelProcesses(dirs.home);
+      assert.ok(left !== undefined && others.length === 0, "the killed app left its one tunnel process behind");
+      if (tunnel === "dies") {
+        process.kill(left, "SIGKILL");
+        await processExit(left, t.signal);
+      }
+
+      // The app's window comes back on the port it had: the desktop keeps that port on disk.
+      const target = await listener(t, Number(await readFile(portFile, "utf8")));
+      const next = await boot(t, dirs, target, { transportIn: "controller" });
+      await next.service.boot();
+      await until(next.service, (snapshot) => snapshot.status === "on");
+      assert.equal(next.service.stayOn().state, "on");
+      assert.ok(!next.seen.includes("needs-you"), "the owner is asked nothing");
+      assert.equal((await tunnelProcesses(dirs.home)).length, 1, "one tunnel, not the old one beside a new one");
+
+      // The stuck state could not be turned off either.
+      assert.equal((await next.service.stop()).exposure, "none");
+      assert.deepEqual(await tunnelProcesses(dirs.home), []);
+    }
+  );
+}
 
 test("Turn off on an address carried across a restart removes it, and the next start stays off", realLibrary, async (t) => {
   const dirs = await scratch(t);
