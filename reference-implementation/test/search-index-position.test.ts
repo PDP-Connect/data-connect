@@ -171,7 +171,8 @@ for (const [without, described] of [
       };
       assert.equal(await repair(), "converged");
       let pages = 0;
-      __setSemanticRepairPhaseHookForTest((phase) => {
+      __setSemanticRepairPhaseHookForTest((phase, at) => {
+        if (at.stream !== STREAM) return;
         if (phase === "before-prune-page") pages += 1;
         if (pages === 2) throw new Error("the server stopped");
       });
