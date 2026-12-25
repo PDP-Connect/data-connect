@@ -72,7 +72,7 @@ const states = (group: Group) => group.logical_keys.map((key) => [key.logical_ke
 const OWN_GROUP = { provider_identity_group: "calendar-own-app", token_url: "https://one.example/token" };
 
 for (const [name, changes, group] of [
-  ["a listed group", {}, "shared-google-oauth-app"],
+  ["a group that connectors share", {}, "shared-google-oauth-app"],
   ["a connector's own group", OWN_GROUP, "calendar-own-app"],
 ] as const) {
   test(`values that can no longer be opened are shown as such and can be entered again: ${name}`, async (t) => {

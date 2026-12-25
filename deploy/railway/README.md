@@ -87,16 +87,10 @@ PDPP_DATABASE_URL=${{Postgres.DATABASE_URL}}
 automate deployment can set it as a Railway secret; a configured value skips
 the wizard.
 
-Optional Google Maps Data Portability API support requires deployment-level
-Google OAuth app material on the same `core` service:
-
-```sh
-GOOGLE_DATAPORTABILITY_CLIENT_ID=<google-oauth-client-id>
-GOOGLE_DATAPORTABILITY_CLIENT_SECRET=<google-oauth-client-secret>
-GOOGLE_DATAPORTABILITY_REDIRECT_URI=https://${{core.RAILWAY_PUBLIC_DOMAIN}}/_ref/provider-auth/callback
-# Optional: comma-separated documented Maps resource groups; blank = connector default.
-GOOGLE_DATAPORTABILITY_RESOURCE_GROUPS=
-```
+For the optional Google Maps Data Portability source, create a Google OAuth
+client and add `https://<your-domain>/_ref/provider-auth/callback` to it as the
+callback URL. Google app details are entered in Settings, under Sign-in apps for
+data sources.
 
 These are OAuth app settings for the deployment, not owner account credentials.
 Do not use a Gmail/Google app password for this source; Google Data Portability

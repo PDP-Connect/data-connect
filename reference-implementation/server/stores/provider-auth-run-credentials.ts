@@ -46,6 +46,23 @@ export class ProviderAuthRunCredentialError extends Error {
   }
 }
 
+/** The connector's program renews its own token and the app settings it needs for that are not saved. */
+export const APP_SETTINGS_MISSING = "provider_app_settings_missing";
+export const APP_SETTINGS_MISSING_MESSAGE =
+  "This source needs its app details. Enter them in Settings, under Sign-in apps for data sources, then sync again. Its records are kept, and you do not have to connect it again.";
+
+/**
+ * Whether the connector's program renews its own token: it gets a refresh token and no access token, so it has to ask
+ * the provider for one, which takes the app's client ID and secret. A program that gets an access token needs neither.
+ */
+export function programRenewsItsToken(manifest: unknown): boolean {
+  const capabilities = isRecord(manifest) ? manifest.capabilities : null;
+  const auth = isRecord(capabilities) ? capabilities.auth : null;
+  const declared = isRecord(auth) && Array.isArray(auth.connection_config) ? auth.connection_config : [];
+  const fields = declared.map((entry) => (isRecord(entry) ? entry.bundle_field : null));
+  return fields.includes("refresh_token") && !fields.includes("access_token");
+}
+
 function parseSecretBundle(connectorId: string, secret: string): Record<string, string> {
   let parsed: unknown;
   try {

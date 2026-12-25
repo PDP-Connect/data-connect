@@ -16,7 +16,6 @@
  * outside that namespace, a reserved, proxy or server-owned key, or a key inside
  * the longer namespace of another installed connector, gets no binding.
  */
-import { permittedLocalPathVariable } from "../server/connector-environment-access.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { testProcessMark } from "../server/real-home-guard.ts";
 import { isServerOwnedEnvironmentKey } from "../server/server-owned-environment.ts";
@@ -69,7 +68,6 @@ const PLATFORM_KEYS = [
   "GMCLI_TIMEOUT_MS",
   "GMCLI_MESSAGES_PER_CHAT_LIMIT",
   "GMCLI_MAX_CHATS",
-  "SLACKDUMP_BIN",
   "SLACKDUMP_MAX_RUNTIME_MS",
   "SLACKDUMP_PROGRESS_INTERVAL_MS",
   "SLACKDUMP_TIMEOUT_MS",
@@ -364,7 +362,6 @@ function declaredLogicalKeys(manifest: unknown): string[] {
     }
   }
   const setup = record(root.setup);
-  addLogicalValues(out, setup.deployment_config);
   const credentialCapture = record(setup.credential_capture);
   for (const field of list(credentialCapture.fields)) {
     addLogicalValues(out, record(field).env);
@@ -373,14 +370,19 @@ function declaredLogicalKeys(manifest: unknown): string[] {
   addLogicalValues(out, manualOrUpload.import_dir_env_var);
   const auth = record(record(root.capabilities).auth);
   addLogicalValues(out, auth.required);
-  for (const entry of list(auth.deployment_config)) {
-    addLogicalValues(out, entry);
-  }
   for (const entry of list(auth.connection_config)) {
     const config = record(entry);
     addLogicalValues(out, config.env_var);
   }
-  return [...out];
+  // The app settings of a sign-in come only from Settings, where they are bound to the addresses they were saved for.
+  // An operator binding has no address, so it cannot carry one.
+  const appSettings = new Set<string>();
+  addLogicalValues(appSettings, setup.deployment_config);
+  for (const entry of list(auth.deployment_config)) {
+    addLogicalValues(appSettings, entry);
+    addLogicalValues(appSettings, record(entry).env_alias);
+  }
+  return [...out].filter((key) => !appSettings.has(key));
 }
 
 /**
@@ -601,33 +603,6 @@ function platformValues(
   return out;
 }
 
-/** The variables a listed connector declares for its local files. Another connector gets one only by an operator binding. */
-function declaredLocalPathValues(
-  manifest: unknown,
-  connectorId: string | undefined,
-  source: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform
-): Record<string, string> {
-  const runtime = record(record(manifest).runtime_requirements);
-  const localPaths = record(runtime.local_paths);
-  const keys: unknown[] = [localPaths.home_env_override];
-  for (const path of Array.isArray(localPaths.paths) ? localPaths.paths : []) {
-    keys.push(record(path).env_override);
-  }
-  const out: Record<string, string> = {};
-  for (const rawKey of keys) {
-    const key = name(rawKey);
-    if (!(key && permittedLocalPathVariable(connectorId, key)) || reserved(key) || isServerOwnedEnvironmentKey(key)) {
-      continue;
-    }
-    const value = sourceValue(source, key, platform);
-    if (value !== undefined) {
-      out[key] = value;
-    }
-  }
-  return out;
-}
-
 function sourceValue(source: NodeJS.ProcessEnv, key: string, platform: NodeJS.Platform): string | undefined {
   const resolvedKey = sourceKey(source, key, platform);
   return resolvedKey === undefined ? undefined : source[resolvedKey];
@@ -670,6 +645,23 @@ function approvedBindingValues(
   return out;
 }
 
+/**
+ * The value an operator binding gives this connector for a local path or helper program that its manifest names, as its
+ * program will get it. Undefined when no binding names it: a manifest alone obtains nothing.
+ */
+export function approvedLocalPathValue(
+  bindings: readonly ConnectorEnvironmentBinding[],
+  connectorId: string | null,
+  logicalKey: string,
+  sourceEnv: NodeJS.ProcessEnv = process.env
+): string | undefined {
+  const binding = bindings.find((entry) => entry.connectorId === connectorId && entry.logicalKey === logicalKey);
+  if (binding?.source.kind === "literal") {
+    return binding.source.value;
+  }
+  return binding?.source.kind === "process_env" ? sourceEnv[binding.source.key] : undefined;
+}
+
 export function composeConnectorChildEnvironment(input: ConnectorChildEnvironmentInput): Record<string, string> {
   const source = input.sourceEnv ?? process.env;
   const platform = input.platform ?? process.platform;
@@ -690,7 +682,6 @@ export function composeConnectorChildEnvironment(input: ConnectorChildEnvironmen
     input.connectorId !== undefined && policy.approvedProxyConnectorIds.includes(input.connectorId);
   const connectionEnv = connectionValues(input.connectionEnv, input.connectorId, proxyAuthorized);
   apply(env, platformValues(source, platform, proxyAuthorized), platform, false);
-  apply(env, declaredLocalPathValues(input.manifest, input.connectorId, source, platform), platform, false);
   const tuningKeys = declaredTuningKeys(input.manifest, input.connectorId);
   apply(
     env,

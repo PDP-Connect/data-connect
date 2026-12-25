@@ -5,7 +5,7 @@
 //
 // Lets an operator configure deployment-level provider app-registration
 // values (e.g. an OAuth client id/secret) through the DB-backed
-// `ProviderAppConfigStore`, as an alternative to setting env vars directly.
+// `ProviderAppConfigStore`, the only place these values come from.
 // This module carries zero connector/provider-specific knowledge: every
 // field it reads and writes is a manifest-declared `logical_key`/`label`, and
 // values are grouped by the manifest-declared, opaque `provider_identity_group`
@@ -33,8 +33,8 @@
 //     Validates every key against the group's manifest-declared logical keys
 //     BEFORE any write; requires every currently-unconfigured declared key be
 //     present on first setup (partial client-id/secret setup is impossible);
-//     allows blanks/omission for already-configured or already
-//     env-satisfied keys; commits every value in exactly one
+//     allows blanks/omission for already-configured keys; commits every
+//     value in exactly one
 //     `store.setMany` call so the write is atomic.
 
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
@@ -70,7 +70,6 @@ export interface ProviderAppConfigStore {
 // ---------------------------------------------------------------------------
 
 export interface ProviderAppConfigLogicalField {
-  readonly envAlias: string | null;
   readonly label: string;
   readonly logicalKey: string;
   readonly secret: boolean;
@@ -109,11 +108,6 @@ interface AppLike {
 export interface MountRefProviderAppConfigContext {
   createRequestProviderAppConfigStore: () => ProviderAppConfigStore;
   handleError: (res: unknown, err: unknown) => void;
-  /** True when the given env_alias currently resolves to a non-blank value
-   * in the process environment — used only to decide whether a field counts
-   * as "configured" for the first-setup completeness check; the alias name
-   * itself is never returned to the caller. */
-  isEnvAliasSatisfied: (envAlias: string) => boolean;
   /** Every distinct `provider_identity_group` declared by a registered
    * connector manifest, each already resolved to its descriptor — same
    * shape `resolveProviderIdentityGroup` returns for one group. Used only
@@ -150,18 +144,6 @@ function requestedIdentityGroup(req: RouteRequest): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-// biome-ignore lint/suspicious/useAwait: interface contract is async; this implementation happens to resolve synchronously.
-async function fieldIsAlreadyConfigured(
-  ctx: MountRefProviderAppConfigContext,
-  field: ProviderAppConfigLogicalField,
-  configuredKeys: ReadonlySet<string>
-): Promise<boolean> {
-  if (configuredKeys.has(field.logicalKey)) {
-    return true;
-  }
-  return Boolean(field.envAlias && ctx.isEnvAliasSatisfied(field.envAlias));
-}
-
 // ---------------------------------------------------------------------------
 // GET /_ref/provider-app-config
 // ---------------------------------------------------------------------------
@@ -173,15 +155,13 @@ async function projectGroupResponse(
   const store = ctx.createRequestProviderAppConfigStore();
   const keys = await store.readKeys(descriptor.identityGroup);
   const configuredKeys = new Set(keys.configured);
-  const logicalKeys = await Promise.all(
-    descriptor.fields.map(async (field) => ({
-      configured: await fieldIsAlreadyConfigured(ctx, field, configuredKeys),
-      label: field.label,
-      logical_key: field.logicalKey,
-      secret: field.secret,
-      unreadable: keys.unreadable.includes(field.logicalKey),
-    }))
-  );
+  const logicalKeys = descriptor.fields.map((field) => ({
+    configured: configuredKeys.has(field.logicalKey),
+    label: field.label,
+    logical_key: field.logicalKey,
+    secret: field.secret,
+    unreadable: keys.unreadable.includes(field.logicalKey),
+  }));
   return {
     // The opaque identity_group token itself is returned as a hidden
     // addressing value (so the client can make the matching POST call) —
@@ -254,21 +234,16 @@ function unknownLogicalKeys(
   return Object.keys(values).filter((key) => !fieldsByKey.has(key));
 }
 
-/** Every declared field with no submitted value and no existing
- * configuration (store or env) — required on first setup, but may be
- * omitted once configured. Checked concurrently: no field's check depends
- * on another's outcome. */
-async function missingRequiredLogicalKeys(
-  ctx: MountRefProviderAppConfigContext,
+/** Every declared field with no submitted value and no saved one — required
+ * on first setup, but may be omitted once configured. */
+function missingRequiredLogicalKeys(
   descriptor: ProviderIdentityGroupDescriptor,
   values: Readonly<Record<string, string>>,
   configuredKeys: ReadonlySet<string>
-): Promise<readonly string[]> {
-  const unresolved = descriptor.fields.filter((field) => !values[field.logicalKey]);
-  const alreadyConfigured = await Promise.all(
-    unresolved.map((field) => fieldIsAlreadyConfigured(ctx, field, configuredKeys))
-  );
-  return unresolved.filter((_field, index) => !alreadyConfigured[index]).map((field) => field.logicalKey);
+): readonly string[] {
+  return descriptor.fields
+    .filter((field) => !(values[field.logicalKey] || configuredKeys.has(field.logicalKey)))
+    .map((field) => field.logicalKey);
 }
 
 async function validatedPostRequest(
@@ -320,10 +295,10 @@ async function validatedPostRequest(
   }
 
   // Require every currently-missing declared key on first setup;
-  // already-configured (store or env-satisfied) fields may be omitted.
+  // already-configured fields may be omitted.
   const store = ctx.createRequestProviderAppConfigStore();
   const configuredKeys = new Set((await store.readKeys(identityGroup)).configured);
-  const missingRequired = await missingRequiredLogicalKeys(ctx, descriptor, values, configuredKeys);
+  const missingRequired = missingRequiredLogicalKeys(descriptor, values, configuredKeys);
   if (missingRequired.length > 0) {
     ctx.pdppError(
       res,

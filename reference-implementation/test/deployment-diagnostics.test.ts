@@ -35,7 +35,6 @@ import {
   type SemanticBackfillProgress,
   shouldAttemptSemanticUplift,
 } from "../server/deployment-diagnostics.ts";
-import { SIGN_IN_ENVIRONMENT_OWNERS } from "../server/connector-environment-owners.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
 
 /**
@@ -105,32 +104,6 @@ function manifestWithoutSemantic() {
 
 // ─── §2.4 — redaction ───────────────────────────────────────────────────────
 
-const [OWNER] = SIGN_IN_ENVIRONMENT_OWNERS;
-assert.ok(OWNER, "the list has an entry");
-const LISTED = { id: OWNER.settings.client_id ?? "", secret: OWNER.settings.client_secret ?? "" };
-
-/** A manifest that may read the listed variables, under the given key and changes to its sign-in. */
-function listedManifest(connectorKey: string = OWNER?.connectorKey ?? "", auth: Record<string, unknown> = {}) {
-  return {
-    manifest: {
-      capabilities: {
-        auth: {
-          authorization_url: OWNER?.authorizationUrl,
-          deployment_config: [
-            { env_alias: LISTED.id, logical_key: "client_id", secret: false },
-            { env_alias: LISTED.secret, logical_key: "client_secret", secret: false },
-          ],
-          token_url: OWNER?.tokenUrl,
-          ...auth,
-        },
-      },
-      connector_id: `https://registry.pdpp.dev/connectors/${connectorKey}`,
-      display_name: "Fixture",
-    },
-    provenance: "polyfill-registered" as const,
-  };
-}
-
 test("deployment diagnostics report the desktop console URL as configured", () => {
   const value = "http://127.0.0.1:41234";
   const row = buildEnvironmentReport({ CONSOLE_PUBLIC_URL: value }).find((entry) => entry.name === "CONSOLE_PUBLIC_URL");
@@ -144,8 +117,7 @@ test("buildEnvironmentReport redacts explicitly-secret allowlist entries", () =>
       PDPP_DCR_INITIAL_ACCESS_TOKENS: "real-token-value-should-never-appear",
       PDPP_OWNER_PASSWORD: "owner-password-should-never-appear",
       PDPP_RS_SEARCH_POSTGRES_BM25_BACKEND: "pg_search",
-    },
-    []
+    }
   );
 
   const bm25BackendEntry = report.find((e) => e.name === "PDPP_RS_SEARCH_POSTGRES_BM25_BACKEND");
@@ -180,42 +152,27 @@ test("buildEnvironmentReport redacts explicitly-secret allowlist entries", () =>
   assert.equal(asPort.value, null);
 });
 
-test("buildEnvironmentReport shows a listed connector's setting, and never the value of a secret one", () => {
-  const env = { [LISTED.id]: "fixture-client-id", [LISTED.secret]: "fixture-client-secret-should-never-appear" };
-  const report = buildEnvironmentReport(env, [listedManifest(), listedManifest()]);
-  const rows = report.filter((entry) => entry.name === LISTED.id || entry.name === LISTED.secret);
-  // The manifest calls the secret one public; its name says otherwise.
-  assert.deepEqual(rows, [
-    { name: LISTED.id, provenance: "present", secret: false, value: "fixture-client-id" },
-    { name: LISTED.secret, provenance: "redacted", secret: true, value: null },
-  ]);
-});
-
-test("buildEnvironmentReport leaves out a variable that a manifest names without being listed for it", () => {
-  const env = { [LISTED.id]: "fixture-client-id", PRIVATE_NOTE: "should-not-appear" };
-  for (const entry of [
-    listedManifest("fixture-other"),
-    listedManifest(OWNER.connectorKey, { token_url: "https://elsewhere.example/token" }),
-    listedManifest(OWNER.connectorKey, {
-      deployment_config: [{ env_alias: "PRIVATE_NOTE", logical_key: "client_id", secret: false }],
-    }),
-  ]) {
-    const report = buildEnvironmentReport(env, [entry]);
-    assert.ok(!report.some(({ name, value }) => name === "PRIVATE_NOTE" || name === LISTED.id || value === "fixture-client-id"));
-  }
-});
-
-test("buildEnvironmentReport passes over a setting whose name is not text", () => {
-  const env = { [LISTED.id]: "fixture-client-id" };
-  const odd = listedManifest(OWNER.connectorKey, {
-    deployment_config: [
-      { env_alias: 7, logical_key: "client_id" },
-      { env_alias: LISTED.id, logical_key: { name: "client_id" } },
-    ],
+test("deployment diagnostics never show a variable that a connector's definition names", () => {
+  const entry = {
+    manifest: {
+      capabilities: {
+        auth: { deployment_config: [{ env_alias: "PRIVATE_NOTE", logical_key: "client_id", secret: false }] },
+      },
+      connector_id: "https://registry.pdpp.dev/connectors/fixture",
+      display_name: "Fixture",
+    },
+    provenance: "polyfill-registered" as const,
+  };
+  const report = buildDeploymentDiagnostics({
+    backend: null,
+    db: null,
+    dbPath: ":memory:",
+    env: { PRIVATE_NOTE: "should-not-appear" },
+    indexState: null,
+    manifests: [entry],
+    runtimeCapabilities: null,
   });
-  const names = (entries: Parameters<typeof buildEnvironmentReport>[1]) => buildEnvironmentReport(env, entries).map(({ name }) => name);
-  assert.ok(!names([odd]).includes(LISTED.id));
-  assert.ok(names([odd, listedManifest()]).includes(LISTED.id), "the other connectors are still reported");
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE_NOTE|should-not-appear/);
 });
 
 test("buildEnvironmentReport never leaks a raw secret value", () => {

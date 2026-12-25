@@ -2,21 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The one rule for what a connector's manifest may take from this server: a variable of its environment, or app
- * settings that the owner saved.
+ * The one rule for the app settings (a client ID, a client secret) that a connector's sign-in may use.
  *
- * A manifest chooses its own names, so a name proves nothing. A variable is given only to the connector that
- * `connector-environment-owners.ts` lists for it, and only while its sign-in goes to the listed addresses. Saved app
- * settings are given only to a sign-in at the addresses they were saved for. Everything else reads as "not set", and
- * the owner enters the values in Settings.
+ * They come only from Settings. A manifest chooses its own names, so a name proves nothing: saved settings are given
+ * only to a sign-in at the addresses they were saved for. Everything else reads as "not set", and the owner enters
+ * the values in Settings. A variable of the server's environment is never one of them; what a connector may read of
+ * the environment is the operator's policy (runtime/connector-child-environment.ts).
  */
 import { createHash } from "node:crypto";
 
-import {
-  LOCAL_PATH_ENVIRONMENT_OWNERS,
-  SERVER_SETTINGS_GROUPS,
-  SIGN_IN_ENVIRONMENT_OWNERS,
-} from "./connector-environment-owners.ts";
 import { canonicalConnectorKeyFromManifest } from "./connector-key.ts";
 
 /** The two addresses that receive the app's settings during a sign-in. */
@@ -73,43 +67,12 @@ export function signInDestination(addresses: SignInAddresses | null): SignInDest
   };
 }
 
-/** `envName` when this manifest's connector may read it for the setting `logicalKey`, else null. */
-export function permittedSignInVariable(manifest: unknown, logicalKey: string, envName: string | null): string | null {
-  if (!envName) {
-    return null;
-  }
-  const key = canonicalConnectorKeyFromManifest(manifest);
-  const addresses = signInAddresses(manifest);
-  const listed = SIGN_IN_ENVIRONMENT_OWNERS.some(
-    (owner) =>
-      owner.connectorKey === key &&
-      sameSignInAddresses(owner, addresses) &&
-      Object.hasOwn(owner.settings, logicalKey) &&
-      owner.settings[logicalKey] === envName
-  );
-  return listed ? envName : null;
-}
+/** Groups in the settings store that belong to the server itself. No connector reads or writes them. */
+const SERVER_SETTINGS_GROUPS: readonly string[] = ["dataconnect-notifications"];
 
-/** Whether this connector may read `envName` as the place of its local files or helper program. */
-export function permittedLocalPathVariable(connectorKey: string | null | undefined, envName: string): boolean {
-  return (
-    typeof connectorKey === "string" &&
-    Object.hasOwn(LOCAL_PATH_ENVIRONMENT_OWNERS, connectorKey) &&
-    (LOCAL_PATH_ENVIRONMENT_OWNERS[connectorKey] ?? []).includes(envName)
-  );
-}
-
-function listedGroupAddresses(identityGroup: string): SignInAddresses | null {
-  return SIGN_IN_ENVIRONMENT_OWNERS.find((owner) => owner.identityGroup === identityGroup) ?? null;
-}
-
-/** The group's saved settings can never be this manifest's: they are the server's, or a listed sign-in's elsewhere. */
-export function settingsGroupIsForeign(identityGroup: string, addresses: SignInAddresses | null): boolean {
-  if (SERVER_SETTINGS_GROUPS.includes(identityGroup)) {
-    return true;
-  }
-  const listed = listedGroupAddresses(identityGroup);
-  return listed !== null && !sameSignInAddresses(listed, addresses);
+/** The group's saved settings can never be a connector's: they are the server's. */
+export function settingsGroupIsForeign(identityGroup: string): boolean {
+  return SERVER_SETTINGS_GROUPS.includes(identityGroup);
 }
 
 /** What the owner reads when a connector asks for settings that belong to something else. */
@@ -118,8 +81,8 @@ export const FOREIGN_SETTINGS_MESSAGE =
 
 /**
  * The entry in a saved group that says which sign-in its values were entered for: the two addresses, and the names
- * saved for them. A value whose name is not in it was entered for another sign-in and is never read. Listed groups
- * need no entry, because the list already binds them to their addresses.
+ * saved for them. A value whose name is not in it was entered for another sign-in and is never read. A group
+ * without the entry was saved before the entry existed, so its values are entered again.
  */
 export const SETTINGS_BINDING_KEY = "@sign_in";
 
@@ -142,11 +105,8 @@ export function usableSavedSettings(
   addresses: SignInAddresses | null,
   saved: ReadonlyMap<string, string>
 ): ReadonlyMap<string, string> {
-  if (settingsGroupIsForeign(identityGroup, addresses)) {
+  if (settingsGroupIsForeign(identityGroup)) {
     return new Map();
-  }
-  if (listedGroupAddresses(identityGroup)) {
-    return new Map([...saved].filter(([key]) => key !== SETTINGS_BINDING_KEY));
   }
   const binding = readBinding(saved);
   if (!(binding && sameSignInAddresses(binding.addresses, addresses))) {
@@ -155,16 +115,13 @@ export function usableSavedSettings(
   return new Map([...saved].filter(([key]) => key !== SETTINGS_BINDING_KEY && binding.keys.includes(key)));
 }
 
-/** The values to save for a sign-in at `addresses`, with the entry that binds them to it where the group needs one. */
+/** The values to save for a sign-in at `addresses`, with the entry that binds them to it. */
 export function settingsToSave(
   identityGroup: string,
   addresses: SignInAddresses,
   saved: ReadonlyMap<string, string>,
   values: Readonly<Record<string, string>>
 ): Record<string, string> {
-  if (listedGroupAddresses(identityGroup)) {
-    return { ...values };
-  }
   const keys = new Set([...usableSavedSettings(identityGroup, addresses, saved).keys(), ...Object.keys(values)]);
   return {
     ...values,
@@ -181,12 +138,8 @@ export function appSettingsGroup(manifest: unknown): string {
   return text(authOf(manifest).provider_identity_group) ?? canonicalConnectorKeyFromManifest(manifest) ?? "";
 }
 
-/** True when the manifest asks for app settings that belong to the server or to a listed sign-in elsewhere. */
+/** True when the manifest asks for app settings that belong to the server. */
 export function asksForForeignSettings(manifest: unknown): boolean {
   const declared = authOf(manifest).deployment_config;
-  return (
-    Array.isArray(declared) &&
-    declared.length > 0 &&
-    settingsGroupIsForeign(appSettingsGroup(manifest), signInAddresses(manifest))
-  );
+  return Array.isArray(declared) && declared.length > 0 && settingsGroupIsForeign(appSettingsGroup(manifest));
 }

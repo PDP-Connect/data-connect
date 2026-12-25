@@ -4727,6 +4727,14 @@ test("scheduler default readiness checker probes a manifest-declared executable_
     const ownerToken = await issueOwnerToken(asUrl, "scheduler_slackdump_bin_user");
     const scheduler = createScheduler({
       admitRunConnection: fakeAdmitRunConnection(),
+      approvedEnvironmentBindings: [
+        {
+          connectorId: "scheduler-slackdump-bin-test",
+          logicalKey: "SLACKDUMP_BIN",
+          source: { key: "SLACKDUMP_BIN", kind: "process_env" },
+          targetKey: "SLACKDUMP_BIN",
+        },
+      ],
       connectors: [
         {
           connectorId: manifest.connector_id,
@@ -4750,6 +4758,7 @@ test("scheduler default readiness checker probes a manifest-declared executable_
     scheduler.start();
     await completedRuns.waitForState(() => completedRuns.length > 0, "scheduler external-tool readiness run");
     scheduler.stop();
+    assert.doesNotMatch(completedRuns[0]?.error ?? "", /external tool/, "the policy names the program that was checked");
   } finally {
     if (previousSlackdumpBin === undefined) {
       delete process.env.SLACKDUMP_BIN;
@@ -4769,6 +4778,12 @@ test("scheduler default readiness checker applies local-source checks declared b
   const completedRuns = new SignaledArray<RunRecord>();
   const scheduler = createScheduler({
     admitRunConnection: fakeAdmitRunConnection(),
+    approvedEnvironmentBindings: ["CODEX_SESSIONS_DIR", "CODEX_STATE_DB"].map((key) => ({
+      connectorId: "codex",
+      logicalKey: key,
+      source: { key, kind: "process_env" as const },
+      targetKey: key,
+    })),
     connectors: [
       {
         connectorId: "codex",

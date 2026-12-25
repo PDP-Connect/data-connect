@@ -219,20 +219,10 @@ connection to it is plain HTTP. For a proxy on another machine, set the port the
 way, and use the proxy's HTTPS origin and hostname in the other two.
 
 To enable the API-backed Google Maps Data Portability source, create a Google
-OAuth client for your PDPP origin and add the callback URL to Google exactly as
-shown:
-
-```sh
-GOOGLE_DATAPORTABILITY_CLIENT_ID=...
-GOOGLE_DATAPORTABILITY_CLIENT_SECRET=...
-GOOGLE_DATAPORTABILITY_REDIRECT_URI=https://pdpp.example.com/_ref/provider-auth/callback
-# Optional: comma-separated documented Maps resource groups; blank = connector default.
-GOOGLE_DATAPORTABILITY_RESOURCE_GROUPS=
-```
-
-These are deployment-level OAuth app settings. They are not per-account Google
-credentials, and a Gmail/Google app password cannot authorize the Google Data
-Portability API.
+OAuth client for your PDPP origin and add this callback URL to it in Google:
+`https://pdpp.example.com/_ref/provider-auth/callback`. Google app details are
+entered in Settings, under Sign-in apps for data sources. A Gmail/Google app
+password cannot authorize the Google Data Portability API.
 
 **Browser-backed connectors:** the `core` image includes full Patchright
 Chromium and Xvfb. Core defaults every local browser session to headed mode

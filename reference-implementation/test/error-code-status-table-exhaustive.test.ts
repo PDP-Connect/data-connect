@@ -134,6 +134,7 @@ const EXPECTED_CODE_TO_STATUS = {
   person_cannot_approve: 403,
   provider_auth_accounts_incomplete: 500,
   provider_auth_settings_foreign: 409,
+  provider_app_settings_missing: 409,
   provider_app_config_address_conflict: 409,
   provider_app_config_address_changed: 409,
   provider_auth_settings_unnamed: 409,

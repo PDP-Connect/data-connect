@@ -65,8 +65,8 @@ function fakeResponse(): FakeResponse {
 
 const FIXTURE_GROUP: ProviderIdentityGroupDescriptor = {
   fields: [
-    { envAlias: "FIXTURE_CLIENT_ID", label: "Client ID", logicalKey: "client_id", secret: false },
-    { envAlias: "FIXTURE_CLIENT_SECRET", label: "Client Secret", logicalKey: "client_secret", secret: true },
+    { label: "Client ID", logicalKey: "client_id", secret: false },
+    { label: "Client Secret", logicalKey: "client_secret", secret: true },
   ],
   identityGroup: "shared-fixture-oauth-app",
   providerIdentityLabel: "Shared Fixture OAuth App",
@@ -77,7 +77,6 @@ interface Harness {
   ctx: MountRefProviderAppConfigContext;
   getHandler: FakeRouteHandler;
   postHandler: FakeRouteHandler;
-  satisfiedEnvAliases: Set<string>;
   setManyCalls: Array<{ identityGroup: string; values: Readonly<Record<string, string>>; updatedAt: string }>;
   storedByKey: Map<string, string>;
 }
@@ -85,7 +84,6 @@ interface Harness {
 function buildHarness(overrides: Partial<MountRefProviderAppConfigContext> = {}): Harness {
   const storedByKey = new Map<string, string>();
   const setManyCalls: Harness["setManyCalls"] = [];
-  const satisfiedEnvAliases = new Set<string>();
 
   const store: ProviderAppConfigStore = {
     readKeys: (identityGroup) =>
@@ -109,7 +107,6 @@ function buildHarness(overrides: Partial<MountRefProviderAppConfigContext> = {})
     handleError: (_res, err) => {
       throw err;
     },
-    isEnvAliasSatisfied: (envAlias) => satisfiedEnvAliases.has(envAlias),
     listProviderIdentityGroups: () => Promise.resolve([FIXTURE_GROUP]),
     now: () => "2026-08-09T00:00:00.000Z",
     pdppError: (_res, status, code, message) => {
@@ -142,12 +139,12 @@ function buildHarness(overrides: Partial<MountRefProviderAppConfigContext> = {})
   if (!(getHandler && postHandler)) {
     throw new Error("route handlers were not captured");
   }
-  return { ctx, getHandler, postHandler, satisfiedEnvAliases, setManyCalls, storedByKey };
+  return { ctx, getHandler, postHandler, setManyCalls, storedByKey };
 }
 
 // ─── GET ────────────────────────────────────────────────────────────────────
 
-test("GET returns the opaque identity_group token plus label + logical field labels/secret/configured only, never env_alias or a value", async () => {
+test("GET returns the opaque identity_group token plus label + logical field labels/secret/configured only, never a value", async () => {
   const { getHandler } = buildHarness();
   const res = fakeResponse();
   await getHandler({ query: { identity_group: FIXTURE_GROUP.identityGroup } }, res);
@@ -168,21 +165,6 @@ test("GET returns the opaque identity_group token plus label + logical field lab
   for (const field of body.logical_keys) {
     assert.deepEqual(Object.keys(field).sort(), ["configured", "label", "logical_key", "secret", "unreadable"]);
   }
-  const serialized = JSON.stringify(body);
-  assert.ok(!serialized.includes("FIXTURE_CLIENT_ID"), "env_alias must never appear in the GET response");
-  assert.ok(!serialized.includes("FIXTURE_CLIENT_SECRET"), "env_alias must never appear in the GET response");
-});
-
-test("GET reports configured:true for a field satisfied by env, without ever naming the env var", async () => {
-  const { getHandler, satisfiedEnvAliases } = buildHarness();
-  satisfiedEnvAliases.add("FIXTURE_CLIENT_ID");
-  const res = fakeResponse();
-  await getHandler({ query: { identity_group: FIXTURE_GROUP.identityGroup } }, res);
-  const body = res.body as { logical_keys: Array<{ logical_key: string; configured: boolean }> };
-  const clientId = body.logical_keys.find((f) => f.logical_key === "client_id");
-  assert.equal(clientId?.configured, true);
-  const clientSecret = body.logical_keys.find((f) => f.logical_key === "client_secret");
-  assert.equal(clientSecret?.configured, false);
 });
 
 test("GET with no identity_group lists every registered group, in the same per-group shape", async () => {
@@ -280,19 +262,6 @@ test("POST allows omitting an already-configured field on a follow-up update", a
   assert.equal(res.statusCode, 200);
   assert.equal(harness.setManyCalls.length, 1);
   assert.deepEqual(harness.setManyCalls[0]?.values, { client_secret: "secret-2" });
-});
-
-test("POST allows omitting a field satisfied by env on first setup — never requires the DB to duplicate an env-configured value", async () => {
-  const { postHandler, setManyCalls, satisfiedEnvAliases } = buildHarness();
-  satisfiedEnvAliases.add("FIXTURE_CLIENT_ID");
-  const res = fakeResponse();
-  await postHandler(
-    { body: { identity_group: FIXTURE_GROUP.identityGroup, sign_in_version: "version-1", values: { client_secret: "secret-1" } } },
-    res
-  );
-  assert.equal(res.statusCode, 200);
-  assert.equal(setManyCalls.length, 1);
-  assert.deepEqual(setManyCalls[0]?.values, { client_secret: "secret-1" });
 });
 
 test("POST with nothing to write (all fields already configured, none sent) is a no-op success, not an error", async () => {

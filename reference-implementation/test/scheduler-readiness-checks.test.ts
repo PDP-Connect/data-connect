@@ -99,6 +99,16 @@ function schedule(connectorId: string, runtimeRequirements: Record<string, unkno
   };
 }
 
+/** The operator's policy as `docker-compose.yml` has it: the named connector may read each of these variables. */
+function checkAllowed(one: ConnectorSchedule) {
+  const { connectorId } = one;
+  const keys = ["SLACKDUMP_BIN", "CODEX_HOME", "CODEX_SESSIONS_DIR", "CODEX_STATE_DB", "CLAUDE_CODE_HOME", "CLAUDE_CODE_PROJECTS_DIR"];
+  return defaultReadinessChecker(
+    one,
+    keys.map((key) => ({ connectorId, logicalKey: key, source: { key, kind: "process_env" as const }, targetKey: key }))
+  );
+}
+
 /** Narrows the not-ready `reason` (typed `string | undefined`) before matching. */
 function assertReasonMatches(reason: string | undefined, pattern: RegExp): void {
   assert.ok(reason, "expected a not-ready reason");
@@ -151,7 +161,7 @@ test("defaultReadinessChecker treats a tool with no detect command as available"
 
 test("defaultReadinessChecker probes a manifest-declared executable_env_override and reports it missing when the binary is absent", () =>
   withEnv({ SLACKDUMP_BIN: "/nonexistent/pdpp-test/slackdump-xyz" }, async () => {
-    const result = await defaultReadinessChecker(
+    const result = await checkAllowed(
       schedule("slack", {
         external_tools: [
           {
@@ -168,7 +178,7 @@ test("defaultReadinessChecker probes a manifest-declared executable_env_override
 
 test("defaultReadinessChecker ignores an unset env var name even when the tool is otherwise named like a known override", () =>
   withEnv({}, async () => {
-    const result = await defaultReadinessChecker(
+    const result = await checkAllowed(
       schedule("slack", {
         external_tools: [
           {
@@ -188,7 +198,7 @@ test("defaultReadinessChecker ignores an unset env var name even when the tool i
 
 test("defaultReadinessChecker never applies an override for a tool whose manifest does not declare executable_env_override", () =>
   withEnv({ SLACKDUMP_BIN: "/nonexistent/pdpp-test/slackdump-xyz" }, async () => {
-    const result = await defaultReadinessChecker(
+    const result = await checkAllowed(
       schedule("gmail", {
         external_tools: [
           {
@@ -291,7 +301,7 @@ test("defaultReadinessChecker reports missing declared local source paths when f
       CODEX_STATE_DB: "/nonexistent/pdpp-test/state-xyz.sqlite",
     },
     async () => {
-      const result = await defaultReadinessChecker(
+      const result = await checkAllowed(
         schedule("codex", {
           bindings: { filesystem: { required: true } },
           local_paths: {
@@ -322,7 +332,7 @@ test("defaultReadinessChecker reports missing declared local source paths when f
 
 test("defaultReadinessChecker is ready when the declared local source paths exist", () =>
   withEnv({ CODEX_SESSIONS_DIR: "/tmp", CODEX_STATE_DB: "/tmp" }, async () => {
-    const result = await defaultReadinessChecker(
+    const result = await checkAllowed(
       schedule("codex", {
         bindings: { filesystem: { required: true } },
         local_paths: {
@@ -350,7 +360,7 @@ test("defaultReadinessChecker is ready when the declared local source paths exis
 
 test("defaultReadinessChecker reports a missing declared single-path source when filesystem is required", () =>
   withEnv({ CLAUDE_CODE_PROJECTS_DIR: "/nonexistent/pdpp-test/projects-xyz" }, async () => {
-    const result = await defaultReadinessChecker(
+    const result = await checkAllowed(
       schedule("claude-code", {
         bindings: { filesystem: { required: true } },
         local_paths: {
@@ -387,7 +397,7 @@ test("defaultReadinessChecker returns ready when the manifest declares no local_
 
 test("defaultReadinessChecker checks another connector's declared local_paths, and never reads the variable it names", () =>
   withEnv({ ACME_CONNECTOR_DATA_DIR: "/nonexistent/pdpp-test/acme-data-xyz" }, async () => {
-    // The paths come from the manifest alone; the server's environment only from connector-environment-owners.ts.
+    // The paths come from the manifest alone; a variable of the server only from the operator's policy.
     const result = await defaultReadinessChecker(
       schedule("acme-widget-connector", {
         bindings: { filesystem: { required: true } },

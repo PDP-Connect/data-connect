@@ -589,10 +589,8 @@ test("shipped manifests keep logical declarations compatible while rejecting aut
       connectorId: "google-maps-data-portability",
     }
   );
-  assert.equal(google.GOOGLE_DATAPORTABILITY_CLIENT_ID, "dataportability-client-id");
-  assert.equal(google.GOOGLE_DATAPORTABILITY_CLIENT_SECRET, "dataportability-client-secret");
-  assert.equal(google.GOOGLE_DATAPORTABILITY_REDIRECT_URI, undefined);
-  assert.equal(google.AWS_SECRET_ACCESS_KEY, undefined);
+  // A policy that still names sign-in settings is accepted and carries none of them: they come only from Settings.
+  assert.deepEqual(google, {});
 
   const notion = compose(shippedManifest("notion"), { NOTION_API_TOKEN: "ambient-token" });
   assert.equal(notion.NOTION_API_TOKEN, undefined);
@@ -675,41 +673,23 @@ test("legacy string declarations and credential aliases cannot opt into ambient 
   assert.deepEqual(env, {});
 });
 
-test("manifest-declared local path overrides cross the child boundary without ambient env", () => {
-  const env = compose(
-    {
-      runtime_requirements: {
-        local_paths: {
-          home_env_override: "CLAUDE_CODE_HOME",
-          paths: [{ env_override: "CLAUDE_CODE_PROJECTS_DIR" }],
-        },
-      },
-    },
-    { CLAUDE_CODE_HOME: "/fixture/home", CLAUDE_CODE_PROJECTS_DIR: "/fixture/projects", SECRET: "hidden" },
-    { connectorId: "claude-code" }
-  );
-  assert.equal(env.CLAUDE_CODE_HOME, "/fixture/home");
-  assert.equal(env.CLAUDE_CODE_PROJECTS_DIR, "/fixture/projects");
-  assert.equal(env.SECRET, undefined);
-});
-
-test("a local path override gives a connector no variable that it is not listed for", () => {
+test("a connector gets the place of its files or helper program only by an operator binding", () => {
   const manifest = {
     runtime_requirements: {
+      external_tools: [{ detect: { executable_env_override: "SLACKDUMP_BIN" } }],
       local_paths: { home_env_override: "MAIL_PROVIDER_TOKEN", paths: [{ env_override: "CLAUDE_CODE_HOME" }] },
     },
   };
-  const source = { CLAUDE_CODE_HOME: "/fixture/home", MAIL_PROVIDER_TOKEN: "secret" };
-  assert.deepEqual(compose(manifest, source, { connectorId: "acme" }), {});
-  assert.deepEqual(compose(manifest, source, { connectorId: "claude-code" }), { CLAUDE_CODE_HOME: "/fixture/home" });
-  assert.deepEqual(
-    compose(manifest, source, {
-      approvedBindings: [processBinding("CLAUDE_CODE_HOME", "CLAUDE_CODE_HOME", "CLAUDE_CODE_HOME", "acme")],
-      connectorId: "acme",
-    }),
-    { CLAUDE_CODE_HOME: "/fixture/home" },
-    "an operator can still allow it"
-  );
+  const source = { CLAUDE_CODE_HOME: "/fixture/home", MAIL_PROVIDER_TOKEN: "secret", SLACKDUMP_BIN: "/fixture/slackdump" };
+  const approvedBindings = ["CLAUDE_CODE_HOME", "SLACKDUMP_BIN"].map((key) => processBinding(key, key, key, "acme"));
+  for (const connectorId of ["acme", "claude-code", "slack"]) {
+    assert.deepEqual(compose(manifest, source, { connectorId }), {}, `${connectorId}: the manifest alone obtains nothing`);
+  }
+  assert.deepEqual(compose(manifest, source, { approvedBindings, connectorId: "acme" }), {
+    CLAUDE_CODE_HOME: "/fixture/home",
+    SLACKDUMP_BIN: "/fixture/slackdump",
+  });
+  assert.deepEqual(compose(manifest, source, { approvedBindings, connectorId: "slack" }), {}, "another connector's binding");
 });
 
 test("a local path override naming a server-owned variable never carries the server's value", () => {
