@@ -1447,6 +1447,24 @@ test("a technical type stands last in its source, stays out of source ticks, Sel
  assert.ok(sent.sources[0].streamNames.includes("archive_metadata"));
 });
 
+test("a source with only technical types can still be opened, and its type goes in when ticked itself", async () => {
+  const sample = structuredClone(buildConsentDemoModel("one"));
+  sample.sources[0].streams = [{ ...sample.sources[0].streams[0], name: "archive_metadata", id: "only:archive_metadata", label: "Archive metadata", selected: false, inventoryOnly: true }];
+  let sent;
+  const view = closedPickerView(twoSources(sample), async (decision) => { sent = decision; return { ok: false, message: "captured" }; });
+  await act(async () => {});
+  const [box] = view.getAllByRole("checkbox", { name: /, 1 type$/ });
+  assert.equal(box.disabled, true, "a source tick has no ordinary type to stand for");
+  const [open] = view.getAllByRole("button", { name: /types of data for/ });
+  const list = document.getElementById(open.getAttribute("aria-controls"));
+  assert.equal(list.hidden, true, "two sources arrive closed");
+  fireEvent.click(open);
+  assert.equal(list.hidden, false, "it opens");
+  fireEvent.click(within(list).getByRole("checkbox", { name: "Archive metadata" }));
+  await act(async () => pressAllow(view));
+  assert.deepEqual(sent.sources.map((source) => source.streamNames), [["archive_metadata"]]);
+});
+
 test("Enter on a found source ticks its ordinary lists only, and the search still finds and clears them",async()=>{
  const sample=structuredClone(buildConsentDemoModel("normal"));
  sample.sources=Array.from({length:9},(_,i)=>({...sample.sources[0],id:`account-${i}`,account:`Person ${i}`,streams:[...sample.sources[0].streams.map(s=>({...s,id:`account-${i}:${s.name}`,selected:false})),{...sample.sources[0].streams[0],name:"archive_metadata",label:"Archive metadata",id:`account-${i}:archive_metadata`,selected:false,inventoryOnly:true}]}));
@@ -1550,17 +1568,22 @@ test("B6 reversed dates show a local error and prevent approval",()=>{
  assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true);
 });
 
+/** The page as a person gets it: rows open or closed by its own rule, unlike pickerRegressionView's all-open one. */
+function closedPickerView(m, acceptAction = async () => ({ ok: true, redirectUrl: "" })) {
+  return render(createElement(ConsentScreen, { model: m, acceptAction, rejectAction: async () => ({ ok: false, message: "unused" }) }));
+}
+
 test("a source opens from words that say how many types it holds, fields read with their descriptions, and nothing says kind", async () => {
   const description = "How the track was tagged when you saved it.";
   const sample = pickerRegressionModel();
   sample.sources[0].streams[0].fields.push({ name: "mood", label: "Mood", required: false, description });
-  const view = pickerRegressionView(sample);
+  const view = closedPickerView(sample);
   await act(async () => {});
   const open = opener(view);
   assert.match(open.textContent.replace(/\s+/gu, " "), /\b\d+ types\b/u, "the control that opens a source says how many types it holds");
   const css = (await import("node:fs")).readFileSync(new URL("./consent-screen.module.css", import.meta.url), "utf8");
   assert.match(css, /\.open\[data-approval-disclosure\] \{[^}]*min-height: var\(--scale-44\)/u, "and is at least 44 px high");
-  if (open.getAttribute("aria-expanded") !== "true") fireEvent.click(open);
+  assert.equal(open.getAttribute("aria-expanded"), "true", "a single source arrives open");
   fireEvent.click(view.getByRole("checkbox", { name: /Your saved tracks/ }));
   await act(async () => fireEvent.click(limitButton(typePanel(view, /Your saved tracks/))));
   assert.ok(view.getByText(description), "a declared field description is read beside the field");
