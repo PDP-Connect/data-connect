@@ -80,6 +80,7 @@ interface OwnerClientSummary {
   client_id: string;
   client_name: string;
   full_access_tokens: { id: string; createdAt: string }[];
+  full_access_only?: true;
 }
 
 interface OwnerClientListBody {
@@ -422,6 +423,20 @@ test("DCR per owner token: owner-issued clients list and cascade-revoke owner be
     insertOwnerToken.run("another-person-token", ownerClientId, "different_subject", null, live.createdAt);
     const mixed = (await listOwnerClients(asUrl, sessionCookie)).data.find((row) => row.client_id === ownerClientId);
     assert.deepEqual(mixed?.full_access_tokens, [live], "only the signed-in person's live owner token confers full access");
+    assert.equal(mixed?.active_token_count, 3, "another person's legacy key is not counted for this person");
+    // Legacy keys recorded for this person appear even though they did not
+    // issue the client (or the key has no client); another person's legacy
+    // key on the same client neither appears nor is counted.
+    insertOwnerToken.run("legacy-owner-key", "pdpp-polyfill-owner-bootstrap", TEST_SUBJECT, null, live.createdAt);
+    insertOwnerToken.run("legacy-other-key", "pdpp-polyfill-owner-bootstrap", "different_subject", null, live.createdAt);
+    insertOwnerToken.run("clientless-owner-key", null, TEST_SUBJECT, null, live.createdAt);
+    const inventory = (await listOwnerClients(asUrl, sessionCookie)).data;
+    const legacy = inventory.find((row) => row.client_id === "pdpp-polyfill-owner-bootstrap");
+    assert.equal(legacy?.full_access_only, true);
+    assert.equal(legacy?.full_access_tokens.length, 1, "only this person's legacy key is listed");
+    assert.equal(legacy?.active_token_count, 1, "legacy key counts are per person");
+    const clientless = inventory.find((row) => row.full_access_only && row.client_id !== "pdpp-polyfill-owner-bootstrap");
+    assert.equal(clientless?.full_access_tokens.length, 1, "a live key with no client is listed unattributed");
     db.prepare("DELETE FROM tokens WHERE token_id = ?").run("another-person-token");
 
     const deleteResp = await fetch(`${asUrl}/oauth/register/${encodeURIComponent(ownerClientId)}`, {
