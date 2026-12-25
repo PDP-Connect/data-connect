@@ -1162,6 +1162,8 @@ function sourceNeedsYou(status: Pick<MatchedStatus, "needsOwner" | "action">): b
 }
 
 /** Said when the last sync was cut off by DataConnect closing and the page offers no step to finish it. */
+/** The group and the Home count for a source that is missing something, however lately it synced. */
+export const NOT_FULLY_UP_TO_DATE = "Not fully up to date";
 export const CUT_OFF_BY_CLOSE = "Stopped when DataConnect closed. What it had copied is kept.";
 /** The terminal reason a run carries when DataConnect closed while it was running. */
 export const CUT_OFF_REASON = "orphaned_started_run";

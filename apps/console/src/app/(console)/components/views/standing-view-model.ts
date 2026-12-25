@@ -211,9 +211,9 @@ export interface HomeData {
   needsApps: boolean;
   noSources: boolean;
   now: number;
-  /** Data sources listed under "Not up to date" on Data sources; 0 when the read was short, so no count is claimed. */
+  /** Data sources listed under "Not fully up to date" on Data sources; 0 when the read was short, so no count is claimed. */
   sourcesBehindCount: number;
-  /** "34 data sources · 22 synced today · 6 not up to date": the one line that replaces the sources list while something needs the person. Counts only what was read in full. */
+  /** "34 data sources · 22 synced today · 6 not fully up to date": the one line that replaces the sources list while something needs the person. Counts only what was read in full. */
   sourcesSummary: string | null;
   /** The one sentence for an empty Data sources list; null when the list is shown or the section needs none. */
   sourcesEmptyLine: string | null;

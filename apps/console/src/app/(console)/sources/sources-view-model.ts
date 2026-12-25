@@ -655,15 +655,17 @@ function isStoppedByPerson(run: RefConnectorSummary["last_run"]): boolean {
 }
 
 /**
- * Whether a data source is not up to date: its newest finished sync did not succeed, or its status says records are
- * missing. Age alone never counts, and neither does a source that has not synced and has no failed sync. Home and Data
+ * Whether a data source is not fully up to date: its newest finished sync did not succeed, its status says records are
+ * missing, or this version cannot sync it. Age alone never counts, and neither does a source that has only not synced
+ * yet. Home and Data
  * sources both ask here (through `groupSourcesForList`), so their counts agree.
  */
 export function isSourceBehind(instance: SourceInstanceView): boolean {
   if (instance.isRunning || instance.stoppedByPerson) return false;
   if (instance.lastRunFailed || instance.lastRunStopped) return true;
   const row = instance.statusWords.row;
-  return Boolean(instance.listSync?.at) && row >= 14 && row <= 16;
+  // Row 4: its connector cannot run here, so it is not syncing on any schedule, whatever its schedule says.
+  return row === 4 || (Boolean(instance.listSync?.at) && row >= 14 && row <= 16);
 }
 
 function sourceScopeForSummary(summary: RefConnectorSummary, revoked: boolean): SourceInstanceView["sourceScope"] {

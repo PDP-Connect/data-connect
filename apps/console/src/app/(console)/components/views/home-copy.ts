@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { NOT_FULLY_UP_TO_DATE } from "../../lib/source-status-words.ts";
 import { formatCount } from "@pdpp/display/plain-words";
 
 export const ADD_SOURCE_INTRO =
@@ -77,7 +78,7 @@ export function homeSourcesSummary(total: number, syncedToday: number | null, la
   return [
     `${formatCount(total, language)} data source${total === 1 ? "" : "s"}`,
     syncedToday ? `${formatCount(syncedToday, language)} synced today` : null,
-    behind > 0 ? `${formatCount(behind, language)} not up to date` : null,
+    behind > 0 ? `${formatCount(behind, language)} ${NOT_FULLY_UP_TO_DATE.toLowerCase()}` : null,
   ].filter(Boolean).join(" · ");
 }
 

@@ -46,13 +46,16 @@ export function ServerChecksView({ rows, remoteAccessCheck }: { rows: PlainCheck
   const headline = checksHeadline(rows, language, { otherCheckStatus: remoteAccessCheck });
   const checking = headline === CHECKING_DATACONNECT;
   const waitingForPageChecks = checking && remoteAccessCheck !== "checking";
+  // What failed, then what could not run, then the rest: the headline counts them, so the list shows them first.
+  const rank = (row: PlainCheck) => row.couldNotRun ? 1 : row.status === "error" || row.status === "warn" ? 0 : 2;
+  const ordered = [...rows].sort((a, b) => rank(a) - rank(b));
   return (
     <>
       <p className="rr-g-verdict" role="status">
         {waitingForPageChecks ? <BoundedLoading inline>{headline}</BoundedLoading> : headline}
       </p>
       <RowGroup label="Checks">
-        {rows.map((row) => {
+        {ordered.map((row) => {
           if (row.status === "unknown") {
             return <Row key={row.id ?? row.name} label="check" name={row.name} second={
               checking ? undefined : <BoundedLoading inline><span role="status">{row.sentence}</span></BoundedLoading>

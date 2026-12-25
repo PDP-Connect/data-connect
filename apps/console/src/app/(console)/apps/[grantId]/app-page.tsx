@@ -16,7 +16,7 @@ import { TryAgain } from "../../components/try-again.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { type AppAccess, appActiveConnections, appApprovals, appSourceName, deriveAppReadingView, endingSourceName } from "../app-access.ts";
 import { appIdentityDescription, appNameSharedLine, approvalEnd, approvalEndingWords } from "@pdpp/display";
-import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { compareNames, countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { personDate, personDateWithYear, personDay, personTime } from "../../history/day-cut.ts";
 import { usePersonDate } from "../../history/person-date-context.tsx";
@@ -343,6 +343,9 @@ export function AppPage({
     nameGiven: app.nameGiven !== false,
   }) : "";
   const approvals = appApprovals(app, offset);
+  const shownSourceName = (source: (typeof visibleRows)[number]) =>
+    joinList(source.accountNames ?? [], language) || source.name || appSourceName(source.source) || "Data source";
+  const sortedRows = [...visibleRows].sort((a, b) => compareNames(shownSourceName(a), shownSourceName(b)));
   // The connections of a joined or on-this-computer app are its approvals: one line each, so the list of approvals is not drawn twice.
   const approvalsAreConnections = joined || (local && connections.length > 0);
   // "Allowed Dec 9 · 32 data sources · last used 29 minutes ago". The sources are counted, not listed again: "What it can read" lists them.
@@ -355,6 +358,17 @@ export function AppPage({
   ].filter(Boolean).join(" · ");
   const momentsOf = (connection: (typeof connections)[number]) =>
     connection.approvals?.length ? connection.approvals.map((approval) => approval.issued_at) : connection.since ? [connection.since] : [];
+  // The only row of several approvals names the day of the latest and nothing more. How many data sources and when it
+  // last read are higher on the page, and there is no other row to tell it from.
+  const rowWords = (connection: (typeof connections)[number], days: readonly string[]) => {
+    const latest = [...momentsOf(connection)].sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+    if (connections.length === 1 && days.length > 1 && latest) {
+      const name = connectionName([...days.slice(0, -1), date(latest)], language);
+      return { name, line: name };
+    }
+    const name = connectionName(days, language);
+    return { name, line: approvalLine(connection, name) };
+  };
   const connectionMoments = connections.flatMap(momentsOf);
   const approvalLabel = (at: string, count: number) =>
     `Allowed ${approvedAt(at, approvals.map((approval) => approval.at))}, ${countWords(count, { one: "data source", other: "data sources" }, language)}`;
@@ -393,7 +407,7 @@ export function AppPage({
       {fullAccess}
       {app.state === "waiting" ? null : (
         <RowGroup label={`${approvalOnly ? "Data covered by the approval" : reading ? "What it can read" : "What it could read"}${visibleRows.length >= SOURCES_COUNTED_FROM ? ` · ${formatCount(visibleRows.length, language)}` : ""}`}>
-          {visibleRows.filter((source, index) => {
+          {sortedRows.filter((source, index) => {
             const key = JSON.stringify(source.source);
             // A row with a question or a failure open is never folded away.
             return sourcesOpen || index < SOURCES_SHOWN || removal.question === key || removal.error?.source === key;
@@ -404,7 +418,7 @@ export function AppPage({
             const sourceHref = retired ? undefined : connectionId ? `/data-sources/${encodeURIComponent(connectionId)}` : "/data-sources";
             const name = source.name || appSourceName(source.source) || "Data source";
             const canRead = reading && !local;
-            const label = joinList(source.accountNames ?? [], language) || name;
+            const label = shownSourceName(source);
             const sourceLabel = label.includes(" · ") ? <SourceName value={label} /> : label;
             const otherSources = visibleRows.length > 1;
             const removeSource: Removal = (choice, shown) =>
@@ -459,7 +473,7 @@ export function AppPage({
           {(connectionsOpen ? connections : connections.slice(0, CONNECTIONS_SHOWN)).map((connection) => {
             const key = `connection:${connection.clientId}`;
             const days = momentsOf(connection).map((at) => approvedAt(at, connectionMoments));
-            const name = connectionName(days, language);
+            const { name, line } = rowWords(connection, days);
             const shown = connection.allGrantIds ?? connection.grantIds;
             const removeApproval: Removal = (choice, seen) =>
               void answerAgainIfChanged(removal.remove(key, choice, seen, undefined, [connection.clientId]));
@@ -476,7 +490,7 @@ export function AppPage({
                 }
                 key={key}
                 label="connection"
-                name={approvalLine(connection, name)}
+                name={line}
               >
                 {question(
                   key,

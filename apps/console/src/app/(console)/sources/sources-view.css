@@ -655,13 +655,13 @@
     display: none;
   }
 
-  /* "Not up to date" is a long group: its button keeps its own width, under the words. */
-  .rr-s-behind .rr-g-need-row > .rr-g-need-action,
-  .rr-s-behind .rr-g-need-row > .rr-g-need-action > button {
+  /* A list row's button keeps its own width, under the words. Only the Needs you box draws full-width buttons. */
+  .rr-s .rr-g-need-row:not(.rr-g-needs *) > .rr-g-need-action,
+  .rr-s .rr-g-need-row:not(.rr-g-needs *) > .rr-g-need-action > button {
     width: auto;
   }
 
-  .rr-s-behind .rr-g-need-row > .rr-g-need-action {
+  .rr-s .rr-g-need-row:not(.rr-g-needs *) > .rr-g-need-action {
     margin-inline-start: calc(var(--row-mark) + var(--row-gap));
   }
 }

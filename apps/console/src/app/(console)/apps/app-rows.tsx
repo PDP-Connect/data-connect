@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
-import { compareNames, countWords, joinList } from "@pdpp/display/plain-words";
+import { compareNames, countWords } from "@pdpp/display/plain-words";
 import type { PersonZone } from "@pdpp/display/date-words";
 import { type PersonClock, personDate, personTime } from "../history/day-cut.ts";
 import type { ListRowData } from "../components/row.tsx";
@@ -20,15 +20,15 @@ export function sortAppsByRecentReading<T extends Pick<AppAccess, "lastRead" | "
   );
 }
 
-/** What an app can read, in one phrase: the data sources' names when there are one or two, else how many. */
+/** What an app can read, in one phrase: the data source's name when there is one, else how many. A name may hold dots, so two are never listed. */
 export function appReadsPhrase(app: AppAccess): string {
   return readsPhrase(app, "en-US");
 }
 
 function readsPhrase(app: AppAccess, language: string): string {
   const names = [...new Set(app.sources)];
-  if (names.length > 0 && names.length <= 2 && !app.readsAllSources) {
-    return joinList(names, language);
+  if (names.length === 1 && !app.readsAllSources) {
+    return names[0]!;
   }
   const count = appSourceCount(app);
   return count ? countWords(count, { one: "data source", other: "data sources" }, language) : "No data sources";
@@ -74,7 +74,7 @@ export function appRowData(
   const detail = [
     identity,
     appLastReadPhrase(presentation ?? app, now, person, !identity),
-    sources ? (sources.length > 2 ? countWords(sources.length, { one: "data source", other: "data sources" }, language) : joinList(sources, language) || "No data sources") : readsPhrase(app, language),
+    sources ? (sources.length > 1 ? countWords(sources.length, { one: "data source", other: "data sources" }, language) : sources[0] || "No data sources") : readsPhrase(app, language),
     grouped ? "" : appAccessNextEnd(app, clock, now, language),
     allowed,
   ].filter(Boolean).join(" · ");

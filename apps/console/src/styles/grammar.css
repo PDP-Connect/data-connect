@@ -899,6 +899,10 @@ button.rr-g-row {
   gap: var(--gap-check);
   font-size: var(--text-row);
 }
+/* A question drawn as a legend sits this far above its first answer; a flex gap does not reach a legend. */
+.rr-g-stack > legend {
+  margin-bottom: var(--scale-8);
+}
 /* What opens under an answer, in an area that is always there. The gap is on the text, so a closed area has none. */
 .rr-g-check + [aria-live] > * {
   padding-top: var(--gap-stack);
@@ -911,7 +915,9 @@ button.rr-g-row {
   box-sizing: border-box;
   width: var(--radio-size);
   height: var(--radio-size);
-  margin: 0;
+  /* Centred on the first line of its label, however many lines follow. */
+  font: inherit;
+  margin: calc((1lh - var(--radio-size)) / 2) 0 0;
   border: var(--hairline) solid var(--control-border);
   border-radius: var(--pill);
   background: transparent;
@@ -920,6 +926,7 @@ button.rr-g-row {
   .rr-g-check input[type="radio"] {
     width: var(--radio-size-touch);
     height: var(--radio-size-touch);
+    margin-top: calc((1lh - var(--radio-size-touch)) / 2);
   }
 }
 .rr-g-check input[type="radio"]:checked {
@@ -1510,6 +1517,6 @@ html[data-loading-clock] [data-loading-deadline]:not([data-loading-expired]) > .
 .rr-g-row--schedule .rr-g-buttons { flex-wrap: nowrap; }
 @media (max-width: 600px) {
   .rr-g-row--schedule[data-mark] { grid-template-columns: var(--row-mark) minmax(0, 1fr); }
-  .rr-g-row--schedule .rr-g-row__trail { grid-column: 1 / -1; justify-content: flex-start; }
+  .rr-g-row--schedule .rr-g-row__trail { grid-column: 1 / -1; justify-content: flex-start; margin-top: var(--scale-12); }
   .rr-g-row--schedule .rr-g-buttons { flex-wrap: wrap; }
 }

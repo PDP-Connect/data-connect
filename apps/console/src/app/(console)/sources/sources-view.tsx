@@ -21,7 +21,7 @@ import { useRouter } from "next/navigation";
 import { Suspense, useCallback, useState, useSyncExternalStore, useTransition } from "react";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import type { RunConnectorNowOptions, RunNowResult } from "./actions.ts";
-import { sourcesNeedsLabel, connectorReinstallWords } from "../lib/source-status-words.ts";
+import { NOT_FULLY_UP_TO_DATE, sourcesNeedsLabel, connectorReinstallWords } from "../lib/source-status-words.ts";
 import { NEED_ORDER, needGroupLine, needGroupNames } from "../lib/need-groups.ts";
 import { CONTINUE_SETUP_LABEL, LAST_SYNCED_LABEL, VIEW_SYNC_LABEL } from "./sources-copy.ts";
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
@@ -138,13 +138,11 @@ export function SourcesView({
         ) : null}
 
         {groups.needs.length > 0 ? <NeedsYou entries={needsEntries} beforeEntries={<LastSyncHeading instances={groups.needs} />} id="older-source-needs" label={sourcesNeedsLabel(pagingInPlay ? null : groups.needs.length)} /> : null}
-        {groups.behind.length > 0 ? <RowGroup id="not-up-to-date" label={pagingInPlay ? "Not up to date" : `Not up to date · ${formatCount(groups.behind.length, language)}`}>
-          <div className="rr-s-behind">
-            <LastSyncHeading instances={groups.behind} />
-            <ul className="rr-s-list">
-              {groups.behind.map((instance) => <SourceRow instance={instance} key={instance.id} manual={!instance.listSync?.scheduled && !instance.isLocalDevicePush} {...rowProps} />)}
-            </ul>
-          </div>
+        {groups.behind.length > 0 ? <RowGroup id="not-up-to-date" label={pagingInPlay ? NOT_FULLY_UP_TO_DATE : `${NOT_FULLY_UP_TO_DATE} · ${formatCount(groups.behind.length, language)}`}>
+          <LastSyncHeading instances={groups.behind} />
+          <ul className="rr-s-list">
+            {groups.behind.map((instance) => <SourceRow instance={instance} key={instance.id} manual={!instance.listSync?.scheduled && !instance.isLocalDevicePush} {...rowProps} />)}
+          </ul>
         </RowGroup> : null}
         {groups.running.length > 0 ? <RowGroup label="Syncing now">
           <LastSyncHeading instances={groups.running} />
@@ -314,7 +312,8 @@ function SourceRow({
     : null;
   const last = sourceLastSyncAge(lastSyncAt(instance), now, dates);
   const syncAge = last ? <time className="rr-s-row__last-sync" dateTime={last.at}><span className="rr-s-row__last-sync-label">{last.label} </span>{last.age}</time> : undefined;
-  const syncLabel = statusAction?.retryOlderItems ? statusAction.label : sourceRowSyncLabel(instance);
+  // The page's button says the status's own word, so the list does too.
+  const syncLabel = statusAction?.kind === "sync_now" || statusAction?.kind === "retry_first_sync" ? statusAction.label : sourceRowSyncLabel(instance);
   const onPhoneInMenu = manualStartShown && phoneSyncInMenu && syncLabel === "Sync now";
   return (
     <NeedListRow menu sourceId={instance.id}>
@@ -384,7 +383,7 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction }: {
   if (action.kind === "sync_now" || action.kind === "retry_first_sync") {
     return (
       <Button className="rr-g-need-action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} type="button" tone={tone}>
-        {pending ? "Starting…" : action.retryOlderItems ? action.label : sourceRowSyncLabel(instance)}
+        {pending ? "Starting…" : action.label}
       </Button>
     );
   }

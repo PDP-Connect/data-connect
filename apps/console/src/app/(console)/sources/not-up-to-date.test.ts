@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// "Not up to date": which rows it holds, their order, and how the list and its phone and removed rows are drawn.
+// "Not fully up to date": which rows it holds, their order, and how the list and its phone and removed rows are drawn.
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -55,11 +55,11 @@ function render(instances: readonly SourceInstanceView[], pagingInPlay = false):
 }
 const heading = (doc: Document) => doc.querySelector("#not-up-to-date h2")?.textContent ?? null;
 
-test("none, one and every source not up to date", () => {
+test("none, one and every source not fully up to date", () => {
   assert.equal(heading(render([row("Fine")])), null);
-  assert.equal(heading(render([row("Fine"), failed("Late")])), "Not up to date · 1");
+  assert.equal(heading(render([row("Fine"), failed("Late")])), "Not fully up to date · 1");
   const all = render([failed("B"), failed("A")]);
-  assert.equal(heading(all), "Not up to date · 2");
+  assert.equal(heading(all), "Not fully up to date · 2");
   assert.equal(all.querySelectorAll('[data-source-row]').length, 2);
   assert.doesNotMatch(all.body.textContent ?? "", /You sync these yourself|No data sources/);
 });
@@ -98,7 +98,7 @@ test("a sync running after a failure is under Syncing now", () => {
 test("the filter narrows the group, and a paged list claims no count", () => {
   const rows = [failed("Alpha"), failed("Beta")];
   assert.deepEqual(names(groupSourcesForList(filterSourcesForList(rows, "bet"), "name").behind), ["Beta"]);
-  assert.equal(heading(render(rows, true)), "Not up to date");
+  assert.equal(heading(render(rows, true)), "Not fully up to date");
 });
 
 test("on a phone the everyday Sync now is in the menu; a repair button is still drawn", async () => {
@@ -158,4 +158,22 @@ test("a removed source offers Sync again only where signing in again returns to 
   assert.deepEqual(buttons("provider_auth_account", false), ["Set up again"], "a provider sign-in without one");
   assert.deepEqual(buttons("provider_auth_account", undefined), ["Set up again"], "an older server says nothing about a provider sign-in");
   assert.deepEqual(buttons("static_secret", undefined), ["Sync again"], "an older server, another way of signing in");
+});
+
+test("a source this version cannot sync is not under Syncing on a schedule", () => {
+  const scheduled = { at: "2026-09-16T00:00:00Z", scheduled: true, overdue: false, olderNeed: false };
+  const cannot = row("Cannot", { listSync: scheduled }, { row: 4, words: "Cannot can’t sync in this version of DataConnect yet." });
+  const groups = groupSourcesForList([cannot, row("Fine", { listSync: scheduled })], "name");
+  assert.deepEqual([names(groups.behind), names(groups.scheduled)], [["Cannot"], ["Fine"]]);
+});
+
+test("a row's button says the status's own word, as the source's page does", () => {
+  const some = row("Some", {}, { row: 16, words: "Not copied: your friends.", action: { kind: "sync_now", label: "Try again", filled: false } });
+  const doc = render([some]);
+  assert.equal(doc.querySelector('[data-source-row="Some"] button.rr-g-need-action')?.textContent, "Try again");
+});
+
+test("on a phone a list row's button keeps its own width, outside the Needs you box", async () => {
+  const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  assert.match(css, /\.rr-s \.rr-g-need-row:not\(\.rr-g-needs \*\) > \.rr-g-need-action > button \{\s*width: auto;/);
 });

@@ -330,3 +330,27 @@ test("an app that looked through another registration and got nothing is not sai
   assert.match(html, /It has looked at what it can read, but has read no records yet\./);
   assert.doesNotMatch(html, /It has not read anything yet\./);
 });
+
+test("what an app can read is listed by the name shown", async () => {
+  const app = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(app);
+  const [first] = app.sourceAccess;
+  assert.ok(first);
+  const named = (name: string, id: string) => ({ ...first, name, accountNames: [name], source: { ...first.source, connection_id: id } });
+  const html = await renderApp({ app: { ...app, sourceAccess: [named("Zebra notes", "cin_z"), named("Apple notes", "cin_a")] } });
+  assert.ok(html.indexOf("Apple notes") < html.indexOf("Zebra notes"));
+});
+
+test("the only row of several approvals says the day of the latest and nothing that is higher on the page", async () => {
+  const app = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(app);
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  const recent = { language: "en-US", offset: 0, now, rows: [], sources: [] };
+  const connection = {
+    clientId: "cli_only", grantIds: ["grant_only"], inForce: true, lastRead: "2026-12-10T11:00:00Z", since: "2026-12-04T10:00:00Z", sources: ["Notes"], sourceKeys: ["connection:a"],
+    approvals: ["2026-12-04T10:00:00Z", "2026-12-09T09:00:00Z", "2026-12-09T09:00:00Z"].map((issued_at, index) => ({ id: `only_${index}`, issued_at })),
+  };
+  const html = (await renderApp({ app: { ...app, clientIds: ["cli_only"], returnsToThisComputer: true, localSignIns: true, connections: [connection] }, recent })).replace(/\u00a0/g, " ");
+  assert.match(html, /3 approvals, the latest on Dec 9</);
+  assert.doesNotMatch(html, /the latest on Dec 9 (?:at|·)/);
+});

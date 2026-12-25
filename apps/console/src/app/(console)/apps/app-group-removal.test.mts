@@ -110,7 +110,7 @@ assert.ok(group);
 const nextToVerified = groupGrantAccessByApp([...fourteen, verifiedClaude]).find((app) => app.clientIds.length === 14);
 assert.ok(nextToVerified);
 
-const QUESTION_RE = /^What happens to the data .+ already has\?$/;
+const QUESTION_RE = /^What happens to any data .+ already has\?$/;
 const lineUnder = (question: HTMLElement, choice: "keep" | "delete") =>
   document.getElementById(question.querySelector(`[data-ending-choice="${choice}"]`)!.getAttribute("aria-describedby")!.split(" ")[0]!)?.textContent;
 const answerReviewedRemoval = async (question: HTMLElement, label: string) => {

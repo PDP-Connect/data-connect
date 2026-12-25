@@ -1635,7 +1635,7 @@ test("the sources summary counts only what was read, and drops what it cannot ba
   assert.equal(failed.sourcesSummary, null);
 });
 
-test("the sources summary counts what is not up to date and links to that group, only from a complete read", () => {
+test("the sources summary counts what is not fully up to date and links to that group, only from a complete read", () => {
   const behind = (name: string) => statusSource(20, name, { last_run: { ...statusSource(20, name).last_run!, status: "failed" } });
   const home = (sources: RefConnectorSummary[], hasMore = false) =>
     buildHomeViewModel({ ...(base({ sourcePage: { hasMore, kind: "ok", sources } })), language: "en-US" });
@@ -1643,7 +1643,7 @@ test("the sources summary counts what is not up to date and links to that group,
   assert.doesNotMatch(home([statusSource(20, "A")]).sourcesSummary ?? "", /up to date/);
   const one = home([statusSource(20, "A"), behind("B")]);
   assert.equal(one.sourcesBehindCount, 1);
-  assert.match(one.sourcesSummary ?? "", / · 1 not up to date$/);
+  assert.match(one.sourcesSummary ?? "", / · 1 not fully up to date$/);
   assert.equal(home([behind("A"), behind("B")]).sourcesBehindCount, 2);
   assert.equal(home([behind("A")], true).sourcesBehindCount, 0);
   // The row is drawn while something needs the person.

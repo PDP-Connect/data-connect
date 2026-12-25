@@ -620,3 +620,10 @@ test("the list for one source says the newest read over the registrations it is 
   assert.notEqual(shown([current]), newest);
   assert.equal(shown([current], [current, earlier]), newest);
 });
+
+test("a row names one data source and counts two or more", async () => {
+  const { appReadsPhrase } = await import("./app-rows.tsx");
+  const base = buildAppPractice("one").apps[0]!;
+  assert.equal(appReadsPhrase({ ...base, sources: ["Steam · Game room"], readsAllSources: false }), "Steam · Game room");
+  assert.equal(appReadsPhrase({ ...base, sources: ["Steam · Game room", "Steam · Reading room"], sourceCount: 2, readsAllSources: false }), "2 data sources");
+});
