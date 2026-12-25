@@ -701,6 +701,7 @@ import {
 } from "./search.ts";
 import { runHybridSearch } from "./search-hybrid.ts";
 import { neverRanThisScopesWork, triggerSearchIndexDirtySelfHeal } from "./search-index-reconcile.ts";
+import { holdOldWordsPasses, upgradeLexicalWords } from "./search-words-upgrade.ts";
 import {
   computeIndexState as computeSemanticIndexState,
   computeSearchIndexHealth,
@@ -1627,11 +1628,13 @@ async function runRetrievalStartupBackfill({
   generation = currentStorageGeneration(),
   manifests,
   logger,
+  releaseOldWordsPasses,
   signal = null,
 }: {
   generation?: number;
   manifests: ConnectorManifest[];
   logger: LoggerLike;
+  releaseOldWordsPasses: () => void;
   signal?: AbortSignal | null;
 }) {
   if (manifests.length === 0) {
@@ -1640,6 +1643,24 @@ async function runRetrievalStartupBackfill({
 
   const startedAt = Date.now();
   logger.info({ connectorCount: manifests.length }, "retrieval startup backfill started");
+
+  try {
+    await upgradeLexicalWords({
+      generation,
+      log: (msg) => logger.info(msg),
+      scope: STARTUP_REPAIR_SCOPE,
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted) {
+      logger.info({ reason: "shutdown" }, "retrieval startup backfill aborted between connectors");
+      return;
+    }
+    // Each stream below still sees its old words and replaces them itself, more slowly.
+    logger.warn({ err }, "retrieval startup backfill could not replace the old words of all streams together");
+  } finally {
+    releaseOldWordsPasses();
+  }
 
   // A failed queue write (for example a transient read or write fault while
   // finding the scopes to mark) must not leave a failed backfill without a
@@ -1750,11 +1771,13 @@ function scheduleRetrievalStartupBackfill({
   generation = currentStorageGeneration(),
   manifests,
   logger,
+  releaseOldWordsPasses,
   signal = null,
 }: {
   generation?: number;
   manifests: ConnectorManifest[];
   logger: LoggerLike;
+  releaseOldWordsPasses: () => void;
   signal?: AbortSignal | null;
 }) {
   if (manifests.length === 0) {
@@ -1764,7 +1787,7 @@ function scheduleRetrievalStartupBackfill({
   logger.info({ connectorCount: manifests.length }, "retrieval startup backfill scheduled after AS/RS listen");
 
   return new Promise((resolve) => setImmediate(resolve))
-    .then(() => runRetrievalStartupBackfill({ generation, logger, manifests, signal }))
+    .then(() => runRetrievalStartupBackfill({ generation, logger, manifests, releaseOldWordsPasses, signal }))
     .catch((err) => {
       // Abort-driven exits travel through this catch when the loop
       // re-throws an AbortError-like value before reaching the inner
@@ -2945,10 +2968,12 @@ function createRequestConnectorInstanceStore() {
   return isPostgresStorageBackend() ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
 }
 
-const DRAFT_HISTORY_SCOPE = systemScope("restore sources left in set-up with history");
+const STARTUP_REPAIR_SCOPE = systemScope(
+  "repair stored data at the start: sources left in set-up with history, and search words after an update"
+);
 
 function restoreDraftsWithHistory(options: Pick<DraftHistoryRepairInput, "connectorInstanceId" | "logger">) {
-  return repairDraftsWithHistory(DRAFT_HISTORY_SCOPE, {
+  return repairDraftsWithHistory(STARTUP_REPAIR_SCOPE, {
     ...options,
     promoteBinding: (binding, now) =>
       (typeof binding.kind === "string" ? SETUP_BINDING_PROMOTIONS[binding.kind]?.(binding, now) : undefined) ??
@@ -9732,6 +9757,9 @@ async function startServerOwned(
     log: (msg: string) => logger.info(msg),
   });
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.storageOpenAndBootstrap);
+  // Before the connectors are registered and the maintenance sweep runs: both can start a pass over a whole stream.
+  const releaseOldWordsPasses = holdOldWordsPasses();
+  owner.own("search passes that wait for new words", releaseOldWordsPasses);
   // Building an index indexes every person's rows, so it is install-wide work, named as such.
   const relationKeyIndexScope = systemScope("build the declared relationship-key indexes over every person's records");
   if (storageBackend.backend !== "postgres" && opts.relationKeyIndexMaintenance !== false) {
@@ -11059,6 +11087,7 @@ async function startServerOwned(
         generation: startupBackfillGeneration,
         logger,
         manifests,
+        releaseOldWordsPasses,
         signal: startupBackfillAbortController.signal,
       })
     )
@@ -11067,7 +11096,9 @@ async function startServerOwned(
       // listener into a supervisor restart. The next periodic maintenance
       // pass can retry the same work.
       logger.warn({ err }, "startup retrieval maintenance could not be scheduled");
-    });
+    })
+    // Also when there was nothing to schedule: held passes must not wait for a walk that never comes.
+    .finally(releaseOldWordsPasses);
   // Bounded, multi-round startup observation: best-effort acceleration,
   // never the correctness authority (design.md "Startup is acceleration,
   // not authority"). Off the request path, after listen, runs the SAME

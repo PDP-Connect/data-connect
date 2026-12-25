@@ -170,6 +170,12 @@ if (configuredPostgresTestUrl) {
       await levelEvidence();
       await publish("1.0.3");
       assert.deepEqual(await queued(), [], "matching metadata: nothing to redo");
+
+      await clearQueues();
+      await lexicalMeta("notes", fingerprintSearchFields(["body"]));
+      await levelEvidence();
+      await publish("1.0.4");
+      assert.deepEqual(await queued(), [], "only the words are old: the start of the server replaces them");
     });
   });
 

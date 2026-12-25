@@ -3055,6 +3055,7 @@ function pagesWhileManifestCurrent(
 ): PageTurns {
   let nextCheckAt = 0;
   return {
+    pause: pages.pause,
     next: async () => {
       await pages.next();
       if (performance.now() < nextCheckAt) {

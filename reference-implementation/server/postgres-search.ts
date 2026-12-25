@@ -242,8 +242,8 @@ export async function postgresLexicalIndexPublishWithClient(
   // leaves every test in lexical-index-skip-unchanged-postgres.test.ts green,
   // which is exactly the evidence that it earns nothing.
   //
-  // A row keeps its old words when its text did not change; the rebuild that the
-  // saved fingerprint asks for (`POSTGRES_WORDS_VERSION`) replaces them.
+  // A row keeps its old words when its text did not change; the work that the
+  // saved fingerprint asks for (`POSTGRES_WORDS_SUFFIX`) replaces them.
   const current = await client.query<{ field: string; value: string }>(
     "SELECT field, value FROM lexical_search_index WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3",
     [connectorInstanceId, stream, recordKey]
