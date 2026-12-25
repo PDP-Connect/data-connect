@@ -18,7 +18,7 @@ armCrashPoints();
 
 const { registerConnector } = await import("../../../server/auth.ts");
 const { getDb, initDb } = await import("../../../server/db.ts");
-const { GMAIL_INSTALL_DIGEST, gmailInstallService, gmailUpdateChangingDerivedInput, shippedGmail } = await import(
+const { GMAIL_INSTALL_DIGEST, gmailInstallService, gmailUpdateChangingDerivedInput, installedGmail, shippedGmail } = await import(
   "../../helpers/connector-install-gmail-fixture.ts"
 );
 
@@ -45,6 +45,15 @@ if (mode === "seed") {
 }
 if (mode === "install" || mode === "seed" || mode === "retry") {
   await service().install("gmail", GMAIL_INSTALL_DIGEST);
+} else if (mode === "install-unlisted") {
+  const manifest = {
+    ...installedGmail,
+    capabilities: {
+      ...((installedGmail as Record<string, unknown>).capabilities as Record<string, unknown>),
+      public_listing: { tier: "development" },
+    },
+  };
+  await service({ digest: GMAIL_INSTALL_DIGEST, manifest }).install("gmail", GMAIL_INSTALL_DIGEST);
 } else if (mode === "update") {
   await service({
     digest: UPDATE_DIGEST,
