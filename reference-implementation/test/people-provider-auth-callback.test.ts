@@ -644,24 +644,22 @@ test("the desktop app still finishes this device's return without the link while
 
 test("a held sign-in and its secret expire together", () => {
   const store = createInProcessPendingAuthStore();
-  const entry = {
-    claimSecretHash: hashClaimSecret("pcs_secret"),
+  const underWay = {
     connectorId: "test-provider",
     createdAt: "2026-01-01T00:00:00.000Z",
     expiresAt: "2026-01-01T00:10:00.000Z",
-    heldCode: "code",
     ownerSessionIdHash: "hash-A",
     ownerSubjectId: "sub-A",
     redirectUri: "https://example.test/cb",
     releaseFence: "fence",
   };
+  const entry = { ...underWay, claimSecretHash: hashClaimSecret("pcs_secret"), heldCode: "code" };
   store.put("state", entry);
   const match = { claimSecret: "pcs_secret", connectorId: "test-provider", ownerSessionIdHash: "hash-A" };
   assert.equal(store.takeHeld({ ...match, now: "2026-01-01T00:10:01.000Z" }), null, "expired");
   assert.equal(store.takeHeld({ ...match, claimSecret: "pcs_other", now: "2026-01-01T00:05:00.000Z" }), null);
   assert.equal(store.waitsForSecret({ ...match, now: "2026-01-01T00:10:01.000Z" }), false, "an expired one does not wait");
   assert.equal(store.waitsForSecret({ ...match, now: "2026-01-01T00:05:00.000Z" }), true);
-  const { claimSecretHash: _secret, heldCode: _code, ...underWay } = entry;
   store.put("newer", underWay);
   assert.equal(store.waitsForSecret({ ...match, now: "2026-01-01T00:05:00.000Z" }), false, "a newer attempt is under way");
   store.delete("newer");
