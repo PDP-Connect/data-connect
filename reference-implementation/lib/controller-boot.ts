@@ -154,9 +154,10 @@ async function loadOrCreateDurableControllerId(): Promise<string> {
  * Compute the next `seq` for THIS controller_id from its newest
  * controller.booted event. Returns 1 on first boot.
  *
- * No index names the event type, so this walks back from the newest event:
- * it reads what happened since the last start, not the whole history. Only
- * a controller_id that never booted here makes it read to the beginning.
+ * PostgreSQL has an index of these events, built after the listener is up. Until
+ * it is there, and on SQLite, this walks back from the newest event: it reads
+ * what happened since the last start, not the whole history. Only a
+ * controller_id that never booted here makes that walk read to the beginning.
  *
  * See design brief §3.2 — `seq` is monotonic *per controller_id*; this
  * is single-controller-monotonic by virtue of the WHERE clause.
@@ -165,18 +166,24 @@ async function loadOrCreateDurableControllerId(): Promise<string> {
  */
 async function nextSeqForController(controllerId: string): Promise<number> {
   if (isPostgresStorageBackend()) {
-    // OFFSET 0 keeps the conditions out of the inner query. With them inside, the planner expects few matches and
-    // reads and sorts the whole table instead of walking the index on event_seq.
-    const { rows } = await postgresQuery(
-      `SELECT (data_json->>'seq')::int + 1 AS next_seq
-       FROM (SELECT event_seq, event_type, data_json FROM spine_events ORDER BY event_seq DESC OFFSET 0) AS newest_first
-       WHERE event_type = 'controller.booted'
-         AND data_json->>'controller_id' = $1
-         AND data_json->>'seq' IS NOT NULL
-       ORDER BY event_seq DESC
-       LIMIT 1`,
-      [controllerId]
-    );
+    // The planner takes no part in this choice: it expects few matches, and without the index it would read and sort
+    // the whole table. With these off it reads BOOTED_EVENT_INDEXES when that is valid, else walks the event_seq index.
+    const rows = await withPostgresTransaction(async (client) => {
+      await client.query("SET LOCAL enable_seqscan = off");
+      await client.query("SET LOCAL enable_bitmapscan = off");
+      await client.query("SET LOCAL enable_sort = off");
+      const result = await client.query<{ next_seq: number }>(
+        `SELECT (data_json->>'seq')::int + 1 AS next_seq
+         FROM spine_events
+         WHERE event_type = 'controller.booted'
+           AND data_json->>'controller_id' = $1
+           AND data_json->>'seq' IS NOT NULL
+         ORDER BY event_seq DESC
+         LIMIT 1`,
+        [controllerId]
+      );
+      return result.rows;
+    });
     return Number(rows[0]?.next_seq ?? 1);
   }
   const db = getDb();
