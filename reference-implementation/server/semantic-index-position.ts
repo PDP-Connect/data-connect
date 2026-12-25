@@ -42,7 +42,7 @@ export interface SemanticPass {
   readonly version: number;
 }
 
-type StoredRow = Readonly<Record<string, unknown>> | null | undefined;
+export type StoredRow = Readonly<Record<string, unknown>> | null | undefined;
 
 export interface SemanticSavedRows {
   readonly meta: StoredRow;

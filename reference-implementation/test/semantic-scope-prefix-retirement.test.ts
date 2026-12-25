@@ -18,5 +18,5 @@ test("binary prefix repair still has the matching binary index", () => {
   assert.match(storage, /idx_pg_semantic_search_scope_c ON semantic_search_blob\(connector_instance_id, \(scope_key COLLATE "C"\), \(record_key COLLATE "C"\)\)/u);
   assert.match(search, /scope_key COLLATE "C" >= \$2 AND scope_key COLLATE "C" < \$3/u);
   assert.match(search, /ORDER BY scope_key COLLATE "C", record_key COLLATE "C" LIMIT \$8/u);
-  assert.match(search, /limit = 500,\n  withRecords = true,/u, "a page has 500 entries unless a caller asks for less");
+  assert.match(search, /limit = 500,\n {2}withRecords = true,/u, "a page has 500 entries unless a caller asks for less");
 });
