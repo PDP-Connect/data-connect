@@ -105,7 +105,7 @@
     "sourceAcceptance": {
       "method": "GET",
       "url": "{as}/connectors/{source}",
-      "as": "none",
+      "as": "owner",
       "headers": {
         "accept": "application/json"
       }
