@@ -142,14 +142,14 @@ export default async function RunDetailPage({
           <section className="rounded-lg border border-destructive/30 p-6">
             <h1 className="pdpp-heading text-foreground">{CANT_REACH_DATACONNECT}</h1>
             <p className="mt-3 text-muted-foreground text-sm leading-6">
-              Check server settings if it still does not work.
+              Check Troubleshooting if it still does not work.
             </p>
             <div className="mt-5 flex flex-wrap gap-4 text-sm">
               <a className={buttonClass({ tone: "outlined" })} href={retryHref}>
                 Try again
               </a>
               <Link className="text-primary underline-offset-2 hover:underline" href="/server-checks">
-                Server settings
+                Troubleshooting
               </Link>
             </div>
           </section>
