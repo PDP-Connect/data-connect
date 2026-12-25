@@ -15,7 +15,7 @@
     "AS-30e"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "A `minimum` that is empty, has other members, names a field twice or with a wildcard, or has a date range without a valid start before a valid end is refused (reference-implementation/server/core-source-authorization.ts:331-355). The app gets `invalid_authorization_details` (reference-implementation/server/routes/as-authorize.ts:200-202). When the owner approves and a minimum is not met, an optional stream is left out; for a required stream, or when no stream is left, the app gets `access_denied` (reference-implementation/server/auth.ts:3109-3133). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "A `minimum` that is empty, has other members, names a field twice or with a wildcard, or has a date range without a valid start before a valid end is refused (reference-implementation/server/core-source-authorization.ts:331-355). The app gets `invalid_authorization_details` (reference-implementation/server/routes/as-authorize.ts:200-202). When the owner approves and a minimum is not met, an optional stream is left out; for a required stream, or when no stream is left, the app gets `access_denied` (reference-implementation/server/auth.ts:3149-3173). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

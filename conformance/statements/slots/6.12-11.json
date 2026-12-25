@@ -15,7 +15,7 @@
     "6.12-11"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "A request names a source by its ID and, if it wants, its kind; nothing else is accepted there. The server looks the ID up among the sources it holds (reference-implementation/server/auth.ts:2084-2170). It then keeps a copy of the declaration it already holds for that source with the request, and works out the selection from that copy (reference-implementation/server/auth.ts:8894-8896). It fetches none from an address in the request. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "A request names a source by its ID and, if it wants, its kind; nothing else is accepted there. The server looks the ID up among the sources it holds (reference-implementation/server/auth.ts:2094-2203). It then keeps a copy of the declaration it already holds for that source with the request, and works out the selection from that copy (reference-implementation/server/auth.ts:9000-9002). It fetches none from an address in the request. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

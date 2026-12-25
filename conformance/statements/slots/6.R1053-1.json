@@ -15,7 +15,7 @@
     "6.R1053-1"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The app's commitments are taken word for word; only entries that are not text or are blank are left out (reference-implementation/server/auth.ts:5287-5295). They are stored beside the app's name and ID in the final approval record, for one source (reference-implementation/server/auth.ts:5422-5439) and for each of several sources (reference-implementation/server/auth.ts:5559-5577). The review revision holds the digest of that whole record. The kept evidence names the app they came from (reference-implementation/server/grant-consent-evidence.ts:60-69). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "The app's commitments are taken word for word; only entries that are not text or are blank are left out (reference-implementation/server/auth.ts:5341-5349). They are stored beside the app's name and ID in the final approval record, for one source (reference-implementation/server/auth.ts:5476-5493) and for each of several sources (reference-implementation/server/auth.ts:5613-5631). The review revision holds the digest of that whole record. The kept evidence names the app they came from (reference-implementation/server/grant-consent-evidence.ts:60-69). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

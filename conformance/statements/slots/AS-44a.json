@@ -15,7 +15,7 @@
     "AS-44a"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "An ending or deletion request is saved before it is confirmed, with SQLite (reference-implementation/server/auth.ts:16766-16789; reference-implementation/server/index.ts:5141) and with PostgreSQL (reference-implementation/server/auth.ts:16799-16800). DataConnect declares no restore path as detected (reference-implementation/server/access-history-durability.ts:6-25), so there is no detected path on which a history without an acknowledged event could be treated as current. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "An ending or deletion request is saved before it is confirmed, with SQLite (reference-implementation/server/auth.ts:16875-16898; reference-implementation/server/index.ts:5168) and with PostgreSQL (reference-implementation/server/auth.ts:16908-16909). DataConnect declares no restore path as detected (reference-implementation/server/access-history-durability.ts:6-25), so there is no detected path on which a history without an acknowledged event could be treated as current. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

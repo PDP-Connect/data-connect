@@ -15,7 +15,7 @@
     "8.13-3"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "For a single record the server picks the instance first. When the grant or the owner's connections cover more than one instance and the request names none, it answers 400 `invalid_request` (reference-implementation/server/pairwise-rs-identity.ts:273-313). The record is looked up only after that (reference-implementation/server/routes/rs-read.ts:1408-1466). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "For a single record the server picks the instance first. When the grant or the owner's connections cover more than one instance and the request names none, it answers 400 `invalid_request` (reference-implementation/server/pairwise-rs-identity.ts:282-318). The record is looked up only after that (reference-implementation/server/routes/rs-read.ts:1408-1466). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

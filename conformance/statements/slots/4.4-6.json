@@ -15,7 +15,7 @@
     "4.4-6"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The change history is kept so that a sync token at or after a noted version can be answered. When old history is removed, that version is raised in the same transaction (reference-implementation/server/records.ts:2364-2382). A sync token, or a page link of a sync session, from before it gets 410 `cursor_expired` (reference-implementation/server/records.ts:5093-5096). A sync token also gets 410 after 30 days, when the app holds more than 100 newer ones, or after the stream was reset (reference-implementation/server/rs-opaque-cursors.ts:22-33). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "The change history is kept so that a sync token at or after a noted version can be answered. When old history is removed, that version is raised in the same transaction (reference-implementation/server/records.ts:2387-2405). A sync token, or a page link of a sync session, from before it gets 410 `cursor_expired` (reference-implementation/server/records.ts:5092-5095). A sync token also gets 410 after 30 days, when the app holds more than 100 newer ones, or after the stream was reset (reference-implementation/server/rs-opaque-cursors.ts:22-33). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

@@ -15,7 +15,7 @@
     "7.23-18"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "Grant IDs and deletion instruction IDs are made from 64 random bits and use no counter (reference-implementation/server/auth.ts:1045-1047). A restored database therefore does not make the server give out an earlier ID again, other than by a chance too small to matter. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "Grant IDs and deletion instruction IDs are made from 64 random bits and use no counter (reference-implementation/server/auth.ts:1050-1052). A restored database therefore does not make the server give out an earlier ID again, other than by a chance too small to matter. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

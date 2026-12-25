@@ -15,7 +15,7 @@
     "6.R1033-1-m"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "When the server verified an app's domain, the review names that domain: \"verified at example.com\" (reference-implementation/vendor/display/src/identity/approval-words.ts:421-424). It does not say that the app itself is verified. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "When the server verified an app's domain, the review names that domain: \"verified at example.com\" (reference-implementation/vendor/display/src/identity/approval-words.ts:423-426). It does not say that the app itself is verified. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",
