@@ -1421,6 +1421,7 @@ interface ManifestStreamMutable {
   primary_key?: string[];
   query: { search: { lexical_fields?: string[]; semantic_fields?: string[] } };
   schema: { properties: Record<string, unknown> };
+  semantics?: string;
   [key: string]: unknown;
 }
 
@@ -3834,6 +3835,274 @@ async function runAttemptFailureServerLogOracle(driver: Driver): Promise<void> {
   );
 }
 
+/** Everything the database holds for one connection, without its own name and without clock times. */
+async function storedByConnection(device: EnrolledDevice): Promise<Record<string, Row[]>> {
+  const id = device.connector_instance_id;
+  const read = async (sql: string) => (await postgresQuery(sql, [id])).rows as Row[];
+  return {
+    changes: await read(
+      `SELECT stream, record_key, version::int, record_json::text, emitted_at, deleted, deleted_at
+         FROM record_changes WHERE connector_instance_id = $1 ORDER BY stream, version`
+    ),
+    counters: await read(
+      "SELECT stream, max_version::int, changes_floor::int FROM version_counter WHERE connector_instance_id = $1 ORDER BY stream"
+    ),
+    dirty: await read(
+      "SELECT stream, dirty, needs_full_check FROM search_index_dirty WHERE connector_instance_id = $1 ORDER BY stream"
+    ),
+    lexical: await read(
+      `SELECT stream, record_key, field, value, document::text FROM lexical_search_index
+        WHERE connector_instance_id = $1 ORDER BY stream, record_key, field`
+    ),
+    lexicalMeta: await read(
+      "SELECT stream, fields_fingerprint FROM lexical_search_meta WHERE connector_instance_id = $1 ORDER BY stream"
+    ),
+    records: await read(
+      `SELECT stream, record_key, version::int, record_json::text, emitted_at, deleted, deleted_at, cursor_value,
+              primary_key_text, semantic_time, first_copied_at IS NOT NULL AS has_first_copy
+         FROM records WHERE connector_instance_id = $1 ORDER BY stream, record_key`
+    ),
+    semantic: await read(
+      `SELECT scope_key, record_key, embedding::text, input_identity FROM semantic_search_blob
+        WHERE connector_instance_id = $1 ORDER BY scope_key, record_key`
+    ),
+    semanticMeta: await read(
+      `SELECT stream, fields_fingerprint, model_id, dimensions, distance_metric FROM semantic_search_meta
+        WHERE connector_instance_id = $1 ORDER BY stream`
+    ),
+    sizes: await read(
+      `SELECT stream, record_count::int, record_history_count::int, current_record_json_bytes::int,
+              record_history_json_bytes::int FROM retained_size_stream WHERE connector_instance_id = $1 ORDER BY stream`
+    ),
+    totals: await read(
+      `SELECT record_count::int, record_history_count::int, current_record_json_bytes::int, record_history_json_bytes::int
+         FROM retained_size_connection WHERE connector_instance_id = $1`
+    ),
+  };
+}
+
+/** A batch with each kind of change next to plain new records, on top of the records of `groupSeed`. */
+function mixedGroupBatch(): DeviceRecord[] {
+  const at = (index: number) => ({ timestamp: new Date(Date.UTC(2026, 6, 17, 0, 0, index)).toISOString() });
+  const session = (index: number): DeviceRecord => ({
+    data: { id: `session-${index}`, last_event_at: at(index).timestamp, title: `title ${index}` },
+    emitted_at: at(index).timestamp,
+    op: "upsert",
+    record_key: `session-${index}`,
+    stream: "sessions",
+  });
+  const fresh = Array.from({ length: 130 }, (_, index) => [
+    deviceRecord(`new-${index}`, `new text ${index}`, at(index)),
+    ...(index % 10 === 0 ? [session(index)] : []),
+  ]).flat();
+  return [
+    ...Array.from({ length: 5 }, (_, index) => deviceRecord(`old-${index}`, `old text ${index}`)),
+    deviceRecord("old-5", "sent again after the source deleted it", at(5)),
+    deviceRecord("old-6", "sent again after the owner deleted it", at(6)),
+    ...Array.from({ length: 13 }, (_, index) => deviceRecord(`old-${index + 7}`, `changed text ${index}`, at(index))),
+    ...fresh.slice(0, 90),
+    deviceRecord("new-3", "a second text for the same key", at(200)),
+    deviceRecord("new-4", null, { ...at(201), op: "delete" }),
+    deviceRecord("new-5", "", at(202)),
+    ...fresh.slice(90),
+    deviceRecord("new-4", "back again", at(203)),
+  ];
+}
+
+async function groupSeed(driver: Driver, device: EnrolledDevice): Promise<void> {
+  const seed = Array.from({ length: 20 }, (_, index) => deviceRecord(`old-${index}`, `old text ${index}`));
+  assert.equal((await driver.ingest(device, batch(device, nextId("seed"), seed))).status, 201);
+  const gone = deviceRecord("old-5", null, { op: "delete", timestamp: "2026-07-16T13:00:00.000Z" });
+  assert.equal((await driver.ingest(device, batch(device, nextId("seed"), [gone], 2))).status, 201);
+  await deleteRecord(driver.target(device.connector_instance_id), "messages", "old-6");
+}
+
+/** The reference: a batch of one record is never grouped, so each record takes the path of one record. */
+async function ingestOneByOne(driver: Driver, device: EnrolledDevice, records: DeviceRecord[]): Promise<void> {
+  await runSerial(records, async (record) => {
+    const response = await driver.ingest(device, batch(device, nextId("one"), [record], 3));
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+  });
+}
+
+/** Clock times that the server writes on the owner's delete differ between two connections. */
+function withoutOwnerDelete(stored: Record<string, Row[]>): Record<string, Row[]> {
+  const clean = (row: Row) =>
+    row.record_key === "old-6" ? { ...row, deleted_at: null, emitted_at: null } : row;
+  return { ...stored, changes: (stored.changes ?? []).map(clean), records: (stored.records ?? []).map(clean) };
+}
+
+async function assertSameStored(grouped: EnrolledDevice, reference: EnrolledDevice, when: string): Promise<void> {
+  const left = withoutOwnerDelete(await storedByConnection(grouped));
+  const right = withoutOwnerDelete(await storedByConnection(reference));
+  for (const [table, rows] of Object.entries(right)) {
+    assert.deepEqual(left[table], rows, `${when}: ${table}`);
+  }
+}
+
+/** Fails the insert of one record inside the database while it is on. */
+async function failInsertOf(key: string): Promise<() => Promise<void>> {
+  await postgresQuery(
+    `CREATE OR REPLACE FUNCTION fail_group_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+     BEGIN
+       IF NEW.record_key = '${key}' THEN RAISE EXCEPTION 'deterministic insert failure'; END IF;
+       RETURN NEW;
+     END $$`
+  );
+  await postgresQuery(
+    "CREATE TRIGGER fail_group_insert BEFORE INSERT ON records FOR EACH ROW EXECUTE FUNCTION fail_group_insert()"
+  );
+  return async () => {
+    await postgresQuery("DROP TRIGGER fail_group_insert ON records");
+  };
+}
+
+async function runGroupEqualsOneByOneOracle(driver: Driver): Promise<void> {
+  const enroll = async (name: string) => {
+    const device = await enrollConfiguredDevice(driver, name);
+    await groupSeed(driver, device);
+    return device;
+  };
+  const reference = await enroll("group-reference");
+  const whole = await enroll("group-whole");
+  const stopped = await enroll("group-stopped");
+  const failed = await enroll("group-failed");
+  await within(waitForDeferredIndexWorkToDrain(30_000), "seed index work", 30_000);
+  const records = mixedGroupBatch();
+  const told = new Map<string, unknown[]>();
+  setClientEventEnqueueHook((change: ClientEventNotification) => {
+    const { connectorInstanceId = "", data, emittedAt, previousData, recordKey, stream, version } = change;
+    const list = told.get(connectorInstanceId) ?? [];
+    list.push({ data, emittedAt, previousData, recordKey, stream, version });
+    told.set(connectorInstanceId, list);
+  });
+
+  await ingestOneByOne(driver, reference, records);
+  let commits = 0;
+  __setDeviceIngestPhaseFaultHookForTest((point: string) => {
+    commits += point === "after-durable-record" ? 1 : 0;
+  });
+  const response = await driver.ingest(whole, batch(whole, nextId("whole"), records, 3));
+  __setDeviceIngestPhaseFaultHookForTest(null);
+  assert.equal(response.status, 201, JSON.stringify(response.body));
+  assert.ok(commits < records.length / 5, `the records must be saved in groups, not in ${commits} steps`);
+
+  // Stopped after the first saved group, then sent again.
+  const stoppedBatch = batch(stopped, nextId("stopped"), records, 3);
+  __setDeviceIngestPhaseFaultHookForTest((point: string) => {
+    if (point === "after-durable-record") {
+      throw new Error("deterministic stop");
+    }
+  });
+  const stop = await driver.ingest(stopped, stoppedBatch);
+  __setDeviceIngestPhaseFaultHookForTest(null);
+  assert.equal(stop.status, 503);
+  assert.equal(errorCode(stop), "device_ingest_retryable");
+  const kept = mustExist(await driver.outcome(stopped, stoppedBatch.batch_id), "the stopped batch keeps its place");
+  assert.equal(kept.status, "processing");
+  assert.ok(Number(kept.durable_prefix_count) > 1 && Number(kept.durable_prefix_count) < records.length);
+  assert.equal((await driver.ingest(stopped, stoppedBatch)).status, 201);
+
+  // The database refuses a record in the middle of a group: everything before it is saved, nothing after it.
+  const badIndex = records.findIndex((record) => record.record_key === "new-40");
+  const failedBatch = batch(failed, nextId("failed"), records, 3);
+  const repair = await failInsertOf("new-40");
+  const refused = await driver.ingest(failed, failedBatch);
+  assert.equal(refused.status, 503);
+  assert.equal(errorCode(refused), "device_ingest_retryable");
+  assert.equal(Number((await driver.outcome(failed, failedBatch.batch_id))?.durable_prefix_count), badIndex);
+  assert.ok(await driver.record(failed.connector_instance_id, "new-39"));
+  assert.equal(await driver.record(failed.connector_instance_id, "new-41"), null);
+  await repair();
+  assert.equal((await driver.ingest(failed, failedBatch)).status, 201);
+  assert.equal((await driver.ingest(failed, failedBatch)).status, 201, "an accepted batch replays");
+
+  await within(waitForDeferredIndexWorkToDrain(30_000), "index work", 30_000);
+  for (const [name, device] of Object.entries({ failed, stopped, whole })) {
+    // biome-ignore lint/performance/noAwaitInLoops: one comparison at a time gives a readable failure.
+    await assertSameStored(device, reference, name);
+    assert.deepEqual(
+      told.get(device.connector_instance_id),
+      told.get(reference.connector_instance_id),
+      `${name}: the same changes are announced in the same order`
+    );
+  }
+
+  // Sent again as another batch: only the records whose last text differs are written.
+  const again = batch(whole, nextId("again"), records, 4);
+  assert.equal((await driver.ingest(whole, again)).status, 201);
+  await ingestOneByOne(driver, reference, records);
+  await within(waitForDeferredIndexWorkToDrain(30_000), "index work of the second send", 30_000);
+  await assertSameStored(whole, reference, "sent again");
+}
+
+/** A record whose data does not match its key refuses the whole batch before anything is saved. */
+async function runGroupRefusedRecordOracle(driver: Driver): Promise<void> {
+  const device = await enrollConfiguredDevice(driver, "group-refused");
+  const records = Array.from({ length: 60 }, (_, index) => deviceRecord(`key-${index}`, `text ${index}`));
+  mustExist(records[30], "record 30").data.id = "another-key";
+  const request = batch(device, nextId("refused"), records);
+  const response = await driver.ingest(device, request);
+  assert.equal(response.status, 400);
+  assert.equal(errorCode(response), "invalid_request");
+  assert.equal(await driver.outcome(device, request.batch_id), null);
+  assert.equal(await driver.versions(device.connector_instance_id), 0);
+}
+
+/** An append-only stream keeps the record it has, and the answer counts the records that differed. */
+async function runGroupAppendOnlyOracle(driver: Driver): Promise<void> {
+  const device = await enrollConfiguredDevice(driver, "group-append-only", (messages) => {
+    messages.semantics = "append_only";
+  });
+  const first = Array.from({ length: 20 }, (_, index) => deviceRecord(`key-${index}`, `text ${index}`));
+  assert.equal((await driver.ingest(device, batch(device, nextId("append"), first))).status, 201);
+  const second = Array.from({ length: 30 }, (_, index) =>
+    deviceRecord(`key-${index}`, index < 5 ? `other text ${index}` : `text ${index}`)
+  );
+  const response = await driver.ingest(device, batch(device, nextId("append"), second, 2));
+  assert.equal(response.status, 201);
+  assert.equal(bodyOf(response).conflicting_record_count, 5);
+  assert.equal(await driver.versions(device.connector_instance_id), 30);
+  assert.equal((await driver.record(device.connector_instance_id, "key-0"))?.record_json.content, "text 0");
+}
+
+/** Search work that cannot keep up is left to the sweep instead of kept in memory, and nothing stays unsearchable. */
+async function runSearchBacklogOracle(driver: Driver): Promise<void> {
+  const device = await enrollConfiguredDevice(driver, "search-backlog");
+  const held = deferred();
+  driver.setEmbeddingHook(() => held.promise);
+  const total = 2300;
+  try {
+    for (let start = 0; start < total; start += 100) {
+      const records = Array.from({ length: 100 }, (_, index) =>
+        deviceRecord(`key-${start + index}`, `text ${start + index}`)
+      );
+      // biome-ignore lint/performance/noAwaitInLoops: the collector sends one batch at a time.
+      const response = await driver.ingest(device, batch(device, nextId("backlog"), records, start / 100));
+      assert.equal(response.status, 201, "a save does not wait for search work");
+    }
+  } finally {
+    driver.setEmbeddingHook(null);
+    held.resolve();
+  }
+  await within(waitForDeferredIndexWorkToDrain(30_000), "index work", 30_000);
+  const scope = { connectorInstanceId: device.connector_instance_id, stream: "messages" };
+  const last = `key-${total - 1}`;
+  if (driver.kind === "postgres") {
+    assert.deepEqual(await driver.lexical(device.connector_instance_id, last), [], "the work over the limit is dropped");
+  }
+  assert.equal(await isSearchIndexScopeDirty(scope), true);
+  for (let round = 0; round < 20 && (await isSearchIndexScopeDirty(scope)); round += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each round continues where the last one stopped.
+    await runSearchIndexDirtyReconcileRound({ maxDurationMs: 10_000, pageSize: 100 });
+  }
+  assert.equal(await isSearchIndexScopeDirty(scope), false);
+  assert.deepEqual(await driver.lexical(device.connector_instance_id, last), [
+    { field: "content", text: `text ${total - 1}` },
+  ]);
+  assert.equal((await driver.semantic(device.connector_instance_id, last)).length, 1);
+}
+
 const ORACLES: [string, (driver: Driver) => Promise<void>][] = [
   ["phase fault/resume matrix", runPhaseFaultMatrix],
   ["full durable prefix settles under an expired deadline", runFullPrefixDeadlineOracle],
@@ -3846,6 +4115,9 @@ const ORACLES: [string, (driver: Driver) => Promise<void>][] = [
   ["registration/backfill ordering", runManifestRegistrationOracle],
   ["device/direct writer collision matrix", runWriterCollisionOracle],
   ["version-CAS stale-overwrite adversarial matrix", runVersionCasOracle],
+  ["a refused record in a long batch", runGroupRefusedRecordOracle],
+  ["an append-only stream in a long batch", runGroupAppendOnlyOracle],
+  ["search work over the limit is left to the sweep", runSearchBacklogOracle],
 ];
 
 for (const [name, oracle] of ORACLES) {
@@ -3858,3 +4130,9 @@ for (const [name, oracle] of ORACLES) {
     await withBackend("postgres", oracle);
   });
 }
+
+test("PostgreSQL device-ingest conformance: a long batch stores what the same records store one by one", {
+  skip: !DEDICATED_POSTGRES_URL,
+}, async () => {
+  await withBackend("postgres", runGroupEqualsOneByOneOracle);
+});

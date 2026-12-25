@@ -33,7 +33,6 @@ import {
   handleLocalDeviceTerminalRunCommit,
   type RegisteredCollectionProfileRelease,
 } from "../../operations/local-device-terminal-collection.ts";
-import { mapWithConcurrency } from "../concurrency.ts";
 import { type DeviceAttemptContext, fingerprintDeviceAttemptManifest } from "../device-ingest-attempt-context.ts";
 import { declaredRecordEventTimeField } from "../semantic-time-coercion.ts";
 import { parseDeviceScopeRequest, resolveEnrollmentScope } from "../enrollment-scope-narrowing.ts";
@@ -533,7 +532,11 @@ export interface MountRefDeviceExportersContext {
   // Schedules an operation onto the SAME per-connector-instance ordered index
   // lane every other writer's derived-index maintenance uses — see
   // `enqueueDeviceIndexMaintenance`'s header in server/records.ts.
-  enqueueDeviceIndexMaintenance: (connectorInstanceId: string, operation: () => Promise<void>) => Promise<void>;
+  enqueueDeviceIndexMaintenance: (
+    connectorInstanceId: string,
+    recordCount: number,
+    operation: () => Promise<void>
+  ) => Promise<void>;
 
   // Catalog entry registration at enroll time
   ensureReferenceConnectorCatalogEntry: (
@@ -564,14 +567,18 @@ export interface MountRefDeviceExportersContext {
 
   // Hashing and sanitization
   hashDeviceSecret: (value: string) => string;
-  ingestRecord: (storageTarget: StorageTarget, record: unknown, options?: unknown) => Promise<unknown>;
+  /** Saves the next record, or the next group of records, and returns one outcome for each saved record. */
+  ingestDeviceRecords: (
+    storageTarget: StorageTarget,
+    records: readonly unknown[],
+    options: unknown
+  ) => Promise<readonly { conflict?: boolean; version?: number }[]>;
   isDeviceSemanticAttemptSupported: () => boolean;
 
-  maintainRecordIndexes: (
+  maintainDeviceRecordIndexes: (
     storageTarget: StorageTarget,
-    record: unknown,
-    expectedVersion: number,
-    options?: unknown
+    entries: readonly { inputIndex: number; record: unknown; version: number }[],
+    options: unknown
   ) => Promise<unknown>;
   makeConnectorInstanceSourceBindingKey: (identity: { kind: string; local_binding_name: string }) => string;
   pdppError: PdppErrorFn;
@@ -2744,21 +2751,23 @@ async function processDeviceIngestBatch(
       const attemptDeadline = performance.now() + batchAttemptDeadlineMs();
       const durableVersionByInputIndex = new Map<number, number>();
       let conflicts = 0;
-      for (let inputIndex = start; inputIndex < records.length; inputIndex += 1) {
-        const record = records[inputIndex];
+      let nextIndex = start;
+      while (nextIndex < records.length) {
+        const firstIndex = nextIndex;
         assertBatchAttemptBefore(attemptDeadline);
-        // EACH record acquires its own fresh, short-lived connector-instance
-        // fence here — no batch-long `coordinatorOwnership` is threaded
+        // Each call saves the next record, or the next group of plain records,
+        // under its own fresh, short-lived connector-instance
+        // fence — no batch-long `coordinatorOwnership` is threaded
         // through, unlike the old design. `requireConnectionAdmission: true`
-        // re-checks the connector-instance row still exists inside THIS
-        // record's own locked transaction, closing the delete/write TOCTOU
+        // re-checks the connector-instance row still exists inside EACH
+        // locked transaction, closing the delete/write TOCTOU
         // for every record in the batch, not only the first (mirrors
         // `ingestRecords`'s per-record HTTP-path fix). This is what keeps an
         // UNRELATED same-instance writer (e.g. a concurrent blob upload) from
         // queuing behind the whole batch's duration — see
         // harden-connector-instance-write-fence-transaction-native.
         // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-        const ingestOutcome = await ctx.ingestRecord(storageTarget, record, {
+        const ingestOutcomes = await ctx.ingestDeviceRecords(storageTarget, records.slice(firstIndex), {
           attemptContext,
           deferIndexes: true,
           deviceReservation: {
@@ -2768,11 +2777,12 @@ async function processDeviceIngestBatch(
             connectorId,
             connectorInstanceId,
             deviceId,
-            inputIndex,
+            inputIndex: firstIndex,
             sourceInstanceId,
           },
           requireConnectionAdmission: true,
         });
+        nextIndex += ingestOutcomes.length;
         // Captured for the final-plan's derived-index publish below: that
         // step needs to know the version EACH final key's content was
         // durably committed at, to gate lexical/semantic publication on it
@@ -2781,18 +2791,15 @@ async function processDeviceIngestBatch(
         // the prior durable version for that key (if this input collapses
         // into a repeat within the same batch) or the reservation's replay
         // path already covers that case via prepareDeviceFinalRecords.
-        if (ingestOutcome && typeof ingestOutcome === "object" && "conflict" in ingestOutcome && ingestOutcome.conflict === true) {
-          conflicts += 1;
+        for (const [offset, outcome] of ingestOutcomes.entries()) {
+          if (outcome.conflict === true) {
+            conflicts += 1;
+          }
+          if (typeof outcome.version === "number") {
+            durableVersionByInputIndex.set(firstIndex + offset, outcome.version);
+          }
         }
-        if (
-          ingestOutcome &&
-          typeof ingestOutcome === "object" &&
-          "version" in ingestOutcome &&
-          typeof ingestOutcome.version === "number"
-        ) {
-          durableVersionByInputIndex.set(inputIndex, ingestOutcome.version);
-        }
-        await maybeDeviceIngestPhaseFault("after-durable-record", phaseFaultRequestIdentity, inputIndex);
+        await maybeDeviceIngestPhaseFault("after-durable-record", phaseFaultRequestIdentity, nextIndex - 1);
         assertBatchAttemptBefore(attemptDeadline);
       }
       await maybeDeviceIngestPhaseFault("after-durable-phase", phaseFaultRequestIdentity);
@@ -2894,30 +2901,24 @@ async function processDeviceIngestBatch(
       // must therefore never race ahead of the durable acknowledgement that
       // makes the collector's retry/replay contract safe.
       ctx
-        .enqueueDeviceIndexMaintenance(connectorInstanceId, async () => {
-          await mapWithConcurrency(
-            authoritativeFinalPlan,
-            finalIndexPlanConcurrency(),
-            async ({ record, inputIndex, version }) => {
-              const { stream } = record as { stream?: unknown };
-              if (attemptContext.retiredCoverageDiagnostic && stream === "coverage_diagnostics") {
-                // The current signed manifest no longer declares this stream.
-                // The dirty-scope reconciler removes any old index entries.
-                return;
-              }
-              if (typeof version !== "number") {
-                // No durable version could be resolved for this key (e.g. it was
-                // never actually written this attempt and has no repair reread
-                // either) — nothing to gate a publish against, so there is
-                // nothing safe to publish. Left dirty for the reconcile sweep.
-                return;
-              }
-              await ctx.maintainRecordIndexes(storageTarget, record, version, {
-                attemptContext,
-                deviceFinalInputIndex: inputIndex,
-              });
+        .enqueueDeviceIndexMaintenance(connectorInstanceId, authoritativeFinalPlan.length, async () => {
+          const entries = authoritativeFinalPlan.flatMap(({ record, inputIndex, version }) => {
+            const { stream } = record as { stream?: unknown };
+            if (attemptContext.retiredCoverageDiagnostic && stream === "coverage_diagnostics") {
+              // The current signed manifest no longer declares this stream.
+              // The dirty-scope reconciler removes any old index entries.
+              return [];
             }
-          );
+            // Without a version (the key was never actually written this attempt
+            // and has no repair reread either) there is nothing to gate a publish
+            // against, so there is nothing safe to publish. Left dirty for the
+            // reconcile sweep.
+            return typeof version === "number" ? [{ inputIndex, record, version }] : [];
+          });
+          await ctx.maintainDeviceRecordIndexes(storageTarget, entries, {
+            attemptContext,
+            concurrency: finalIndexPlanConcurrency(),
+          });
         })
         .catch((err) => {
           const code =

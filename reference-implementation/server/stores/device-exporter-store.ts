@@ -580,16 +580,17 @@ interface PostgresTransactionClient {
 export async function advancePostgresDeviceIngestPrefix(
   client: PostgresTransactionClient,
   record: Row,
-  inputIndex: number
+  inputIndex: number,
+  count = 1
 ) {
   const result = await client.query(
     `UPDATE device_ingest_batch_outcomes
-        SET durable_prefix_count = durable_prefix_count + 1
+        SET durable_prefix_count = durable_prefix_count + $9
       WHERE device_id = $1 AND batch_id = $2 AND body_hash = $3
         AND source_instance_id = $4 AND connector_instance_id = $5
         AND connector_id = $6 AND batch_seq = $7
         AND status = 'processing' AND durable_prefix_count = $8`,
-    [...reservationIdentityBinds(record), inputIndex]
+    [...reservationIdentityBinds(record), inputIndex, count]
   );
   if (result.rowCount !== 1) {
     const err = new Error("device ingest reservation prefix is no longer current");

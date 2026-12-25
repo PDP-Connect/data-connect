@@ -119,7 +119,7 @@ interface EnvironmentOptions {
   env?: SearchEnvironment;
 }
 
-function lexicalTextEntries(fields: Record<string, unknown> | null | undefined): LexicalTextEntry[] {
+export function lexicalTextEntries(fields: Record<string, unknown> | null | undefined): LexicalTextEntry[] {
   if (!fields || typeof fields !== "object") {
     return [];
   }
@@ -1505,6 +1505,53 @@ export async function postgresSemanticIndexPublishWithClient(
   );
   await insertSemanticRows(rows, (sql, params) => client.query(sql, params as unknown[]));
 }
+
+/** `postgresSemanticIndexPublishWithClient` for several records that keep no stored vector. */
+export async function postgresSemanticIndexPublishGroupWithClient(
+  client: PostgresTransactionClient,
+  {
+    connectorId,
+    connectorInstanceId,
+    records,
+    stream,
+  }: {
+    connectorId: string;
+    connectorInstanceId: string;
+    records: readonly { entries: readonly SemanticIndexEntry[]; recordKey: string }[];
+    stream: string;
+  }
+): Promise<void> {
+  await postgresMarkSemanticIndexWriter(client);
+  // One delete for each different set of fields that the records have now.
+  const keysByScopes = new Map<string, string[]>();
+  for (const { entries, recordKey } of records) {
+    const scopes = JSON.stringify([...new Set(entries.map((entry) => entry.scopeKey))].sort());
+    keysByScopes.set(scopes, [...(keysByScopes.get(scopes) ?? []), recordKey]);
+  }
+  for (const [scopes, recordKeys] of keysByScopes) {
+    // biome-ignore lint/performance/noAwaitInLoops: one transaction client runs one statement at a time.
+    await client.query(POSTGRES_SEMANTIC_EXACT_DELETE_SQL, [
+      connectorInstanceId,
+      ...semanticScopeByteBounds(stream),
+      recordKeys,
+      JSON.parse(scopes),
+    ]);
+  }
+  const rows = semanticInsertManyRows(
+    connectorId,
+    connectorInstanceId,
+    records.flatMap((record) => [...record.entries])
+  );
+  for (let start = 0; start < rows.length; start += SEMANTIC_GROUP_ROWS) {
+    // biome-ignore lint/performance/noAwaitInLoops: one transaction client runs one statement at a time.
+    await insertSemanticRows(rows.slice(start, start + SEMANTIC_GROUP_ROWS), (sql, params) =>
+      client.query(sql, params as unknown[])
+    );
+  }
+}
+
+/** The most vectors in one insert, as for one record (`SEMANTIC_FIELD_BATCH` in search-semantic.ts). */
+const SEMANTIC_GROUP_ROWS = 500;
 
 /**
  * Caller owns the connector-instance and manifest publication transaction fences.
