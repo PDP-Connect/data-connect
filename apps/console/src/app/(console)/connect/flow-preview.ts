@@ -9,7 +9,7 @@ export const previewStates = {
   launch: ["opening", "could-not-open", "busy", "lost-contact"],
   browser: ["card", "card-plain", "card-error", "opening", "browser-step", "browser-code", "browser-code-rejected", "browser-trouble", "stop-question", "signed-in", "needs-details", "needs-details-rejected", "approve"],
   details: ["empty", "rejected"],
-  status: ["copying", "copying-no-numbers", "copied", "needs-you", "connected-missing-some", "timed-out", "busy", "stopped", "failed", "never-started"],
+  status: ["copying", "copying-no-numbers", "copying-some-arrived", "copying-no-app", "copied", "needs-you", "connected-missing-some", "timed-out", "busy", "stopped", "failed", "never-started"],
   provider: ["plain", "already-have-one", "could-not-start"],
 } as const;
 
@@ -58,6 +58,8 @@ export function previewFacts(state: string): FirstSyncFacts {
     schedule: null,
     signedIn: state.startsWith("copying"),
     ...(state.startsWith("copying") ? { pendingSignIn: null, onThisComputer: true } : {}),
+    arrivedSoFar: state === "copying-some-arrived" || state === "copying-no-app" ? flowPreview.kinds : null,
+    apps: state === "copying-some-arrived" ? [{ name: "Claude", kinds: ["orders"] }] : state === "copying-no-app" ? "none" : null,
     runProgress: state === "copying" ? { count: 240, total: 1300, minutesLeft: 18 } : null,
     streams: flowPreview.streams,
     timelineComplete: true,

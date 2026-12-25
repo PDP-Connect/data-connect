@@ -38,7 +38,7 @@ import { isRetryableAttempt, resolveConnectionSetupPolling } from "./connect-sta
 import { ConnectionStatusPoller } from "./connection-status-poller.tsx";
 import { FirstSyncBody } from "./first-sync-body.tsx";
 import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, mayOfferRetry, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
-import { noAppConnected } from "./no-app-connected.ts";
+import { appsThatRead } from "./no-app-connected.ts";
 import { setupStatusName } from "./setup-status-name.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
@@ -231,11 +231,11 @@ export default async function ConnectionSetupStatusPage({
     (facts.resultUnavailable || ["active", "paused", "revoked"].includes(status.status));
   // Only an outcome that may offer a retry needs to know whether the server would admit one.
   const mayOfferRetryNow = mayOfferRetry(status);
-  const [nameRead, retained, noApp, manualStart] = await Promise.all([
+  const [nameRead, retained, apps, manualStart] = await Promise.all([
     readResult(setupStatusName(status, manifest?.display_name, existingSourcesForConnector)),
     shouldCheckRetained && (!runId || runId === status.run?.run_id) ? hasRetainedRecords(status.connection_id) : false,
     // Only an outcome that hands over records needs to know whether an app is waiting for them.
-    facts.kinds?.length ? noAppConnected(readRegistrations) : false,
+    facts.kinds?.length || facts.arrivedSoFar?.length ? appsThatRead(readRegistrations, status.connection_id) : null,
     mayOfferRetryNow ? readManualStart(status.connection_id) : undefined,
   ]);
   const name = nameRead.available ? nameRead.data : NO_NAME_FALLBACK;
@@ -247,7 +247,7 @@ export default async function ConnectionSetupStatusPage({
     language: await readPersonLanguage(),
     zone: await readPersonZone(),
     hasRetainedRecords: retained,
-    noAppConnected: noApp,
+    apps,
     streams: manifest?.streams as FirstSyncFacts["streams"],
   }, runId);
   const decision = resolveConnectionSetupPolling({ ...facts.pollEvidence, requestedRunId: runId }, outcome.kind, status);

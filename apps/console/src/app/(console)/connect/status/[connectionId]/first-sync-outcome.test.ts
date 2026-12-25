@@ -559,18 +559,18 @@ test("a browser sign-in only shows a step while the person must act", async () =
 });
 
 test("with no app connected, a sync that brought records leads to Connect an app and keeps records quiet", async () => {
-  const none = firstSyncOutcome(status(), "Amazon", { ...withOrders, noAppConnected: true });
+  const none = firstSyncOutcome(status(), "Amazon", { ...withOrders, apps: "none" });
   assert.deepEqual(none.primary, { href: "/connect-an-app", label: "Connect an app" });
   assert.deepEqual([none.secondary?.label, none.tertiary?.label], ["Open records", "Add another data source"]);
   const html = await markup(none);
   assert.equal((html.match(/pdpp-btn(?! pdpp-btn--ghost)"/g) ?? []).length, 1);
   // An unknown answer, or a connected app, keeps today's actions.
-  for (const noAppConnected of [false, undefined]) {
-    const kept = firstSyncOutcome(status(), "Amazon", { ...withOrders, noAppConnected });
+  for (const apps of [[{ name: "Claude", kinds: ["orders"] }], "elsewhere", null, undefined] as const) {
+    const kept = firstSyncOutcome(status(), "Amazon", { ...withOrders, apps });
     assert.deepEqual([kept.primary, kept.secondary?.label, kept.tertiary], [{ href: "/explore?connection=conn_1", label: "Open records" }, "Add another data source", undefined]);
   }
   // No records: no app is relevant yet.
-  assert.notDeepEqual(firstSyncOutcome(status({ setup_state: "first_sync_verified_empty" }), "Amazon", { ...noCounts, noAppConnected: true }).primary, { href: "/connect-an-app", label: "Connect an app" });
+  assert.notDeepEqual(firstSyncOutcome(status({ setup_state: "first_sync_verified_empty" }), "Amazon", { ...noCounts, apps: "none" }).primary, { href: "/connect-an-app", label: "Connect an app" });
 });
 
 test("a failure after some records leads with what was copied; one before any says nothing was", () => {
@@ -611,6 +611,58 @@ test("while a sync runs the page offers no filled action and shows what has arri
   const queued = firstSyncOutcome(status({ setup_state: "first_sync_pending", pending: true }), "Amazon", { ...noCounts, pendingSignIn: null });
   assert.equal(queued.primary, null);
   assert.equal(queued.note, "You can leave this page. DataConnect will keep syncing.");
+});
+
+test("while a sync goes on, the page says what arrived can be asked about, with a question in the source's own words", async () => {
+  const live = status({ running: true, setup_state: "first_sync_running" });
+  const streams = [{ name: "profile", display: { label: "Your Uber profile" } }, { name: "trips", display: { label: "Your Uber trips" } }] as FirstSyncFacts["streams"];
+  const facts = { ...noCounts, signedIn: true, pendingSignIn: null, streams, arrivedSoFar: [{ count: 1, kind: "profile" }, { count: 12, kind: "trips" }] };
+  const text = async (more: Partial<FirstSyncFacts>) => visibleText(await markup(firstSyncOutcome(live, "Uber", { ...facts, ...more }))).replace(/\s+/g, " ");
+  const claude = { name: "Claude", kinds: ["profile", "trips"] };
+  const withApp = await text({ apps: [claude] });
+  assert.match(withApp, /You can ask Claude about these records now\. The rest will follow\./);
+  assert.match(withApp, /Try asking What’s new in my Uber trips\?/);
+  assert.doesNotMatch(withApp, /Connect an app/);
+
+  const withoutApp = await text({ apps: "none" });
+  assert.match(withoutApp, /No app can read these records yet\. Connect one to ask about them while the rest arrives\./);
+  assert.doesNotMatch(withoutApp, /Try asking/);
+  assert.equal(firstSyncOutcome(live, "Uber", { ...facts, apps: "none" }).secondary?.label, "Connect an app");
+
+  // An app that reads other data sources only cannot answer about this one; an unread app list says nothing.
+  assert.match(await text({ apps: "elsewhere" }), /No app can read these records yet/);
+  assert.doesNotMatch(await text({ apps: null }), /ask/i);
+
+  // Nothing arrived yet, or a kind its connector gives no words for: no promise and no made-up question.
+  assert.doesNotMatch(await text({ apps: [claude], arrivedSoFar: null }), /ask/i);
+  assert.doesNotMatch(await text({ apps: [claude], streams: [] }), /Try asking/);
+
+  // An app nobody checked only says its name: the page does not repeat it as a fact.
+  assert.match(await text({ apps: [{ ...claude, name: null }] }), /You can ask the app you connected about these records now/);
+
+  // The app may read one kind; more records arrived in another. The question is about the one it can answer.
+  assert.match(await text({ apps: [{ name: "Claude", kinds: ["profile"] }] }), /Try asking What’s new in my Uber profile\?/);
+  // It may read none of what has arrived: nothing is promised.
+  assert.doesNotMatch(await text({ apps: [{ name: "Claude", kinds: ["receipts"] }] }), /ask/i);
+
+  // Two apps: any of them can answer the question, or there is none.
+  const two = await text({ apps: [claude, { name: "Codex", kinds: ["profile"] }] });
+  assert.match(two, /You can ask your apps about these records now/);
+  assert.match(two, /Try asking What’s new in my Uber profile\?/);
+  assert.doesNotMatch(await text({ apps: [{ name: "Claude", kinds: ["trips"] }, { name: "Codex", kinds: ["profile"] }] }), /Try asking/);
+});
+
+test("what a source notes about its own collection is never offered as something to ask about", async () => {
+  const live = status({ running: true, setup_state: "first_sync_running" });
+  const kinds = ["coverage_diagnostics", "file_list"];
+  const streams = [
+    { name: "coverage_diagnostics", display: { label: "Your coverage records" } },
+    { name: "file_list", coverage_policy: "inventory_only", display: { label: "Your file list" } },
+  ] as FirstSyncFacts["streams"];
+  const facts = { ...noCounts, signedIn: true, pendingSignIn: null, streams, arrivedSoFar: kinds.map((kind) => ({ count: 9, kind })) };
+  for (const apps of [[{ name: "Claude", kinds }], "none"] as const) {
+    assert.equal(firstSyncOutcome(live, "Codex", { ...facts, apps }).askNow, undefined);
+  }
 });
 
 test("a connector's numbers show how far the sync is; without them the page is as before", async () => {

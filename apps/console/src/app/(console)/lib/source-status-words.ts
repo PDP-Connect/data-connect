@@ -1272,6 +1272,12 @@ export const firstSyncWords = {
   queuedProgress: "Getting ready",
   browserBusy: "DataConnect was busy with another sign-in.",
   connectApp: "Connect an app",
+  /** While a sync goes on: what arrived can be used already. */
+  askNow: (app: string) => `You can ask ${app} about these records now. The rest will follow.`,
+  oneAppToAsk: "the app you connected",
+  appsToAsk: "your apps",
+  connectToAskNow: "No app can read these records yet. Connect one to ask about them while the rest arrives.",
+  tryAsking: "Try asking",
   unknownStop: "DataConnect doesn’t know why it stopped.",
 } as const;
 
