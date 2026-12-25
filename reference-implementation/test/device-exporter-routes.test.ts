@@ -2356,6 +2356,39 @@ test("a rebind enrollment code rejects a self-contradicting or non-active target
   });
 });
 
+test("a removed source refuses a batch by naming source_instance_id, and takes the same batch after its return", async () => {
+  // The collector waits for the source to come back on exactly this refusal
+  // (isInactiveSourceRefusal in packages/collector-runtime). A refused sign-in
+  // must stay distinct from it.
+  await withServer(async ({ asUrl }) => {
+    const device = await enrollDevice(asUrl, "laptop-removed");
+    const other = await enrollDevice(asUrl, "laptop-other");
+    const send = (token: string) =>
+      postJson(
+        `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/ingest-batches`,
+        makeBatch(device, "batch-removed", { text: "synthetic" }),
+        authHeaders(token)
+      );
+    const setStatus = (status: string) =>
+      getDb()
+        .prepare("UPDATE connector_instances SET status = ? WHERE connector_instance_id = ?")
+        .run(status, device.connector_instance_id);
+
+    setStatus("revoked");
+    const refused = await send(device.device_token);
+    assert.equal(refused.status, 403);
+    assert.equal(errorCode(refused), "permission_error");
+    assert.equal(errorOf(refused).param, "source_instance_id");
+
+    const wrongDevice = await send(other.device_token);
+    assert.equal(wrongDevice.status, 403);
+    assert.notEqual(errorOf(wrongDevice).param, "source_instance_id");
+
+    setStatus("active");
+    assert.equal((await send(device.device_token)).status, 201);
+  });
+});
+
 test("enrollment against an owner-deleted binding fails closed with a typed 409, never resurrects", async () => {
   // Live incident regression (fix-owner-delete-resurrection): an owner
   // DELETE on a device-collected connection removes the connector_instances
