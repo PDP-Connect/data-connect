@@ -42,7 +42,7 @@
       "desktopAction": {
         "type": "select",
         "label": "How often Spotify syncs",
-        "option": "Only when I press Sync now"
+        "option": "Only when you choose Sync now"
       },
       "readyText": "0 syncing on a schedule"
     }

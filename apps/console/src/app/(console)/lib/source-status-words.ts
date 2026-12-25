@@ -76,7 +76,8 @@ export interface SourceStatusWords {
 
 const FINAL_STOP = /\.$/;
 const POSSESSIVE_LABEL_PREFIX = /^your\s+/i;
-export const AUTOMATIC_SYNC_OFF = "Automatic sync is off";
+/** The one name for a data source with no timer: a schedule that is off, or none at all. */
+export const MANUAL_SCHEDULE_WORDS = "Only when you choose Sync now";
 
 /**
  * Set only by `saysSyncStopped`: the row speaks for the whole run ("the last sync stopped ..."). `sourceAnswer` refuses
@@ -379,7 +380,6 @@ function pausedSentence(source: RefConnectorSummary, options: SourceStatusOption
     return `Paused on ${source.local_device_progress?.device_name ?? "the computer that holds this data"}. Resume it there.`;
   }
   const lastSync = when ? ` Last synced ${when}.` : "";
-  if (source.status !== "paused") return `${AUTOMATIC_SYNC_OFF}.${lastSync}`;
   const language = options.language ?? DEFAULT_LANGUAGE;
   if (options.signInRepairAvailable) {
     if (keptSecretWord(source.credential_kind) === "key") {
@@ -994,13 +994,10 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
   const withWhen = (prefix: string) => when ? `${prefix} · last synced ${when}` : prefix;
 
   if (resolver === "owner_paused") {
-    const reattachAction = source.rendered_verdict?.required_actions.find((item) => item.kind === "reattach_schedule");
-    const ownerPausedAction = source.source_kind === "local_device"
-      ? action("view_device", "View this device", false)
-      : reattachAction
-        ? action("server_cta", reattachAction.cta, false)
-        : null;
-    return { row: 10, words: withWhen(AUTOMATIC_SYNC_OFF), tone: "faint", action: ownerPausedAction , sentence: { text: pausedSentence(source, options, when), slot: null }, problem: false };
+    // A schedule that is off while the connection is active is the person's choice to sync by hand, not a pause:
+    // row 10 is Paused, so this one reads as a synced source and offers the ordinary sync.
+    const text = `${MANUAL_SCHEDULE_WORDS}.${when ? ` Last synced ${when}.` : ""}`;
+    return { row: 20, words: withWhen(MANUAL_SCHEDULE_WORDS), tone: "plain", action: syncAction(source), sentence: { text, slot: null }, problem: false };
   }
   const ended = crashedAnswer(source, name, options) ?? endedRunAnswer(source, name, options);
   if (ended) {

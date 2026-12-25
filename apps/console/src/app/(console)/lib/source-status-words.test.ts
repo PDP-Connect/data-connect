@@ -226,7 +226,7 @@ test("a lifecycle-paused source stays out of needs-you when an owner action is s
   }), { now: NOW });
   assert.deepEqual(result, { row: 10, words: "Paused · last synced 2 hours ago", tone: "faint", action: { kind: "resume", label: "Resume", filled: false }, needsYou: false });
 });
-test("an automatic schedule paused by its owner uses the server action, not lifecycle resume", () => {
+test("a schedule that is off on a connected source is the choice to sync by hand, not a pause", () => {
   const schedule = fixture(12).schedule;
   assert.ok(schedule);
   const ownerPaused = source({
@@ -237,13 +237,13 @@ test("an automatic schedule paused by its owner uses the server action, not life
     rendered_verdict: verdict("Healthy", [requiredAction({ kind: "reattach_schedule", cta: "Resume schedule", surface: { kind: "schedule" } })]),
   });
   assert.deepEqual(sourceStatusWords(ownerPaused, { now: NOW }), {
-    row: 10,
-    words: "Automatic sync is off · last synced 2 hours ago",
-    tone: "faint",
-    action: { kind: "server_cta", label: "Resume schedule", filled: false },
+    row: 20,
+    words: "Only when you choose Sync now · last synced 2 hours ago",
+    tone: "plain",
+    action: { kind: "sync_now", label: "Sync now", filled: false },
     needsYou: false,
   });
-  assert.equal(sourceStateSentence(ownerPaused, { now: NOW, name: "Example source" }).text, "Automatic sync is off. Last synced 2 hours ago.");
+  assert.equal(sourceStateSentence(ownerPaused, { now: NOW, name: "Example source" }).text, "Only when you choose Sync now. Last synced 2 hours ago.");
 
   const noSuccess = source({
     ...ownerPaused,
@@ -251,8 +251,8 @@ test("an automatic schedule paused by its owner uses the server action, not life
     last_successful_run: null,
     rendered_verdict: verdict("Healthy"),
   });
-  assert.deepEqual(sourceStatusWords(noSuccess, { now: NOW }).action, null);
-  assert.equal(sourceStateSentence(noSuccess, { now: NOW, name: "Example source" }).text, "Automatic sync is off.");
+  assert.equal(sourceStatusWords(noSuccess, { now: NOW }).action?.kind, "sync_now");
+  assert.equal(sourceStateSentence(noSuccess, { now: NOW, name: "Example source" }).text, "Only when you choose Sync now.");
 });
 test("row 9 words setup in progress", () => assertRow(9, "Setup in progress", "attention", { kind: "continue_setup", label: "Continue setup", filled: true }));
 test("row 10 words a paused source with the time it last synced", () => assertRow(10, "Paused · last synced 2 hours ago", "faint", { kind: "resume", label: "Resume", filled: false }));
@@ -1717,7 +1717,7 @@ test("other stops keep the trigger rule: a manual stop with a schedule armed sti
   assert.equal(answer.action?.label, "Sync again");
 });
 
-// A paused schedule's row is "Automatic sync is off" with its own Resume; the newest stop still decides whether a run-now may sit beside it.
+// A schedule that is off reads "Only when you choose Sync now"; the newest stop never takes the ordinary sync away.
 function pausedWithStop(connector_error: unknown, run: Record<string, unknown> = {}): RefConnectorSummary {
   const base = failedAfterSource(connector_error);
   // The schedule is paused (an owner state), not the whole source: its status is still active.
@@ -1725,21 +1725,21 @@ function pausedWithStop(connector_error: unknown, run: Record<string, unknown> =
   return { ...paused, last_run: { ...(base.last_run as object), ...run } as never, rendered_verdict: base.rendered_verdict };
 }
 
-test("a paused schedule keeps Resume, and a run-now follows the server’s answer whatever the newest stop suggests", () => {
+test("a schedule that is off keeps its words, and a run-now follows the server’s answer whatever the newest stop suggests", () => {
   for (const recovery_hint of ["not_retriable", "retry_by_runtime", "update_selector", "retry_on_connector_upgrade"]) {
     const stopped = pausedWithStop({ code: "some_new_source_code", retryable: false, recovery_hint });
     const answer = sourceAnswer(stopped, { now: NOW });
-    assert.equal(answer.row, 10, recovery_hint);
+    assert.equal(answer.row, 20, recovery_hint);
     const refusedSummary = { ...stopped, manual_start: { admitted: false as const, reason: "run_already_active", until: null } };
-    assert.equal(sourceAnswer(refusedSummary, { now: NOW }).row, 10, recovery_hint);
+    assert.equal(sourceAnswer(refusedSummary, { now: NOW }).row, 20, recovery_hint);
     assert.equal(canStartSync(stopped), true, recovery_hint);
     assert.equal(canStartSync(refusedSummary), false, recovery_hint);
   }
 });
 
-test("a paused schedule still allows a run-now after an ordinary stop or a finished sync", () => {
+test("a schedule that is off still allows a run-now after an ordinary stop or a finished sync", () => {
   const ordinary = sourceAnswer(pausedWithStop({ code: "some_new_source_code", retryable: false }), { now: NOW });
-  assert.equal(ordinary.row, 10);
+  assert.equal(ordinary.row, 20);
   const finishedSummary = pausedWithStop({ code: "x", recovery_hint: { action: "not_retriable" } }, { status: "succeeded" });
   assert.equal(canStartSync(finishedSummary), true, "a finished sync with no refusal still allows a run-now");
 });
