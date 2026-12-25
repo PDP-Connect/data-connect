@@ -14,6 +14,7 @@ import { startHouseholdProviderFixture } from "../../e2e/household-provider-fixt
 import { closeDb, initDb } from "../server/db.ts";
 import { buildAsApp, startServer } from "../server/index.ts";
 import { OWNER_CSRF_COOKIE_NAME } from "../server/owner-csrf.ts";
+import { forgetProviderKeys } from "../server/people-oidc.ts";
 import { purgeExpiredPeople } from "../server/people-purge.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { parseReachabilityContract } from "../server/reachability-contract.ts";
@@ -111,6 +112,8 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 	const origin = `http://127.0.0.1:${port}`;
 	const app = buildAsApp({ asPublicUrl: origin, ownerAuthPassword: OWNER_PASSWORD, ownerAuthSubjectId: ownerSubject, ...TEST_INTROSPECTION_SERVER_OPTS });
 	const ca = getCACertificates("default");
+	// The server keeps a provider's keys by its address. This provider is new, even on an address an earlier one had.
+	forgetProviderKeys();
 	const fixture = await startHouseholdProviderFixture({ callbackUrl: `${origin}/owner/provider/callback` });
 	let restarted: TestServer | undefined;
 	try {

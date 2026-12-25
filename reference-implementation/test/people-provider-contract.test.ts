@@ -96,7 +96,7 @@ interface World {
 
 async function withProviderWorld(
 	run: (world: World) => Promise<void>,
-	options: { readProviderLabel?: () => Promise<string | undefined>; desktopPassword?: boolean } = {},
+	options: { readProviderLabel?: () => Promise<string | undefined>; desktopPassword?: boolean; providerPort?: number | undefined } = {},
 ): Promise<void> {
 	const people = createPeopleStore();
 	await people.adoptInstallOwner(ownerSubject);
@@ -123,8 +123,10 @@ async function withProviderWorld(
 		}
 	}
 	const listening = app;
+	// The server keeps a provider's keys by its address. This provider is new, even on an address an earlier one had.
+	forgetProviderKeys();
 	const ca = getCACertificates("default");
-	const fixture = await startHouseholdProviderFixture({ callbackUrl: `${origin}/owner/provider/callback` })
+	const fixture = await startHouseholdProviderFixture({ callbackUrl: `${origin}/owner/provider/callback`, port: options.providerPort })
 		.catch(async (error: unknown) => {
 			await listening.fastify.close();
 			throw error;
@@ -1938,6 +1940,27 @@ peopleTest("people-signing-in-together-share-one-fetch-of-the-providers-keys", (
 	for (const response of await Promise.all(pending)) assert.equal(response.status, 303);
 	assert.equal(fixture.jwksRequests() - before, 1);
 })));
+
+peopleTest("a-new-test-provider-on-an-earlier-ones-port-is-checked-with-its-own-keys", async () => {
+	const signInAt = async (providerPort?: number) => {
+		let port = 0;
+		await onConfiguredStorage(() => withProviderWorld(async (world) => {
+			port = Number(new URL(world.fixture.issuer).port);
+			assert.equal((await world.providerSignIn("sam")).status, 303);
+		}, { providerPort }));
+		return port;
+	};
+	// Another program can take the port once the first provider lets it go; then a new pair is tried.
+	for (let tries = 1; ; tries += 1) {
+		const port = await signInAt();
+		try {
+			assert.equal(await signInAt(port), port);
+			return;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE" || tries === 5) throw error;
+		}
+	}
+});
 
 peopleTest("the-password-page-never-waits-on-the-providers-settings", () => {
 	let reads = 0;
