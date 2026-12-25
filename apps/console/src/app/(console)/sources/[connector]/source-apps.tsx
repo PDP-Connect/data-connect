@@ -9,11 +9,13 @@ import { buttonClass } from "../../components/button.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import type { AppAccess } from "../../apps/app-access.ts";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
-import { listAppAccess, listAppLastReads, listOwnerIssuedClients } from "../../lib/ref-client.ts";
+import { listAppAccess, listAppLastReads } from "../../lib/ref-client.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { appSecondLine } from "../../apps/app-rows.tsx";
-import { appIdentityLine, NO_APP_CAN_READ, NO_APP_CAN_READ_YET } from "../../apps/app-access-words.ts";
+import { appIdentityLine, CAN_READ_EVERYTHING, FULL_ACCESS, FULL_ACCESS_UNKNOWN, NO_APP_CAN_READ, NO_APP_CAN_READ_YET } from "../../apps/app-access-words.ts";
+import { fullAccessDetailId, groupFullAccess, loadFullAccess, type FullAccessApp } from "../../apps/full-access.ts";
+import { madeDate } from "../../deployment/tokens/token-model.ts";
 import { presentAppRegistrations } from "../../apps/app-presentation.ts";
 import { type ConnectionRead, sourceAppRecency } from "./source-app-recent.ts";
 
@@ -43,19 +45,46 @@ export function appsReadingSource(
 
 type SourceAppRow = { app: AppAccess; hrefId: string; since: string | undefined };
 
+export interface SourceAppsData {
+  scoped: SourceAppRow[];
+  full: FullAccessApp[];
+  fullUnknown: boolean;
+}
+
+/**
+ * The Apps page classification, applied to this source: groupFullAccess decides
+ * which apps hold full access (from owner-issued clients and the session key
+ * list alike) and which scoped approvals it promotes out of the scoped list.
+ * A scoped approval alone never makes an app full access, and a full-access
+ * key is listed even beside scoped apps. Scoped rows are then narrowed to
+ * this connection by presentSourceApps.
+ */
+export function classifySourceApps(
+  apps: readonly AppAccess[],
+  connectionId: string,
+  full: readonly FullAccessApp[],
+  fullUnknown = false,
+  lastReads?: readonly ConnectionRead[]
+): SourceAppsData {
+  const { rows, promoted } = groupFullAccess(full, [...apps]);
+  const scoped = apps.filter((app) => app.state === "reading" && !promoted.has(app.hrefId));
+  return { scoped: presentSourceApps(scoped, connectionId, lastReads), full: rows, fullUnknown };
+}
+
 /** Read once for the Apps preview and the keep-records choice; null is not a known empty list. */
-export async function readSourceApps(connectionId: string, offset: number): Promise<SourceAppRow[] | null> {
-  const [read, inventory, lastReads] = await Promise.all([
+export async function readSourceApps(connectionId: string, offset: number): Promise<SourceAppsData | null> {
+  const [read, inventory, lastReads, full] = await Promise.all([
     readServerData(listAppAccess(), () => true),
     readServerData(loadSourceNames(), () => true),
     readServerData(listAppLastReads(historyRange(offset)), () => true),
+    loadFullAccess(),
   ]);
   if (!(read.available && inventory.available) || read.data.has_more) return null;
-  const apps = appsReadingSource(read.data.data, inventory.data, connectionId);
-  if (!apps) return null;
+  if (!inventory.data.has(connectionId)) return null;
+  const apps = groupGrantAccessByApp(read.data.data, Date.now(), [], inventory.data);
   // Per-connection history ranks the apps; without it they rank by
   // first_issued_at, never by a merged row's last_read_at.
-  return presentSourceApps(apps, connectionId, lastReads.available ? lastReads.data : undefined);
+  return classifySourceApps(apps, connectionId, full.apps, full.incomplete, lastReads.available ? lastReads.data : undefined);
 }
 
 export function presentSourceApps(apps: readonly AppAccess[], connectionId: string, lastReads?: readonly ConnectionRead[]): SourceAppRow[] {
@@ -71,29 +100,20 @@ export function presentSourceApps(apps: readonly AppAccess[], connectionId: stri
   });
 }
 
-export function sourceRemovalAppNames(rows: readonly SourceAppRow[] | null): string[] | null {
-  return rows?.map(({ app }) => app.name) ?? null;
+export function sourceRemovalAppNames(data: SourceAppsData | null): string[] | null {
+  if (!data) return null;
+  return [...data.scoped.map(({ app }) => app.name), ...data.full.map((app) => app.name)];
 }
 
-export async function SourceApps({ archived = false, connectionId, rows, offset, language }: { archived?: boolean; connectionId: string; rows: Promise<SourceAppRow[] | null>; offset: number; language: string }) {
-  const allowed = await rows;
-  if (allowed === null) return COULD_NOT_CHECK;
-  if (allowed.length === 0) {
-    const readers = await readServerData(listOwnerIssuedClients(), () => true);
-    if (readers.available && readers.data.data.some(client => client.active_token_count > 0)) {
-      return (
-        <RowGroup label="Apps that can read this">
-          <Row href="/apps" name="Apps with full access" />
-        </RowGroup>
-      );
-    }
-    if (!readers.available || readers.data.has_more) return COULD_NOT_CHECK;
-  }
-  return <SourceAppRows allowed={allowed} archived={archived} connectionId={connectionId} offset={offset} language={language} />;
+export async function SourceApps({ archived = false, connectionId, rows, offset, language }: { archived?: boolean; connectionId: string; rows: Promise<SourceAppsData | null>; offset: number; language: string }) {
+  const data = await rows;
+  if (data === null) return COULD_NOT_CHECK;
+  return <SourceAppRows allowed={data.scoped} full={data.full} fullUnknown={data.fullUnknown} archived={archived} connectionId={connectionId} offset={offset} language={language} />;
 }
 
-export function SourceAppsList({ apps, archived = false, connectionId, lastReads, offset = 0, language }: { apps: AppAccess[]; archived?: boolean; connectionId: string; lastReads?: readonly ConnectionRead[]; offset?: number; language: string }) {
-  return <SourceAppRows allowed={presentSourceApps(apps, connectionId, lastReads)} archived={archived} connectionId={connectionId} offset={offset} language={language} />;
+export function SourceAppsList({ apps, archived = false, connectionId, full = [], fullUnknown = false, lastReads, offset = 0, language }: { apps: AppAccess[]; archived?: boolean; connectionId: string; full?: readonly FullAccessApp[]; fullUnknown?: boolean; lastReads?: readonly ConnectionRead[]; offset?: number; language: string }) {
+  const data = classifySourceApps(apps, connectionId, full, fullUnknown, lastReads);
+  return <SourceAppRows allowed={data.scoped} full={data.full} fullUnknown={data.fullUnknown} archived={archived} connectionId={connectionId} offset={offset} language={language} />;
 }
 
 /**
@@ -101,7 +121,7 @@ export function SourceAppsList({ apps, archived = false, connectionId, lastReads
  * are listed. With none, the empty state offers to connect an app: the approval chooser offers an
  * archived entry that holds records.
  */
-export function SourceAppRows({ allowed, archived, connectionId, offset, language }: { allowed: readonly SourceAppRow[]; archived: boolean; connectionId: string; offset: number; language: string }) {
+export function SourceAppRows({ allowed, full = [], fullUnknown = false, archived, connectionId, offset, language }: { allowed: readonly SourceAppRow[]; full?: readonly FullAccessApp[]; fullUnknown?: boolean; archived: boolean; connectionId: string; offset: number; language: string }) {
   const renderApp = ({ app, hrefId, since }: SourceAppRow) => {
     return (
       <Row
@@ -113,21 +133,44 @@ export function SourceAppRows({ allowed, archived, connectionId, offset, languag
       />
     );
   };
+  const connectAnApp = <Link className={buttonClass({ tone: "outlined" })} href="/connect-an-app">Connect an app</Link>;
+  const knownEmpty = allowed.length === 0 && full.length === 0 && !fullUnknown;
   return (
-    <RowGroup label="Apps that can read this">
-      {allowed.length ? (
-        <>
-          {allowed.slice(0, SOURCE_APPS_PREVIEW).map(renderApp)}
-          {allowed.length >= SOURCE_APPS_PREVIEW ? (
-            <Row href={`/apps?source=${encodeURIComponent(connectionId)}`} label="apps" name={`All ${formatCount(allowed.length, language)} apps`} />
-          ) : null}
-        </>
-      ) : (
-        <div className="rr-g-stack">
-          <p className="rr-g-second">{archived ? NO_APP_CAN_READ : NO_APP_CAN_READ_YET}</p>
-          <Link className={buttonClass({ tone: "outlined" })} href="/connect-an-app">Connect an app</Link>
-        </div>
-      )}
-    </RowGroup>
+    <>
+      <RowGroup label="Apps that can read this">
+        {allowed.length ? (
+          <>
+            {allowed.slice(0, SOURCE_APPS_PREVIEW).map(renderApp)}
+            {allowed.length >= SOURCE_APPS_PREVIEW ? (
+              <Row href={`/apps?source=${encodeURIComponent(connectionId)}`} label="apps" name={`All ${formatCount(allowed.length, language)} apps`} />
+            ) : null}
+          </>
+        ) : knownEmpty ? (
+          <div className="rr-g-stack">
+            <p className="rr-g-second">{archived ? NO_APP_CAN_READ : NO_APP_CAN_READ_YET}</p>
+            {connectAnApp}
+          </div>
+        ) : null}
+        {fullUnknown ? (
+          <p role="alert">
+            <StateMark tone="attention">{FULL_ACCESS_UNKNOWN}</StateMark> <TryAgain />
+          </p>
+        ) : null}
+      </RowGroup>
+      {full.length ? (
+        <RowGroup label={FULL_ACCESS}>
+          {full.map((app) => (
+            <Row
+              href={`/apps/${encodeURIComponent(app.approvalId ?? fullAccessDetailId(app.id))}`}
+              key={app.approvalId ?? app.id}
+              label="app"
+              name={app.name}
+              second={[`${CAN_READ_EVERYTHING}, so it can read this too`, madeDate(app.tokens[0]?.createdAt ?? "", offset, language)].filter(Boolean).join(" · ")}
+            />
+          ))}
+          {allowed.length ? null : connectAnApp}
+        </RowGroup>
+      ) : null}
+    </>
   );
 }

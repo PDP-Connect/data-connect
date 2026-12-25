@@ -123,12 +123,12 @@ test("Remote access and the server’s own check pages are not there for a membe
   }
 })
 
-test("a member keeps Access for scripts and tools, without the link to the server’s technical page", async () => {
+test("a member keeps Scripts and tools with full access, without the link to the server’s technical page", async () => {
   const { default: Page } = await import("../server-checks/access-for-scripts-and-tools/page.tsx")
   const render = (isAdmin: boolean) => as(isAdmin, async () => renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) })))
   const technical = /href="\/server-checks\/access-for-scripts-and-tools\/technical"/
   const member = await render(false)
-  assert.match(member, /A token lets a script or tool of yours read all your data/)
+  assert.match(member, /Full access lets a script or tool read all your data/)
   assert.doesNotMatch(member, technical)
   assert.match(await render(true), technical)
 })

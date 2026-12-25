@@ -217,13 +217,13 @@ for (const cause of ["first page fails", "later page fails", "page cap reached"]
   });
 }
 
-test("a sign-in with full access is described as a script or tool that can read everything, linked to Apps", () => {
+test("a sign-in with full access is described as a script or tool that has full access, linked to Apps", () => {
   const data = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" });
   data.activeTokenCount = 1;
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
-  assert.match(html, /href="\/apps"[^>]*>1 script or tool can read everything</);
+  assert.match(html, /href="\/apps"[^>]*>1 script or tool has full access</);
   data.activeTokenCount = 3;
-  assert.ok(renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data })).includes("3 scripts or tools can read everything"));
+  assert.ok(renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data })).includes("3 scripts or tools have full access"));
 });
 
 test("Home after skipping setup has no Add a data source link in the Data sources header; the top action stays", () => {

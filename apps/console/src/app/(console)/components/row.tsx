@@ -47,7 +47,7 @@ export type RowProps = Trailing & Pick<AriaAttributes, "aria-current" | "aria-la
   showChevron?: boolean;
   /** The link leaves DataConnect: a plain anchor (the desktop app opens it in the browser), with an outward arrow. */
   external?: boolean | undefined;
-  /** The list's add row ("+ Create a token"): the name in the accent colour after a plus. */
+  /** The list's add row ("+ Give a script full access"): the name in the accent colour after a plus. */
   add?: boolean | undefined;
   /** The row opens something on this page (a confirm, a field): the whole row is a button. */
   onClick?: (() => void) | undefined;

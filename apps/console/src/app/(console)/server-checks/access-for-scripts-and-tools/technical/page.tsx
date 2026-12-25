@@ -367,9 +367,9 @@ export default async function DeploymentTokensPage({
   return (
     <RecordroomShellWithPalette>
       <TechnicalPage
-        intro="For scripts and tools that read your data without signing in."
+        intro="For scripts and tools that read all your data without signing in."
        
-        title="Technical details for script access"
+        title="Technical details for full access"
         trail={developersTrail({ href: "/server-checks/access-for-scripts-and-tools", label: SCRIPT_ACCESS_LABEL }, { label: "Technical details" })}
       >
       {error ? (
@@ -380,16 +380,16 @@ export default async function DeploymentTokensPage({
         </div>
       ) : null}
       {notice === "revoked" ? (
-        <InlineNotice message="Access token revoked." />
+        <InlineNotice message="Full access removed." />
       ) : null}
       {notice === "token_revoked" ? (
-        <InlineNotice message="Access token revoked. The other access tokens still work." />
+        <InlineNotice message="Token removed. This script’s other tokens still work." />
       ) : null}
       {notice === "renamed" ? (
-        <InlineNotice message="Access token renamed." />
+        <InlineNotice message="New name saved." />
       ) : null}
 
-      <Link className="underline" href="/server-checks/access-for-scripts-and-tools">Create and manage tokens</Link>
+      <Link className="underline" href="/server-checks/access-for-scripts-and-tools">{SCRIPT_ACCESS_LABEL}</Link>
 
       <details className="mt-6 border-t border-border/70 pt-4">
         <summary className="pdpp-label min-h-11 cursor-pointer text-muted-foreground">

@@ -60,7 +60,7 @@ Known gaps:
 - Today lists only what happened on the scene day, Maya's group message of 1:42 pm first. Records with no date of their own (a film library, a Steam profile, contacts) are placed by when they arrived, which the scene sets to three weeks earlier (the nine sources are added 21 days before the scene day, then each syncs once on it). YNAB rows are titled "Checking" with the bank's place as second line, not the payee: the app's own row text.
 - Explore's list of data sources cuts the Gmail row to "Gmail · sam.reyes@exa…": the app shortens a long account name there.
 - The lower left corner reads "Sam Reyes": the scene saves the one person's name the way Settings, Your name does. Without that step it reads "Account" (letter A), the app's name for an owner with none.
-- Today's "Apps that can read your data" lists Claude, ChatGPT and Codex only. The scene registers the apps through the owner's session, which would make Home count their tokens as "4 scripts or tools can read everything"; a scene step takes that mark off the three registrations.
+- Today's "Apps that can read your data" lists Claude, ChatGPT and Codex only. The scene registers the apps through the owner's session, which would make Home count their tokens as "4 scripts or tools have full access"; a scene step takes that mark off the three registrations.
 
 ### The words and signature of each picture (`drift-baseline.json`)
 

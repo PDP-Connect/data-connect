@@ -25,7 +25,7 @@ export default async function DeveloperSettingsPage() {
         trail={settingsTrail("For developers")}
       >
         <RowGroup label="Access">
-          <Row href="/server-checks/access-for-scripts-and-tools" name={SCRIPT_ACCESS_LABEL} second="Let a script you run read your data without signing in." />
+          <Row href="/server-checks/access-for-scripts-and-tools" name={SCRIPT_ACCESS_LABEL} second="Let a script you run read all your data without signing in." />
           {canManageServer ? <Row href="/server-checks/sign-in-apps-for-data-sources" name="Sign-in apps for data sources" second="Shared sign-in details that some data sources need." /> : null}
           <Row href="/webhooks" name="Webhooks" second="Tell another app when something new arrives." />
         </RowGroup>

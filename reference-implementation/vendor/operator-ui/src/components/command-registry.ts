@@ -218,13 +218,13 @@ function buildLiveOnlyQuickActions(basePath: string, segments: DashboardSegments
       title: "Requests waiting for you",
     },
     {
-      description: "Make a token so a program of yours can read your data.",
+      description: "Let a script or tool of yours read all your data.",
       href: basePath ? `${basePath}/deployment/tokens` : dashboardRoutes.section.deploymentTokens,
       id: "quick-owner-token",
-      keywords: ["access token", "owner token", "device flow", "bootstrap", "token", "login", "personal access token"],
+      keywords: ["access token", "create an access token", "owner token", "device flow", "bootstrap", "token", "login", "personal access token"],
       kind: "action",
       section: "Quick action",
-      title: "Create an access token",
+      title: "Give a script full access",
     },
     {
       description: "For developers: register a test app and send an access request.",

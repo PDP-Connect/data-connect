@@ -413,7 +413,7 @@ export const pageScenes = [
       { expect: "Data source updates", name: "packages", path: "/settings/data-source-updates" },
       { expect: "For developers", name: "for-developers", path: "/settings/for-developers" },
       { expect: "Data sources still in development", name: "legacy-developer-mode", path: "/settings#developer-mode" },
-      { expect: "Tokens", name: "tokens", path: "/server-checks/access-for-scripts-and-tools" },
+      { expect: "Scripts and tools with full access", name: "tokens", path: "/server-checks/access-for-scripts-and-tools" },
       { expect: "Notifications", name: "notifications", path: "/notifications" },
       { expect: "Privacy", name: "privacy", path: "/privacy" },
       { expectedConsole: [{ match: "status of 409", why: "The scene stack has no background service, so the reachability reads answer 409 and the page says so." }], expect: "Troubleshooting", name: "technical", path: "/settings/technical" },
