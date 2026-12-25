@@ -737,7 +737,7 @@ test("SQLite hosted ingest rejection coordinator rolls back joined rejection, qu
   );
 });
 
-test("SQLite hosted ingest quota exhaustion is non-2xx and records no receipt, quota, or audit mutation", async (t) => {
+test("SQLite hosted ingest without room for a receipt refuses the line and goes on, with no receipt, quota, or audit mutation", async (t) => {
   const dbPath = scratchDbPath(t, "pdpp-hosted-rejection-sqlite-quota-");
   const connectorId = `hosted-rejection-sqlite-quota-${RUN_ID}`;
   const ownerSubjectId = `owner_sqlite_rejection_quota_${RUN_ID}`;
@@ -748,8 +748,8 @@ test("SQLite hosted ingest quota exhaustion is non-2xx and records no receipt, q
       await registerConnector(asUrl, connectorId);
       const token = await issueOwnerToken(ownerSubjectId);
       const response = await ingestBadLine(rsUrl, token, connectorId);
-      assert.equal(response.status, 503, JSON.stringify(response.body));
-      assert.equal(JSON.stringify(response.body).includes("receipt_id"), false);
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      assert.equal(response.body.records_rejected, 1);
       assert.deepEqual(sqliteCounts(connectorId, ownerSubjectId), { audit: 0, quota: 0, rejections: 0 });
     });
   } finally {
@@ -811,7 +811,7 @@ test("Postgres hosted ingest rejection coordinator rolls back joined rejection, 
   );
 });
 
-test("Postgres hosted ingest quota exhaustion is non-2xx and records no receipt, quota, or audit mutation", {
+test("Postgres hosted ingest without room for a receipt refuses the line and goes on, with no receipt, quota, or audit mutation", {
   skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
   assert.ok(POSTGRES_URL);
@@ -832,8 +832,8 @@ test("Postgres hosted ingest quota exhaustion is non-2xx and records no receipt,
         await seedPostgresActiveConnection({ connectorId, connectorInstanceId, ownerSubjectId });
         const token = await issueOwnerToken(ownerSubjectId);
         const response = await ingestBadLine(rsUrl, token, connectorId, connectorInstanceId);
-        assert.equal(response.status, 503, JSON.stringify(response.body));
-        assert.equal(JSON.stringify(response.body).includes("receipt_id"), false);
+        assert.equal(response.status, 200, JSON.stringify(response.body));
+        assert.equal(response.body.records_rejected, 1);
         assert.deepEqual(await postgresCounts(connectorId, ownerSubjectId), { audit: 0, quota: 0, rejections: 0 });
       }
     );

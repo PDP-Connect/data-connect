@@ -69,11 +69,12 @@ const recordLine = (id: string, n: string, emittedAt = "2026-01-01T00:00:00Z") =
 
 /** A connector that writes these lines as they are, with exact counts and a position, as one in any language can. */
 function connectorSource(records: readonly string[], position: string): string {
-  const outcomes = { emitted: records.length, gapped: 0, unaccounted: 0, unchanged: 0 };
+  const considered = records.filter((line) => line.includes(`"stream":"${PAGES}"`)).length;
+  const outcomes = { emitted: considered, gapped: 0, unaccounted: 0, unchanged: 0 };
   const lines = [
     ...records,
     JSON.stringify({
-      considered: records.length,
+      considered,
       outcomes,
       reference_only: true,
       stream: PAGES,
@@ -187,8 +188,17 @@ test("the same record on every sync keeps one receipt, and a full store of recei
   const many = Array.from({ length: 300 }, (_, index) => recordLine(`many-${index}`, EXACT));
   assert.equal(await send(many), 300);
   assert.equal(receipts().length, 250);
-  const last = await sync("last", [recordLine("new", EXACT), recordLine("b", "2")]);
+  // The server also refuses a record whose key is not the one in its data. The sync says how many were refused.
+  const wrongKey = JSON.stringify({
+    data: { id: "one" },
+    emitted_at: dayOf(1),
+    key: "other",
+    stream: ITEMS.name,
+    type: "RECORD",
+  });
+  const last = await sync("last", [recordLine("new", EXACT), recordLine("b", "2"), wrongKey]);
   assert.equal(last.status, "succeeded");
+  assert.equal(last.records_permanently_rejected, 2);
   assert.deepEqual(
     last.known_gaps?.map((gap) => [gap.kind, gap.stream, gap.reason]),
     [["detail_gap", PAGES, "source_unrepresentable"]]
