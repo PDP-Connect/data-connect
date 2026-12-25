@@ -15,7 +15,7 @@
     "6.12-22"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "Pushed requests and requests sent to the authorization page both go through one function (reference-implementation/server/auth.ts:8777-8799). The selection is compared with the source's retained declaration while the request is taken in (reference-implementation/server/auth.ts:9001-9002). When it has a valid form but does not fit that declaration, the request is kept and the app gets the same kind of reply as for a request that fits; the owner sees the problem on the review page (reference-implementation/server/auth.ts:8794-8796; reference-implementation/server/routes/as-consent.ts:979-995). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "Pushed requests and requests sent to the authorization page both go through one function (reference-implementation/server/auth.ts:8818-8840). The selection is compared with the source's retained declaration while the request is taken in (reference-implementation/server/auth.ts:9055-9056). When it has a valid form but does not fit that declaration, the request is kept and the app gets the same kind of reply as for a request that fits; the owner sees the problem on the review page (reference-implementation/server/auth.ts:8835-8837; reference-implementation/server/routes/as-consent.ts:985-1001). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

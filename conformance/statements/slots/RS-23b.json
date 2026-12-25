@@ -15,7 +15,7 @@
     "RS-23b"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "Every link in a reply is replaced by its resolved or its redacted form. It is redacted unless the link stays in the same source and the caller can read the linked record at that moment (reference-implementation/server/resource-ref-resolution.ts:125). An owner's read uses that person's connections as the scope. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "Every link in a reply is replaced by its resolved or its redacted form. It is redacted unless the link stays in the same source and the caller can read the linked record at that moment (reference-implementation/server/resource-ref-resolution.ts:162). An owner's read uses that person's connections as the scope. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

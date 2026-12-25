@@ -15,7 +15,7 @@
     "7.2-14"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The approval record is saved with its revision and digest (reference-implementation/server/auth.ts:5633-5667). The evidence kept after approval repeats the commitments word for word, with the name the app gave or, without a name, its ID (reference-implementation/server/grant-consent-evidence.ts:60-69). It also keeps each shown text with its ID, language and exact words (reference-implementation/server/grant-consent-evidence.ts:95). When the app made no commitments, there are none to keep. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "The approval record is saved with its revision and digest (reference-implementation/server/auth.ts:5672-5706). The evidence kept after approval repeats the commitments word for word, with the name the app gave or, without a name, its ID (reference-implementation/server/grant-consent-evidence.ts:60-69). It also keeps each shown text with its ID, language and exact words (reference-implementation/server/grant-consent-evidence.ts:95). When the app made no commitments, there are none to keep. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

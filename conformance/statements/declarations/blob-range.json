@@ -2,7 +2,7 @@
   "feature": "blob-range",
   "whatItIs": "A file can be downloaded in parts.",
   "answer": "DataConnect does not offer blob-range on this deployment",
-  "evidence": "`reference-implementation/server/routes/rs-read.ts:4110-4230` always sends the whole file. The server reads no `Range` header and sends no `Accept-Ranges`. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "evidence": "`reference-implementation/server/routes/rs-read.ts:4122-4242` always sends the whole file. The server reads no `Range` header and sends no `Accept-Ranges`. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "core": "2370 applies \"if range requests are supported\".",
   "tests": [
     "family:8.L2370a/captured-blob-range-advertisement"

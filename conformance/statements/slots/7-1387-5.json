@@ -15,7 +15,7 @@
     "7-1387-5"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "When an app names a preset, the server replaces it by the preset's streams and fields from the retained declaration before the owner's review (reference-implementation/server/core-source-authorization.ts:420-426). The grant keeps these streams and fields. A read uses only the grant's own list (reference-implementation/server/routes/rs-read.ts:243-252), so a later change of the preset does not change an issued grant. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "When an app names a preset, the server replaces it by the preset's streams and fields from the retained declaration before the owner's review (reference-implementation/server/core-source-authorization.ts:420-426). The grant keeps these streams and fields. A read uses only the grant's own list (reference-implementation/server/routes/rs-read.ts:245-254), so a later change of the preset does not change an issued grant. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

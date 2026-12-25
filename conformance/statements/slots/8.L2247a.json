@@ -15,7 +15,7 @@
     "8.L2247a"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "A page link is stored with the context of its first page and is refused with any other: the grant or the person, the connections read, the stream, the fields that were asked for or that the view stands for, expansions, order, filters and the version (reference-implementation/server/routes/rs-read.ts:308-346). It is also refused when the `changes_since` token is another one or is left out (reference-implementation/server/routes/rs-read.ts:422-423). The page size is not part of it. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "A page link is stored with the context of its first page and is refused with any other: the grant or the person, the connections read, the stream, the fields that were asked for or that the view stands for, expansions, order, filters and the version (reference-implementation/server/routes/rs-read.ts:310-352). It is also refused when the `changes_since` token is another one or is left out (reference-implementation/server/routes/rs-read.ts:432-433). The page size is not part of it. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

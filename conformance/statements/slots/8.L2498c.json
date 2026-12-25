@@ -15,7 +15,7 @@
     "8.L2498c"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The server knows one version of this interface, 0.1 (reference-implementation/server/index.ts:2841). A request that names another one gets 400 `unsupported_version` and is not answered as 0.1 (reference-implementation/server/index.ts:2850-2884). One case is open: an app whose grant has version 0.2.0 can filter records, and those replies still say 0.1. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "The server knows one version of this interface, 0.1 (reference-implementation/server/index.ts:2876). A request that names another one gets 400 `unsupported_version` and is not answered as 0.1 (reference-implementation/server/index.ts:2885-2919). One case is open: an app whose grant has version 0.2.0 can filter records, and those replies still say 0.1. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

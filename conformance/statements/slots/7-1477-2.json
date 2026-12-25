@@ -15,7 +15,7 @@
     "7-1477-2"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The server does not repair a stored permission that it cannot read. For one in an old form, or a damaged one, its token is inactive and the app gets 401 \"Fresh consent is required\". Two cases give another code: 403 `grant_invalid` when a stream's list of always included fields is wrong or missing (a version 0.1 permission with no such list in any stream counts as an old form), and 400 `unsupported_version` for another main version of the permission. None of them gives data (reference-implementation/server/auth.ts:3244-3316; reference-implementation/server/index.ts:2712-2755). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "The server does not repair a stored permission that it cannot read. For one in an old form, or a damaged one, its token is inactive and the app gets 401 \"Fresh consent is required\". Two cases give another code: 403 `grant_invalid` when a stream's list of always included fields is wrong or missing (a version 0.1 permission with no such list in any stream counts as an old form), and 400 `unsupported_version` for another main version of the permission. None of them gives data (reference-implementation/server/auth.ts:3256-3328; reference-implementation/server/index.ts:2748-2791). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

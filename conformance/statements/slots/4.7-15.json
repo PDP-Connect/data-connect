@@ -15,7 +15,7 @@
     "4.7-15"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The server compares an app's `fields` with the grant's own field list, and refuses the read with 403 `field_not_granted`, before it looks up the source's declaration or any record (reference-implementation/server/routes/rs-read.ts:243-252). List, sync and single-record reads all do this first. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "The server compares an app's `fields` with the grant's own field list, and refuses the read with 403 `field_not_granted`, before it looks up the source's declaration or any record (reference-implementation/server/routes/rs-read.ts:245-254). List, sync and single-record reads all do this first. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",

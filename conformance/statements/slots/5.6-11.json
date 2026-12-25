@@ -15,7 +15,7 @@
     "5.6-11"
   ],
   "signer": "<FILLED_BY sign-statements>",
-  "statement": "The same final-review date line names a fixed start, “From <date> (included) onward, with new records as they arrive.”, and contains no rolling or relative-window label (reference-implementation/vendor/display/src/identity/approval-words.ts:965-983). That wording is what the single-source reviewed page renders in its read section (reference-implementation/server/routes/as-consent-ui-helpers.ts:3554-3562). The several-source reviewed page renders the same shared type rows per source (reference-implementation/server/routes/as-consent-ui-helpers.ts:3203-3216). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "statement": "The same final-review date line names a fixed start, “From <date> (included) onward, with new records as they arrive.”, and contains no rolling or relative-window label (reference-implementation/vendor/display/src/identity/approval-words.ts:965-983). That wording is what the single-source reviewed page renders in its read section (reference-implementation/server/routes/as-consent-ui-helpers.ts:3558-3566). The several-source reviewed page renders the same shared type rows per source (reference-implementation/server/routes/as-consent-ui-helpers.ts:3205-3218). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
   "issuedAt": "<FILLED_BY sign-statements>",
   "expiresAt": "<FILLED_BY sign-statements>",
   "subjectSha256": "<FILLED_BY sign-statements>",
