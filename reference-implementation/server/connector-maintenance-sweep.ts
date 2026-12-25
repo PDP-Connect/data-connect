@@ -29,6 +29,7 @@
  */
 
 import { pruneExpiredSearchSnapshots } from "./search-snapshot-maintenance.ts";
+import { pruneOldSourceRemovals } from "./source-removals.ts";
 import { retireExpiredBrowserEnrollmentShellsForMaintenance } from "./ref-control.ts";
 import { systemScope } from "./person-scope.ts";
 import { queueOffsetSortValueRepairs, runRecordDerivedRepairRound } from "./record-derived-repair.ts";
@@ -104,7 +105,8 @@ export interface ConnectorMaintenanceSweepOptions {
       | "run_history_backfill"
       | "search_snapshots"
       | "search_index_dirty"
-      | "shells",
+      | "shells"
+      | "source_removals",
     err: unknown
   ) => void;
   /** Emits non-secret evidence after the TTL phase actually revoked shells. */
@@ -488,6 +490,9 @@ export async function runConnectorMaintenanceSweep(options: ConnectorMaintenance
   await Promise.all([
     pruneExpiredSearchSnapshots(nowIso()).catch((err) => {
       onPhaseError?.("search_snapshots", err);
+    }),
+    pruneOldSourceRemovals(nowIso()).catch((err) => {
+      onPhaseError?.("source_removals", err);
     }),
     retireExpiredBrowserEnrollmentShellsForMaintenance(nowIso(), null)
       .then((connectionIds) => {

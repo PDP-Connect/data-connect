@@ -96,6 +96,7 @@ export const BY_CONNECTION: Readonly<Record<string, string>> = {
   record_live_count_seeds: "connector_instance_id",
   record_live_counts: "connector_instance_id",
   records: "connector_instance_id",
+  removal_answers: "connector_instance_id",
   retained_size_connection: "connector_instance_id",
   retained_size_record_family: "connector_instance_id",
   retained_size_stream: "connector_instance_id",
@@ -108,6 +109,7 @@ export const BY_CONNECTION: Readonly<Record<string, string>> = {
   semantic_search_blob: "connector_instance_id",
   semantic_search_meta: "connector_instance_id",
   semantic_search_rowid: "connector_instance_id",
+  source_removals: "connector_instance_id",
   stream_evidence_run_registry: "connector_instance_id",
   version_counter: "connector_instance_id",
 };

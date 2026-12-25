@@ -27,6 +27,11 @@ import {
 	snapshotHoldsRecord,
 } from "../record-erasure.ts";
 import { deleteSqliteRecordBlobBindingsAndOrphans } from "./blob-reclamation-store.ts";
+import {
+	forgetSourceRemovalsPostgres,
+	forgetSourceRemovalsSqlite,
+	REMOVAL_WRITES,
+} from "./source-removal-store.ts";
 
 export interface ErasureScope {
 	readonly connectorInstanceId: string;
@@ -207,6 +212,11 @@ export function eraseSqliteRecordContent(
 	}
 
 	eraseSqliteRecordVectors(scope);
+	forgetSourceRemovalsSqlite(REMOVAL_WRITES, {
+		connectorInstanceId,
+		recordKey,
+		stream,
+	});
 
 	const files = deleteSqliteRecordBlobBindingsAndOrphans(
 		connectorInstanceId,
@@ -338,6 +348,11 @@ export async function erasePostgresRecordContent(
 	}
 
 	await postgresSemanticIndexDeleteWithClient(client, scope);
+	await forgetSourceRemovalsPostgres(REMOVAL_WRITES, client, {
+		connectorInstanceId,
+		recordKey,
+		stream,
+	});
 
 	const [files] = await read<{ bytes: string; count: string }>(
 		`SELECT COUNT(*) AS count, COALESCE(SUM(b.size_bytes), 0) AS bytes

@@ -556,6 +556,7 @@ import {
 } from "./routes/ref-browser-enrollment-shell.ts";
 import { mountRefConnectionAcknowledgeLoss } from "./routes/ref-connection-acknowledge-loss.ts";
 import { mountRefConnectionConfirmCoverageHorizon } from "./routes/ref-connection-confirm-coverage-horizon.ts";
+import { mountRefConnectionRemovals } from "./routes/ref-connection-removals.ts";
 import { mountRefConnectionPause } from "./routes/ref-connection-pause.ts";
 import { HISTORICAL_ARCHIVE_SOURCE_BINDING_KIND, mountRefConnectionResume } from "./routes/ref-connection-resume.ts";
 import {
@@ -736,6 +737,7 @@ import {
   startPairwiseAfterListen,
 } from "./pairwise-as-context.ts";
 import { requireSourceDeclaration } from "./source-declaration.ts";
+import { bringBackRemovals, confirmRemovals, readSourceRemovals } from "./source-removals.ts";
 import type { AcceptedSourceDeclarationRevisionStore } from "./source-declaration-trust/revision-store.ts";
 import {
   enforceSourceReadRequest,
@@ -7426,6 +7428,18 @@ export function buildAsApp(opts: ServerOpts = {}) {
         options as Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["updateSourceBindingPatch"]>[1]
       ),
   } as unknown as Parameters<typeof mountRefConnectionAcknowledgeLoss>[1]);
+
+  // What a source removed from its lists: the notices, "Bring them back" and "That's right".
+  mountRefConnectionRemovals(app, {
+    bringBackRemovals,
+    confirmRemovals,
+    handleError,
+    pdppError,
+    readSourceRemovals,
+    requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
+    resolveOwnerConnectorNamespace,
+  } as unknown as Parameters<typeof mountRefConnectionRemovals>[1]);
 
   mountRefConnectionConfirmCoverageHorizon(app, {
     canonicalConnectorKey,

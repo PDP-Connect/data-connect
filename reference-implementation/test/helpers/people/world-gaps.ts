@@ -68,8 +68,10 @@ export const UNSEEDED_TABLES: Readonly<Record<string, string>> = {
 	record_live_count_seeds: "written by the maintenance sweep's live-count seeding round (record-live-count-seeding.ts), a periodic tick the world neither waits for nor runs",
 	retained_size_record_family: "written by the retained-size read model for record families the world's streams do not declare",
 	retained_size_top_rows: "written by the retained-size read model (retained-size-read-model.ts) when a person opens the size breakdown",
+	removal_answers: "written when the owner says that what a list lost is right (stores/source-removal-store.ts); the replay sends it only as B",
 	scheduler_last_run_times: SCHEDULER,
 	semantic_search_backfill_progress: "written while a full pass of the semantic index runs and deleted when it ends (search-semantic.ts); in the world no such pass runs",
+	source_removals: "written when a source removes a record (stores/source-removal-store.ts); no seeded sync removes one",
 	source_webhook_run_receipts: "written by an inbound source webhook (scheduler-store.ts); the replay marks these cannot_drive (webhook_signature)",
 	stream_evidence_run_registry: "written when a run reports stream evidence (stream-evidence-run-registry-store.ts)",
 };

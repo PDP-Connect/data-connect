@@ -111,6 +111,7 @@ import {
   postgresIngestDeviceRecordGroup,
   postgresPrepareDeviceRecordGroup,
   postgresIngestRecord,
+  postgresIngestRecordsTogether,
   postgresListAllStreams,
   postgresListDatasetTopConnectorCandidates,
   postgresListStreams,
@@ -200,8 +201,14 @@ import {
   markRetainedSizeStreamDirty,
 } from "./retained-size-read-model.ts";
 import { reportInvalidRecordTime } from "./invalid-record-time.ts";
-import { EXPIRED_HISTORY_MESSAGE, erasedKeptFields, ownerDeleteHoldsKey, passedFiltersAtHorizon } from "./record-erasure.ts";
+import { EXPIRED_HISTORY_MESSAGE, erasedKeptFields, isRemovedAtVersion, ownerDeleteHoldsKey, passedFiltersAtHorizon } from "./record-erasure.ts";
 import { erasePostgresRecordContent, eraseSqliteRecordContent } from "./stores/record-erasure-store.ts";
+import {
+  forgetSourceRemovalsPostgres,
+  forgetSourceRemovalsSqlite,
+  noteSourceRemovalSqlite,
+  REMOVAL_WRITES,
+} from "./stores/source-removal-store.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import { sortInstant } from "./sort-instant.ts";
 import { createStorageBackend } from "./storage-backend.ts";
@@ -302,6 +309,13 @@ interface RecordIngestOptions {
    * true.
    */
   requireConnectionAdmission?: boolean;
+  /** The key was read back from storage: skip the check of the key against the list's present declaration. */
+  keyIsStored?: boolean;
+  /**
+   * Save only if the record is still removed at this version, checked inside the write transaction. A missing row,
+   * another version or an owner's delete means that nothing is saved.
+   */
+  onlyIfRemovedAtVersion?: number;
   /**
    * The run this write belongs to, when known. When present, the durable
    * mutation checks run_history for (runId, connectorInstanceId) inside the
@@ -1519,6 +1533,8 @@ function writeRecordChange({
       effectiveEmittedAt,
       effectiveEmittedAt,
     ]);
+    // Only a source's removal comes here: the owner's delete is `deleteRecord`.
+    noteSourceRemovalSqlite(REMOVAL_WRITES, { connectorInstanceId, recordKey, stream }, nowIso());
     return;
   }
   exec(referenceQueries.recordsIngestUpsertRecord, [
@@ -2350,6 +2366,69 @@ function ingestRecordWithinCoordinator(
   return ingestSqliteRecord(storageTarget, record, options);
 }
 
+/** A removed record, as it is saved again, and the version it was removed at. */
+export interface RemovedRecordSave {
+  readonly record: RecordEnvelope;
+  readonly version: number;
+}
+
+/**
+ * Save removed records again, all in one transaction, each through the ordinary save and only if it is still removed at
+ * the version that was read. Returns how many were saved. Apps and the search indexes follow, as after any save.
+ */
+export function saveRemovedRecords(
+  storageTarget: RecordStorageTarget,
+  removed: readonly RemovedRecordSave[]
+): Promise<number> {
+  const connectorId = connectorIdForStorageTarget(storageTarget);
+  const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
+  return withConnectorInstanceWrite(
+    connectorInstanceId,
+    async () => {
+      const saves = removed.map(({ record, version }) => ({
+        options: {
+          keyIsStored: true,
+          onlyIfRemovedAtVersion: version,
+          requireConnectionAdmission: true,
+        } satisfies RecordIngestOptions,
+        record,
+      }));
+      const outcomes: RecordIngestOutcome[] = [];
+      if (isPostgresStorageBackend()) {
+        const stored = await postgresIngestRecordsTogether(
+          storageTarget,
+          saves.map((save) => ({
+            options: toPostgresIngestOptions(save.options),
+            record: toPostgresRecordInput(save.record),
+          }))
+        );
+        for (const [index, { options, record }] of saves.entries()) {
+          const outcome = stored[index];
+          if (outcome) {
+            // biome-ignore lint/performance/noAwaitInLoops: apps are told in the order of the versions.
+            outcomes.push(await finishPostgresIngest(storageTarget, record, options, outcome));
+          }
+        }
+      } else {
+        const prepared = saves.map((save) => ({
+          ...save,
+          ingest: prepareSqliteIngest(storageTarget, save.record, save.options),
+        }));
+        const written = writeTransaction(() =>
+          prepared.map((save) => ({ ...save, outcome: save.ingest.write() }))
+        );
+        for (const { ingest, options, outcome, record } of written) {
+          // biome-ignore lint/performance/noAwaitInLoops: apps are told in the order of the versions.
+          outcomes.push(await finishSqliteIngest(storageTarget, record, options, ingest, outcome));
+        }
+      }
+      return outcomes.filter((outcome) => outcome.changed).length;
+    },
+    undefined,
+    { phase: "save-removed-records", purpose: "record_save" }
+  );
+}
+
 function toPostgresRecordInput(record: RecordEnvelope): {
   data?: RecordData;
   emitted_at?: string;
@@ -2403,6 +2482,10 @@ function toPostgresIngestOptions(options: RecordIngestOptions) {
   return {
     ...(attemptContext ? { attemptContext } : {}),
     ...(options.deviceReservation ? { deviceReservation: options.deviceReservation } : {}),
+    ...(options.keyIsStored ? { keyIsStored: options.keyIsStored } : {}),
+    ...(options.onlyIfRemovedAtVersion === undefined
+      ? {}
+      : { onlyIfRemovedAtVersion: options.onlyIfRemovedAtVersion }),
     ...(options.requireConnectionAdmission ? { requireConnectionAdmission: options.requireConnectionAdmission } : {}),
     ...(options.runId ? { runId: options.runId } : {}),
   };
@@ -2448,13 +2531,23 @@ async function ingestPostgresRecord(
   record: RecordEnvelope,
   options: RecordIngestOptions
 ): Promise<RecordIngestOutcome> {
-  const connectorId = connectorIdForStorageTarget(storageTarget);
-  const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
   const stored = await postgresIngestRecord(
     storageTarget,
     toPostgresRecordInput(record),
     toPostgresIngestOptions(options)
   );
+  return finishPostgresIngest(storageTarget, record, options, stored);
+}
+
+/** What follows a committed save: the size order, the source's summary, the search indexes and the apps that asked. */
+async function finishPostgresIngest(
+  storageTarget: RecordStorageTarget,
+  record: RecordEnvelope,
+  options: RecordIngestOptions,
+  stored: Awaited<ReturnType<typeof postgresIngestRecord>>
+): Promise<RecordIngestOutcome> {
+  const connectorId = connectorIdForStorageTarget(storageTarget);
+  const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
   const outcome = toRecordIngestOutcome(stored);
   if (isChangedRecordIngestOutcome(outcome)) {
     const { stream } = record;
@@ -2612,11 +2705,30 @@ function assertSqliteRunStillAdmitted(runId: string | null | undefined, connecto
   }
 }
 
+interface PreparedSqliteIngest {
+  readonly effectiveEmittedAt: string;
+  readonly recordKey: string;
+  /** The durable save. Call it inside a write transaction. */
+  readonly write: () => DurableIngestOutcome;
+}
+
 async function ingestSqliteRecord(
   storageTarget: RecordStorageTarget,
   record: RecordEnvelope,
   options: RecordIngestOptions
 ): Promise<RecordIngestOutcome> {
+  const prepared = prepareSqliteIngest(storageTarget, record, options);
+  crashPoint("ingest:before-write-transaction");
+  const outcome = writeTransaction(prepared.write);
+  crashPoint("ingest:after-commit-before-ack");
+  return await finishSqliteIngest(storageTarget, record, options, prepared, outcome);
+}
+
+function prepareSqliteIngest(
+  storageTarget: RecordStorageTarget,
+  record: RecordEnvelope,
+  options: RecordIngestOptions
+): PreparedSqliteIngest {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
   const { stream, key, data, emitted_at, op = "upsert" } = record;
@@ -2646,7 +2758,7 @@ async function ingestSqliteRecord(
   }
   // Raised inside the write below, after it has seen whether the owner deleted this key: a copy of an owner-deleted
   // record is ignored, not refused.
-  const identityError = recordIdentityError(primaryKey, key, data);
+  const identityError = options.keyIsStored ? null : recordIdentityError(primaryKey, key, data);
   if (op !== "delete" && !identityError) {
     reportInvalidRecordTime({ connectorId, data, field: consentTimeField, recordKey, stream });
   }
@@ -2664,8 +2776,7 @@ async function ingestSqliteRecord(
 
   // Durable mutation unit: returns the operation outcome so derived index
   // maintenance can run *after* the commit succeeds.
-  crashPoint("ingest:before-write-transaction");
-  const outcome = writeTransaction<DurableIngestOutcome>(() => {
+  const write = (): DurableIngestOutcome => {
     assertSqliteRunStillAdmitted(options.runId, connectorInstanceId);
     if (options.requireConnectionAdmission) {
       assertSqliteConnectorInstanceWritableWithinTransaction(connectorInstanceId);
@@ -2683,6 +2794,9 @@ async function ingestSqliteRecord(
     ]);
 
     if (op !== "delete" && ownerDeleteHoldsKey(current)) {
+      return finishDurableOutcome({ kind: "noop" });
+    }
+    if (options.onlyIfRemovedAtVersion !== undefined && !isRemovedAtVersion(current, options.onlyIfRemovedAtVersion)) {
       return finishDurableOutcome({ kind: "noop" });
     }
     if (identityError) {
@@ -2813,9 +2927,21 @@ async function ingestSqliteRecord(
       selfHeal,
       version: nextVersion,
     });
-  });
-  crashPoint("ingest:after-commit-before-ack");
+  };
+  return { effectiveEmittedAt, recordKey, write };
+}
 
+/** What follows a committed save: the search indexes, the source's summary and the apps that asked for changes. */
+async function finishSqliteIngest(
+  storageTarget: RecordStorageTarget,
+  record: RecordEnvelope,
+  options: RecordIngestOptions,
+  { effectiveEmittedAt, recordKey }: PreparedSqliteIngest,
+  outcome: DurableIngestOutcome
+): Promise<RecordIngestOutcome> {
+  const connectorId = connectorIdForStorageTarget(storageTarget);
+  const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
+  const { stream, data, op = "upsert" } = record;
   if (outcome.kind === "noop") {
     return { accepted: true, changed: false };
   }
@@ -7014,6 +7140,7 @@ async function deleteAllRecordsWithinCoordinator(storageTarget: RecordStorageTar
     exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
     exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
+    forgetSourceRemovalsSqlite(REMOVAL_WRITES, { connectorInstanceId, stream });
   });
   // The rows of records the owner deleted stay.
   const deletedRecordCount = rowsBefore - rowCount();
@@ -7084,6 +7211,7 @@ export async function deleteAllRecordsForConnector(connectorId: string) {
           exec(referenceQueries.recordsDeleteDeleteRecordsByStream, [connectorInstanceId, stream]);
           exec(referenceQueries.recordsDeleteDeleteRecordChangesByStream, [connectorInstanceId, stream]);
           exec(referenceQueries.recordsDeleteDeleteVersionCounterByStream, [connectorInstanceId, stream]);
+          forgetSourceRemovalsSqlite(REMOVAL_WRITES, { connectorInstanceId, stream });
           deleteSqliteBlobBindingsAndOrphans(connectorInstanceId, stream);
         }
         crashPoint("connector-teardown:before-commit");
@@ -7344,6 +7472,7 @@ export function deleteConnectionRecordRowsSqlite(connectorInstanceId: string) {
   exec(referenceQueries.recordsDeleteHandOnSharedBlobsByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteAttentionRecordsByInstance, [connectorInstanceId]);
   exec(referenceQueries.recordsDeleteDeleteRecordsByInstance, [connectorInstanceId]);
+  forgetSourceRemovalsSqlite(REMOVAL_WRITES, { connectorInstanceId });
   return count;
 }
 
@@ -7552,6 +7681,7 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
   await applyStoredByDeltasPostgres(client, storedBy);
   await client.query("DELETE FROM connector_attention_records WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query("DELETE FROM records WHERE connector_instance_id = $1", [connectorInstanceId]);
+  await forgetSourceRemovalsPostgres(REMOVAL_WRITES, client, { connectorInstanceId });
   return count;
 }
 

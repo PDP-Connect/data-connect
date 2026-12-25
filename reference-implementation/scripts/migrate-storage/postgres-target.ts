@@ -49,6 +49,8 @@ const ALL_TABLE_NAMES = [
   "scheduler_last_run_times",
   "records",
   "record_changes",
+  "source_removals",
+  "removal_answers",
   "version_counter",
   "blobs",
   "blob_bindings",

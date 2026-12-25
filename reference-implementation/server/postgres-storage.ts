@@ -5127,6 +5127,24 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         erased_kept_fields TEXT,
         PRIMARY KEY(connector_instance_id, stream, version)
       );
+
+      -- See the SQLite DDL comments in server/db.ts (source_removals, removal_answers).
+      CREATE TABLE IF NOT EXISTS source_removals (
+        connector_instance_id TEXT NOT NULL,
+        stream TEXT NOT NULL,
+        record_key TEXT NOT NULL,
+        removed_at TEXT NOT NULL,
+        PRIMARY KEY(connector_instance_id, stream, record_key)
+      );
+      CREATE INDEX IF NOT EXISTS idx_pg_source_removals_time
+        ON source_removals(removed_at);
+      CREATE TABLE IF NOT EXISTS removal_answers (
+        connector_instance_id TEXT NOT NULL,
+        stream TEXT NOT NULL,
+        answered_at TEXT NOT NULL,
+        PRIMARY KEY(connector_instance_id, stream)
+      );
+
       CREATE TABLE IF NOT EXISTS version_counter (
         connector_id TEXT NOT NULL,
         connector_instance_id TEXT NOT NULL,
@@ -11676,6 +11694,8 @@ const PG_LEGACY_REWRITE_INSTANCE_REFERENCE_TABLES = [
   "grant_connector_state",
   "records",
   "record_changes",
+  "source_removals",
+  "removal_answers",
   "version_counter",
   "blobs",
   "blob_bindings",
@@ -11734,6 +11754,10 @@ function pgUniqueColumnsForLegacyRewrite(table: string): readonly string[] | nul
       return ["stream", "record_key"];
     case "record_changes":
       return ["stream", "version"];
+    case "source_removals":
+      return ["stream", "record_key"];
+    case "removal_answers":
+      return ["stream"];
     case "version_counter":
       return ["stream"];
     case "blob_bindings":

@@ -504,6 +504,7 @@
     "server/routes/owner-show-on-today.ts#mountOwnerShowOnToday.app.get(callback)": 1,
     "server/routes/owner-show-on-today.ts#mountOwnerShowOnToday.app.post(callback)": 1,
     "server/routes/ref-connection-confirm-coverage-horizon.ts#mountRefConnectionConfirmCoverageHorizon.app.post(callback)": 1,
+    "server/routes/ref-connection-removals.ts#mountRefConnectionRemovals.resolveSource": 1,
     "server/routes/ref-connectors.ts#executeRunNow": 2,
     "server/routes/ref-connectors.ts#mountRefConnectorDetail.app.get(callback).getConnectorDetail": 1,
     "server/routes/ref-connectors.ts#mountRefConnectorsList.app.get(callback)": 1,
@@ -550,6 +551,7 @@
     "server/source-descriptor.ts#getOwnerTokenSubjectId": 1,
     "server/source-holds.ts#(module)": 1,
     "server/stores/history-token-upgrade-store.ts#(module)": 1,
+    "server/stores/source-removal-store.ts#(module)": 1,
     "server/stores/token-revocation.ts#revokePresentedToken": 1
   },
   "serverWorkOwnerScopes": {
@@ -656,7 +658,6 @@
     "server/postgres-records.ts#postgresGetDatasetRecordChangesBytes": 1,
     "server/postgres-records.ts#postgresGetDatasetRecordsAggregate": 1,
     "server/postgres-records.ts#postgresGetRecord": 1,
-    "server/postgres-records.ts#postgresIngestRecord.withPostgresTransaction(callback)": 1,
     "server/postgres-records.ts#postgresListAllStreams": 1,
     "server/postgres-records.ts#postgresListBlobBindings": 1,
     "server/postgres-records.ts#postgresListDatasetTopConnectorCandidates": 1,
@@ -676,6 +677,7 @@
     "server/postgres-records.ts#readPostgresRecordResetGeneration": 1,
     "server/postgres-records.ts#readProjectedRecordCount": 1,
     "server/postgres-records.ts#repairPostgresIdenticalIngest": 2,
+    "server/postgres-records.ts#savePreparedPostgresIngest.inTransaction(callback)": 1,
     "server/postgres-records.ts#validatePostgresChangesWindow": 1,
     "server/postgres-records.ts#writePostgresIngestGroup": 1,
     "server/postgres-records.ts#writePostgresIngestGroupStream": 2,

@@ -100,9 +100,15 @@ import {
 } from "./record-filters.ts";
 import { reportInvalidRecordTime } from "./invalid-record-time.ts";
 import {
+  forgetSourceRemovalsPostgres,
+  noteSourceRemovalPostgres,
+  REMOVAL_WRITES,
+} from "./stores/source-removal-store.ts";
+import {
   EXPIRED_HISTORY_MESSAGE,
   erasedKeptFields,
   OWNER_HELD_ROW_SQL,
+  isRemovedAtVersion,
   ownerDeleteHoldsKey,
   passedFiltersAtHorizon,
 } from "./record-erasure.ts";
@@ -352,6 +358,8 @@ interface IngestOptions {
   eraseContent?: PostgresContentErasure;
   /** The key was read back from storage (delete by id); skip the producer identity guard. */
   keyIsStored?: boolean;
+  /** See RecordIngestOptions.onlyIfRemovedAtVersion in server/records.ts. */
+  onlyIfRemovedAtVersion?: number;
   /** See RecordIngestOptions.requireConnectionAdmission in server/records.ts. */
   requireConnectionAdmission?: boolean;
   /** See RecordIngestOptions.runId in server/records.ts. */
@@ -2112,6 +2120,7 @@ async function writePostgresIngestMutation({
   storedPrimaryKeyText,
   storedSemanticTime,
   current,
+  removedBySource,
 }: {
   client: PgClient;
   connectorId: string | null;
@@ -2126,6 +2135,8 @@ async function writePostgresIngestMutation({
   storedPrimaryKeyText: string;
   storedSemanticTime: string | null;
   current: PgRow | null;
+  /** False for the owner's delete, which is never offered to be brought back. */
+  removedBySource: boolean;
 }): Promise<number> {
   let nextRecordJsonBytes = 0;
   if (op === "delete") {
@@ -2149,6 +2160,9 @@ async function writePostgresIngestMutation({
         effectiveEmittedAt,
       ]
     );
+    if (removedBySource) {
+      await noteSourceRemovalPostgres(REMOVAL_WRITES, client, { connectorInstanceId, recordKey, stream }, nowIso());
+    }
   } else {
     const stored = await client.query(
       `INSERT INTO records
@@ -2364,11 +2378,46 @@ export async function postgresIngestRecord(
   record: IngestRecord,
   options: IngestOptions = {}
 ): Promise<IngestOutcome> {
+  const prepared = await preparePostgresIngest(resolveStorageConnectorId(storageTarget), record, options);
+  return savePreparedPostgresIngest(storageTarget, prepared, options, null);
+}
+
+/** Save the records in one transaction, each as `postgresIngestRecord` saves one. Returns one outcome for each. */
+export async function postgresIngestRecordsTogether(
+  storageTarget: StorageTarget,
+  saves: readonly { options: IngestOptions; record: IngestRecord }[]
+): Promise<IngestOutcome[]> {
+  const connectorId = resolveStorageConnectorId(storageTarget);
+  const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
+  const group: { options: IngestOptions; prepared: PreparedIngest }[] = [];
+  for (const { options, record } of saves) {
+    // biome-ignore lint/performance/noAwaitInLoops: the declaration is read once and then cached.
+    group.push({ options, prepared: await preparePostgresIngest(connectorId, record, options) });
+  }
+  return withPostgresTransaction(
+    async (client) => {
+      const outcomes: IngestOutcome[] = [];
+      for (const { options, prepared } of group) {
+        // biome-ignore lint/performance/noAwaitInLoops: one transaction client runs one statement at a time.
+        outcomes.push(await savePreparedPostgresIngest(storageTarget, prepared, options, client));
+      }
+      return outcomes;
+    },
+    { lockConnectorInstanceId: connectorInstanceId }
+  );
+}
+
+/** With `within`, the save joins that open transaction, which already holds the connection's lock. */
+async function savePreparedPostgresIngest(
+  storageTarget: StorageTarget,
+  prepared: PreparedIngest,
+  options: IngestOptions,
+  within: PostgresTransactionClient | null
+): Promise<IngestOutcome> {
   const connectorId = resolveStorageConnectorId(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId ?? "");
   const resolvedConnectorId = connectorId ?? "";
   const changeHistoryLimit = getChangeHistoryLimit();
-  const prepared = await preparePostgresIngest(connectorId, record, options);
   const {
     appendOnly,
     effectiveEmittedAt,
@@ -2385,7 +2434,8 @@ export async function postgresIngestRecord(
   prepared.reportInvalidTime();
 
   crashPoint("ingest:before-write-transaction");
-  const outcome = await withPostgresTransaction<DurableIngestOutcome>(
+  const inTransaction: typeof withPostgresTransaction = within ? (save) => save(within) : withPostgresTransaction;
+  const outcome = await inTransaction<DurableIngestOutcome>(
     async (client) => {
       if (options.requireConnectionAdmission) {
         await assertPostgresConnectorInstanceWritable(client, connectorInstanceId);
@@ -2426,6 +2476,9 @@ export async function postgresIngestRecord(
       const current = currentResult.rows[0] || null;
 
       if (op !== "delete" && ownerDeleteHoldsKey(current)) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
+      if (options.onlyIfRemovedAtVersion !== undefined && !isRemovedAtVersion(current, options.onlyIfRemovedAtVersion)) {
         return finishDurableOutcome({ kind: "noop" });
       }
       if (identityError) {
@@ -2507,6 +2560,7 @@ export async function postgresIngestRecord(
         op,
         recordJson,
         recordKey,
+        removedBySource: !options.eraseContent,
         storedCursorValue,
         storedPrimaryKeyText,
         storedSemanticTime,
@@ -4391,6 +4445,7 @@ async function deletePostgresRecordTailForPair(
     connectorInstanceId,
     stream,
   ]);
+  await forgetSourceRemovalsPostgres(REMOVAL_WRITES, client, { connectorInstanceId, stream });
   await client.query("DELETE FROM lexical_search_index WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,

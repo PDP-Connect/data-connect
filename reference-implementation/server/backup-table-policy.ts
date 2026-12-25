@@ -489,6 +489,14 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Hosted rejection receipts are durable ingest evidence.",
   },
+  removal_answers: {
+    classification: "backup_required",
+    reason: "When the owner last said that what a list lost is right. Loss shows an answered notice again.",
+  },
+  source_removals: {
+    classification: "backup_required",
+    reason: "Which records a source removed in the last 30 days, and when. Without it the owner cannot bring them back.",
+  },
   records: {
     classification: "backup_required",
     reason: "Current records are durable owner data.",

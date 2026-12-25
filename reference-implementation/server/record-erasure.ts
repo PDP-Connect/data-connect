@@ -43,6 +43,14 @@ export function ownerDeleteHoldsKey(
 	);
 }
 
+/** Whether a record is still removed at the version that a reader saw. Asked again inside the write that brings it back. */
+export function isRemovedAtVersion(
+	current: { deleted?: unknown; version?: unknown } | null | undefined,
+	version: number,
+): boolean {
+	return Boolean(current?.deleted) && Number(current?.version) === version;
+}
+
 /**
  * `ownerDeleteHoldsKey` as a SQL condition on `records`, for both databases. A statement that clears a stream or a
  * connection's records while the connection stays leaves these rows, so only removing the connection forgets an owner's

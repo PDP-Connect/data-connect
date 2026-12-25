@@ -81,6 +81,8 @@ const TABLE_ORDER = [
   "blob_bindings",
   "records",
   "record_changes",
+  "source_removals",
+  "removal_answers",
   "spine_events",
   "lexical_search_index",
   "lexical_search_snapshots",

@@ -247,6 +247,13 @@
 			"status": 404,
 			"readAuthority": "pending:S2"
 		},
+		"AS GET /_ref/connections/:connectorInstanceId/removals": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
 		"AS GET /_ref/connections/:connectorInstanceId/setup-status": {
 			"class": "person",
 			"evidence": "replayed",
@@ -1001,6 +1008,20 @@
 			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/reset-state": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS POST /_ref/connections/:connectorInstanceId/removals/bring-back": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
+		},
+		"AS POST /_ref/connections/:connectorInstanceId/removals/confirm": {
 			"class": "person",
 			"evidence": "replayed",
 			"result": "refused",

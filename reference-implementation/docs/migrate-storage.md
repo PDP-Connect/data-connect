@@ -412,7 +412,7 @@ Live schema tables that are not listed here must still be classified in
 SQLite/Postgres migration does not prove that every durable table has been
 restored.
 
-### Migrated tables (26 non-derived)
+### Migrated tables (28 non-derived)
 
 All owner/grant/connector/ingest/scheduling/runtime state:
 
@@ -440,6 +440,8 @@ All owner/grant/connector/ingest/scheduling/runtime state:
 - `blob_bindings` — record→blob relationships
 - `records` — user-facing data (derived from blobs via connectors)
 - `record_changes` — change log for audit and replication
+- `source_removals` — which records a source removed in the last 30 days
+- `removal_answers` — when the owner last confirmed what a list lost
 - `spine_events` — event sourcing backbone (optional; depends on PDPP profile)
 
 ### Rebuilt tables (7 derived, not migrated)
@@ -502,7 +504,7 @@ These are reconstructed by the PDPP runtime on first boot after migration:
 - **Safe:** Truncate the target and re-run:
   ```shell
   # Connect to target Postgres
-  psql postgres://user:password@localhost:5432/pdpp -c "TRUNCATE connectors, oauth_clients, grants, tokens, pending_consents, owner_device_auth, device_exporters, device_ingest_credentials, device_enrollment_codes, device_source_instances, device_ingest_batch_outcomes, source_webhook_events, source_webhook_run_receipts, connector_state, grant_connector_state, connector_schedules, controller_active_runs, scheduler_run_history, scheduler_last_run_times, version_counter, blobs, blob_bindings, records, record_changes, spine_events CASCADE;"
+  psql postgres://user:password@localhost:5432/pdpp -c "TRUNCATE connectors, oauth_clients, grants, tokens, pending_consents, owner_device_auth, device_exporters, device_ingest_credentials, device_enrollment_codes, device_source_instances, device_ingest_batch_outcomes, source_webhook_events, source_webhook_run_receipts, connector_state, grant_connector_state, connector_schedules, controller_active_runs, scheduler_run_history, scheduler_last_run_times, version_counter, blobs, blob_bindings, records, record_changes, source_removals, removal_answers, spine_events CASCADE;"
   ```
   Then re-run `execute`.
 - **Risky (if you know what you're doing):** Pass `--allow-non-empty` to `execute` and accept the risk of mixing old and new data:

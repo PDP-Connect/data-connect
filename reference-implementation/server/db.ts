@@ -2193,6 +2193,27 @@ CREATE TABLE IF NOT EXISTS record_changes (
 CREATE INDEX IF NOT EXISTS idx_record_changes_record
   ON record_changes(connector_id, stream, record_key, version);
 
+-- What a source removed in the last 30 days, one row for each record (server/stores/source-removal-store.ts). A row
+-- counts only while its record is still removed. removed_at is this server's clock.
+CREATE TABLE IF NOT EXISTS source_removals (
+  connector_instance_id TEXT NOT NULL,
+  stream        TEXT NOT NULL,
+  record_key    TEXT NOT NULL,
+  removed_at    TEXT NOT NULL,
+  PRIMARY KEY(connector_instance_id, stream, record_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_source_removals_time
+  ON source_removals(removed_at);
+
+-- When the owner last said that what a list lost is right.
+CREATE TABLE IF NOT EXISTS removal_answers (
+  connector_instance_id TEXT NOT NULL,
+  stream        TEXT NOT NULL,
+  answered_at   TEXT NOT NULL,
+  PRIMARY KEY(connector_instance_id, stream)
+);
+
 CREATE TABLE IF NOT EXISTS blobs (
   blob_id       TEXT PRIMARY KEY,
   connector_id  TEXT NOT NULL,
@@ -5840,6 +5861,8 @@ const LEGACY_REWRITE_INSTANCE_REFERENCE_TABLES = [
   "grant_connector_state",
   "records",
   "record_changes",
+  "source_removals",
+  "removal_answers",
   "version_counter",
   "blobs",
   "blob_bindings",
@@ -6116,6 +6139,10 @@ function uniqueColumnsForTable(table: string): string[] | null {
       return ["stream", "record_key"];
     case "record_changes":
       return ["stream", "version"];
+    case "source_removals":
+      return ["stream", "record_key"];
+    case "removal_answers":
+      return ["stream"];
     case "version_counter":
       return ["stream"];
     case "blob_bindings":
