@@ -47,7 +47,7 @@ function PageWarning({ href }: { href: string }) {
         className="text-primary underline-offset-4 hover:underline"
         href={href}
       >
-        Check server status
+        Open Troubleshooting
       </Link>
       .
     </Text>
@@ -219,7 +219,7 @@ function AppRow({ app }: { app: HomeData["apps"][number] }) {
   return <Row href={app.href} name={app.name} second={[appHomeReadingLine(app.reads, app.lastRead, app.lastLooked ?? null), app.endSoon].filter(Boolean).join(" · ")} />;
 }
 
-/** With data sources and no app, nothing else on Today is the page's main action, so this section's own call is. */
+/** With data sources and no app, nothing else on Home is the page's main action, so this section's own call is. */
 function leadsWithAssistant(data: HomeData): boolean {
   return data.appsState === "empty" && !data.firstRun && !data.noSources && data.shownSourceCount > 0 && !(data.needsVisible && data.needs.some(hasHomeNeedAction));
 }
@@ -306,11 +306,11 @@ function OlderNeedsLine({ data }: { data: HomeData }) {
 
 export function StandingOverview({ data, notificationOffer, notice, records = [], recordsSlot, appsSlot, summarySlot, activitySlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, now = data.now, sources = [], timeZone, timezoneOffset = null, language }: { data: HomeData; notificationOffer?: ReactNode; language: string; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; summarySlot?: ReactNode; activitySlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; now?: number; sources?: HistorySource[]; timeZone?: string; timezoneOffset?: number | null }) {
   if (data.serverUnreachable) {
-    return <ListPage title={productPageNames.today}>
+    return <ListPage title={productPageNames.home}>
       <ReadFailure href={data.reloadHref} message="Home couldn’t load because DataConnect couldn’t reach your server." />
     </ListPage>;
   }
-  // Today leads with the next setup action and what it does. Once setup is complete,
+  // Home leads with the next setup action and what it does. Once setup is complete,
   // show what needs attention, recent records, data sources, then app access.
   const addSourceFirst = data.firstRun || data.noSources;
   // Apps may arrive after the first paint, so the page's head never leads with them: the Apps section's own call does.
@@ -318,7 +318,7 @@ export function StandingOverview({ data, notificationOffer, notice, records = []
   const addSourceTone = data.needsVisible && data.needs.some(hasHomeNeedAction) ? "outlined" : "filled";
   // The empty state's all-clear is a readiness claim, so it stands only when
   // the server checks say everything is working. A check that needs attention,
-  // a blocked check, or a headline Home could not read uses the Server checks
+  // a blocked check, or a headline Home could not read uses the Troubleshooting
   // words for that state instead; adding a source is still offered either way.
   // A member cannot act on the server checks, so their empty state makes no
   // readiness claim at all: just the plain no-sources line, with no gap.
@@ -326,7 +326,7 @@ export function StandingOverview({ data, notificationOffer, notice, records = []
     ? "No data sources yet"
     : data.serverChecksHeadline === EVERYTHING_WORKING
       ? `${needsYouOf("Nothing")} · No data sources yet`
-      : <>{data.serverChecksHeadline ?? CHECKING_DATACONNECT}{" "}<Link className="text-primary underline-offset-4 hover:underline" href={data.deploymentHref}>Check server status</Link></>;
+      : <>{data.serverChecksHeadline ?? CHECKING_DATACONNECT}{" "}<Link className="text-primary underline-offset-4 hover:underline" href={data.deploymentHref}>Open Troubleshooting</Link></>;
 
   return (
     <ListPage
@@ -334,7 +334,7 @@ export function StandingOverview({ data, notificationOffer, notice, records = []
         <Link className={buttonClass({ tone: addSourceTone })} href={nextStep.href}>{nextStep.label}</Link>
       ) : undefined}
       summary={addSourceFirst ? emptySummary : activitySlot ?? data.subtitle}
-      title={productPageNames.today}
+      title={productPageNames.home}
     >
       {notice ? <p className="rr-g-second">{notice}</p> : null}
       {summarySlot ?? <HomeSummaryFeedback data={data} />}

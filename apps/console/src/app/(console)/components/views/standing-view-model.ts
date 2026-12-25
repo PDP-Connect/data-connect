@@ -74,8 +74,8 @@ export type AppsRead = { status: "not-read" } | { status: "read"; reads: HomeApp
 /** The apps reads have not finished (or not started). */
 export const APPS_NOT_READ: AppsRead = { status: "not-read" };
 
-/** What Home says in place of the records when the person's Today choices could not be read. */
-export const TODAY_CHOICES_UNAVAILABLE = "Couldn’t load your Today choices.";
+/** What Home says in place of the records when the person's choices for Home could not be read. */
+export const TODAY_CHOICES_UNAVAILABLE = "Couldn’t load your choices for Home.";
 
 export type HomeSummaryRead =
   | { status: "not-read" }
@@ -97,7 +97,7 @@ export type HomeReads = {
   };
   serverUnreachable?: boolean;
   /**
-   * The Server checks headline for this server, read by the page when Home's
+   * The Troubleshooting headline for this server, read by the page when Home's
    * empty state would otherwise say nothing needs the person. Null or absent
    * is unknown: it is never read as ready.
    */
@@ -557,7 +557,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     !appError &&
     !reads.grantsHaveMore &&
     !reads.tracesHaveMore;
-  // A confirmed empty source list gets the add action on Today unless something needs attention.
+  // A confirmed empty source list gets the add action on Home unless something needs attention.
   const noSources =
     !firstRun && sourceReadComplete && connectedSources.length === 0 && !anyNeed && !needsReadIncomplete;
 

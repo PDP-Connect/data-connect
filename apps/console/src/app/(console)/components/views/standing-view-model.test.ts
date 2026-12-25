@@ -947,7 +947,7 @@ test("summary totals stay honest when the summary is stale, unknown, or failed",
   // DIRECTION.md, Home: unknown summary state does not prove a current record total.
   assert.equal(unknown.recordCount, "0");
 
-  // An empty source list has no totals in Today.
+  // An empty source list has no totals on Home.
   assert.equal(buildHomeViewModel({ ...(base()), language: "en-US" }).subtitle, null);
   assert.equal(
     buildHomeViewModel({ ...(base({ summary: { ...SUMMARY, connector_count: 1, record_count: 1 } })), language: "en-US" }).subtitle,
@@ -1181,8 +1181,8 @@ test("more than twelve data sources: a complete read names the total, a paged re
   assert.equal(paged.showMoreSources, true);
 });
 
-test("Today leaves out empty totals while the summary is refreshing or rebuilding", () => {
-  // Today leaves out the totals while the source list is empty.
+test("Home leaves out empty totals while the summary is refreshing or rebuilding", () => {
+  // Home leaves out the totals while the source list is empty.
   assert.equal(
     buildHomeViewModel({ ...(base({ summary: { ...SUMMARY, projection: { state: "refreshing" } } })), language: "en-US" }).subtitle,
     null,
@@ -1190,7 +1190,7 @@ test("Today leaves out empty totals while the summary is refreshing or rebuildin
   // DIRECTION.md, Home: "Leave out the record total when the server marks it stale or unknown."
   assert.equal(
     buildHomeViewModel({ ...(base({ summary: { ...SUMMARY, projection: { state: "rebuilding" } } })), language: "en-US" }).subtitle,
-    // The source list is empty, so Today leaves out the totals.
+    // The source list is empty, so Home leaves out the totals.
     null,
   );
 });
@@ -1990,11 +1990,11 @@ test("Home's empty state shows the server-checks headline only to an admin", () 
   }));
   const admin = render({ viewerCanSeeServerChecks: true });
   assert.match(admin, /A server check needs attention/);
-  assert.match(admin, /Check server status/);
+  assert.match(admin, /Open Troubleshooting/);
   for (const permission of [{ viewerCanSeeServerChecks: false }, {}]) {
     const member = render(permission);
     assert.doesNotMatch(member, /A server check needs attention/, JSON.stringify(permission));
-    assert.doesNotMatch(member, /Check server status/, JSON.stringify(permission));
+    assert.doesNotMatch(member, /Open Troubleshooting/, JSON.stringify(permission));
     assert.match(member, /No data sources yet/, JSON.stringify(permission));
   }
 });

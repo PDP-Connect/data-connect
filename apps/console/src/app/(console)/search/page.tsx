@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { productPageNames } from "@pdpp/display/product-words";
 import { Input } from "@pdpp/operator-ui/ui/input";
 import { formatCount, joinList } from "@pdpp/display/plain-words";
 import { readPersonLanguage } from "../history/server-day.ts";
@@ -21,6 +22,7 @@ import { verifyDashboardSession } from "../lib/verify-session.ts";
 
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: productPageNames.search };
 
 interface SearchResult {
   exact: { kind: "trace" | "grant" | "run"; id: string } | null;

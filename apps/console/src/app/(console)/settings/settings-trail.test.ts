@@ -42,5 +42,5 @@ test("the release link is one full row on the Updates page, and Settings names t
   // GRAMMAR.md 3 (round 2): the version is one external link row; "See the latest version" is its second line.
   assert.match(updates, /<Row external href="https:\/\/github.com\/PDP-Connect\/data-connect\/releases" name=\{`DataConnect \$\{getProductIdentity\(\)\.version\}`\} second="See the latest version" \/>/);
   const settings = await readFile(`${APP}settings/page.tsx`, "utf8");
-  assert.match(settings, /name="Updates" second=\{`DataConnect \$\{identity\.version\} · /);
+  assert.match(settings, /name="Data source updates" second=\{`DataConnect \$\{identity\.version\} · /);
 });

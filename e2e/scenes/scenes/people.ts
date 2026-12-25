@@ -219,7 +219,8 @@ export const peopleScenes = [
         // and the feed names them "Steam (removed)" alongside the named current accounts.
         absent: ["Removed ·", "Saved from a data source that was removed."],
         also: ["6 new records today from 2 data sources.", "Steam · Account 1", "Steam · Account 2", "Steam (removed)"],
-        expect: "Today",
+        expect: "New in your data",
+        heading: "Home",
         name: "before-invite-unowned-home",
         path: "/",
       },
@@ -592,9 +593,9 @@ export const peopleScenes = [
   }),
   defineScene({
     id: "today-member",
-    title: "Today, for an invited person with their own data source and app",
+    title: "Home, for an invited person with their own data source and app",
     steps: memberWithApp,
-    pages: [{ path: "/", signedInAs: "maya", expect: "Today" }],
+    pages: [{ path: "/", signedInAs: "maya", expect: "New in your data", heading: "Home" }],
   }),
   defineScene({
     id: "header-long-name",
@@ -604,9 +605,9 @@ export const peopleScenes = [
   }),
   defineScene({
     id: "today-admin",
-    title: "Today, for the admin of a household",
+    title: "Home, for the admin of a household",
     steps: household,
-    pages: [{ path: "/", expect: "Today" }],
+    pages: [{ path: "/", expect: "New in your data", heading: "Home" }],
   }),
   defineScene({
     id: "apps-member",

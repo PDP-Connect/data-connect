@@ -418,7 +418,7 @@ function heldHomeRowTargets(page: Page) {
   const dataSources = section("Data sources")
   const apps = section("Apps that can read your data")
   return {
-    today: page.getByRole("heading", { exact: true, name: "Today" }).first(),
+    home: page.getByRole("heading", { exact: true, name: "Home" }).first(),
     dataSources,
     steam: dataSources.getByRole("link", { name: /^Steam\b/ }).first(),
     apps,
@@ -429,7 +429,7 @@ function heldHomeRowTargets(page: Page) {
 async function heldHomeRowsStatus(page: Page) {
   const targets = heldHomeRowTargets(page)
   const [today, dataSources, steamLinks, steamVisible, apps, assistantLinks, assistantVisible] = await Promise.all([
-    targets.today.isVisible().catch(() => false),
+    targets.home.isVisible().catch(() => false),
     targets.dataSources.isVisible().catch(() => false),
     targets.dataSources.getByRole("link", { name: /^Steam\b/ }).count(),
     targets.steam.isVisible().catch(() => false),
@@ -445,7 +445,7 @@ async function waitForHeldHomeRows(page: Page, stage: string, summaryAnswered: b
   const targets = heldHomeRowTargets(page)
   try {
     await Promise.all([
-      targets.today.waitFor(visible),
+      targets.home.waitFor(visible),
       targets.steam.waitFor(visible),
       targets.assistant.waitFor(visible),
     ])

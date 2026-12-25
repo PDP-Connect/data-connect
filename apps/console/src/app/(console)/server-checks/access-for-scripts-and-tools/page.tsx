@@ -23,6 +23,7 @@ import { developersTrail } from "../../settings/settings-trail.ts"
 import { readIsInvitedPerson } from "../../settings/admin-page-guard.ts"
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export const dynamic = "force-dynamic"
+export const metadata = { title: SCRIPT_ACCESS_LABEL }
 export default async function TokensPage({
   searchParams,
 }: {

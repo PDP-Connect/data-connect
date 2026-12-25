@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { productPageNames } from "@pdpp/display/product-words";
 import { unstable_rethrow, redirect } from "next/navigation";
 import { ListPage } from "../components/page-kinds.tsx";
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
@@ -11,6 +12,7 @@ import { loadEarlierSyncDays } from "../syncs/load-earlier-sync-days.tsx";
 import { loadSyncHistory } from "../syncs/load-sync-history.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export const dynamic = "force-dynamic";
+export const metadata = { title: productPageNames.syncHistory };
 export default async function RunsPage({ searchParams }: { searchParams: Promise<Record<string,string | undefined>> }) {
   const params = { ...await searchParams };
   if (params.demo === "problems") params.only_problems ??= "true";

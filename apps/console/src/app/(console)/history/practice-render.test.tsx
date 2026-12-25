@@ -63,6 +63,19 @@ for (const state of SYNC_STATES) test(`sync history practice ${state} uses plain
     assert.equal(new Set(connections.filter(Boolean)).size, 40);
   }
 });
+// The search box's "Failed syncs" opens this list: the good syncs of a day with one failure do not belong in it.
+test("only problems keeps the syncs that failed, and no day without one", async () => {
+  const { loadHistoryRuns } = await import("../syncs/load-history-runs.ts");
+  const { history } = syncPractice("mixed", 120);
+  if (history.mode !== "days") throw new Error("mode");
+  const all = await loadHistoryRuns(history.data, 120, "mixed");
+  const problems = await loadHistoryRuns(history.data, 120, "mixed", 120, true);
+  assert.ok(all.runs.some((run) => run.outcome === "finished" && !run.missing?.length));
+  assert.ok(problems.runs.some((run) => run.outcome === "failed"));
+  assert.equal(problems.runs.some((run) => run.outcome === "finished" && !run.missing?.length), false);
+  assert.ok(problems.days.length > 0 && problems.days.length < all.days.length);
+  assert.deepEqual(new Set(problems.days.map((day) => day.connection_id)), new Set(problems.runs.map((run) => run.connection_id)));
+});
 for (const state of SYNC_DAY_STATES) test(`one data source day practice ${state} renders real sync rows`, () => {
   const history = syncDayPractice(state,120); if (history.mode !== "syncs") return;
   assertPlain(<SyncDayView language="en-US" name="Amazon" day={personDay(Date.now(),120)} offset={120} rows={history.data.slice(0,50)} moreHref={history.data.length > 50 ? "?more=1" : undefined} />);

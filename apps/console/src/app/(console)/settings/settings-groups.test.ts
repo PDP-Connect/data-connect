@@ -77,7 +77,7 @@ async function drawnSettingsGroups(isAdmin: boolean): Promise<{ label: string; r
 test("People is in the Server group with How people sign in and Storage", async () => {
   const admin = await drawnSettingsGroups(true);
   const server = admin.find((group) => group.label === "This server");
-  assert.deepEqual(server?.rows.slice(0, 5), ["People", "How people sign in", "Remote access", "Storage", "Updates"]);
+  assert.deepEqual(server?.rows.slice(0, 5), ["People", "How people sign in", "Remote access", "Storage", "Data source updates"]);
   assert.deepEqual(admin.filter((group) => group.rows.includes("People")).map((group) => group.label), ["This server"]);
   const developers = admin.find((group) => group.label === "For developers");
   assert.ok(developers?.rows.includes("More developer settings"));
