@@ -106,6 +106,7 @@ import {
   OWNER_HELD_ROW_SQL,
   ownerDeleteHoldsKey,
   passedFiltersAtHorizon,
+  replacementKeys,
 } from "./record-erasure.ts";
 import { type ErasedSize, postgresOwnerDeleteHolds } from "./stores/record-erasure-store.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
@@ -343,7 +344,11 @@ interface IngestRecord {
   data?: JsonObject;
   emitted_at?: string;
   key: unknown;
+  /** See RecordEnvelope.only_if_absent in server/records.ts. */
+  only_if_absent?: unknown;
   op?: "upsert" | "delete";
+  /** See RecordEnvelope.replaced_by in server/records.ts. */
+  replaced_by?: unknown;
   stream: string;
 }
 
@@ -2451,6 +2456,15 @@ export async function postgresIngestRecord(
       // into version churn, observed in production as Slack `workspace`
       // accumulating 31k+ versions of the same payload. `jsonb` equality is
       // structural and ignores both incidental layout differences.
+      const replacedBy =
+        op === "delete" && record.replaced_by !== undefined ? replacementKeys(record.replaced_by, recordKey) : undefined;
+      // How many of the replacements are settled (isStoredOrOwnerDeleted), read under the same connection lock. Any other
+      // write asks for its own row only.
+      const settledReplacements = replacedBy
+        ? `, (SELECT count(*)::int FROM records
+              WHERE connector_instance_id = $1 AND stream = $2 AND record_key = ANY($5::text[])
+                AND (NOT deleted OR ${OWNER_HELD_ROW_SQL})) AS settled_replacements`
+        : "";
       const currentResult = await client.query(
         `SELECT record_json,
               deleted,
@@ -2459,10 +2473,11 @@ export async function postgresIngestRecord(
               primary_key_text,
               COALESCE(octet_length(record_json::text), 0)::bigint AS record_json_bytes,
               ($4::jsonb IS NOT DISTINCT FROM record_json) AS is_identical
+              ${settledReplacements}
        FROM records
        WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3
        FOR UPDATE`,
-        [connectorInstanceId, stream, recordKey, recordJson]
+        [connectorInstanceId, stream, recordKey, recordJson, ...(replacedBy ? [replacedBy] : [])]
       );
       const current = currentResult.rows[0] || null;
 
@@ -2508,6 +2523,12 @@ export async function postgresIngestRecord(
         });
       }
       if (op === "delete" && (!current || current.deleted)) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
+      if (op !== "delete" && record.only_if_absent && current && !current.deleted) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
+      if (replacedBy !== undefined && (!replacedBy || current?.settled_replacements !== replacedBy.length)) {
         return finishDurableOutcome({ kind: "noop" });
       }
 
@@ -2677,7 +2698,13 @@ export async function postgresPrepareDeviceRecordGroup(
     // biome-ignore lint/performance/noAwaitInLoops: the group ends at the first record that cannot join it.
     const prepared = await preparePostgresIngest(connectorId, record, options);
     const key = JSON.stringify([prepared.stream, prepared.recordKey]);
-    if (prepared.op === "delete" || prepared.identityError || prepared.recordJson === null || keys.has(key)) {
+    if (
+      prepared.op === "delete" ||
+      record.only_if_absent ||
+      prepared.identityError ||
+      prepared.recordJson === null ||
+      keys.has(key)
+    ) {
       break;
     }
     keys.add(key);
