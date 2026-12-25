@@ -203,6 +203,14 @@ export function embeddingCacheRow(inputs: ServerInputs): ReadinessRow {
     };
   }
   const warmStatus = inputs.embeddingWarmStatus;
+  if (warmStatus?.unsupported_reason === "intel_mac") {
+    // No setting and no restart can change this, so the row gives no hint.
+    return {
+      check: "Embedding cache",
+      detail: "Semantic retrieval does not work on Macs with an Intel chip. Lexical-only retrieval is ready.",
+      status: "ok",
+    };
+  }
   if (
     warmStatus?.mode === "lexical_only" ||
     (inputs.embeddingModelCachePresent === false && inputs.embeddingDownloadAllowed === false)

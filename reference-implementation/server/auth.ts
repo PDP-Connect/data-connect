@@ -6946,8 +6946,8 @@ export async function listOwnerIssuedClients(subjectId: unknown): Promise<Record
     getOwnerSessionStore().listOwnerBearers(subjectId, Date.now() / 1000),
   ]);
   const fullAccess = new Map<string, { id: string; createdAt: string }[]>();
-  for (const { clientId, id, createdAt, internal } of bearers) {
-    if (!clientId || internal) continue;
+  for (const { clientId, id, createdAt, internal, ownPages } of bearers) {
+    if (!clientId || internal || ownPages) continue;
     const tokens = fullAccess.get(clientId) ?? [];
     tokens.push({ id, createdAt });
     fullAccess.set(clientId, tokens);
@@ -15958,7 +15958,10 @@ async function approveOwnerDevicePending(
       expiresAt: tokenExpiresAt,
       faultHook: opts.faultHook,
       insertPending,
-      internalOwnerBearer: opts.internalRuntime === true && pending.client_id === CONNECTOR_RUNTIME_OWNER_CLIENT_ID,
+      // Marks a key that this server gave to itself; only the lists of keys read it. The store takes the mark away again
+      // when an approved device request returns the same key.
+      internalOwnerBearer: insertPending ||
+        (opts.internalRuntime === true && pending.client_id === CONNECTOR_RUNTIME_OWNER_CLIENT_ID),
       ownerSessionIdHash,
       pendingSnapshot: pending,
       reuseLiveTokenExpiringAfter,

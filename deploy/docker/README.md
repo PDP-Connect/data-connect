@@ -15,11 +15,11 @@ published image is `ghcr.io/pdp-connect/data-connect/core:*`; it bundles
 Patchright/Chromium, enables semantic search downloads, and persists runtime
 state under `/var/lib/pdpp`.
 
-The repository also still has `deploy/docker/Dockerfile`. Its `core` stage is
-only `FROM reference-browser AS core`, so that path remains AS/RS-only and
-does not build the bundled console + AS/RS Core runtime. Use the root
-`Dockerfile --target core` for bundled Core images and for the OCI/runtime
-identity contract described below.
+The repository also still has `deploy/docker/Dockerfile`. Its `core` stage
+now bundles the console and AS/RS too, but it does not implement the
+OCI/runtime identity contract described below. Use the root
+`Dockerfile --target core` for the bundled Core release image and that
+identity contract.
 
 ## What you need
 
@@ -595,8 +595,9 @@ docker run -v pdpp-data:/var/lib/pdpp ghcr.io/pdp-connect/data-connect/reference
 ```
 
 The compose files in this repository already do this (`pdpp-data:/var/lib/pdpp`). A SQLite database
-belongs on a kept volume too: `PDPP_DB_PATH=/var/lib/pdpp/pdpp.sqlite`, or the compose default
-(`/root/.pdpp/pdpp.sqlite`), which is on its own named volume, `pdpp-home`.
+in a standalone SQLite-backed container belongs on a kept volume too: `PDPP_DB_PATH=/var/lib/pdpp/pdpp.sqlite`.
+The current root Compose stack requires Postgres; its default SQLite path
+(`/root/.pdpp/pdpp.sqlite`, on `pdpp-home`) is not the record store in that stack.
 
 **Upgrading a container that already exists.** Before 4 December 2026 the identity file was in the
 container's own folder, `/app/data/instance-identity.json`, and a new container made a new one. To
@@ -789,21 +790,22 @@ The old container and the `backup` and `backup-scan` folders stay until you remo
 
 Production images bake `PDPP_REFERENCE_REVISION` at build time (see the
 Dockerfile). `check-prod-revision-drift.sh` reads that value back out of a
-running container, fetches origin, and confirms the running revision is
-actually reachable from origin and not too far behind `main`:
+running container, fetches the configured main branch (default `origin/main`),
+and checks the revision against locally tracked remote branches and the date of
+`main`. Run it from a checkout of this repository:
 
 ```sh
 deploy/docker/check-prod-revision-drift.sh <container-name>
 ```
 
 Exits nonzero on either finding, with the revision-not-on-origin case called
-out loudest since it means the running image cannot be traced to any
-reviewed commit:
+out loudest since it means the running revision cannot be traced to the
+locally known remote-tracking branches:
 
 - revision missing, `unknown`, or not a resolvable commit, or not reachable
-  from any origin branch — the loudest failure
-- revision resolves and is on origin, but more than
-  `PDPP_DRIFT_THRESHOLD_DAYS` (default 7) behind `main`
+  from an origin remote-tracking branch, or sharing no history with main — the loudest failure
+- revision resolves and is on an origin remote-tracking branch, but its commit
+  date is more than `PDPP_DRIFT_THRESHOLD_DAYS` (default 7) days behind `main`
 
 Run it on a schedule (e.g. a daily systemd timer) and alert on nonzero exit.
 

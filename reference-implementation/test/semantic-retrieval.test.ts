@@ -56,7 +56,8 @@ import { createRequestConnectorInstanceStore } from "../server/request-store-fac
 import {
   buildPostgresSemanticPlanRequests,
   DEFAULT_SEMANTIC_EMBEDDING_INPUT_MAX_CHARS,
-  type makeLocalTransformerBackend,
+  localEmbeddingSupported,
+  makeLocalTransformerBackend,
   makeStubBackend,
   parseSemanticSearchParams,
   resetVectorIndexForTests,
@@ -1306,6 +1307,40 @@ test("semantic enablement does not break /v1/search (lexical surface)", async ()
       assert.equal(asRecord(hitRaw).retrieval_mode, undefined, "lexical hits must not emit retrieval_mode");
     }
   });
+});
+
+test("Intel Mac cannot start the local transformer but word search still serves records", async () => {
+  assert.equal(localEmbeddingSupported("darwin", "x64"), false);
+  assert.equal(localEmbeddingSupported("darwin", "arm64"), true);
+  assert.equal(localEmbeddingSupported("linux", "x64"), true);
+  assert.equal(localEmbeddingSupported("win32", "x64"), true);
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "pdpp-intel-cache-"));
+  const backend = makeLocalTransformerBackend({ cacheDir, dimensions: 8, distanceMetric: "cosine", downloadAllowed: true,
+    dtype: "q8", languageBias: { note: "fixture", primary: "multi" }, modelId: "fixture-model", profileId: "fixture" },
+    { platform: "darwin", arch: "x64", executorOptions: { spawnChild: () => assert.fail("unsupported model must not spawn") } });
+  try {
+    assert.equal(backend.available(), false);
+    await backend.prepare!();
+    assert.equal(backend.warmStatus!()?.unsupported_reason, "intel_mac");
+    assert.equal(backend.warmStatus!()?.mode, "lexical_only");
+    await assert.rejects(backend.embedDocument("fixture"), { code: "semantic_unsupported_platform" });
+    await assert.rejects(backend.embedQuery("fixture"), { code: "semantic_unsupported_platform" });
+    await withHarness({ semanticRetrievalBackend: backend }, async ({ asUrl, rsUrl }) => {
+      const ownerToken = await issueOwnerToken(asUrl);
+      await ingest(rsUrl, ownerToken, MANIFEST_A.connector_id, "posts", [
+        { id: "fixture-word", selftext: "wordcheck", source_created_at: "2026-04-01T00:00:00Z", title: "wordcheck" },
+      ]);
+      const { status, body } = await fetchJson(`${rsUrl}/v1/search?q=wordcheck`, {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      });
+      assert.equal(status, 200);
+      assert.ok(asArray(asRecord(body).data).length > 0);
+    });
+    assert.deepEqual(fs.readdirSync(cacheDir), []);
+  } finally {
+    await backend.close?.();
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
 });
 
 type StubBackend = ReturnType<typeof makeStubBackend>;

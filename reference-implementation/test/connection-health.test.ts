@@ -371,6 +371,27 @@ test("needs_attention: open required attention beats backoff", () => {
   assert.equal(snap.next_attempt_at, "2026-05-19T01:00:00.000Z");
 });
 
+test("needs_attention: an open request for the owner beats a paused schedule", () => {
+  const snap = computeConnectionHealth(
+    input({
+      attention: {
+        actionTarget: "dashboard",
+        expiresAt: null,
+        id: null,
+        lifecycle: "open",
+        ownerAction: null,
+        reasonCode: "push_approval",
+        responseContract: null,
+        runId: null,
+      },
+      schedule: { enabled: false },
+    })
+  );
+  assert.equal(snap.state, "needs_attention");
+  assert.equal(snap.reason_code, "push_approval");
+  assert.equal(snap.axes.attention, "open");
+});
+
 test("needs_attention: open required attention beats never-run idle", () => {
   const snap = computeConnectionHealth(
     input({
@@ -392,6 +413,23 @@ test("needs_attention: open required attention beats never-run idle", () => {
   assert.equal(snap.reason_code, "push_approval");
   assert.equal(snap.next_action?.action_target, "dashboard");
   assert.equal(findCondition(snap, "AttentionClear")?.current, true);
+});
+
+test("conditions: retry delay is no longer current at its exact end", () => {
+  const evidence = backoff({ consecutiveFailures: 2, nextRunAt: NOW });
+  const before = computeConnectionHealth(
+    input({
+      backoff: evidence,
+      observedAt: new Date(Date.parse(NOW) - 1).toISOString(),
+    })
+  );
+  const at = computeConnectionHealth(
+    input({ backoff: evidence, observedAt: NOW })
+  );
+  assert.equal(findCondition(before, "RetryPolicyClear")?.status, "false");
+  assert.equal(findCondition(at, "RetryPolicyClear")?.status, "true");
+  assert.equal(before.next_attempt_at, NOW);
+  assert.equal(at.next_attempt_at, null);
 });
 
 // ─── 4. Blocked (give-up streak) ─────────────────────────────────────────
@@ -832,6 +870,18 @@ test("conditions: credential diagnostics redact token-shaped source details", ()
   assert.equal(snap.state, "blocked");
   assert.equal(findCondition(snap, "CredentialsValid")?.reason, "credential_rejected");
   assert.ok(!serialized.includes(secret), `secret leaked through condition projection: ${serialized}`);
+});
+
+test("conditions: a bare long token is not shown as the reason of a failed collection", () => {
+  // No known prefix and no word such as "token" beside it: only the length gives it away.
+  const opaque = ["q7w2m9x4", "k1v8n3z6", "b5t0r2y7", "p4"].join("");
+  const snap = computeConnectionHealth(
+    input({ run: run({ lastSuccessAt: null, latestStatus: "failed", reasonCode: opaque }) })
+  );
+  const collection = findCondition(snap, "CollectionSucceeded");
+  assert.equal(collection?.reason, CONNECTION_CONDITION_REASONS.COLLECTION_FAILED);
+  assert.equal(collection?.sensitivity, "secret_redacted");
+  assert.ok(!JSON.stringify(snap.conditions).includes(opaque));
 });
 
 // ─── 5. Cooling off ───────────────────────────────────────────────────────
@@ -1868,6 +1918,20 @@ test("outbox axis: blocked status with a small open backlog, zero dead letters, 
   assert.equal(r.axis, "idle");
   assert.equal(r.cause, null);
   assert.equal(r.unreliable, false);
+});
+
+test("outbox axis: a small blocked backlog with unknown pending count is stalled", () => {
+  const r = deriveOutboxAxisFromHeartbeat(
+    heartbeat({
+      backlogOpenCount: 1,
+      deadLetterCount: 0,
+      lastHeartbeatStatus: "blocked",
+      recordsPending: null,
+    }),
+    { nowIso: NOW, staleHeartbeatThresholdMs: STALE_MS }
+  );
+  assert.equal(r.axis, "stalled");
+  assert.equal(r.cause, "state_read_failed");
 });
 
 test("outbox axis: blocked status with backlog at the tolerance boundary is still idle, one past it is state_read_failed", () => {
