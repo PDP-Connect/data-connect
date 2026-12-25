@@ -12,17 +12,21 @@ import { join } from "node:path";
 import { mock, test } from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
+import { personScopeFromOwnerToken } from "../server/person-scope.ts";
 import { runLexicalSearch } from "../server/search.ts";
 import { configureSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
+import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { STREAM } from "./helpers/search-index-position-walk.ts";
 import { declare, finishIndexes, instanceOf, saveTexts, wordManifest } from "./helpers/word-search-suite.ts";
+
+const ownerPersonOf = (subject: string) => personScopeFromOwnerToken({ tokenInfo: { subject_id: subject } });
 
 const WINDOW = 200;
 const FIELDS = ["body", "title"];
 const sources = ["words-one", "words-two", "words-three"];
 
 /** The owner's search over all sources, and the statements with a MATCH that it ran. */
-async function search(q: string) {
+async function search(q: string, { knowsPerson = true, subject = OWNER_AUTH_DEFAULT_SUBJECT_ID } = {}) {
   let matches = 0;
   const statement = Object.getPrototypeOf(getDb().prepare("SELECT 1")) as { iterate: (...args: unknown[]) => unknown };
   const original = statement.iterate;
@@ -33,7 +37,8 @@ async function search(q: string) {
   try {
     const { envelope } = await runLexicalSearch({
       buildOwnerReadGrantForManifest: () => ({ streams: [{ fields: ["body", "id", "title"], name: STREAM }] }),
-      getOwnerSubjectId: () => OWNER_AUTH_DEFAULT_SUBJECT_ID,
+      getOwnerSubjectId: () => subject,
+      ...(knowsPerson && { ownerPerson: ownerPersonOf(subject) }),
       opts: { lexicalRetrievalSupported: true },
       req: { query: { limit: "100", q } },
       resolveGrantManifest: () => Promise.reject(new Error("the owner's search asks for no grant")),
@@ -41,7 +46,7 @@ async function search(q: string) {
         Promise.resolve({ manifest: wordManifest(storage_binding.connector_id, FIELDS), storageBinding: storage_binding }),
       resolveOwnerScopeForConnector: (connectorId: string) => ({ storage_binding: { connector_id: connectorId } }),
       resolveOwnerVisibleConnectorIds: () => sources,
-      tokenInfo: { pdpp_token_kind: "owner", subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID },
+      tokenInfo: { pdpp_token_kind: "owner", subject_id: subject },
     } as never);
     const { data, meta } = envelope as {
       data: { connector_id: string; matched_fields: string[]; record_key: string; snippet?: { field: string; text: string } }[];
@@ -90,6 +95,9 @@ test("a search reads the matches once for all sources and fields, and finds what
       assert.ok(keys.length > 0, source);
       assert.deepEqual(keys, windowOf(source, "title", "harbour").slice(0, keys.length), source);
     }
+    const alone = await search("harbour", { knowsPerson: false });
+    assert.equal(alone.matches, sources.length * FIELDS.length, "a search that does not know its person asks for each window alone");
+    assert.deepEqual([alone.data, alone.meta], [found.data, found.meta], "and finds the same");
     assert.deepEqual(found.data[0]?.matched_fields, ["title"]);
     assert.match(found.data[0]?.snippet?.text ?? "", /<mark>harbour<\/mark>/);
     assert.deepEqual([found.meta.count, found.meta.count_accuracy], [WINDOW + 24, "lower_bound"]);
@@ -111,21 +119,28 @@ const LISTS = ["granted_one", "granted_two", "private"];
 const CONNECTOR = "words-lists";
 
 /** One entry of the word index with its record, written past the server, so that a test decides every rank and row number. */
-function put(db: { prepare: (sql: string) => { run: (...values: never[]) => unknown } }, list: string, key: string, texts: Record<string, string>) {
+function putRecord(
+  db: { prepare: (sql: string) => { run: (...values: never[]) => unknown } },
+  { connector, instance, key, list }: { connector: string; instance: string; key: string; list: string },
+  texts: Record<string, string>
+) {
   const run = (sql: string, ...values: string[]) => db.prepare(sql).run(...(values as never[]));
   run(
     `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at)
      VALUES (?, ?, ?, ?, ?, '2026-01-01T00:00:00Z')`,
-    CONNECTOR, instanceOf(CONNECTOR), list, key, JSON.stringify({ created_at: "2025-02-03T04:05:06Z", id: key, ...texts })
+    connector, instance, list, key, JSON.stringify({ created_at: "2025-02-03T04:05:06Z", id: key, ...texts })
   );
   for (const [field, text] of Object.entries(texts)) {
     run(
       `INSERT INTO lexical_search_index(connector_id, connector_instance_id, stream, record_key, field, text)
        VALUES (?, ?, ?, ?, ?, ?)`,
-      CONNECTOR, instanceOf(CONNECTOR), list, key, field, text
+      connector, instance, list, key, field, text
     );
   }
 }
+
+const put = (db: Parameters<typeof putRecord>[0], list: string, key: string, texts: Record<string, string>) =>
+  putRecord(db, { connector: CONNECTOR, instance: instanceOf(CONNECTOR), key, list }, texts);
 
 interface Hit { matched_fields: string[]; record_key: string; snippet?: { field: string; text: string }; stream: string }
 
@@ -146,6 +161,7 @@ async function searchAs(who: "app" | "owner", q: string, lists: readonly string[
     const { envelope } = await runLexicalSearch({
       buildOwnerReadGrantForManifest: () => ({ streams }),
       getOwnerSubjectId: () => OWNER_AUTH_DEFAULT_SUBJECT_ID,
+      ...(who === "owner" && { ownerPerson: ownerPersonOf(OWNER_AUTH_DEFAULT_SUBJECT_ID) }),
       opts: { lexicalRetrievalSupported: true },
       req: { query: { limit: "40", q, ...(cursor ? { cursor } : {}) } },
       resolveGrantManifest: async () => ({ manifest, storageBinding: { connector_id: CONNECTOR } }),
@@ -290,5 +306,59 @@ test("a row number that another process gives to an entry of another list during
     configureSemanticBackend(null);
     closeDb();
     rmSync(folder, { force: true, recursive: true });
+  }
+});
+
+test("each person's search returns only their own rows, also when it is handed another person's connections and row numbers", { timeout: 120_000 }, async (t) => {
+  initDb(":memory:");
+  configureSemanticBackend(makeStubBackend({ dimensions: 8 }));
+  const people = [OWNER_AUTH_DEFAULT_SUBJECT_ID, "person-two"];
+  try {
+    const connections = new Map<string, string[]>(people.map((person) => [person, []]));
+    for (const [index, person] of people.entries()) {
+      getDb()
+        .prepare("INSERT OR IGNORE INTO people(person_id, subject_id, name, created_at) VALUES (?, ?, ?, 0)")
+        .run(`id-${index}`, person, `Person ${index}`);
+    }
+    for (const source of sources) {
+      await declare(source, FIELDS);
+      for (const person of people) {
+        const { connectorInstanceId } = await createRequestConnectorInstanceStore().ensureDefaultAccountConnection({
+          connectorId: source,
+          now: "2026-12-24T00:00:00.000Z",
+          ownerSubjectId: person,
+        });
+        connections.get(person)?.push(connectorInstanceId);
+        putRecord(getDb(), { connector: source, instance: connectorInstanceId, key: `${person}-${source}`, list: STREAM }, { title: `harbour of ${person}` });
+      }
+    }
+    const everyone = [...connections.values()].flat();
+    const rowNumbers = getDb().prepare("SELECT rowid AS id FROM lexical_search_index").all<{ id: number }>().map(({ id }) => id);
+    assert.equal(new Set(everyone).size, sources.length * people.length);
+    assert.equal(rowNumbers.length, everyone.length);
+
+    // Hands both statements everything there is, and looks at the rows that they return.
+    const statement = Object.getPrototypeOf(getDb().prepare("SELECT 1")) as { iterate: (...args: unknown[]) => Iterable<{ instance_id: string }> };
+    const original = statement.iterate;
+    const returned: string[][] = [];
+    t.mock.method(statement, "iterate", function widened(this: { source: string }, ...args: unknown[]) {
+      if (!/\bMATCH\b/.test(this.source)) {
+        return original.apply(this, args);
+      }
+      const [words, , ...rest] = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+      const rows = [...original.apply(this, [words, JSON.stringify(returned.length === 0 ? everyone : rowNumbers), ...rest])];
+      returned.push(rows.map((row) => row.instance_id));
+      return rows;
+    });
+    for (const person of people) {
+      returned.length = 0;
+      const found = await search("harbour", { subject: person });
+      const own = (connections.get(person) ?? []).toSorted();
+      assert.deepEqual(returned.map((ids) => ids.toSorted()), [own, own], `both statements, for ${person}`);
+      assert.deepEqual(found.data.map((hit) => hit.record_key).toSorted(), sources.map((source) => `${person}-${source}`).toSorted());
+    }
+  } finally {
+    configureSemanticBackend(null);
+    closeDb();
   }
 });

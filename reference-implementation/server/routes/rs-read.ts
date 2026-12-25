@@ -2284,6 +2284,11 @@ function buildOwnerReadGrantForManifest(manifest: ManifestLike): GrantLike {
   };
 }
 
+/** The person of an owner's request, from the token that was checked. The only place here that makes this scope. */
+function ownerTokenScope(req: RouteRequest): PersonScope {
+  return personScopeFromOwnerToken(req);
+}
+
 function buildPolyfillOwnerScope(ctx: MountRsReadContext, req: RouteRequest, connectorId: string): OwnerScopeLike {
   const connectorKey = ctx.canonicalConnectorKey(connectorId) ?? connectorId;
   return {
@@ -2300,7 +2305,7 @@ async function listOwnerStreamsForConnector(
   connectorId: string
 ): Promise<Record<string, unknown>[]> {
   const requestParams = (req.query as Record<string, unknown>) || {};
-  const person = personScopeFromOwnerToken(req);
+  const person = ownerTokenScope(req);
   const ownerScope = buildPolyfillOwnerScope(ctx, req, connectorId);
   const ownerResolved = await ctx.resolveOwnerManifestFromScope(ownerScope, ctx.opts);
   const source = ctx.buildSourceDescriptor(ownerScope.source);
@@ -2342,7 +2347,7 @@ async function listExplicitPolyfillOwnerStreams(
   ownerResolved: ResolvedManifest
 ): Promise<Record<string, unknown>[]> {
   const requestParams = (req.query as Record<string, unknown>) || {};
-  const person = personScopeFromOwnerToken(req);
+  const person = ownerTokenScope(req);
   const grant = buildOwnerReadGrantForManifest(ownerResolved.manifest);
   const firstStream = Array.isArray(grant.streams) ? grant.streams[0]?.name : null;
   const { bindings, warnings: resolverWarnings } = await ctx.resolveReadRequestBindings({
@@ -3624,6 +3629,7 @@ function buildSearchHelpers(req: RouteRequest, ctx: MountRsReadContext): Record<
         .map((s) => ({ name: s.name })),
     }),
     getOwnerSubjectId: () => ctx.getOwnerTokenSubjectId(req),
+    ...(req.tokenInfo.pdpp_token_kind === "owner" && { ownerPerson: ownerTokenScope(req) }),
     ...(scope && { searchScope: scope }),
     // Client-mode resolver
     resolveGrantManifest: (info: TokenInfo) => ctx.resolveGrantManifest(info, ctx.opts),

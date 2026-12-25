@@ -321,6 +321,7 @@ export async function runHybridSearch(args: NativeSearchArgs) {
         await runLexicalSearch({
           buildOwnerReadGrantForManifest,
           getOwnerSubjectId,
+          ...(args.ownerPerson && { ownerPerson: args.ownerPerson }),
           searchScope,
           ...(opts === undefined ? {} : { opts }),
           req: buildSubRequest(req, params),

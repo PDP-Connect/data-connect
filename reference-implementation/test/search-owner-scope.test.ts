@@ -14,6 +14,7 @@ import test from "node:test";
 
 import { exec } from "../lib/db.ts";
 import { issueOwnerToken } from "../server/auth.ts";
+import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { SEARCH_SCOPE_HEADER } from "../server/owner-search-scope.ts";
 import { postgresQuery } from "../server/postgres-storage.ts";
@@ -196,6 +197,21 @@ test("a search limited to a part of the data finds what the first page of a sear
       }
     });
   }
+
+  await t.test("on SQLite, the owner's search of everything reads the matches together", { skip: Boolean(configuredPostgresTestUrl) }, async (sub) => {
+    let matches = 0;
+    const statement = Object.getPrototypeOf(getDb().prepare("SELECT 1")) as { iterate: (...args: unknown[]) => unknown };
+    const original = statement.iterate;
+    sub.mock.method(statement, "iterate", function count(this: { source: string }, ...args: unknown[]) {
+      matches += /\blexical_search_index\b[\s\S]*\bMATCH\b/.test(this.source) ? 1 : 0;
+      return original.apply(this, args);
+    });
+    for (const path of ["search", "search/hybrid"] as const) {
+      matches = 0;
+      assert.equal((await search(path, null)).status, 200);
+      assert.equal(matches, 2, `${path}: one statement ranks the matches of ${SOURCES} sources and one reads the best`);
+    }
+  });
 
   await t.test("the count and the cursor belong to the narrowed question", async () => {
     const scope = { connections: [late, later], streams: ["posts"] };
