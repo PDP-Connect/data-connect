@@ -23,6 +23,7 @@ import { drainConnectorInstanceIndexWork, ingestRecord } from "../server/records
 import { CONSOLE_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { configureSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
+import { closeTestServer } from "./helpers/close-test-server.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -108,13 +109,7 @@ test("a search limited to a part of the data finds what the first page of a sear
     rsPort: 0,
   });
   t.after(async () => {
-    server.schedulerManager?.stop?.();
-    server.abortStartupBackfill?.("search scope test is over");
-    for (const http of [server.asServer, server.rsServer] as unknown as import("node:http").Server[]) {
-      http.closeAllConnections();
-      http.close();
-    }
-    await server.startupBackfillDone;
+    await closeTestServer(server);
     configureSemanticBackend(null);
   });
 
