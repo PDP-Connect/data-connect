@@ -17,7 +17,9 @@ await rm(distDir, { force: true, recursive: true });
 // misses the .cmd shim npm writes for bin entries (no shell means no PATHEXT
 // resolution), so this failed with ENOENT on every Windows build of a
 // consumer package that vendors this script.
-await execFileAsync("npx", ["--no-install", "tsc", "--project", "tsconfig.build.json"], {
+// `npm run` and `pnpm run` put tsc on the PATH. Not npx: on Windows it quotes the
+// name, and pnpm's starter then looks in the wrong folder (npm/cli#10344).
+await execFileAsync("tsc", ["--project", "tsconfig.build.json"], {
   cwd: packageRoot,
   shell: platform === "win32",
 });
