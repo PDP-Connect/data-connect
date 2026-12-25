@@ -137,7 +137,7 @@ export const importantViewScenes = [
       steam("a", steamRun(2)),
       { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], review: true } },
     ],
-    pages: [{ path: "/consent?request_uri={request:r}", name: "server-review", expect: "This request cannot be changed here." }],
+    pages: [{ path: "/consent?request_uri={request:r}", name: "server-review", expect: "Allow all of this, or don’t allow it." }],
   }),
   defineScene({
     id: "approval-review-expired",

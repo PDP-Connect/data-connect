@@ -63,6 +63,21 @@ export function pausedScheduleReason(source: RefConnectorSummary, deviceName?: s
   return null;
 }
 
+/**
+ * Why the server refuses a schedule change for this source, when trying again cannot help: it changes the schedule of
+ * an active source only, and never turns on one that needs the person there. Null when none of these is the cause.
+ */
+export function scheduleRefusalReason(source: RefConnectorSummary, name: string, turnsOn: boolean): string | null {
+  if (source.status === "draft") return `${name} is not set up yet. Finish setting it up, then choose how often it syncs.`;
+  if (source.status === "revoked") return `${name} is disconnected. Set it up again, then choose how often it syncs.`;
+  if (source.status === "paused") return `${name} is paused. Resume it on its own page, then choose how often it syncs.`;
+  const policy = source.refresh_policy;
+  if (turnsOn && (policy?.recommended_mode === "paused" || policy?.background_safe === false || (policy?.recommended_mode === "manual" && policy.background_safe !== true))) {
+    return `${name} may need you to be there, so it can’t sync on its own. Use Sync now when you want new records.`;
+  }
+  return null;
+}
+
 /** The data sources Schedules lists and counts. An archived entry keeps records from a removed data source and has no schedule. */
 export function scheduledSources(summaries: readonly RefConnectorSummary[]): RefConnectorSummary[] {
   return summaries.filter((source) => countsAsConnectedSource(source));

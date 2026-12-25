@@ -465,6 +465,29 @@ export const SPINE_HOME_READ_INDEXES = [
   },
 ] as const satisfies readonly ReadPathIndex[];
 
+/**
+ * The run starts that each start of the server looks through for runs the last one left open (lib/controller-boot.ts).
+ * Without it that query reads the whole history. Its text is the same with or without the index.
+ */
+export const RUN_STARTED_INDEXES = [
+  {
+    name: "idx_pg_spine_events_run_started",
+    table: "spine_events",
+    columns: "event_seq",
+    where: "event_type = 'run.started'",
+  },
+] as const satisfies readonly ReadPathIndex[];
+
+/** The starts of the server: each start looks up the last one before it listens (lib/controller-boot.ts). */
+export const BOOTED_EVENT_INDEXES = [
+  {
+    name: "idx_pg_spine_events_booted",
+    table: "spine_events",
+    columns: "event_seq",
+    where: "event_type = 'controller.booted'",
+  },
+] as const satisfies readonly ReadPathIndex[];
+
 /** The index the PostgreSQL Explore reads order by when they place a record by event time, else first-copy time. */
 export const PLACEMENT_TIME_INDEX_NAME = "idx_pg_records_placement_time";
 
@@ -522,6 +545,8 @@ export const RECORDS_KEY_ORDER_INDEXES = [
 const READ_PATH_INDEXES: readonly ReadPathIndex[] = [
   ...RUN_HISTORY_INSTANCE_INDEXES,
   ...SPINE_HOME_READ_INDEXES,
+  ...RUN_STARTED_INDEXES,
+  ...BOOTED_EVENT_INDEXES,
   ...RECORDS_LIST_ORDER_INDEXES,
   ...RECORDS_KEY_ORDER_INDEXES,
   ...EXPLORE_PLACEMENT_READ_INDEXES,
@@ -824,6 +849,14 @@ export function isPostgresStorageBackend() {
 /** Test seam: a fake pool lets a test drive `withPostgresTransaction` without a database. Pass null to undo. */
 export function __setPostgresPoolForTest(fake: PgPool | null): void {
   pool = fake;
+}
+
+/** For background work that needs a connection of its own, outside the pools. */
+export function getPostgresDatabaseUrl(): string {
+  if (!activeDatabaseUrl) {
+    throw new Error("Postgres storage has not been initialized.");
+  }
+  return activeDatabaseUrl;
 }
 
 export function getPostgresPool(): PgPool {
@@ -3258,6 +3291,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_notice_link_id TEXT;
       ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_device_hash TEXT;
       ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_origin TEXT;
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS known_browser_revision BIGINT NOT NULL DEFAULT 0;
 
       CREATE TABLE IF NOT EXISTS people_install_state (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),

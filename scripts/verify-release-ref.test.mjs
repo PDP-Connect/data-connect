@@ -8,6 +8,7 @@ describe("release ref identity", () => {
     configVersion: "1.2.3",
     headSha: "abc123",
     releaseTag: "v1.2.3",
+    shownVersion: "1.2.3",
     tagSha: "abc123",
   }
 
@@ -25,5 +26,11 @@ describe("release ref identity", () => {
     expect(() =>
       assertReleaseIdentity({ ...valid, configVersion: "1.2.2" })
     ).toThrow("does not match")
+  })
+
+  it("rejects a release tag that differs from the version Settings shows", () => {
+    expect(() =>
+      assertReleaseIdentity({ ...valid, shownVersion: "1.2.2" })
+    ).toThrow("shown in Settings")
   })
 })

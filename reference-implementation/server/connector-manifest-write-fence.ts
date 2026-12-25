@@ -143,6 +143,27 @@ export async function assertConnectorManifestStreamSubsetWithClient(
   );
 }
 
+/**
+ * The same comparison without the publication lock, for a pass that asks whether
+ * it is still worth going on. It never waits for a publication and holds none up.
+ * It fences no write: writes and the end of a pass use `assertConnectorManifestStreamSubsetWithClient`.
+ */
+export async function assertConnectorManifestStreamSubsetNow(
+  connectorId: string,
+  expectedManifest: Record<string, unknown>
+): Promise<void> {
+  if (!isPostgresStorageBackend()) {
+    assertConnectorManifestStreamSubsetSync(connectorId, expectedManifest);
+    return;
+  }
+  const { rows } = await postgresQuery<{ activated: boolean; manifest: unknown }>(
+    `SELECT (SELECT manifest FROM connectors WHERE connector_id=$1) AS manifest,
+            EXISTS (SELECT 1 FROM connector_activations WHERE connector_id=$1) AS activated`,
+    [connectorId]
+  );
+  assertCurrentManifestStreamSubset(connectorId, expectedManifest, rows[0]?.manifest, rows[0]?.activated === true);
+}
+
 export function assertConnectorManifestStreamSubsetSync(
   connectorId: string,
   expectedManifest: Record<string, unknown>

@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawnSync } from "node:child_process"
-import { readFileSync } from "node:fs"
 import { isMainModule } from "./is-main-module.js"
+import { readProductVersions } from "./product-version.mjs"
 
 function fail(message) {
   throw new Error(message)
@@ -14,6 +14,7 @@ export function assertReleaseIdentity({
   configVersion,
   headSha,
   releaseTag,
+  shownVersion,
   tagSha,
 }) {
   if (!/^v\d+\.\d+\.\d+$/.test(releaseTag)) {
@@ -27,6 +28,11 @@ export function assertReleaseIdentity({
   if (configVersion !== releaseTag.slice(1)) {
     fail(
       `tauri.conf.json version ${configVersion} does not match ${releaseTag}`
+    )
+  }
+  if (shownVersion !== releaseTag.slice(1)) {
+    fail(
+      `The version shown in Settings, ${shownVersion}, does not match ${releaseTag}`
     )
   }
 }
@@ -44,9 +50,8 @@ function main(argv) {
     fail("Usage: --release-tag <vX.Y.Z>")
   }
   const releaseTag = argv[1]
-  const config = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"))
   assertReleaseIdentity({
-    configVersion: config.version,
+    ...readProductVersions(),
     headSha: git(["rev-parse", "HEAD^{commit}"]),
     releaseTag,
     tagSha: git(["rev-parse", `${releaseTag}^{commit}`]),

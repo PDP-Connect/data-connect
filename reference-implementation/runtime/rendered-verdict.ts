@@ -205,6 +205,7 @@ export type ActionRemediationKind = "local_collector_recovery";
 
 export type ActionRemediationCause =
   | "dead_letter_backlog"
+  | "run_ended_without_records"
   | "stale_heartbeat"
   | "stale_pending"
   | "state_read_failed"
@@ -1554,6 +1555,8 @@ function isMinorityDeadLetterStall(snapshot: ConnectionHealthSnapshot): boolean 
 
 /** Stalled-outbox reasons that describe a collector that cannot run at all. */
 const NON_DEAD_LETTER_STALL_REASONS: ReadonlySet<string> = new Set([
+  CONNECTION_CONDITION_REASONS.LOCAL_EXPORTER_RUN_ENDED_WITHOUT_RECORDS,
+  CONNECTION_CONDITION_REASONS.OUTBOX_RUN_ENDED_WITHOUT_RECORDS,
   CONNECTION_CONDITION_REASONS.LOCAL_EXPORTER_STATE_READ_FAILED,
   CONNECTION_CONDITION_REASONS.OUTBOX_STATE_READ_FAILED,
   CONNECTION_CONDITION_REASONS.LOCAL_EXPORTER_STALE_PENDING,
@@ -1656,6 +1659,7 @@ const LOCAL_COLLECTOR_RECOVER_COMMAND =
 const LOCAL_COLLECTOR_RECOVER_APPLY_COMMAND =
   "npx -y @pdpp/local-collector recover --source-instance-id <source-instance-id> --apply";
 const LOCAL_COLLECTOR_DOCTOR_COMMAND = "npx -y @pdpp/local-collector doctor --source-instance-id <source-instance-id>";
+const LOCAL_COLLECTOR_RUN_COMMAND = "npx -y @pdpp/local-collector run --connection-id <source-instance-id>";
 const LOCAL_COLLECTOR_REMEDIATION_TARGET: ActionRemediationTarget = {
   identity_source: "source_instance_bindings",
   kind: "local_device",
@@ -1674,6 +1678,14 @@ function localCollectorRecoverApplyCommand(): ActionRemediationCommand {
     command_template: LOCAL_COLLECTOR_RECOVER_APPLY_COMMAND,
     kind: "local_collector_recover_apply",
     label: "Catch up and run DataConnect on that computer",
+  };
+}
+
+function localCollectorRunCommand(): ActionRemediationCommand {
+  return {
+    command_template: LOCAL_COLLECTOR_RUN_COMMAND,
+    kind: "local_collector_run",
+    label: "Run DataConnect on that computer",
   };
 }
 
@@ -1762,6 +1774,12 @@ function stalledOutboxCause(snapshot: ConnectionHealthSnapshot): ActionRemediati
     return "transient_upload_failure";
   }
   if (
+    reasons.has(CONNECTION_CONDITION_REASONS.LOCAL_EXPORTER_RUN_ENDED_WITHOUT_RECORDS) ||
+    reasons.has(CONNECTION_CONDITION_REASONS.OUTBOX_RUN_ENDED_WITHOUT_RECORDS)
+  ) {
+    return "run_ended_without_records";
+  }
+  if (
     reasons.has(CONNECTION_CONDITION_REASONS.LOCAL_EXPORTER_STATE_READ_FAILED) ||
     reasons.has(CONNECTION_CONDITION_REASONS.OUTBOX_STATE_READ_FAILED)
   ) {
@@ -1785,6 +1803,17 @@ function stalledOutboxCause(snapshot: ConnectionHealthSnapshot): ActionRemediati
 function stalledOutboxRemediation(snapshot: ConnectionHealthSnapshot): ActionRemediation {
   const cause = stalledOutboxCause(snapshot);
   switch (cause) {
+    case "run_ended_without_records":
+      return {
+        cause,
+        // Not `recover`: only the run's own failure note waits, so there is nothing to recover.
+        commands: [localCollectorRunCommand()],
+        kind: "local_collector_recovery",
+        label: "Run DataConnect on that computer again",
+        summary:
+          "The last run of DataConnect on that computer stopped before it read anything new. Run it there again to see the reason.",
+        target: LOCAL_COLLECTOR_REMEDIATION_TARGET,
+      };
     case "state_read_failed":
       return {
         cause,

@@ -15,6 +15,7 @@
  * owner bearer is minted and held server-side (`deps.getOwnerToken`); the
  * browser holds only its session cookie.
  */
+import { ORDINARY_BODY_MAX_BYTES, readBodyWithin } from "../../request-body.ts";
 import { scopeToOwnerReads } from "./owner-rs-client.ts";
 
 /** The read tools of the public `/mcp`. Anything else is refused here too. */
@@ -155,7 +156,12 @@ async function respond(request: Request, deps: ConsoleMcpDeps, trace: Trace): Pr
     return json(401, { code: "authentication_error", message: "Sign in to DataConnect to use Chat." }, trace);
   }
 
-  const text = await request.text();
+  const body = await readBodyWithin(request, ORDINARY_BODY_MAX_BYTES);
+  if (body instanceof Response) {
+    trace.errorClass = "request_too_large";
+    return body;
+  }
+  const text = new TextDecoder().decode(body);
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);

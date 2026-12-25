@@ -2,14 +2,26 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import {
   nextVersion,
   desktopBase,
   setBuildVersion,
 } from "./desktop-release.mjs"
+import {
+  PRODUCT_IDENTITY,
+  TAURI_CONFIG,
+  readProductVersions,
+} from "./product-version.mjs"
 
 for (const [message, expected] of [
   ["fix: repair launch", "1.2.4"],
@@ -102,10 +114,20 @@ test("baseline uses semantic order and refuses missing installers", () => {
     /No reachable/
   )
 })
+test("the version Settings shows is the desktop app's version", () => {
+  const { configVersion, shownVersion } = readProductVersions(join(import.meta.dirname, ".."))
+  assert.equal(shownVersion, configVersion)
+})
 test("materializes the tag version without altering other Tauri settings", t => {
   const dir = mkdtempSync(join(tmpdir(), "desktop-version-"))
   t.after(() => rmSync(dir, { recursive: true }))
-  const path = join(dir, "tauri.conf.json")
+  const path = join(dir, TAURI_CONFIG)
+  const identityPath = join(dir, PRODUCT_IDENTITY)
+  mkdirSync(dirname(path), { recursive: true })
+  mkdirSync(dirname(identityPath), { recursive: true })
+  const identity = readFileSync(join(import.meta.dirname, "..", PRODUCT_IDENTITY), "utf8")
+  const { shownVersion } = readProductVersions(join(import.meta.dirname, ".."))
+  writeFileSync(identityPath, identity)
   writeFileSync(
     path,
     JSON.stringify({
@@ -114,19 +136,24 @@ test("materializes the tag version without altering other Tauri settings", t => 
       bundle: { active: true },
     })
   )
-  setBuildVersion("v1.3.0", path)
+  setBuildVersion("v1.3.0", dir)
   assert.deepEqual(JSON.parse(readFileSync(path)), {
     version: "1.3.0",
     productName: "DataConnect",
     bundle: { active: true },
   })
-  assert.throws(() => setBuildVersion("npm-v1.3.0", path))
+  assert.equal(
+    readFileSync(identityPath, "utf8"),
+    identity.replace(`"${shownVersion}"`, '"1.3.0"'),
+    "Settings shows the released version"
+  )
+  assert.deepEqual(readProductVersions(dir), { configVersion: "1.3.0", shownVersion: "1.3.0" })
+  assert.throws(() => setBuildVersion("npm-v1.3.0", dir))
 })
 
 // Exercise the actual coordinator CLI with fake git/gh executables. These tests
 // cannot contact GitHub or create real tags, and assert the intended API writes.
 import { spawnSync } from "node:child_process"
-import { chmodSync, mkdirSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
 function prepareFixture(t, overrides = {}, command = ["prepare"]) {

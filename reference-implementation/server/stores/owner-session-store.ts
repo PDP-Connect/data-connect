@@ -8,7 +8,7 @@ import {
   lockOwnerPasswordVerifierRevision,
   ownerPasswordVerifierRevision,
 } from "./owner-password-verifier-store.ts";
-import { activePersonWhere } from "./people-store.ts";
+import { activePersonWhere, forPostgres } from "./people-store.ts";
 import type { OwnerBearerSummary, OwnerSessionRecord, OwnerSessionStore } from "../owner-session.ts";
 import { CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_KEY_LABEL } from "../reference-local-defaults.ts";
 import { zoneStoredUtcTimestamp } from "../utc-timestamp.ts";
@@ -155,6 +155,35 @@ export async function isCurrentConsoleBearer(
   return rows.some(row => effectiveBearerExpiry(row) > now && publicBearerId(row.token_id) === publicId);
 }
 
+interface Statement {
+  readonly params: readonly unknown[];
+  readonly sql: string;
+}
+
+/** Runs the statements in order in one transaction, and returns how many rows the last one changed. */
+async function runTogether(statements: readonly Statement[]): Promise<number> {
+  let changed = 0;
+  if (isPostgresStorageBackend()) {
+    return await withPostgresTransaction(async (client) => {
+      for (const { params, sql } of statements) changed = (await client.query(forPostgres(sql), [...params])).rowCount ?? 0;
+      return changed;
+    });
+  }
+  return getDb()
+    .transaction(() => {
+      for (const { params, sql } of statements) changed = getDb().prepare(sql).run(...params).changes;
+      return changed;
+    })
+    .immediate();
+}
+
+/**
+ * Ends the marks of all a person's known browsers. It goes with every sign-out of a device from their account: a browser
+ * that stays signed in gets a new mark when it is next used. It comes before the sessions, because `createSession`
+ * locks the person's row first too.
+ */
+const END_BROWSER_MARKS = "UPDATE people SET known_browser_revision = known_browser_revision + 1 WHERE subject_id = ?";
+
 function createDatabaseOwnerSessionStore(): OwnerSessionStore {
   return {
     async createSession(record, expectedCredentialRevision, providerProof): Promise<boolean> {
@@ -291,39 +320,38 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
       return rows.map(toSessionRecord);
     },
     async revokeOtherSessions(subjectId, keepIdHash, nowSeconds): Promise<void> {
-      if (isPostgresStorageBackend()) {
-        await postgresQuery(
-          "UPDATE owner_sessions SET revoked_at = $1 WHERE subject_id = $2 AND id_hash <> $3 AND revoked_at IS NULL",
-          [nowSeconds, subjectId, keepIdHash]
-        );
-      } else {
-        getDb()
-          .prepare("UPDATE owner_sessions SET revoked_at = ? WHERE subject_id = ? AND id_hash <> ? AND revoked_at IS NULL")
-          .run(nowSeconds, subjectId, keepIdHash);
-      }
+      await runTogether([
+        { sql: END_BROWSER_MARKS, params: [subjectId] },
+        {
+          sql: "UPDATE owner_sessions SET revoked_at = ? WHERE subject_id = ? AND id_hash <> ? AND revoked_at IS NULL",
+          params: [nowSeconds, subjectId, keepIdHash],
+        },
+      ]);
     },
     async revokeAllSessions(subjectId, nowSeconds): Promise<void> {
-      if (isPostgresStorageBackend()) {
-        await postgresQuery("UPDATE owner_sessions SET revoked_at = $1 WHERE subject_id = $2 AND revoked_at IS NULL", [
-          nowSeconds,
-          subjectId,
-        ]);
-      } else {
-        getDb().prepare("UPDATE owner_sessions SET revoked_at = ? WHERE subject_id = ? AND revoked_at IS NULL").run(nowSeconds, subjectId);
-      }
+      await runTogether([
+        { sql: END_BROWSER_MARKS, params: [subjectId] },
+        { sql: "UPDATE owner_sessions SET revoked_at = ? WHERE subject_id = ? AND revoked_at IS NULL", params: [nowSeconds, subjectId] },
+      ]);
     },
     async revokeByPublicId(subjectId, publicId, nowSeconds): Promise<boolean> {
-      const row = isPostgresStorageBackend()
-        ? (await postgresQuery<{ id_hash: string }>(
-            "SELECT id_hash FROM owner_sessions WHERE subject_id = $1 AND session_id = $2 AND revoked_at IS NULL",
-            [subjectId, publicId]
-          )).rows[0]
-        : getDb()
-            .prepare("SELECT id_hash FROM owner_sessions WHERE subject_id = ? AND session_id = ? AND revoked_at IS NULL")
-            .get<{ id_hash: string }>(subjectId, publicId);
-      if (!row) return false;
-      await this.revokeSession(row.id_hash, nowSeconds);
-      return true;
+      const ended = await runTogether([
+        // Two sign-outs of one session take turns, so the second finds it ended. SQLite has one writer at a time.
+        ...(isPostgresStorageBackend()
+          ? [{ sql: "SELECT 1 FROM people WHERE subject_id = ? FOR NO KEY UPDATE", params: [subjectId] }]
+          : []),
+        // A session that has already ended changes nothing.
+        {
+          sql: `${END_BROWSER_MARKS} AND EXISTS (
+            SELECT 1 FROM owner_sessions WHERE subject_id = ? AND session_id = ? AND revoked_at IS NULL)`,
+          params: [subjectId, subjectId, publicId],
+        },
+        {
+          sql: "UPDATE owner_sessions SET revoked_at = ? WHERE subject_id = ? AND session_id = ? AND revoked_at IS NULL",
+          params: [nowSeconds, subjectId, publicId],
+        },
+      ]);
+      return ended > 0;
     },
     async listOwnerBearers(
       subjectId,

@@ -25,6 +25,7 @@
  * Usage (network required):
  *
  *   pnpm --dir packages/local-collector run pin:collection-profiles
+ *   pnpm --dir packages/local-collector run check:collection-profiles  # report only
  *
  * Re-running it moves every pin to the catalog's latest release. Review the
  * diff as a connector upgrade.
@@ -40,6 +41,8 @@ import {
   fetchResolvedArtifact,
 } from "@opendatalabs/data-connectors-tools/installer-core";
 
+import { runCollectionProfileCheck, type PublishedProfile } from "./check-collection-profile-pins.ts";
+import { COLLECTION_PROFILE_PINS } from "../src/generated/collection-profile-pins.generated.ts";
 import { LOCAL_COLLECTOR_DEFINITIONS } from "../src/generated/collector-definitions.generated.ts";
 import {
   COLLECTION_PROFILE_ENTRYPOINT,
@@ -59,20 +62,30 @@ const REFERENCE_PROFILE_DIR = path.resolve(
   "local-collector-profiles"
 );
 
-interface CatalogConnector {
-  readonly connector_key: string;
-  readonly latest?: { readonly digest: string; readonly version: string };
-}
-
 interface ResolvedArtifact {
   readonly manifestBuffer: Buffer;
   readonly checksums: { readonly manifest: string; readonly entrypoint: string };
   readonly oci: { readonly digest: string };
 }
 
+async function readCatalogue(): Promise<readonly PublishedProfile[]> {
+  const result = (await fetchCatalog({})) as { catalog: { connectors: readonly PublishedProfile[] } };
+  return result.catalog.connectors;
+}
+
 async function main(): Promise<void> {
-  const catalogResult = (await fetchCatalog({})) as { catalog: { connectors: readonly CatalogConnector[] } };
-  const catalog = new Map(catalogResult.catalog.connectors.map((entry) => [entry.connector_key, entry]));
+  if (process.argv.includes("--check")) {
+    process.exitCode = await runCollectionProfileCheck(
+      LOCAL_COLLECTOR_DEFINITIONS.map(({ connector_id }) => connector_id),
+      COLLECTION_PROFILE_PINS,
+      readCatalogue,
+      (line) => process.stdout.write(`${line}\n`),
+      (line) => process.stderr.write(`${line}\n`)
+    );
+    return;
+  }
+  const connectors = await readCatalogue();
+  const catalog = new Map(connectors.map((entry) => [entry.connector_key, entry]));
 
   const pins: CollectionProfilePin[] = [];
   const profiles = new Map<string, Buffer>();

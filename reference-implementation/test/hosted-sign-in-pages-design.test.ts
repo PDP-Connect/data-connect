@@ -116,8 +116,8 @@ test("sign-in, forgot password and approval share one look", async () => {
     const recoverHtml = await recover.text();
     assertSharedLook(recoverHtml, "forgot password");
     assert.ok(recoverHtml.includes(`<p class="pdpp-body-lg">${FORGOT_PASSWORD_WORDS.stillSignedIn}</p>`), "forgot password: its lede");
-    // This server's password comes from its environment, so the page offers no recovery code form, only the way
-    // that works (people-sign-in and owner-recovery tests cover the form).
+    // This server's password comes from its environment, so the page says where it is changed (environment-owner-way-in
+    // covers the one-time code).
     assert.ok(recoverHtml.includes(`<p class="pdpp-body">${FORGOT_PASSWORD_WORDS.environment}</p>`), "forgot password: the way back in");
 
     const cookie = await ownerCookie(asUrl);

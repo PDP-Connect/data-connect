@@ -21,6 +21,13 @@ test("the erase choice with the exact name may go ahead", () => {
   assert.equal(deleteRefusal({ choice: ERASE_CHOICE, typedName: "Steam", resolvedName: "Steam" }), null);
 });
 
+test("a form that said there is nothing to erase needs no name, but still a source and the erase choice", () => {
+  const input = { choice: ERASE_CHOICE, nothingToErase: true, resolvedName: "Steam", typedName: "" };
+  assert.equal(deleteRefusal(input), null);
+  assert.match(deleteRefusal({ ...input, resolvedName: null }) ?? "", /Nothing was erased/);
+  assert.match(deleteRefusal({ ...input, choice: "keep" }) ?? "", /Nothing was erased/);
+});
+
 test("the delete action asks the guard before it erases, with the name the server resolves", async () => {
   const src = await readFile(fileURLToPath(new URL("../sources/[connector]/actions.ts", import.meta.url)), "utf8");
   const action = src.slice(src.indexOf("export async function deleteConnectionAction"));

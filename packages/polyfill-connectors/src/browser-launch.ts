@@ -29,7 +29,7 @@
 
 import { existsSync, mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import type { Browser, BrowserContext, chromium } from "playwright";
 import { removeChromiumSingletonResidue, withProfileLockMutex } from "./profile-lock.ts";
@@ -671,6 +671,15 @@ function redactCdpUrl(rawUrl: string): string {
   }
 }
 
+/** A test, or a connector started by one, must not open the browser sign-ins of the person running it. */
+export function defaultProfileRoot(): string {
+  const inTest = process.env.NODE_TEST_CONTEXT !== undefined || process.env.PDPP_TEST_PROCESS === "1";
+  if (inTest && homedir() === userInfo().homedir) {
+    throw new Error("This test would use the browser sign-ins of the person running it. Set HOME, or PDPP_BROWSER_PROFILE_ROOT, to a scratch folder for this test.");
+  }
+  return join(homedir(), ".pdpp", "profiles");
+}
+
 /**
  * Launch an isolated per-connection browser context with its own profile dir.
  * The connector runtime scopes the profile name with the stable connector
@@ -697,7 +706,7 @@ export async function acquireIsolatedBrowser({
     );
   }
   const effectiveHeadless = resolveDeploymentBrowserHeadless(headless);
-  const profileRoot = process.env.PDPP_BROWSER_PROFILE_ROOT?.trim() || join(homedir(), ".pdpp", "profiles");
+  const profileRoot = process.env.PDPP_BROWSER_PROFILE_ROOT?.trim() || defaultProfileRoot();
   const isolatedDir = join(profileRoot, profileName);
   if (!existsSync(isolatedDir)) {
     mkdirSync(isolatedDir, { recursive: true, mode: 0o700 });

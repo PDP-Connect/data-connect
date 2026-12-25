@@ -88,6 +88,27 @@ test("single-instance stalled causes map correctly", () => {
   });
 });
 
+test("a device whose last run read nothing is not read as records that could not be sent", () => {
+  const row = (over: Partial<HeartbeatRow> = {}) =>
+    hbRow({
+      lastError: { kind: "run_ended_without_records" },
+      lastHeartbeatStatus: "blocked",
+      outboxDiagnostics: { backlog_open: 1, dead_letter: 0 },
+      // The failure note itself is the one waiting row.
+      recordsPending: 1,
+      ...over,
+    });
+  const cause = (r: HeartbeatRow) => projectConnectorOutboxAxisFromHeartbeats([r], { nowIso: NOW }).cause;
+  assert.equal(cause(row()), "run_ended_without_records");
+  assert.equal(cause(row({ lastHeartbeatAt: STALE })), "run_ended_without_records", "still true once the check-in is old");
+  assert.equal(cause(row({ outboxDiagnostics: { backlog_open: 1, dead_letter: 2 } })), "dead_letter_backlog");
+  assert.equal(
+    projectConnectorOutboxAxisFromHeartbeats([row({ lastHeartbeatStatus: "starting" })], { nowIso: NOW }).axis,
+    "active",
+    "a new run replaces the old failure"
+  );
+});
+
 // --------------------------------------------------------------------------
 // Cause rank tie-break — comparator wins regardless of instance order
 // --------------------------------------------------------------------------

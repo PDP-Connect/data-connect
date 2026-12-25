@@ -88,6 +88,7 @@ test("server file errors explain the reason and a successful check shows plain f
   const root = createRoot(container);
   const original = globalThis.XMLHttpRequest;
   let code: string | null = "import_file_unsupported";
+  let contentsChecked = true;
   Object.assign(globalThis, {
     XMLHttpRequest: class {
       upload = {};
@@ -103,12 +104,12 @@ test("server file errors explain the reason and a successful check shows plain f
           : {
             next_step: { kind: "confirm_import" },
             uploaded_file_name: file.name,
-            validation: {
+            validation: contentsChecked ? {
               date_range: { start: "2026-11-24T14:00:00Z" },
               detected_format: "strava_account_export_csv",
               estimated_records: 2,
               status: "valid",
-            },
+            } : null,
           });
         this.onload?.();
       }
@@ -177,6 +178,7 @@ test("server file errors explain the reason and a successful check shows plain f
     const result = container.querySelector('[data-testid="manual-upload-preview"]')?.textContent ?? "";
     assert.ok(result.includes(replacementName));
     assert.ok(result.includes("Strava account export"));
+    assert.ok(result.includes("Ready to import"));
     assert.ok(!result.includes("Activity CSV"));
     assert.ok(result.includes("2 records"));
     assert.doesNotMatch(result, INTERNAL_FILE_CHECK_TEXT);
@@ -187,6 +189,22 @@ test("server file errors explain the reason and a successful check shows plain f
       await Promise.resolve(input.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
     });
     assert.equal(container.querySelector('[data-testid="manual-upload-preview"]'), null);
+
+    // This server has no check of the data source's own, so nothing has read the contents.
+    contentsChecked = false;
+    const checkUnread = container.querySelector<HTMLButtonElement>('button[value="preview"]');
+    assert.ok(checkUnread);
+    await act(async () => {
+      checkUnread.form?.dispatchEvent(new dom.window.SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: checkUnread }));
+      await Promise.resolve();
+    });
+    const unread = container.querySelector('[data-testid="manual-upload-preview"]')?.textContent ?? "";
+    assert.ok(!unread.includes("Ready to import"));
+    assert.ok(unread.includes("Contents not checked"));
+    assert.ok(unread.includes("Expected: Strava account export. DataConnect reads what is in the file when you import it."));
+    await act(async () => {
+      await Promise.resolve(input.dispatchEvent(new dom.window.Event("change", { bubbles: true })));
+    });
 
     code = "import_file_empty";
     const checkEmpty = container.querySelector<HTMLButtonElement>('button[value="preview"]');

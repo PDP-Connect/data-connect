@@ -160,6 +160,7 @@ export const CONNECTION_CONDITION_REASONS = Object.freeze({
   LOCAL_EXPORTER_STALE_HEARTBEAT: "local_exporter_stale_heartbeat",
   LOCAL_EXPORTER_STALE_PENDING: "local_exporter_stale_pending",
   LOCAL_EXPORTER_STALLED: "local_exporter_stalled",
+  LOCAL_EXPORTER_RUN_ENDED_WITHOUT_RECORDS: "local_exporter_run_ended_without_records",
   LOCAL_EXPORTER_STATE_READ_FAILED: "local_exporter_state_read_failed",
   LOCAL_EXPORTER_TRANSIENT_UPLOAD_FAILURE: "local_exporter_transient_upload_failure",
   LOCAL_EXPORTER_UNKNOWN: "local_exporter_unknown",
@@ -173,6 +174,7 @@ export const CONNECTION_CONDITION_REASONS = Object.freeze({
   OUTBOX_STALE_HEARTBEAT: "outbox_stale_heartbeat",
   OUTBOX_STALE_PENDING: "outbox_stale_pending",
   OUTBOX_STALLED: "outbox_stalled",
+  OUTBOX_RUN_ENDED_WITHOUT_RECORDS: "outbox_run_ended_without_records",
   OUTBOX_STATE_READ_FAILED: "outbox_state_read_failed",
   OUTBOX_TRANSIENT_UPLOAD_FAILURE: "outbox_transient_upload_failure",
   OUTBOX_UNKNOWN: "outbox_unknown",
@@ -400,12 +402,17 @@ export type OutboxAxis = "active" | "idle" | "stalled" | "unknown";
  *                            stale past the freshness threshold, so the
  *                            collector likely died mid-drain. Recovery is to
  *                            re-run the collector on the host.
+ *   - `run_ended_without_records`: the last run ended before the connector
+ *                            emitted a record, and only its failure note waits.
+ *                            There is nothing to upload or recover; the owner
+ *                            runs the collector again and reads the reason there.
  *
  * `null` is reserved for non-stalled axes (`idle`/`active`/`unknown`), which
  * never carry a stalled cause.
  */
 export type OutboxStalledCause =
   | "dead_letter_backlog"
+  | "run_ended_without_records"
   | "stale_heartbeat"
   | "stale_pending"
   | "state_read_failed"
@@ -2985,6 +2992,17 @@ function stalledCauseCopy(cause: OutboxStalledCause | null): StalledCauseCopy {
         remediationLabel: "Run DataConnect again on the computer that holds this data",
         severity: "error",
       };
+    case "run_ended_without_records":
+      return {
+        action: "clear_backlog",
+        backlogMessage: "The last run on that computer stopped before it read anything new. No records are waiting to be sent.",
+        backlogReason: CONDITION_REASON.OUTBOX_RUN_ENDED_WITHOUT_RECORDS,
+        exporterMessage:
+          "The last run of DataConnect on that computer stopped before it read anything new. Run it there again to see the reason.",
+        exporterReason: CONDITION_REASON.LOCAL_EXPORTER_RUN_ENDED_WITHOUT_RECORDS,
+        remediationLabel: "Run DataConnect again on the computer that holds this data",
+        severity: "error",
+      };
     case "dead_letter_backlog":
       return {
         action: "clear_backlog",
@@ -4212,6 +4230,8 @@ export interface HeartbeatOutboxEvidence {
   readonly oldestRetryingAt?: string | null;
   /** Pending durable work depth the device last reported. */
   readonly recordsPending: number | null;
+  /** The device reported that its last run ended with no record read and only the failure note waiting. */
+  readonly runEndedWithoutRecords?: boolean;
 }
 
 /**
@@ -4400,6 +4420,11 @@ function classifyBlockedHeartbeat(
       cause: deadLetterStalledCause(evidence.deadLetterCount ?? 0, evidence.deadLetterErrorClasses ?? null),
       unreliable: false,
     };
+  }
+  // The device said why it is blocked: its last run read nothing, and only the
+  // failure note waits. That stays true however old the check-in is.
+  if (evidence.runEndedWithoutRecords) {
+    return { axis: "stalled", cause: "run_ended_without_records", unreliable: false };
   }
   if (qualifiesForBoundedDebrisCarveOut(evidence, age)) {
     return { axis: "idle", cause: null, unreliable: false };

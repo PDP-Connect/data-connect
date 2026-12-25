@@ -17,7 +17,7 @@ The highest bump in the range wins. Merge commits are ignored unless their messa
 
 The coordinator reserves `vX.Y.Z` at the tested commit through the GitHub API and creates a draft release. It never changes an existing tag. Tag reservations are read from origin, so unrelated tags in a shared local checkout do not affect version selection. If a historical npm tag or abandoned draft already occupies the computed version, it advances the patch until it finds an unused version. A retry at the same SHA reuses its draft. Failed/cancelled drafts remain visible to maintainers; a later merge computes from the last published desktop release, so it includes changes from unfinished releases too.
 
-The coordinator calls `release.yml` as a reusable workflow. That workflow still owns the four desktop build legs, five installer uploads, DMG attestations, Core multi-platform build, secret scans and digest-preserving publication. Automatic builds set `src-tauri/tauri.conf.json` to the selected tag version in each checkout before verifying the tag/commit/version identity. This is a build-time change: `main` receives no bot commit. `Cargo.toml`'s `0.1.0` is the crate version and root `package.json` is a private workspace; neither is the desktop product version. Tauri reads the product version from `tauri.conf.json`.
+The coordinator calls `release.yml` as a reusable workflow. That workflow still owns the four desktop build legs, five installer uploads, DMG attestations, Core multi-platform build, secret scans and digest-preserving publication. Automatic builds set the selected tag version in each checkout, in `src-tauri/tauri.conf.json` and in the product identity that Settings shows (`scripts/product-version.mjs`), before verifying the tag/commit/version identity. This is a build-time change: `main` receives no bot commit. `Cargo.toml`'s `0.1.0` is the crate version and root `package.json` is a private workspace; neither is the desktop product version. Tauri reads the product version from `tauri.conf.json`.
 
 After desktop upload and Core publication/promotion succeed, the coordinator publishes the draft as a normal release with `--latest`. The Core image is `ghcr.io/pdp-connect/data-connect/core:<version>` for linux/amd64 and linux/arm64. Its existing serialized promoter moves `core:latest` only forward by SemVer. GitHub Latest and `core:latest` are separate pointers.
 
@@ -58,7 +58,7 @@ pnpm run release:versions
 pnpm run release:github --version <version> --check-version
 ```
 
-`release:github` requires a clean target branch (default `main`), bumps and commits `tauri.conf.json`, pushes it, and creates the release. Human-created releases still trigger `release.yml` through `release: created`. Unlike the automatic path, that manual command publishes the release before assets finish. Manual release and automatic release creation should not run concurrently; they can reserve the same version.
+`release:github` requires a clean target branch (default `main`), bumps and commits the version in both files, pushes them, and creates the release. Human-created releases still trigger `release.yml` through `release: created`. Unlike the automatic path, that manual command publishes the release before assets finish. Manual release and automatic release creation should not run concurrently; they can reserve the same version.
 
 The original desktop dispatch modes remain:
 

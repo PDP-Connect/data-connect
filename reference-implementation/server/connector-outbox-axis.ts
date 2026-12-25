@@ -92,6 +92,7 @@ function escalateOutboxAxisSeverity(
 const STALLED_CAUSE_RANK: Record<OutboxStalledCause, number> = {
   dead_letter_backlog: 4,
   stale_heartbeat: 1,
+  run_ended_without_records: 3,
   stale_pending: 2,
   state_read_failed: 3,
   transient_upload_failure: 0,
@@ -125,6 +126,7 @@ function accumulateOutboxAxisRow(acc: OutboxAxisAccumulator, row: HeartbeatRow, 
       lastHeartbeatStatus: normalizeHeartbeatStatusForAxis(row.lastHeartbeatStatus),
       oldestRetryingAt: row.outboxDiagnostics?.oldest_retrying_at ?? null,
       recordsPending: row.recordsPending,
+      runEndedWithoutRecords: heartbeatErrorKind(row.lastError) === "run_ended_without_records",
     },
     {
       nowIso,
@@ -186,6 +188,10 @@ export function projectConnectorOutboxAxisFromHeartbeats(
     return { axis: "idle", cause: null, hasEvidence: true, unreliable: acc.anyUnreliable };
   }
   return { axis: "unknown", cause: null, hasEvidence: acc.sawTrustedIdle, unreliable: acc.anyUnreliable };
+}
+
+function heartbeatErrorKind(value: unknown): unknown {
+  return value && typeof value === "object" ? (value as { kind?: unknown }).kind : undefined;
 }
 
 function deadLetterErrorClassesFromHeartbeat(value: unknown): { count: number; error_class: string }[] | null {

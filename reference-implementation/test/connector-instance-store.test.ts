@@ -851,6 +851,22 @@ async function runConformance({
     null,
     "no row was created by the rejected upsert — the tombstoned identity stays absent, not half-resurrected"
   );
+  // The deleted id stays deleted under any other binding too.
+  await assert.rejects(
+    () =>
+      driver.call("upsert", {
+        connectorId: "codex",
+        connectorInstanceId: codexOriginal.connectorInstanceId,
+        createdAt: LATER,
+        displayName: "Codex",
+        ownerSubjectId: "owner_6",
+        sourceBinding: { kind: "local_device", local_binding_name: "another-name" },
+        sourceKind: "local_device",
+        status: "active",
+        updatedAt: LATER,
+      }),
+    (err) => err instanceof ConnectorInstanceDeleteError && err.code === "connection_tombstoned"
+  );
 
   // Unaffected-sibling: a DIFFERENT binding (distinct local_binding_name) for
   // the SAME owner/connector succeeds normally and is untouched by the

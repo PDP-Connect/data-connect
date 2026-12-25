@@ -20,7 +20,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chdir } from "node:process";
@@ -85,6 +85,11 @@ function sourceSummary(path: string, sourceInstanceId: string): number {
     outbox.close();
   }
 }
+
+test("a test run keeps out of the home folder of the person running it", () => {
+  assert.notEqual(homedir(), userInfo().homedir, "Run these tests with `pnpm test`, which gives them an empty home folder.");
+  assert.ok(defaultCollectorStateRoot().startsWith(homedir()), defaultCollectorStateRoot());
+});
 
 test("platform state roots are independent of cwd and use the platform convention", () => {
   assert.equal(
