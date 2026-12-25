@@ -369,6 +369,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly connectorInstancesListDraftBrowserEnrollmentShells: SmallEnumerationQuery;
   readonly connectorInstancesMigrateLegacyBindingKey: MutationQuery;
   readonly connectorInstancesPromoteSetupBinding: MutationQuery;
+  readonly connectorInstancesReleaseTombstoneBinding: MutationQuery;
   readonly connectorInstancesUpdateDisplayName: MutationQuery;
   readonly connectorInstancesUpdateSourceBindingPatch: MutationQuery;
   readonly connectorInstancesUpdateStaticSecretBinding: MutationQuery;
