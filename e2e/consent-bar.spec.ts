@@ -26,13 +26,13 @@ for (const hosted of [false, true]) {
 
 				const allow = page.getByRole("button", { name: "Allow", exact: true });
 				const deny = page.getByRole("button", { name: "Don’t allow", exact: true });
-				const disclosure = hosted ? null : page.getByRole("button", { name: "What happens to data it has read", exact: true });
+				const disclosure = hosted ? null : page.getByRole("button", { name: "More about your data", exact: true });
 				const inputs = page.locator(fieldsSelector).filter({ visible: true });
-				const bar = page.locator(hosted ? ".hosted-ui-decision-actions" : ".rr-g-page__submit[data-sticky]");
+				const bar = page.locator(hosted ? ".hosted-ui-decision-actions" : '[data-picker-foot][data-bar="pinned"]');
 				await expect(allow).toBeVisible();
 				await expect(deny).toBeVisible();
 				if (!hosted) {
-					await page.getByRole("checkbox", { name: / · Account \d+$/ }).first().check();
+					await page.getByRole("checkbox", { name: / · Account \d+, / }).first().check();
 					await page.getByRole("checkbox", { name: "This is what I want to share." }).check();
 				}
 				await expect(allow).toBeEnabled();
@@ -132,12 +132,12 @@ for (const hosted of [false, true]) {
 					await check(`after focusing and scrolling control ${index + 1} into view`, await field.elementHandle(), false);
 				}
 				if (disclosure) {
-					const technical = page.locator("summary").filter({ hasText: /^Technical details$/ });
-					// The foot's one order (`approvalFoot`): Technical details end the list, then the bar's tick and buttons.
+					const technical = page.getByRole("button", { name: "Technical details", exact: true });
+					// Technical details end the page, then the foot's tick and its buttons, refusal first as they are drawn.
 					const lastChoice = await bar.evaluateHandle((barElement, fieldsSelector) => [...document.querySelectorAll(fieldsSelector)]
 						.filter((element) => element.checkVisibility() && !barElement.contains(element))
 						.at(-1)!, fieldsSelector);
-					const landmarks = [lastChoice, await technical.elementHandle(), await inputs.last().elementHandle(), ...decisionButtons];
+					const landmarks = [lastChoice, await technical.elementHandle(), await inputs.last().elementHandle(), decisionButtons[1], decisionButtons[0]];
 					const order: number[] = [];
 					const tabBudget = await page.locator("a,button,input,select,textarea,summary,[tabindex]").count();
 					await inputs.first().focus();
@@ -147,7 +147,7 @@ for (const hosted of [false, true]) {
 						if (landmark !== -1) order.push(landmark);
 						if (landmark === landmarks.length - 1) break;
 					}
-					expect.soft(order, "tab order: last choice, Technical details, the tick, Allow, Don’t allow").toEqual([0, 1, 2, 3, 4]);
+					expect.soft(order, "tab order: last choice, Technical details, the tick, Don’t allow, Allow").toEqual([0, 1, 2, 3, 4]);
 				}
 			});
 		}

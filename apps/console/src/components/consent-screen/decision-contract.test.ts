@@ -6,7 +6,7 @@ import test from "node:test";
 import ts from "typescript";
 import before from "./decision-before.json" with { type: "json" };
 import { buildConsentDemoModel } from "./consent-screen-demo.ts";
-const source = readFileSync(new URL("./consent-screen-client.tsx", import.meta.url), "utf8");
+const source = readFileSync(new URL("./consent-picker.tsx", import.meta.url), "utf8");
 const chosenSources = source.slice(source.indexOf("  const chosenSources ="), source.indexOf("\n  const query ="));
 const after = source.slice(source.indexOf("  function buildDecision()"), source.indexOf("\n  async function submit"));
 function run(

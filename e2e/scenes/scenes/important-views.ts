@@ -38,7 +38,7 @@ export const importantViewScenes = [
     title: "An app asks the owner to choose from one data source, with nothing selected",
     steps: [steam("a", steamRun(2)), { picker: { as: "p", client: "Scene Assistant" } }],
     pages: [
-      { path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "Tick at least one data source." },
+      { path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "Choose at least one data source." },
     ],
   }),
   defineScene({
@@ -46,8 +46,10 @@ export const importantViewScenes = [
     title: "An app asks the owner to choose from 34 data sources",
     steps: [...largeAccountConnections, { picker: { as: "p", client: "Scene Assistant" } }],
     pages: [
-      { path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "34 data sources" },
-      { path: "/oauth/authorize?{picker:p}", name: "24-hours", actions: [{ role: "button", name: "24 hours" }], expect: "If you allow now, access ends" },
+      { path: "/oauth/authorize?{picker:p}", name: "approval-picker", expect: "0 of 34 chosen" },
+      { path: "/oauth/authorize?{picker:p}", name: "24-hours", actions: [{ role: "button", name: "Select all" }, { select: "For how long", value: "once" }], expect: "34 data sources" },
+      { path: "/oauth/authorize?{picker:p}", name: "some-chosen-one-open", actions: [{ role: "checkbox", name: "USAA, " }, { role: "checkbox", name: "Oura, " }, { role: "button", name: "types of data for Oura" }], expect: "2 of 34 chosen" },
+      { path: "/oauth/authorize?{picker:p}", name: "more-about-your-data", actions: [{ role: "button", name: "More about your data" }], expect: "If you ask it to delete your data" },
     ],
   }),
   defineScene({
@@ -60,7 +62,7 @@ export const importantViewScenes = [
     id: "approval-chatgpt-one-source",
     title: "ChatGPT asks for access with one data source connected",
     steps: [steam("a", steamRun(2)), { picker: { as: "p", client: "ChatGPT", returnTarget: "chatgpt" } }],
-    pages: [{ path: "/oauth/authorize?{picker:p}", name: "chatgpt-one-source", expect: "Tick at least one data source.", also: ["ChatGPT", "Steam"] }],
+    pages: [{ path: "/oauth/authorize?{picker:p}", name: "chatgpt-one-source", expect: "Choose at least one data source.", also: ["ChatGPT", "Steam"] }],
   }),
   defineScene({
     id: "approval-chatgpt-no-sources",

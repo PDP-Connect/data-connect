@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { countWords, formatCount } from "../text/plain-words.ts";
+import { countForm, countWords, formatCount } from "../text/plain-words.ts";
 import { productNouns } from "../text/product-words.ts";
 import { isFallbackConnectionLabel } from "./connector-display.ts";
 import { shortestAccountLabel } from "./source-presentation-name.ts";
@@ -903,8 +903,8 @@ export function approvalPickerHeadline(input: {
 }
 
 export const approvalPickerWarning = {
-  named: "DataConnect can’t confirm that name. Allow this only if you started it yourself just now.",
-  unnamed: "DataConnect can’t confirm who is asking. Allow this only if you started it yourself just now.",
+  named: `DataConnect can’t confirm that name. ${unverifiedAppWarning}`,
+  unnamed: `DataConnect can’t confirm who is asking. ${unverifiedAppWarning}`,
 };
 
 /** What the picker says under its headline: the checked address or the warning, then where the person goes. */
@@ -948,7 +948,7 @@ export function approvalRowTypeCount(chosen: number, offered: number, language =
   const some = chosen > 0 && chosen < offered;
   return {
     count: some ? `${formatCount(chosen, language)} of ${formatCount(offered, language)}` : formatCount(offered, language),
-    noun: offered === 1 ? "type" : "types",
+    noun: countForm(offered, { one: "type", other: "types" }),
   };
 }
 export const approvalSomeLimited = "some limited";

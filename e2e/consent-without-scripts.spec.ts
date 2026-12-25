@@ -4,7 +4,7 @@
 /**
  * Risk: on a slow link the permission page's scripts do not load, and the person cannot approve anything.
  * Failure: Allow stays greyed in the HTML and a tick changes nothing, so the page is stuck on
- * "Tick at least one data source." with no way forward.
+ * "Choose at least one data source." with no way forward.
  * Oracle: with scripts off, or with the page's script files blocked, ticking a source and pressing Allow reaches the
  * app's callback with a code; pressing Allow with nothing ticked comes back to this page with the reason and no code;
  * pressing Allow twice before anything answers still gives the app the one code; Don’t allow sends the app a refusal,
@@ -158,9 +158,9 @@ async function watchCallback(context: BrowserContext) {
   return reached
 }
 
-/** One source's own row: the innermost section that names it, not the list of every source. */
+/** One source's own row. */
 function sourceRow(page: Page, source: string) {
-  return page.locator("section").filter({ hasText: source }).filter({ hasNot: page.locator("section") })
+  return page.locator("[data-approval-source]").filter({ hasText: source })
 }
 
 /** The boxes of one source's types of data: each is a choice of its own. */
@@ -276,7 +276,7 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       const names = await kinds.evaluateAll(boxes => boxes.map(box => (box as HTMLInputElement).value))
       // One type is left unticked, whatever the source's own box says: "Anything you leave unticked stays private".
       const left = names[0]!
-      const source = fitbit.getByRole("checkbox", { name: "Fitbit", exact: true })
+      const source = fitbit.getByRole("checkbox", { name: /^Fitbit, / })
       if ((await source.count()) > 0 && (await source.isEnabled())) await source.check()
       await tickKinds(page, "Fitbit", [left])
       await page.getByRole("checkbox", SHARE).check()
@@ -296,7 +296,7 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       await page.goto(`${BASE}${request.path}`)
       await page.getByRole("checkbox", SHARE).check()
       await page.getByRole("button", ALLOW).click()
-      await expect(page.getByRole("alert")).toContainText("Tick at least one data source.")
+      await expect(page.getByRole("alert")).toContainText("Choose at least one data source.")
       expect(new URL(page.url()).pathname).toBe("/consent")
       expect(reached, "no code was issued").toEqual([])
 
@@ -478,7 +478,7 @@ test("ticks made before the scripts arrive are still there once they do", async 
   await tickKinds(page, "Strava")
   release()
   await expect(page.locator('[data-hydrated="true"]')).toBeVisible()
-  await expect(page.getByRole("checkbox", { name: "Strava", exact: true })).toBeChecked()
+  await expect(page.getByRole("checkbox", { name: /^Strava, / })).toBeChecked()
   // The confirmation is for the choice as it stands once the page is live, so it is asked for again.
   await expect(page.getByRole("checkbox", SHARE)).not.toBeChecked()
   await expect(page.getByRole("button", ALLOW)).toBeDisabled()

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The two approval pages — the one the server draws and the one the console draws — for the same request.
-// They must say the same words, in the same order, over the same choices.
+// They must offer the same choices in the same order. The console's picker draws them on its own page
+// (apps/console/GRAMMAR.md 7), with its own words where that page needs them.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -15,6 +16,7 @@ import { encodeHostedMcpSelection, encodeHostedMcpStreamSelection, hostedMcpSour
 import { escapeHtml, renderActionRow, renderKeyValueList, renderResultState } from "../../../../../reference-implementation/server/hosted-ui.ts";
 import { buildHostedMcpConsentChallengeModel, renderHostedMcpSourceSelection } from "../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts";
 import { ConsentScreen } from "./consent-screen-client.tsx";
+import { approvalPickerAfter, approvalRowTypeCount } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 
 Object.assign(globalThis, { React });
 
@@ -123,6 +125,16 @@ function rowsOf(lines: readonly string[]) {
   };
 }
 
+/** The count at the end of each of the console picker's rows: "5 types", "4 of 5 types". */
+function consoleCounts(markup: string): string[] {
+  return [...markup.matchAll(/<span data-approval-type-count="true">([\s\S]*?)<\/span><span class="sr-only">/g)]
+    .map(match => match[1]!.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim());
+}
+const untickedCounts = (rows: number) => Array.from({ length: rows }, () => {
+  const { count, noun } = approvalRowTypeCount(0, STREAMS.length);
+  return `${count} ${noun}`;
+});
+
 for (const count of [1, 2, 10, 34]) {
   test(`both approval pages offer ${count} data source${count === 1 ? "" : "s"} in the same words and order`, async () => {
     const pages = await bothPages(accountsOf(count));
@@ -132,17 +144,20 @@ for (const count of [1, 2, 10, 34]) {
     // Numbers sort as numbers: Library 2 comes before Library 10, on both pages.
     const expected = accountsOf(count);
     assert.deepEqual(hosted.accounts, expected, "the server's page orders accounts by number");
-    assert.deepEqual(console_.accounts, expected, "the console's page orders accounts by number");
+    // Read from each console row's own account: the button that opens a row names it again.
+    const consoleAccounts = [...pages.markup.console.matchAll(/data-approval-account="true">([\s\S]*?)<\/span><\/span>/g)].map(match => match[1]!.replace(/<[^>]+>/g, "").trim());
+    assert.deepEqual(consoleAccounts, expected, "the console's page orders accounts by number");
 
-    // Each row says ticked of offered, from the one function.
-    const ticks = Array.from({ length: count }, () => approvalTypeCount(0, STREAMS.length));
-    assert.deepEqual(hosted.counts, ticks);
-    assert.deepEqual(console_.counts, ticks);
+    // Each row counts its types: the server's page as ticked of offered, the console's as what the source holds.
+    assert.deepEqual(hosted.counts, Array.from({ length: count }, () => approvalTypeCount(0, STREAMS.length)));
+    assert.deepEqual(consoleCounts(pages.markup.console), untickedCounts(count));
 
-    // A service with several accounts is named once, with its count.
+    // The server's page names a service with several accounts once, with its count. The console's rows each name
+    // their own service and account, with no head over them.
     const heads = count > 1 ? [`Steam ${approvalSourceCount(count)}`] : [];
     assert.deepEqual(hosted.serviceHeads, heads);
-    assert.deepEqual(console_.serviceHeads, heads);
+    assert.deepEqual(console_.serviceHeads, []);
+    assert.equal(pages.markup.console.match(/data-approval-source-head/g)?.length, count);
 
     // The search box appears on both pages at the same length of list, with the same words.
     const searchable = count > approvalSourceSearchFrom(false);
@@ -151,64 +166,54 @@ for (const count of [1, 2, 10, 34]) {
   });
 }
 
-test("both approval pages keep the same sections in the same order, with the same sentences under After you allow", async () => {
+test("both approval pages keep their sections in their order, and say what happens after you allow", async () => {
   const pages = await bothPages(accountsOf(3));
-  const sectionOrder = (lines: readonly string[]) =>
-    [approvalLabels.identity, approvalLabels.duration, approvalLabels.after, approvalLabels.read].map(label => lines.indexOf(label));
-  for (const [name, lines] of [["hosted", pages.hosted], ["console", pages.console]] as const) {
-    const order = sectionOrder(lines);
+  const inOrder = (lines: readonly string[], labels: readonly string[], name: string) => {
+    const order = labels.map(label => lines.indexOf(label));
     assert.ok(order.every(position => position >= 0), `${name} page shows every section`);
-    assert.deepEqual([...order].sort((a, b) => a - b), order, `${name} page keeps identity, duration, after, read in order`);
-  }
+    assert.deepEqual([...order].sort((a, b) => a - b), order, `${name} page keeps ${labels.join(", ")} in order`);
+  };
+  inOrder(pages.hosted, [approvalLabels.identity, approvalLabels.duration, approvalLabels.after, approvalLabels.read], "hosted");
+  // The console reads who is asking, then the choice, then what happens afterwards.
+  inOrder(pages.console, [approvalLabels.read, approvalLabels.after], "console");
 
-  const between = (lines: readonly string[]) =>
-    lines.slice(lines.indexOf(approvalLabels.after) + 1, lines.indexOf(approvalLabels.read));
-  const hostedAfter = between(pages.hosted);
-  const consoleAfter = between(pages.console);
-  // This app proved nothing, so the sentences about what it may keep say "This app", as the headline says "An app".
+  const hostedAfter = pages.hosted.slice(pages.hosted.indexOf(approvalLabels.after) + 1, pages.hosted.indexOf(approvalLabels.read));
+  // This app proved nothing, so the server's sentences about what it may keep say "This app".
   assert.ok(hostedAfter.includes(approvalCopies("This app")));
-  assert.deepEqual(hostedAfter, consoleAfter, "everything said under After you allow, including the held-data fold, matches");
+  const consoleText = pages.console.join("\n");
+  for (const line of approvalPickerAfter(null).lines) assert.ok(consoleText.includes(line), line);
+  for (const part of approvalPickerAfter(null).parts) assert.ok(consoleText.includes(part.text), part.heading);
 });
 
-test("both approval pages say the same headline and the same Allow button, and neither puts the app's name on Allow", async () => {
+const headlineOf = (markup: string) => [...markup.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)].map(match => match[1]!.replace(/<[^>]+>/g, "").trim());
+
+test("neither approval page states an unproved name as fact or puts a name on Allow", async () => {
   const pages = await bothPages(accountsOf(3));
-  const headline = (markup: string) => [...markup.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)].map(match => match[1]!.replace(/<[^>]+>/g, "").trim());
-  // This app proved nothing, so the name it gave is not DataConnect's headline.
-  // Three data sources of one service are "data from 3 data sources" on both pages, never one of them named alone.
-  assert.deepEqual(headline(pages.markup.hosted), ["An app wants to read data from 3 data sources"]);
-  assert.deepEqual(headline(pages.markup.console), headline(pages.markup.hosted));
+  assert.deepEqual(headlineOf(pages.markup.hosted), ["An app wants to read data from 3 data sources"]);
+  assert.deepEqual(headlineOf(pages.markup.console), ["An app that calls itself Scene Assistant wants to read your data"]);
   for (const markup of [pages.markup.hosted, pages.markup.console]) {
     assert.doesNotMatch(markup, /aria-label="Allow /);
     assert.match(markup, new RegExp(`>${approvalLabels.allow}<`));
   }
 });
 
-/** Everything said under After you allow, including the held-data fold. */
-const afterYouAllow = (lines: readonly string[]) => lines.slice(lines.indexOf(approvalLabels.after) + 1, lines.indexOf(approvalLabels.read));
-
 // Risk: a name an app gave about itself, with nothing verified, became the headline DataConnect states ("Scene Assistant
 // wants to read Steam") while a smaller section under it warned the name was not verified. Oracle: the headline each page
 // draws, read through the real server page and the real console page, for one app that proved nothing and one that proved
 // the address of its identity document.
-test("both approval pages keep a claimed name out of the headline, and use it in the headline only once DataConnect vouches for it", async () => {
-  const headline = (markup: string) => [...markup.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)].map(match => match[1]!.replace(/<[^>]+>/g, "").trim());
-
+test("both approval pages keep a claimed name a claim, and state it only once DataConnect vouches for it", async () => {
   const named = await bothPages(accountsOf(3));
+  assert.ok(named.hosted.some(line => /^Says it is Scene Assistant ?\./.test(line)), "hosted page keeps the claimed name under Who is asking");
   for (const [name, lines] of [["hosted", named.hosted], ["console", named.console]] as const) {
-    assert.deepEqual(headline(named.markup[name]), ["An app wants to read data from 3 data sources"], `${name} page: an unverified name is not the headline`);
-    assert.ok(lines.some(line => /^Says it is Scene Assistant ?\./.test(line)), `${name} page keeps the claimed name under Who is asking`);
     assert.ok(!lines.some(line => /^Scene Assistant wants to read/.test(line)), `${name} page never states the claimed name as a fact`);
-    const after = afterYouAllow(lines);
-    assert.ok(after.some(line => line.startsWith("This app ")), `${name} page: the consequence sentences say this app`);
-    assert.ok(!after.some(line => line.includes("Scene Assistant")), `${name} page: the consequence sentences repeat no claimed name`);
+    const after = lines.slice(lines.indexOf(approvalLabels.after) + 1);
+    assert.ok(!after.some(line => line.includes("Scene Assistant")), `${name} page: what happens afterwards repeats no claimed name`);
   }
 
   const vouched = await bothPages(accountsOf(3), undefined, VOUCHED);
-  for (const name of ["hosted", "console"] as const) {
-    assert.deepEqual(headline(vouched.markup[name]), ["Scene Assistant wants to read data from 3 data sources"], `${name} page: a vouched name is the headline`);
-    const after = afterYouAllow(vouched[name]);
-    assert.ok(after.some(line => line.startsWith("Removing access stops new reads. Scene Assistant may keep")), `${name} page: a vouched name is used in the consequence sentences`);
-  }
+  assert.deepEqual(headlineOf(vouched.markup.hosted), ["Scene Assistant wants to read data from 3 data sources"]);
+  assert.deepEqual(headlineOf(vouched.markup.console), ["Scene Assistant wants to read your data"]);
+  assert.ok(vouched.hosted.some(line => line.startsWith("Removing access stops new reads. Scene Assistant may keep")));
 });
 
 // Risk: the server page set apart the first letters of "An app wants to read Steam" as a bold name when the app had called
@@ -232,8 +237,8 @@ test("both approval pages note a type with nothing copied, keep it selectable an
     const text = lines.join("\n");
     assert.equal(text.match(new RegExp(approvalNothingCopied, "g"))?.length, 2, `${name}: only the two types read as empty carry the note`);
     assert.deepEqual(
-      rowsOf(lines).counts,
-      [approvalTypeCount(0, STREAMS.length), approvalTypeCount(0, STREAMS.length)],
+      name === "server page" ? rowsOf(lines).counts : consoleCounts(markup),
+      name === "server page" ? [approvalTypeCount(0, STREAMS.length), approvalTypeCount(0, STREAMS.length)] : untickedCounts(2),
       `${name}: every offered type counts, including the ones with nothing copied`,
     );
     const boxes = markup.match(/<input[^>]*type="checkbox"[^>]*>/g) ?? [];
@@ -258,12 +263,9 @@ test("both approval pages say nothing about types whose count could not be read"
     ["console page", pages.console],
   ] as const) {
     assert.equal(lines.join("\n").includes(approvalNothingCopied), false, `${name}: an unread count is not "${approvalNothingCopied}"`);
-    assert.deepEqual(
-      rowsOf(lines).counts,
-      [approvalTypeCount(0, STREAMS.length), approvalTypeCount(0, STREAMS.length)],
-      `${name}: the count is unchanged when counts are unread`,
-    );
   }
+  assert.deepEqual(rowsOf(pages.hosted).counts, [approvalTypeCount(0, STREAMS.length), approvalTypeCount(0, STREAMS.length)], "the count is unchanged when counts are unread");
+  assert.deepEqual(consoleCounts(pages.markup.console), untickedCounts(2));
 });
 
 // T5/T1: the scope fold draws the page chevron (not the native triangle, and

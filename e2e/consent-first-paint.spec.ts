@@ -5,8 +5,9 @@
  * Risk: every visit to the permission page sends the request's whole technical text (a pretty-printed copy of the
  * page's model, about 16 KB) inside the page itself, and the page's first bytes are the ones that cross a slow link first.
  * Failure: the text is in the HTML whether or not anyone opens "Technical details", so the page is that much slower to draw.
- * Oracle: the page's HTML does not carry the request's technical text; the "Technical details" link opens it on its
- * own page, with a way back to the request. Its size is printed so a change that grows it again shows in the log.
+ * Oracle: the page's HTML does not carry the request's technical text; "Technical details" reads it in place when
+ * opened, and its own page (the link without scripts) still shows it with a way back. The page's size is printed so
+ * a change that grows it again shows in the log.
  * Existing unit tests render the page in one process; they cannot show what the served page weighs.
  * Runs against the E2E harness's disposable SQLite instance and loopback services. It runs before the household spec
  * (which names the first person and turns the password-only sign-in into a named one).
@@ -139,7 +140,7 @@ test.beforeAll(async () => {
   session = await ownerSession()
 })
 
-test("the permission page's HTML does not carry the request's technical text; the Technical details link opens it", async ({ page }) => {
+test("the permission page's HTML does not carry the request's technical text; Technical details opens it in place", async ({ page }) => {
   await signIn(page)
   const request = await pendingChallenge(session, "app with technical details")
   const response = await page.request.get(`${BASE}${request.path}`)
@@ -150,13 +151,15 @@ test("the permission page's HTML does not carry the request's technical text; th
   expect(html).not.toContain("&quot;reviewDigest&quot;: &quot;")
 
   await page.goto(`${BASE}${request.path}`)
-  const link = page.getByRole("link", { name: "Technical details", exact: true })
-  await expect(link).toBeVisible()
-  await link.click()
-  await expect(page.getByRole("heading", { name: "Technical details" })).toBeVisible()
-  expect(new URL(page.url()).searchParams.get("technical")).toBe("1")
+  await expect(page.locator('[data-hydrated="true"]')).toBeVisible()
+  await expect(page.locator("pre")).toHaveCount(0)
+  await page.getByRole("button", { name: "Technical details", exact: true }).click()
   await expect(page.locator("pre")).toContainText('"reviewDigest"')
-  // The way back to the request.
+  expect(new URL(page.url()).searchParams.has("technical"), "the person did not leave the page").toBe(false)
+  // Without scripts the same words are a link to their own page, with a way back to the request.
+  await page.goto(`${BASE}${request.path}&technical=1`)
+  await expect(page.getByRole("heading", { name: "Technical details" })).toBeVisible()
+  await expect(page.locator("pre")).toContainText('"reviewDigest"')
   await page.getByRole("link", { name: "Permission request" }).click()
   await expect(page.getByRole("button", ALLOW)).toBeVisible()
 })

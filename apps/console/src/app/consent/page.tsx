@@ -31,7 +31,7 @@ import type {
 } from "@/components/consent-screen/consent-screen-model.ts";
 import { acceptConsentChallenge, rejectConsentChallenge } from "./actions.ts";
 import { acceptConsentForm, denyConsentForm } from "./form-actions.ts";
-import { pickerSources, pickProblemMessage } from "@/components/consent-screen/consent-form-decision.ts";
+import { offeredModel, pickProblemMessage } from "@/components/consent-screen/consent-form-decision.ts";
 import { navTrail } from "@/app/(console)/components/navigation-trail.ts";
 import { TechnicalPage } from "@/app/(console)/components/page-kinds.tsx";
 import { loadChallenge } from "./load-challenge.ts";
@@ -143,12 +143,12 @@ export default async function ConsentPage({
   const presentedModel = withConsentStreamPresentation(model, manifests);
   // The request as sent lives on its own page. Inline it would be sent with every visit, and the page's first bytes
   // cross whatever link the person has.
-  const offered = pickerSources(presentedModel.sources);
+  const offered = offeredModel(presentedModel).sources;
   const consentHref = `/consent?challenge=${encodeURIComponent(challenge)}`;
   if (params.technical === "1") {
     return (
       <TechnicalPage title="Technical details" trail={navTrail("/apps", { href: consentHref, label: "Permission request" }, { label: "Technical details" })}>
-        <TechnicalRequest value={{ ...presentedModel, sources: pickerSources(presentedModel.sources) }} />
+        <TechnicalRequest value={offeredModel(presentedModel)} />
       </TechnicalPage>
     );
   }
@@ -168,6 +168,7 @@ export default async function ConsentPage({
         problem={pickProblemMessage(typeof params.problem === "string" ? params.problem : undefined) ?? undefined}
         rejectAction={rejectAction}
         technicalHref={`${consentHref}&technical=1`}
+        technicalSource={`/consent/technical?challenge=${encodeURIComponent(challenge)}`}
       />
     </>
   );
