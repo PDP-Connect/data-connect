@@ -757,6 +757,33 @@ export function createSqliteDeviceExporterStore() {
       );
     },
 
+    /** Source instances of the person's own devices only. */
+    listSourceInstancesForOwner(scope: PersonScope) {
+      const { personId } = requirePersonScope(scope);
+      return allowUnboundedReadAcknowledged<Row>(referenceQueries.deviceExportersListDevices, [personId]).flatMap(
+        (device) =>
+          allowUnboundedReadAcknowledged<Row>(referenceQueries.deviceExportersListSourceInstances, [
+            device.device_id,
+            device.device_id,
+          ]).map(mapSourceInstance)
+      );
+    },
+
+    /** Newest batch outcomes of the person's own devices only. */
+    listBatchOutcomesForOwner(scope: PersonScope, { limit = 500 }: { limit?: number } = {}) {
+      const { personId } = requirePersonScope(scope);
+      return allowUnboundedReadAcknowledged<Row>(referenceQueries.deviceExportersListDevices, [personId])
+        .flatMap((device) =>
+          getMany<Record<string, unknown>>(
+            referenceQueries.deviceExportersListBatchOutcomes,
+            [device.device_id, device.device_id],
+            { limit }
+          ).rows.map(mapOutcome)
+        )
+        .sort((a, b) => String(b?.createdAt ?? "").localeCompare(String(a?.createdAt ?? "")))
+        .slice(0, limit);
+    },
+
     listSilentSourceInstances({ silentBefore, limit }: SilentSourceInstanceQuery): SilentSourceInstance[] {
       return allowUnboundedReadAcknowledged<Row>(referenceQueries.deviceExportersListSilentSourceInstances, [
         silentBefore,
@@ -1265,6 +1292,38 @@ export function createPostgresDeviceExporterStore() {
         [ownerSubjectId]
       );
       return result.rows.map(mapDevice);
+    },
+
+    /** Source instances of the person's own devices only. */
+    async listSourceInstancesForOwner(scope: PersonScope) {
+      const { personId } = requirePersonScope(scope);
+      const result = await postgresQuery(
+        `SELECT s.source_instance_id, s.device_id, s.connector_id, s.connector_instance_id, s.local_binding_id, s.display_name, s.status, s.last_error_json, s.last_heartbeat_at, s.last_heartbeat_status, s.records_pending, s.outbox_diagnostics_json, s.manifest_generation, s.created_at, s.updated_at, s.revoked_at
+         FROM device_source_instances s
+         JOIN device_exporters d ON d.device_id = s.device_id
+         WHERE d.owner_subject_id = $1
+         ORDER BY s.device_id ASC, s.created_at DESC, s.source_instance_id ASC`,
+        [personId]
+      );
+      return result.rows.map(mapSourceInstance);
+    },
+
+    /** Newest batch outcomes of the person's own devices only. */
+    async listBatchOutcomesForOwner(scope: PersonScope, { limit = 500 }: { limit?: number } = {}) {
+      const { personId } = requirePersonScope(scope);
+      const result = await postgresQuery(
+        `SELECT o.device_id, o.batch_id, o.body_hash, o.source_instance_id, o.connector_instance_id,
+                o.connector_id, o.batch_seq, o.status, o.http_status, o.response_json,
+                o.record_count, o.durable_prefix_count, o.manifest_fingerprint,
+                o.semantic_capability_identity, o.created_at, o.accepted_at
+         FROM device_ingest_batch_outcomes o
+         JOIN device_exporters d ON d.device_id = o.device_id
+         WHERE d.owner_subject_id = $1
+         ORDER BY o.created_at DESC
+         LIMIT $2`,
+        [personId, limit]
+      );
+      return result.rows.map(mapOutcome);
     },
 
     async listSilentSourceInstances({

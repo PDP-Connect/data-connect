@@ -343,9 +343,10 @@ interface DeviceExporterStore {
   getBatchOutcome: (deviceId: string, batchId: string) => Promise<BatchOutcomeRow | null>;
   getDevice: (deviceId: string) => Promise<DeviceRow | null>;
   getSourceInstance: (deviceId: string, sourceInstanceId: string) => Promise<SourceInstanceRow | null>;
-  listBatchOutcomes: (options: { limit: number }) => Promise<BatchOutcomeRow[]>;
+  listBatchOutcomesForOwner: (scope: PersonScope, options: { limit: number }) => Promise<BatchOutcomeRow[]>;
   listDevices: (ownerSubjectId: string) => Promise<DeviceRow[]>;
   listSourceInstances: (options?: { deviceId?: string | null }) => Promise<SourceInstanceRow[]>;
+  listSourceInstancesForOwner: (scope: PersonScope) => Promise<SourceInstanceRow[]>;
   markDeviceHeartbeat: (
     deviceId: string,
     params: { receivedAt: string; agentVersion: string | null; lastError: unknown }
@@ -1790,10 +1791,11 @@ async function buildDeviceExporterDiagnostics(
   ownerSubjectId: string
 ): Promise<unknown[]> {
   const store = ctx.deviceExporterStore;
+  const scope = personScopeFromCheckedSubject(ownerSubjectId, "owner_session");
   const [devices, sourceInstances, outcomes] = await Promise.all([
     store.listDevices(ownerSubjectId),
-    store.listSourceInstances(),
-    store.listBatchOutcomes({ limit: 5000 }),
+    store.listSourceInstancesForOwner(scope),
+    store.listBatchOutcomesForOwner(scope, { limit: 5000 }),
   ]);
   const now = Date.now();
   const connectorInstances = await ctx.createRequestConnectorInstanceStore().listByOwner(ownerSubjectId);
