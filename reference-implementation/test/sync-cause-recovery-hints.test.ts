@@ -80,6 +80,16 @@ test("hints inside the gaps array are read as they are on the error", () => {
   assert.equal(gaps("not_retriable").sentence, "Jellyfin said this sync can’t succeed by trying again. Nothing for you to do.");
 });
 
+test("a manual step hint keeps the sign-in action when the source's code names an ended session", () => {
+  for (const code of ["meta_session_required", "jellyfin_session_failed", "session_expired", "service_session_inactive"]) {
+    const cause = failed({ code, message: "x", recovery_hint: { action: "manual_action_required" } });
+    assert.equal(cause.sentence, "Jellyfin asked for a new sign-in.", code);
+    assert.equal(cause.action, "Sign in again", code);
+  }
+  // Any other code keeps the step's own words.
+  assert.equal(hinted("manual_action_required").sentence, "Jellyfin is waiting for you to finish a step.");
+});
+
 test("a hint outside the closed vocabulary, and unknown, say nothing", () => {
   assert.equal(failed({ code: "x", recovery_hint: { action: "unknown" } }).unrecognised, true);
   assert.equal(failed({ code: "x", recovery_hint: { action: "made_up" } }).unrecognised, true);
