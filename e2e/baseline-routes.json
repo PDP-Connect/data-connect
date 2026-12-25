@@ -52,7 +52,7 @@
   {
     "id": "deployment",
     "path": "/deployment",
-    "title": "Server checks and deployment readiness."
+    "title": "Troubleshooting and deployment readiness."
   },
   {
     "id": "deployment-provider-apps",

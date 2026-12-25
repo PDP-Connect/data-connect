@@ -4,13 +4,14 @@ import type {RefConnectorSummary} from "./ref-client.ts";
 import {sourceStreamRecordCount} from "./source-record-count.ts";
 import {joinHuman} from "./join-human.ts";
 import {recordCountLabel} from "./record-count-label.ts";
+import {savedCount} from "./saved-count.ts";
 /** `count` is null when no count is known (the line says "Nothing yet"); a measured zero is 0 (the line says "None"). A held count is distinct from records copied by one attempt (which may repeat records). */
 export function sourceKindLine(source:Pick<RefConnectorSummary,"stream_records"|"collection_report"|"last_run"> & {connector_display_name?:string|null},kind:string) {
   const record=source.stream_records?.find(row=>row.stream===kind);
   const report=source.collection_report?.find(row=>row.stream===kind);
   const count=record ? sourceStreamRecordCount(record) : null;
   const receipt=source.last_run?.collection_facts?.streams.find(row=>row.stream===kind);
-  const copied=Math.max(typeof report?.collected === "number" ? report.collected : 0,receipt?.collected ?? 0);
+  const copied=Math.max(savedCount(report),savedCount(receipt));
   let knownCount:number|null=count;
   if ((knownCount ?? 0) === 0 && copied > 0) { knownCount=copied; }
   const missing=Boolean(report && ["retryable_gap","terminal_gap","gaps","partial"].includes(report.coverage_condition)) || Boolean(source.last_run?.known_gaps?.some(gap=>typeof gap === "object" && gap !== null && "stream" in gap && gap.stream===kind));

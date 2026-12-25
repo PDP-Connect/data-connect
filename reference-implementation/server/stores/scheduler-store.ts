@@ -35,13 +35,15 @@ import {
   referenceQueries,
   writeTransaction,
 } from "../../lib/db.ts";
+import { HISTORY_IMPORT_ROWS, readHistoryContinuation } from "../../lib/history-import.ts";
+import type { SourceRun } from "../../lib/source-hold.ts";
 import {
   assertConnectorLifecycleAvailable,
   connectorLifecycleDataDir,
   withConnectorLifecycleLock,
   withConnectorLifecycleLockSync,
 } from "../connector-lifecycle-lock.ts";
-import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../owner-auth.ts";
+import { postgresPersonConnectionFilter, type StorageScope, sqlitePersonConnectionFilter } from "../person-scope.ts";
 import {
   getStorageBackendKind,
   isPostgresStorageBackend,
@@ -49,7 +51,6 @@ import {
   postgresQueryWithoutJit,
   withPostgresTransaction,
 } from "../postgres-storage.ts";
-import { makeDefaultAccountConnectorInstanceId } from "./connector-instance-store.ts";
 
 // ─── Domain records (public, semantic) ──────────────────────────────────────
 
@@ -229,6 +230,11 @@ export interface ScheduledFailureStreak {
   readonly latestRunId: string | null;
 }
 
+/** One run of one connection, as `historyImport` (lib/history-import.ts) and `sourceHold` (lib/source-hold.ts) read it. */
+export interface HistoryImportRunRecord extends SourceRun {
+  readonly connectorInstanceId: string;
+}
+
 export interface SchedulerStore {
   // Scheduler run history + interval gate timestamps.
   appendRunHistory: (record: SchedulerRunHistoryRecord) => Promise<void> | void;
@@ -285,7 +291,9 @@ export interface SchedulerStore {
    * temporarily stale) answer, never a fabricated one.
    */
   getLatestSettledRunHistoryForProductByConnectionId?: (
-    connectorInstanceId: string
+    connectorInstanceId: string,
+    /** Leaves out rows that ended after this instant: the clock was set back since they were written. */
+    endedBy?: string
   ) => Promise<ProductRunHistoryRecord | null> | ProductRunHistoryRecord | null;
   /** Exact product run-history lookup fenced by the addressed connection. */
   getProductRunHistoryForConnectionRunId?: (
@@ -332,9 +340,25 @@ export interface SchedulerStore {
   listLatestSettledRunHistoryForProductByConnectionIds?: (
     connectorInstanceIds: readonly string[]
   ) => Promise<readonly ProductRunHistoryRecord[]> | readonly ProductRunHistoryRecord[];
+  /**
+   * The newest `HISTORY_IMPORT_ROWS` runs of each connection, every run kind and running rows included but not ticks
+   * that started nothing (`skipped`), newest first within a connection, with only the facts that say whether an older
+   * history is still coming in and whether the source may start by itself. Of a run's known gaps only those a person
+   * can act on come back. Only connections `scope` may see answer.
+   */
+  listHistoryImportRuns?: (
+    scope: StorageScope,
+    connectorInstanceIds: readonly string[]
+  ) => Promise<readonly HistoryImportRunRecord[]> | readonly HistoryImportRunRecord[];
   listScheduledFailureStreaks?: (ids: readonly string[]) => Promise<readonly ScheduledFailureStreak[]> | readonly ScheduledFailureStreak[];
+  /**
+   * Scheduler-managed runs, oldest first. Without ids: the newest `limit` rows of the whole install, ticks that started
+   * nothing included. With ids: the newest `limit` ended runs of each of those connections, so a busy source cannot push
+   * another one's failures out of view.
+   */
   listRunHistory: (
-    limit: number
+    limit: number,
+    connectorInstanceIds?: readonly string[]
   ) => Promise<readonly SchedulerRunHistoryRecord[]> | readonly SchedulerRunHistoryRecord[];
   listSchedules: () => Promise<readonly ScheduleRecord[]> | readonly ScheduleRecord[];
   listSchedulesByConnectionIds?: (
@@ -569,6 +593,82 @@ function rowToProductRunHistoryRecord(row: SchedulerRunHistoryRow): ProductRunHi
   return row.error === null ? record : { ...record, error: row.error };
 }
 
+/**
+ * One connection's newest runs for `historyImport`, one probe of `idx_run_history_instance_latest`. Asked once per
+ * connection: ranking a page of connections in one statement would read every run they ever had.
+ */
+export function historyImportRunsSqliteQuery(scope: StorageScope, connectorInstanceId: string): { readonly binds: readonly (number | string)[]; readonly sql: string } {
+  const person = scope.kind === "system" ? { binds: [], sql: "TRUE" } : sqlitePersonConnectionFilter(scope);
+  const sql = `SELECT connector_instance_id, run_id, status, started_at, completed_at, failure_reason,
+                 COALESCE(terminal_reason, failure_reason) AS terminal_reason, connector_error_json,
+                 json_extract(facts_json, '$.history_continuation') AS history_continuation,
+                 json_extract(facts_json, '$.asked_person') AS asked_person,
+                 json_extract(facts_json, '$.asked_unanswered') AS asked_unanswered,
+                 json_extract(facts_json, '$.ended_by') AS ended_by,
+                 json_extract(facts_json, '$.recovery_only') AS recovery_only,
+                 (SELECT json_group_array(json(gap.value))
+                  FROM json_each(COALESCE(NULLIF(known_gaps_json, '[]'), json_extract(facts_json, '$.known_gaps'), '[]')) AS gap
+                  WHERE CASE WHEN gap.type = 'object' THEN
+                          json_extract(gap.value, '$.kind') = 'interaction_required'
+                          OR json_extract(gap.value, '$.recovery_hint.action') IN ('manual_action_required', 'refresh_credentials')
+                        END) AS known_gaps
+          FROM run_history
+          WHERE connector_instance_id = ? AND status <> 'skipped' AND ${person.sql}
+          ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
+          LIMIT ?`;
+  return { binds: [connectorInstanceId, ...person.binds, HISTORY_IMPORT_ROWS], sql };
+}
+
+/** One connection's newest ended scheduler runs, one probe of the same index. */
+const SOURCE_RUN_HISTORY_SQL = `SELECT ${SCHEDULER_RUN_HISTORY_COLUMNS}
+  FROM run_history
+  WHERE connector_instance_id = ? AND status NOT IN ('running', 'skipped') AND scheduler_managed
+  ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
+  LIMIT ?`;
+
+/** Oldest first; rows that ended at one instant stay in the order they were written. */
+function byEnd(left: SchedulerRunHistoryRow, right: SchedulerRunHistoryRow): number {
+  return Date.parse(left.completed_at) - Date.parse(right.completed_at) || Number(left.id) - Number(right.id);
+}
+
+interface HistoryImportRow extends Record<string, unknown> {
+  readonly asked_person: unknown;
+  readonly asked_unanswered: unknown;
+  readonly completed_at: string | null;
+  readonly connector_error_json: unknown;
+  readonly connector_instance_id: string;
+  readonly ended_by: unknown;
+  readonly failure_reason: string | null;
+  readonly history_continuation: unknown;
+  readonly known_gaps: unknown;
+  readonly recovery_only: unknown;
+  readonly run_id: string | null;
+  readonly started_at: string | null;
+  readonly status: string;
+  readonly terminal_reason: string | null;
+}
+
+function rowToHistoryImportRun(row: HistoryImportRow): HistoryImportRunRecord {
+  // SQLite's JSON reader gives 1 for true; PostgreSQL gives the JSON value.
+  const yes = (value: unknown) => value === true || value === 1;
+  return {
+    askedPerson: yes(row.asked_person),
+    askedUnanswered: yes(row.asked_unanswered),
+    completedAt: row.completed_at,
+    connectorError: asObjectOrNull(parseJsonValue(row.connector_error_json, null)),
+    connectorInstanceId: row.connector_instance_id,
+    continuation: readHistoryContinuation(parseJsonValue(row.history_continuation, null)),
+    endedBy: row.ended_by === "close" || row.ended_by === "crash" ? row.ended_by : null,
+    failureReason: row.failure_reason,
+    knownGaps: asObjectArray(parseJsonValue(row.known_gaps, [])),
+    recoveryOnly: yes(row.recovery_only),
+    runId: row.run_id,
+    startedAt: row.started_at,
+    status: row.status,
+    terminalReason: row.terminal_reason,
+  };
+}
+
 // Scheduler-scoped readers only ever see this row shape after their own
 // SQL filters `status <> 'running'` — the cast is sound given that
 // invariant, not a re-validation of it.
@@ -653,13 +753,8 @@ function activeRunInsertParameters(record: ActiveRunRecord): (string | number)[]
   ];
 }
 
-// Legacy scheduler markers were backfilled through the same default-account
-// migration as the other scheduler rows. The marker probe must therefore use
-// the representable default instance identity, not a nullable instance column.
-function legacySchedulerDefaultInstanceId(connectorId: string): string {
-  return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);
-}
-
+// A marker ("back-off started", "gave up") says that this was already announced in the current failure streak. It is
+// a skipped row, which the scheduler's start-up read leaves out, so after a restart this probe is the only evidence.
 function parseLegacyMarkerPayload(error: string | null, prefix: string): unknown | null {
   if (typeof error !== "string" || !error.startsWith(prefix)) {
     return null;
@@ -832,7 +927,7 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       return row ? rowToProductRunHistoryRecord(row) : null;
     },
 
-    getLatestSettledRunHistoryForProductByConnectionId(connectorInstanceId) {
+    getLatestSettledRunHistoryForProductByConnectionId(connectorInstanceId, endedBy) {
       // REVIEWED-DYNAMIC: single-connection settled/terminal read for the
       // product reader — no scheduler_managed scope, `status <> 'running'`
       // excludes only the live in-progress placeholder.
@@ -842,9 +937,10 @@ export function createSqliteSchedulerStore(): SchedulerStore {
            FROM run_history
            WHERE connector_instance_id = ?
              AND status <> 'running'
+             AND (? IS NULL OR COALESCE(completed_at, started_at) <= ?)
            ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
            LIMIT 1`,
-          [connectorInstanceId]
+          [connectorInstanceId, endedBy ?? null, endedBy ?? null]
         ),
       ].at(0);
       return row ? rowToProductRunHistoryRecord(row) : null;
@@ -874,9 +970,6 @@ export function createSqliteSchedulerStore(): SchedulerStore {
     },
 
     hasLegacySchedulerEventMarker(connectorId, connectorInstanceId, prefix, reasonClass, sinceCompletedAt) {
-      if (connectorInstanceId !== legacySchedulerDefaultInstanceId(connectorId)) {
-        return false;
-      }
       return hasLegacyMarkerPayload(
         iterateDynamicSqlAcknowledged<{ error: string | null }>(
           // REVIEWED-DYNAMIC: legacy marker evidence is intentionally
@@ -1059,6 +1152,18 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       );
     },
 
+    listHistoryImportRuns(scope, connectorInstanceIds) {
+      const rows: HistoryImportRunRecord[] = [];
+      for (const id of uniqueConnectionIds(connectorInstanceIds)) {
+        // REVIEWED-DYNAMIC: only the person filter's fixed text is put in; the ids and the limit are bound.
+        const { binds, sql } = historyImportRunsSqliteQuery(scope, id);
+        for (const row of iterateDynamicSqlAcknowledged<HistoryImportRow>(sql, binds)) {
+          rows.push(rowToHistoryImportRun(row));
+        }
+      }
+      return rows;
+    },
+
     listScheduledFailureStreaks(connectorInstanceIds) {
       const rows: ScheduledFailureStreak[] = [];
       for (const ids of connectionIdChunks(connectorInstanceIds)) {
@@ -1091,7 +1196,13 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       return rows;
     },
 
-    listRunHistory(limit) {
+    listRunHistory(limit, connectorInstanceIds) {
+      if (connectorInstanceIds) {
+        return uniqueConnectionIds(connectorInstanceIds)
+          .flatMap((id) => [...iterateDynamicSqlAcknowledged<SchedulerRunHistoryRow>(SOURCE_RUN_HISTORY_SQL, [id, limit])])
+          .sort(byEnd)
+          .map(rowToRunHistoryRecord);
+      }
       return getMany<SchedulerRunHistoryRow>(referenceQueries.controllerListRunHistory, [], {
         limit,
       }).rows.map(rowToRunHistoryRecord);
@@ -1468,15 +1579,16 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       return result.rows[0] ? rowToProductRunHistoryRecord(result.rows[0] as SchedulerRunHistoryRow) : null;
     },
 
-    async getLatestSettledRunHistoryForProductByConnectionId(connectorInstanceId) {
+    async getLatestSettledRunHistoryForProductByConnectionId(connectorInstanceId, endedBy) {
       const result = await postgresQuery(
         `SELECT ${PRODUCT_RUN_HISTORY_COLUMNS}
          FROM run_history
          WHERE connector_instance_id = $1
            AND status <> 'running'
+           AND ($2::text IS NULL OR COALESCE(completed_at, started_at) <= $2::text)
          ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
          LIMIT 1`,
-        [connectorInstanceId]
+        [connectorInstanceId, endedBy ?? null]
       );
       return result.rows[0] ? rowToProductRunHistoryRecord(result.rows[0] as SchedulerRunHistoryRow) : null;
     },
@@ -1507,9 +1619,6 @@ export function createPostgresSchedulerStore(): SchedulerStore {
     },
 
     async hasLegacySchedulerEventMarker(connectorId, connectorInstanceId, prefix, reasonClass, sinceCompletedAt) {
-      if (connectorInstanceId !== legacySchedulerDefaultInstanceId(connectorId)) {
-        return false;
-      }
       const result = await postgresQuery(
         `SELECT error FROM run_history
          WHERE connector_id = $1 AND connector_instance_id = $2 AND run_id IS NULL
@@ -1663,6 +1772,42 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       );
     },
 
+    async listHistoryImportRuns(scope, connectorInstanceIds) {
+      const person = scope.kind === "system" ? null : postgresPersonConnectionFilter(scope, 3, "input.connector_instance_id");
+      const rows: HistoryImportRunRecord[] = [];
+      for (const ids of connectionIdChunksOfSize(connectorInstanceIds, POSTGRES_CONNECTION_ID_BATCH_SIZE)) {
+        // One index probe per connection, in the order of `idx_pg_run_history_instance_latest`.
+        // biome-ignore lint/performance/noAwaitInLoops: bounded chunks preserve deterministic result order.
+        const result = await postgresQueryWithoutJit(
+          `SELECT history.*
+           FROM unnest($1::text[]) AS input(connector_instance_id)
+           CROSS JOIN LATERAL (
+             SELECT connector_instance_id, run_id, status, started_at, completed_at, failure_reason,
+                    COALESCE(terminal_reason, failure_reason) AS terminal_reason, connector_error_json,
+                    facts_json -> 'history_continuation' AS history_continuation,
+                    facts_json -> 'asked_person' AS asked_person,
+                    facts_json -> 'asked_unanswered' AS asked_unanswered,
+                    facts_json ->> 'ended_by' AS ended_by,
+                    facts_json -> 'recovery_only' AS recovery_only,
+                    jsonb_path_query_array(
+                      COALESCE(NULLIF(known_gaps_json, '[]'::jsonb), facts_json -> 'known_gaps', '[]'::jsonb),
+                      '$[*] ? (@.kind == "interaction_required" || @.recovery_hint.action == "manual_action_required" || @.recovery_hint.action == "refresh_credentials")'
+                    ) AS known_gaps,
+                    COALESCE(completed_at, started_at) AS ordered_at, id
+             FROM run_history
+             WHERE connector_instance_id = input.connector_instance_id AND status <> 'skipped'
+             ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
+             LIMIT $2
+           ) AS history
+           WHERE ${person?.sql ?? "TRUE"}
+           ORDER BY history.connector_instance_id ASC, history.ordered_at DESC, history.id DESC`,
+          [ids, HISTORY_IMPORT_ROWS, ...(person ? [person.param] : [])]
+        );
+        rows.push(...(result.rows as HistoryImportRow[]).map(rowToHistoryImportRun));
+      }
+      return rows;
+    },
+
     async listScheduledFailureStreaks(connectorInstanceIds) {
       const rows: ScheduledFailureStreak[] = [];
       for (const ids of connectionIdChunksOfSize(connectorInstanceIds, POSTGRES_CONNECTION_ID_BATCH_SIZE)) {
@@ -1706,7 +1851,26 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       return rows;
     },
 
-    async listRunHistory(limit) {
+    async listRunHistory(limit, connectorInstanceIds) {
+      if (connectorInstanceIds) {
+        const rows: SchedulerRunHistoryRow[] = [];
+        for (const ids of connectionIdChunksOfSize(connectorInstanceIds, POSTGRES_CONNECTION_ID_BATCH_SIZE)) {
+          // biome-ignore lint/performance/noAwaitInLoops: bounded chunks preserve deterministic result order.
+          const result = await postgresQueryWithoutJit(
+            `SELECT ${SCHEDULER_RUN_HISTORY_COLUMNS}
+             FROM unnest($1::text[]) AS input(instance_id)
+             CROSS JOIN LATERAL (
+               SELECT * FROM run_history
+               WHERE connector_instance_id = input.instance_id AND status NOT IN ('running', 'skipped') AND scheduler_managed
+               ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
+               LIMIT $2
+             ) AS history`,
+            [ids, limit]
+          );
+          rows.push(...(result.rows as SchedulerRunHistoryRow[]));
+        }
+        return rows.sort(byEnd).map(rowToRunHistoryRecord);
+      }
       const boundedLimit = Math.max(1, Math.min(5000, Math.trunc(limit)));
       const result = await postgresQuery(
         `SELECT

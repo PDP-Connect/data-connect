@@ -72,7 +72,7 @@
 
 // ─── Errors ────────────────────────────────────────────────────────────────
 
-import { searchAuthorityKey } from "../search-authority-key.ts";
+import { planEntriesForAuthorityKey, searchAuthorityKey } from "../search-authority-key.ts";
 import { resolveClientBindingConnectorId } from "../search-binding-connector-id.ts";
 
 export type SearchSemanticErrorCode =
@@ -265,8 +265,8 @@ export interface SearchSemanticDependencies {
   /**
    * Compile one connector's grant + manifest + request filter shape into a
    * plan. Implementations MUST enforce field-grant intersection,
-   * stream-grant intersection, and (declared semantic_fields ∩ grant
-   * projection) intersection — the operation does not look inside the plan
+   * stream-grant intersection, and (semantic_fields ∩ grant projection)
+   * intersection — the operation does not look inside the plan
    * entries beyond `streamName` and `searchableFields`.
    *
    * `streamsFilter` is the normalized `streams[]` request value (null if
@@ -296,10 +296,16 @@ export interface SearchSemanticDependencies {
   }) => Promise<SearchSemanticSnapshot> | SearchSemanticSnapshot;
   /**
    * Format the public `record_url` for one search result. Hosts wire the
-   * concrete implementation: native -> `/v1/streams/<stream>/records/<id>`
-   * (with `?connector_id=` for owner mode).
+   * concrete implementation: native -> `searchRecordUrl`, which names the
+   * account of the hit (`connection_id`) and, for the owner, `connector_id`.
    */
-  formatRecordUrl: (args: { stream: string; recordKey: string; connectorId: string; isOwner: boolean }) => string;
+  formatRecordUrl: (args: {
+    stream: string;
+    recordKey: string;
+    connectorId: string;
+    connectorInstanceId?: string | null;
+    isOwner: boolean;
+  }) => string;
   /**
    * Capability advertisement; controls cross-stream and score-emission gates.
    */
@@ -762,6 +768,7 @@ async function buildResultItem(
     record_key: hit.recordKey,
     record_url: formatRecordUrl({
       connectorId: hit.connectorId,
+      connectorInstanceId: hit.connectorInstanceId ?? null,
       isOwner,
       recordKey: hit.recordKey,
       stream: hit.stream,
@@ -1013,7 +1020,7 @@ export async function executeSearchSemantic(
     plans: perConnectorPlans.map((plan) => ({
       connector_id: plan.connectorId,
       grant: plan.grant,
-      plan_entries: plan.planEntries,
+      plan_entries: planEntriesForAuthorityKey(plan.planEntries),
     })),
     query: {
       filter: params.filter,

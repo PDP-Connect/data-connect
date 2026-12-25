@@ -470,7 +470,7 @@ if (POSTGRES_URL) {
     const ms = performance.now() - t0;
     assert.equal(JSON.stringify((await rows(instance)).map((r) => r.xmin)), before, "no row rewritten");
     const expectedContentPageQuery =
-      "select id, record_key, record_json::text as record_json, version from records where connector_instance_id = $1 and stream = $2 and deleted = false and id > $3 order by id asc limit $4";
+      "select id, record_key, record_json::text as record_json, version from records where connector_instance_id = $1 and stream = $2 and deleted = false and id > $3 order by connector_instance_id asc, stream asc, deleted asc, id asc limit $4";
     const expectedMaxVersionQuery =
       "select coalesce(max(version), 0)::text as max_version from records where connector_instance_id = $1 and stream = $2";
     const expectedLiveRecordKeysQuery =

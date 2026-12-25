@@ -24,6 +24,8 @@ export const approvalLabels = {
   technical: "Technical details",
   /** The page for a request that is gone, or could not be read: the AS answers one way for all of them. */
   requestUnavailable: "This request couldn’t be loaded.",
+  /** Why it is gone. The answer may have been yes, so no page about a request that is gone says that nothing was shared. */
+  requestGone: "It expired or was already answered.",
   reconnectFromApp: "Go back to the app and connect again.",
 };
 
@@ -62,8 +64,8 @@ export const unverifiedAppWarning =
 export const approvalPickerNote = "Anything you leave unticked stays private.";
 export const approvalPickerNeedsSource = "Tick at least one data source.";
 
-/** Under "What it can read" when a request is reviewed as asked (no choices). */
-export const approvalReviewNote = "This request cannot be changed here. Allow it as asked, or don’t allow it.";
+/** Under "What it can read" on a page without choices: a request as asked, or what the person chose before. */
+export const approvalReviewNote = "Allow all of this, or don’t allow it.";
 /** The same place when the owner may leave some of the request out. */
 export const approvalNarrowNote = "Allow this as asked, or narrow it below to share less.";
 /** Why Allow is greyed while every type of data is unticked. */
@@ -767,6 +769,31 @@ export const approvalEndingWords = {
   delete: "Ask it to delete the data",
 } as const;
 
+/**
+ * What each answer does, in one line under it. The full terms of the answer the person picks follow it
+ * ({@link approvalEndingTerms}). `reads` says what the app can no longer read; null when it still reads through other
+ * access. `leftOutBy` names the narrower access that remains or replaces this one, because the answer also covers what
+ * that access leaves out (Core §7, narrowing). `stays` names the approved access the app keeps: it may keep a copy that
+ * access still allows (Core §7 Erasure, scope). `readsAgainThrough` names full access, which is no grant and so allows
+ * no copy to be kept, but lets the app read the same data again.
+ */
+export function approvalEndingLines({
+  reads = "It can’t read anything new.",
+  leftOutBy,
+  stays = leftOutBy,
+  readsAgainThrough,
+}: { reads?: string | null; leftOutBy?: string; stays?: string; readsAgainThrough?: string } = {}): { keep: string; delete: string } {
+  const leftOut = leftOutBy ? `, also data ${leftOutBy} leaves out,` : "";
+  const after = [
+    stays ? ` It can still read and keep what ${stays} covers.` : "",
+    readsAgainThrough ? ` It can read the same data again through ${readsAgainThrough}.` : "",
+  ].join("");
+  return {
+    keep: `${reads ? `${reads} ` : ""}It may keep what it has${leftOut} and use it only for what you allowed.`,
+    delete: `It must delete it${leftOut} within 30 days of getting your request. DataConnect can’t check that it did.${after}`,
+  };
+}
+
 /** Why access ended, from what the server recorded. An ending from before it recorded who did it says so. */
 export function approvalEndingReason(
   cause: "owner" | "client" | "server" | "expired" | null,
@@ -805,7 +832,7 @@ function approvalDeletionNotice(clientName: string) {
       `${clientName} learns of this request only when it gets an answer from this server. While it runs, it tries at least once a day, but a try is not a received request.`,
       `${clientName} does not check while it is not running. There is no maximum delay before it learns of this request.`,
     ],
-    notProof: `These are duties ${middleName} agreed to. They are not proof of deletion.`,
+    notProof: "Apps that follow the PDPP rules must do this. It is not proof that the data is gone.",
   };
 }
 
@@ -850,8 +877,9 @@ export function approvalEndingTerms(
   return {
     keep: [
       `${clientName} may keep the data it already has and use it only for the approved purpose. You can ask it to delete that data at any time.`,
-      // Core §7, narrowing: the copy stays under the ended permission's own terms, whatever a later one covers.
-      `This covers everything it received under this access, also data that a new, narrower access leaves out.`,
+      // Core §7, narrowing: the copy stays under the ended permission's own terms, whatever another one covers.
+      // "Any": the server does not know whether the app also has access under another registration.
+      `This covers everything it received under this access, also data that any other access leaves out.`,
       summary[1],
       ...retentionSentences,
     ],
@@ -917,7 +945,7 @@ export interface ApprovalTimeTerms {
 }
 
 /** A bound as the server compares it: a whole day, or an instant to the minute (to the second or finer when it has them). */
-function approvalBound(value: string): string {
+export function approvalBound(value: string): string {
   const clock = /T(\d{2}:\d{2})(:\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/iu.exec(value);
   if (!clock) {
     return approvalDate(value);

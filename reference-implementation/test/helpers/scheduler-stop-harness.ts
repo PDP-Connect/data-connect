@@ -154,6 +154,49 @@ rl.on('line', (line) => {
   return { connectorPath, starts };
 }
 
+function failedRun(index: number): RunRecord {
+  const startedAt = Date.now() - 3_600_000 + index * 1000;
+  return {
+    attempt: 1,
+    checkpointSummary: { commit_status: "not_committed" },
+    completedAt: new Date(startedAt + 500).toISOString(),
+    connectorError: { code: "something_else", message: "the connector failed", retryable: true },
+    connectorId: CONNECTOR_ID,
+    connectorInstanceId: INSTANCE_ID,
+    knownGaps: [],
+    recordsEmitted: 0,
+    source: { id: CONNECTOR_ID, kind: "connector" },
+    startedAt: new Date(startedAt).toISOString(),
+    status: "failed",
+    terminalReason: "connector_reported_failed",
+  };
+}
+
+export function failures(count: number): RunRecord[] {
+  return Array.from({ length: count }, (_, index) => failedRun(index));
+}
+
+export function storedFailures(count: number): SchedulerRunHistoryRecord[] {
+  return failures(count).map((run, index) => ({
+    attempt: run.attempt,
+    checkpointSummary: run.checkpointSummary,
+    completedAt: run.completedAt,
+    connectorError: run.connectorError ? { ...run.connectorError } : null,
+    connectorId: run.connectorId,
+    connectorInstanceId: INSTANCE_ID,
+    failureReason: null,
+    knownGaps: [],
+    recordsEmitted: 0,
+    reportedRecordsEmitted: null,
+    runId: null,
+    source: { ...run.source },
+    startedAt: run.startedAt,
+    status: run.status,
+    terminalReason: run.terminalReason ?? null,
+    traceId: `trace-${index}`,
+  }));
+}
+
 export function admit(input: { connectorId: string; connectorInstanceId: string | null; ownerSubjectId: string | null }) {
   return Promise.resolve({
     connectorId: input.connectorId,

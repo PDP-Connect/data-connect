@@ -11,6 +11,8 @@ export { declaredRecordContentFields, RECORD_TEXT_SPACE };
 export const BROWSE_TEXT_HEADER = "x-dc-browse-text";
 export const BROWSE_TEXT_INTERNAL = Symbol("console browse text");
 export const BROWSE_PLACEMENT_HEADER = "x-dc-browse-placement";
+/** The console asks for stream metadata without `freshness`: it shows none, and that read is slow on a long history. */
+export const SKIP_FRESHNESS_HEADER = "x-dc-skip-freshness";
 export const BROWSE_PLACEMENT_INTERNAL = Symbol("console browse placement");
 
 export function browseTextRequested(params: object): boolean {

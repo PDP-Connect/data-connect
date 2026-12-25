@@ -762,6 +762,46 @@ export async function getPairwiseV1Handle(
 	return await getPairwiseHandle(input);
 }
 
+/**
+ * A handle already issued, under every check the issuing transaction makes, in one statement (one snapshot) and with no
+ * table lock. Null when it was not issued or a check fails: the transaction then issues it or names the refusal.
+ *
+ * Every token check asks for the handle of each of the owner's connections. In the transaction that is eight
+ * statements per connection, under a lock only one token check can hold at a time.
+ */
+async function issuedPostgresHandle(
+	system: SystemScope,
+	input: PairwiseHandleInput,
+): Promise<string | null> {
+	requireSystemScope(system);
+	const issued = await postgresQuery<{ handle: string; root_key_hex: string }>(
+		`SELECT issued.handle, root.root_key_hex
+       FROM pairwise_identity_handles issued
+       JOIN pairwise_identity_deployment deployment ON deployment.singleton_id=1 AND deployment.issuer=issued.issuer
+       JOIN pairwise_identity_root_keys root ON root.issuer=issued.issuer AND root.key_version=$6
+       JOIN pairwise_trusted_client_sectors sector
+         ON sector.issuer=issued.issuer AND sector.client_id=$7 AND sector.client_sector=issued.client_sector
+      WHERE issued.issuer=$1 AND issued.client_sector=$2 AND issued.kind=$3 AND issued.subject_id=$4
+        AND issued.internal_id=$5 AND issued.scheme='v1'
+        AND NOT EXISTS (SELECT 1 FROM pairwise_identity_root_keys WHERE issuer<>$1)
+        AND NOT EXISTS (SELECT 1 FROM pairwise_identity_handles WHERE issuer<>$1)
+        AND NOT EXISTS (SELECT 1 FROM pairwise_trusted_client_sectors WHERE issuer<>$1)`,
+		[
+			input.issuer,
+			input.clientSector,
+			input.kind === "instance" ? "instance" : "subject",
+			semanticIdentity(input).subjectId,
+			input.internalId,
+			ROOT_KEY_VERSION,
+			input.clientId,
+		],
+	);
+	const row = issued.rows[0];
+	if (!row?.handle) return null;
+	validRootKey(row.root_key_hex);
+	return row.handle;
+}
+
 async function resolvePairwiseHandle(
 	input: PairwiseHandleInput,
 ): Promise<string> {
@@ -770,6 +810,9 @@ async function resolvePairwiseHandle(
 	const legacyKind = input.kind === "instance" ? "instance" : "subject";
 
 	if (isPostgresStorageBackend()) {
+		const system = systemScope("pairwise issuer check across the install");
+		const issued = await issuedPostgresHandle(system, input);
+		if (issued) return issued;
 		return withPostgresTransaction(async (client) => {
 			await client.query(
 				"LOCK TABLE pairwise_identity_deployment IN SHARE MODE",
@@ -783,7 +826,7 @@ async function resolvePairwiseHandle(
 				);
 			}
 			const foreign = await otherIssuerStateExistsPostgres(
-				systemScope("pairwise issuer check across the install"),
+				system,
 				client,
 				input.issuer,
 			);

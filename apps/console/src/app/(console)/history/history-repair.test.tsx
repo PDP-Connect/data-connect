@@ -30,7 +30,7 @@ test("same failed-sync evidence gives every current surface the history cause an
     ["headed_browser_unavailable","DataConnect could not start its browser.",null],
     ["ingest_http_error","DataConnect could not save the copies because its storage refused them.",null],
     ["connector_protocol_violation","DataConnect could not use the copy from Northwind.",null],
-    ["ECONNREFUSED","DataConnect could not reach everything it needed to sync Northwind.",null],
+    ["ECONNREFUSED","DataConnect could not reach everything it needed to sync Northwind. Check the internet connection of the computer DataConnect runs on, and any server address you entered for Northwind.","Try again"],
     ["launch_failed","DataConnect could not start this sync.",null],
     ["implementation_changed_before_launch","DataConnect could not start this sync.",null],
     ["controller_restarted","DataConnect restarted before the sync finished.",null],

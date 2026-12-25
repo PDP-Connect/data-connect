@@ -36,6 +36,7 @@
 			"AS POST /_ref/access-endings"
 		],
 		"console action (console)/apps/page.tsx#denyPracticeAction": [
+			"AS GET /_ref/access-endings/review",
 			"AS GET /_ref/app-access",
 			"AS GET /_ref/app-history/last-read",
 			"AS GET /_ref/approvals",
@@ -766,6 +767,7 @@
 			"AS POST /owner/logout"
 		],
 		"console page /apps": [
+			"AS GET /_ref/access-endings/review",
 			"AS GET /_ref/app-access",
 			"AS GET /_ref/app-history/last-read",
 			"AS GET /_ref/approvals",
@@ -1794,6 +1796,9 @@
 			"AS GET /owner/session",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login"
+		],
+		"console route POST /api/stream-debug": [
+			"AS GET /owner/session"
 		],
 		"console route POST /connect/browser-session/:connectorId/launch/start": [
 			"AS GET /owner/login",
@@ -3607,6 +3612,9 @@
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
 			"app/(console)/settings/reachability-forward.ts#forwardReachability@1",
 			"app/(console)/settings/reachability-forward.ts#forwardReachability@2"
+		],
+		"console route POST /api/stream-debug": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console route POST /connect/browser-session/:connectorId/launch/start": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",

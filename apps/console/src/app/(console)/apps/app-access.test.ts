@@ -77,6 +77,14 @@ test("removing the last active source switches to the stopped app view immediate
   assert.equal(deriveAppReadingView(app, ["all"]).lastSourceRemoved, false);
 });
 
+test("removing all access hides what the page showed then, and access approved since is shown", () => {
+  const removed = ["all", "grant:one"];
+  const [ended] = groupGrantAccessByApp([ofOneApp("one")]) as [AppAccess];
+  assert.equal(deriveAppReadingView(ended, removed).reading, false);
+  const [again] = groupGrantAccessByApp([ofOneApp("two")]) as [AppAccess];
+  assert.equal(deriveAppReadingView(again, removed).reading, true);
+});
+
 test("removing one of two active sources leaves only the other readable", () => {
   const first = registration();
   const [mail] = first.sources as [(typeof first.sources)[number]];
@@ -213,7 +221,10 @@ test("an app lists its approvals by the day each data source was first allowed, 
   const [app] = groupGrantAccessByApp([
     registration("https://chatgpt.com/metadata/a", { sources: [row("a", "2026-12-04T10:00:00Z"), row("b", "2026-12-04T10:05:00Z"), row("c", "2026-11-20T09:00:00Z")] }),
   ]);
-  assert.deepEqual(appApprovals(app!, 0), [{ day: "2026-12-04", sourceCount: 2 }, { day: "2026-11-20", sourceCount: 1 }]);
+  assert.deepEqual(appApprovals(app!, 0), [
+    { id: "2026-12-04", at: "2026-12-04T10:00:00Z", sourceCount: 2 },
+    { id: "2026-11-20", at: "2026-11-20T09:00:00Z", sourceCount: 1 },
+  ]);
   assert.deepEqual(appApprovals({ ...app!, state: "stopped" }, 0), []);
 });
 
@@ -869,4 +880,22 @@ test("an app's last read is worded in the viewer's own day and language", () => 
   // Zones that are not known are UTC, never the process's own.
   assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: 99_999 }), "Nov\u00a030");
   assert.equal(formatAppLastRead(at, now, { language: "en-US", zone: 90.5 }), "Nov\u00a030");
+});
+
+test("two approvals of one day stay two, and an approval that ended gives no date to one in force", () => {
+  const base = registration("https://chatgpt.com/metadata/a").sources[0]!;
+  const row = (connection: string, approvals: { id: string; issued_at: string }[]) => ({
+    ...base, source: { ...base.source, connection_id: connection }, first_issued_at: "2026-08-01T09:00:00Z", active_approvals: approvals,
+  });
+  const morning = { id: "pkg_1", issued_at: "2026-12-04T10:00:00Z" };
+  const afternoon = { id: "pkg_2", issued_at: "2026-12-04T15:00:00Z" };
+  const [app] = groupGrantAccessByApp([
+    registration("https://chatgpt.com/metadata/a", { sources: [row("a", [morning]), row("b", [morning, afternoon])] }),
+  ]);
+  assert.deepEqual(appApprovals(app!, 0), [
+    { id: "pkg_2", at: afternoon.issued_at, sourceCount: 1 },
+    { id: "pkg_1", at: morning.issued_at, sourceCount: 2 },
+  ]);
+  assert.deepEqual(app!.connections?.map(({ approvals, since }) => ({ approvals, since })), [{ approvals: [morning, afternoon], since: morning.issued_at }]);
+  assert.equal(app!.since, morning.issued_at);
 });

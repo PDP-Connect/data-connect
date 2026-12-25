@@ -74,7 +74,7 @@ import { writeFile } from "node:fs/promises"
 import { checkSiteShots, sitePictures, siteSources } from "./site-drift.ts"
 
 // Small fixtures for the sanity rules: a striped picture at the exact size (not blank),
-// and words shaped like the real baseline (Today/Explore rows carry times, sources named).
+// and words shaped like the real baseline (Home/Explore rows carry times, sources named).
 async function fixtureShots(dir: string, mutate: (name: string, words: string[]) => string[] = (_n, w) => w) {
   for (const { page } of sitePictures) {
     for (const device of ["desktop", "phone"] as const) {
@@ -96,7 +96,7 @@ test("sanity rules pass a good set and name the picture and rule that fails", as
   try {
     await fixtureShots(dir)
     assert.deepEqual(await checkSiteShots(dir), [])
-    // Same added time on every Today row.
+    // Same added time on every Home row.
     await fixtureShots(dir, (name, words) => name.includes("01-home") ? words.map(() => "Row 9:00 AM") : words)
     let errors = await checkSiteShots(dir)
     assert.ok(errors.length >= 4 && errors.every(e => e.includes("same added time")), errors.join("; "))

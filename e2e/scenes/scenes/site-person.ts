@@ -13,7 +13,7 @@
  * WHEN THINGS ARRIVE. Sam added the nine sources three weeks before the scene day (`CONNECTED_DAYS_BEFORE`), then each source synced
  * once more on the scene day, before 3:30 pm. A record with no date of its own (a library, a profile, contacts, an address book, a
  * game never played) is placed by when it arrived, so it arrives with the first sync: three weeks ago, not today. A record with a date
- * of its own that falls on the scene day arrives in today's sync. So Today and Explore lead with what happened today.
+ * of its own that falls on the scene day arrives in today's sync. So Home and Explore lead with what happened today.
  *
  * Three things leave this file:
  *  - `SAM_SOURCES`: the records as plain data, per source, shaped like the published streams and
@@ -164,7 +164,7 @@ const YNAB_ROWS: readonly Row[] = [
   uber("uber-nov10", "2026-11-11", 1860),
   amazon("amzn-skillet", "2026-11-11", "3H5RS8T41", 2495),
   amazon("amzn-blanket", "2026-11-15", "6J2PU1V73", 3199),
-  // After the move: a new transaction for Today.
+  // After the move: a new transaction for Home.
   spent("morning-coffee", SAM_TO, "Juniper Street Coffee", "JUNIPER STREET COFFEE", "PORTLAND OR", 550),
   spent("lunch-groceries", SAM_TO, "New Seasons Market", "NEW SEASONS MARKET", "PORTLAND OR", 3817),
   // Money in from two clients (the third, Henderson & Co., has not paid). Not moving costs.
@@ -845,7 +845,7 @@ export const sitePerson = defineScene({
   pages: [
     {
       // Sam added the nine sources three weeks ago, so a library, a profile or contacts (records with no date of their own, dated by when
-      // they arrived) is not new today: Today leads with what happened today, Maya's message first. "Hades II" is a game never played.
+      // they arrived) is not new today: Home leads with what happened today, Maya's message first. "Hades II" is a game never played.
       absent: ["Needs you", "The last sync stopped", "Hades II", "scripts or tools"],
       also: [
         // The corner names the one person; with no name saved it reads "Account".
@@ -853,7 +853,7 @@ export const sitePerson = defineScene({
         ...["Claude", "ChatGPT", "Codex"].map(text => ({ in: "Apps that can read your data", text })),
         ...["See you at seven!", "Maya Chen", "Your table at Larch, 7:00 pm"].map(text => ({ in: "New in your data", text })),
       ],
-      expect: "See you at seven!", heading: "Today", name: "home", path: "/",
+      expect: "See you at seven!", heading: "Home", name: "home", path: "/",
     },
     { absent: ["Needs you", "The last sync stopped"], expect: "YNAB", heading: "Data sources", name: "sources", path: "/data-sources" },
     { expect: "See you at seven!", heading: "Explore", name: "explore", path: "/explore" },

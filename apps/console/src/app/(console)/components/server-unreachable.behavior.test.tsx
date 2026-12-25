@@ -194,13 +194,13 @@ test("the unreachable view follows the existing desktop host signal", async () =
   assert.match(selfHosted, /Check that your server is running, then try again\./);
 });
 
-test("self-hosted unreachable copy keeps the URL behind Technical details and links to Server checks", async () => {
+test("self-hosted unreachable copy keeps the URL behind Technical details and links to Troubleshooting", async () => {
   const { dom, root, text } = await mount({ desktop: false, launchId: "unused", url: "http://rs.internal" });
   assert.match(text(), /DataConnect can’t reach its server/);
   assert.match(text(), /http:\/\/rs\.internal/);
   assert.match(text(), /Check that your server is running, then try again\./);
   assert.match(text(), /Technical details/);
-  assert.equal(dom.window.document.querySelector('a[href="/server-checks"]')?.textContent, "Server checks");
+  assert.equal(dom.window.document.querySelector('a[href="/settings/troubleshooting"]')?.textContent, "Troubleshooting");
   await act(async () => root.unmount());
 });
 
@@ -314,7 +314,7 @@ test("the copied report includes what failed, the app version, and the operating
   assert.equal(unreachableReport("0.7.63-test", "macOS"), "What failed: Part of the app stopped responding.\nApp version: 0.7.63-test\nOS: macOS");
 });
 
-test("the unreachable view is one shared notice whose Try again and Server checks look pressable", async () => {
+test("the unreachable view is one shared notice whose Try again and Troubleshooting look pressable", async () => {
   const { buttonClass } = await import("./button.tsx");
   const { dom, root } = await mount({ desktop: false, launchId: "", url: "http://rs.internal" });
   const document = dom.window.document;
@@ -324,8 +324,8 @@ test("the unreachable view is one shared notice whose Try again and Server check
   assert.ok(retry, "a real Try again button");
   assert.doesNotMatch(retry.className, /rr-g-btn--quiet/, "not faint text");
   assert.ok(retry.className.includes(buttonClass({ tone: "outlined" })));
-  const serverChecks = document.querySelector('a[href="/server-checks"]');
-  assert.ok(serverChecks?.className.includes(buttonClass({ tone: "outlined" })), "the link to Server checks is drawn as a button");
+  const troubleshooting = document.querySelector('a[href="/settings/troubleshooting"]');
+  assert.ok(troubleshooting?.className.includes(buttonClass({ tone: "outlined" })), "the link to Troubleshooting is drawn as a button");
   await act(async () => root.unmount());
   dom.window.close();
 });

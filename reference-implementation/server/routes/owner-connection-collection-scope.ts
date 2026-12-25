@@ -33,6 +33,7 @@ import {
   OWNER_WINDOW_SINCE_REQUIREMENT,
 } from "../../runtime/owner-time-window.ts";
 import { buildStoredCollectionScope, COLLECTION_SCOPE_STATE_KEY } from "../local-collection-scope.ts";
+import { type PersonScope, personScopeFromOwnerToken } from "../person-scope.ts";
 
 interface RouteRequest {
   readonly body?: unknown;
@@ -76,7 +77,11 @@ export interface MountOwnerConnectionCollectionScopeContext {
   /** Run-clock, injected so the handler stays testable and total. */
   now?: () => Date;
   pdppError: (res: RouteResponse, status: number, code: string, message: string) => void;
-  putSyncState: (target: unknown, stateMap: Record<string, unknown>, opts: { grantId: null }) => Promise<unknown>;
+  putSyncState: (
+    target: unknown,
+    stateMap: Record<string, unknown>,
+    opts: { grantId: null; person: PersonScope }
+  ) => Promise<unknown>;
   referenceLocalDeviceStorageTarget: (connectorId: string, connectorInstanceId: string) => unknown;
   requireOwner: unknown;
   requireToken: unknown;
@@ -147,13 +152,17 @@ function parseScopeBody(body: unknown): { error: string } | { scope: { since?: s
 
 async function writeScope(
   ctx: MountOwnerConnectionCollectionScopeContext,
+  req: RouteRequest,
   namespace: { connectorId: string; connectorInstanceId: string },
   scope: { since?: string; source_roots?: string[] } | null
 ): Promise<{ declared_at: string; fingerprint: string; scope: unknown }> {
   const now = (ctx.now?.() ?? new Date()).toISOString();
   const stored = buildStoredCollectionScope(scope, now);
   const target = ctx.referenceLocalDeviceStorageTarget(namespace.connectorId, namespace.connectorInstanceId);
-  await ctx.putSyncState(target, { [COLLECTION_SCOPE_STATE_KEY]: stored }, { grantId: null });
+  await ctx.putSyncState(target, { [COLLECTION_SCOPE_STATE_KEY]: stored }, {
+    grantId: null,
+    person: personScopeFromOwnerToken(req),
+  });
   // The boundary just changed, so any coverage committed under the previous one
   // no longer describes what is now declared. Declassify rather than reinterpret.
   await ctx.declassifyCollectionProof?.({
@@ -202,7 +211,7 @@ function buildPutHandler(ctx: MountOwnerConnectionCollectionScopeContext): Route
         connectorInstanceId: decodeURIComponent(req.params.connectionId as string),
         ownerSubjectId,
       });
-      const stored = await writeScope(ctx, namespace, parsed.scope);
+      const stored = await writeScope(ctx, req, namespace, parsed.scope);
       res.json({
         connection_id: namespace.connectorInstanceId,
         declared_at: stored.declared_at,
@@ -227,7 +236,7 @@ function buildDeleteHandler(ctx: MountOwnerConnectionCollectionScopeContext): Ro
       });
       // Clearing is a boundary CHANGE (to `unscoped`), not an absence of one, so
       // it declassifies prior proof exactly like any other change.
-      await writeScope(ctx, namespace, null);
+      await writeScope(ctx, req, namespace, null);
       res.status(204).end();
     } catch (err) {
       ctx.handleError(res, err);

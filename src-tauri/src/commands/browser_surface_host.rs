@@ -206,6 +206,9 @@ enum ProfileResetError {
 }
 
 struct HostState {
+    /// Holds the profiles, and the leases that let the next start of the app
+    /// end a browser this one leaves over.
+    surface_root: PathBuf,
     profile_root: PathBuf,
     resource_dir: Option<PathBuf>,
     browser_path_override: Option<PathBuf>,
@@ -213,6 +216,9 @@ struct HostState {
     /// Keep process handles and leases until termination is verified, so
     /// cleanup retries cannot expose a still-live profile to reset.
     browsers: Mutex<HashMap<u32, Child>>,
+    /// Windows ends each browser when the app's handle to its job closes.
+    #[cfg(windows)]
+    jobs: Mutex<HashMap<u32, super::process_supervisor::windows_job::KillOnCloseJob>>,
     #[cfg(test)]
     fail_termination: AtomicBool,
     /// Prevent a late POST from recreating a lease after its run was released.
@@ -225,16 +231,19 @@ struct HostState {
 
 impl HostState {
     fn new(
-        profile_root: PathBuf,
+        surface_root: PathBuf,
         resource_dir: Option<PathBuf>,
         browser_path_override: Option<PathBuf>,
     ) -> Self {
         Self {
-            profile_root,
+            profile_root: surface_root.join("profiles"),
+            surface_root,
             resource_dir,
             browser_path_override,
             leases: Mutex::new(HashMap::new()),
             browsers: Mutex::new(HashMap::new()),
+            #[cfg(windows)]
+            jobs: Mutex::new(HashMap::new()),
             #[cfg(test)]
             fail_termination: AtomicBool::new(false),
             cancelled_runs: Mutex::new(ReleasedRuns::default()),
@@ -320,6 +329,10 @@ impl HostState {
         }
 
         let profile_dir = self.profile_dir(&request.connector_id, &request.connection_id)?;
+        let segment = connection_profile_segment(&request.connector_id, &request.connection_id);
+        if !self.end_left_over_browsers(Some(&segment)) {
+            return Err(BrowserLaunchError::profile_in_use());
+        }
         self.recover_or_refuse_profile(&profile_dir, &leases)?;
         let _ = fs::remove_file(profile_dir.join("DevToolsActivePort"));
 
@@ -336,6 +349,7 @@ impl HostState {
             &browser,
             &profile_dir,
             request.headless,
+            |child| self.record_browser(&segment, child),
             |mut child, mut error| {
                 if !self.terminate_child(&mut child) {
                     error.message.push_str("; termination failed");
@@ -497,7 +511,38 @@ impl HostState {
         if self.fail_termination.load(Ordering::Acquire) {
             return false;
         }
-        super::pdpp_browser::terminate_browser(child)
+        let terminated = super::pdpp_browser::terminate_browser(child);
+        if terminated {
+            super::browser_lease::forget(&self.surface_root, child.id());
+            #[cfg(windows)]
+            if let Ok(mut jobs) = self.jobs.lock() {
+                jobs.remove(&child.id());
+            }
+        }
+        terminated
+    }
+
+    /// Make sure the browser cannot outlive the app for good, however the app
+    /// ends: Windows ends it with the app, elsewhere the next start does.
+    fn record_browser(&self, segment: &str, child: &Child) {
+        super::browser_lease::record(&self.surface_root, segment, child);
+        #[cfg(windows)]
+        match super::process_supervisor::windows_job::KillOnCloseJob::adopt(child) {
+            Ok(job) => {
+                if let Ok(mut jobs) = self.jobs.lock() {
+                    jobs.insert(child.id(), job);
+                }
+            }
+            Err(error) => log::warn!("Host browser {} has no job: {error}", child.id()),
+        }
+    }
+
+    fn end_left_over_browsers(&self, only_segment: Option<&str>) -> bool {
+        super::browser_lease::end_left_over_browsers(
+            &self.surface_root,
+            &self.profile_root,
+            only_segment,
+        )
     }
 
     fn terminate_tracked_browser(&self, pid: u32) -> bool {
@@ -542,8 +587,18 @@ impl HostState {
             if !Path::new("/proc").join(pid.to_string()).exists() {
                 return Ok(());
             }
-            if !process_uses_profile(pid, profile_dir) {
-                return Err(BrowserLaunchError::profile_in_use());
+            match i32::try_from(pid)
+                .ok()
+                .and_then(|pid| super::browser_lease::process_uses_profile(pid, profile_dir))
+            {
+                Some(true) => {}
+                // The number now belongs to another program: the lock is stale.
+                // Remove it, or the new browser may take that program for the
+                // lock's owner.
+                Some(false) => {
+                    return fs::remove_file(&lock).map_err(|_| BrowserLaunchError::profile_in_use());
+                }
+                None => return Err(BrowserLaunchError::profile_in_use()),
             }
             let process_group =
                 process_group_for_pid(pid).ok_or_else(BrowserLaunchError::profile_in_use)?;
@@ -592,8 +647,11 @@ impl HostState {
         {
             return Err(ProfileResetError::InUse);
         }
-        let result =
-            self.remove_profile_segment(&connection_profile_segment(connector_id, connection_id));
+        let segment = connection_profile_segment(connector_id, connection_id);
+        if !self.end_left_over_browsers(Some(&segment)) {
+            return Err(ProfileResetError::InUse);
+        }
+        let result = self.remove_profile_segment(&segment);
         drop(leases);
         result
     }
@@ -689,7 +747,7 @@ impl BrowserSurfaceHost {
             .map_err(|error| format!("Failed to read browser surface host address: {error}"))?;
         let token = host_token();
         let state = Arc::new(HostState::new(
-            app_data_dir.join("browser-surface").join("profiles"),
+            app_data_dir.join("browser-surface"),
             resource_dir,
             browser_path_override,
         ));
@@ -806,7 +864,7 @@ pub(crate) fn launch_browser(
     profile_dir: &Path,
     headless: bool,
 ) -> Result<(Child, String), BrowserLaunchError> {
-    launch_browser_with_cleanup(browser, profile_dir, headless, |mut child, error| {
+    launch_browser_with_cleanup(browser, profile_dir, headless, |_| {}, |mut child, error| {
         terminate_failed_launch(&mut child, error)
     })
 }
@@ -815,6 +873,7 @@ fn launch_browser_with_cleanup(
     browser: &Path,
     profile_dir: &Path,
     headless: bool,
+    on_spawn: impl FnOnce(&Child),
     mut on_failure: impl FnMut(Child, BrowserLaunchError) -> BrowserLaunchError,
 ) -> Result<(Child, String), BrowserLaunchError> {
     let mut command = super::pdpp_browser::browser_command_with_args(
@@ -836,6 +895,7 @@ fn launch_browser_with_cleanup(
     // extracted.
     let mut child = crate::spawn_retry::spawn_retrying_while_busy(&mut command)
         .map_err(|error| format!("Failed to launch host browser: {error}"))?;
+    on_spawn(&child);
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return Err(on_failure(child, "Host browser output was not piped".into()));
     };
@@ -975,17 +1035,6 @@ fn terminate_failed_launch(child: &mut Child, mut error: BrowserLaunchError) -> 
 }
 
 #[cfg(target_os = "linux")]
-fn process_uses_profile(pid: u32, profile_dir: &Path) -> bool {
-    let Ok(command_line) = fs::read(format!("/proc/{pid}/cmdline")) else {
-        return false;
-    };
-    let expected = format!("--user-data-dir={}", profile_dir.display());
-    command_line
-        .split(|byte| *byte == 0)
-        .any(|argument| argument == expected.as_bytes())
-}
-
-#[cfg(target_os = "linux")]
 fn process_group_for_pid(pid: u32) -> Option<u32> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let (_, fields) = stat.rsplit_once(") ")?;
@@ -1095,6 +1144,8 @@ fn is_http_url(value: &str) -> bool {
 }
 
 fn run_server(listener: TcpListener, state: Arc<HostState>, token: String, stop: Arc<AtomicBool>) {
+    // Before the first request, and off the thread that starts the app.
+    state.end_left_over_browsers(None);
     while !stop.load(Ordering::Acquire) {
         match listener.accept() {
             Ok((stream, _)) => {
@@ -1466,6 +1517,34 @@ wait "$server_pid"
         path
     }
 
+    /// `fake_browser` with the command line of a real Chromium on Linux, which
+    /// is one text, joined with spaces.
+    fn fake_browser_with_a_joined_command_line(temp: &TempDir) {
+        let path = fake_browser(temp);
+        fs::write(
+            temp.path().join("fake-browser-body.sh"),
+            r#"python3 "$FAKE_DEVTOOLS" "$FAKE_PROFILE" &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; exit 0' TERM INT
+wait "$server_pid"
+"#,
+        )
+        .expect("write fake browser body");
+        crate::test_executable::write(
+            &path,
+            r#"#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    --user-data-dir=*) export FAKE_PROFILE="${arg#*=}" ;;
+  esac
+done
+export FAKE_DEVTOOLS="$(dirname "$0")/fake-devtools.py"
+exec python3 -c 'import os, sys; os.execv("/bin/sh", [" ".join(sys.argv[1:])])' "$0" "$@" \
+  < "$(dirname "$0")/fake-browser-body.sh"
+"#,
+        );
+    }
+
     fn start_test_host(temp: &TempDir) -> BrowserSurfaceHost {
         BrowserSurfaceHost::start_with_browser(
             temp.path().join("app-data"),
@@ -1832,7 +1911,7 @@ wait "$server_pid"
             &browser,
             "#!/bin/sh\nfor arg in \"$@\"; do\ncase \"$arg\" in\n--user-data-dir=*) profile=\"${arg#*=}\" ;;\nesac\ndone\necho $$ > \"$profile/browser.pid\"\nexec sleep 60\n",
         );
-        let state = HostState::new(temp.path().join("profiles"), None, Some(browser.clone()));
+        let state = HostState::new(temp.path().to_path_buf(), None, Some(browser.clone()));
         let profile = state.profile_dir("github", "cin-github").expect("profile");
         fs::write(profile.join("Cookies"), "session").expect("seed cookie");
         let acquire_request = || AcquireRequest {
@@ -2730,6 +2809,129 @@ exit 133
             owner_still_running,
             "foreign profile owner must not be killed"
         );
+    }
+
+    /// What a killed app leaves behind: this test is the app, in a process of
+    /// its own that the next test kills.
+    #[test]
+    #[ignore = "started by a_browser_left_over_by_a_killed_app_does_not_block_the_next_sync"]
+    fn an_app_that_is_killed_while_it_syncs() {
+        let Some(directory) = std::env::var_os("DATACONNECT_TEST_KILLED_APP") else {
+            return;
+        };
+        let directory = PathBuf::from(directory);
+        let host = BrowserSurfaceHost::start_with_browser(
+            directory.join("app-data"),
+            None,
+            Some(directory.join("fake-browser.sh")),
+        )
+        .expect("start the app's browser host");
+        let (_, _, pid) = acquire(&host, "github");
+        fs::write(directory.join("ready.tmp"), pid.to_string()).expect("write pid");
+        fs::rename(directory.join("ready.tmp"), directory.join("ready")).expect("publish pid");
+        thread::sleep(Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_browser_left_over_by_a_killed_app_does_not_block_the_next_sync() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        if cfg!(target_os = "linux") {
+            fake_browser_with_a_joined_command_line(&temp);
+        } else {
+            fake_browser(&temp);
+        }
+        let mut app = Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--ignored",
+                "--exact",
+                "commands::browser_surface_host::tests::an_app_that_is_killed_while_it_syncs",
+            ])
+            .env("DATACONNECT_TEST_KILLED_APP", temp.path())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start the app");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !temp.path().join("ready").exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        app.kill().expect("kill the app");
+        app.wait().expect("collect the app");
+        let left_over: u32 = fs::read_to_string(temp.path().join("ready"))
+            .expect("the app started a browser")
+            .parse()
+            .expect("browser pid");
+        assert_eq!(unsafe { libc::kill(left_over as libc::pid_t, 0) }, 0, "the browser outlives the app");
+
+        let host = start_test_host(&temp);
+        // Chromium's own mark on the profile, which the test browser does not make.
+        #[cfg(target_os = "linux")]
+        {
+            let profile = host.state.profile_dir("github", "cin-github").expect("profile dir");
+            symlink(format!("{}-{left_over}", hostname()), profile.join("SingletonLock"))
+                .expect("write fake Chromium lock");
+        }
+        let (_, _, next) = acquire(&host, "github");
+
+        assert_ne!(next, left_over);
+        let profile = host.state.profile_dir("github", "cin-github").expect("profile dir");
+        let uses_profile = super::super::browser_lease::process_uses_profile;
+        assert_eq!(uses_profile(next as i32, &profile), Some(true));
+        assert_ne!(uses_profile(left_over as i32, &profile), Some(true), "it was ended");
+        #[cfg(target_os = "linux")]
+        assert!(
+            fs::read(format!("/proc/{left_over}/cmdline")).unwrap_or_default().is_empty(),
+            "it was ended"
+        );
+    }
+
+    /// A browser that the app has no record of, for example from an older version.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unknown_browser_with_a_joined_command_line_keeps_its_profile() {
+        use std::os::unix::process::CommandExt;
+        let temp = tempfile::tempdir().expect("tempdir");
+        let host = start_test_host(&temp);
+        let profile = host.state.profile_dir("github", "cin-github").expect("profile dir");
+        let lock = profile.join("SingletonLock");
+        for argument in [format!("--user-data-dir={}", profile.display()), "--unreadable".into()] {
+            let mut owner = Command::new("sh")
+                .arg0(format!("/opt/google/chrome/chrome {argument} about:blank"))
+                .stdin(Stdio::piped())
+                .spawn()
+                .expect("start isolated fake profile owner");
+            symlink(format!("{}-{}", hostname(), owner.id()), &lock).expect("write fake Chromium lock");
+
+            let refused = host
+                .state
+                .recover_or_refuse_profile(&profile, &HashMap::new())
+                .is_err();
+
+            let still_running = owner.try_wait().expect("check owner").is_none();
+            let _ = owner.kill();
+            let _ = owner.wait();
+            assert!(refused, "{argument}");
+            assert!(still_running, "{argument}");
+            fs::remove_file(&lock).expect("the lock is left in place");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_profile_lock_whose_number_belongs_to_another_program_is_stale() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let host = start_test_host(&temp);
+        let profile = host.state.profile_dir("github", "cin-github").expect("profile dir");
+        let mut other = Command::new("sleep").arg("30").spawn().expect("start another program");
+        symlink(format!("{}-{}", hostname(), other.id()), profile.join("SingletonLock"))
+            .expect("write fake Chromium lock");
+
+        acquire(&host, "github");
+
+        let other_still_running = other.try_wait().expect("check the program").is_none();
+        let _ = other.kill();
+        let _ = other.wait();
+        assert!(other_still_running);
     }
 
     #[cfg(target_os = "linux")]

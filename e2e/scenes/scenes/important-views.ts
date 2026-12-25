@@ -137,7 +137,7 @@ export const importantViewScenes = [
       steam("a", steamRun(2)),
       { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], review: true } },
     ],
-    pages: [{ path: "/consent?request_uri={request:r}", name: "server-review", expect: "This request cannot be changed here." }],
+    pages: [{ path: "/consent?request_uri={request:r}", name: "server-review", expect: "Allow all of this, or don’t allow it." }],
   }),
   defineScene({
     id: "approval-review-expired",
@@ -151,12 +151,12 @@ export const importantViewScenes = [
   }),
   defineScene({
     id: "home-setup-needs-attention",
-    title: "Home shows a waiting security code under Today, with one source and no app yet",
+    title: "Home shows a waiting security code, with one source and no app yet",
     steps: [
       steam("a", steamRun(2)),
       venmo("b", { answers: { req_security_check: "leave" }, messages: [venmoSecurityCheck, done(0)] }),
     ],
-    pages: [{ absent: ["Set up DataConnect"], expect: "Venmo is waiting for a security code", heading: "Today", path: "/" }],
+    pages: [{ absent: ["Set up DataConnect"], expect: "Venmo is waiting for a security code", heading: "Home", path: "/" }],
   }),
   defineScene({
     id: "page-could-not-load",

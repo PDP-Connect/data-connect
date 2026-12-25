@@ -159,6 +159,32 @@ for (const backend of ["sqlite", "postgres"] as const) {
     }
   });
 
+  withDatabase("deleting a source deletes the uploaded files an earlier version kept in its own folder", async (query) => {
+    const base = await mkdtemp(join(tmpdir(), "delete-older-upload-"));
+    try {
+      await seedCollision(query, "manual_import_sets");
+      await query("UPDATE run_history SET completed_at = '2026-12-02'");
+      const store = pg ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
+      const own = join(base, "northwind", "upload_old");
+      // The folder of every source of this connector: not one source's own, so a delete may not touch it.
+      const shared = join(base, "northwind");
+      await mkdir(own, { recursive: true });
+      await writeFile(join(own, "export.csv"), "uploaded");
+      await writeFile(join(shared, "other.csv"), "another source");
+      for (const [id, key, folder] of [["inst_old", "upload_old", own], ["inst_new", "northwind", shared]] as const) {
+        await query(`UPDATE connector_instances SET source_binding_key = '${key}',
+          source_binding_json = '${JSON.stringify({ import_dir: folder, kind: "manual_upload" })}'
+          WHERE connector_instance_id = '${id}'`);
+        await query(`UPDATE manual_import_sets SET run_id = NULL WHERE connection_id = '${id}' AND run_id NOT IN (SELECT run_id FROM run_history)`);
+        await store.deleteConnection(id, { importBaseDir: base, ownerSubjectId: "owner_local", purge });
+      }
+      await assert.rejects(readFile(join(own, "export.csv")), { code: "ENOENT" });
+      assert.equal(await readFile(join(shared, "other.csv"), "utf8"), "another source");
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
   withDatabase("a committed source delete succeeds despite a failed file removal and startup sweeps it", async (query, _migrate, restart) => {
     const base = await mkdtemp(join(tmpdir(), "delete-orphan-"));
     try {

@@ -4,7 +4,8 @@
 import { StringDecoder } from "node:string_decoder";
 import { closeDb, initDb } from "../../server/db.ts";
 import { OWNER_PASSWORD_MIN_LENGTH } from "../../server/owner-password-verifier.ts";
-import { AdminResetRefusedError, resetAdminPassword } from "../../server/people-admin-reset.ts";
+import { generateRecoveryCode, hashRecoveryCode } from "../../server/owner-recovery-code.ts";
+import { AdminResetRefusedError, giveAdminRecoveryCode, resetAdminPassword } from "../../server/people-admin-reset.ts";
 import { OWNER_SESSION_DEFAULT_SUBJECT_ID } from "../../server/owner-session.ts";
 import { closePostgresStorage, initPostgresStorage, resolveStorageBackend } from "../../server/postgres-storage.ts";
 import { createOwnerPasswordVerifierStore } from "../../server/stores/owner-password-verifier-store.ts";
@@ -102,7 +103,8 @@ export function parseResetArguments(args: readonly string[]): ResetSelector {
 /**
  * Reset an admin's sign-in from the server. A sign-in name or --person is needed once several people share the install.
  * An environment password stays the install's first admin's authority (the server checks it for that person only), so
- * the command refuses that admin while one is set and resets any other admin as usual.
+ * for that admin the command sets no password while one is set: it prints a one-time code for the sign-in page. Any
+ * other admin is reset as usual.
  */
 export async function resetOwnerPassword(args: readonly string[] = []): Promise<void> {
   const { newSignInName, personId, signInName } = parseResetArguments(args);
@@ -148,9 +150,15 @@ export async function resetOwnerPassword(args: readonly string[] = []): Promise<
         : await people.findBySubject(subjectId);
     if (!target) throw new AdminResetRefusedError("unknown_person");
     if (environmentPassword && target.subjectId === subjectId) {
-      throw new Error(
-        "PDPP_OWNER_PASSWORD is set and remains authoritative for the install's first admin. Change it in the environment and restart the server; unset it before using this CLI for them."
+      if (newSignInName !== undefined) throw new Error("--new-sign-in-name is only for an admin whose password this command sets.");
+      const oneTimeCode = generateRecoveryCode();
+      await giveAdminRecoveryCode(people, target, hashRecoveryCode(oneTimeCode));
+      process.stdout.write(
+        "PDPP_OWNER_PASSWORD is set, so the password stays the one in the server's settings.\n" +
+          `One-time code: ${oneTimeCode}\n` +
+          "If the sign-in page says there were too many attempts, open /owner/recover on this server, enter the code, then sign in with that password.\n"
       );
+      return;
     }
     if (!signInName && !personId && !(await passwordStore.read()))
       throw new Error("No app-managed owner password exists. Claim the install at /setup first.");
@@ -162,15 +170,21 @@ export async function resetOwnerPassword(args: readonly string[] = []): Promise<
       throw new Error(`Owner passwords must be at least ${OWNER_PASSWORD_MIN_LENGTH} characters long.`);
     }
 
+    const recoveryCode = generateRecoveryCode();
     await resetAdminPassword({
       installOwnerSubjectId: subjectId,
       newPassword: password,
       passwordStore,
       people,
       person: target,
+      newRecoveryCodeHash: hashRecoveryCode(recoveryCode),
       newSignInName,
     });
-    process.stdout.write("Owner password reset. All browser sessions and owner tokens were signed out.\n");
+    process.stdout.write(
+      "Owner password reset. All browser sessions and owner tokens were signed out.\n" +
+        `New recovery code: ${recoveryCode}\n` +
+        "Keep it. It replaces the one you had, and it is not shown again.\n"
+    );
   } finally {
     closeDb();
     await closePostgresStorage();

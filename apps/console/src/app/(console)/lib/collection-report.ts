@@ -37,6 +37,7 @@ import { formatForwardDisposition, withCoverageAsOf } from "./connection-evidenc
 import { dispositionForInstallState } from "./connector-implementation.ts";
 import type { RefCollectionReportEntry, RefCoverageAsOf } from "./ref-client.ts";
 import { knownGapsHaveCoverageGaps, runStatusWithGaps } from "./run-gaps.ts";
+import { savedCount } from "./saved-count.ts";
 
 export interface StreamCollectionFacts {
   /**
@@ -189,7 +190,7 @@ export function runStatusWithCollectionReportGaps(
  * number to show.
  */
 function buildCountsLine(entry: RefCollectionReportEntry): { label: string | null; title: string } {
-  const collected = Number.isFinite(entry.collected) ? entry.collected : 0;
+  const collected = savedCount(entry);
   const collectedText = formatCount(collected, DEFAULT_LANGUAGE);
   const proofLabel =
     entry.coverage_condition === "complete" && checkpointProvesBoundary(entry.checkpoint)
@@ -209,7 +210,7 @@ function buildCountsLine(entry: RefCollectionReportEntry): { label: string | nul
     };
   }
   if (typeof entry.considered === "number" && Number.isFinite(entry.considered)) {
-    return buildKnownDenominatorCountsLine(entry, entry.considered, collected, collectedText);
+    return buildKnownDenominatorCountsLine(entry, entry.considered, collectedText);
   }
   // Unknown considered denominator: never imply a fraction. Show the raw count
   // only, and say the denominator is unknown.
@@ -229,9 +230,10 @@ function buildCountsLine(entry: RefCollectionReportEntry): { label: string | nul
 function buildKnownDenominatorCountsLine(
   entry: RefCollectionReportEntry,
   consideredCount: number,
-  collected: number,
   collectedText: string
 ): { label: string; title: string } {
+  // The fraction is about completeness, so it counts everything the connector sent, saved or not.
+  const collected = Number.isFinite(entry.collected) ? entry.collected : 0;
   const considered = formatCount(consideredCount, DEFAULT_LANGUAGE);
   // Honesty clamp: the rendered fraction numerator can never exceed its
   // denominator. The title keeps the raw count visible when clamping occurs.
@@ -256,8 +258,8 @@ function buildKnownDenominatorCountsLine(
   return {
     label: `${clampedNumerator} / ${considered} collected`,
     title: overReported
-      ? `This run collected ${collectedText} records for this stream — more than the ${considered} it considered, so the displayed fraction is clamped to ${considered} / ${considered}. The raw collected count is ${collectedText}.`
-      : `This run collected ${collectedText} of ${considered} considered records for this stream.`,
+      ? `This run collected ${formatCount(collected, DEFAULT_LANGUAGE)} records for this stream — more than the ${considered} it considered, so the displayed fraction is clamped to ${considered} / ${considered}. The raw collected count is ${formatCount(collected, DEFAULT_LANGUAGE)}.`
+      : `This run collected ${formatCount(collected, DEFAULT_LANGUAGE)} of ${considered} considered records for this stream.`,
   };
 }
 

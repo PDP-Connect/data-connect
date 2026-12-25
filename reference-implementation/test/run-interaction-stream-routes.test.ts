@@ -1606,8 +1606,12 @@ test("a connector's live browser stream stays with the owner session that opened
         const entry = `${asUrl}/_ref/run-interaction-streams/${token}/neko/session`;
 
         // Control: the person who opened the stream can use every transport.
-        const attached = await fetch(`${asUrl}${body.viewer_path}`, { headers: { Cookie: personA }, signal: sseAbort.signal });
+        const attached = await fetch(`${asUrl}${body.viewer_path}`, {
+          headers: { Cookie: personA, "X-Forwarded-Proto": "https" },
+          signal: sseAbort.signal,
+        });
         assert.equal(attached.status, 200);
+        assert.match(attached.headers.get("set-cookie") ?? "", /; Secure/);
         const attachmentCookie = presentationAttachmentCookie(attached);
         const clipboardInit = (cookie: string) => ({
           body: JSON.stringify({ action: "local_to_remote", text: "copied" }),
@@ -1620,6 +1624,9 @@ test("a connector's live browser stream stays with the owner session that opened
         assert.equal(own.status, 200);
         const nekoCookie = (own.headers.get("set-cookie") ?? "").split(";", 1)[0] ?? "";
         assert.match(nekoCookie, REGEXP_5);
+        assert.doesNotMatch(own.headers.get("set-cookie") ?? "", /; Secure/);
+        const overHttps = await fetch(entry, { headers: { Cookie: personA, "X-Forwarded-Proto": "https" } });
+        assert.match(overHttps.headers.get("set-cookie") ?? "", /; Secure/);
         const asA = `${nekoCookie}; ${personA}`;
         assert.equal((await fetch(`${asUrl}/neko/probe`, { headers: { Cookie: asA } })).status, 502);
         assert.equal(await nekoUpgradeStatus(asUrl, asA), 502);

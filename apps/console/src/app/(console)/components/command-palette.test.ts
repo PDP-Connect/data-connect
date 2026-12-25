@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 import { NAV_DESTINATIONS, NAV_GROUPS } from "@pdpp/brand-react/navigation";
 import { LEGACY_SEGMENTS } from "@pdpp/operator-ui/components/command-registry";
 import { CONSOLE_SEGMENTS } from "@pdpp/operator-ui/components/views/routes";
+import { GIVE_FULL_ACCESS } from "../deployment/tokens/script-access-label.ts";
 import { listDashboardCommands, matchDashboardCommands } from "../lib/actions.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
@@ -74,7 +75,6 @@ const PALETTE_MATCH_CALL_RE = /matchDashboardCommands\(query, \{ basePath, mode,
 const PALETTE_SEARCH_ROW_RE = /command-palette-search-row/;
 const PALETTE_SEARCH_KIND_RE = /kind === "search"/;
 const PALETTE_NO_FORM_SUBMIT_RE = /onSubmit=\{submit\}/;
-const PALETTE_NO_SEARCH_REDIRECT_RE = /\/search\?q=/;
 const NAV_LABEL_STANDING_RE = /label:\s*["']Standing["']/;
 const NAV_LABEL_JUMP_RE = /label:\s*["']Jump["']/;
 const NAV_LABEL_RUNS_RE = /label:\s*["']Runs["']/;
@@ -194,13 +194,8 @@ test("free-text search is an explicit selectable row, not the default Enter redi
   assert.match(src, PALETTE_SEARCH_ROW_RE);
   assert.match(src, PALETTE_SEARCH_KIND_RE);
   // The old behavior — a form submit that unconditionally pushed to /search on
-  // Enter — must be gone.
+  // Enter — must be gone. Only a typed ID opens /search (command-palette-scroll.test.ts).
   assert.equal(PALETTE_NO_FORM_SUBMIT_RE.test(src), false, "Enter must not auto-redirect via a form submit");
-  assert.equal(
-    PALETTE_NO_SEARCH_REDIRECT_RE.test(src),
-    false,
-    "Enter must not silently redirect into the search route"
-  );
 });
 
 // ── Behavior: live filtering + row model ───────────────────────────────────
@@ -232,7 +227,6 @@ test("the jump list keeps one entry for Explore and Data sources, using their me
   assert.deepEqual(sources.map((command) => command.title), ["Data sources"]);
   assert.equal(commands.some((command) => command.title === "Record activity"), false);
   assert.equal(commands.some((command) => command.title === "Records by data source"), false);
-  assert.equal(commands.find((command) => command.href === "/search")?.title, "Search");
   // data-pages.md, decision 6: visible command names and descriptions use plain words.
   assert.doesNotMatch(
     commands.map(({ title, description }) => `${title} ${description}`).join(" "),
@@ -332,6 +326,7 @@ test("actions registry exposes quick-owner-token in live mode pointing to /deplo
   const all = listDashboardCommands({ basePath: "", mode: "live", segments: CONSOLE_SEGMENTS });
   const ownerToken = all.find((c) => c.id === "quick-owner-token");
   assert.ok(ownerToken, "quick-owner-token must exist in live mode");
+  assert.equal(ownerToken.title, GIVE_FULL_ACCESS);
   assert.equal(ownerToken.href, "/server-checks/access-for-scripts-and-tools");
   assert.equal(ownerToken.section, "Quick action");
 });
@@ -427,7 +422,20 @@ test("failed audit actions use activity wording and keep their search keywords",
   );
   assert.ok(failedActivity);
   assert.equal(failedActivity.title, "Failed activity");
+  assert.equal(failedActivity.href, "/activity?only_failed=true", "the parameter Activity's own filter reads");
   assert.deepEqual(failedActivity.keywords, ["audit", "trace", "failure", "failed", "debug"]);
+});
+
+test("Failed syncs opens Sync history with its Only problems filter on", () => {
+  const failed = listDashboardCommands({ basePath: "", mode: "live", segments: CONSOLE_SEGMENTS }).find((c) => c.id === "quick-failed-runs");
+  assert.equal(failed?.href, "/sync-history?only_problems=true");
+});
+
+test("a page has the same name in the jump dialog as in the menu", () => {
+  const labels = new Map(NAV_DESTINATIONS.map(({ href, label }) => [href, label]));
+  const pages = listDashboardCommands({ basePath: "", mode: "live", segments: CONSOLE_SEGMENTS }).filter((c) => c.kind === "jump" && labels.has(c.href));
+  assert.ok(pages.length >= 10);
+  assert.deepEqual(pages.map((c) => [c.href, c.title]), pages.map((c) => [c.href, labels.get(c.href)]));
 });
 
 test("Connect nav command is present in live mode", () => {

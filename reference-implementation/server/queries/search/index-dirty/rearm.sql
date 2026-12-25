@@ -3,5 +3,5 @@
 -- round and reset its failure streak. Preserve dirty and advance revision so
 -- stale in-flight clear/failure writes cannot replace the operator action.
 UPDATE search_index_dirty
-SET attempts = 0, next_attempt_at = NULL, operator_parked = 0, revision = revision + 1
+SET attempts = 0, next_attempt_at = NULL, operator_parked = 0, revision = revision + 1, marks_since_full_check = marks_since_full_check + 1
 WHERE connector_instance_id = ? AND stream = ? AND dirty <> 0

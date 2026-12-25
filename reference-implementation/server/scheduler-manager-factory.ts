@@ -30,6 +30,7 @@ import type {
   UnresolvedAttentionEvidence,
 } from "../runtime/scheduler.ts";
 import { createScheduler } from "../runtime/scheduler.ts";
+import type { AssistanceHandler, ScheduledAssistance } from "../runtime/scheduler-domain-types.ts";
 import { SOURCE_PRESSURE_GAP_REASONS } from "../runtime/scheduler-source-pressure-cooldown.ts";
 import { getConnectorManifest } from "./auth.ts";
 import { buildConnectionScopedRunEnvResolver } from "./connection-scoped-run-env.ts";
@@ -40,14 +41,16 @@ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { systemScope } from "./person-scope.ts";
 import { getSyncState, putSyncState } from "./records.ts";
 import { getConnectorAttentionProjection, getConnectorSummaryForRoute } from "./ref-control.ts";
+import { createSourceHolds } from "./source-holds.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
 import { getDefaultConnectorDetailGapStore } from "./stores/connector-detail-gap-store.ts";
 import { admitOwnerRunConnection, isExpectedMissingConnectorInstance } from "./stores/connector-instance-store.ts";
-import { getDefaultSchedulerStore } from "./stores/scheduler-store.ts";
+import { getDefaultSchedulerStore, type SchedulerStore } from "./stores/scheduler-store.ts";
 import type { StaticSecretCredentialStore } from "./stores/static-secret-run-credentials.ts";
 import {
   buildSchedulerPushText,
   createWebPushSubscriptionStore,
+  fanoutAssistanceWebPush,
   fanoutEscalationWebPush,
   fanoutPendingInteractionWebPush,
   resolveWebPushConfig,
@@ -76,9 +79,7 @@ interface Controller {
     isManagedConnector: (connectorId: string) => boolean;
   };
   getActiveRun: (connectorId: string, options: { connectorInstanceId: string }) => unknown;
-  isNeedsHuman: (connectorId: string, options: { connectorInstanceId: string }) => boolean;
   issueRuntimeOwnerToken: (ownerSubjectId?: string) => Promise<string>;
-  markNeedsHuman: (connectorId: string, options: { connectorInstanceId: string }) => void;
   runNow: (
     connectorId: string,
     options: {
@@ -204,7 +205,7 @@ interface SchedulerManagerOptions {
     selfCallRsUrl?: string | null;
     selfCallReferenceBaseUrl?: string | null;
   };
-  readonly schedulerStore: NonNullable<SchedulerOptions["schedulerStore"]> & {
+  readonly schedulerStore: NonNullable<SchedulerOptions["schedulerStore"]> & Pick<SchedulerStore, "listActiveRuns"> & {
     listSchedules: () => Promise<readonly ScheduleRow[]> | readonly ScheduleRow[];
   };
   readonly storageTargetForConnectorNamespace: (namespace: { connectorId: string; connectorInstanceId?: string }) => {
@@ -428,8 +429,10 @@ interface EscalationDeliveryDeps {
 }
 
 // §10-F: push escalation on transition into human-required state.
-// Fires ONCE per streak/flag (dedup lives in the scheduler runtime maps
-// announcedBlockedClass + notifiedNeedsHumanSkips). Errors are swallowed
+// Fires ONCE per failure streak (dedup lives in the scheduler's
+// announcedBlockedClass), once when a run ends and leaves its source waiting
+// for a person, and once when a start finds that a source's sync crashed the
+// server for the last time before it waits. Errors are swallowed
 // so a push delivery failure never crashes the scheduler loop.
 //
 // The one consumer of the scheduler's escalation callback: both scheduler
@@ -482,6 +485,59 @@ export function createEscalationDelivery({
       logger.warn?.(`[scheduler] §10-F escalation push failed for ${connectorId} (${reason}): ${message}`);
     }
     return undefined;
+  };
+}
+
+/**
+ * Sends the notice of a scheduled run that asks for a step in another app, as the run controller does for a run a person
+ * starts. Both scheduler wirings install it.
+ */
+export function createAssistanceDelivery({
+  logger,
+  resolveRecipients,
+  webPushConfig,
+  webPushSubscriptionStore,
+}: Pick<EscalationDeliveryDeps, "logger" | "webPushConfig" | "webPushSubscriptionStore"> &
+  Required<Pick<EscalationDeliveryDeps, "resolveRecipients">>): AssistanceHandler {
+  async function deliver(assistance: ScheduledAssistance): Promise<void> {
+    const { connector_id: connectorId, connector_instance_id: connectorInstanceId, run_id: runId } = assistance;
+    if (!runId) {
+      return;
+    }
+    const target = await resolveRecipients(connectorId, connectorInstanceId);
+    const requestId = assistance.assistance_request_id;
+    const attentionStore = getDefaultConnectorAttentionStore();
+    const recordOutcome =
+      target.ownerSubjectId && typeof requestId === "string"
+        ? async ({ state, reason }: { state: string; reason?: string | null }) => {
+            await attentionStore.recordNotificationOutcomeById?.({
+              attentionId: attentionIdFor(connectorInstanceId, runId, requestId),
+              now: new Date().toISOString(),
+              outcome: state,
+              reason: reason || null,
+            });
+          }
+        : null;
+    await Promise.all(
+      target.recipients.map((recipient) =>
+        fanoutAssistanceWebPush({
+          assistance,
+          config: webPushConfig,
+          connectorDisplayName: target.ownerSubjectId ? assistance.connector_display_name : connectorId,
+          log: logger,
+          ownerSubjectId: recipient,
+          recordOutcome,
+          runId,
+          store: webPushSubscriptionStore,
+        })
+      )
+    );
+  }
+  return (assistance) => {
+    deliver(assistance).catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      logger.warn?.(`[scheduler] web push for a request of run ${assistance.run_id} failed: ${message}`);
+    });
   };
 }
 
@@ -625,6 +681,7 @@ export function createReferenceSchedulerManager({
   getLatestConnectorRunSummary,
   getManifestRefreshPolicy,
 }: SchedulerManagerOptions) {
+  const sourceHolds = createSourceHolds(schedulerStore);
   let scheduler: Scheduler | null = null;
   let stopped = false;
   let refreshChain = Promise.resolve();
@@ -891,11 +948,9 @@ export function createReferenceSchedulerManager({
         return state;
       },
       hasUnresolvedAttention: async (connectorId, connectorInstanceId) => {
-        // Durable attention projection. The in-memory `isNeedsHuman` flag
-        // is process-local; this probe consults the structured
-        // attention_request store so a scheduled tick after process
-        // restart still recognizes unresolved owner action and does not
-        // launch a doomed run. The projection is read-bounded
+        // Durable attention projection: this probe consults the structured
+        // attention_request store, so a scheduled tick recognizes unresolved
+        // owner action and does not launch a doomed run. The projection is read-bounded
         // (`listOpenAttentionForConnection` clamps `limit` to 50) and
         // returns the most-recently-updated open record first.
         const projection = await getConnectorAttentionProjection(
@@ -922,15 +977,27 @@ export function createReferenceSchedulerManager({
       // controller.runNow uses to decide whether to acquire a managed surface.
       isManagedConnector: (connectorId) =>
         Boolean(controller.browserSurfaceLeaseManager?.isManagedConnector(connectorId)),
-      isNeedsHuman: (connectorId, connectorInstanceId) =>
-        controller.isNeedsHuman(connectorId, { connectorInstanceId: connectorInstanceId ?? connectorId }) ||
-        Boolean(controller.getActiveRun(connectorId, { connectorInstanceId: connectorInstanceId ?? connectorId })),
-      markNeedsHuman: (connectorId, connectorInstanceId) =>
-        controller.markNeedsHuman(connectorId, { connectorInstanceId: connectorInstanceId ?? connectorId }),
+      // Whether the source may start by itself: read before every automatic start and once after it, from the same rows
+      // as the page.
+      getSourceHold: async (connectorId, connectorInstanceId) =>
+        (await sourceHolds.read([{ connectorId, connectorInstanceId }])).get(connectorInstanceId) ?? {
+          marked: false,
+          start: "now",
+        },
+      hasMarkedRunInProgress: sourceHolds.markedRunInProgress,
+      isRunActive: (connectorId, connectorInstanceId) =>
+        Boolean(controller.getActiveRun(connectorId, { connectorInstanceId })),
       // §10-F: push escalation on transition into human-required state.
-      // Fires ONCE per streak/flag (dedup lives in the scheduler runtime maps
-      // announcedBlockedClass + notifiedNeedsHumanSkips). Errors are swallowed
+      // Fires ONCE per failure streak (dedup lives in the scheduler's
+      // announcedBlockedClass) and once when a run ends and leaves its source
+      // waiting for a person. Errors are swallowed
       // so a push delivery failure never crashes the scheduler loop.
+      onAssistance: createAssistanceDelivery({
+        logger,
+        resolveRecipients: async () => ({ ownerSubjectId, recipients: [ownerSubjectId] }),
+        webPushConfig,
+        webPushSubscriptionStore,
+      }),
       onHumanRequiredStateEscalation: createEscalationDelivery({
         controller: controller as unknown as EscalationController,
         logger,
@@ -991,8 +1058,8 @@ export function createReferenceSchedulerManager({
                   reason: reason || null,
                 });
               },
-              // Scheduled interactions are immediately marked needs-human and
-              // cancelled so the scheduler does not wait unattended. Notify the
+              // Scheduled interactions are cancelled at once, so the scheduler
+              // does not wait unattended. Notify the
               // owner, but route to the durable run context rather than a
               // transient stream that may already be closed.
               routeTo: "run",

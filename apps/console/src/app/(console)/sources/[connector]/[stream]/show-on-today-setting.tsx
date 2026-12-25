@@ -28,15 +28,15 @@ export function ShowOnTodaySetting({ connectionId, streamName, initialShow }: {
     setSaving(false)
   }
   const second = unknown
-    ? "Couldn’t load your Today choices."
+    ? "Couldn’t load your choices for Home."
     : failed
       ? "Could not save this choice. Try again."
       : "Apps can still read it if you allow them."
   return (
     <Row
-      name="Show on Today"
+      name="Show on Home"
       second={second}
-      control={<Switch checked={show} disabled={saving || unknown} label="Show on Today" onChange={toggle} />}
+      control={<Switch checked={show} disabled={saving || unknown} label="Show on Home" onChange={toggle} />}
     />
   )
 }

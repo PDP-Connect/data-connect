@@ -1,3 +1,4 @@
+import { productPageNames } from "@pdpp/display/product-words";
 import { unstable_rethrow } from "next/navigation";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -12,6 +13,7 @@ import { loadActivity } from "./load-activity.ts";
 import { loadSignInHelpActivity } from "../settings/sign-in-help/sign-in-help-data.ts";
 import { SignInHelpActivity } from "../settings/sign-in-help/sign-in-help-activity.tsx";
 export const dynamic = "force-dynamic";
+export const metadata = { title: productPageNames.activity };
 export default async function TracesPage({ searchParams }: { searchParams: Promise<Record<string,string | undefined>> }) {
   const params = { ...await searchParams };
   if (params.demo === "changes") params.only_access ??= "true";

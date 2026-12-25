@@ -16,8 +16,8 @@ test("a saved key is a key, a saved username and password is sign-in details", (
 
 test("the source page and the status words take that name from the one rule", () => {
   const words = read("./source-status-words.ts");
-  assert.match(words, /savedSecretNoun\(options\.credentialKind\)/);
-  assert.match(words, /savedSecretUpdateLabel\(options\.credentialKind\)/);
+  assert.match(words, /savedSecretNoun\(source\.credential_kind\)/);
+  assert.match(words, /savedSecretUpdateLabel\(source\.credential_kind\)/);
   const page = read("../sources/[connector]/source-page.tsx");
   assert.match(page, /savedSecretUpdateLabel\(manifestCredentialKind\(manifest\)\)/);
   assert.doesNotMatch(page, /Your records and sign-in are kept/);

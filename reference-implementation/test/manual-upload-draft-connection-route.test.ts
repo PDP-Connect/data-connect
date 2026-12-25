@@ -2057,6 +2057,61 @@ test("wrong-source account-report artifacts are rejected before commit instead o
   });
 });
 
+test("a file no importer could open is refused before import when the server has no check of the connector's own", async () => {
+  await withServer(async ({ asUrl }) => {
+    // The server images leave the connectors' own checks out. An unknown kind has none either.
+    const manifest = structuredClone(loadManifest("strava")) as {
+      setup: { manual_or_upload: { accepted_file_extensions: string[]; validation: { kind: string } } };
+    };
+    manifest.setup.manual_or_upload.validation.kind = "no_check_on_this_server";
+    manifest.setup.manual_or_upload.accepted_file_extensions = [".zip", ".csv", ".txt", ".json", ".xml"];
+    const registered = await fetchJson(`${asUrl}/connectors`, {
+      body: JSON.stringify(manifest),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registered.status, 201, registered.text);
+    const cookie = await login(asUrl);
+
+    const endRecord = Buffer.concat([Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(18)]);
+    const picture = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+    const longJson = `[${"1,".repeat(100_000)}1]`;
+    const cases: [fileName: string, body: string | Buffer, refusedAs: string | null][] = [
+      ["renamed.zip", "Date,Amount\n", "import_file_unsupported"],
+      ["unfinished.zip", Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(200)]), "import_file_unsupported"],
+      ["export.zip", endRecord, null],
+      ["commented.zip", Buffer.concat([endRecord, Buffer.alloc(65_535, "c")]), null],
+      ["picture.csv", picture, "import_file_unsupported"],
+      ["picture.txt", picture, "import_file_unsupported"],
+      ["blank.txt", " \n\n", "import_file_empty"],
+      ["export.csv", "Date,Amount\n", null],
+      ["unicode.csv", Buffer.from("\ufeffDate\tAmount\n", "utf16le"), null],
+      ["page.json", "<!doctype html><p>Sign in</p>", "import_file_unsupported"],
+      ["unfinished.json", longJson.slice(0, -1), "import_file_unsupported"],
+      ["export.json", `\ufeff${longJson}\n`, null],
+      ["unicode.json", Buffer.from(`\ufeff${longJson} `, "utf16le"), null],
+      ["text.xml", "hello", "import_file_unsupported"],
+      ["export.xml", `<?xml version="1.0"?>\n<data/>\n`, null],
+    ];
+    for (const [fileName, body, refusedAs] of cases) {
+      const preview = await validateUpload(asUrl, cookie, "strava", fileName, body);
+      const previewBody = asBody(preview.body);
+      assert.equal(previewBody.error?.code ?? null, refusedAs, fileName);
+      assert.equal(preview.status, refusedAs ? 400 : 200, fileName);
+      if (!refusedAs) assert.equal(previewBody.validation, null, `${fileName}: nothing may claim the contents were checked`);
+    }
+
+    // "Import" without "Check the file first" goes another way and must refuse the same file.
+    const staged = asBody((await stageUpload(asUrl, cookie, "strava", "picture.csv", picture)).body);
+    const artifactId = staged.artifact_id;
+    assert.ok(artifactId);
+    const artifact = asBody((await waitForArtifact(asUrl, cookie, artifactId, ["failed"])).body);
+    assert.equal(artifact.error?.code, "import_file_unsupported");
+    const sources = getDb().prepare("SELECT COUNT(*) AS count FROM connector_instances").get() as { count: number };
+    assert.equal(sources.count, 0);
+  });
+});
+
 test("staged file upload requires an owner session and a browser-preflighted content type", async () => {
   await withServer(async ({ asUrl }) => {
     await registerConnector(asUrl, "google_maps");

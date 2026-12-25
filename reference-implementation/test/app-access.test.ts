@@ -853,6 +853,67 @@ test("grant access merges exact registry aliases and preserves unrelated identit
   assert.deepEqual(mail?.kinds, ["messages"]);
 });
 
+test("an app's kinds carry the limits the person chose, and only while every approval in force limits them", () => {
+  const grant = (id: string, status: string, stream: Record<string, unknown>) => ({
+    grant_id: id, client_id: "app", status, issued_at: ISSUED, expires_at: null,
+    grant_json: { source: { kind: "connector", id: "notebook" }, streams: [{ name: "notes", instance_ids: ["cin_a"], ...stream }, { name: "tags", instance_ids: ["cin_a"] }] },
+    storage_binding_json: { connector_id: "notebook" }, trust_signal_json: null, metadata_json: null,
+  });
+  const december = { fields: ["title", "id"], time_constraint: { field: "written_at", since: "2026-12-02T00:00:00.000Z", until: "2026-12-13T00:00:00.000Z" } };
+  const limits = (...grants: ReturnType<typeof grant>[]) => projectAppAccess(grants, [], [], [], NOW)[0]?.sources[0]?.kind_limits;
+  const chosen = { fields: ["id", "title"], since: "2026-12-02T00:00:00.000Z", until: "2026-12-13T00:00:00.000Z" };
+
+  assert.deepEqual(limits(grant("1", "active", december)), { notes: [chosen] }, "a kind with no limit is not listed");
+  assert.deepEqual(limits(grant("1", "active", december), grant("2", "active", december)), { notes: [chosen] });
+  assert.deepEqual(limits(grant("1", "active", december), grant("2", "active", { resources: ["r1", "r2"] })), { notes: [chosen, { records: 2 }] });
+  assert.equal(limits(grant("1", "active", december), grant("2", "active", {})), undefined, "one approval without a limit gives the whole kind");
+  assert.deepEqual(limits(grant("1", "revoked", {}), grant("2", "active", december)), { notes: [chosen] }, "ended access widens nothing");
+  assert.deepEqual(limits(grant("1", "active", december), grant("2", "revoked", {})), { notes: [chosen] });
+});
+
+test("a source names the approvals in force, one for each package, and not the ones that ended", () => {
+  const grant = (id: string, issued_at: string, connection: string, expires_at: string | null = null) => ({
+    grant_id: id, client_id: "app", status: "active", issued_at, expires_at,
+    grant_json: { source: { kind: "connector", id: "notebook" }, streams: [{ name: "notes", instance_ids: [connection] }] },
+    storage_binding_json: { connector_id: "notebook" }, trust_signal_json: null, metadata_json: null,
+  });
+  const member = (grant_id: string) => ({ grant_id, package_id: "pkg_1" });
+  const sources = projectAppAccess([
+    grant("old", "2026-08-01T09:00:00.000Z", "cin_a", "2026-08-02T09:00:00.000Z"),
+    grant("one", "2026-11-04T10:00:00.000Z", "cin_a"),
+    grant("two", "2026-11-04T10:00:00.004Z", "cin_b"),
+    grant("three", "2026-11-04T15:00:00.000Z", "cin_a"),
+  ], [], [member("one"), member("two")], [], NOW)[0]?.sources ?? [];
+  const approvals = (connection: string) => sources.find((entry) => entry.source.connection_id === connection)?.active_approvals;
+  assert.deepEqual(approvals("cin_a"), [{ id: "pkg_1", issued_at: "2026-11-04T10:00:00.000Z" }, { id: "three", issued_at: "2026-11-04T15:00:00.000Z" }]);
+  assert.deepEqual(approvals("cin_b"), [{ id: "pkg_1", issued_at: "2026-11-04T10:00:00.004Z" }]);
+  assert.equal(sources.find((entry) => entry.source.connection_id === "cin_a")?.first_issued_at, "2026-08-01T09:00:00.000Z", "the first of all its grants is unchanged");
+  const [ended] = projectAppAccess([grant("old", "2026-08-01T09:00:00.000Z", "cin_a", "2026-08-02T09:00:00.000Z")], [], [], [], NOW)[0]?.sources ?? [];
+  assert.equal(ended?.active_approvals, undefined);
+});
+
+test("each approval carries the time limits its own active access states for the source", () => {
+  const month = { max_duration: "P30D", on_expiry: "delete" };
+  const grant = (id: string, issued_at: string, retention: object | null, status = "active") => ({
+    grant_id: id, client_id: "app", status, issued_at, expires_at: null,
+    grant_json: { source: { kind: "connector", id: "notebook" }, streams: [{ name: "notes", instance_ids: ["cin_a"] }], ...(retention && { retention }) },
+    storage_binding_json: { connector_id: "notebook" }, trust_signal_json: null, metadata_json: null,
+  });
+  const member = (grant_id: string) => ({ grant_id, package_id: "pkg_1" });
+  const [source] = projectAppAccess([
+    grant("limited", "2026-11-01T10:00:00.000Z", month),
+    grant("unlimited", "2026-11-02T10:00:00.000Z", null),
+    grant("one", "2026-11-03T10:00:00.000Z", month),
+    grant("two", "2026-11-03T10:00:00.004Z", null),
+    grant("ended", "2026-11-04T10:00:00.000Z", { max_duration: "P7D" }, "revoked"),
+  ], [], [member("one"), member("two")], [], NOW)[0]?.sources ?? [];
+  assert.deepEqual(source?.active_approvals, [
+    { id: "limited", issued_at: "2026-11-01T10:00:00.000Z", retention_limits: [month] },
+    { id: "unlimited", issued_at: "2026-11-02T10:00:00.000Z" },
+    { id: "pkg_1", issued_at: "2026-11-03T10:00:00.000Z", retention_limits: [month, null] },
+  ]);
+});
+
 test("a source is marked only when all its active access is single use", () => {
   const grant = (id: string, mode: string, status = "active") => ({
     grant_id: id,

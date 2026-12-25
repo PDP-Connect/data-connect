@@ -8,7 +8,7 @@ import React, { act } from "react";
 import { JSDOM } from "jsdom";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { RemoveAccessConfirmation, RemoveThisAccess, ReviewAppRemoval } from "./remove-access-confirmation.tsx";
+import { RemoveAccessConfirmation, ReviewAppRemoval } from "./remove-access-confirmation.tsx";
 
 // The vendored button compiles with the classic JSX runtime under tests.
 (globalThis as { React?: typeof React }).React = React;
@@ -67,10 +67,11 @@ test("the confirmation asks what happens to the data, chooses nothing itself, an
     })));
     const choices = [...dom.window.document.querySelectorAll<HTMLInputElement>('input[name="pdpp_disposition"]')];
     assert.deepEqual(choices.map((choice) => [choice.value, choice.checked]), [["keep", false], ["delete", false]]);
-    assert.match(dom.window.document.querySelector('[data-ending-terms="keep"]')?.textContent ?? "", /states no limit for keeping your data/);
+    assert.equal(dom.window.document.querySelector("[data-ending-terms]"), null, "no full terms before an answer is picked");
     const submit = dom.window.document.querySelector<HTMLButtonElement>("[data-ending-submit]")!;
     assert.equal(submit.disabled, true);
-    await act(async () => choices[1]!.click());
+    await act(async () => choices[0]!.click());
+    assert.match(dom.window.document.querySelector('[data-ending-terms="keep"]')?.textContent ?? "", /states no limit for keeping your data/);
     assert.equal(submit.disabled, false);
   } finally { await act(async () => root.unmount()); Object.assign(globalThis, previous); dom.window.close(); }
 });
@@ -91,21 +92,6 @@ test("Cancel closes the confirmation without calling the removal action", async 
     assert.equal(cancelCalls, 1);
     assert.equal(actionCalls, 0);
   } finally { await act(async () => root.unmount()); Object.assign(globalThis, previous); dom.window.close(); }
-});
-
-test("Remove this access starts closed: a plain button, no form", () => {
-  const html = renderToStaticMarkup(
-    React.createElement(RemoveThisAccess, {
-      action: noAction,
-      app: "Chat helper",
-      retention: ["Chat helper states no limit for keeping your data."],
-      grantId: "access-1",
-      returnTo: "/apps/access-1",
-      sentence: "Chat helper will no longer read Gmail.",
-    })
-  );
-  assert.match(html, /<button[^>]*type="button"[^>]*>[\s\S]*?Remove this access[\s\S]*?<\/button>/);
-  assert.doesNotMatch(html, /<form/);
 });
 
 test("a missing access message stays in the open confirmation", async () => {
@@ -154,12 +140,9 @@ test("full-app review submits only explicit per-row choices and clears them when
     assert.match(doc.body.textContent!, /Access that ends now/);
     assert.match(doc.body.textContent!, /Access that already ended/);
     await act(async () => doc.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
-    await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-end-0"][value="delete"]')!.click());
+    assert.equal(doc.querySelector('input[name="full-all"]'), null, "one way of answering is on the page at a time");
+    await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-end-0"][value="keep"]')!.click());
     assert.equal(submit.disabled, true);
-    await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-all"][value="keep"]')!.click());
-    assert.equal(submit.disabled, false);
-    assert.equal(doc.querySelector<HTMLInputElement>('input[name="full-end-0"][value="keep"]')!.checked, true);
-    assert.equal(doc.querySelector<HTMLInputElement>('input[name="full-record-0"][value="keep"]')!.checked, true);
     await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-record-0"][value="delete"]')!.click());
     await act(async () => submit.click());
     assert.deepEqual(posts, [{ action: "disconnect_client", client_id: "client", dispositions: { first: "keep", second: "delete" } }]);
@@ -184,7 +167,7 @@ function reviewGrant(id: string, source: string, needsChoice = true): ReviewGran
 }
 
 async function withRemoval(
-  overrides: Pick<ReviewProps, "review" | "end"> & Partial<Pick<ReviewProps, "clientIds" | "onComplete" | "removesWithoutAccess">>,
+  overrides: Pick<ReviewProps, "review" | "end"> & Partial<Pick<ReviewProps, "answerEnded" | "deleteKept" | "clientIds" | "onComplete" | "removesWithoutAccess">>,
   check: (doc: Document) => Promise<void>,
 ) {
   const dom = new JSDOM('<div id="root"></div>');
@@ -342,20 +325,40 @@ test("each source has its own native radio group and source-specific legend", as
       return [radios[0]!.name, group.querySelector("legend")!.textContent];
     });
     assert.deepEqual(description, [
-      ["full-all", "Use one answer for all"],
-      ["full-end-0", "What should happen to data from Calendar?"],
-      ["full-end-1", "What should happen to data from Photos?"],
+      ["full-end-0", "What happens to the data from Calendar?"],
+      ["full-end-1", "What happens to the data from Photos?"],
     ]);
+    // An answer given one way does not stay behind, unseen, when the person answers the other way.
+    await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-end-0"][value="keep"]')!.click());
+    await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-end-1"][value="keep"]')!.click());
+    assert.equal(submitRemoval(doc).disabled, false);
+    await act(async () => doc.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+    assert.equal(submitRemoval(doc).disabled, true);
+    assert.equal(doc.querySelectorAll("input:checked").length, 0);
   });
 });
 
-test("one access asks the usual question, and several ask for one answer for all", async () => {
-  for (const [sources, legend] of [[["Calendar"], approvalEndingWords.question("Chat helper")], [["Calendar", "Photos"], "Use one answer for all"]] as const) {
+test("changing the way of answering moves the focus to the first question of that way", async () => {
+  await withRemoval({
+    review: async () => ({ grants: [reviewGrant("one", "Calendar"), reviewGrant("two", "Photos")] }),
+    end: async () => assert.fail("nothing is answered yet"),
+  }, async (doc) => {
+    const otherWay = () => act(async () => doc.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+    await otherWay();
+    assert.equal((doc.activeElement as HTMLInputElement).name, "full-end-0");
+    await otherWay();
+    assert.equal((doc.activeElement as HTMLInputElement).name, "full-all");
+    assert.equal(doc.querySelectorAll("input:checked").length, 0, "the focus answers nothing");
+  });
+});
+
+test("one access or several, the question is the same, and only several can be answered one by one", async () => {
+  for (const sources of [["Calendar"], ["Calendar", "Photos"]]) {
     await withRemoval({
       review: async () => ({ grants: sources.map((source) => reviewGrant(source, source)) }),
       end: async () => assert.fail("nothing is answered yet"),
     }, async (doc) => {
-      assert.equal(doc.querySelector("fieldset > legend")?.textContent, legend);
+      assert.equal(doc.querySelector("fieldset > legend")?.textContent, approvalEndingWords.question("Chat helper"));
       assert.equal([...doc.querySelectorAll("button")].some((button) => button.textContent === "Choose for each one"), sources.length > 1);
     });
   }
@@ -384,3 +387,33 @@ test("a removal of more than access goes ahead when there is none to ask about, 
     assert.equal(doc.querySelectorAll("input:checked").length, 0);
   });
 });
+
+const ended = (id: string, source: string, disposition: "keep" | null): ReviewGrant =>
+  ({ ...reviewGrant(id, source), read_state: "revoked", effect: "record", disposition, disposition_required: disposition === null });
+
+for (const [name, props, sent] of [
+  ["an unanswered ending", { answerEnded: true }, { grant_ids: ["unanswered"], dispositions: { unanswered: "keep" } }],
+  ["data the app was let keep", { deleteKept: true }, { grant_ids: ["kept"], dispositions: { kept: "delete" } }],
+] as const) {
+  test(`${name} is answered while the app reads again, and its new access is neither listed nor ended`, async () => {
+    const posts: Parameters<ReviewProps["end"]>[0][] = [];
+    let completed = 0;
+    await withRemoval({
+      ...props,
+      review: async () => ({ grants: [reviewGrant("current", "Calendar"), ended("unanswered", "Letters", null), ended("kept", "Photos", "keep")] }),
+      end: async (input) => { posts.push(input); return completeRemoval; },
+      onComplete: () => { completed++; },
+    }, async (doc) => {
+      assert.doesNotMatch(doc.body.textContent!, /Calendar|Access that ends now/);
+      if ("answerEnded" in props) {
+        assert.match(doc.body.textContent!, /It may keep what it has, also data its current access leaves out,/);
+        assert.doesNotMatch(doc.body.textContent!, /can’t read anything new/);
+        assert.equal(submitRemoval(doc).disabled, true, "nothing is chosen for the person");
+        await act(async () => allKeep(doc).click());
+      }
+      await act(async () => submitRemoval(doc).click());
+    });
+    assert.deepEqual(posts, [{ action: "revoke", ...sent }]);
+    assert.equal(completed, 1);
+  });
+}

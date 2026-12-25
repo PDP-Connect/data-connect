@@ -58,7 +58,7 @@ const ACT_CONFIRM_REVOKE_GUARD_RE = /confirm !== "yes"/;
 const ACT_CONFIRM_DELETE_GUARD_RE = /confirm !== connectionId/;
 const ACT_CALLS_REVOKE_WRAPPER_RE = /await revokeConnection\(connectionId\)/;
 const ACT_CALLS_DELETE_WRAPPER_RE =
-  /await deleteConnectionWithRunCancel\(connectionId, cancelRunId, \{ cancelRun, deleteConnection \}\)/;
+  /await deleteConnectionWithRunCancel\(connectionId, cancelRunId, \{\s+cancelRun,\s+deleteConnection: \(id\) => deleteConnection\(id, \{ onlyIfEmpty: nothingToErase \}\),\s+\}\)/;
 const ACT_READS_CANCEL_RUN_RE = /formData\.get\("cancel_run_id"\)/;
 const ACT_FORWARDS_BLOCKING_RUN_RE = /dangerZoneHref\(routeId, message, error, blockingRunId\)/;
 const ACT_REVALIDATE_RE = /revalidatePath\("\/data-sources"\)/;

@@ -79,10 +79,10 @@ export function homeSourcesSummary(total: number, syncedToday: number | null, la
 }
 
 export function homeFullAccessLine(count: number): string {
-  return `${count.toLocaleString("en-US")} ${count === 1 ? "script or tool" : "scripts or tools"} can read everything`;
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "script or tool has" : "scripts or tools have"} full access`;
 }
 
 export const HOME_RECORD_ROW_LIMIT = 6;
 
-/** The summary read failed while Today can still show its other sections. */
+/** The summary read failed while Home can still show its other sections. */
 export const HOME_SUMMARY_NOT_UPDATED = "Couldn’t update this page.";

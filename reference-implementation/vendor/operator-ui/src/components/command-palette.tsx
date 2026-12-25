@@ -110,14 +110,24 @@ export function CommandPaletteTrigger() {
 }
 
 /**
- * A palette row: either a registry command, or the explicit free-text search
- * fallback (only offered when the owner has typed something).
+ * A palette row: a registry command, the one item whose ID was typed, or the
+ * explicit free-text search fallback (only offered when the owner has typed something).
  */
-type PaletteRow = { kind: "command"; command: DashboardCommand } | { kind: "search"; query: string };
+type PaletteRow =
+  | { kind: "command"; command: DashboardCommand }
+  | { kind: "id"; query: string }
+  | { kind: "search"; query: string };
 
-function buildRows(query: string, commands: DashboardCommand[]): PaletteRow[] {
+/** The IDs `/search` can open: a sync, an app's access, an activity entry. */
+const ITEM_ID_RE = /^(?:run|grt|trc)_\S+$/;
+
+function buildRows(query: string, commands: DashboardCommand[], mode: DashboardMode): PaletteRow[] {
   const rows: PaletteRow[] = commands.map((command) => ({ command, kind: "command" }));
   const trimmed = query.trim();
+  // The sandbox has no `/search` page, so only the live console offers this.
+  if (mode === "live" && ITEM_ID_RE.test(trimmed)) {
+    rows.push({ kind: "id", query: trimmed });
+  }
   if (trimmed) {
     // Explicit, selectable fallback — NOT the default Enter action.
     rows.push({ kind: "search", query: trimmed });
@@ -146,7 +156,7 @@ export function CommandPalette({
     () => matchDashboardCommands(query, { basePath, mode, segments }),
     [query, basePath, mode, segments]
   );
-  const rows = useMemo(() => buildRows(query, commands), [query, commands]);
+  const rows = useMemo(() => buildRows(query, commands, mode), [query, commands, mode]);
 
   // Reset query + highlight each open. Autofocus is owned by the dialog
   // primitive (initialFocus below), so no microtask focus hack is needed.
@@ -164,6 +174,10 @@ export function CommandPalette({
 
   function activate(row: PaletteRow) {
     palette.close();
+    if (row.kind === "id") {
+      router.push(`${basePath}/search?q=${encodeURIComponent(row.query)}`);
+      return;
+    }
     if (row.kind === "search") {
       router.push(`${basePath}/explore?q=${encodeURIComponent(row.query)}`);
       return;
@@ -189,7 +203,7 @@ export function CommandPalette({
 
   const navRows = rows.filter((r) => r.kind === "command" && r.command.section === "Navigate");
   const actionRows = rows.filter((r) => r.kind === "command" && r.command.section === "Quick action");
-  const searchRow = rows.find((r) => r.kind === "search");
+  const searchRows = rows.filter((r) => r.kind !== "command");
 
   return (
     <Dialog
@@ -234,7 +248,7 @@ export function CommandPalette({
             onActivate={activate}
             onHighlight={setHighlight}
             rows={rows}
-            searchRow={searchRow}
+            searchRows={searchRows}
           />
 
           <div className="pdpp-caption shrink-0 text-muted-foreground">↑↓ move · ⏎ open · ⎋ close · ⌘/ctrl+k toggle</div>
@@ -248,7 +262,7 @@ function PaletteList({
   rows,
   navRows,
   actionRows,
-  searchRow,
+  searchRows,
   highlight,
   onHighlight,
   onActivate,
@@ -259,7 +273,7 @@ function PaletteList({
   onActivate: (row: PaletteRow) => void;
   onHighlight: (index: number) => void;
   rows: PaletteRow[];
-  searchRow: PaletteRow | undefined;
+  searchRows: PaletteRow[];
 }) {
   const listRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -301,7 +315,7 @@ function PaletteList({
           rows={actionRows}
         />
       ) : null}
-      {searchRow ? (
+      {searchRows.length > 0 ? (
         <PaletteGroup
           heading="Search"
           highlight={highlight}
@@ -309,11 +323,22 @@ function PaletteList({
           indexOf={indexOf}
           onActivate={onActivate}
           onHighlight={onHighlight}
-          rows={[searchRow]}
+          rows={searchRows}
         />
       ) : null}
     </div>
   );
+}
+
+function rowWords(row: PaletteRow): { description: string; key: string; label: string; testId: string } {
+  if (row.kind === "command") {
+    const { description, id, title } = row.command;
+    return { description, key: id, label: title, testId: `command-${id}` };
+  }
+  if (row.kind === "id") {
+    return { description: "A sync, an app’s access or an activity entry", key: `id:${row.query}`, label: `Open the item with ID ${row.query} →`, testId: "command-palette-id-row" };
+  }
+  return { description: "Search records in Explore", key: `search:${row.query}`, label: `Explore records for “${row.query}” →`, testId: "command-palette-search-row" };
 }
 
 function PaletteGroup({
@@ -338,9 +363,7 @@ function PaletteGroup({
         {rows.map((row) => {
           const index = indexOf(row);
           const active = index === highlight;
-          const key = row.kind === "search" ? `search:${row.query}` : row.command.id;
-          const label = row.kind === "search" ? `Explore records for “${row.query}” →` : row.command.title;
-          const description = row.kind === "search" ? "Search records in Explore" : row.command.description;
+          const { description, key, label, testId } = rowWords(row);
           return (
             <li key={key}>
               <button
@@ -349,7 +372,7 @@ function PaletteGroup({
                   active ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                 )}
                 data-active={active ? "true" : undefined}
-                data-testid={row.kind === "search" ? "command-palette-search-row" : `command-${row.command.id}`}
+                data-testid={testId}
                 // biome-ignore lint/performance/noJsxPropsBind: Handler captures the current row or component state; extracting it would add indirection without a stable consumer boundary.
                 onClick={() => onActivate(row)}
                 // biome-ignore lint/performance/noJsxPropsBind: Handler captures the current row or component state; extracting it would add indirection without a stable consumer boundary.

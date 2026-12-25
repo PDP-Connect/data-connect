@@ -41,6 +41,26 @@ test('five sign-ins initially, Show all reveals thirteen, confirmation gates eve
     assert.equal(calls[2], sessions[0]?.id);
   } finally { await act(async () => root.unmount()); dom.window.close(); }
 });
+// Oracle: the event the account menu listens for, in order with the sign-out call. The answer to that read marks the browser.
+test("the browser that signs other devices out reads its account again, and only when it stays signed in", async () => {
+  const dom = new JSDOM('<div id="root"></div>');
+  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const { SignedInSessions } = await import("./signed-in-sessions.tsx");
+  const { OWNER_ACCOUNT_RECHECK_EVENT } = await import("../components/owner-account-recheck.ts");
+  dom.window.addEventListener(OWNER_ACCOUNT_RECHECK_EVENT, () => calls.push("recheck"));
+  const container = dom.window.document.querySelector("#root"); assert.ok(container);
+  const root = createRoot(container);
+  const session = (id: string, current: boolean) => ({ id, label: id, createdAt: 1, lastSeenAt: 1, ipAddress: null, current });
+  const press = async (label: string) => { const button = [...container.querySelectorAll("button")].find(row => row.textContent === label); assert.ok(button, label); await act(async () => button.click()); };
+  try {
+    await act(async () => root.render(createElement(SignedInSessions, { sessions: [session("here", true), session("there", false)] })));
+    for (const [label, expected] of [["Sign out everywhere else", ["others", "recheck"]], ["Sign out", ["there", "recheck"]], ["Sign out all devices", ["all"]]] as const) {
+      calls.length = 0;
+      await press(label); await press("Confirm sign out");
+      assert.deepEqual(calls, expected, label);
+    }
+  } finally { await act(async () => root.unmount()); dom.window.close(); }
+});
 // Risk: Last seen was worded in the browser's own language while "signed in" on the same row used the page's language and zone,
 // so one row could say "Nov 30" and "30 Nov". Oracle: the text of one row, read in a different language than the browser's.
 test("Last seen and signed in on one row are worded in the page's language and the viewer's zone", async (t) => {

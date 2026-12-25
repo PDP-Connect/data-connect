@@ -151,6 +151,11 @@ function run() {
   }
   assert.equal(legacyErrorClass('log ingestion rate limit'), 'rate_limited', 'a word that only starts with "log in" is not a sign-in failure');
   assert.equal(legacyErrorClass('Log in to continue'), 'auth_failed');
+  for (const error of ['HTTP 429', 'status_429', 'request failed (429)', '429: slow down', 'Too Many Requests']) {
+    assert.equal(legacyErrorClass(error), 'rate_limited', `expected rate_limited for ${JSON.stringify(error)}`);
+  }
+  assert.equal(legacyErrorClass('selector failed for item sku429b'), 'selector_error', '429 inside a name is not a status');
+  assert.equal(legacyErrorClass('timed out opening order 1429077'), 'timeout', '429 inside a number is not a status');
 
   const malformedLegacySuccess = normalizeConnectorResult(
     {

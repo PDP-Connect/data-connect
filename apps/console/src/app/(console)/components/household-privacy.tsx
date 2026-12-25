@@ -72,7 +72,7 @@ export function HouseholdDetail({ admin, kit = "saved-sign-ins" }: { admin?: str
       ) : (
         <p>
           The server backup key can unlock everyone’s saved sign-ins for their data sources. On encrypted SQLite, the
-          recovery kit can also include the database key.
+          recovery code can also restore the database key.
         </p>
       )}
     </div>

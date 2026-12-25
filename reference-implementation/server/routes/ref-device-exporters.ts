@@ -39,8 +39,10 @@ import { declaredRecordEventTimeField } from "../semantic-time-coercion.ts";
 import { parseDeviceScopeRequest, resolveEnrollmentScope } from "../enrollment-scope-narrowing.ts";
 import { deriveReferenceFreshness } from "../freshness.ts";
 import { presentHeartbeatHealth } from "../heartbeat-lease.ts";
+import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../hosted-ingest-limits.ts";
 import type { PinnedLocalCollectorManifestResult } from "../local-collector-profiles.ts";
 import { buildStoredCollectionScope, COLLECTION_SCOPE_STATE_KEY } from "../local-collection-scope.ts";
+import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
 import { assertRecordIdentity, normalizePrimaryKey } from "../record-expand-helpers.ts";
 import {
   type CollectionRevisionEventInput,
@@ -583,7 +585,7 @@ export interface MountRefDeviceExportersContext {
   putSyncState: (
     storageTarget: StorageTarget,
     stateMap: Record<string, unknown>,
-    options: { grantId: null }
+    options: { grantId: null; person?: PersonScope }
   ) => Promise<SyncStateProjection>;
   readCollectorProtocolHeader: (headers: unknown) => string | null;
   // Resolves a local-collector catalog manifest (claude-code, codex) by key, or
@@ -971,7 +973,11 @@ async function performFirstEnrollment(
   // unconditional rather than gated on truthiness.
   const scopeTarget = referenceLocalDeviceStorageTarget(ctx, enrollConnectorKey, connectorInstance.connectorInstanceId);
   const storedScope = buildStoredCollectionScope(effectiveScope, now.toISOString());
-  await ctx.putSyncState(scopeTarget, { [COLLECTION_SCOPE_STATE_KEY]: storedScope }, { grantId: null });
+  await ctx.putSyncState(scopeTarget, { [COLLECTION_SCOPE_STATE_KEY]: storedScope }, {
+    grantId: null,
+    // The person who made the enrollment code this device presented.
+    person: personScopeFromCheckedSubject(enrollment.ownerSubjectId, "connection_owner"),
+  });
 
   // Test-only interruption point: identity (device, connector instance,
   // source instance) is now fully durable; the code is still pending. This is
@@ -1405,8 +1411,8 @@ function validateAttemptRecords(records: unknown[], streams: DeviceAttemptContex
  * deliberately performed before `ensureProcessingBatch`; malformed new input
  * therefore cannot leave a resumable reservation behind.
  */
-async function compileDeviceAttemptContext(
-  ctx: MountRefDeviceExportersContext,
+export async function compileDeviceAttemptContext(
+  ctx: Pick<MountRefDeviceExportersContext, "getConnectorManifest" | "getSemanticCapabilityIdentity" | "isDeviceSemanticAttemptSupported">,
   connectorId: string,
   records: unknown[]
 ): Promise<DeviceAttemptContext> {
@@ -2448,7 +2454,7 @@ export function mountRefDeviceExporterHeartbeat(app: AppLike, ctx: MountRefDevic
 export function mountRefDeviceExporterIngestBatches(app: AppLike, ctx: MountRefDeviceExportersContext): void {
   app.post(
     "/_ref/device-exporters/:deviceId/ingest-batches",
-    { contract: "refIngestDeviceExporterBatch" },
+    { bodyLimit: HOSTED_INGEST_MAX_REQUEST_BYTES, contract: "refIngestDeviceExporterBatch" },
     ctx.requireDeviceExporterCredential,
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this boundary deliberately keeps credential, identity, hash, and response precedence visible together.
     async (req: RouteRequest, res: RouteResponse) => {
@@ -3000,7 +3006,7 @@ export function mountRefDeviceExporterSourceInstanceStateGet(app: AppLike, ctx: 
 export function mountRefDeviceExporterSourceInstanceStatePut(app: AppLike, ctx: MountRefDeviceExportersContext): void {
   app.put(
     "/_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/state",
-    { contract: "refPutDeviceExporterSourceInstanceState" },
+    { bodyLimit: HOSTED_INGEST_MAX_REQUEST_BYTES, contract: "refPutDeviceExporterSourceInstanceState" },
     ctx.requireDeviceExporterCredential,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
@@ -3070,7 +3076,7 @@ export function mountRefDeviceExporterTerminalCollection(app: AppLike, ctx: Moun
 export function mountRefDeviceExporterTerminalRunCommit(app: AppLike, ctx: MountRefDeviceExportersContext): void {
   app.post(
     "/_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/terminal-run-commits",
-    { contract: "refCommitDeviceExporterTerminalRun" },
+    { bodyLimit: HOSTED_INGEST_MAX_REQUEST_BYTES, contract: "refCommitDeviceExporterTerminalRun" },
     ctx.requireDeviceExporterCredential,
     async (req: RouteRequest, res: RouteResponse) =>
       await handleLocalDeviceTerminalRunCommit({

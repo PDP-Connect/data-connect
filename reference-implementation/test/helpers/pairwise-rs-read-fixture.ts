@@ -83,6 +83,8 @@ export async function makeFixture(
 		withReferenceStream?: boolean;
 		/** Declares the members of that `resource_ref`, so a change session follows the links. */
 		declaredReference?: boolean;
+		/** Declares `name` of `top_artists` for search by word and by meaning. */
+		searchableNames?: boolean;
 		/** Adds a declared stream, `folders`, that no grant lists. */
 		withUngrantedStream?: boolean;
 		/** Advertises lexical search with cross_stream disabled, so streams[] is required. */
@@ -106,7 +108,10 @@ export async function makeFixture(
 			(stream: { name: string }) => stream.name === "top_artists",
 		),
 	];
-	declaration.streams[0].query = { aggregations: { count: true } };
+	declaration.streams[0].query = {
+		aggregations: { count: true },
+		...(options.searchableNames ? { search: { lexical_fields: ["name"], semantic_fields: ["name"] } } : {}),
+	};
 	declaration.streams[0].schema.properties.rank = { type: "integer" };
 	// Application payload fields named like identity selectors must survive projection.
 	declaration.streams[0].schema.properties.connection_id = { type: "string" };

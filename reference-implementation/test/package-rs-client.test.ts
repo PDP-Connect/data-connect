@@ -288,6 +288,26 @@ test("schema fan-out understands the canonical { data: { connectors: [{ streams 
   assert.equal(body.data.granted_connections.length, 1);
 });
 
+test("schema fan-out names a source that did not answer", async () => {
+  // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
+  const fetch = makeRouter(async ({ token }) =>
+    token === "tok_A"
+      ? jsonResponse(200, { data: { object: "schema", streams: [{ name: "issues" }] } })
+      : jsonResponse(503, { error: { code: "unavailable", message: "down", type: "server_error" } })
+  );
+  const rs = createPackageRsClient({ fetch, members: [memberA(), memberB()], providerUrl: PROVIDER });
+  const out = await rs.getJson("/v1/schema");
+  assert.equal(out.status, 200);
+  const { meta } = out.body as {
+    meta: { package: { partial: boolean }; warnings: Array<{ code: string; message: string }> };
+  };
+  assert.equal(meta.package.partial, true);
+  assert.deepEqual(
+    meta.warnings.map(({ code, message }) => ({ code, message })),
+    [{ code: "source_unavailable", message: "Source slack_main returned 503" }]
+  );
+});
+
 test("schema scoped to connection_id calls only that child and forwards the instance selector", async () => {
   const calls: { token: string; path: string; query: string }[] = [];
   // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
@@ -569,25 +589,21 @@ test("search fan-out merges hits across children", async () => {
 test("search fan-out applies limit globally and exposes source mix", async () => {
   // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
   const fetch = makeRouter(async (req) => {
+    const page = (results: unknown[]) => {
+      const limit = Number(req.query.get("limit"));
+      return jsonResponse(200, { data: { results: results.slice(0, limit) }, has_more: results.length > limit });
+    };
     if (req.token === "tok_A") {
-      return jsonResponse(200, {
-        data: {
-          results: [
-            { id: "repo:1", stream: "repos", title: "Repo One" },
-            { id: "repo:2", stream: "repos", title: "Repo Two" },
-          ],
-        },
-      });
+      return page([
+        { id: "repo:1", stream: "repos", title: "Repo One" },
+        { id: "repo:2", stream: "repos", title: "Repo Two" },
+      ]);
     }
     if (req.token === "tok_B") {
-      return jsonResponse(200, {
-        data: {
-          results: [
-            { id: "msg:1", stream: "messages", title: "Msg One" },
-            { id: "msg:2", stream: "messages", title: "Msg Two" },
-          ],
-        },
-      });
+      return page([
+        { id: "msg:1", stream: "messages", title: "Msg One" },
+        { id: "msg:2", stream: "messages", title: "Msg Two" },
+      ]);
     }
     return jsonResponse(500, {});
   });
@@ -604,7 +620,8 @@ test("search fan-out applies limit globally and exposes source mix", async () =>
   assert.equal(body.has_more, true, "truncated merged fan-in result must advertise has_more");
   assert.deepEqual(
     body.data.results.map((hit) => hit.connection_id),
-    ["gh_main", "gh_main", "slack_main"]
+    ["gh_main", "slack_main", "gh_main"],
+    "the sources take turns"
   );
   assert.deepEqual(body.meta.package.source_mix, [
     { connection_id: "gh_main", connector_key: "github", count: 2 },
@@ -736,6 +753,272 @@ test("search fan-out skips children with no requested streams in their grant", a
   );
   assert.equal(aCalled, 0);
   assert.equal(bCalled, 1);
+});
+
+/** Sources that page like `/v1/search`: a list fixed by the first request, and a cursor only its own source takes. */
+function pagedSources(sizes: Record<string, number>) {
+  const asked: { cursor: string | null; limit: number; source: string }[] = [];
+  const failing = new Set<string>();
+  /** Sources that answer with no hits and the position they were asked for. */
+  const stuck = new Set<string>();
+  const members = Object.keys(sizes).map((source) => ({
+    ...memberA(),
+    connection_id: source,
+    grant: { streams: [{ instance_ids: [source], name: "notes" }] },
+    grant_id: `grant_${source}`,
+    source: { id: source, kind: "connector" },
+    token: `tok_${source}`,
+  }));
+  // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
+  const fetch = makeRouter(async (req) => {
+    const source = req.token.slice("tok_".length);
+    const size = sizes[source] ?? 0;
+    const cursor = req.query.get("cursor");
+    const limit = Number(req.query.get("limit"));
+    asked.push({ cursor, limit, source });
+    assert.ok(asked.length < 100, "a search ends");
+    if (failing.has(source)) {
+      return jsonResponse(503, { error: { code: "unavailable" } });
+    }
+    if (stuck.has(source)) {
+      return jsonResponse(200, {
+        data: [],
+        has_more: true,
+        meta: { count: 0, count_accuracy: "exact", recall: { complete: true, sources_searched_count: 1, truncated: false } },
+        next_cursor: cursor ?? `${source}@start`,
+        object: "list",
+      });
+    }
+    const start = cursor?.startsWith(`${source}@`) ? Number(cursor.slice(source.length + 1)) : 0;
+    if (cursor && start === 0) {
+      return jsonResponse(400, { error: { code: "invalid_cursor" } });
+    }
+    const end = Math.min(size, start + limit);
+    return jsonResponse(200, {
+      data: Array.from({ length: end - start }, (_, index) => ({
+        connection_id: source,
+        object: "search_result",
+        record_key: `${source}-${start + index}`,
+        stream: "notes",
+      })),
+      has_more: end < size,
+      meta: { count: size, count_accuracy: "exact", recall: { complete: true, sources_searched_count: 1, truncated: false } },
+      ...(end < size ? { next_cursor: `${source}@${end}` } : {}),
+      object: "list",
+    });
+  });
+  return { asked, failing, rs: createPackageRsClient({ fetch, members, providerUrl: PROVIDER }), stuck };
+}
+
+interface PackageSearchPage {
+  data: { connection_id: string; record_key: string }[];
+  has_more: boolean;
+  meta: {
+    count: number;
+    count_accuracy: string;
+    package: { partial: boolean };
+    recall: { complete: boolean };
+    warnings?: { code: string; source: { connection_id: string } }[];
+  };
+  next_cursor?: string;
+}
+
+async function searchPage(
+  rs: ReturnType<typeof createPackageRsClient>,
+  limit: number,
+  cursor?: string
+): Promise<PackageSearchPage> {
+  const out = await rs.getJson("/v1/search", { query: { ...(cursor ? { cursor } : {}), limit, q: "one" } });
+  assert.equal(out.ok, true);
+  return out.body as PackageSearchPage;
+}
+
+/** What a page shows, and the sources it says are missing. */
+function shown(page: PackageSearchPage) {
+  const missing = (page.meta.warnings ?? []).map(({ code, source }) => `${code} ${source.connection_id}`);
+  assert.equal(page.meta.package.partial, missing.length > 0);
+  assert.equal(page.meta.recall.complete && missing.length > 0, false, "an answer with a missing source is not complete");
+  return { hits: page.data.map((hit) => hit.record_key), missing, more: page.next_cursor !== undefined };
+}
+
+for (const { limit, name, sizes } of [
+  { limit: 25, name: "mixes every source and pages to the last hit", sizes: { a: 60, b: 5, c: 41, empty: 0 } },
+  { limit: 2, name: "pages through more sources than fit on one page", sizes: { a: 3, b: 1, c: 0, d: 4, e: 2 } },
+  { limit: 7, name: "fills the page when some sources run dry", sizes: { a: 1, b: 2, c: 30 } },
+]) {
+  test(`search fan-out ${name}`, async () => {
+    const { rs } = pagedSources(sizes);
+    const keys: string[] = [];
+    const total = Object.values(sizes).reduce((sum, size) => sum + size, 0);
+    let cursor: string | undefined;
+    for (let pages = 0; pages === 0 || cursor; pages += 1) {
+      assert.ok(pages <= total, "the pages end");
+      // biome-ignore lint/performance/noAwaitInLoops: each page needs the cursor of the last one.
+      const out = await rs.getJson("/v1/search", { query: { ...(cursor ? { cursor } : {}), limit, q: "one" } });
+      assert.equal(out.ok, true);
+      const body = out.body as PackageSearchPage;
+      if (pages === 0) {
+        const withHits = Object.values(sizes).filter((size) => size > 0).length;
+        assert.equal(new Set(body.data.map((hit) => hit.connection_id)).size, Math.min(limit, withHits));
+      }
+      assert.equal(body.data.length, Math.min(limit, total - keys.length), "a page is full until the last one");
+      keys.push(...body.data.map((hit) => hit.record_key));
+      assert.equal(body.has_more, keys.length < total);
+      assert.equal(body.next_cursor !== undefined, body.has_more);
+      assert.equal(body.meta.count_accuracy, "lower_bound", "a part of the hits is not all of them");
+      assert.ok(body.meta.count <= total);
+      cursor = body.next_cursor;
+    }
+    const expected = Object.entries(sizes).flatMap(([source, size]) =>
+      Array.from({ length: size }, (_, index) => `${source}-${index}`)
+    );
+    assert.deepEqual(keys.sort(), expected.sort(), "every hit once");
+  });
+}
+
+test("search fan-out says exact and complete only when every hit is on the page", async () => {
+  const { rs } = pagedSources({ a: 2, b: 1 });
+  const all = (await rs.getJson("/v1/search", { query: { limit: 3, q: "one" } })).body as PackageSearchPage;
+  assert.deepEqual([all.meta.count, all.meta.count_accuracy, all.meta.recall.complete], [3, "exact", true]);
+  assert.equal(all.has_more, false);
+  const part = (await rs.getJson("/v1/search", { query: { limit: 2, q: "one" } })).body as PackageSearchPage;
+  assert.deepEqual([part.meta.count_accuracy, part.meta.recall.complete, part.has_more], ["lower_bound", false, true]);
+});
+
+test("search fan-out asks a source that failed again on the next page, from the same place", async () => {
+  const { failing, rs } = pagedSources({ a: 8, b: 6 });
+  const first = await searchPage(rs, 4);
+  failing.add("b");
+  const second = await searchPage(rs, 4, first.next_cursor);
+  assert.deepEqual(shown(second), {
+    hits: ["a-2", "a-3", "a-4", "a-5"],
+    missing: ["source_unavailable b"],
+    more: true,
+  });
+  failing.clear();
+  const third = await searchPage(rs, 4, second.next_cursor);
+  assert.deepEqual(shown(third), { hits: ["b-2", "a-6", "b-3", "a-7"], missing: [], more: true });
+  const last = await searchPage(rs, 4, third.next_cursor);
+  assert.deepEqual(shown(last), { hits: ["b-4", "b-5"], missing: [], more: false });
+});
+
+test("search fan-out names a source that keeps failing on every page, and still ends", async () => {
+  const { asked, failing, rs } = pagedSources({ a: 8, b: 6 });
+  failing.add("b");
+  const pages: ReturnType<typeof shown>[] = [];
+  let cursor: string | undefined;
+  do {
+    // biome-ignore lint/performance/noAwaitInLoops: each page needs the cursor of the last one.
+    const page = await searchPage(rs, 4, cursor);
+    pages.push(shown(page));
+    cursor = page.next_cursor;
+  } while (cursor);
+  const missing = ["source_unavailable b"];
+  assert.deepEqual(pages, [
+    { hits: ["a-0", "a-1", "a-2", "a-3"], missing, more: true },
+    { hits: ["a-4", "a-5", "a-6", "a-7"], missing, more: false },
+  ]);
+  assert.deepEqual(
+    asked.filter(({ source }) => source === "b").map((request) => request.cursor),
+    [null, null],
+    "asked once for each page, from its start"
+  );
+});
+
+test("search fan-out gives a source that first fails on the last page one more page", async () => {
+  const { failing, rs } = pagedSources({ a: 6, b: 6 });
+  const first = await searchPage(rs, 4);
+  failing.add("b");
+  const second = await searchPage(rs, 4, first.next_cursor);
+  const missing = ["source_unavailable b"];
+  assert.deepEqual(shown(second), { hits: ["a-2", "a-3", "a-4", "a-5"], missing, more: true });
+  assert.deepEqual(shown(await searchPage(rs, 4, second.next_cursor)), { hits: [], missing, more: false });
+  failing.clear();
+  assert.deepEqual(shown(await searchPage(rs, 4, second.next_cursor)), {
+    hits: ["b-2", "b-3", "b-4", "b-5"],
+    missing: [],
+    more: false,
+  });
+});
+
+test("search fan-out names failed sources that a small page had no place to ask", async () => {
+  const { failing, rs } = pagedSources({ a: 3, b: 1, c: 1 });
+  failing.add("b").add("c");
+  const first = await searchPage(rs, 1);
+  failing.clear();
+  assert.deepEqual(shown(await searchPage(rs, 1, first.next_cursor)), {
+    hits: ["b-0"],
+    missing: ["source_unavailable c"],
+    more: true,
+  });
+});
+
+test("search fan-out stops asking a source that does not move, and says on every page that it is missing", async () => {
+  const { asked, rs, stuck } = pagedSources({ a: 8, b: 6 });
+  const first = await searchPage(rs, 4);
+  stuck.add("b");
+  asked.length = 0;
+  const second = await searchPage(rs, 4, first.next_cursor);
+  const missing = ["source_unavailable b"];
+  assert.deepEqual(shown(second), { hits: ["a-2", "a-3", "a-4", "a-5"], missing, more: true });
+  assert.deepEqual(shown(await searchPage(rs, 4, second.next_cursor)), { hits: ["a-6", "a-7"], missing, more: false });
+  assert.equal(asked.filter(({ source }) => source === "b").length, 1);
+});
+
+test("search fan-out ends when its only open source does not move from the first page on", async () => {
+  const { rs, stuck } = pagedSources({ a: 1, b: 6 });
+  stuck.add("b");
+  assert.deepEqual(shown(await searchPage(rs, 4)), { hits: ["a-0"], missing: ["source_unavailable b"], more: false });
+});
+
+test("search fan-out reads a cursor from before failed sources were kept in it", async () => {
+  const { rs } = pagedSources({ a: 6, b: 6 });
+  // The cursor that this search gave for its first page before the change.
+  const cursor = "pkg1.8SAREgQAsI.Tg7VPUQzed~YUAy.q-fAKmknq0~YkAy";
+  assert.deepEqual(shown(await searchPage(rs, 4, cursor)), {
+    hits: ["a-2", "b-2", "a-3", "b-3"],
+    missing: [],
+    more: true,
+  });
+});
+
+test("search fan-out refuses a cursor that is damaged or belongs to another search, and asks no source", async () => {
+  const { asked, rs } = pagedSources({ a: 6, b: 6 });
+  const cursor =
+    ((await rs.getJson("/v1/search", { query: { limit: 4, q: "one" } })).body as PackageSearchPage).next_cursor ?? "";
+  asked.length = 0;
+  for (const query of [
+    { cursor: "a@2", q: "one" },
+    { cursor: cursor.slice(0, cursor.lastIndexOf("~")), q: "one" },
+    { cursor: cursor.split(".").slice(0, 2).join("."), q: "one" },
+    { cursor: `${cursor}~unknown`, q: "one" },
+    { cursor, q: "two" },
+    { cursor, "filter[kind]": "a", q: "one", streams: "notes" },
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one request after the other.
+    const out = await rs.getJson("/v1/search", { query });
+    assert.equal(out.status, 400);
+    assert.equal((out.error as PackageRsErrorEnvelope).code, "invalid_cursor");
+  }
+  assert.deepEqual(asked, []);
+});
+
+test("search fan-out does not mix pages of combined search, which has no cursor", async () => {
+  const { asked, rs } = pagedSources({ a: 6, b: 1 });
+  const body = (await rs.getJson("/v1/search/hybrid", { query: { limit: 4, q: "one" } })).body as PackageSearchPage;
+  assert.deepEqual(
+    body.data.map((hit) => hit.record_key),
+    ["a-0", "b-0", "a-1", "a-2"]
+  );
+  assert.equal(body.has_more, true);
+  assert.equal(body.next_cursor, undefined);
+  assert.deepEqual(
+    asked.map(({ cursor, limit }) => [cursor, limit]),
+    [
+      [null, 4],
+      [null, 4],
+    ]
+  );
 });
 
 test("search with unknown connection_id returns not_found without fanout", async () => {

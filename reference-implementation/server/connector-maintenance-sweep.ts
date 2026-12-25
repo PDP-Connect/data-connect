@@ -31,7 +31,7 @@
 import { pruneExpiredSearchSnapshots } from "./search-snapshot-maintenance.ts";
 import { retireExpiredBrowserEnrollmentShellsForMaintenance } from "./ref-control.ts";
 import { systemScope } from "./person-scope.ts";
-import { runRecordDerivedRepairRound } from "./record-derived-repair.ts";
+import { queueOffsetSortValueRepairs, runRecordDerivedRepairRound } from "./record-derived-repair.ts";
 import { runRecordLiveCountSeedRound } from "./record-live-count-seeding.ts";
 import { runSearchIndexDirtyReconcileRound } from "./search-index-reconcile.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
@@ -549,6 +549,12 @@ export async function runConnectorMaintenanceSweep(options: ConnectorMaintenance
     // Resumes record-column repairs a manifest publication queued (for
     // example after the server stopped mid-repair), one bounded slice a tick.
     runRecordDerivedRepairRound(RECORD_DERIVED_REPAIR_SCOPE, {
+      maxDurationMs: options.recordDerivedRepairMaxDurationMs ?? 2000,
+    }).catch((err) => {
+      onPhaseError?.("record_derived_repair", err);
+    }),
+    // Finds, once per database, what an older version stored in an order that is not time order.
+    queueOffsetSortValueRepairs(RECORD_DERIVED_REPAIR_SCOPE, {
       maxDurationMs: options.recordDerivedRepairMaxDurationMs ?? 2000,
     }).catch((err) => {
       onPhaseError?.("record_derived_repair", err);

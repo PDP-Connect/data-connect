@@ -54,7 +54,7 @@ import { isPersistedRunFailed, isPersistedRunSucceeded } from "@pdpp/display/run
 import type { PoolClient } from "pg";
 import { exec, execOn, referenceQueries } from "../../lib/db.ts";
 import { requireStorageScope, type SystemScope } from "../person-scope.ts";
-import { isSignInPageUnexpected, SIGN_IN_PAGE_UNEXPECTED } from "../../lib/sync-cause.ts";
+import { displayRecoveryHint, isSignInPageUnexpected, SIGN_IN_PAGE_UNEXPECTED } from "../../lib/sync-cause.ts";
 
 const RUN_STARTED_EVENT_TYPE = "run.started";
 // Keep this in lock-step with Spine's canonical terminal set. In particular,
@@ -150,6 +150,10 @@ const FACTS_JSON_KEYS = [
   "reported_records_emitted",
   "records_attempted",
   "records_accepted",
+  // Changed copies kept unsaved; the summary reads it as records_not_updated.
+  "records_conflicted",
+  // Records older than the owner's start date, sent by the connector and not saved.
+  "records_before_start_date",
   "records_permanently_rejected",
   "records_unresolved_retryable",
   "records_flushed",
@@ -161,6 +165,11 @@ const FACTS_JSON_KEYS = [
   "browser_surface_status",
   "browser_surface_wait_reason",
   "known_gaps",
+  // What a succeeded run left of a long history (lib/history-import.ts).
+  "history_continuation",
+  "asked_person",
+  // The run's newest request to a person got no answer (lib/source-hold.ts).
+  "asked_unanswered",
   "recovery_only",
   "collection_rate",
 ] as const;
@@ -246,10 +255,12 @@ function connectorErrorJsonFromTerminalData(
     // a connector-authored message.
     return runtimeFallback ? runtimeFailureConnectorErrorJson(data) : null;
   }
+  const displayHint = displayRecoveryHint(data.connector_error_recovery_hint);
   return JSON.stringify({
     code: connector_error_code ?? null,
     message: connector_error_message ?? null,
     retryable: connector_error_retryable ?? null,
+    ...(displayHint ? { recovery_hint: displayHint } : {}),
   });
 }
 

@@ -16,6 +16,7 @@ import { AppAccessList } from "./app-access-list.tsx";
 import { APP_PRACTICE_STATES, buildAppPractice } from "./app-practice.ts";
 import { guardTechnicalDetails } from "../history/technical-details-guard.ts";
 
+mock.module("server-only", { namedExports: {} });
 mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() {} }) } });
 mock.module("./remove-app-action.ts", { namedExports: { removeAppAction: async () => ({ ok: true, message: null }) } });
 mock.module("../lib/ref-client.ts", { namedExports: { listAppAccess: async () => ({ data: [] }) } });

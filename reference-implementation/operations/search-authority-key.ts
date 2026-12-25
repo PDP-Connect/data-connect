@@ -18,6 +18,15 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
+/**
+ * SQLite lists the records a filter or a time limit allows in the plan. The
+ * list changes with every new record, while the filter and the grant it comes
+ * from do not. So it must not decide whether a page belongs to a search.
+ */
+export function planEntriesForAuthorityKey(entries: readonly object[]): object[] {
+  return entries.map((entry) => ({ ...entry, candidateRecordKeys: undefined }));
+}
+
 /** Identify one exact search request and its fully resolved authority plan. */
 export function searchAuthorityKey(value: unknown): string {
   return createHash("sha256").update(stableJson(value)).digest("hex");

@@ -75,11 +75,13 @@ export const keyCopy = {
   storageNotReadyNext: askSentence("unknown"),
   getKey: "Get your key",
   pasteKey: "Paste it here",
+  sameAccount: "Use a key for the account that this data source already copies. For another account, add a new data source.",
   button: connectHeading,
 } as const;
 
 export const savedSignInCopy = {
   picker: "Enter your sign-in details",
+  sameAccount: "Use the account that this data source already copies. For another account, add a new data source.",
   storage: (name: string, home: DataHome) =>
     `Your sign-in details are stored encrypted ${dataHomePhrase(home)}. They are sent only to ${name}.`,
   storageNotReady: "This server is not set up to store sign-in details yet.",
@@ -102,6 +104,7 @@ export const fileCopy = {
   chooseFirst: "Choose a file first.",
   checkFirst: "Check the file first",
   alreadyImported: "This export was already imported.",
+  contentsNotChecked: (label: string) => `Expected: ${label}. DataConnect reads what is in the file when you import it.`,
   nothingNew: "Nothing new was added.",
   failed: "The file could not be imported.",
   unknownError: "Try again. If the problem continues, choose another export.",

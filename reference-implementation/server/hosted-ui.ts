@@ -1698,11 +1698,11 @@ const SHOW_PASSWORD_SCRIPT = `<script>
  * server needs ("At least 15 characters.") and a Show control. The React pages use `NewPasswordField`
  * (apps/console), which says the same words from the same module, `@pdpp/display/new-password`.
  */
-export function renderNewPasswordField({ id, name, label }: { id: string; name: string; label: string }): string {
+export function renderNewPasswordField({ id, name, label, required = true }: { id: string; name: string; label: string; required?: boolean }): string {
   const safeId = escapeHtml(id);
   return `<div class="hosted-ui-field">
   <label for="${safeId}">${escapeHtml(label)}</label>
-  <input id="${safeId}" type="password" name="${escapeHtml(name)}" minlength="${NEW_PASSWORD_MIN_LENGTH}" autocomplete="new-password" aria-describedby="${safeId}-hint" required />
+  <input id="${safeId}" type="password" name="${escapeHtml(name)}" minlength="${NEW_PASSWORD_MIN_LENGTH}" autocomplete="new-password" aria-describedby="${safeId}-hint"${required ? " required" : ""} />
   <p class="hosted-ui-field-hint pdpp-caption"><span id="${safeId}-hint">${escapeHtml(NEW_PASSWORD_HINT)}</span><button type="button" data-show-password="${safeId}" aria-controls="${safeId}" aria-pressed="false" hidden>Show</button></p>
 </div>
 ${SHOW_PASSWORD_SCRIPT}`;

@@ -264,9 +264,9 @@ export const largeAccount = defineScene({
   catalogueWithdrawn: ["github"],
   steps: largeAccountSteps,
   pages: [
-    // With 34 data sources and 44 apps, Home is Today with apps listed; a stand-in for facts not yet read must not show setup.
+    // With 34 data sources and 44 apps, Home is its usual page with apps listed; a stand-in for facts not yet read must not show setup.
     {
-      path: "/", name: "home", heading: "Today", expect: "Shelves are ready for pickup",
+      path: "/", name: "home", heading: "Home", expect: "Shelves are ready for pickup",
       also: [
         { in: "Apps that can read your data", text: "Notebook Assistant" },
         { in: "Apps that can read your data", text: "All 44 apps" },

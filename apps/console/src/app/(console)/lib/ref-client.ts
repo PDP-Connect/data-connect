@@ -19,6 +19,7 @@ import { describeErrorText } from "./describe-error.ts";
 import { redirectToOwnerLogin } from "./login-redirect.ts";
 import { getAsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { isCredentialRefusal, refErrorCode } from "./static-secret-refusal.ts";
+import { type DisplayRecoveryHint, displayRecoveryHint } from "./sync-cause.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
 export { readEarlyFeatures, saveEarlyFeature } from "./app-config-client.ts";
 import { viewerOwnsRun } from "./viewer-owns-run.ts";
@@ -109,6 +110,7 @@ export interface RunStatusEnvelope {
   connector_instance_id: string | null;
   failure: {
     connector_error_message: string | null;
+    connector_error_recovery_hint?: DisplayRecoveryHint;
     message: string | null;
     origin: string | null;
     reason: string | null;
@@ -207,9 +209,11 @@ function normalizeRunFailure(value: unknown): RunStatusEnvelope["failure"] {
     return null;
   }
   const failure = value as Record<string, unknown>;
+  const displayHint = displayRecoveryHint(failure.connector_error_recovery_hint);
   return {
     connector_error_message:
       typeof failure.connector_error_message === "string" ? failure.connector_error_message : null,
+    ...(displayHint ? { connector_error_recovery_hint: displayHint } : {}),
     message: typeof failure.message === "string" ? failure.message : null,
     origin: typeof failure.origin === "string" ? failure.origin : null,
     reason: typeof failure.reason === "string" ? failure.reason : null,
@@ -397,7 +401,7 @@ export interface RunSummary {
 }
 
 export interface RefConnectorRunSummary {
-  collection_facts?: {streams: readonly {stream:string;collected:number}[]} | null;
+  collection_facts?: {streams: readonly {stream:string;collected:number;records_before_start_date?:number}[]} | null;
   connector_error?: unknown;
   terminal_reason?: string | null;
   event_count: number;
@@ -408,6 +412,9 @@ export interface RefConnectorRunSummary {
   last_at: string;
   /** Records the server saved before the run ended; a floor for a run that stopped. */
   records_accepted?: number;
+  records_not_updated?: number;
+  /** Records older than the source's start date that the last sync left out; absent when none. */
+  records_before_start_date?: number;
   records_emitted?: number | null;
   reported_records_emitted?: number | null;
   run_id: string;
@@ -447,6 +454,11 @@ export interface RefSchedule {
   created_at: string;
   effective_mode: "automatic" | "manual" | "paused";
   enabled: boolean;
+  /**
+   * Why the source does not start by itself now; null when it does or while it syncs. `later`: it starts again by
+   * itself at `next_due_at`. `person`: only a sync the person starts. Absent from a server older than this field.
+   */
+  hold?: { crashes: number; reason: string; start: "later" | "person" } | null;
   human_attention_needed: boolean;
   /**
    * Non-null when the row is enabled but the connector's current manifest
@@ -614,6 +626,8 @@ export interface RefCollectionReportEntry {
   checkpoint: string;
   /** Raw per-stream collected count from the runtime fact block (never a verdict). */
   collected: number;
+  /** How many of `collected` were older than the source's start date and not saved. Absent when none. */
+  records_before_start_date?: number;
   /** Known considered denominator, or `"unknown"` when the connector declared none. */
   considered: number | "unknown";
   /** Derived coverage condition, from the same vocabulary as the coverage axis. */
@@ -820,6 +834,11 @@ export interface RefConnectorSummary {
   scheduled_failure_streak?: number | null;
   /** `started_at` of the first failed scheduled run after the last scheduled success, sent only when the newest settled run is that streak's own last failure. `null`: the streak is not behind the current state (a later manual run). Absent: a reference that does not report it. */
   scheduled_failure_streak_since?: string | null;
+  /**
+   * An older history is still coming in, in parts. `continuing`: more is waiting, and DataConnect starts the next part
+   * itself while the schedule is on. `stopped`: recent syncs said so but got no further. Absent: none is under way.
+   */
+  history_import?: { readonly state: "continuing" | "stopped" };
   /** Which automatic try the newest run was (0: a person or the schedule started it), while it stopped because DataConnect could not save. `null` or absent: the newest run did not stop that way. */
   saving_resume_tries?: number | null;
   /** The newest run ended a chain of saving stops (the last automatic try failed or was cut short): nothing resumes it again. */
@@ -881,6 +900,8 @@ export interface RefConnectorSummary {
   revoked_at?: string | null;
   schedule: RefSchedule | null;
   source_binding_kind?: string | null;
+  /** What the connection saved to sign in with ("api_key", "username_password"). Null or absent: nothing saved, or an older server. */
+  credential_kind?: string | null;
   /**
    * The connection's source kind and non-secret source-binding kind. Owner
    * surfaces route repair BINDING-FIRST: a browser-session binding
@@ -1150,6 +1171,7 @@ export type RefActionUrgency = "now" | "overdue" | "soon" | "verifying";
 
 export type RefActionRemediationCause =
   | "dead_letter_backlog"
+  | "run_ended_without_records"
   | "stale_heartbeat"
   | "stale_pending"
   | "state_read_failed"
@@ -1898,7 +1920,10 @@ export interface AccessEndingGrant {
   stage: "offered" | "recorded" | "sent" | "receipt_reported";
   warning?: string;
   statements?: readonly string[];
-  options: Record<EndingDisposition, { statements: readonly string[] }>;
+  options: {
+    keep: { statements: readonly string[]; retention_limit?: { max_duration: string; on_expiry: string | null } | null };
+    delete: { statements: readonly string[] };
+  };
 }
 
 export type EndAccessInput = { dispositions: Record<string, EndingDisposition> } & (
@@ -2428,6 +2453,11 @@ export interface DeploymentDiagnostics {
     physical_bytes?: number | null;
     top_relations?: ReadonlyArray<{ name: string; bytes: number }> | null;
   };
+  // Whether the server asks for a sign-in, however its password is kept. Optional so a server that omits it still parses.
+  owner_sign_in_required?: boolean | null;
+  // The update of history that older versions wrote, which runs after start-up. Null when there was none to update.
+  // Optional so a server that omits it still parses.
+  history_upgrade?: { state: "running"; percent: number } | { state: "done"; completed_at: string | null } | null;
   // Ordered filesystem entries: data dir first, Postgres data mount second
   // (when a distinct volume). Empty array when all probes failed or no probes
   // ran. mount_label is set when more than one distinct FS is reported

@@ -7,19 +7,19 @@ import type { DispatchTicket } from "./admission.ts";
 /**
  * Delivery state of the §10-F escalations a scheduler raises.
  *
- * The announce-once audit state (`notifiedNeedsHumanSkips`, `announcedBlockedClass`)
- * says "this skip / `gave_up` record was written". It must not also stand for
+ * The announce-once audit state (`announcedBlockedClass`) says "this `gave_up`
+ * record was written". It must not also stand for
  * "the push was delivered": a push the handler drops (the scheduler was stopped,
  * the schedule disabled, the final schedule read failed) was never delivered, and
- * the audit mark alone would keep the unresolved flag silent for good.
+ * the audit mark alone would keep the blocked source silent for good.
  *
  * The ledger keeps the delivery side apart:
  *   - an escalation is in flight from `raise` until its handler settles, and a
  *     second `raise` for the same flag meanwhile is ignored (at most one real
  *     delivery at a time);
  *   - a handler that answers `"dropped"` leaves the escalation undelivered, so the
- *     gate or governor raises it again on the next valid tick;
- *   - `clear` forgets the escalation once the flag or streak it belongs to ends.
+ *     governor raises it again on the next valid tick;
+ *   - `clear` forgets the escalation once the streak it belongs to ends.
  */
 export interface EscalationLedger {
   clear: (reason: string, connectorInstanceId: string) => void;

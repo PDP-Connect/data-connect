@@ -194,6 +194,7 @@ function normalizeLexicalSourceOutput(result: Awaited<ReturnType<typeof runLexic
   return {
     envelope: {
       data: result.envelope.data.map((item) => normalizeSourceResult(item, "lexical search envelope data")),
+      has_more: result.envelope.has_more === true,
     },
   };
 }
@@ -207,6 +208,7 @@ function normalizeSemanticSourceOutput(
   return {
     envelope: {
       data: result.envelope.data.map((item) => normalizeSourceResult(item, "semantic search envelope data")),
+      has_more: result.envelope.has_more === true,
     },
   };
 }

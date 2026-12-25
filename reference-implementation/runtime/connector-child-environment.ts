@@ -17,6 +17,7 @@
  * the longer namespace of another installed connector, gets no binding.
  */
 import { canonicalConnectorKey } from "../server/connector-key.ts";
+import { testProcessMark } from "../server/real-home-guard.ts";
 import { isServerOwnedEnvironmentKey } from "../server/server-owned-environment.ts";
 import { type ReconcileOptions, reconcileConnectorBrowsersPath } from "./browser-executable.ts";
 import { UNDECLARED_TUNING_ENVIRONMENT } from "./undeclared-tuning-environment.ts";
@@ -705,6 +706,7 @@ export function composeConnectorChildEnvironment(input: ConnectorChildEnvironmen
   );
   apply(env, connectionEnv, platform, true);
   apply(env, input.explicitRunEnv, platform, false);
+  apply(env, testProcessMark(source), platform, false);
   // Last, so it judges the path the connector would actually receive, whichever
   // layer supplied it. Replaces a path that lacks the bundled Chromium with the
   // image's own; leaves a path that has it alone.

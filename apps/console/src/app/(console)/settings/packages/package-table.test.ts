@@ -148,7 +148,7 @@ test("Settings carries the only Updates link in This server after Remote access"
   const settings = await readFile(new URL("../page.tsx", import.meta.url), "utf8");
   const group = settings.split(/<RowGroup label="This server"[^>]*>/u)[1]?.split("</RowGroup>")[0];
   assert.ok(group);
-  const link = group.indexOf('href="/settings/data-source-updates" name="Updates"');
+  const link = group.indexOf('href="/settings/data-source-updates" name="Data source updates"');
   const remote = group.indexOf('name="Remote access"');
   assert.ok(remote >= 0 && link > remote, "Updates follows Remote access inside This server");
   assert.equal((settings.match(/href="\/settings\/data-source-updates"/g) ?? []).length, 1);

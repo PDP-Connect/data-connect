@@ -16,6 +16,7 @@ import { CHOOSE_PASSWORD } from "./password-prompt.ts"
 import type { OwnerPasswordSource } from "./owner-password-data.ts"
 import { passwordHasControl } from "./owner-password-control.ts"
 import { Button } from "../components/button.tsx";
+import { requestOwnerAccountRecheck } from "../components/owner-account-recheck.ts";
 import { NewPasswordField, PasswordField } from "../components/new-password-field.tsx";
 
 /** Said wherever a password is changed once two or more people share the install. */
@@ -93,6 +94,8 @@ export function OwnerPasswordSetting({
       setMessage(
         "Password changed. Other signed-in devices have been signed out."
       )
+      // The account answer gives this browser its new sign-in mark; the old one ended with the password.
+      requestOwnerAccountRecheck()
       router.refresh()
     } catch {
       setMessage(

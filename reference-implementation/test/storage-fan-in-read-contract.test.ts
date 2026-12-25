@@ -777,6 +777,43 @@ test("aggregateRecordsAcrossBindings merges group_by_time buckets across granted
   });
 });
 
+test("aggregateRecordsAcrossBindings takes the top groups of all connections together, not of each one", async () => {
+  await withDualConnectionDb(async () => {
+    // A: x 3, both 2. B: y 3, both 2. "both" leads with 4 but is in neither connection's top 1.
+    let minute = 10;
+    for (const [instance, own] of [[INSTANCE_A, "x"], [INSTANCE_B, "y"]] as const) {
+      for (const subject of [own, own, own, "both", "both"]) {
+        minute += 1;
+        await ingestRecord(target(instance), recordPayload(`top-${minute}`, subject, `2026-05-19T12:${minute}:00.000Z`));
+      }
+    }
+    const { bindings } = await resolveFanInBindings({
+      connectorId: CONNECTOR_ID,
+      ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+    });
+    const top = (limit: string) =>
+      aggregateRecordsAcrossBindings(bindings, STREAM, grant, { group_by: "subject", limit, metric: "count" }, baseManifest);
+    const one = await top("1");
+    assert.ok("groups" in one);
+    assert.deepEqual(one.groups, [{ count: 4, key: "both" }]);
+    assert.equal(one.limit, 1);
+    assert.equal((one as { other_count?: number }).other_count, 10, "the records outside the shown groups are counted");
+    const all = await top("100");
+    assert.equal((all as { other_count?: number }).other_count, 0);
+
+    const days = await aggregateRecordsAcrossBindings(
+      bindings,
+      STREAM,
+      grant,
+      { granularity: "day", group_by_time: "received_at", limit: "1", metric: "count" },
+      baseManifest
+    );
+    assert.ok("groups" in days);
+    assert.deepEqual(days.groups, [{ count: 4, key: "2026-05-18" }]);
+    assert.equal((days as { other_count?: number }).other_count, 10);
+  });
+});
+
 test("aggregateRecordsAcrossBindings rejects exact count_distinct across multiple connections", async () => {
   await withDualConnectionDb(async () => {
     const { bindings } = await resolveFanInBindings({

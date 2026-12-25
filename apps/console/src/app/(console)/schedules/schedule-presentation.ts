@@ -8,11 +8,12 @@ import { formatIntervalWords } from "./schedule-cadence-words.ts";
 
 const MANUAL_SCHEDULE_LABEL = "Only when you choose Sync now";
 
-/** What the schedule is doing when it is not simply running on its cadence: paused, turned off, or waiting for a sign-in. */
+/** What the schedule is doing when it is not simply running on its cadence: paused, turned off, or waiting for the person. */
 export function scheduleStateSentence(source: RefConnectorSummary): string | null {
   if (source.status === "paused") return "Paused";
   if (source.owner_state?.resolver === "owner_paused") return AUTOMATIC_SYNC_OFF;
   if (source.owner_state?.resolver === "needs_owner" && source.rendered_verdict?.required_actions.find((action) => action.audience === "owner")?.surface?.kind === "browser_session") return "Needs you to sign in again";
+  if (source.schedule?.hold?.start === "person") return "Waiting for you";
   return null;
 }
 
@@ -60,6 +61,21 @@ export function pausedScheduleReason(source: RefConnectorSummary, deviceName?: s
   if (!["Paused", AUTOMATIC_SYNC_OFF].includes(scheduleSentence(source))) return null;
   if (source.source_kind === "local_device") return `Resume syncing from ${deviceName || "the computer with your data"}.`;
   if (!source.schedule) return "Choose a sync frequency to resume automatic syncs.";
+  return null;
+}
+
+/**
+ * Why the server refuses a schedule change for this source, when trying again cannot help: it changes the schedule of
+ * an active source only, and never turns on one that needs the person there. Null when none of these is the cause.
+ */
+export function scheduleRefusalReason(source: RefConnectorSummary, name: string, turnsOn: boolean): string | null {
+  if (source.status === "draft") return `${name} is not set up yet. Finish setting it up, then choose how often it syncs.`;
+  if (source.status === "revoked") return `${name} is disconnected. Set it up again, then choose how often it syncs.`;
+  if (source.status === "paused") return `${name} is paused. Resume it on its own page, then choose how often it syncs.`;
+  const policy = source.refresh_policy;
+  if (turnsOn && (policy?.recommended_mode === "paused" || policy?.background_safe === false || (policy?.recommended_mode === "manual" && policy.background_safe !== true))) {
+    return `${name} may need you to be there, so it can’t sync on its own. Use Sync now when you want new records.`;
+  }
   return null;
 }
 

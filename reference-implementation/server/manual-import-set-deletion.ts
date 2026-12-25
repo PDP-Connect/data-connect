@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import fs from "node:fs/promises";
+import { relative, resolve, sep } from "node:path";
 import { MANUAL_IMPORT_SET_IN_FLIGHT } from "./manual-import-set-evidence.ts";
 import type { SystemScope } from "./person-scope.ts";
 import { findClaimedManualImportSetIds, manualImportSetDirectory } from "./stores/manual-import-set-store.ts";
@@ -28,6 +29,21 @@ export async function removeManualImportSetDirectories(
   await Promise.allSettled(
     sets.map(({ set_id }) => fs.rm(manualImportSetDirectory(baseDir, set_id), { recursive: true, force: true }))
   );
+}
+
+/**
+ * Earlier versions kept the files a person uploaded in the source's own folder, `<baseDir>/<connector>/<binding key>`.
+ * Deletes that folder. A recorded path that is not such a folder is left alone.
+ */
+export async function removeSourceImportDirectory(
+  baseDir: string | undefined,
+  source: { sourceBinding: unknown; sourceBindingKey: string }
+): Promise<void> {
+  const { import_dir: importDir } = (source.sourceBinding ?? {}) as { import_dir?: unknown };
+  if (!(baseDir && source.sourceBindingKey) || typeof importDir !== "string") return;
+  const [connector, key, ...rest] = relative(resolve(baseDir), resolve(importDir)).split(sep);
+  if (!connector || connector === ".." || key !== source.sourceBindingKey || rest.length > 0) return;
+  await fs.rm(importDir, { force: true, recursive: true }).catch(() => undefined);
 }
 
 export async function cleanUnclaimedManualImportSets(scope: SystemScope, baseDir: string): Promise<void> {

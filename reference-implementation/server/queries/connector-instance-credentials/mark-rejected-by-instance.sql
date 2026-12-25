@@ -7,4 +7,5 @@ SET
   revoked_at = NULL,
   state_change_json = ?
 WHERE connector_instance_id = ?
-  AND status <> 'revoked';
+  AND status <> 'revoked'
+  AND fingerprint IS ?;

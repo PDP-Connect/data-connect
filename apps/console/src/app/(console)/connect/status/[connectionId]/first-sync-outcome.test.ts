@@ -292,7 +292,7 @@ test("partial: an unknown cause gets one plain sentence and no guessed repair", 
 
 test("repair matches a saved key, password, and export", () => {
   for (const [setup_kind, credential_kind, label, path] of [
-    ["static_secret", "api_key", "Enter key again", "/connect/static-secret/amazon?connection_id=conn_1"],
+    ["static_secret", "api_key", "Enter the key again", "/connect/static-secret/amazon?connection_id=conn_1"],
     ["static_secret", "username_password", "Sign in again", "/connect/static-secret/amazon?connection_id=conn_1"],
     ["manual_upload", null, "Import another file", "/connect/manual-upload/amazon?connection_id=conn_1"],
   ] as const) {
@@ -368,6 +368,18 @@ test("a rejected saved key says key and what to check; a rejected password says 
   }
 });
 
+test("a reported refresh claim on a first key sync gives the existing check-details repair", () => {
+  const source = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "api_key" } };
+  const outcome = firstSyncOutcome(source, "Example source", {
+    ...noCounts, failureReason: "connector_reported_failed",
+    connectorError: { code: null, message: "Synthetic replacement requested.", retryable: false, recovery_hint: "refresh_credentials" },
+  });
+  assert.equal(outcome.title, "Example source didn’t accept the key.");
+  assert.equal(outcome.primary?.label, "Check and try again");
+  assert.doesNotMatch(outcome.title + outcome.note, /Synthetic replacement/);
+});
+
+
 test("a wrong password on the very first add reads as wrong details, not a new sign-in", () => {
   const jellyfin = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "username_password" } };
   // Both shapes the failed first sign-in arrives in. Only the connector's own
@@ -383,6 +395,20 @@ test("a wrong password on the very first add reads as wrong details, not a new s
     assert.deepEqual(outcome.primary, { href: "/connect/static-secret/amazon?connection_id=conn_1", label: "Check and try again" });
     assert.doesNotMatch(`${outcome.title} ${outcome.note}`, /asked for a new sign-in|Sign in again/);
   }
+});
+
+test("a first key the source refused is wrong details also when the source offers a retry; no connection says what to check", () => {
+  const github = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "api_key" } };
+  const facts = (message: string, retryable: boolean) => ({ ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: null, message, retryable } });
+  for (const [message, retryable] of [["github_auth_failed", true], ["github_auth_failed: 401 on /user", false]] as const) {
+    const refused = firstSyncOutcome(github, "GitHub", facts(message, retryable));
+    assert.equal(refused.title, "GitHub didn’t accept the key.", message);
+    assert.equal(refused.note, "Check that all of the key was copied and that it has not expired.", message);
+    assert.deepEqual(refused.primary, { href: "/connect/static-secret/amazon?connection_id=conn_1", label: "Check and try again" }, message);
+  }
+  const offline = firstSyncOutcome(github, "GitHub", facts("HTTP request failed after retry budget was exhausted: fetch failed: getaddrinfo EAI_AGAIN api.github.com", true));
+  assert.equal(offline.note, "DataConnect could not reach everything it needed to sync GitHub. Check the internet connection of the computer DataConnect runs on, and any server address you entered for GitHub.");
+  assert.equal(offline.primary?.label, "Try again");
 });
 
 test("a confirmed stop shows only records storage accepted, and remains distinct from an unrelated cancellation", async () => {

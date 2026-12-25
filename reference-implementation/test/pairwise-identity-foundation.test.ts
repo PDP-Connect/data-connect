@@ -1914,6 +1914,88 @@ if (POSTGRES_URL) {
 		);
 	});
 
+test("PostgreSQL reads an issued handle without waiting for another issuance, under the same refusals", async () => {
+		await withTemporaryPostgresDatabase(
+			{
+				closeConnections: closePostgresStorage,
+				connectionString: POSTGRES_URL,
+				databaseName: tempDbName(),
+				templateName: null,
+			},
+			async (databaseUrl) => {
+				await initPostgresStorage({ backend: "postgres", databaseUrl });
+				await initializePairwiseIdentityRootKey(ISSUER);
+				await recordTrustedClientSectorMembership({
+					clientId: baseInput.clientId,
+					clientSector: SECTOR,
+					issuer: ISSUER,
+				});
+				const issued = await getPairwiseHandle(baseInput);
+
+				const other = await getPostgresPool().connect();
+				try {
+					await other.query("BEGIN");
+					await other.query(
+						"LOCK TABLE pairwise_identity_handles, pairwise_trusted_client_sectors IN SHARE ROW EXCLUSIVE MODE",
+					);
+					const read = getPairwiseHandle(baseInput);
+					let answered = false;
+					const markAnswered = () => {
+						answered = true;
+					};
+					read.then(markAnswered, markAnswered);
+					const waitsForLock = async () => {
+						while (!answered) {
+							const waiting = await other.query(
+								"SELECT 1 FROM pg_locks WHERE NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+							);
+							if (waiting.rows.length > 0) return "waits for the lock";
+						}
+						return read;
+					};
+					const first = await Promise.race([read, waitsForLock()]);
+					await other.query("ROLLBACK");
+					await read;
+					assert.equal(first, issued);
+				} finally {
+					other.release();
+				}
+
+				const refused = async (change: string, undo: string, reason: RegExp) => {
+					await postgresQuery(change);
+					await assert.rejects(getPairwiseHandle(baseInput), reason, change);
+					await postgresQuery(undo);
+					assert.equal(await getPairwiseHandle(baseInput), issued, undo);
+				};
+				await refused(
+					"UPDATE pairwise_trusted_client_sectors SET client_sector='other'",
+					`UPDATE pairwise_trusted_client_sectors SET client_sector='${SECTOR}'`,
+					/sector membership is missing or mismatched/u,
+				);
+				await refused(
+					"UPDATE pairwise_identity_deployment SET issuer='https://new-as.example'",
+					`UPDATE pairwise_identity_deployment SET issuer='${ISSUER}'`,
+					/Configured issuer changed/u,
+				);
+				await refused(
+					"INSERT INTO pairwise_trusted_client_sectors (issuer,client_id,client_sector) VALUES ('https://foreign-as.example','x','y')",
+					"DELETE FROM pairwise_trusted_client_sectors WHERE issuer='https://foreign-as.example'",
+					/exists outside the configured issuer/u,
+				);
+				await refused(
+					"UPDATE pairwise_identity_root_keys SET root_key_hex='corrupt-' || root_key_hex",
+					"UPDATE pairwise_identity_root_keys SET root_key_hex=replace(root_key_hex, 'corrupt-', '')",
+					/missing, corrupt, or unavailable/u,
+				);
+				await refused(
+					"UPDATE pairwise_identity_root_keys SET issuer='https://foreign-as.example'",
+					`UPDATE pairwise_identity_root_keys SET issuer='${ISSUER}'`,
+					/exists outside the configured issuer/u,
+				);
+			},
+		);
+	});
+
 test("PostgreSQL default issuance ignores prototype legacy mappings", async () => {
 		await withTemporaryPostgresDatabase(
 			{

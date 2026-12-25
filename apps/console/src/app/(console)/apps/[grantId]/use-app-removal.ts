@@ -101,15 +101,23 @@ export function useAppRemoval(
       : { status: "failed", reason: result.failureReason ?? "unknown" }));
   }
 
-  function completeReviewedRemoval() {
+  /** Everything the page showed has ended. It names those permissions, because the app can be approved again meanwhile. */
+  function completeReviewedRemoval(shownGrantIds: readonly string[]) {
     setError(null);
     setAppQuestion(null);
-    setRemoved((previous) => [...previous, "all"]);
+    setRemoved((previous) => [...previous, "all", ...shownGrantIds.map((id) => `grant:${id}`)]);
+    router.refresh();
+  }
+
+  /** An answer about access that had already ended: the app keeps what it has now, so nothing here was removed. */
+  function completeRecordedAnswer() {
+    setError(null);
+    setAppQuestion(null);
     router.refresh();
   }
 
   return {
-    completeReviewedRemoval,
+    completeReviewedRemoval, completeRecordedAnswer,
     question, setQuestion, error, removed, busy, remove,
     earlierRemovals, confirmEarlier, cancelEarlier: () => setEarlierRemovals(closeEarlierConfirmations), removeEarlier,
   };

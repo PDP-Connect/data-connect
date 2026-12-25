@@ -29,19 +29,21 @@ export async function checkOwnerEndingStorage(write: Write): Promise<void> {
     { id: "ending-z-consumed", subject: ownerId, client: clientId, at: issued, expires: null, consumed: true },
     { id: "ending-c-revoked", subject: ownerId, client: clientId, at: issued, expires: null, consumed: false },
     { id: "ending-b-active", subject: ownerId, client: clientId, at: issued, expires: null, consumed: false },
+    // Ended before the server kept a record of endings: it says revoked, and nothing else about it is known.
+    { id: "ending-e-old-revoked", subject: ownerId, client: clientId, at: issued, expires: null, consumed: false, status: "revoked" },
     { id: "ending-d-foreign", subject: otherId, client: clientId, at: issued, expires: null, consumed: false },
   ];
   for (const row of rows) {
     const mode = row.consumed ? "single_use" : "continuous";
     await write(
       "INSERT INTO grants(grant_id,subject_id,client_id,grant_json,storage_binding_json,access_mode,status,issued_at,expires_at,consumed) " +
-        `VALUES(?,?,?,?,?,?,'active',?,?,${row.consumed ? "TRUE" : "FALSE"})`,
+        `VALUES(?,?,?,?,?,?,?,?,?,${row.consumed ? "TRUE" : "FALSE"})`,
       [row.id, row.subject, row.client, JSON.stringify({
         version: "0.1.0", grant_id: row.id, subject: { id: row.subject }, client: { client_id: row.client },
         access_mode: mode, issued_at: row.at, purpose_code: purpose, purpose_description: "Personalize the app.",
         source, retention: row.client === clientId ? retention : undefined, source_declaration: { version: "1" },
         streams: [{ name: "records", instance_ids: ["fixture-ending"], fields: ["id"] }],
-      }), JSON.stringify({ connector_id: "fixture-ending" }), mode, row.at, row.expires],
+      }), JSON.stringify({ connector_id: "fixture-ending" }), mode, row.status ?? "active", row.at, row.expires],
     );
   }
   await endAppAccess(owner, { grantIds: ["ending-c-revoked"], packageIds: [] }, { ownerErasureSubjectId: ownerId });
@@ -69,23 +71,26 @@ export async function checkOwnerEndingStorage(write: Write): Promise<void> {
   }
 
   const grants = await listOwnerGrantsForEnding(owner);
-  assert.deepEqual(grants.map(grant => grant.grant_id), ["ending-b-active", "ending-c-revoked", "ending-z-consumed", "ending-a-expired"]);
+  assert.deepEqual(grants.map(grant => grant.grant_id), ["ending-b-active", "ending-c-revoked", "ending-e-old-revoked", "ending-z-consumed", "ending-a-expired"]);
   assert.deepEqual((await listOwnerGrantsForEnding(scopeFor(otherId))).map(grant => grant.grant_id), ["ending-d-foreign"]);
   assert.deepEqual(grants.map(grant => [grant.grant_id, grant.package_id]), [
     ["ending-b-active", "ending-active-package"],
     ["ending-c-revoked", null],
+    ["ending-e-old-revoked", null],
     ["ending-z-consumed", null],
     ["ending-a-expired", null],
   ]);
   assert.deepEqual(grants.map(grant => [grant.grant_id, grant.client_name, grant.source_id, grant.purpose_code, grant.retention]), [
     ["ending-b-active", "Ending fixture app", source.id, purpose, retention],
     ["ending-c-revoked", "Ending fixture app", source.id, purpose, retention],
+    ["ending-e-old-revoked", "Ending fixture app", source.id, purpose, retention],
     ["ending-z-consumed", "Ending fixture app", source.id, purpose, retention],
     ["ending-a-expired", null, source.id, purpose, null],
   ]);
   assert.deepEqual(grants.map(grant => [grant.grant_id, grant.access_mode, grant.read_state]), [
     ["ending-b-active", "continuous", "active"],
     ["ending-c-revoked", "continuous", "revoked"],
+    ["ending-e-old-revoked", "continuous", "revoked"],
     ["ending-z-consumed", "single_use", "active"],
     ["ending-a-expired", "continuous", "expired"],
   ]);

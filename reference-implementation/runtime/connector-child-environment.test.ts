@@ -140,6 +140,11 @@ test("operator policy parsing fails closed on malformed sources and collisions",
   );
 });
 
+test("a connector started by a test knows it is part of one, and no other connector does", () => {
+  assert.deepEqual(compose({}, { NODE_TEST_CONTEXT: "child-v8", PATH: "/bin" }), { PATH: "/bin", PDPP_TEST_PROCESS: "1" });
+  assert.deepEqual(compose({}, { PATH: "/bin" }), { PATH: "/bin" });
+});
+
 test("manifest-selected ambient secrets do not cross the child boundary", () => {
   const secretValues = ["aws-secret", "openai-secret", "private-config"];
   const env = compose(

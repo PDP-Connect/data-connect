@@ -10,6 +10,7 @@
  * real install store, then uninstall, and watch what starts.
  */
 
+import { recordedLaunch } from "./helpers/recorded-launch.ts";
 import "./helpers/use-temp-data-dir.ts";
 
 import assert from "node:assert/strict";
@@ -21,7 +22,7 @@ import test, { type TestContext } from "node:test";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
 import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts";
-import { createRunExecutor, type RunExecutorDeps } from "../runtime/scheduler/run-executor.ts";
+import type { RunExecutorDeps } from "../runtime/scheduler/run-executor.ts";
 import type { ConnectorSchedule } from "../runtime/scheduler-domain-types.ts";
 import { getRunTerminalEvent } from "../lib/spine.ts";
 import { createConnectorInstallService, createConnectorInstallStore } from "../server/connector-install/index.ts";
@@ -215,7 +216,6 @@ test("a scheduled attempt after the connector is uninstalled starts no copy of i
       }),
     getState: () => Promise.resolve(null),
     isManagedConnector: () => false,
-    markNeedsHuman: () => undefined,
     maxRunWallClockMs: 0,
     onInteraction: () => Promise.resolve({ status: "cancelled" }),
     onRunComplete: () => undefined,
@@ -238,7 +238,7 @@ test("a scheduled attempt after the connector is uninstalled starts no copy of i
     schedulerStore: null,
     setState: () => Promise.resolve(),
   };
-  const { launchRun } = createRunExecutor(deps);
+  const launchRun = recordedLaunch(deps);
   const schedule: ConnectorSchedule = {
     connectorId: "github",
     connectorInstanceId: "cin_uninstall",

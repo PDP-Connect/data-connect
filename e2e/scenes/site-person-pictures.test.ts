@@ -95,7 +95,7 @@ test("the picture pages use three scoped app registrations and their own read hi
   assert.deepEqual(sitePerson.pages.map(page => page.name), ["home", "sources", "explore", "apps", "activity"])
 })
 
-test("Today shows no scripts or tools and names the one person: the two store steps change only the apps' stamp and the one person's name", () => {
+test("Home shows no scripts or tools and names the one person: the two store steps change only the apps' stamp and the one person's name", () => {
   const step = (name: string) => {
     const found = sitePerson.steps.find(candidate => "store" in candidate && candidate.store === name)
     assert.ok(found && "sql" in found, name)

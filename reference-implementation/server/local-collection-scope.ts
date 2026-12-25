@@ -104,6 +104,16 @@ export function readStoredCollectionScope(state: Readonly<Record<string, unknown
 }
 
 /**
+ * What a reset leaves of a connection's state: the owner's declared boundary,
+ * and no sync position. The two `resetStateAndUpsertActiveRun` statements keep
+ * the same row, so the reset run starts under the date that stays stored.
+ */
+export function collectionScopeOnly(state: unknown): Record<string, unknown> {
+  const entry = isRecord(state) ? state[COLLECTION_SCOPE_STATE_KEY] : undefined;
+  return entry === undefined ? {} : { [COLLECTION_SCOPE_STATE_KEY]: entry };
+}
+
+/**
  * Rewrite a legacy `since` (a full-date, or a date-time with no offset) to the
  * RFC 3339 instant the runtime already reads it as, so every save leaves the
  * canonical form. The rendered bounds do not change. See
@@ -133,6 +143,37 @@ export function buildStoredCollectionScope(
     fingerprint: collectionScopeFingerprint(normalized),
     scope: normalized,
   };
+}
+
+/**
+ * Whether writing `next` over `previous` (two connector-state maps) moves the owner's start date back, or removes
+ * it. A position saved under the old date is then past records the owner now asks for. A first date, a later one
+ * and an unchanged one ask for nothing older.
+ */
+export function startDateMovesBack(
+  previous: Readonly<Record<string, unknown>> | null | undefined,
+  next: Readonly<Record<string, unknown>>
+): boolean {
+  if (!Object.hasOwn(next, COLLECTION_SCOPE_STATE_KEY)) {
+    return false;
+  }
+  const before = canonicalSince(readStoredCollectionScope(previous).scope)?.since;
+  const after = canonicalSince(readStoredCollectionScope(next).scope)?.since;
+  return Boolean(before) && (!after || Date.parse(after) < Date.parse(before as string));
+}
+
+/**
+ * Whether a stored manifest (JSON text on SQLite, an object on PostgreSQL) promises, with
+ * `capabilities.handles_moved_start_date`, that its connector compares the start date with the one its position was
+ * read under, for every stream and every position it ever saved, and reads the older records itself when the date
+ * moved back. The server then keeps the positions: only with them can the connector tell what was deleted meanwhile.
+ */
+export function handlesMovedStartDate(storedManifest: unknown): boolean {
+  const manifest = (typeof storedManifest === "string" ? JSON.parse(storedManifest) : storedManifest) as
+    | { readonly capabilities?: { readonly handles_moved_start_date?: unknown } | null }
+    | null
+    | undefined;
+  return manifest?.capabilities?.handles_moved_start_date === true;
 }
 
 /**

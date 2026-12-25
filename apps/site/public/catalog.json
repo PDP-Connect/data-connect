@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-24T21:29:34.000Z",
-  "source_commit": "5e861aeed6d226b190ae47aa37e617760bab481f",
+  "generated_at": "2026-12-25T06:33:54.000Z",
+  "source_commit": "8430f05ae005213bcfddcd5f33581201fdb9f7cf",
   "connectors": [
     {
       "key": "amazon",

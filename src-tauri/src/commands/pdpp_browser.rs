@@ -21,7 +21,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const BROWSER_START_TIMEOUT: Duration = Duration::from_secs(10);
-const BROWSER_STOP_WAIT: Duration = Duration::from_secs(2);
+pub(super) const BROWSER_STOP_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -619,7 +619,7 @@ fn process_group_has_other_members(process_group: u32, leader_pid: u32) -> io::R
 }
 
 #[cfg(unix)]
-fn wait_for_process_group_members_exit(
+pub(super) fn wait_for_process_group_members_exit(
     process_group: u32,
     leader_pid: u32,
     timeout: Duration,

@@ -158,6 +158,23 @@ you choose to attach Postgres manually:
 fly postgres attach --app <app-name> <postgres-app> --variable-name PDPP_DATABASE_URL
 ```
 
+### Count sign-in attempts per visitor
+
+Fly adds two addresses to each request: the visitor's, then the address of your
+app. Tell the server which addresses are the app's own, so it counts sign-in
+attempts for each visitor and not for all of them together. List them, then set
+them after `127.0.0.1,::1`:
+
+```sh
+fly ips list --app <app-name>
+fly secrets set --app <app-name> \
+  PDPP_TRUSTED_PROXIES="127.0.0.1,::1,<the IPv4 address>,<the IPv6 address>"
+```
+
+Set it again when the app gets another address. This follows
+[Fly's description of the header](https://docs.fly.io/networking/request-headers);
+it has not been tried on a running Fly app.
+
 Do not set `PORT`, `AS_PORT`, `RS_PORT`, `PDPP_AS_URL`, or `PDPP_RS_URL` on the
 Fly app. The `core` image owns those values internally.
 

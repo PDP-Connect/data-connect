@@ -55,6 +55,55 @@ test("app detail shows latest records above the day rows under one heading", asy
   assert.ok(recordPosition >= 0 && recordPosition < withRecords.indexOf("read your data 2 times"));
 });
 
+test("What it can read shows the limits the person chose under the source they belong to", async () => {
+  const app = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(app);
+  const [first, ...rest] = app.sourceAccess;
+  assert.ok(first);
+  const limited = { ...first, limitedKinds: [{ name: "Your field notes", limits: [{ selectedFields: 5, totalFields: 6, since: "2026-12-02", until: "2026-12-12" }] }] };
+  const text = (html: string) => html.replace(/\u00a0/g, " ");
+  const html = text(await renderApp({ app: { ...app, sourceAccess: [limited, ...rest] } }));
+  assert.match(html, /Your field notes: 5 of 6 fields · from Dec 2, 2026 · through Dec 12, 2026/);
+  assert.doesNotMatch(text(await renderApp({ app })), / of 6 fields/);
+});
+
+test("each row of approvals says when it was given, and one row that holds several says so", async () => {
+  const app = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(app);
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  const recent = { language: "en-US", offset: 0, now, rows: [], sources: [] };
+  const connection = (clientId: string, ...issued: string[]) => ({
+    clientId, grantIds: [`grant_${clientId}`], inForce: true, lastRead: null, since: issued[0] ?? null, sources: ["Notes"], sourceKeys: ["connection:a"],
+    approvals: issued.map((issued_at, index) => ({ id: `${clientId}_${index}`, issued_at })),
+  });
+  const connections = [
+    connection("cli_a", "2026-12-04T10:00:00Z"),
+    connection("cli_b", "2026-12-04T15:00:00Z"),
+    connection("cli_c", "2026-11-20T09:00:00Z", "2026-12-09T09:00:00Z"),
+  ];
+  const html = (await renderApp({ app: { ...app, clientIds: connections.map((entry) => entry.clientId), connections }, recent })).replace(/\u00a0/g, " ");
+  assert.match(html, /Allowed Dec 4 at 10:00 AM ·/);
+  assert.match(html, /Allowed Dec 4 at 3:00 PM ·/);
+  assert.match(html, /2 approvals, the latest on Dec 9 ·/);
+});
+
+test("a new approval keeps the question about data from access that ended before it", async () => {
+  const app = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(app);
+  const page = (ending: Partial<NonNullable<Parameters<typeof renderApp>[0]["endings"]>[number]>) =>
+    renderApp({ app, endings: [{ at: "2026-12-01T11:00:00Z", cause: "owner", deletionAsked: false, ...ending }] });
+  const unanswered = await page({});
+  assert.match(unanswered, /Choose what happens to it/);
+  assert.match(unanswered, /What .+ can read now does not change\./);
+  const kept = await page({ disposition: "keep" });
+  assert.match(kept, /You let .+ keep the data it already has\./);
+  assert.match(kept, /Ask .+ to delete it/);
+  assert.match(kept, /Remove access/, "the app's present access still has its own action");
+  for (const nothingToAsk of [{ disposition: "delete" as const, deletionAsked: true }, { cause: "server" as const, serverReason: "approval_not_completed" as const }]) {
+    assert.doesNotMatch(await page(nothingToAsk), /Data from earlier access/);
+  }
+});
+
 const dayReadLine = /<p>([^<]+) · 8\u00a0records<\/p>/;
 
 test("app detail uses the shared relative time for recently removed access", async () => {
@@ -137,9 +186,8 @@ test("the sentence about what removing access does is in the confirm step, not s
   assert.ok(app);
   const closed = await renderApp({ app });
   assert.match(closed, /Remove access/);
-  assert.doesNotMatch(closed, /will no longer be able to read your data/);
+  assert.doesNotMatch(closed, /can’t read anything new/);
   const open = await renderApp({ app, demo: "app-remove-question" });
-  assert.match(open, /will no longer be able to read your data\./);
   assert.match(open, /role="alertdialog"/);
   assert.match(open, /<strong>Remove [^<]+access\?<\/strong>/, "the question is in heading weight");
   assert.equal(open.match(/>Remove access</g)?.length, 1, "only the question's own Remove access button shows");
@@ -174,7 +222,7 @@ test("a removed app no longer asks the owner to remove its access", async () => 
   const app = buildAppPractice("app-removed").apps.find(item => item.state === "stopped");
   assert.ok(app);
   const html = await renderApp({ app: { ...app, verified: false } });
-  assert.match(html, /No longer has access/);
+  assert.match(html, /can’t read your data any more\./);
   assert.doesNotMatch(html, /remove its access/);
 });
 

@@ -28,6 +28,7 @@ const KEY_DERIVATION_SALT = "pdpp-instance-key-derivation-v1";
 // One HKDF context per purpose. For a new purpose add a label and a method here, not a parameter.
 const PEOPLE_INVITE_LINK_KEY_LABEL = "pdpp/people-invite-link/v1";
 const CLIENT_EVENT_TOKEN_KEY_LABEL = "pdpp/client-event-token/v1";
+const KNOWN_BROWSER_KEY_LABEL = "pdpp/known-browser/v1";
 
 export interface InstanceIdentity {
   /** 32 raw bytes, base64url, no padding. */
@@ -45,6 +46,8 @@ export interface InstanceIdentity {
   readonly peopleInviteKey: () => Buffer;
   /** The 32-byte key that encrypts the change token in an event sent to an app, derived the same way. */
   readonly clientEventTokenKey: () => Buffer;
+  /** The 32-byte key that signs the mark a browser keeps after a sign-in (`known-browser.ts`), derived the same way. */
+  readonly knownBrowserKey: () => Buffer;
 }
 
 /** RFC 4648 base32 without padding. */
@@ -94,6 +97,7 @@ function fromPrivateKey(privateKey: crypto.KeyObject): InstanceIdentity {
     sign: (message) => crypto.sign(null, Buffer.from(message, "utf8"), privateKey).toString("base64url"),
     peopleInviteKey: () => derived(PEOPLE_INVITE_LINK_KEY_LABEL),
     clientEventTokenKey: () => derived(CLIENT_EVENT_TOKEN_KEY_LABEL),
+    knownBrowserKey: () => derived(KNOWN_BROWSER_KEY_LABEL),
   };
 }
 

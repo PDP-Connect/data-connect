@@ -12,9 +12,9 @@
 // in-memory store and read the web-push subscription store: a push fan-out lists
 // the owner's subscriptions, so an untouched store means no push was attempted.
 //
-// The seam is deterministic. The scheduler raises the needs-human escalation and
-// then records the skip; recording a run logs "scheduled connector run
-// completed" synchronously. At that moment the consumer is suspended in its
+// The seam is deterministic. The source failed so often that the scheduler gives
+// up on it: it raises the escalation and then records why; recording a run logs
+// "scheduled connector run completed" synchronously. At that moment the consumer is suspended in its
 // verdict projection, so the logger hook stops the scheduler or disables the
 // schedule exactly while the push is pending.
 //
@@ -26,12 +26,29 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { BLOCKED_PROMOTION_THRESHOLD } from "../runtime/connection-health-policy.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { createReferenceSchedulerManager } from "../server/index.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
-import { getDefaultSchedulerStore } from "../server/stores/scheduler-store.ts";
-import { CONNECTOR_ID, deferred, drain, HANG_GUARD, INSTANCE_ID, OWNER } from "./helpers/scheduler-stop-harness.ts";
+import { getDefaultSchedulerStore, type SchedulerStore } from "../server/stores/scheduler-store.ts";
+import {
+  CONNECTOR_ID,
+  deferred,
+  drain,
+  HANG_GUARD,
+  INSTANCE_ID,
+  OWNER,
+  storedFailures,
+} from "./helpers/scheduler-stop-harness.ts";
 import { seedBackgroundSafeConnection, seedEnabledSchedule } from "./helpers/seed-enabled-schedule.ts";
+
+/** So many failures in a row that the scheduler gives up and tells the person. */
+async function seedFailureStreak(store: SchedulerStore, connectorInstanceId: string): Promise<void> {
+  for (const run of storedFailures(BLOCKED_PROMOTION_THRESHOLD)) {
+    // biome-ignore lint/performance/noAwaitInLoops: the rows keep their order.
+    await store.appendRunHistory({ ...run, connectorInstanceId });
+  }
+}
 
 const CASES = [
   { name: "a valid escalation sends the push", pushes: 1, variant: "none" },
@@ -45,6 +62,7 @@ for (const { name, pushes, variant } of CASES) {
     seedBackgroundSafeConnection(CONNECTOR_ID, INSTANCE_ID, OWNER);
     const store = getDefaultSchedulerStore();
     await seedEnabledSchedule(store, CONNECTOR_ID, INSTANCE_ID);
+    await seedFailureStreak(store, INSTANCE_ID);
 
     const skipRecorded = deferred<void>();
     let pushesAttempted = 0;
@@ -67,12 +85,9 @@ for (const { name, pushes, variant } of CASES) {
     };
     const manager: ReturnType<typeof createReferenceSchedulerManager> = createReferenceSchedulerManager({
       connectorPathResolver: () => "/nonexistent/connector.mjs",
-      // Needs-human, so the pre-run gate raises the escalation instead of launching.
       controller: {
         getActiveRun: () => null,
-        isNeedsHuman: () => true,
         issueRuntimeOwnerToken: () => Promise.resolve("owner-token"),
-        markNeedsHuman: noop,
       } as never,
       logger: logger as never,
       ownerSubjectId: OWNER,
@@ -128,6 +143,7 @@ for (const who of ["A", "B"] as const) {
     seedBackgroundSafeConnection(CONNECTOR_ID, CONNECTION.B, PERSON.B);
     const store = getDefaultSchedulerStore();
     await seedEnabledSchedule(store, CONNECTOR_ID, CONNECTION[who]);
+    await seedFailureStreak(store, CONNECTION[who]);
 
     const skipRecorded = deferred<void>();
     const tokensFor: string[] = [];
@@ -137,12 +153,10 @@ for (const who of ["A", "B"] as const) {
       connectorPathResolver: () => "/nonexistent/connector.mjs",
       controller: {
         getActiveRun: () => null,
-        isNeedsHuman: () => true,
         issueRuntimeOwnerToken: (subjectId: string) => {
           tokensFor.push(subjectId);
           return Promise.resolve("owner-token");
         },
-        markNeedsHuman: noop,
       } as never,
       logger: {
         debug: noop,

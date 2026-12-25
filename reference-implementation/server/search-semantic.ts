@@ -31,7 +31,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { SNAPSHOT_TTL_MS, snapshotQueryDigest, snapshotQueryMatches } from "./search-snapshot-digest.ts";
 import fs from "node:fs";
 import path from "node:path";
-import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Page } from "../lib/db.ts";
 import {
@@ -62,15 +61,16 @@ import {
 } from "../operations/rs-search-semantic/index.ts";
 import { resolveClientBindingConnectorId } from "../operations/search-binding-connector-id.ts";
 import {
-  listActiveOwnerBindingsForConnectors,
+  listReadableOwnerBindingsForConnectors,
   resolveCanonicalConnectorInstanceIdsForBindings,
   resolveDisplayNamesForBindings,
   resolveFanInBindings,
 } from "./connection-identity.ts";
-import { withConnectorInstanceWrite } from "./connector-instance-write-coordinator.ts";
+import { withConnectorInstanceWrite, type WriteOptions } from "./connector-instance-write-coordinator.ts";
 import {
   assertConnectorManifestStreamAbsentSync,
   assertConnectorManifestStreamAbsentWithClient,
+  assertConnectorManifestStreamSubsetNow,
   assertConnectorManifestStreamSubsetSync,
   assertConnectorManifestStreamSubsetWithClient,
 } from "./connector-manifest-write-fence.ts";
@@ -78,6 +78,7 @@ import { getDb } from "./db.ts";
 import { classifySearchIndexHealth, type SearchIndexHealth } from "./search-index-health.ts";
 import { listSearchIndexBacklog, type SearchIndexBacklogRow } from "./stores/search-index-dirty-store.ts";
 import { intraOpNumThreadsForWorkLimit, resolveEmbeddingConcurrency } from "./embedding-concurrency.ts";
+import { createLastKnownList } from "./last-known-list.ts";
 import { LocalTransformerExecutor } from "./local-transformer-executor.ts";
 import { assertOwnerSearchFilterAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
@@ -90,12 +91,12 @@ import {
   postgresGetSemanticProgress,
   postgresGetSemanticRecord,
   postgresLatestSemanticProgressUpdate,
+  postgresLexicalRecordsMaxVersion,
+  postgresLexicalRecordsPageAfterVersion,
   postgresListAllSemanticMetaIdentities,
   postgresListExistingSemanticIdentitiesForRecords,
   postgresListSemanticConnectorInstanceIds,
   postgresListSemanticStreamsForConnector,
-  postgresPublishSemanticStartupProof,
-  postgresReadSemanticStartupProof,
   postgresSemanticDeleteCandidatesWithClient,
   postgresSemanticIndexCandidatesPage,
   postgresSemanticIndexDelete,
@@ -108,7 +109,7 @@ import {
   postgresUpsertSemanticMetaWithClient,
   postgresUpsertSemanticProgress,
   type SemanticIndexCandidate,
-  type SemanticIngestProof,
+  type SemanticObsoleteEntry,
 } from "./postgres-search.ts";
 import type { PostgresTransactionClient } from "./postgres-storage.ts";
 import {
@@ -122,11 +123,22 @@ import {
 import type { CompiledFilter } from "./record-filters.ts";
 import { compileRequestFilters, passesGrantRecordConstraints, passesRequestFilters } from "./record-filters.ts";
 import { mapSearchFanout } from "./search-fanout.ts";
+import { meaningPages, type PageTurns, searchStarted } from "./search-priority.ts";
+import { searchRecordUrl } from "./search-record-url.ts";
 import { assertCurrentStorageGeneration, currentStorageGeneration } from "./storage-generation.ts";
+import {
+  isStillSaved,
+  resumableSemanticPass,
+  type SemanticPass,
+  type SemanticSavedRows,
+  type StoredRow,
+  semanticIdentityKey,
+} from "./semantic-index-position.ts";
 import { nowIso, zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
 type SemanticManifestStream = SearchSemanticManifestStream & {
   query?: { search?: { semantic_fields?: string[] } };
+  schema?: { properties?: Record<string, unknown> };
 };
 
 type SemanticBackfillManifest = SearchSemanticManifest & {
@@ -215,14 +227,14 @@ interface SemanticRunOptions {
 }
 
 interface SemanticBackfillOptions {
-  /** An unchanged prior PostgreSQL proof can replace full verification during startup only. */
-  useStartupProof?: boolean;
   /** Storage generation this backfill belongs to (default: when it starts). See the lexical twin in search.ts. */
   generation?: number;
   log?: (message: string) => void;
   manifest?: SemanticBackfillManifest;
   /** Drop stored streams the manifest does not name; `false` for scope-pinned manifests. See lexical twin in search.ts. */
   orphanStreamCleanup?: boolean;
+  /** Only remove what is left of this stream, which the manifest no longer names; its declared streams are not read. */
+  removedStream?: string | null;
   signal?: AbortSignal | null;
 }
 
@@ -345,7 +357,7 @@ interface SemanticIndexEntry {
   vector: SemanticVector;
   /**
    * The `records.version` this entry's source text was read at — set only
-   * by the backfill path (`rebuildSemanticIndexForStream`), which re-checks
+   * by the backfill path (`indexChangedSemanticRecords`), which re-checks
    * it immediately before writing so a row a concurrent delete/newer-write
    * has since superseded is skipped rather than resurrected/overwritten.
    * Unset (undefined) for the live per-record ingest CAS path, which is
@@ -503,6 +515,20 @@ function encodeVectorPairKey(scopeKey: string, recordKey: string): string {
 
 function scopeKeyPrefixForStream(stream: string): string {
   return `${JSON.stringify([stream]).slice(0, -1)},`;
+}
+
+/**
+ * Whether `field` of this record may have an index entry. Declared fields may.
+ * A field that is not declared may keep the entry it has while the record holds
+ * none of the declared fields as an own key: such a record was stored before
+ * the stream declared them, and may never come again. The write path, the
+ * prune and the proof all ask here. Nothing creates an entry on this ground.
+ */
+function fieldMayKeepEntry(data: SemanticRecordData, field: string, declaredFields: readonly string[]): boolean {
+  return (
+    declaredFields.includes(field) ||
+    (declaredFields.length > 0 && !declaredFields.some((declared) => Object.hasOwn(data, declared)))
+  );
 }
 
 // ─── Embedding backend (pluggable; default deterministic stub) ─────────────
@@ -1582,7 +1608,7 @@ function makeBlobFlatIndex({
       }
       const placeholders = scopeKeys.map(() => "?").join(",");
       const recordKeyClause = Array.isArray(recordKeys)
-        ? `AND record_key IN (${recordKeys.map(() => "?").join(",")})`
+        ? "AND record_key IN (SELECT value FROM json_each(?))"
         : "";
       // REVIEWED-DYNAMIC: SCOPE_KEY and RECORD_KEY IN-clauses have variable
       // cardinality from the grant-narrowed plan; SQL composed at call time;
@@ -1602,7 +1628,7 @@ function makeBlobFlatIndex({
           connectorId,
           ...(connectorInstanceId ? [connectorInstanceId] : []),
           ...scopeKeys,
-          ...(recordKeys || []),
+          ...(recordKeys ? [JSON.stringify(recordKeys)] : []),
         ]),
         connectorId,
         queryVector,
@@ -1679,10 +1705,11 @@ function makeSqliteVecIndex({
       // sibling tables ARE registered.
       execDynamicSqlAcknowledged("DROP TABLE semantic_search_vec", []);
       exec(referenceQueries.searchSemanticRowidDeleteAll, []);
-      exec(referenceQueries.searchSemanticMetaDeleteAll, []);
-      exec(referenceQueries.searchSemanticProgressDeleteAll, []);
       exec(referenceQueries.searchSemanticSnapshotsDeleteAll, []);
     }
+    // The new table is empty: no finished mark and no position holds for it.
+    exec(referenceQueries.searchSemanticMetaDeleteAll, []);
+    exec(referenceQueries.searchSemanticProgressDeleteAll, []);
     // REVIEWED-DYNAMIC: CREATE VIRTUAL TABLE has dimensions/metric
     // interpolated from validated backend config (small enumeration of
     // metrics × backend-defined dimensions). No user input crosses into
@@ -1974,7 +2001,7 @@ function makeSqliteVecIndex({
              FROM semantic_search_rowid
              WHERE connector_id = ?
                AND scope_key IN (${placeholders})
-               AND record_key IN (${recordKeys.map(() => "?").join(",")})
+               AND record_key IN (SELECT value FROM json_each(?))
            )`
         : "";
       const buf = Buffer.from(queryVector.buffer, queryVector.byteOffset, queryVector.byteLength);
@@ -2000,7 +2027,7 @@ function makeSqliteVecIndex({
           instanceId,
           connectorId,
           ...scopeKeys,
-          ...(recordKeys ? [connectorId, ...scopeKeys, ...recordKeys] : []),
+          ...(recordKeys ? [connectorId, ...scopeKeys, JSON.stringify(recordKeys)] : []),
           limit,
         ];
         for (const r of iterateDynamicSqlAcknowledged(sql, params)) {
@@ -2272,7 +2299,13 @@ export async function computeSemanticEntries({
   const frozenBackendIdentity = backendStorageIdentity(frozenBackend);
   const retained: Array<{ scopeKey: string; inputIdentity: string }> = [];
   const entries: SemanticIndexEntry[] = [];
-  for (const fieldsBatch of semanticFieldBatches(declared)) {
+  const kept = Object.keys(data ?? {}).filter(
+    (field) =>
+      !declared.includes(field) &&
+      normalizeSemanticEmbeddingInput(data?.[field]) !== null &&
+      fieldMayKeepEntry(data ?? {}, field, declared)
+  );
+  for (const fieldsBatch of semanticFieldBatches([...declared, ...kept])) {
     const args = {
       connectorId,
       connectorInstanceId,
@@ -2296,8 +2329,12 @@ export async function computeSemanticEntries({
         }
         const scopeKey = encodeScopeKey(stream, field);
         const inputIdentity = semanticInputIdentity(frozenBackendIdentity, text);
-        if (existing.get(encodeVectorPairKey(scopeKey, `${connectorInstanceId}\u0000${recordKey}`)) === inputIdentity) {
+        const pairKey = encodeVectorPairKey(scopeKey, `${connectorInstanceId}\u0000${recordKey}`);
+        if (existing.get(pairKey) === inputIdentity) {
           retained.push({ scopeKey, inputIdentity });
+          return null;
+        }
+        if (!(declared.includes(field) || existing.has(pairKey))) {
           return null;
         }
         return {
@@ -2337,14 +2374,12 @@ export async function applySemanticEntriesWithClient(
     stream,
     recordKey,
     computed,
-    startupProof,
   }: {
     connectorId: string;
     connectorInstanceId: string;
     stream: string;
     recordKey: string;
     computed: ComputedSemanticEntries;
-    startupProof?: SemanticIngestProof | undefined;
   }
 ): Promise<void> {
   assertSemanticRepairBackend(computed);
@@ -2401,7 +2436,6 @@ export async function applySemanticEntriesWithClient(
       fieldsFingerprint: fingerprintSearchFields(computed.declared),
       modelId: computed.frozenBackendIdentity,
       stream,
-      startupProof,
     });
   }
   assertSemanticRepairBackend(computed);
@@ -2501,6 +2535,10 @@ export function applySemanticEntriesSync({
       activeBackend.dimensions(),
       activeBackend.distanceMetric(),
       new Date().toISOString(),
+      // The position stays: this save has a higher record version.
+      null,
+      null,
+      null,
     ]);
   }
 }
@@ -2582,30 +2620,23 @@ export async function semanticIndexDeleteByConnectorStream({
 
 // ─── Drift-detect + backfill ───────────────────────────────────────────────
 
-function semanticIdentityMatches(
-  row: SemanticDbRow | null,
-  {
-    fieldsFingerprint,
-    modelId,
-    dimensions,
-    distanceMetric,
-  }: { fieldsFingerprint: string; modelId: string; dimensions: number; distanceMetric: SemanticDistanceMetric }
-): boolean {
-  return (
-    !!row &&
-    row.fields_fingerprint === fieldsFingerprint &&
-    row.model_id === modelId &&
-    Number(row.dimensions) === dimensions &&
-    row.distance_metric === distanceMetric
-  );
-}
-
-function listSemanticConnectorInstanceIds({ connectorId, stream }: { connectorId: string; stream: string }): string[] {
+/** SQLite twin of postgresListSemanticConnectorInstanceIds: one probe per connection, not one read per record. */
+export function listSemanticConnectorInstanceIds({ connectorId, stream }: { connectorId: string; stream: string }): string[] {
   const rows = iterateDynamicSqlAcknowledged(
     `
-    SELECT DISTINCT connector_instance_id
-    FROM records
-    WHERE connector_id = ? AND stream = ?
+    WITH RECURSIVE asked(connector_id, stream) AS (SELECT ?, ?),
+    held(id) AS (
+      SELECT min(connector_instance_id) FROM records
+      UNION ALL
+      SELECT (SELECT min(r.connector_instance_id) FROM records AS r WHERE r.connector_instance_id > held.id)
+      FROM held WHERE held.id IS NOT NULL
+    )
+    SELECT held.id AS connector_instance_id
+    FROM held, asked
+    WHERE asked.connector_id = (SELECT connector_id FROM records WHERE connector_instance_id = held.id AND stream = asked.stream ORDER BY version LIMIT 1)
+       OR asked.connector_id = (SELECT connector_id FROM records WHERE connector_instance_id = held.id AND stream = asked.stream ORDER BY version DESC LIMIT 1)
+       OR CASE WHEN asked.connector_id = (SELECT connector_id FROM connector_instances WHERE connector_instance_id = held.id)
+               THEN EXISTS (SELECT 1 FROM records WHERE connector_instance_id = held.id AND stream = asked.stream AND connector_id = asked.connector_id) END
     UNION
     SELECT DISTINCT connector_instance_id
     FROM semantic_search_meta
@@ -2660,37 +2691,44 @@ export function semanticStreamsBehindBackend(
   ];
 }
 
+/** What a page of records needs in the index: the entries to write, and those that must go. */
 async function buildSemanticIndexEntries(
   rows: readonly SemanticDbRow[],
-  declaredFields: readonly string[],
-  connectorId: string,
-  connectorInstanceId: string,
-  stream: string,
-  existingIdentities: ReadonlyMap<string, string | null> | null,
-  frozenBackend: SemanticEmbeddingBackend,
-  frozenBackendIdentity: string
-): Promise<SemanticIndexEntry[]> {
+  fields: readonly string[],
+  scope: SemanticRepairScope,
+  existingIdentities: ReadonlyMap<string, string | null> | null
+): Promise<{ entries: SemanticIndexEntry[]; obsolete: SemanticObsoleteEntry[] }> {
+  const { connectorId, connectorInstanceId, declaredFields, frozenBackend, frozenBackendIdentity, stream } = scope;
   const entries: SemanticIndexEntry[] = [];
+  const obsolete: SemanticObsoleteEntry[] = [];
   let embeddingChain = Promise.resolve();
   for (const row of rows) {
-    let data: SemanticRecordData | null;
+    let data: SemanticRecordData | null = null;
     try {
-      data = typeof row.record_json === "string" ? JSON.parse(row.record_json) : row.record_json;
+      if (!row.deleted) data = typeof row.record_json === "string" ? JSON.parse(row.record_json) : row.record_json;
     } catch {
-      continue;
+      // An unreadable record has no text, so it keeps no entry.
     }
     const version = Number(row.version);
-    for (const field of declaredFields) {
-      const text = normalizeSemanticEmbeddingInput(data?.[field]);
+    for (const field of fields) {
+      const text = data && fieldMayKeepEntry(data, field, declaredFields) ? normalizeSemanticEmbeddingInput(data[field]) : null;
+      const scopeKey = encodeScopeKey(stream, field);
+      const pairKey = encodeVectorPairKey(scopeKey, `${connectorInstanceId}\u0000${row.record_key}`);
+      const existing = existingIdentities?.get(pairKey);
       if (!text) {
+        if (existing !== undefined) {
+          obsolete.push({
+            index_version: null,
+            input_identity: existing,
+            record_key: row.record_key,
+            scope_key: scopeKey,
+            version,
+          });
+        }
         continue;
       }
-      const scopeKey = encodeScopeKey(stream, field);
       const inputIdentity = semanticInputIdentity(frozenBackendIdentity, text);
-      if (
-        existingIdentities?.get(encodeVectorPairKey(scopeKey, `${connectorInstanceId}\u0000${row.record_key}`)) ===
-        inputIdentity
-      ) {
+      if (existing === inputIdentity || !(declaredFields.includes(field) || existing !== undefined)) {
         continue;
       }
       embeddingChain = embeddingChain.then(async () => {
@@ -2707,7 +2745,7 @@ async function buildSemanticIndexEntries(
     }
   }
   await embeddingChain;
-  return entries;
+  return { entries, obsolete };
 }
 
 /**
@@ -2737,212 +2775,183 @@ function liveEntriesOnly(
   });
 }
 
-async function rebuildSemanticIndexForStream({
-  connectorId,
-  connectorInstanceId,
-  stream,
-  declaredFields,
-  recordsToScan = null,
-  progressJob = null,
-  signal = null,
-  manifest,
-  frozenBackend,
-  frozenBackendIdentity,
-  generation,
-  physicalVecInventory,
-}: {
-  connectorId: string;
-  connectorInstanceId: string;
-  stream: string;
-  declaredFields: readonly string[];
-  recordsToScan?: number | null;
-  progressJob?: SemanticBackfillJob | null;
-  signal?: AbortSignal | null;
-  manifest: SemanticBackfillManifest;
-  frozenBackend: SemanticEmbeddingBackend;
-  frozenBackendIdentity: string;
-  generation: number;
-  physicalVecInventory: Vec0PhysicalInventory | null;
-}): Promise<number> {
-  const usePostgres = isPostgresStorageBackend();
-  const index = usePostgres ? null : ensureVectorIndex();
-  if (!((usePostgres || index) && backend)) {
-    return 0;
-  }
-  const vectorIndex = index as SemanticIndex;
-  if (backendStorageIdentity(requireSemanticBackend()) !== frozenBackendIdentity) {
-    throw new Error("semantic backend changed before rebuild started");
-  }
+async function newestSemanticRecordVersion(scope: SemanticRepairScope): Promise<number> {
+  const { connectorInstanceId, stream } = scope;
+  return scope.usePostgres
+    ? await postgresLexicalRecordsMaxVersion({ connectorInstanceId, stream })
+    : Number(
+        dbGetOne<{ max_version: number }>(referenceQueries.searchRecordsMaxVersion, [connectorInstanceId, stream])
+          ?.max_version ?? 0
+      );
+}
 
-  const PAGE = Math.max(1, Math.floor(500 / Math.max(declaredFields.length, 1)));
-  const repairScope: SemanticRepairScope = {
-    connectorId,
-    connectorInstanceId,
-    stream,
-    declaredFields,
-    vectorIndex,
-    usePostgres,
-    manifest,
-    frozenBackend,
-    frozenBackendIdentity,
-    generation,
-    physicalVecInventory: physicalVecInventory ?? null,
-    signal,
-  };
-  const pruneStale = async () => {
-    await pruneSemanticIndexCandidates(repairScope);
-    await prunePhysicalVecInventory(repairScope);
-  };
+/** Records changed after `after` and up to `through`, deleted ones included, in the order they changed. */
+async function semanticRecordsChangedPage(
+  scope: SemanticRepairScope,
+  after: { recordKey: string | null; version: number },
+  through: number,
+  limit: number
+): Promise<readonly SemanticDbRow[]> {
+  const { connectorInstanceId, stream } = scope;
+  return scope.usePostgres
+    ? ((await postgresLexicalRecordsPageAfterVersion({
+        afterRecordKey: after.recordKey,
+        afterVersion: after.version,
+        background: true,
+        connectorInstanceId,
+        limit,
+        maxVersion: through,
+        stream,
+      })) as unknown as readonly SemanticDbRow[])
+    : getMany(
+        referenceQueries.searchRecordsPageAfterVersion,
+        [
+          connectorInstanceId,
+          stream,
+          after.version,
+          after.version,
+          after.recordKey,
+          after.version,
+          after.recordKey,
+          through,
+        ],
+        { limit }
+      ).rows;
+}
+
+/**
+ * Give every record that changed after the position of the pass the entries it
+ * needs, page by page, and move the position behind each page. A restart reads
+ * at most the page again that was not finished.
+ */
+async function indexChangedSemanticRecords(
+  scope: SemanticRunScope,
+  through: number,
+  recordsTotal: number,
+  progressJob: SemanticBackfillJob
+): Promise<number> {
+  const { connectorId, connectorInstanceId, declaredFields, run, stream, usePostgres, vectorIndex } = scope;
+  // Entries of older fields are kept, and repaired when their text changed.
+  const indexedFields = [...declaredFields, ...(await olderSemanticFields(scope))];
+  const PAGE = Math.max(1, Math.floor(semanticRepairPageSize / Math.max(indexedFields.length, 1)));
   // HNSW inserts slow down when the index does not fit in memory; the budget
   // shrinks publication chunks for the rest of this stream's rebuild.
   const publication: BulkChunkBudget = { chunkSize: SEMANTIC_FIELD_BATCH };
-  async function rebuildPage(lastId: number, indexed: number, scanned: number): Promise<number> {
-    let currentProgressJob = progressJob;
+  let currentProgressJob = progressJob;
+  let indexed = 0;
+  let scanned = 0;
+  let after: { recordKey: string | null; version: number } = { recordKey: null, version: run.pass.version };
+  for (;;) {
     // Cancellation hook (see lexical counterpart in search.js): the CLI
     // shutdown handler aborts the signal before closing the DB so the
     // embed/upsert loop releases the WAL writer cleanly.
-    assertSemanticBackfillNotAborted({ signal });
+    assertSemanticBackfillNotAborted(scope);
+    await scope.pages.next();
     // UNFENCED scan + embed: no connector-instance writer-admission slot
     // held across the page read or buildSemanticIndexEntries' embedding
     // calls (embedDocumentWithAdmission, gated by their OWN separate
     // activeSemanticWork pool). This is the unbounded-duration part of a
     // rebuild; holding the shared ingest admission slot across it is what
     // starved unrelated live ingest in the UAT startup-backfill incident.
-    const rows: readonly SemanticDbRow[] = usePostgres
-      ? ((await postgresSemanticRecordsPage({
-          connectorInstanceId,
-          lastId,
-          limit: PAGE,
-          stream,
-        })) as unknown as readonly SemanticDbRow[])
-      : getMany(referenceQueries.searchSemanticRecordsPageNonDeleted, [connectorInstanceId, stream, lastId], {
-          limit: PAGE,
-        }).rows;
-    if (rows.length === 0) {
-      await pruneStale();
-      return indexed;
-    }
-    const lastRow = rows.at(-1);
-    const nextLastId = lastRow ? Number(lastRow.id) : lastId;
-    const nextScanned = scanned + rows.length;
+    const rows = await semanticRecordsChangedPage(scope, after, through, PAGE);
     const pageRecordKeys = rows.map((row) => String(row.record_key));
-    let nextIndexed = indexed;
-    for (const fieldsBatch of semanticFieldBatches(declaredFields)) {
+    const obsolete: SemanticObsoleteEntry[] = [];
+    for (const fieldsBatch of rows.length > 0 ? semanticFieldBatches(indexedFields) : []) {
       // A matching key alone is legacy/unproven state; only the exact
       // normalized-input digest suppresses embedding. This caps every
       // lookup, compute and publication batch at 500 record/field pairs.
-      const pageExistingIdentities = usePostgres
-        ? await postgresListExistingSemanticIdentitiesForRecords({
-            connectorId,
-            connectorInstanceId,
-            recordKeys: pageRecordKeys,
-            scopeKeys: fieldsBatch.map((field) => encodeScopeKey(stream, field)),
-          })
-        : (index?.inputIdentitiesFor?.({
-            connectorId,
-            connectorInstanceId,
-            recordKeys: pageRecordKeys,
-            scopeKeys: fieldsBatch.map((field) => encodeScopeKey(stream, field)),
-          }) ?? null);
-      const entries = await buildSemanticIndexEntries(
-        rows,
-        fieldsBatch,
+      const pairs = {
         connectorId,
         connectorInstanceId,
-        stream,
-        pageExistingIdentities,
-        frozenBackend,
-        frozenBackendIdentity
-      );
-      assertSemanticRepairBackend(repairScope);
-      nextIndexed += entries.length;
-      // This writer fence lasts for one version-guarded field batch. If a
-      // later batch fails, the existing stream progress row causes restart to
-      // re-probe earlier identities and embed only the missing pairs.
-      if (usePostgres) {
-        await runBulkChunksWithinStatementBudget(entries, publication, (chunk) =>
-          withConnectorInstanceWrite(connectorInstanceId, () =>
-            withPostgresBulkTransaction(
-              async (client) => {
-                await assertConnectorManifestStreamSubsetWithClient(client, connectorId, manifest);
-                assertSemanticRepairBackend(repairScope);
-                await postgresSemanticIndexInsertManyGuarded({
-                  connectorId,
-                  connectorInstanceId,
-                  entries: chunk,
-                  stream,
-                  client,
-                });
-                assertSemanticRepairBackend(repairScope);
-              },
-              { lockConnectorInstanceId: connectorInstanceId }
-            )
-          ,
-            undefined,
-            { background: true, phase: "semantic-backfill" }
-          )
-        );
-      } else {
-        await withConnectorInstanceWrite(
-          connectorInstanceId,
-          async () => {
-            transaction(() => {
-              assertConnectorManifestStreamSubsetSync(connectorId, manifest);
-              assertSemanticRepairBackend(repairScope);
-              vectorIndex.upsertMany(liveEntriesOnly(entries, connectorInstanceId, stream));
-            });
+        recordKeys: pageRecordKeys,
+        scopeKeys: fieldsBatch.map((field) => encodeScopeKey(stream, field)),
+      };
+      const existing = usePostgres
+        ? await postgresListExistingSemanticIdentitiesForRecords(pairs)
+        : (vectorIndex?.inputIdentitiesFor?.(pairs) ?? null);
+      const needed = await buildSemanticIndexEntries(rows, fieldsBatch, scope, existing);
+      assertSemanticRepairBackend(scope);
+      indexed += needed.entries.length;
+      obsolete.push(...needed.obsolete);
+      // This writer fence lasts for one version-guarded batch. If a later one
+      // fails, the page is read again: the entries that are written match then,
+      // and only the missing ones are embedded.
+      await runBulkChunksWithinStatementBudget(needed.entries, publication, (chunk) =>
+        semanticRepairWrite(
+          scope,
+          {
+            postgres: async (client) => {
+              await postgresSemanticIndexInsertManyGuarded({
+                connectorId,
+                connectorInstanceId,
+                entries: chunk,
+                stream,
+                client,
+              });
+            },
+            sqlite: () => vectorIndex?.upsertMany(liveEntriesOnly(chunk, connectorInstanceId, stream)),
           },
-          undefined,
-          { background: true, phase: "semantic-backfill" }
-        );
-      }
-      await semanticRepairPhase("after-field-batch-publish", repairScope);
+          { coordination: SEMANTIC_PAGE_WRITE }
+        )
+      );
+      await semanticRepairPhase("after-field-batch-publish", scope);
     }
-    await semanticRepairPhase("after-page-publish", repairScope);
-    if (currentProgressJob) {
-      currentProgressJob = updateBackfillJob(currentProgressJob, {
-        indexedVectors: nextIndexed,
-        recordsScanned: nextScanned,
-        recordsTotal: recordsToScan,
-      });
+    // A full page can end between two records of one version, so only the
+    // versions below its last one are done.
+    const last = rows.length === PAGE ? rows.at(-1) : undefined;
+    const version = last ? Math.max(run.pass.version, Number(last.version) - 1) : through;
+    await finishSemanticPage(scope, version, obsolete);
+    await semanticRepairPhase("after-page-publish", scope);
+    scanned += rows.filter((row) => !row.deleted).length;
+    currentProgressJob = updateBackfillJob(currentProgressJob, {
+      indexedVectors: indexed,
+      recordsScanned: scanned,
+      recordsTotal,
+    });
+    if (!last) {
+      return indexed;
     }
-    await yieldImmediate();
-    if (rows.length < PAGE) {
-      await pruneStale();
-      return nextIndexed;
-    }
-    return rebuildPage(nextLastId, nextIndexed, nextScanned);
+    after = { recordKey: String(last.record_key), version: Number(last.version) };
   }
-  return await rebuildPage(0, 0, 0);
 }
 
-function upsertBackfillProgress({
-  connectorId,
-  connectorInstanceId,
-  stream,
-  fieldsFingerprint,
-  modelId,
-  dimensions,
-  distanceMetric,
-}: {
-  connectorId: string;
-  connectorInstanceId: string;
-  stream: string;
-  fieldsFingerprint: string;
-  modelId: string;
-  dimensions: number;
-  distanceMetric: SemanticDistanceMetric;
-}): void {
-  exec(referenceQueries.searchSemanticProgressUpsert, [
-    connectorInstanceId,
-    connectorId,
-    stream,
-    fieldsFingerprint,
-    modelId,
-    dimensions,
-    distanceMetric,
-    new Date().toISOString(),
-  ]);
+/**
+ * Remove the page's entries that must go, and then say in the same transaction
+ * that every record up to `version` is done. Its new entries are in already: a
+ * stop between the two only means that this page is read once more.
+ */
+async function finishSemanticPage(
+  scope: SemanticRunScope,
+  version: number,
+  obsolete: readonly SemanticObsoleteEntry[]
+): Promise<void> {
+  const { connectorInstanceId, run, stream } = scope;
+  if (version === run.pass.version && obsolete.length === 0) return;
+  const pass = { ...run.pass, version };
+  await semanticRepairWrite(
+    scope,
+    {
+      postgres: async (client) => {
+        await postgresSemanticDeleteCandidatesWithClient(client, connectorInstanceId, stream, obsolete);
+        await saveSemanticPassWithClient(client, scope, run.identity, pass);
+      },
+      sqlite: () => {
+        for (const entry of obsolete) {
+          const current = dbGetOne<{ version: number }>(referenceQueries.recordsIngestGetCurrentRecordState, [
+            connectorInstanceId,
+            stream,
+            entry.record_key,
+          ]);
+          if (current?.version === entry.version) deleteSqliteSemanticEntry(scope, entry);
+        }
+        saveSemanticPassSync(scope, run.identity, pass);
+      },
+    },
+    // A position holds for the fields it names, also when a manifest with other
+    // fields is published meanwhile, so to save it needs no lock on publications.
+    { coordination: SEMANTIC_PAGE_WRITE, whileManifestHeld: obsolete.length > 0 }
+  );
+  run.pass = pass;
 }
 
 function deleteBackfillProgress({
@@ -3032,17 +3041,41 @@ async function assertSemanticBackfillManifestCurrent(
   assertConnectorManifestStreamSubsetSync(connectorId, manifest);
 }
 
+const MANIFEST_CHECK_INTERVAL_MS = 5000;
+
+/**
+ * Page turns that end a pass whose manifest was replaced. Its writes and its end
+ * check the same manifest, but a pass that only reads would go on for hours beside
+ * the pass for the new manifest, and count for nothing.
+ */
+function pagesWhileManifestCurrent(
+  pages: PageTurns,
+  connectorId: string,
+  manifest: SemanticBackfillManifest
+): PageTurns {
+  let nextCheckAt = 0;
+  return {
+    next: async () => {
+      await pages.next();
+      if (performance.now() < nextCheckAt) {
+        return;
+      }
+      await assertConnectorManifestStreamSubsetNow(connectorId, manifest);
+      nextCheckAt = performance.now() + MANIFEST_CHECK_INTERVAL_MS;
+    },
+  };
+}
+
 interface SemanticBackfillContext {
   frozenBackend: SemanticEmbeddingBackend;
   connectorId: string;
-  useStartupProof: boolean;
   currentIdentity: SemanticBackfillIdentity;
   generation: number;
-  currentMetric: SemanticDistanceMetric;
   currentModel: string;
   index: SemanticIndex | null;
   log: (message: string) => void;
   manifest: SemanticBackfillManifest;
+  pages: PageTurns;
   physicalVecInventory: Vec0PhysicalInventory | null;
   signal: AbortSignal | null;
   usePostgres: boolean;
@@ -3050,6 +3083,12 @@ interface SemanticBackfillContext {
 }
 
 const SEMANTIC_REPAIR_PAGE = 500;
+let semanticRepairPageSize = SEMANTIC_REPAIR_PAGE;
+
+/** Record and field pairs of one page, and entries of one removal page. A small size lets a few records fill pages. */
+export function __setSemanticRepairPageSizeForTest(size: number | null): void {
+  semanticRepairPageSize = size ?? SEMANTIC_REPAIR_PAGE;
+}
 
 type SemanticRepairScope = {
   connectorId: string;
@@ -3065,10 +3104,24 @@ type SemanticRepairScope = {
   manifest: SemanticBackfillManifest;
   /** Removed streams have no declared fields; their actual index rows are still paged safely. */
   includesAllStreamScopes?: boolean;
+  /** Every page of reads or writes starts with `pages.next()`. */
+  pages: PageTurns;
   /** One per connector-instance repair, never a durable vec0 catalog. */
   physicalVecInventory?: Vec0PhysicalInventory | null;
+  /** Set while a pass with a saved position goes on: each of its writes checks that the position still stands. */
+  run?: SemanticRun;
   signal?: AbortSignal | null;
 };
+
+interface SemanticRun {
+  readonly identity: SemanticBackfillIdentity;
+  /** What the saved rows hold since the last write of this pass. */
+  pass: SemanticPass;
+}
+
+type SemanticRunScope = SemanticRepairScope & { readonly run: SemanticRun };
+
+const SEMANTIC_PAGE_WRITE: WriteOptions = { background: true, phase: "semantic-backfill" };
 
 type Vec0PhysicalInventory = {
   captured: boolean;
@@ -3137,6 +3190,226 @@ function assertSemanticRepairBackend(
   }
 }
 
+function savedSemanticRowsSync(scope: SemanticRepairScope): SemanticSavedRows {
+  const key = [scope.connectorInstanceId, scope.stream];
+  return {
+    meta: getOne(referenceQueries.searchSemanticMetaGetByStream, key),
+    progress: getOne(referenceQueries.searchSemanticProgressGetByStream, key),
+  };
+}
+
+async function savedSemanticRows(
+  scope: SemanticRepairScope,
+  client?: PostgresTransactionClient
+): Promise<SemanticSavedRows> {
+  if (!scope.usePostgres) return savedSemanticRowsSync(scope);
+  return {
+    meta: await postgresGetSemanticMeta(scope, client),
+    progress: await postgresGetSemanticProgress(scope, client),
+  };
+}
+
+/** Where this server keeps the entries. A position says nothing about another place. */
+function semanticStorageKind(scope: SemanticRepairScope): string {
+  return scope.usePostgres ? "postgres" : (scope.vectorIndex?.kind ?? "none");
+}
+
+/** The columns that say where a pass stands. Without a `checkedRevision` it begins: see the upsert. */
+function semanticPassRow(
+  scope: SemanticRepairScope,
+  identity: SemanticBackfillIdentity,
+  pass: Omit<SemanticPass, "checkedRevision"> & { checkedRevision: number | null }
+) {
+  return {
+    ...identity,
+    connectorId: scope.connectorId,
+    connectorInstanceId: scope.connectorInstanceId,
+    cursorKey: pass.cursorKey,
+    position: {
+      fullCheckRevision: pass.checkedRevision,
+      indexedIdentity: semanticIdentityKey(identity, semanticStorageKind(scope)),
+      indexedThroughVersion: pass.version,
+    },
+    stream: scope.stream,
+  };
+}
+
+async function saveSemanticPassWithClient(
+  client: PostgresTransactionClient,
+  scope: SemanticRepairScope,
+  identity: SemanticBackfillIdentity,
+  pass: SemanticPass
+): Promise<void> {
+  const row = semanticPassRow(scope, identity, pass);
+  if (pass.full) {
+    await postgresUpsertSemanticProgress(client, row);
+    return;
+  }
+  await postgresUpsertSemanticMetaWithClient(client, {
+    ...row,
+    position: { ...row.position, fullCheckRevision: pass.checkedRevision },
+  });
+}
+
+function upsertSqliteSemanticProgress(row: ReturnType<typeof semanticPassRow>): void {
+  exec(referenceQueries.searchSemanticProgressUpsert, [
+    row.connectorInstanceId,
+    row.connectorId,
+    row.stream,
+    row.fieldsFingerprint,
+    row.modelId,
+    row.dimensions,
+    row.distanceMetric,
+    nowIso(),
+    row.position.indexedIdentity,
+    row.position.indexedThroughVersion,
+    row.cursorKey,
+    row.position.fullCheckRevision,
+    row.connectorInstanceId,
+    row.stream,
+  ]);
+}
+
+function saveSemanticPassSync(scope: SemanticRepairScope, identity: SemanticBackfillIdentity, pass: SemanticPass): void {
+  const row = semanticPassRow(scope, identity, pass);
+  if (pass.full) {
+    upsertSqliteSemanticProgress(row);
+    return;
+  }
+  exec(referenceQueries.searchSemanticMetaUpsert, [
+    row.connectorInstanceId,
+    row.connectorId,
+    row.stream,
+    row.fieldsFingerprint,
+    row.modelId,
+    row.dimensions,
+    row.distanceMetric,
+    nowIso(),
+    row.position.indexedIdentity,
+    row.position.indexedThroughVersion,
+    row.position.fullCheckRevision,
+  ]);
+}
+
+/**
+ * One bounded write of a repair, behind the connection's writer fence. It only
+ * happens while the storage, the backend and the manifest are still those of the
+ * repair and, for a pass with a position, while the saved rows still hold it.
+ *
+ * `whileManifestHeld: false` leaves out the lock that a manifest publication
+ * holds, for a write that stays right when another manifest is published.
+ */
+async function semanticRepairWrite(
+  scope: SemanticRepairScope,
+  write: { postgres: (client: PostgresTransactionClient) => Promise<void>; sqlite: () => void },
+  { coordination = { purpose: "other" }, whileManifestHeld = true }: { coordination?: WriteOptions; whileManifestHeld?: boolean } = {}
+): Promise<void> {
+  const assertPassStands = (rows: SemanticSavedRows) => {
+    const { run } = scope;
+    if (run && !isStillSaved(run.pass, rows, run.identity, semanticStorageKind(scope))) {
+      throw new SemanticBackfillIncompleteError("semantic index pass was superseded; dirty retained");
+    }
+  };
+  await withConnectorInstanceWrite(
+    scope.connectorInstanceId,
+    async () => {
+      if (scope.usePostgres) {
+        await withPostgresBulkTransaction(
+          async (client) => {
+            if (scope.includesAllStreamScopes) {
+              await assertConnectorManifestStreamAbsentWithClient(client, scope.connectorId, scope.stream);
+            } else if (whileManifestHeld) {
+              await assertConnectorManifestStreamSubsetWithClient(client, scope.connectorId, scope.manifest);
+            }
+            assertSemanticRepairBackend(scope);
+            if (scope.run) assertPassStands(await savedSemanticRows(scope, client));
+            await write.postgres(client);
+            assertSemanticRepairBackend(scope);
+          },
+          { lockConnectorInstanceId: scope.connectorInstanceId }
+        );
+        return;
+      }
+      transaction(() => {
+        if (scope.includesAllStreamScopes) {
+          assertConnectorManifestStreamAbsentSync(scope.connectorId, scope.stream);
+        } else {
+          assertConnectorManifestStreamSubsetSync(scope.connectorId, scope.manifest);
+        }
+        assertSemanticRepairBackend(scope);
+        if (scope.run) assertPassStands(savedSemanticRowsSync(scope));
+        write.sqlite();
+        assertSemanticRepairBackend(scope);
+      });
+    },
+    undefined,
+    coordination
+  );
+}
+
+/**
+ * Begin a full pass at the first record. It answers the full check that is asked
+ * for at this moment; one asked for later is still owed when this pass has ended.
+ */
+async function beginSemanticPass(
+  scope: SemanticRepairScope,
+  identity: SemanticBackfillIdentity
+): Promise<SemanticRunScope> {
+  await semanticRepairPhase("before-progress-upsert", scope);
+  const begin = { checkedRevision: null, cursorKey: null, full: true, version: 0 };
+  const row = semanticPassRow(scope, identity, begin);
+  let begun: SemanticSavedRows | null = null;
+  await semanticRepairWrite(
+    scope,
+    {
+      postgres: async (client) => {
+        await postgresUpsertSemanticProgress(client, row);
+        begun = await savedSemanticRows(scope, client);
+      },
+      sqlite: () => {
+        upsertSqliteSemanticProgress(row);
+        begun = savedSemanticRowsSync(scope);
+      },
+    },
+    { whileManifestHeld: false }
+  );
+  const checkedRevision = Number((begun as SemanticSavedRows | null)?.progress?.full_check_revision ?? -1);
+  return { ...scope, run: { identity, pass: { ...begin, checkedRevision } } };
+}
+
+/**
+ * What a cleanup saves with each removal: a stream that must have no entries
+ * keeps no position to go on from. The row says "a full pass did not end", so
+ * when the cleanup stops partway and the earlier description returns, the next
+ * pass reads all records. The end of the cleanup deletes it.
+ */
+function unfinishedCleanupRow(scope: SemanticRepairScope): ReturnType<typeof semanticPassRow> {
+  const identity = {
+    dimensions: scope.frozenBackend.dimensions(),
+    distanceMetric: scope.frozenBackend.distanceMetric(),
+    fieldsFingerprint: fingerprintSearchFields(scope.declaredFields),
+    modelId: scope.frozenBackendIdentity,
+  };
+  return semanticPassRow(scope, identity, { checkedRevision: -1, cursorKey: null, full: true, version: 0 });
+}
+
+/** End a full pass: its position moves to the finished mark, in one step. */
+async function finishSemanticPass(scope: SemanticRunScope): Promise<void> {
+  const { connectorId, connectorInstanceId, run, stream } = scope;
+  const pass = { ...run.pass, cursorKey: null, full: false };
+  await semanticRepairWrite(scope, {
+    postgres: async (client) => {
+      await postgresDeleteSemanticProgress(client, { connectorInstanceId, stream });
+      await saveSemanticPassWithClient(client, scope, run.identity, pass);
+    },
+    sqlite: () => {
+      deleteBackfillProgress({ connectorId, connectorInstanceId, stream });
+      saveSemanticPassSync(scope, run.identity, pass);
+    },
+  });
+  run.pass = pass;
+}
+
 function expectedSemanticCandidateIdentity(
   scope: SemanticRepairScope,
   candidate: SemanticIndexCandidate
@@ -3144,8 +3417,9 @@ function expectedSemanticCandidateIdentity(
   if (candidate.version === null || candidate.deleted) return null;
   try {
     const [stream, field] = JSON.parse(candidate.scope_key) as [string, string];
-    if (stream !== scope.stream || !scope.declaredFields.includes(field)) return null;
+    if (stream !== scope.stream) return null;
     const data = typeof candidate.record_json === "string" ? JSON.parse(candidate.record_json) : candidate.record_json;
+    if (!fieldMayKeepEntry(data, field, scope.declaredFields)) return null;
     const text = normalizeSemanticEmbeddingInput(data?.[field]);
     return text ? semanticInputIdentity(scope.frozenBackendIdentity, text) : null;
   } catch {
@@ -3153,9 +3427,26 @@ function expectedSemanticCandidateIdentity(
   }
 }
 
+/**
+ * An entry that must go: no record or text stands behind it, or it is an older
+ * field's sidecar without its vector, which no rebuild would write again.
+ */
+function isObsoleteSemanticCandidate(scope: SemanticRepairScope, candidate: SemanticIndexCandidate): boolean {
+  if (candidate.sidecar_exists === 0 || expectedSemanticCandidateIdentity(scope, candidate) === null) return true;
+  const field = decodeCanonicalSemanticScopeKey(candidate.scope_key)?.[1];
+  return !(candidate.vector_exists || (field !== undefined && scope.declaredFields.includes(field)));
+}
+
+/** Without a declared field every entry goes, whatever its record holds, so the records are not read. */
+function semanticCandidatesNeedRecords(scope: SemanticRepairScope): boolean {
+  return scope.declaredFields.length > 0;
+}
+
+type SemanticEntryKey = Pick<SemanticIndexCandidate, "record_key" | "scope_key">;
+
 function sqliteSemanticCandidatesPage(
   scope: SemanticRepairScope,
-  after: SemanticIndexCandidate | null
+  after: SemanticEntryKey | null
 ): SemanticIndexCandidate[] {
   const vec = scope.vectorIndex?.kind === "sqlite-vec";
   const table = vec ? "semantic_search_rowid" : "semantic_search_blob";
@@ -3183,17 +3474,19 @@ function sqliteSemanticCandidatesPage(
               } AS vector_exists
        FROM ${table} AS sidecar
        LEFT JOIN records AS r
-         ON r.connector_instance_id = ? AND r.stream = ? AND r.record_key = sidecar.record_key
+         ON ? AND r.connector_instance_id = ? AND r.stream = ? AND r.record_key = sidecar.record_key
        WHERE sidecar.connector_instance_id = ? AND sidecar.scope_key >= ? AND sidecar.scope_key < ?
          ${cursor}
-       ORDER BY sidecar.scope_key, sidecar.record_key LIMIT 500`,
+       ORDER BY sidecar.scope_key, sidecar.record_key LIMIT ?`,
       [
+        semanticCandidatesNeedRecords(scope) ? 1 : 0,
         scope.connectorInstanceId,
         scope.stream,
         scope.connectorInstanceId,
         lower,
         upper,
         ...(after ? [after.scope_key, after.record_key] : []),
+        semanticRepairPageSize,
       ]
     )
   ) as unknown as SemanticIndexCandidate[];
@@ -3201,7 +3494,7 @@ function sqliteSemanticCandidatesPage(
 
 async function semanticCandidatesPage(
   scope: SemanticRepairScope,
-  after: SemanticIndexCandidate | null,
+  after: SemanticEntryKey | null,
   client?: PostgresTransactionClient
 ): Promise<SemanticIndexCandidate[]> {
   return scope.usePostgres
@@ -3209,9 +3502,126 @@ async function semanticCandidatesPage(
         connectorInstanceId: scope.connectorInstanceId,
         stream: scope.stream,
         after,
+        limit: semanticRepairPageSize,
+        withRecords: semanticCandidatesNeedRecords(scope),
         ...(client ? { client } : {}),
       })
     : sqliteSemanticCandidatesPage(scope, after);
+}
+
+export interface SemanticScopeKeyRow {
+  connector_instance_id: string;
+  scope_key: string;
+}
+
+/** The scope keys that have an entry, per connection. Loose index scan: one probe per key, not one read per entry. */
+export async function listSemanticScopeKeys(
+  connectorInstanceIds: readonly string[]
+): Promise<readonly SemanticScopeKeyRow[]> {
+  const ids = [...new Set(connectorInstanceIds)];
+  if (ids.length === 0) return [];
+  if (isPostgresStorageBackend()) {
+    const { rows } = await postgresQuery<SemanticScopeKeyRow>(
+      `WITH RECURSIVE scopes(connector_instance_id, scope_key) AS (
+         SELECT id, (SELECT min(scope_key COLLATE "C") FROM semantic_search_blob WHERE connector_instance_id = id)
+         FROM unnest($1::text[]) AS ids(id)
+         UNION ALL
+         SELECT prior.connector_instance_id,
+                (SELECT min(entry.scope_key COLLATE "C") FROM semantic_search_blob entry
+                  WHERE entry.connector_instance_id = prior.connector_instance_id
+                    AND entry.scope_key COLLATE "C" > prior.scope_key)
+         FROM scopes prior WHERE prior.scope_key IS NOT NULL
+       ) SELECT connector_instance_id, scope_key FROM scopes WHERE scope_key IS NOT NULL`,
+      [ids]
+    );
+    return rows;
+  }
+  const kind = sqliteIndexKindForTests ?? getDb().vectorIndexKind;
+  const table = kind === "sqlite-vec" ? "semantic_search_rowid" : "semantic_search_blob";
+  return getDb()
+    .prepare(
+      `WITH RECURSIVE scopes(connector_instance_id, scope_key) AS (
+         SELECT value, (SELECT min(scope_key) FROM ${table} WHERE connector_instance_id = value) FROM json_each(?)
+         UNION ALL
+         SELECT connector_instance_id,
+                (SELECT min(entry.scope_key) FROM ${table} AS entry
+                  WHERE entry.connector_instance_id = scopes.connector_instance_id
+                    AND entry.scope_key > scopes.scope_key)
+         FROM scopes WHERE scope_key IS NOT NULL
+       ) SELECT connector_instance_id, scope_key FROM scopes WHERE scope_key IS NOT NULL`
+    )
+    .all(JSON.stringify(ids)) as SemanticScopeKeyRow[];
+}
+
+const lastKnownScopeKeys = createLastKnownList<SemanticScopeKeyRow>({
+  // Of the eight interactive connections (POSTGRES_INTERACTIVE_POOL_MAX).
+  maxReads: 3,
+  patienceMs: 1000,
+  read: (connectorInstanceId) => listSemanticScopeKeys([connectorInstanceId]),
+});
+
+/**
+ * The scope keys for a search and for the answers that name searchable fields.
+ *
+ * PostgreSQL steps over every entry that was removed and not yet vacuumed, so
+ * this list can take minutes while a rebuild removes many. The last known list
+ * then decides: a removed field in it finds nothing, and the grant still limits
+ * what is searched. A rebuild itself reads `listSemanticScopeKeys`.
+ */
+export function listSearchableScopeKeys(
+  connectorInstanceIds: readonly string[]
+): Promise<readonly SemanticScopeKeyRow[]> {
+  return isPostgresStorageBackend() ? lastKnownScopeKeys(connectorInstanceIds) : listSemanticScopeKeys(connectorInstanceIds);
+}
+
+/** Fields of one stream that have an entry in one of these connections. */
+function semanticFieldsWithEntries(
+  scopeKeys: readonly SemanticScopeKeyRow[],
+  connectorInstanceIds: readonly string[],
+  stream: string
+): Set<string> {
+  const fields = new Set<string>();
+  for (const row of scopeKeys) {
+    const decoded = decodeCanonicalSemanticScopeKey(row.scope_key);
+    if (decoded?.[0] === stream && connectorInstanceIds.includes(row.connector_instance_id)) fields.add(decoded[1]);
+  }
+  return fields;
+}
+
+export function declaresSemanticFields(stream: object | null | undefined): boolean {
+  const declared = (stream as Partial<SemanticManifestStream> | null | undefined)?.query?.search?.semantic_fields;
+  return Array.isArray(declared) && declared.length > 0;
+}
+
+/**
+ * The stream with, in `query.search.semantic_fields`, the fields that a search
+ * by meaning covers in these connections. The search plan and every answer
+ * that names such fields read this one list; the grant then limits it.
+ *
+ * It holds the declared fields and the older ones that still have an entry.
+ * The index makes a first entry only for a field that is declared at that
+ * moment, so an entry proves that its field was declared: keep that true. A
+ * field that was never declared is never in the list.
+ */
+export function withSearchableSemanticFields<S extends object>(
+  stream: S,
+  scopeKeys: readonly SemanticScopeKeyRow[],
+  connectorInstanceIds: readonly string[]
+): S {
+  if (!declaresSemanticFields(stream)) return stream;
+  const { name, query, schema } = stream as S & SemanticManifestStream;
+  const declared = query?.search?.semantic_fields ?? [];
+  const withEntries = semanticFieldsWithEntries(scopeKeys, connectorInstanceIds, name);
+  const older = Object.keys(schema?.properties ?? {}).filter((f) => withEntries.has(f) && !declared.includes(f));
+  if (older.length === 0) return stream;
+  return { ...stream, query: { ...query, search: { ...query?.search, semantic_fields: [...declared, ...older] } } };
+}
+
+/** Fields of this stream that have entries but are not declared. */
+async function olderSemanticFields(scope: SemanticRepairScope): Promise<string[]> {
+  const ids = [scope.connectorInstanceId];
+  const fields = semanticFieldsWithEntries(await listSemanticScopeKeys(ids), ids, scope.stream);
+  return [...fields].filter((field) => !scope.declaredFields.includes(field));
 }
 
 function semanticCandidateObservationKey(candidate: SemanticIndexCandidate): string {
@@ -3306,7 +3716,7 @@ function physicalVecInventoryPage(scope: SemanticRepairScope, afterOrdinal: numb
       `SELECT ordinal AS inventory_ordinal, physical_rowid, connector_instance_id, connector_id, scope_key, record_key
        FROM ${inventory.table} WHERE ordinal > ? ORDER BY ordinal LIMIT ?`
     )
-    .all(afterOrdinal, SEMANTIC_REPAIR_PAGE) as PhysicalVecInventoryRow[];
+    .all(afterOrdinal, semanticRepairPageSize) as PhysicalVecInventoryRow[];
 }
 
 /**
@@ -3338,7 +3748,7 @@ function isCanonicalSemanticScopeKey(scopeKey: string): boolean {
 }
 
 /**
- * Bounded, read-only inventory of one instance's sidecar/blob scope keys.
+ * Read-only check of one instance's distinct sidecar/blob scope keys.
  * Source history has only ever emitted encodeScopeKey's JSON.stringify form;
  * therefore an unrecognised legacy/corrupt spelling is retained and makes
  * every affected derived-health proof fail closed rather than disappearing
@@ -3347,40 +3757,9 @@ function isCanonicalSemanticScopeKey(scopeKey: string): boolean {
  * contract in sqliteSemanticCandidatesPage.
  */
 async function hasUntrustedSemanticScopeKey(scope: SemanticRepairScope): Promise<boolean> {
-  const table = scope.vectorIndex?.kind === "sqlite-vec" ? "semantic_search_rowid" : "semantic_search_blob";
-  let afterScopeKey: string | null = null;
-  let afterRecordKey: string | null = null;
-  for (;;) {
-    assertSemanticBackfillNotAborted(scope);
-    const rows: Array<{ scope_key: string; record_key: string }> = scope.usePostgres
-      ? (
-          await postgresQuery<{ scope_key: string; record_key: string }>(
-            `SELECT scope_key, record_key
-             FROM semantic_search_blob
-             WHERE connector_instance_id = $1
-               AND ($2::text IS NULL OR (scope_key COLLATE "C", record_key COLLATE "C") > ($2::text, $3::text))
-             ORDER BY scope_key COLLATE "C", record_key COLLATE "C" LIMIT $4`,
-            [scope.connectorInstanceId, afterScopeKey, afterRecordKey, SEMANTIC_REPAIR_PAGE]
-          )
-        ).rows
-      : (getDb()
-          .prepare(
-            `SELECT scope_key, record_key FROM ${table}
-             WHERE connector_instance_id = ?
-               AND (? IS NULL OR (scope_key, record_key) > (?, ?))
-             ORDER BY scope_key, record_key LIMIT ?`
-          )
-          .all(scope.connectorInstanceId, afterScopeKey, afterScopeKey, afterRecordKey, SEMANTIC_REPAIR_PAGE) as Array<{
-          scope_key: string;
-          record_key: string;
-        }>);
-    if (rows.length === 0) return false;
-    if (rows.some((row) => !isCanonicalSemanticScopeKey(row.scope_key))) return true;
-    const last = rows.at(-1);
-    afterScopeKey = last?.scope_key ?? null;
-    afterRecordKey = last?.record_key ?? null;
-    await yieldImmediate();
-  }
+  assertSemanticBackfillNotAborted(scope);
+  const rows = await listSemanticScopeKeys([scope.connectorInstanceId]);
+  return rows.some((row) => !isCanonicalSemanticScopeKey(row.scope_key));
 }
 
 function currentPhysicalVecCandidate(
@@ -3433,11 +3812,20 @@ function currentPhysicalVecCandidate(
   };
 }
 
+/** A vector whose scope key this module never writes. The inventory is captured by the removal step. */
+function hasUntrustedPhysicalVecRow(scope: SemanticRepairScope): boolean {
+  const inventory = scope.physicalVecInventory;
+  if (!inventory?.captured) return false;
+  const rows = getDb().prepare(`SELECT DISTINCT scope_key FROM ${inventory.table}`).all<{ scope_key: string }>();
+  return rows.some((row) => !isCanonicalSemanticScopeKey(row.scope_key));
+}
+
 async function physicalVecInventoryIsInSync(scope: SemanticRepairScope): Promise<boolean> {
   if (scope.vectorIndex?.kind !== "sqlite-vec") return true;
   let afterOrdinal = 0;
   for (;;) {
     assertSemanticBackfillNotAborted(scope);
+    await scope.pages.next();
     const page = physicalVecInventoryPage(scope, afterOrdinal);
     if (page.length === 0) return true;
     for (const observed of page) {
@@ -3461,7 +3849,6 @@ async function physicalVecInventoryIsInSync(scope: SemanticRepairScope): Promise
     }
     afterOrdinal = page.at(-1)?.inventory_ordinal ?? afterOrdinal;
     await semanticRepairPhase("after-physical-verification-page", scope);
-    await yieldImmediate();
   }
 }
 
@@ -3476,6 +3863,7 @@ async function prunePhysicalVecInventory(scope: SemanticRepairScope): Promise<vo
   let afterOrdinal = 0;
   for (;;) {
     assertSemanticBackfillNotAborted(scope);
+    await scope.pages.next();
     const page = physicalVecInventoryPage(scope, afterOrdinal);
     if (page.length === 0) return;
     await semanticRepairPhase("before-prune-page", scope);
@@ -3487,6 +3875,7 @@ async function prunePhysicalVecInventory(scope: SemanticRepairScope): Promise<vo
           assertConnectorManifestStreamSubsetSync(scope.connectorId, scope.manifest);
         }
         assertSemanticRepairBackend(scope);
+        let removed = false;
         for (const observed of page) {
           const decoded = decodeCanonicalSemanticScopeKey(observed.scope_key);
           if (!decoded || decoded[0] !== scope.stream) continue;
@@ -3514,6 +3903,7 @@ async function prunePhysicalVecInventory(scope: SemanticRepairScope): Promise<vo
             ]
           );
           if (deleted.changes !== 1) continue;
+          removed = true;
           if (current.sidecar_exists !== 0) {
             execDynamicSqlAcknowledged(
               `DELETE FROM semantic_search_rowid
@@ -3536,12 +3926,57 @@ async function prunePhysicalVecInventory(scope: SemanticRepairScope): Promise<vo
             ]);
           }
         }
+        if (removed && !scope.run) upsertSqliteSemanticProgress(unfinishedCleanupRow(scope));
         assertSemanticRepairBackend(scope);
       });
     }, undefined, { purpose: "other" });
     afterOrdinal = page.at(-1)?.inventory_ordinal ?? afterOrdinal;
-    await yieldImmediate();
   }
+}
+
+/** Remove one entry that is still what was read. Without an `index_version` it was found through its record. */
+function deleteSqliteSemanticEntry(
+  scope: SemanticRepairScope,
+  entry: SemanticObsoleteEntry & { sidecar_exists?: boolean | number }
+): void {
+  const vec = scope.vectorIndex?.kind === "sqlite-vec";
+  const table = vec ? "semantic_search_rowid" : "semantic_search_blob";
+  const key = [scope.connectorInstanceId, entry.scope_key, entry.record_key];
+  const rowid =
+    entry.index_version ??
+    getDb()
+      .prepare(`SELECT rowid FROM ${table} WHERE connector_instance_id = ? AND scope_key = ? AND record_key = ?`)
+      .get<{ rowid: number }>(...key)?.rowid;
+  if (rowid === undefined) return;
+  if (vec) {
+    const deleted = execDynamicSqlAcknowledged(
+      "DELETE FROM semantic_search_vec WHERE rowid = ? AND connector_instance_id = ? AND scope_key = ? AND record_key = ?",
+      [Number(rowid), ...key]
+    );
+    if (deleted.changes === 1 && scope.physicalVecInventory?.captured) {
+      execDynamicSqlAcknowledged(`DELETE FROM ${scope.physicalVecInventory.table} WHERE physical_rowid = ?`, [
+        Number(rowid),
+      ]);
+    }
+  }
+  if (entry.sidecar_exists !== 0) {
+    execDynamicSqlAcknowledged(
+      `DELETE FROM ${table} WHERE connector_instance_id = ? AND scope_key = ? AND record_key = ?
+        AND rowid = ? AND input_identity IS ?`,
+      [...key, Number(rowid), entry.input_identity]
+    );
+  }
+}
+
+/** The place of the removal step in the entries, as the progress row holds it. */
+function encodeSemanticEntryKey(key: SemanticEntryKey): string {
+  return JSON.stringify([key.scope_key, key.record_key]);
+}
+
+function decodeSemanticEntryKey(cursorKey: string | null): SemanticEntryKey | null {
+  if (cursorKey === null) return null;
+  const [scope_key, record_key] = JSON.parse(cursorKey) as [string, string];
+  return { record_key, scope_key };
 }
 
 /**
@@ -3550,84 +3985,70 @@ async function prunePhysicalVecInventory(scope: SemanticRepairScope): Promise<vo
  * Re-read after the instance/manifest publication locks: a queued resurrection
  * or replacement is observed before deletion. Identity + tuple/rowid compare
  * also prevents deleting a candidate replaced while waiting for the fence.
+ *
+ * A pass with a position goes on after the last entry it looked at, and saves
+ * that place with each page. An entry behind it can only become obsolete by a
+ * change of its record, which has a higher version than the position. A cleanup
+ * without a position ends every saved one (unfinishedCleanupRow).
  */
 async function pruneSemanticIndexCandidates(scope: SemanticRepairScope): Promise<void> {
-  let after: SemanticIndexCandidate | null = null;
+  const { connectorInstanceId, run, stream } = scope;
+  let after: SemanticEntryKey | null = decodeSemanticEntryKey(run?.pass.cursorKey ?? null);
   for (;;) {
     assertSemanticBackfillNotAborted(scope);
-    const page = await semanticCandidatesPage(scope, after);
+    await scope.pages.next();
+    const from: SemanticEntryKey | null = after;
+    const page = await semanticCandidatesPage(scope, from);
     if (page.length === 0) return;
     // Physical vec0 duplicates are distinct candidates even when corrupt
     // membership gives them the same logical scope/record tuple. Their
     // source/rowid cursor is part of observation identity so every physical
     // row must still match during the fenced re-read before deletion.
-    const observed = new Map(page.map((c) => [semanticCandidateObservationKey(c), c]));
+    const observed = new Map(
+      page.filter((c) => isObsoleteSemanticCandidate(scope, c)).map((c) => [semanticCandidateObservationKey(c), c])
+    );
     await semanticRepairPhase("before-prune-page", scope);
-    await withConnectorInstanceWrite(scope.connectorInstanceId, async () => {
-      const obsolete = (current: SemanticIndexCandidate[]) =>
-        current.filter((c) => {
-          const old = observed.get(semanticCandidateObservationKey(c));
-          return (
-            old &&
-            String(old.index_version) === String(c.index_version) &&
-            old.input_identity === c.input_identity &&
-            (c.sidecar_exists === 0 || expectedSemanticCandidateIdentity(scope, c) === null)
-          );
-        });
-      if (scope.usePostgres) {
-        await withPostgresBulkTransaction(
-          async (client) => {
-            if (scope.includesAllStreamScopes) {
-              await assertConnectorManifestStreamAbsentWithClient(client, scope.connectorId, scope.stream);
-            } else {
-              await assertConnectorManifestStreamSubsetWithClient(client, scope.connectorId, scope.manifest);
-            }
-            assertSemanticRepairBackend(scope);
-            const current = await semanticCandidatesPage(scope, after, client);
+    after = page.at(-1) as SemanticIndexCandidate;
+    const pass = run ? { ...run.pass, cursorKey: encodeSemanticEntryKey(after) } : null;
+    // Nothing to remove and no place to save: take no lock.
+    if (observed.size === 0 && !pass) continue;
+    const obsolete = (current: SemanticIndexCandidate[]) =>
+      current.filter((c) => {
+        const old = observed.get(semanticCandidateObservationKey(c));
+        return (
+          old &&
+          String(old.index_version) === String(c.index_version) &&
+          old.input_identity === c.input_identity &&
+          isObsoleteSemanticCandidate(scope, c)
+        );
+      });
+    await semanticRepairWrite(
+      scope,
+      {
+        postgres: async (client) => {
+          if (observed.size > 0) {
             await postgresSemanticDeleteCandidatesWithClient(
               client,
-              scope.connectorInstanceId,
-              scope.stream,
-              obsolete(current)
+              connectorInstanceId,
+              stream,
+              obsolete(await semanticCandidatesPage(scope, from, client)),
+              semanticCandidatesNeedRecords(scope)
             );
-            assertSemanticRepairBackend(scope);
-          },
-          { lockConnectorInstanceId: scope.connectorInstanceId }
-        );
-      } else {
-        transaction(() => {
-          if (scope.includesAllStreamScopes) {
-            assertConnectorManifestStreamAbsentSync(scope.connectorId, scope.stream);
-          } else {
-            assertConnectorManifestStreamSubsetSync(scope.connectorId, scope.manifest);
           }
-          assertSemanticRepairBackend(scope);
-          const table = scope.vectorIndex?.kind === "sqlite-vec" ? "semantic_search_rowid" : "semantic_search_blob";
-          for (const c of obsolete(sqliteSemanticCandidatesPage(scope, after))) {
-            if (scope.vectorIndex?.kind === "sqlite-vec") {
-              const deleted = execDynamicSqlAcknowledged(
-                "DELETE FROM semantic_search_vec WHERE rowid = ? AND connector_instance_id = ? AND scope_key = ? AND record_key = ?",
-                [Number(c.index_version), scope.connectorInstanceId, c.scope_key, c.record_key]
-              );
-              if (deleted.changes === 1 && scope.physicalVecInventory?.captured) {
-                execDynamicSqlAcknowledged(`DELETE FROM ${scope.physicalVecInventory.table} WHERE physical_rowid = ?`, [
-                  Number(c.index_version),
-                ]);
-              }
-            }
-            if (c.sidecar_exists !== 0) {
-              execDynamicSqlAcknowledged(
-                `DELETE FROM ${table} WHERE connector_instance_id = ? AND scope_key = ? AND record_key = ?
-                  AND rowid = ? AND input_identity IS ?`,
-                [scope.connectorInstanceId, c.scope_key, c.record_key, Number(c.index_version), c.input_identity]
-              );
-            }
+          if (run && pass) await saveSemanticPassWithClient(client, scope, run.identity, pass);
+          else await postgresUpsertSemanticProgress(client, unfinishedCleanupRow(scope));
+        },
+        sqlite: () => {
+          if (observed.size > 0) {
+            for (const c of obsolete(sqliteSemanticCandidatesPage(scope, from))) deleteSqliteSemanticEntry(scope, c);
           }
-        });
-      }
-    }, undefined, { purpose: "other" });
-    after = page.at(-1) as SemanticIndexCandidate;
-    await yieldImmediate();
+          if (run && pass) saveSemanticPassSync(scope, run.identity, pass);
+          else upsertSqliteSemanticProgress(unfinishedCleanupRow(scope));
+        },
+      },
+      { whileManifestHeld: observed.size > 0 }
+    );
+    if (run && pass) run.pass = pass;
   }
 }
 
@@ -3642,6 +4063,7 @@ async function pruneRemovedSemanticStream({
   frozenBackend,
   frozenBackendIdentity,
   generation,
+  pages,
   physicalVecInventory,
   signal = null,
 }: Omit<SemanticRepairScope, "declaredFields" | "includesAllStreamScopes">): Promise<void> {
@@ -3656,6 +4078,7 @@ async function pruneRemovedSemanticStream({
     frozenBackendIdentity,
     generation,
     manifest,
+    pages,
     physicalVecInventory: physicalVecInventory ?? null,
     includesAllStreamScopes: true,
     signal,
@@ -3694,442 +4117,127 @@ async function pruneRemovedSemanticStream({
   }, undefined, { purpose: "other" });
 }
 
-/** Read-only two-way identity proof. Counts, cursors and progress are not certificates. */
-async function semanticBackfillIndexIsInSync(scope: SemanticRepairScope): Promise<boolean> {
+/** Whether nothing is left of a stream that must have no entries. */
+async function semanticStreamHasNoEntries(scope: SemanticRepairScope): Promise<boolean> {
   assertSemanticRepairBackend(scope);
-  if (await hasUntrustedSemanticScopeKey(scope)) return false;
-  if (!(await physicalVecInventoryIsInSync(scope))) return false;
-  let afterId = 0;
-  const pageLimit = Math.max(1, Math.floor(SEMANTIC_REPAIR_PAGE / Math.max(scope.declaredFields.length, 1)));
-  for (;;) {
-    assertSemanticBackfillNotAborted(scope);
-    const rows = scope.usePostgres
-      ? ((await postgresSemanticRecordsPage({
-          connectorInstanceId: scope.connectorInstanceId,
-          stream: scope.stream,
-          lastId: afterId,
-          limit: pageLimit,
-        })) as unknown as SemanticDbRow[])
-      : getMany(
-          referenceQueries.searchSemanticRecordsPageNonDeleted,
-          [scope.connectorInstanceId, scope.stream, afterId],
-          { limit: pageLimit }
-        ).rows;
-    if (rows.length === 0) break;
-    for (const fieldsBatch of semanticFieldBatches(scope.declaredFields)) {
-      const args = {
-        connectorId: scope.connectorId,
-        connectorInstanceId: scope.connectorInstanceId,
-        scopeKeys: fieldsBatch.map((field) => encodeScopeKey(scope.stream, field)),
-        recordKeys: rows.map((row) => row.record_key),
-      };
-      const actual = scope.usePostgres
-        ? await postgresListExistingSemanticIdentitiesForRecords(args)
-        : (scope.vectorIndex?.inputIdentitiesFor?.(args) ?? new Map<string, string | null>());
-      for (const row of rows) {
-        for (const field of fieldsBatch) {
-          const candidate: SemanticIndexCandidate = {
-            scope_key: encodeScopeKey(scope.stream, field),
-            record_key: row.record_key,
-            record_json: row.record_json,
-            version: Number(row.version),
-            deleted: false,
-            vector_exists: true,
-            input_identity: null,
-            index_version: "",
-          };
-          const expected = expectedSemanticCandidateIdentity(scope, candidate);
-          if (
-            expected !== null &&
-            actual.get(
-              encodeVectorPairKey(candidate.scope_key, `${scope.connectorInstanceId}\u0000${row.record_key}`)
-            ) !== expected
-          )
-            return false;
-        }
-      }
-    }
-    afterId = Number(rows.at(-1)?.id);
-    await yieldImmediate();
-  }
-  let after: SemanticIndexCandidate | null = null;
-  for (;;) {
-    assertSemanticBackfillNotAborted(scope);
-    const page = await semanticCandidatesPage(scope, after);
-    if (page.length === 0) break;
-    for (const candidate of page) {
-      const expected = expectedSemanticCandidateIdentity(scope, candidate);
-      if (
-        candidate.sidecar_exists === 0 ||
-        expected === null ||
-        candidate.input_identity !== expected ||
-        !candidate.vector_exists
-      )
-        return false;
-    }
-    after = page.at(-1) as SemanticIndexCandidate;
-    await yieldImmediate();
-  }
-  assertSemanticRepairBackend(scope);
-  // Recheck after the read-only proof so a concurrent malformed/corrupt
-  // insertion cannot let this repair clear a dirty generation.
-  if (await hasUntrustedSemanticScopeKey(scope)) return false;
-  if (!(await physicalVecInventoryIsInSync(scope))) return false;
-  return true;
+  await scope.pages.next();
+  return (
+    (await semanticCandidatesPage(scope, null)).length === 0 &&
+    !(await hasUntrustedSemanticScopeKey(scope)) &&
+    (await physicalVecInventoryIsInSync(scope))
+  );
 }
 
-function logSemanticBackfillDecision({
-  backendChanged,
-  canResume,
-  connectorId,
-  currentIdentity,
-  currentMetric,
-  currentModel,
-  fingerprintChanged,
-  log,
-  metaRow,
-  newFingerprint,
-  stream,
-}: {
-  backendChanged: boolean;
-  canResume: boolean;
-  connectorId: string;
-  currentIdentity: SemanticBackfillIdentity;
-  currentMetric: SemanticDistanceMetric;
-  currentModel: string;
-  fingerprintChanged: boolean;
-  log: (message: string) => void;
-  metaRow: SemanticDbRow | null;
-  newFingerprint: string;
-  stream: string;
-}): void {
-  if (canResume) {
+function logSemanticPassBegin(
+  scope: SemanticRepairScope,
+  identity: SemanticBackfillIdentity,
+  meta: StoredRow,
+  log: (message: string) => void
+): void {
+  const was = (value: unknown) => (value === null || value === undefined ? "null" : String(value));
+  const of = `for ${scope.connectorId} stream='${scope.stream}'`;
+  if (was(meta?.fields_fingerprint) !== identity.fieldsFingerprint) {
     log(
-      `[PDPP] Semantic index resume for ${connectorId} stream='${stream}' ` +
-        `(fields=${newFingerprint}, model=${currentModel}, dims=${currentIdentity.dimensions}, metric=${currentMetric})`
+      `[PDPP] Semantic index field-set change ${of} ` +
+        `(was=${was(meta?.fields_fingerprint)}, now=${identity.fieldsFingerprint}) — rebuilding`
     );
-  } else if (fingerprintChanged) {
+  } else if (
+    was(meta?.model_id) !== identity.modelId ||
+    Number(meta?.dimensions) !== identity.dimensions ||
+    was(meta?.distance_metric) !== identity.distanceMetric
+  ) {
     log(
-      `[PDPP] Semantic index field-set change for ${connectorId} stream='${stream}' ` +
-        `(was=${displaySemanticMetaValue(metaRow?.fields_fingerprint)}, now=${newFingerprint}) — rebuilding`
+      `[PDPP] Semantic index backend identity changed ${of} ` +
+        `(model=${was(meta?.model_id)}→${identity.modelId}, ` +
+        `dims=${was(meta?.dimensions)}→${identity.dimensions}, ` +
+        `metric=${was(meta?.distance_metric)}→${identity.distanceMetric}) — rebuilding`
     );
-  } else if (backendChanged) {
-    log(
-      `[PDPP] Semantic index backend identity changed for ${connectorId} stream='${stream}' ` +
-        `(model=${displaySemanticMetaValue(metaRow?.model_id)}→${currentModel}, ` +
-        `dims=${displaySemanticMetaValue(metaRow?.dimensions)}→${currentIdentity.dimensions}, ` +
-        `metric=${displaySemanticMetaValue(metaRow?.distance_metric)}→${currentMetric}) — rebuilding`
-    );
+  } else {
+    log(`[PDPP] Semantic index ${of} has no usable saved position or needs a full check — reading all records`);
   }
 }
 
-function displaySemanticMetaValue(value: unknown): string {
-  return value === null || value === undefined ? "null" : String(value);
+/** Neither records nor entries nor a saved row: there is nothing to index and nothing to say about it. */
+async function semanticStreamIsUnused(scope: SemanticRepairScope, rows: SemanticSavedRows): Promise<boolean> {
+  if (rows.meta || rows.progress) return false;
+  const { connectorInstanceId, stream } = scope;
+  const records = scope.usePostgres
+    ? await postgresSemanticRecordsPage({ connectorInstanceId, stream, lastId: 0, limit: 1 })
+    : getMany(referenceQueries.searchSemanticRecordsPageNonDeleted, [connectorInstanceId, stream, 0], { limit: 1 }).rows;
+  return records.length === 0 && (await semanticStreamHasNoEntries(scope));
 }
 
-async function inspectSemanticBackfillInstance({
-  context,
-  connectorInstanceId,
-  declaredFields,
-  newFingerprint,
-  stream,
-}: {
-  context: SemanticBackfillContext;
-  connectorInstanceId: string;
-  declaredFields: readonly string[];
-  newFingerprint: string;
-  stream: string;
-}): Promise<{ canResume: boolean; needsRebuild: boolean }> {
-  const { connectorId, currentIdentity, currentMetric, currentModel, log, usePostgres, vectorIndex } = context;
-  const metaRow = usePostgres
-    ? await postgresGetSemanticMeta({ connectorInstanceId, stream })
-    : getOne(referenceQueries.searchSemanticMetaGetByStream, [connectorInstanceId, stream]);
-  const progressRow = usePostgres
-    ? await postgresGetSemanticProgress({ connectorInstanceId, stream })
-    : getOne(referenceQueries.searchSemanticProgressGetByStream, [connectorInstanceId, stream]);
-  if (!metaRow && !progressRow) {
-    const canonical = usePostgres
-      ? await postgresSemanticRecordsPage({
-          connectorInstanceId,
-          stream,
-          lastId: 0,
-          limit: 1,
-        })
-      : getMany(referenceQueries.searchSemanticRecordsPageNonDeleted, [connectorInstanceId, stream, 0], { limit: 1 })
-          .rows;
-    if (canonical.length === 0) {
-      const actual = await semanticCandidatesPage(
-        {
-          connectorId,
-          connectorInstanceId,
-          stream,
-          declaredFields,
-          usePostgres,
-          vectorIndex,
-          frozenBackend: context.frozenBackend,
-          frozenBackendIdentity: currentModel,
-          generation: context.generation,
-          manifest: context.manifest,
-          physicalVecInventory: context.physicalVecInventory,
-          signal: context.signal,
-        },
-        null
+/**
+ * Bring one stream's index up to its newest record, and say so in the finished
+ * mark. semantic-index-position.ts says when a saved position may be trusted:
+ *
+ * - The finished mark is at the newest version: nothing is read.
+ * - It is lower: only the records that changed since are read.
+ * - A full pass did not end: it goes on where it was.
+ * - Otherwise a full pass begins. It reads every record, but embeds only the
+ *   texts whose entry is missing or has another text or model.
+ */
+async function updateSemanticIndexForStream(
+  scope: SemanticRepairScope,
+  identity: SemanticBackfillIdentity,
+  log: (message: string) => void,
+  progressJob: SemanticBackfillJob
+): Promise<SemanticBackfillJob> {
+  const { connectorId, connectorInstanceId, declaredFields, stream } = scope;
+  // Ends a pass for a replaced manifest here already, before it says that it is done.
+  await scope.pages.next();
+  const rows = await savedSemanticRows(scope);
+  if (await semanticStreamIsUnused(scope, rows)) return progressJob;
+  let through = await newestSemanticRecordVersion(scope);
+  const saved = resumableSemanticPass(rows, identity, semanticStorageKind(scope), through);
+  if (saved && !saved.full && saved.version === through) {
+    assertSemanticRepairBackend(scope);
+    return progressJob;
+  }
+  let run: SemanticRunScope;
+  if (saved) {
+    run = { ...scope, run: { identity, pass: saved } };
+  } else {
+    logSemanticPassBegin(scope, identity, rows.meta, log);
+    run = await beginSemanticPass(scope, identity);
+    // Read again: a reset from now on removes the row that this pass checks.
+    through = await newestSemanticRecordVersion(scope);
+  }
+  const afterVersion = run.run.pass.version;
+  const recordsTotal = scope.usePostgres
+    ? await postgresCountSemanticRecords({ afterVersion, connectorInstanceId, stream })
+    : Number(
+        getOne(referenceQueries.searchSemanticRecordsCountNonDeleted, [connectorInstanceId, stream, afterVersion])?.n || 0
       );
-      // No canonical or derived state for this instance/stream. Preserve the
-      // existing no-op behavior instead of manufacturing empty completion meta.
-      // A vec0-only orphan has no sidecar, so it is not in `actual`; consult
-      // the one-time physical inventory before certifying that no-op.
-      if (actual.length === 0) {
-        const emptyScope: SemanticRepairScope = {
-          connectorId,
-          connectorInstanceId,
-          declaredFields,
-          stream,
-          usePostgres,
-          vectorIndex,
-          frozenBackend: context.frozenBackend,
-          frozenBackendIdentity: currentModel,
-          generation: context.generation,
-          manifest: context.manifest,
-          physicalVecInventory: context.physicalVecInventory,
-          signal: context.signal,
-        };
-        if (!(await hasUntrustedSemanticScopeKey(emptyScope)) && (await physicalVecInventoryIsInSync(emptyScope)))
-          return { canResume: false, needsRebuild: false };
-      }
-    }
-  }
-  const progressMatches = semanticIdentityMatches(progressRow as SemanticDbRow | null, currentIdentity);
-  const fingerprintChanged = !metaRow || metaRow.fields_fingerprint !== newFingerprint;
-  const backendChanged =
-    !metaRow ||
-    metaRow.model_id !== currentModel ||
-    Number(metaRow.dimensions) !== currentIdentity.dimensions ||
-    metaRow.distance_metric !== currentMetric;
-  let needsRebuild = fingerprintChanged || backendChanged || progressMatches;
-  let canResume = progressMatches;
-
-  if (needsRebuild) {
-    logSemanticBackfillDecision({
-      backendChanged,
-      canResume,
-      connectorId,
-      currentIdentity,
-      currentMetric,
-      currentModel,
-      fingerprintChanged,
-      log,
-      metaRow: metaRow as SemanticDbRow | null,
-      newFingerprint,
-      stream,
-    });
-  } else {
-    // Startup alone can use an unchanged prior proof. Keep BIGINT inputs
-    // decimal strings; a rounded record version is not evidence.
-    const proof = context.useStartupProof && usePostgres && !progressRow
-      ? await postgresReadSemanticStartupProof(connectorInstanceId, stream)
-      : null;
-    const proofMatchesIdentity =
-      proof !== null &&
-      proof.fieldsFingerprint === newFingerprint &&
-      proof.modelId === currentModel &&
-      proof.dimensions === currentIdentity.dimensions &&
-      proof.distanceMetric === currentMetric;
-    if (proofMatchesIdentity && !proof.needsFullCheck &&
-        proof.verifiedVersion === proof.version && proof.verifiedDirtyRevision === proof.dirtyRevision) {
-      await assertSemanticBackfillManifestCurrent(connectorId, context.manifest);
-      assertCurrentStorageGeneration(context.generation);
-      assertSemanticBackfillNotAborted({ signal: context.signal });
-      return { canResume: false, needsRebuild: false };
-    }
-    const inSync = await semanticBackfillIndexIsInSync({
-      connectorId,
-      connectorInstanceId,
-      declaredFields,
-      stream,
-      usePostgres,
-      vectorIndex,
-      frozenBackend: context.frozenBackend,
-      frozenBackendIdentity: currentModel,
-      generation: context.generation,
-      manifest: context.manifest,
-      physicalVecInventory: context.physicalVecInventory,
-      signal: context.signal,
-    });
-    if (inSync) {
-      const scope: SemanticRepairScope = {
-        connectorId,
-        connectorInstanceId,
-        stream,
-        declaredFields,
-        usePostgres,
-        vectorIndex,
-        frozenBackend: context.frozenBackend,
-        frozenBackendIdentity: currentModel,
-        generation: context.generation,
-        manifest: context.manifest,
-        physicalVecInventory: context.physicalVecInventory,
-        signal: context.signal,
-      };
-      await semanticRepairPhase("after-verification", scope);
-      await assertSemanticBackfillManifestCurrent(connectorId, context.manifest);
-      assertSemanticRepairBackend(scope);
-      if (proofMatchesIdentity) {
-        await withConnectorInstanceWrite(connectorInstanceId, () => withPostgresBulkTransaction(
-          async (client) => {
-            await assertConnectorManifestStreamSubsetWithClient(client, connectorId, context.manifest);
-            assertSemanticRepairBackend(scope);
-            await postgresPublishSemanticStartupProof(client, connectorInstanceId, stream, proof);
-          },
-          { lockConnectorInstanceId: connectorInstanceId }
-        ), undefined, { purpose: "other" });
-      }
-    }
-    needsRebuild = !inSync;
-    if (needsRebuild) {
-      canResume = false;
-      log(`[PDPP] Semantic index drift for ${connectorId} stream='${stream}' — rebuilding`);
-    } else if (progressRow) {
-      assertCurrentStorageGeneration(context.generation);
-      if (usePostgres) {
-        await postgresDeleteSemanticProgress({ connectorInstanceId, stream });
-      } else {
-        deleteBackfillProgress({ connectorId, connectorInstanceId, stream });
-      }
-    }
-  }
-  return { canResume, needsRebuild };
-}
-
-async function rebuildSemanticBackfillInstance({
-  context,
-  connectorInstanceId,
-  declaredFields,
-  newFingerprint,
-  progressJob,
-  canResume,
-  stream,
-}: {
-  context: SemanticBackfillContext;
-  connectorInstanceId: string;
-  declaredFields: readonly string[];
-  newFingerprint: string;
-  progressJob: SemanticBackfillJob;
-  canResume: boolean;
-  stream: string;
-}): Promise<SemanticBackfillJob> {
-  const { connectorId, currentIdentity, currentMetric, currentModel, log, usePostgres } = context;
-  await semanticRepairPhase("before-progress-upsert", { connectorInstanceId, stream });
-  assertCurrentStorageGeneration(context.generation);
-  if (usePostgres) {
-    await postgresUpsertSemanticProgress({
-      connectorId,
-      connectorInstanceId,
-      ...currentIdentity,
-      stream,
-    });
-  } else {
-    upsertBackfillProgress({
-      connectorId,
-      connectorInstanceId,
-      stream,
-      ...currentIdentity,
-    });
-  }
-  const recordsToScan = usePostgres
-    ? await postgresCountSemanticRecords({ connectorInstanceId, stream })
-    : Number(getOne(referenceQueries.searchSemanticRecordsCountNonDeleted, [connectorInstanceId, stream])?.n || 0);
-  const rebuildingJob = updateBackfillJob(progressJob, {
+  const job = updateBackfillJob(progressJob, {
     indexedVectors: 0,
     phase: "rebuilding",
     recordsScanned: 0,
-    recordsTotal: recordsToScan,
+    recordsTotal,
     stream,
   });
-  log(
-    `[PDPP] Semantic index rebuild starting for ${connectorId} stream='${stream}' ` +
-      `(records=${recordsToScan}, fields=${declaredFields.length}, mode=${canResume ? "resume" : "fresh"})`
-  );
-  const indexed = await rebuildSemanticIndexForStream({
-    connectorId,
-    connectorInstanceId,
-    declaredFields,
-    progressJob: rebuildingJob,
-    recordsToScan,
-    stream,
-    manifest: context.manifest,
-    frozenBackend: context.frozenBackend,
-    frozenBackendIdentity: currentModel,
-    generation: context.generation,
-    physicalVecInventory: context.physicalVecInventory,
-    signal: context.signal,
-  });
-  const scope: SemanticRepairScope = {
-    connectorId,
-    connectorInstanceId,
-    stream,
-    declaredFields,
-    usePostgres,
-    vectorIndex: context.vectorIndex,
-    manifest: context.manifest,
-    frozenBackend: context.frozenBackend,
-    frozenBackendIdentity: currentModel,
-    generation: context.generation,
-    physicalVecInventory: context.physicalVecInventory,
-    signal: context.signal,
-  };
-  if (!(await semanticBackfillIndexIsInSync(scope))) {
+  const { full } = run.run.pass;
+  if (full) {
+    log(
+      `[PDPP] Semantic index rebuild starting for ${connectorId} stream='${stream}' ` +
+        `(records=${recordsTotal}, fields=${declaredFields.length}, mode=${saved ? "resume" : "fresh"})`
+    );
+  }
+  const indexed = await indexChangedSemanticRecords(run, through, recordsTotal, job);
+  if (!full) return job;
+  await pruneSemanticIndexCandidates(run);
+  await prunePhysicalVecInventory(run);
+  // The removal cannot read these entries, so it cannot say that all is right.
+  if ((await hasUntrustedSemanticScopeKey(run)) || hasUntrustedPhysicalVecRow(run)) {
     throw new Error("semantic index did not converge; current dirty generation retained");
   }
-  await semanticRepairPhase("after-verification", scope);
-  await assertSemanticBackfillManifestCurrent(connectorId, context.manifest);
-  assertSemanticRepairBackend(scope);
-  await withConnectorInstanceWrite(connectorInstanceId, async () => {
-    if (usePostgres) {
-      await withPostgresBulkTransaction(
-        async (client) => {
-          await assertConnectorManifestStreamSubsetWithClient(client, connectorId, context.manifest);
-          assertSemanticRepairBackend(scope);
-          await postgresUpsertSemanticMetaWithClient(client, {
-            connectorId,
-            connectorInstanceId,
-            dimensions: currentIdentity.dimensions,
-            distanceMetric: currentMetric,
-            fieldsFingerprint: newFingerprint,
-            modelId: currentModel,
-            stream,
-          });
-          await client.query(
-            "DELETE FROM semantic_search_backfill_progress WHERE connector_instance_id = $1 AND stream = $2",
-            [connectorInstanceId, stream]
-          );
-          assertSemanticRepairBackend(scope);
-        },
-        { lockConnectorInstanceId: connectorInstanceId }
-      );
-    } else {
-      transaction(() => {
-        assertConnectorManifestStreamSubsetSync(connectorId, context.manifest);
-        assertSemanticRepairBackend(scope);
-        exec(referenceQueries.searchSemanticMetaUpsert, [
-          connectorInstanceId,
-          connectorId,
-          stream,
-          newFingerprint,
-          currentModel,
-          currentIdentity.dimensions,
-          currentMetric,
-          new Date().toISOString(),
-        ]);
-        deleteBackfillProgress({ connectorId, connectorInstanceId, stream });
-      });
-    }
-  }, undefined, { purpose: "other" });
+  await semanticRepairPhase("after-verification", run);
+  await finishSemanticPass(run);
   log(
     `[PDPP] Semantic index rebuild completed for ${connectorId} stream='${stream}' ` +
-      `(records=${recordsToScan}, indexed=${indexed})`
+      `(records=${recordsTotal}, indexed=${indexed})`
   );
-  return rebuildingJob;
+  return job;
 }
 
 async function deleteSemanticNonParticipatingStream({
@@ -4154,12 +4262,13 @@ async function deleteSemanticNonParticipatingStream({
       frozenBackend: context.frozenBackend,
       frozenBackendIdentity: context.currentModel,
       generation: context.generation,
+      pages: context.pages,
       physicalVecInventory: context.physicalVecInventory,
       signal: context.signal,
     };
     await pruneSemanticIndexCandidates(scope);
     await prunePhysicalVecInventory(scope);
-    if (!(await semanticBackfillIndexIsInSync(scope)))
+    if (!(await semanticStreamHasNoEntries(scope)))
       throw new Error("semantic index did not converge; dirty retained");
     await withConnectorInstanceWrite(connectorInstanceId, async () => {
       if (usePostgres) {
@@ -4222,7 +4331,7 @@ async function backfillSemanticManifestStream({
     }
     return progressJob;
   }
-  let currentProgressJob = updateBackfillJob(progressJob, {
+  const currentProgressJob = updateBackfillJob(progressJob, {
     indexedVectors: 0,
     manifestStreamsChecked: Math.min(progressJob.manifestStreamsChecked + 1, progressJob.manifestStreamsTotal),
     phase: "checking",
@@ -4230,48 +4339,35 @@ async function backfillSemanticManifestStream({
     recordsTotal: null,
     stream,
   });
-  const newFingerprint = fingerprintSearchFields(declaredFields);
-  const connectorInstanceIds = [fencedConnectorInstanceId];
-  await runSequential(
-    connectorInstanceIds.filter((id) => id === fencedConnectorInstanceId),
-    async (connectorInstanceId) => {
-      const { canResume, needsRebuild } = await inspectSemanticBackfillInstance({
-        connectorInstanceId,
-        context,
-        declaredFields,
-        newFingerprint,
-        stream,
-      });
-      if (needsRebuild) {
-        currentProgressJob = await rebuildSemanticBackfillInstance({
-          canResume,
-          connectorInstanceId,
-          context,
-          declaredFields,
-          newFingerprint,
-          progressJob: currentProgressJob,
-          stream,
-        });
-      }
-    }
+  return await updateSemanticIndexForStream(
+    {
+      connectorId,
+      connectorInstanceId: fencedConnectorInstanceId,
+      stream,
+      declaredFields,
+      usePostgres: context.usePostgres,
+      vectorIndex: context.vectorIndex,
+      frozenBackend: context.frozenBackend,
+      frozenBackendIdentity: context.currentModel,
+      generation: context.generation,
+      manifest: context.manifest,
+      pages: context.pages,
+      physicalVecInventory: context.physicalVecInventory,
+      signal: context.signal,
+    },
+    context.currentIdentity,
+    log,
+    currentProgressJob
   );
-  return currentProgressJob;
 }
 
 /**
  * Drift-detect + rebuild the semantic index for every participating stream
  * of a manifest. Parallel to lexicalIndexBackfillForManifest.
  *
- * Drift signals:
- *   1. fields_fingerprint mismatch (authoritative). Catches same-cardinality
- *      swaps like ['title'] → ['selftext'].
- *   2. model_id / dimensions / distance_metric mismatch (backend identity).
- *      Any change invalidates every row — the stored vectors were produced
- *      by a different model.
- *   3. Row-count guard for streams whose fingerprint already matches.
- *      A zero index is rebuilt only when records actually contain non-empty
- *      declared text; non-zero in-band counts are left alone to avoid
- *      destructive full-stream rebuilds from benign count skew.
+ * Catching up is positional, like the word index: updateSemanticIndexForStream
+ * says what each stream reads, and semantic-index-position.ts when a saved
+ * position holds. Row counts are not evidence.
  *
  * Streams that previously participated but no longer declare semantic_fields
  * have their stale index rows + meta dropped. Same pattern as lexical.
@@ -4287,7 +4383,7 @@ export async function semanticIndexBackfillForManifest({
   },
   signal = null,
   orphanStreamCleanup = true,
-  useStartupProof = false,
+  removedStream = null,
   generation = currentStorageGeneration(),
 }: SemanticBackfillOptions = {}): Promise<void> {
   if (!(manifest?.connector_id && Array.isArray(manifest?.streams))) {
@@ -4301,7 +4397,7 @@ export async function semanticIndexBackfillForManifest({
   const connectorInstanceIds = await resolveSemanticBackfillConnectorInstanceIds({ connectorId, manifest });
   await runSequential(connectorInstanceIds, async (connectorInstanceId) => {
     // No connector-instance writer-admission fence around the whole
-    // per-instance backfill: see rebuildSemanticIndexForStream below for
+    // per-instance backfill: see semanticRepairWrite for
     // where the fence now lives (one bounded page write at a time, never
     // O(the whole rebuild's scan+embed duration)). Embedding calls
     // (embedDocumentWithAdmission) are already bounded by their OWN
@@ -4313,8 +4409,8 @@ export async function semanticIndexBackfillForManifest({
       log,
       manifest,
       orphanStreamCleanup,
+      removedStream,
       signal,
-      useStartupProof,
     });
   });
 }
@@ -4329,12 +4425,12 @@ async function backfillSemanticIndexForConnectorInstance({
   fencedConnectorInstanceId,
   generation,
   orphanStreamCleanup,
-  useStartupProof,
+  removedStream,
 }: {
   manifest: SemanticBackfillManifest;
   generation: number;
   orphanStreamCleanup: boolean;
-  useStartupProof: boolean;
+  removedStream: string | null;
   log: (message: string) => void;
   signal: AbortSignal | null;
   fencedConnectorInstanceId: string;
@@ -4383,40 +4479,45 @@ async function backfillSemanticIndexForConnectorInstance({
     const currentMetric = activeBackend.distanceMetric();
 
     const visitedStreams = new Set<string>();
+    const rebuildOf = (connectorInstanceId: string, stream: string, target: unknown) => ({
+      stream: JSON.stringify([connectorInstanceId, stream]),
+      target: JSON.stringify([generation, currentModel, target]),
+    });
 
-    await runSequential(manifest.streams, async (mStream) => {
+    await runSequential(removedStream === null ? manifest.streams : [], async (mStream) => {
       assertSemanticBackfillNotAborted({ signal });
       const stream = mStream?.name;
       if (typeof stream !== "string" || stream.length === 0) {
         return;
       }
       visitedStreams.add(stream);
-      progressJob = await backfillSemanticManifestStream({
-        context: {
-          frozenBackend: activeBackend,
-          generation,
-          connectorId,
-          currentIdentity: {
-            dimensions: currentDims,
-            distanceMetric: currentMetric,
-            fieldsFingerprint: fingerprintSearchFields(mStream.query?.search?.semantic_fields ?? []),
-            modelId: currentModel,
+      progressJob = await meaningPages.run(rebuildOf(fencedConnectorInstanceId, stream, mStream), signal, (pages) =>
+        backfillSemanticManifestStream({
+          context: {
+            frozenBackend: activeBackend,
+            generation,
+            connectorId,
+            currentIdentity: {
+              dimensions: currentDims,
+              distanceMetric: currentMetric,
+              fieldsFingerprint: fingerprintSearchFields(mStream.query?.search?.semantic_fields ?? []),
+              modelId: currentModel,
+            },
+            currentModel,
+            index,
+            log,
+            manifest,
+            pages: pagesWhileManifestCurrent(pages, connectorId, manifest),
+            physicalVecInventory,
+            signal,
+            usePostgres,
+            vectorIndex,
           },
-          currentMetric,
-          currentModel,
-          index,
-          log,
-          manifest,
-          physicalVecInventory,
-          signal,
-          usePostgres,
-          useStartupProof,
-          vectorIndex,
-        },
-        fencedConnectorInstanceId,
-        mStream,
-        progressJob,
-      });
+          fencedConnectorInstanceId,
+          mStream,
+          progressJob,
+        })
+      );
     });
     progressJob = updateBackfillJob(progressJob, {
       indexedVectors: 0,
@@ -4433,7 +4534,9 @@ async function backfillSemanticIndexForConnectorInstance({
       // and the stream count per connector is bounded by the manifest, well
       // below the @max_rows=1024 declared on each artifact.
       const orphanStreams = new Set<string>();
-      if (usePostgres) {
+      if (removedStream !== null) {
+        orphanStreams.add(removedStream);
+      } else if (usePostgres) {
         for (const stream of await postgresListSemanticStreamsForConnector({
           connectorId,
         })) {
@@ -4463,33 +4566,30 @@ async function backfillSemanticIndexForConnectorInstance({
           `[PDPP] Semantic index: stream='${orphanStream}' connector='${connectorId}' ` +
             "no longer in manifest — dropping stale index + meta/progress"
         );
-        const connectorInstanceIds = usePostgres
-          ? await postgresListSemanticConnectorInstanceIds({
-              connectorId,
-              stream: orphanStream,
-            })
-          : listSemanticConnectorInstanceIds({
-              connectorId,
-              stream: orphanStream,
-            });
+        const listed = usePostgres ? postgresListSemanticConnectorInstanceIds : listSemanticConnectorInstanceIds;
+        const connectorInstanceIds =
+          removedStream === null ? await listed({ connectorId, stream: orphanStream }) : [fencedConnectorInstanceId];
         await runSequential(
           connectorInstanceIds.filter((id) => id === fencedConnectorInstanceId),
           // Fenced ONLY for this bounded per-stream cleanup delete, not for
           // the orphan-discovery reads above.
           (connectorInstanceId) =>
-            pruneRemovedSemanticStream({
-              connectorId,
-              connectorInstanceId,
-              frozenBackend: activeBackend,
-              frozenBackendIdentity: currentModel,
-              generation,
-              manifest,
-              stream: orphanStream,
-              usePostgres,
-              vectorIndex,
-              physicalVecInventory,
-              signal,
-            })
+            meaningPages.run(rebuildOf(connectorInstanceId, orphanStream, null), signal, (pages) =>
+              pruneRemovedSemanticStream({
+                connectorId,
+                connectorInstanceId,
+                frozenBackend: activeBackend,
+                frozenBackendIdentity: currentModel,
+                generation,
+                manifest,
+                pages,
+                stream: orphanStream,
+                usePostgres,
+                vectorIndex,
+                physicalVecInventory,
+                signal,
+              })
+            )
         );
       });
     }
@@ -4697,12 +4797,13 @@ export function parseSemanticSearchParams(
 
 /**
  * Build a per-connector plan: for each participating stream in the manifest
- * that is in the grant and has at least one (declared semantic_fields ∩
- * grant projection) field, include an entry with the scope_keys.
+ * that declares semantic_fields, is in the grant and has at least one granted
+ * field among those, include an entry with the scope_keys. The manifest comes
+ * with the list of `withSearchableSemanticFields` for its connection.
  *
  * Field gating happens HERE — before any embedding or index call. There is
- * no code path that asks the index about an unauthorized or undeclared
- * field. This is the structural realization of the spec's "no embed
+ * no code path that asks the index about a field outside the grant or that
+ * list. This is the structural realization of the spec's "no embed
  * everything, filter later" rule.
  */
 function compileSingleStreamSearchFilter({
@@ -4893,7 +4994,7 @@ function buildSemanticPlanEntryForGrant({
   }
   const grantedFields =
     Array.isArray(streamGrant.fields) && streamGrant.fields.length > 0 ? new Set(streamGrant.fields) : null;
-  const searchable = grantedFields ? declared.filter((f) => grantedFields.has(f)) : declared.slice();
+  const searchable = declared.filter((f) => !grantedFields || grantedFields.has(f));
   if (searchable.length === 0) {
     return null;
   }
@@ -5066,6 +5167,15 @@ export async function runSemanticSearch({
     ownerSubjectId = typeof getOwnerSubjectId === "function" ? getOwnerSubjectId() : OWNER_AUTH_DEFAULT_SUBJECT_ID;
   }
 
+  // Read once for all connections of this search, when they are resolved.
+  let scopeKeys: readonly SemanticScopeKeyRow[] = [];
+  const withSearchableFields = (manifest: SemanticSearchManifest, connectorInstanceId: string) => ({
+    ...manifest,
+    streams: (manifest.streams ?? []).map((stream) =>
+      withSearchableSemanticFields(stream, scopeKeys, [connectorInstanceId])
+    ),
+  });
+
   // Native dependencies wire the operation against the existing embedding
   // pipeline, vector index, snapshot tables, and records-table snippet
   // hydration. The operation owns the public-contract slice; these helpers
@@ -5109,20 +5219,19 @@ export async function runSemanticSearch({
         perConnectorPlans: args.perConnectorPlans as SemanticConnectorPlan[],
         subjectId: actor.subject_id,
       }),
-    formatRecordUrl: ({ stream, recordKey, connectorId, isOwner: ownerActor }) => {
-      const recordPath = `/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordKey)}`;
-      return ownerActor ? `${recordPath}?connector_id=${encodeURIComponent(connectorId)}` : recordPath;
-    },
+    formatRecordUrl: searchRecordUrl,
     getAdvertisement: () => advertisement,
     getCurrentBackendIdentity: () => hashBackendIdentity(backend),
     hydrateResult: ({ hit }) =>
       hydrateSemanticSearchResult({ hit: hit as SearchSemanticSnapshotResult & { topField: string } }),
     listOwnerVisibleBindings: async () => {
       const connectorIds = await resolveOwnerVisibleConnectorIds();
-      return await listActiveOwnerBindingsForConnectors({
+      const bindings = await listReadableOwnerBindingsForConnectors({
         connectorIds,
         ownerSubjectId,
       });
+      scopeKeys = await listSearchableScopeKeys(bindings.map((binding) => binding.connectorInstanceId));
+      return bindings;
     },
     listOwnerVisibleConnectorIds: () => resolveOwnerVisibleConnectorIds(),
     loadSnapshot: (snapshotId, query, authority) => loadSemanticSnapshot(snapshotId, query, authority),
@@ -5156,10 +5265,11 @@ export async function runSemanticSearch({
         ownerSubjectId: ownerSubjectIdForGrant,
         requestConnectionId: connectionId,
       });
+      scopeKeys = await listSearchableScopeKeys(bindings.map((binding) => binding.connectorInstanceId));
       return bindings.map((b) => ({
         connectorInstanceId: b.connectorInstanceId,
         manifest: {
-          ...baseManifest,
+          ...withSearchableFields(baseManifest, b.connectorInstanceId),
           storage_binding: {
             ...(baseManifest.storage_binding || {}),
             connector_id: b.connectorId || connectorId || undefined,
@@ -5187,11 +5297,13 @@ export async function runSemanticSearch({
         const resolved = await resolveOwnerManifestFromScope(pinnedScope);
         const manifest = resolved.manifest as unknown as SemanticSearchManifest | null;
         if (manifest) {
+          const connectorInstanceId =
+            resolved.storageBinding?.connector_instance_id ?? binding.connectorInstanceId;
           return {
-            ...manifest,
+            ...withSearchableFields(manifest, connectorInstanceId),
             storage_binding: {
               ...(manifest.storage_binding || {}),
-              connector_instance_id: resolved.storageBinding?.connector_instance_id ?? binding.connectorInstanceId,
+              connector_instance_id: connectorInstanceId,
             },
           };
         }
@@ -5215,6 +5327,7 @@ export async function runSemanticSearch({
   };
 
   let result: Awaited<ReturnType<typeof executeSearchSemantic>>;
+  const searchEnded = searchStarted();
   try {
     result = await executeSearchSemantic({ actor, query: req.query }, dependencies);
   } catch (err) {
@@ -5230,6 +5343,8 @@ export async function runSemanticSearch({
       throw translated;
     }
     throw err;
+  } finally {
+    searchEnded();
   }
 
   return {

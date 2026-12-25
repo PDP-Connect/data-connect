@@ -40,10 +40,10 @@ const CONFORMANCE = `${REPO}/tree/main/docs/pdpp-core-evidence`;
 /** The pages of the app the site shows, from the practice scene for Sam (apps/site/notes/shots.md). */
 const APP_VIEWS = [
   {
-    alt: "DataConnect’s Today page: new records from Sam’s services in one list, beside the apps allowed to read them.",
-    body: "What is new from every service since yesterday, beside the apps you have allowed to read it.",
+    alt: "DataConnect’s Home page: new records from Sam’s services in one list, beside the apps allowed to read them.",
+    body: "The latest from every service since yesterday, beside the apps you have allowed to read it.",
     key: "today",
-    title: "Today",
+    title: "What is new",
   },
   {
     alt: "DataConnect’s Explore page: Sam’s day on one timeline: a group message, a game, two emails, a ChatGPT chat and two purchases from today, then a film, a message and an email from yesterday, with a search box and the list of nine services beside it.",

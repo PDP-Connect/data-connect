@@ -6,8 +6,6 @@
     "lib/controller-boot.ts#server/postgres-storage.ts:withPostgresTransaction": 1,
     "lib/history-query.ts#server/db.ts:getDb": 1,
     "lib/history-query.ts#server/postgres-storage.ts:postgresQuery": 1,
-    "lib/orphaned-record-check.ts#server/db.ts:getDb": 1,
-    "lib/orphaned-record-check.ts#server/postgres-storage.ts:postgresQuery": 1,
     "lib/postgres-spine.ts#server/postgres-storage.ts:postgresQuery": 1,
     "lib/postgres-spine.ts#server/postgres-storage.ts:postgresQueryWithoutJit": 1,
     "lib/postgres-spine.ts#server/postgres-storage.ts:withPostgresTransaction": 1,

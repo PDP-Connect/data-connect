@@ -487,7 +487,7 @@ test("honesty-copy: the raw error for sibling warnings is preserved as server-si
 });
 
 // message-order-2.md: the shared row now opens the record on every screen.
-test("Explore rows use Today's relative time and amount presentation", async () => {
+test("Explore rows use Home's relative time and amount presentation", async () => {
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
   assert.ok(row.includes("recordTimeValue(entry)"));
   assert.ok(row.includes("formatReadRelativeTime(displayTime, { language, now, zone })"));

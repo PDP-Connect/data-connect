@@ -20,12 +20,14 @@ import {
   resolveCanonicalConnectorInstanceId,
 } from "./connector-instance-canonicalization.ts";
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
-import { systemScope } from "./person-scope.ts";
+import { type PersonScope, requirePersonScope, systemScope } from "./person-scope.ts";
 import { installHasSeveralPeople } from "./stores/people-store.ts";
 import {
+  type ConnectorInstance,
   connectionHasStoredRecords,
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
+  isReadableConnection,
 } from "./stores/connector-instance-store.ts";
 
 interface ActiveBinding {
@@ -284,6 +286,26 @@ export async function listActiveBindingsForGrant({
 }
 
 /**
+ * Of one owner's connections, those of these connectors whose saved records can
+ * be read, paused and disconnected ones too (`isReadableConnection`).
+ * For the owner's own records only: what can be synced, controlled or granted
+ * anew is `listActiveBindingsForGrant`.
+ */
+export function readableConnections(
+  ownedConnections: readonly ConnectorInstance[],
+  connectorIds: readonly string[]
+): ConnectorInstance[] {
+  return ownedConnections.filter(
+    (connection) => connectorIds.includes(connection.connectorId) && isReadableConnection(connection)
+  );
+}
+
+/** `readableConnections` of one connector, for a person. */
+export async function listReadableConnections(person: PersonScope, connectorId: string): Promise<ConnectorInstance[]> {
+  return readableConnections(await getStore().listByOwner(requirePersonScope(person).personId), [connectorId]);
+}
+
+/**
  * Resolve the set of bindings to read across for a grant-authorized public
  * read.
  *
@@ -400,7 +422,7 @@ export async function resolveFanInBindings({
 }
 
 /**
- * Enumerate every active owner-visible binding for a list of connectors.
+ * Enumerate every readable owner binding for a list of connectors.
  *
  * Used by the search fan-in path so owner-mode search fans across each
  * connector's bindings (e.g. two Gmail accounts) rather than picking a
@@ -408,7 +430,7 @@ export async function resolveFanInBindings({
  * with placeholder display names suppressed (consistent with
  * `projectBindingForWire`).
  */
-export async function listActiveOwnerBindingsForConnectors({
+export async function listReadableOwnerBindingsForConnectors({
   ownerSubjectId,
   connectorIds,
 }: {
@@ -418,23 +440,13 @@ export async function listActiveOwnerBindingsForConnectors({
   if (!(ownerSubjectId && Array.isArray(connectorIds)) || connectorIds.length === 0) {
     return [];
   }
-  const lists = await Promise.all(
-    connectorIds.map((connectorId) => listActiveBindingsForGrant({ connectorId, ownerSubjectId }))
-  );
+  const readable = readableConnections(await getStore().listByOwner(ownerSubjectId), connectorIds);
   const out: Array<{ connectorId: string; connectorInstanceId: string; displayName?: string }> = [];
-  for (let i = 0; i < connectorIds.length; i += 1) {
-    const connectorId = connectorIds[i];
-    if (!connectorId) {
-      continue;
-    }
-    for (const row of lists[i] || []) {
-      const projected = projectBindingForWire({
-        connectorId: row.connectorId || connectorId,
-        connectorInstanceId: row.connectorInstanceId,
-        displayName: row.displayName,
-      });
+  for (const connectorId of connectorIds) {
+    for (const row of readable.filter((binding) => binding.connectorId === connectorId)) {
+      const projected = projectBindingForWire(row);
       const entry: { connectorId: string; connectorInstanceId: string; displayName?: string } = {
-        connectorId: row.connectorId || connectorId,
+        connectorId,
         connectorInstanceId: row.connectorInstanceId,
       };
       if (projected?.display_name) {
@@ -498,8 +510,7 @@ export async function listGrantedConnectionsForStream({
         ...(identity.displayName ? { display_name: identity.displayName } : {}),
       }));
   }
-  const active = await listActiveBindingsForGrant({ connectorId, ownerSubjectId });
-  return active
+  return readableConnections(await getStore().listByOwner(ownerSubjectId), [connectorId])
     .map((row) =>
       projectBindingForWire({
         connectorId: row.connectorId,

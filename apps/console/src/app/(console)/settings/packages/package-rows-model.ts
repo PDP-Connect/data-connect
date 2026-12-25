@@ -141,7 +141,7 @@ export const packagesCopy = {
   heading: "Data source updates",
   readFailed: "Couldn’t check for data source updates.",
   retryUpdate: "Retry update",
-  serverChecks: "Server checks",
+  troubleshooting: "Troubleshooting",
   uninstallConsequence: "Uninstalling keeps your records, and you’ll need to reinstall before you can sync again.",
   uninstallConfirm: (service: string) => `Uninstall ${service} from DataConnect?`,
   uninstallFailed: (service: string) => `Couldn’t uninstall ${service}.`,

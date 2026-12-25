@@ -244,10 +244,12 @@ test("S-1: an empty configured password still reaches setup", async () => {
   });
 });
 
-test("S-1: an explicit configured password skips setup", async () => {
+test("S-1: an explicit configured password sends the setup page to sign-in", async () => {
   await withHostedEnv(async () => {
     await withServer({ ownerAuthPassword: "explicit-operator-password" }, async ({ asUrl }) => {
-      assert.equal((await fetch(`${asUrl}/setup`)).status, 404, "configured env value skips the wizard");
+      const setup = await fetch(`${asUrl}/setup`, { redirect: "manual" });
+      assert.equal(setup.status, 302, "configured env value skips the wizard");
+      assert.equal(new URL(setup.headers.get("location") ?? "", asUrl).pathname, "/owner/login");
       assert.equal((await fetch(`${asUrl}/owner/login`)).status, 200, "owner login remains available");
     });
   });

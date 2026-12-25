@@ -291,6 +291,70 @@ test("one owner instance whose source cannot be resolved is left out and reporte
   }
 });
 
+test("connections of one connector share one read of its source, and the next answer reads it again", async () => {
+  const { PairwiseAsIdentityContextSlot } = await import("../server/pairwise-as-context.ts");
+  initDb(":memory:");
+  try {
+    const context = new PairwiseAsIdentityContextSlot();
+    await context.initializeFromStorage("https://as.example");
+    const read: string[] = [];
+    const failures: unknown[] = [];
+    const { sources: s } = sources({
+      context,
+      declaredSource: async (connectorId) => {
+        read.push(connectorId);
+        if (connectorId === "connector-bad") throw new Error("manifest unreadable");
+        return { declarationVersion: "v1", sourceId: "source-a" };
+      },
+      listOwnerInstances: async () =>
+        [["a", "a"], ["b", "a"], ["c", "bad"], ["d", "bad"]].map(([id, connector]) => ({
+          ...instance(String(id)),
+          connectorId: `connector-${connector}`,
+        })),
+    });
+    const producer = createPairwiseBindingProducer(s, { onAttachError: (_info, error) => void failures.push(error) });
+    for (const answers of [1, 2]) {
+      // biome-ignore lint/performance/noAwaitInLoops: the second answer comes after the first.
+      const attached = await producer.attach({ active: true, pdpp_token_kind: "owner", subject_id: "owner-a" });
+      const bindings = attached.pdpp_instance_bindings as Array<{ rs_instance: string }>;
+      assert.deepEqual(bindings.map((binding) => binding.rs_instance), ["cin_a", "cin_b"]);
+      assert.equal(failures.length, 2 * answers, "each connection of the unreadable connector is reported");
+      assert.deepEqual(read, Array.from({ length: answers }, () => ["connector-a", "connector-bad"]).flat());
+    }
+  } finally {
+    closeDb();
+  }
+});
+
+test("an owner token names paused and disconnected accounts, but no abandoned setup", async () => {
+  const { PairwiseAsIdentityContextSlot } = await import("../server/pairwise-as-context.ts");
+  initDb(":memory:");
+  try {
+    const context = new PairwiseAsIdentityContextSlot();
+    await context.initializeFromStorage("https://as.example");
+    const { sources: s } = sources({
+      context,
+      declaredSource: async () => ({ declarationVersion: "v1", sourceId: "source-a" }),
+      listOwnerInstances: async () => [
+        instance("active"),
+        { ...instance("paused"), status: "paused" },
+        { ...instance("disconnected"), sourceBinding: { kind: "account" }, status: "revoked" },
+        { ...instance("abandoned"), sourceBinding: { kind: "browser_enrollment_shell" }, status: "revoked" },
+        { ...instance("draft"), status: "draft" },
+      ],
+    });
+    const attached = await createPairwiseBindingProducer(s, {}).attach({
+      active: true,
+      pdpp_token_kind: "owner",
+      subject_id: "owner-a",
+    });
+    const bindings = attached.pdpp_instance_bindings as Array<{ rs_instance: string }>;
+    assert.deepEqual(bindings.map((binding) => binding.rs_instance).sort(), ["cin_active", "cin_disconnected", "cin_paused"]);
+  } finally {
+    closeDb();
+  }
+});
+
 test("the backfill is retried after each delay until a pass has no failures", async () => {
   const waited: number[] = [];
   const passes = [outcome(2), outcome(1), outcome(0)];

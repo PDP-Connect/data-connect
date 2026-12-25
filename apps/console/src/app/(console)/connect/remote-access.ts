@@ -16,6 +16,8 @@ export const SERVER_ADDRESS_UNCHECKED = "DataConnect could not check how this se
 export const LOCAL_APP_GUIDANCE = "Apps on this computer can connect now.";
 /** Under an app that runs on this computer when this server has no address from outside. */
 export const RUNS_ON_THIS_COMPUTER = "Runs on this computer, so it needs no remote access.";
+/** The same, under an app the page does not know. */
+export const IF_IT_RUNS_ON_THIS_COMPUTER = "If it runs on this computer, it needs no remote access.";
 export const awaitingCopyValue = (kind: "address" | "command", step: number) => `The ${kind} to paste appears here once step ${step} is done.`;
 
 export type AddressKind = "this-computer" | "private-network" | "public" | "unusable";

@@ -1457,6 +1457,79 @@ for (const effectType of ["DETAIL_GAP", "DETAIL_COVERAGE"] as const) {
   });
 }
 
+const COMPLETE_REPORT = {
+  considered: 2,
+  covered: 2,
+  hydrated_keys: [],
+  reference_only: true,
+  required_keys: [],
+  state_stream: "messages",
+  stream: "messages",
+  type: "DETAIL_COVERAGE",
+};
+
+async function runWithDetailCoverage(report: Record<string, unknown>) {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const fixture = await writeFixtureConnector({
+      script: `
+        process.stdout.write(JSON.stringify({ type: "RECORD", stream: "messages", key: "m-1",
+          data: { id: "m-1" }, emitted_at: "2026-12-24T00:00:00Z" }) + "\\n");
+        process.stdout.write(JSON.stringify(${JSON.stringify(report)}) + "\\n");
+        process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 1 }) + "\\n");
+      `,
+    });
+    const result = await runCollectorConnector({
+      baseUrl: harness.url,
+      connector: {
+        args: [fixture],
+        artifactDigest: `sha256:${"b".repeat(64)}`,
+        command: "node",
+        connector_id: "fixture-detail-report",
+        manifestFingerprint: "a".repeat(64),
+        ...RUN_COVERAGE_DECLARATION,
+        runCoverageVersion: 1,
+        runtime_requirements: { bindings: {} },
+        streams: ["messages"],
+      },
+      deviceId: "device-1",
+      deviceToken: "device-token",
+      executionRoot: TEST_EXECUTION_ROOT,
+      queuePath: await tempQueuePath(),
+      sourceInstanceId: "src-detail-report",
+    });
+    return { result, terminalFacts: harness.terminalCommits[0]?.terminal_facts };
+  } finally {
+    await harness.close();
+  }
+}
+
+// Claude Code and Codex send this report since December 2026, once for each stream they read completely.
+test("runCollectorConnector continues after a DETAIL_COVERAGE report with nothing missing", async () => {
+  const { result, terminalFacts } = await runWithDetailCoverage(COMPLETE_REPORT);
+  assert.equal(result.done?.status, "succeeded");
+  assert.equal(result.recordsQueued, 1);
+  assert.deepEqual(terminalFacts, [], "the connector's own report is not proof of complete coverage");
+});
+
+for (const [what, change] of [
+  ["a gap", { gap_keys: ["a"], required_keys: ["a"], hydrated_keys: ["a"] }],
+  ["an unaccounted key", { required_keys: ["a"] }],
+  ["fewer items covered than weighed", { covered: 1 }],
+  ["no covered count", { covered: undefined }],
+] as const) {
+  test(`runCollectorConnector stops on a DETAIL_COVERAGE report with ${what}`, async () => {
+    await assert.rejects(runWithDetailCoverage({ ...COMPLETE_REPORT, ...change }), /unsupported DETAIL_COVERAGE/u);
+  });
+}
+
+test("runCollectorConnector stops on a DETAIL_COVERAGE report for a stream it did not request", async () => {
+  await assert.rejects(
+    runWithDetailCoverage({ ...COMPLETE_REPORT, stream: "files" }),
+    /outside its requested streams/u
+  );
+});
+
 for (const effectType of ["DETAIL_GAP", "DETAIL_COVERAGE"] as const) {
   test(`runCollectorConnector rejects a valid concrete ${effectType} before terminal coverage`, async () => {
     const harness = await startCollectorHarness({ priorState: {} });
@@ -2008,95 +2081,6 @@ test("runCollectorConnector auto-prunes over-retention succeeded rows after a cl
   } finally {
     await harness.close();
   }
-});
-
-test("a skipped capped backfill compacts only when its outbox qualifies", async (t) => {
-  const fetchFixture = t.mock.method(
-    globalThis,
-    "fetch",
-    (url: Parameters<typeof fetch>[0]) =>
-      new Promise<Response>((resolve) => {
-        assert.equal(String(url), "https://collector.invalid/_ref/device-exporters/fixture/heartbeat");
-        resolve(Response.json({ ok: true }));
-      })
-  );
-  const connectorId = "fixture-skip-compact";
-  const sourceInstanceId = "src-skip-compact";
-  async function checkCompaction(shouldCompact: boolean): Promise<void> {
-    const queuePath = await tempQueuePath();
-    const outbox = new LocalDeviceOutbox({ path: queuePath });
-    let pageCount: number;
-    let reclaimableBytes: number;
-    try {
-      const holder = "fixture";
-      for (let index = 0; index < 12; index += 1) {
-        const id = `batch-${index}`;
-        outbox.enqueue({ id, kind: "record_batch", payload: { blob: "x".repeat(48 * 1024) }, sourceInstanceId });
-        const [claim] = outbox.claimReady({ holder, leaseMs: 60_000, sourceInstanceId });
-        assert.ok(claim);
-        outbox.acknowledge({ holder, id, leaseEpoch: claim.lease_epoch });
-      }
-      outbox.pruneSent({ dryRun: false, keepCount: 0, sourceInstanceId });
-      outbox.enqueue({
-        id: "capped-gap",
-        kind: "gap",
-        payload: buildCollectorGapPayload(
-          {
-            connectorId,
-            details: "enqueued 10000 batches >= run batch limit 10000",
-            reason: "policy_budget",
-            retryable: true,
-            sourceInstanceId,
-          },
-          "2026-06-04T00:00:00.000Z"
-        ),
-        sourceInstanceId,
-      });
-      const [gap] = outbox.claimReady({ holder, leaseMs: 60_000, sourceInstanceId });
-      assert.ok(gap);
-      outbox.acknowledge({ holder, id: gap.id, leaseEpoch: gap.lease_epoch });
-      ({ pageCount, reclaimableBytes } = outbox.pageStats());
-      assert.ok(reclaimableBytes > 0, "the fixture contains reclaimable pages");
-    } finally {
-      outbox.close();
-    }
-
-    const result = await runCollectorConnector({
-      autoCompact: { minReclaimableBytes: reclaimableBytes + (shouldCompact ? 0 : 1) },
-      baseUrl: "https://collector.invalid",
-      connector: {
-        args: [],
-        command: "fixture-would-fail-if-started",
-        connector_id: connectorId,
-        protocol_capabilities: [],
-        runtime_requirements: { bindings: {} },
-        streams: ["messages"],
-      },
-      deviceId: "fixture",
-      deviceToken: "fixture-only",
-      executionRoot: TEST_EXECUTION_ROOT,
-      outboxPolicy: { maxEnqueuedBatchesPerRun: 10_000 },
-      queuePath,
-      sourceInstanceId,
-    });
-    assert.equal(result.skippedScanForBacklog, true);
-    const reopened = new LocalDeviceOutbox({ path: queuePath });
-    try {
-      const after = reopened.pageStats();
-      assert.equal(reopened.get("capped-gap")?.status, "succeeded");
-      if (shouldCompact) {
-        assert.ok(after.pageCount < pageCount, "the skip path returns freelist pages");
-      } else {
-        assert.equal(after.pageCount, pageCount, "an outbox below the threshold is not rebuilt");
-        assert.equal(after.reclaimableBytes, reclaimableBytes);
-      }
-    } finally {
-      reopened.close();
-    }
-  }
-  await checkCompaction(true);
-  await checkCompaction(false);
-  assert.equal(fetchFixture.mock.callCount(), 4, "only initial and terminal heartbeats");
 });
 
 test("runCollectorConnector reports the build-derived agent version on every heartbeat", async () => {
@@ -3371,8 +3355,11 @@ test("runCollectorConnector drains durable checkpoint work before reading prior 
     assert.equal(result.sentBatches, 1);
     assert.equal(result.outboxSummary.ready, 0);
     assert.equal(result.outboxSummary.leased, 0);
-    assert.equal(harness.stateOps[0]?.method, "PUT");
-    assert.equal(harness.stateOps[1]?.method, "GET");
+    // The first read only asks which server this is. The scan uses the second.
+    assert.deepEqual(
+      harness.stateOps.slice(0, 3).map((operation) => operation.method),
+      ["GET", "PUT", "GET"]
+    );
     assert.equal(harness.ingestedBatches[0]?.records?.[0]?.data?.prior_cursor, "m-checkpoint");
   } finally {
     await harness.close();
@@ -3485,7 +3472,7 @@ test("runCollectorConnector: restored server cursor is not advanced by an older 
     await t.test(
       "pending checkpoint must preserve recovery from S",
       {
-        todo: "known gap: after restoring server DB to S, a pending local checkpoint advances the cursor to T before GET and skips records lost by restore",
+        todo: "known gap: a server that names no storage epoch cannot be told from its restored self, so a pending local checkpoint advances the cursor to T and skips records lost by restore",
       },
       () =>
         assert.deepEqual(
@@ -4668,7 +4655,7 @@ test("runCollectorConnector caps one first-backfill scan without losing queued w
       verify.close();
     }
 
-    const skippedRetry = await runCollectorConnector({
+    const continued = await runCollectorConnector({
       baseUrl: harness.url,
       batchSize,
       connector: {
@@ -4687,9 +4674,13 @@ test("runCollectorConnector caps one first-backfill scan without losing queued w
       runId: "run-first-backfill-budget-same-policy",
       sourceInstanceId: "src-first-backfill-budget",
     });
-    assert.equal(skippedRetry.skippedScanForBacklog, true, "same-policy scan-budget retries must not replay work");
-    assert.equal(skippedRetry.enqueuedBatches, 0);
-    assert.equal(harness.ingestedBatches.length, maxEnqueuedBatchesPerRun);
+    assert.equal(continued.skippedScanForBacklog, false);
+    assert.equal(continued.scanBudgetExceeded, true);
+    assert.deepEqual(
+      harness.ingestedBatches.flatMap((batch) => (batch.records ?? []).map((record) => record.data?.id)),
+      ["m-0", "m-1", "m-2", "m-3", "m-4", "m-5", "m-6", "m-7"],
+      "a same-policy retry sends the next part and must not replay work"
+    );
 
     const largerBudgetRetry = await runCollectorConnector({
       baseUrl: harness.url,
@@ -5019,8 +5010,9 @@ test("runCollectorConnector persists complete-scan checkpoint across undrained b
     const pass2Events = harness.events.slice(eventsBeforePass2).map((event) => event.label);
     const pass2DataEvents = pass2Events.filter((event) => event !== "heartbeat");
     assert.deepEqual(
-      pass2DataEvents.slice(0, 5),
-      ["ingest:ok", "ingest:ok", "ingest:ok", "terminal:commit", "state:GET"],
+      pass2DataEvents.slice(0, 6),
+      // The first read only asks which server this is. The scan uses the second.
+      ["state:GET", "ingest:ok", "ingest:ok", "ingest:ok", "terminal:commit", "state:GET"],
       `expected pass 2 to drain records, then checkpoint, then read state; saw ${pass2Events.join(",")}`
     );
   } finally {
@@ -6158,13 +6150,14 @@ test("runCollectorConnector drains a prior pass's enqueued backlog before scanni
       "pass 2 server must observe exactly the pass-1 backlog batches"
     );
     // Critical ordering: the pre-scan drain must call ingest before the
-    // runner reads prior state for the new spawn. Equivalent: the first
-    // state GET of pass 2 must come after the backlog ingest calls.
+    // runner reads prior state for the new spawn. Equivalent: a state GET
+    // must follow the backlog ingest calls and the position they lead up to.
     const pass2Events = harness.events.slice(eventsBeforePass2).map((event) => event.label);
     const pass2DataEvents = pass2Events.filter((event) => event !== "heartbeat");
     assert.deepEqual(
-      pass2DataEvents.slice(0, 5),
-      ["ingest:ok", "ingest:ok", "ingest:ok", "terminal:commit", "state:GET"],
+      pass2DataEvents.slice(0, 6),
+      // The first read only asks which server this is. The scan uses the second.
+      ["state:GET", "ingest:ok", "ingest:ok", "ingest:ok", "terminal:commit", "state:GET"],
       `expected pass 2 to drain backlog and checkpoint before state read; saw ${pass2Events.join(",")}`
     );
     assert.deepEqual(pass2.priorState, { messages: "m-30" });
@@ -6875,6 +6868,51 @@ test("runCollectorConnector records a connector_child_failure gap when the child
     } finally {
       verify.close();
     }
+    // Records do wait here, so the check-in must not say that the run read nothing.
+    assert.equal(harness.heartbeats.at(-1)?.last_error, undefined);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a run that sent its records and then failed is not reported as having read nothing", async () => {
+  // Two starting check-ins, then the final one is refused: the records are already delivered.
+  const harness = await startCollectorHarness({ heartbeatStatuses: [200, 200, 503], priorState: {} });
+  try {
+    const fixture = await writeFixtureConnector({
+      script: `
+        process.stdout.write(JSON.stringify({
+          type: "RECORD",
+          stream: "messages",
+          key: "m-1",
+          data: { id: "m-1" },
+          emitted_at: new Date().toISOString(),
+        }) + "\\n");
+        process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 1 }) + "\\n");
+      `,
+    });
+    await assert.rejects(
+      runCollectorConnector({
+        baseUrl: harness.url,
+        connector: {
+          args: [fixture],
+          command: "node",
+          connector_id: "fixture-late-failure",
+          protocol_capabilities: [],
+          runtime_requirements: { bindings: {} },
+          streams: ["messages"],
+        },
+        deviceId: "device-1",
+        deviceToken: "device-token",
+        executionRoot: TEST_EXECUTION_ROOT,
+        queuePath: await tempQueuePath(),
+        sourceInstanceId: "src-1",
+      }),
+      /local device request failed: 503/u
+    );
+    assert.equal(harness.ingestedBatches.length, 1, "fixture: the record was delivered before the failure");
+    assert.equal(harness.heartbeats.length, 4, "fixture: a corrective check-in followed the refused one");
+    assert.equal(harness.heartbeats.at(-1)?.last_error, undefined);
   } finally {
     await harness.close();
   }
@@ -6977,6 +7015,13 @@ test("runCollectorConnector surfaces the connector's own terminal DONE error mes
     } finally {
       verify.close();
     }
+
+    // The one waiting row is that note, not a record. The check-in says so, and
+    // leaves the connector's own text, which can name the owner's files, here.
+    const lastHeartbeat = harness.heartbeats.at(-1);
+    assert.equal(lastHeartbeat?.status, "blocked");
+    assert.deepEqual(lastHeartbeat?.last_error, { kind: "run_ended_without_records" });
+    assert.doesNotMatch(JSON.stringify(harness.heartbeats), /CODEX_RULES_DIR|nonexistent/u);
   } finally {
     await harness.close();
   }

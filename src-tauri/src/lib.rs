@@ -274,6 +274,13 @@ pub fn run() {
                     }
                 }
             }
+            // A click on the Dock icon, or opening DataConnect again while it
+            // runs. A closed window is only hidden, so without this nothing
+            // would come back.
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { has_visible_windows: false, .. } => {
+                unified::focus_or_bootstrap(app.clone());
+            }
             tauri::RunEvent::Exit => {
                 #[cfg(desktop)]
                 unified::assert_stack_released_at_exit(app);

@@ -120,14 +120,14 @@ test("a failed refresh of the Home summary says it could not update, never that 
   assert.match(html, /Data sources/u, "the rest of Home stays");
 });
 
-test("Home reads deployment diagnostics once for empty Today, not for setup or incomplete needs", async () => {
+test("Home reads deployment diagnostics once when it is empty, not for setup or incomplete needs", async () => {
   diagnosticsReads = 0;
   assert.equal((await homeData({})).firstRun, true);
   assert.equal(diagnosticsReads, 0, "setup does not make a diagnostic read");
   assert.equal((await homeData({ approvals: "refused" }, true)).needsVisible, true);
   assert.equal(diagnosticsReads, 0, "incomplete needs do not make a diagnostic read");
   assert.equal((await homeData({}, true)).firstRun, true);
-  assert.equal(diagnosticsReads, 1, "empty Today reads the diagnostics once");
+  assert.equal(diagnosticsReads, 1, "empty Home reads the diagnostics once");
 });
 
 test("an empty Home with failed diagnostics leaves its headline unknown", async () => {

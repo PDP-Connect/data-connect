@@ -61,6 +61,7 @@ import {
   initPostgresStorage,
   postgresQuery,
 } from "../server/postgres-storage.ts";
+import { postgresLexicalRecordsPageNonDeleted, postgresSemanticRecordsPage } from "../server/postgres-search.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -72,15 +73,18 @@ const SUMMARY_REPAIR_INDEX_NAME = "idx_pg_records_instance_deleted_id";
 const TARGET_ID = "cin_keyset_index_target";
 const FILLER_ID = "cin_keyset_index_filler";
 
-/** The exact shape `postgresSemanticRecordsPage` and the source-detail page issue. */
+/** The shape `postgresSemanticRecordsPage` and `postgresLexicalRecordsPageNonDeleted` issue. */
 const KEYSET_SQL = `SELECT id, record_key, version
      FROM records
      WHERE connector_instance_id = $1
        AND stream = $2
        AND deleted = FALSE
        AND id > $3
-     ORDER BY id ASC
+     ORDER BY connector_instance_id ASC, stream ASC, deleted ASC, id ASC
      LIMIT $4`;
+
+/** The same page ordered by `id` alone, as it was issued before. */
+const BY_ID_ALONE_SQL = KEYSET_SQL.replace("connector_instance_id ASC, stream ASC, deleted ASC, id ASC", "id ASC");
 
 /** The exact summary-evidence repair shape: one connection, every stream. */
 const SUMMARY_REPAIR_KEYSET_SQL = `SELECT id, stream, emitted_at
@@ -157,8 +161,8 @@ async function cleanup(): Promise<void> {
   await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [CONNECTOR_ID]);
 }
 
-async function explainKeyset(limit: number): Promise<string> {
-  const result = await postgresQuery<{ "QUERY PLAN": string }>(`EXPLAIN (ANALYZE, BUFFERS) ${KEYSET_SQL}`, [
+async function explainKeyset(limit: number, sql = KEYSET_SQL): Promise<string> {
+  const result = await postgresQuery<{ "QUERY PLAN": string }>(`EXPLAIN (ANALYZE, BUFFERS) ${sql}`, [
     TARGET_ID,
     "messages",
     0,
@@ -220,7 +224,7 @@ test(
       await postgresQuery(`DROP INDEX IF EXISTS ${STREAM_INDEX_NAME}`, []);
       await postgresQuery(`DROP INDEX IF EXISTS ${SUMMARY_REPAIR_INDEX_NAME}`, []);
 
-      const plan = await explainKeyset(50);
+      const plan = await explainKeyset(50, BY_ID_ALONE_SQL);
 
       assert.ok(!plan.includes(STREAM_INDEX_NAME), `pre-fix schema must not use ${STREAM_INDEX_NAME}; got:\n${plan}`);
       assert.ok(
@@ -298,6 +302,39 @@ test(
         ["connector_instance_id =", "deleted =", "id >"],
         500
       );
+    } finally {
+      await cleanup();
+    }
+  })
+);
+
+test(
+  "a connection that holds most of the table is still read through the keyset index",
+  withPostgres(async () => {
+    // The planner takes the primary key to be quick here, because most rows match. But the rows of the other
+    // connection come first, so by `id` alone every page reads past all of them.
+    await seedInterleavedRecords(2000, 8000);
+    try {
+      assert.equal(rowsRemovedByFilter(await explainKeyset(250, BY_ID_ALONE_SQL)), 2000);
+      assertKeysetIndexPlan(
+        await explainKeyset(250),
+        STREAM_INDEX_NAME,
+        ["connector_instance_id =", "stream =", "deleted =", "id >"],
+        250
+      );
+      for (const readPage of [
+        (lastId: number) =>
+          postgresSemanticRecordsPage({ connectorInstanceId: TARGET_ID, stream: "messages", lastId, limit: 250 }),
+        (afterId: number) =>
+          postgresLexicalRecordsPageNonDeleted({ connectorInstanceId: TARGET_ID, stream: "messages", afterId, limit: 250 }),
+      ]) {
+        const first = await readPage(0);
+        const second = await readPage(Number(first.at(-1)?.id));
+        assert.deepEqual(
+          [...first, ...second].map((row) => row.record_key),
+          Array.from({ length: 500 }, (_, index) => `t${index + 1}`)
+        );
+      }
     } finally {
       await cleanup();
     }

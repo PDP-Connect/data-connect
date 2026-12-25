@@ -62,3 +62,6 @@ const consoleTrustedHosts = () =>
 export function isAllowedConsoleRequestHost(host: string): boolean {
   return isAllowedConsoleHostFor(host, consoleBindHost(), consoleTrustedHosts());
 }
+
+export const HOST_NOT_ALLOWED =
+  "Host not allowed. If you run this server, add this address to PDPP_TRUSTED_HOSTS where it is installed, then restart it.";

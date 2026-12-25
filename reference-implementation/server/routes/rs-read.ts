@@ -27,7 +27,7 @@
 // configured, evaluated against `ctx.getSemanticBackend()` and the `opts`
 // feature flags at mount time, identical to the inline behaviour.
 
-import { BROWSE_PLACEMENT_HEADER, BROWSE_PLACEMENT_INTERNAL, BROWSE_TEXT_HEADER, BROWSE_TEXT_INTERNAL } from "../browse-content.ts";
+import { BROWSE_PLACEMENT_HEADER, BROWSE_PLACEMENT_INTERNAL, BROWSE_TEXT_HEADER, BROWSE_TEXT_INTERNAL, SKIP_FRESHNESS_HEADER } from "../browse-content.ts";
 import { READ_RECORD_SAMPLE_LIMIT, type ReadRecordReference } from "../../lib/app-history.ts";
 import {
   type BlobsReadDependencies,
@@ -117,7 +117,7 @@ import { parsePageOrder, rejectListOnlyParamsForChangesFeed, validateCountKind, 
 import { normalizeProjectionFields } from "../../operations/read-projection.ts";
 import { SYNTAX_BEFORE_GRANT_LOCAL } from "../syntax-before-grant.ts";
 import { isClientEventToken, openClientEventToken } from "../client-event-tokens.ts";
-import { listLiveGrantedSchemaSources, listOwnerStreamInstanceIds } from "../connector-schema-builder.ts";
+import { listLiveGrantedSchemaSources, listOwnerStreamInstanceIds, withOwnerSemanticFields } from "../connector-schema-builder.ts";
 import { grantReadScope, type RsFreshnessEntry, readRsFreshness } from "../rs-freshness.ts";
 import { rejectExpandWithChangesFeed } from "../record-expand-helpers.ts";
 import { filteredChangesFeedError, rejectUnsupportedClientQuery } from "../record-filters.ts";
@@ -2693,12 +2693,13 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
             const manifestStream = manifest.streams?.find((s) => s.name === name);
             const streamGrant =
               tokenInfo.pdpp_token_kind === "client" ? tokenInfo.grant?.streams?.find((s) => s.name === name) : null;
+            const person = personScopeFromBearer(tokenInfo);
             if (streamGrant?.instance_ids?.length) {
               // The reply names the stream's instances: one whose connection was deleted refuses it, as a record read does.
               await ctx.resolveReadRequestBindings({
                 grant: tokenInfo.grant ?? null,
                 ownerRead: false,
-                person: personScopeFromBearer(tokenInfo),
+                person,
                 requestParams: req.query as Record<string, unknown>,
                 storageBinding,
                 streamName: name,
@@ -2707,14 +2708,20 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
             const moneyFields = streamGrant
               ? (await readGrantedMoneyFields(tokenInfo.grant, name)).get(name)
               : undefined;
-            const rawFreshness = await ctx.getVisibleStreamFreshness({ storageBinding, stream: name, tokenInfo });
+            const rawFreshness = consoleAsks(req, SKIP_FRESHNESS_HEADER)
+              ? null
+              : await ctx.getVisibleStreamFreshness({ storageBinding, stream: name, tokenInfo });
             const freshness = tokenInfo.pdpp_token_kind === "owner"
               ? projectOwnerFreshnessHandles(rawFreshness, ownerConnectionReadHandles(tokenInfo))
               : rawFreshness;
             const entry = ctx.buildStreamMetadataEntry({
               freshness,
               grantStreams: tokenInfo.grant?.streams || [],
-              manifestStream,
+              // An app's answer here names no search fields (projectClientStreamMetadata); GET /v1/schema does.
+              manifestStream:
+                manifestStream && tokenInfo.pdpp_token_kind === "owner"
+                  ? await withOwnerSemanticFields(manifestStream, { person, storageBinding })
+                  : manifestStream,
               manifestStreamNames: new Set(
                 (manifest.streams || [])
                   .map((s: ManifestStreamLike) => s.name)
@@ -2724,7 +2731,8 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
               moneyFields,
               streamGrant,
             });
-            // No instance in scope: no array, rather than the entry's default object (a `freshness` array is optional).
+            // No instance in scope, or the console asked for none: no array, rather than the entry's default object (a
+            // `freshness` array is optional).
             if (freshness === null) {
               delete (entry as Record<string, unknown>).freshness;
             }
@@ -3040,10 +3048,11 @@ async function serveReferences(
   }, selectedInstanceId);
 }
 
-function isTextBrowse(req: RouteRequest): boolean {
+/** Whether the console, and no other caller, sent `header`. These headers are not part of the public API. */
+function consoleAsks(req: RouteRequest, header: string): boolean {
   return req.tokenInfo.pdpp_token_kind === "owner" &&
     req.tokenInfo.client_id === CONSOLE_OWNER_CLIENT_ID &&
-    req.headers[BROWSE_TEXT_HEADER] === "1";
+    req.headers[header] === "1";
 }
 
 export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void {
@@ -3091,7 +3100,7 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
         const { actorType, actorId, traceId, scenarioId } = ctx.buildQueryActorContext(tokenInfo);
         ctx.setReferenceTraceId(res, traceId);
 
-        const browseText = isTextBrowse(req);
+        const browseText = consoleAsks(req, BROWSE_TEXT_HEADER);
         const requestParams = {
           ...req.query,
           ...(browseText && { [BROWSE_TEXT_INTERNAL]: true }),

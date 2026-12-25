@@ -21,7 +21,8 @@ import {
   markConnectorLifecycleUninstalled,
 } from "../server/connector-lifecycle-lock.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { startServer } from "../server/index.ts";
+import { resolveOwnerAuthLoginRateLimit, startServer } from "../server/index.ts";
+import { CLIENT_ADDRESSES_HEADER } from "../server/request-locality.ts";
 import { ownerPasswordManagedByDesktop } from "../server/owner-password-owner-set.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
@@ -495,11 +496,23 @@ test("hosted first run stays locked until /setup claims the install once", async
         });
       assert.equal((await postClaim("wrong-token")).status, 403);
       assert.equal((await postClaim(setupToken)).status, 201);
-      assert.equal((await postClaim(setupToken)).status, 403, "claim token is one-time");
+      const secondClaim = await postClaim(setupToken);
+      assert.equal(secondClaim.status, 403, "claim token is one-time");
+      assert.match(await secondClaim.text(), /already set up\.[\s\S]*href="\/owner\/login"/, "a late claim leads to sign-in");
+      const setupAfterClaim = await fetch(`${asUrl}/setup`, { redirect: "manual" });
+      assert.equal(setupAfterClaim.status, 302, "the setup form is not offered again");
+      assert.equal(setupAfterClaim.headers.get("location"), "/owner/login");
 
       const signedIn = await login(asUrl, password);
       assert.equal(signedIn.status, 302, "new verifier activates owner login without a restart");
       assert.ok(signedIn.cookie);
+      const report = await fetch(`${asUrl}/_ref/deployment`, { headers: { cookie: signedIn.cookie } });
+      assert.equal(report.status, 200);
+      assert.equal(
+        ((await report.json()) as { owner_sign_in_required?: unknown }).owner_sign_in_required,
+        true,
+        "the server checks know about a password chosen at /setup"
+      );
     }
   );
 });
@@ -693,7 +706,15 @@ test("setup throttles wrong tokens and does not override an environment password
       ownerAuthPassword: TEST_PASSWORD,
     },
     async ({ asUrl }) => {
-      assert.equal((await fetch(`${asUrl}/setup`)).status, 404);
+      const setupPage = await fetch(`${asUrl}/setup`, { redirect: "manual" });
+      assert.equal(setupPage.status, 302, "a server with a password has no setup form");
+      assert.equal(setupPage.headers.get("location"), "/owner/login");
+      const claim = await fetch(`${asUrl}/setup`, {
+        body: new URLSearchParams({ token: "should-not-be-used", password: "a sufficiently long password" }).toString(),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        method: "POST",
+      });
+      assert.equal(claim.status, 404, "nothing takes a claim");
       assert.equal((await login(asUrl, TEST_PASSWORD)).status, 302);
     }
   );
@@ -1037,6 +1058,43 @@ test("owner-auth placeholder: the legitimate owner is never permanently stranded
       // at the unit level; this proves it end to end through /owner/login).
       const secondLogin = await login(asUrl, TEST_PASSWORD);
       assert.equal(secondLogin.status, 302, "owner can sign in again without hitting a stale throttle");
+    }
+  );
+});
+
+test("the sign-in limit passes over the proxies in PDPP_TRUSTED_PROXIES", async (t) => {
+  const trustedProxies = "127.0.0.1,::1,198.51.100.0/24";
+  const previous = process.env.PDPP_TRUSTED_PROXIES;
+  process.env.PDPP_TRUSTED_PROXIES = trustedProxies;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PDPP_TRUSTED_PROXIES;
+    else process.env.PDPP_TRUSTED_PROXIES = previous;
+  });
+  const fromEnvironment = resolveOwnerAuthLoginRateLimit({}, true);
+  assert.equal(fromEnvironment && fromEnvironment.trustedProxies, trustedProxies);
+
+  await withServer(
+    { ownerAuthLoginRateLimit: { max: 2, maxLocal: 50 }, ownerAuthPassword: TEST_PASSWORD, trustedProxies },
+    async ({ asUrl }) => {
+      const guess = async (visitor: string, proxy: string) => {
+        const response = await fetch(`${asUrl}/owner/login`, {
+          body: JSON.stringify({ password: "wrong" }),
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            [CLIENT_ADDRESSES_HEADER]: `${visitor}, ${proxy}`,
+          },
+          method: "POST",
+          redirect: "manual",
+        });
+        await response.text();
+        return response.status;
+      };
+      // One visitor stays one visitor whichever proxy the request came through.
+      assert.equal(await guess("203.0.113.1", "198.51.100.1"), 401);
+      assert.equal(await guess("203.0.113.1", "198.51.100.2"), 401);
+      assert.equal(await guess("203.0.113.1", "198.51.100.3"), 429);
+      assert.equal(await guess("203.0.113.2", "198.51.100.3"), 401);
     }
   );
 });

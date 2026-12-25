@@ -108,6 +108,7 @@ export const SKIP_RULES: readonly SkipRule[] = [
 	{ expects: "token", match: "version", reason: "a schema or contract version the server branches on" },
 	{ expects: "token", match: "*_version", reason: "a schema or contract version the server branches on" },
 	{ expects: "opaque", match: "input_identity", reason: "an identity the server computes from the indexed input and compares" },
+	{ expects: "opaque", match: "indexed_identity", reason: "the field names, model and storage a saved search index position holds for; the server computes them and compares them on read" },
 	{ expects: "opaque", match: "client_sector", reason: "part of the unique key under which the server finds a pairwise handle; marking it makes two handles share one key" },
 	{ expects: "opaque", match: "handle", reason: "the pairwise handle an app is given; the server finds the identity it stands for by this exact value" },
 	{ expects: "opaque", match: "canonical_source_id", reason: "the source address the server binds an app's instance to and compares on read" },

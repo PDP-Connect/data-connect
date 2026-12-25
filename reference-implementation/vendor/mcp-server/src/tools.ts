@@ -520,6 +520,7 @@ const READ_OUTPUT_SCHEMA_SHAPE = {
   content_ladder: z.unknown().optional(),
   provider_url: z.string().describe("RS base URL the MCP server was configured with."),
   request_id: z.string().nullable().describe("RS x-request-id when present."),
+  warnings: z.array(z.record(z.string(), z.unknown())).optional(),
 };
 
 const SEARCH_OUTPUT_SCHEMA_SHAPE = {
@@ -987,7 +988,7 @@ function resolveReadRecordFieldRef(args: JsonObject): ReadRecordFieldRef {
   return {
     connectionId: requireSafeName(args.connection_id, "connection_id"),
     stream: requireSafeName(args.stream, "stream"),
-    recordId: requireSafeName(args.record_id, "record_id"),
+    recordId: requireRecordId(args.record_id),
   };
 }
 
@@ -1196,7 +1197,7 @@ function resolveRecordResourceRef(uri: string, variables: Record<string, string 
   return {
     connectionId: requireSafeName(payload.connection_id, "connection_id"),
     stream: requireSafeName(payload.stream, "stream"),
-    recordId: requireSafeName(payload.record_id, "record_id"),
+    recordId: requireRecordId(payload.record_id),
   };
 }
 
@@ -1205,7 +1206,7 @@ function resolveFieldWindowResourceRef(uri: string, variables: Record<string, st
   const ref: FieldWindowRef = {
     connectionId: requireSafeName(payload.connection_id, "connection_id"),
     stream: requireSafeName(payload.stream, "stream"),
-    recordId: requireSafeName(payload.record_id, "record_id"),
+    recordId: requireRecordId(payload.record_id),
     field_path: requireSafeName(payload.field_path, "field_path"),
   };
   if (payload.cursor !== undefined) {
@@ -1306,6 +1307,21 @@ function requireSafeName(value: unknown, label: string): string {
   return value;
 }
 
+// A record id is a value from the source, not a name, so it may hold `/`
+// (`octocat/hello-world`). Every request URL percent-encodes it. A `.` or `..`
+// between slashes is still refused: a proxy that decodes the address would
+// read it as a path step.
+const PATH_SEPARATOR = /[/\\]/;
+function requireRecordId(value: unknown): string {
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error("record_id is required");
+  }
+  if (value.split(PATH_SEPARATOR).some((step) => step === "." || step === "..")) {
+    throw new Error("record_id contains invalid characters");
+  }
+  return value;
+}
+
 function pickQuery(args: unknown, supportedKeys: ReadonlySet<string>): QueryParams {
   if (!args || typeof args !== "object") {
     return {};
@@ -1401,18 +1417,35 @@ function toSchemaToolResult(
       ? dedupeFullSchemaDocument(response.body)
       : compactSchemaDocument(response.body, { includeFieldDetail: Boolean(stream) });
   const schemaDocument = unwrapSchemaBody(data);
+  // The document below drops `meta`, so a source that did not answer is told here.
+  const warnings = schemaWarnings(response.body);
+  const warningText = warnings
+    .map((warning) => `warning: ${warning.message}. Its streams are missing below; try schema again later.\n`)
+    .join("");
   return {
     content: [
       {
         type: "text",
-        text: summarizeSchemaDiscovery(schemaDocument, "PDPP schema", {
+        text: warningText + summarizeSchemaDiscovery(schemaDocument, "PDPP schema", {
           includeFieldDetail: Boolean(stream),
           ...(connectionId ? { connectionId } : {}),
         }),
       },
     ],
-    structuredContent: { data: schemaDocument as Json, provider_url: providerUrl, request_id: response.requestId },
+    structuredContent: {
+      data: schemaDocument as Json,
+      ...(warnings.length > 0 ? { warnings } : {}),
+      provider_url: providerUrl,
+      request_id: response.requestId,
+    },
   };
+}
+
+function schemaWarnings(body: Json): JsonObject[] {
+  const warnings = objectValue(objectValue(body)?.meta)?.warnings;
+  return Array.isArray(warnings)
+    ? warnings.map(objectValue).filter((entry): entry is JsonObject => entry?.code === "source_unavailable")
+    : [];
 }
 
 function isCompactSchemaBody(body: Json): boolean {
@@ -2102,6 +2135,10 @@ function toFetchToolResult(response: RsResponse, providerUrl: string, requestedI
     if (amounts) {
       document.metadata.money_amounts = truncateText(amounts, MONEY_PREVIEW_CHAR_LIMIT);
     }
+  }
+  const otherFields = formatOtherFields(response.body, document, fieldMoney);
+  if (otherFields) {
+    document.metadata.other_fields = otherFields;
   }
   const text = JSON.stringify(document);
   return {
@@ -2812,6 +2849,12 @@ function formatInlineValue(value: unknown): string {
     .replace(/\s+/g, "_");
 }
 
+// An id goes back into `fetch` exactly as shown. One that the inline form would
+// change (`my file, v2.md`) is quoted instead.
+function formatResultId(value: string): string {
+  return formatInlineValue(value) === value ? value : JSON.stringify(value);
+}
+
 function formatFieldName(value: unknown): string {
   return String(value).replace(/[;,[\]{}]/g, "_");
 }
@@ -2839,7 +2882,7 @@ function summarizeSearch(body: Json, results: SearchResult[]): string {
   const hasMore = envelopeField(body, "has_more") === true ? " has_more=true." : "";
   const nextCursor = envelopeStringField(body, "next_cursor");
   const cursorText = nextCursor ? ` next_cursor=${formatScalar(nextCursor)}.` : "";
-  const firstFetchText = results[0]?.id ? ` first_fetch_id=${formatInlineValue(results[0].id)}` : "";
+  const firstFetchText = results[0]?.id ? ` first_fetch_id=${formatResultId(results[0].id)}` : "";
   const sourceMixText = formatSearchSourceMix(body);
   const recallText = formatSearchRecallWarning(body);
   const previews = results.slice(0, SEARCH_TEXT_PREVIEW_LIMIT).map(formatSearchPreviewLine);
@@ -2878,7 +2921,7 @@ function formatSearchMatchWindowLines(result: SearchResult, index: number): stri
           : truncateText(window.text, SEARCH_TEXT_SNIPPET_CHAR_LIMIT);
       return `${index + 1}. result=${index + 1} field_path=${formatFieldName(fieldPath ?? "unknown")} snippet=${formatScalar(
         previewText
-      )} id=${formatInlineValue(truncateText(visibleId ?? "", SEARCH_TEXT_ID_CHAR_LIMIT))} ${complete}${cursor}${readHint}`;
+      )} id=${formatResultId(truncateText(visibleId ?? "", SEARCH_TEXT_ID_CHAR_LIMIT))} ${complete}${cursor}${readHint}`;
     });
 }
 
@@ -2940,7 +2983,7 @@ function formatSearchSourceMix(body: Json): string {
 }
 
 function formatSearchPreviewLine(result: SearchResult, index: number): string {
-  const parts = [`${index + 1}. id=${formatInlineValue(truncateText(result.id, SEARCH_TEXT_ID_CHAR_LIMIT))}`];
+  const parts = [`${index + 1}. id=${formatResultId(truncateText(result.id, SEARCH_TEXT_ID_CHAR_LIMIT))}`];
   // The connection is normally embedded in the self-contained id; repeat it as
   // a separate handle only when the id could not encode it.
   if (result.connection_id && !String(result.id).startsWith(`${result.connection_id}/`)) {
@@ -3302,10 +3345,9 @@ function snippetForSearchHit(hit: Json): string | undefined {
 // Result-id grammar. Two forms round-trip through `search` -> `fetch`:
 //   self-contained: `{connection_id}/{stream}:{record_id}`
 //   legacy:         `{stream}:{record_id}`
-// `/` is the connection separator because `requireSafeName` guarantees it can
-// never appear inside a connection id, stream name, or record id — so a `/`
-// unambiguously marks the self-contained form and every legacy id keeps
-// parsing exactly as before. See:
+// The record id is everything after the first `:`, so it may hold `/` and `:`
+// itself. A `/` before that `:` marks the self-contained form, because
+// `requireSafeName` keeps `/` out of connection ids and stream names. See:
 //   openspec/changes/make-mcp-result-ids-self-contained
 function parseRecordResultId(id: string): RecordRef {
   if (typeof id !== "string" || id.length === 0) {
@@ -3323,7 +3365,7 @@ function parseRecordResultId(id: string): RecordRef {
       return {
         connectionId: requireSafeName(payload.connection_id, "connection_id"),
         stream: requireSafeName(payload.stream, "stream"),
-        recordId: requireSafeName(payload.record_id, "record_id"),
+        recordId: requireRecordId(payload.record_id),
       };
     } catch (error) {
       if (error instanceof InvalidResourceUriError) {
@@ -3332,26 +3374,18 @@ function parseRecordResultId(id: string): RecordRef {
       throw error;
     }
   }
-  const connectionSeparator = id.indexOf("/");
-  if (connectionSeparator === -1) {
-    return { ...parseStreamRecordId(id), connectionId: null };
-  }
-  const connectionId = requireSafeName(id.slice(0, connectionSeparator), "connection_id");
-  return {
-    ...parseStreamRecordId(id.slice(connectionSeparator + 1)),
-    connectionId,
-  };
-}
-
-function parseStreamRecordId(id: string): { stream: string; recordId: string } {
-  const value = requireSafeName(id, "id");
-  const separator = value.indexOf(":");
-  if (separator <= 0 || separator === value.length - 1) {
+  const separator = id.indexOf(":");
+  // `https://…` is an address, not a stream named `https`.
+  if (separator <= 0 || separator === id.length - 1 || id.startsWith("://", separator)) {
     throw new Error("id must use connection_id/stream:record_id or stream:record_id format");
   }
+  const scope = id.slice(0, separator);
+  const connectionSeparator = scope.indexOf("/");
   return {
-    stream: requireSafeName(value.slice(0, separator), "stream"),
-    recordId: requireSafeName(value.slice(separator + 1), "record_id"),
+    connectionId:
+      connectionSeparator === -1 ? null : requireSafeName(scope.slice(0, connectionSeparator), "connection_id"),
+    stream: requireSafeName(scope.slice(connectionSeparator + 1), "stream"),
+    recordId: requireRecordId(id.slice(separator + 1)),
   };
 }
 
@@ -3370,10 +3404,8 @@ function selfContainedResultId<T extends string | undefined>(baseId: T, connecti
   if (connectionId.includes("/") || connectionId.includes(":")) {
     return baseId;
   }
-  if (baseId.includes("/")) {
-    return baseId;
-  }
-  if (!parseRecordResultIdOrNull(baseId)) {
+  const ref = parseRecordResultIdOrNull(baseId);
+  if (!ref || ref.connectionId) {
     return baseId;
   }
   return `${connectionId}/${baseId}` as T;
@@ -3526,14 +3558,48 @@ const FETCH_TEXT_FALLBACK_CHAR_LIMIT = 1024;
 const FETCH_TEXT_FALLBACK_POINTER =
   "… [record has no text/content/body/summary field; use query_records or fetch(fields) for structured records]";
 
+const DECLARED_TEXT_FIELDS = ["text", "content", "body", "summary"];
+
 function declaredTextForRecord(record: Json): string | undefined {
   const recordObject = objectValue(record);
-  return (
-    stringValue(recordObject?.text) ||
-    stringValue(recordObject?.content) ||
-    stringValue(recordObject?.body) ||
-    stringValue(recordObject?.summary)
-  );
+  return DECLARED_TEXT_FIELDS.map((field) => stringValue(recordObject?.[field])).find(Boolean);
+}
+
+const OTHER_FIELDS_CHAR_LIMIT = 1024;
+const OTHER_FIELD_VALUE_CHAR_LIMIT = 160;
+
+// `text` holds only the record's text-like field, which for a calendar event is
+// its title. This lists the rest (`start: …`), short, and names what did not
+// fit. It goes into `metadata` like `money_amounts`, so `text` stays verbatim.
+function formatOtherFields(record: Json, document: FetchedDocument, fieldMoney: JsonObject | null): string | undefined {
+  const payload = objectValue(objectValue(record)?.data);
+  if (!(payload && declaredTextForRecord(payload))) {
+    return;
+  }
+  const shownElsewhere = new Set<Json>([document.id, document.title, document.text, document.url]);
+  const lines: string[] = [];
+  const notShown: string[] = [];
+  let length = 0;
+  for (const [field, value] of Object.entries(payload)) {
+    if (value === null || value === undefined || value === "" || shownElsewhere.has(value)) {
+      continue;
+    }
+    if (document.metadata[field] === value || (document.metadata.money_amounts && fieldMoney?.[field])) {
+      continue;
+    }
+    const shown = (typeof value === "string" ? value : JSON.stringify(value)).replace(/\s+/g, " ");
+    const line = `${field}: ${truncateText(shown, OTHER_FIELD_VALUE_CHAR_LIMIT)}`;
+    if (length + line.length > OTHER_FIELDS_CHAR_LIMIT) {
+      notShown.push(field);
+      continue;
+    }
+    length += line.length + 1;
+    lines.push(line);
+  }
+  if (notShown.length > 0) {
+    lines.push(truncateText(`not shown: ${notShown.join(", ")}`, OTHER_FIELD_VALUE_CHAR_LIMIT));
+  }
+  return lines.length > 0 ? lines.join("\n") : undefined;
 }
 
 function fallbackTextForRecord(record: Json): string {

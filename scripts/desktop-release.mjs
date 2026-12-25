@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { execFileSync } from "node:child_process"
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
+import { appendFileSync } from "node:fs"
 import { pathToFileURL } from "node:url"
+import { setProductVersion } from "./product-version.mjs"
 
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 export function compareVersions(a, b) {
@@ -74,12 +75,10 @@ export function desktopBase(releases, reachableTags) {
   return candidates[0].tag_name
 }
 
-export function setBuildVersion(tag, path = "src-tauri/tauri.conf.json") {
+export function setBuildVersion(tag, root = ".") {
   if (!tag.startsWith("v") || !VERSION.test(tag.slice(1)))
     throw new Error("Expected vX.Y.Z")
-  const config = JSON.parse(readFileSync(path, "utf8"))
-  config.version = tag.slice(1)
-  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`)
+  setProductVersion(tag.slice(1), root)
 }
 
 const git = args =>

@@ -101,10 +101,9 @@ pub(crate) struct RemoteAccessConfig {
     pub(crate) fields: ReachabilityFields,
     /// The owner's pin for the console's loopback port: the target of an
     /// owner-maintained route (a reverse proxy, a Cloudflare dashboard
-    /// route). Applies to every provider; a taken pin fails the start
-    /// instead of moving. `None` uses the persisted stable port
-    /// (`crate::console_port`), which is kept across launches but falls
-    /// back, loudly, when it is taken. This is a supervisor
+    /// route). Applies to every provider. `None` uses the persisted stable
+    /// port. Either one is kept across launches and falls back, loudly, when
+    /// it is taken (`crate::console_port`). This is a supervisor
     /// launch parameter, not a PLATFORM-OWNED env var like PORT/AS_PORT/
     /// RS_PORT (see `reference-implementation/README.md`, "Config
     /// precedence") -- it never goes through the config-store precedence
@@ -301,15 +300,15 @@ pub(crate) struct MyDevicesOnlyOptions {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum LanPauseReason {
-    NoNetwork,
-    PublicAddress,
+    /// The home-network mode is no longer offered. A choice saved by an older
+    /// version is not carried out; Settings says so until the owner turns it off.
+    Retired,
 }
 
 impl LanPauseReason {
     pub(crate) fn env_value(self) -> &'static str {
         match self {
-            Self::NoNetwork => "no_network",
-            Self::PublicAddress => "public_address",
+            Self::Retired => "retired",
         }
     }
 }
@@ -754,32 +753,22 @@ impl RemoteAccessConfig {
 }
 
 // Loading a persisted preference is not the same as enabling a LAN listener.
-// Without fresh private-address evidence, retain the choice and port but strip
-// the old origin, trusted hosts, provider data and any reachability observation.
+// The home-network mode can no longer be turned on, so a saved one keeps its
+// choice and port, for Settings to report, but starts as if it were off: no old
+// origin, trusted hosts, provider data or reachability observation, and only a
+// loopback listener.
 // This snapshot never goes back on disk and is never accepted as a write.
 pub(crate) fn resolve_stored_remote_access_config(
     config: RemoteAccessConfig,
-    detect: impl FnOnce() -> Option<IpAddr>,
 ) -> Result<RemoteAccessConfig, String> {
     if config.posture != RemoteAccessPosture::MyDevicesOnly || config.console_port == Some(0) {
         return validate_remote_access_config(config);
     }
-    Ok(match detect() {
-        Some(host) if is_private_lan_host(host) => {
-            my_devices_only_config_for_host(config.console_port, host)
-        }
-        address => RemoteAccessConfig {
-            posture: RemoteAccessPosture::MyDevicesOnly,
-            console_port: config.console_port,
-            runtime_lan_pause_reason: Some(if address
-                .is_some_and(|host| !host.is_loopback() && !host.is_unspecified())
-            {
-                LanPauseReason::PublicAddress
-            } else {
-                LanPauseReason::NoNetwork
-            }),
-            ..off_remote_access_config()
-        },
+    Ok(RemoteAccessConfig {
+        posture: RemoteAccessPosture::MyDevicesOnly,
+        console_port: config.console_port,
+        runtime_lan_pause_reason: Some(LanPauseReason::Retired),
+        ..off_remote_access_config()
     })
 }
 
@@ -932,7 +921,7 @@ pub(crate) fn load_remote_access_config(app: &AppHandle) -> Result<RemoteAccessC
         .map_err(|error| format!("Failed to read remote-access configuration: {error}"))?;
     let config = serde_json::from_str(&content)
         .map_err(|error| format!("Failed to parse remote-access configuration: {error}"))?;
-    resolve_stored_remote_access_config(config, observe_lan_route_address)
+    resolve_stored_remote_access_config(config)
 }
 
 pub(crate) fn save_remote_access_config(
@@ -1060,42 +1049,25 @@ mod tests {
     }
 
     #[test]
-    fn stored_lan_pauses_without_fresh_private_address_and_resumes_only_on_detected_private_address() {
-        let old_host = "192.168.20.4".parse().unwrap();
-        let current_host = "10.20.30.4".parse().unwrap();
-        let saved = my_devices_only_config_for_host(Some(4321), old_host);
-        for (sample, reason) in [
-            (None, LanPauseReason::NoNetwork),
-            (Some("127.0.0.1".parse().unwrap()), LanPauseReason::NoNetwork),
-            (Some("203.0.113.4".parse().unwrap()), LanPauseReason::PublicAddress),
-        ] {
-            let paused = resolve_stored_remote_access_config(saved.clone(), || sample).unwrap();
-            assert!(paused.lan_paused());
-            assert_eq!(paused.lan_pause_reason(), Some(reason));
-            assert_eq!(paused.lan_bind_host(), None);
-            assert_eq!(paused.fields, ReachabilityFields::loopback());
-            assert_eq!(paused.console_port, Some(4321));
-            assert!(paused.provider.is_none());
-            assert!(serde_json::to_value(&paused)
-                .unwrap()
-                .get("runtime_lan_pause_reason")
-                .is_none());
-        }
-        let resumed =
-            resolve_stored_remote_access_config(saved, || Some(current_host)).unwrap();
-        assert!(!resumed.lan_paused());
-        assert_eq!(resumed.lan_pause_reason(), None);
-        assert_eq!(resumed.lan_bind_host(), Some("10.20.30.4"));
-        assert_eq!(
-            resumed.fields.reference_origin.as_deref(),
-            Some("http://10.20.30.4:4321")
-        );
+    fn a_saved_home_network_choice_starts_on_this_computer_only() {
+        let saved = my_devices_only_config_for_host(Some(4321), "192.168.20.4".parse().unwrap());
+        let paused = resolve_stored_remote_access_config(saved).unwrap();
+        assert!(paused.lan_paused());
+        assert_eq!(paused.lan_pause_reason(), Some(LanPauseReason::Retired));
+        assert_eq!(paused.lan_bind_host(), None);
+        assert_eq!(paused.fields, ReachabilityFields::loopback());
+        assert_eq!(paused.console_port, Some(4321));
+        assert!(paused.provider.is_none());
+        assert!(serde_json::to_value(&paused)
+            .unwrap()
+            .get("runtime_lan_pause_reason")
+            .is_none());
     }
 
     #[test]
     fn stored_lan_pause_does_not_mask_invalid_pinned_port() {
         let saved = my_devices_only_config_for_host(Some(0), "192.168.20.4".parse().unwrap());
-        let result = resolve_stored_remote_access_config(saved, || panic!("invalid pin"));
+        let result = resolve_stored_remote_access_config(saved);
         assert_eq!(result.unwrap_err(), "Pinned console port cannot be zero");
     }
 

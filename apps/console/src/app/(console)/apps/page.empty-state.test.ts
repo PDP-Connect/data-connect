@@ -85,8 +85,8 @@ test("the source-filtered Apps page offers a button when the source has no apps"
   assert.match(groups, /\{NO_APP_CAN_READ_YET\}<\/p>\s*<Link[^>]+href="\/connect-an-app">Connect an app<\/Link>/);
 });
 
-// First-answer fix brief: Today puts records first; Apps keeps its primary add action.
-test("Today uses a quiet Connect an app link while Apps keeps its header button", async () => {
+// First-answer fix brief: Home puts records first; Apps keeps its primary add action.
+test("Home uses a quiet Connect an app link while Apps keeps its header button", async () => {
   const home = await readFile(HOME_OVERVIEW, "utf8");
   const apps = await readFile(APPS_PAGE, "utf8");
   assert.match(apps, /<Link className=\{buttonClass\(\{ tone: "outlined", className: "[^"]+" \}\)\} href="\/connect-an-app">/);

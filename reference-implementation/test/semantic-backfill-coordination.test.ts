@@ -9,7 +9,7 @@ import {
   withConnectorInstanceWrite,
 } from "../server/connector-instance-write-coordinator.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { ingestRecord } from "../server/records.ts";
+import { drainConnectorInstanceIndexWorkForTests, ingestRecord } from "../server/records.ts";
 import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconcile.ts";
 import {
   __setSemanticRepairPhaseHookForTest,
@@ -18,6 +18,7 @@ import {
   makeStubBackend,
   semanticIndexBackfillForManifest as semanticIndexBackfillForManifestUntyped,
 } from "../server/search-semantic.ts";
+import { askFullIndexCheck } from "./helpers/ask-full-index-check.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 async function withCoordinatorEnvironment<T>(
@@ -142,7 +143,7 @@ test("semantic backfill does NOT hold one instance fence through the whole rebui
   // severely in production — several connector instances' rebuilds could
   // occupy the whole GLOBAL admission pool for that duration, starving
   // completely unrelated live ingest. The fence now covers ONLY each page's
-  // bounded, version-CAS'd durable write (see rebuildSemanticIndexForStream),
+  // bounded, version-CAS'd durable write (see indexChangedSemanticRecords),
   // never the scan or the embedding call. This test proves a same-instance
   // write is free to proceed WHILE an embed for that same instance is still
   // in flight (the opposite of the old "A stays fenced until its later
@@ -317,14 +318,15 @@ test("direct ingest queued before semantic backfill is repaired by the later per
 // loop just re-observes the same saturation and eventually times out too.
 // The only fix that passes this is shrinking what a rebuild holds the
 // fence for down to O(one page's durable write) — see
-// rebuildSemanticIndexForStream in search-semantic.ts and
+// indexChangedSemanticRecords in search-semantic.ts and
 // rebuildLexicalIndexForStream in search.ts, both of which now hold
 // withConnectorInstanceWrite only around their own bounded write, never
 // across the scan/embed phase a "long rebuild" spends most of its time in.
 test("REQUIRED DISCRIMINATOR: all configured admission slots held by long startup-shaped rebuilds — unrelated live ingest still completes within its existing wait budget", async () => {
-  await withCoordinatorEnvironment({ PDPP_INGEST_ACTIVE_BATCH_LIMIT: 2, PDPP_INGEST_LOCK_WAIT_MS: 300 }, async () => {
+  // One page of meanings runs at a time, so one slot is all that these rebuilds can hold.
+  await withCoordinatorEnvironment({ PDPP_INGEST_ACTIVE_BATCH_LIMIT: 1, PDPP_INGEST_LOCK_WAIT_MS: 300 }, async () => {
     initDb(":memory:");
-    const holderCount = 2; // == PDPP_INGEST_ACTIVE_BATCH_LIMIT: saturate every slot.
+    const holderCount = 1; // == PDPP_INGEST_ACTIVE_BATCH_LIMIT: saturate every slot.
     const enteredEmbeds: Array<{ promise: Promise<void>; resolve: () => void }> = [];
     const releaseEmbeds: Array<{ promise: Promise<void>; resolve: () => void }> = [];
     for (let i = 0; i < holderCount; i += 1) {
@@ -364,7 +366,13 @@ test("REQUIRED DISCRIMINATOR: all configured admission slots held by long startu
       }
       const liveIngestInstanceId = "cin_saturation_live_ingest";
       await ingestRecord(target(liveIngestInstanceId), record("first", "seed", "seed text"));
+      // Without this the late index work of a save could embed first and block in place of the rebuild.
+      await drainConnectorInstanceIndexWorkForTests();
       await registerConnector(semanticManifest, { backfillRetrievalIndexes: false });
+      const rebuilding = new Set<string>();
+      __setSemanticRepairPhaseHookForTest((phase, scope) => {
+        if (phase === "before-progress-upsert") rebuilding.add(scope.connectorInstanceId);
+      });
 
       // Start every holder's rebuild concurrently — each one's FIRST
       // embed call blocks, so by the time all holderCount entered-signals
@@ -384,6 +392,7 @@ test("REQUIRED DISCRIMINATOR: all configured admission slots held by long startu
         );
       }
       await Promise.all(enteredEmbeds.map((entered) => entered.promise));
+      assert.equal(rebuilding.size, holderCount, "a rebuild blocks, not the write path");
 
       // Live ingest for a COMPLETELY UNRELATED connector instance, while
       // every holder's embed is still blocked open. It must complete
@@ -411,6 +420,7 @@ test("REQUIRED DISCRIMINATOR: all configured admission slots held by long startu
         release.resolve();
       }
       await Promise.allSettled([...holderBackfills, liveIngest].filter(Boolean));
+      __setSemanticRepairPhaseHookForTest(null);
       configureSemanticBackend(null);
       closeDb();
     }
@@ -440,13 +450,19 @@ test("physical semantic verification yields between pages and shutdown abort ret
       "this regression requires the physical sqlite-vec inventory path"
     );
 
+    // The full check walks the physical inventory once, in its removal step, after the inventory is made.
     let physicalPages = 0;
+    let inventoryMade = false;
     const observedTimer = deferred<number>();
     __setSemanticRepairPhaseHookForTest((phase) => {
-      if (phase === "after-physical-verification-page") physicalPages += 1;
+      if (phase === "before-prune-page" && inventoryMade) physicalPages += 1;
     });
+    const fullCheck = () =>
+      askFullIndexCheck({ connectorId: "semantic-fence", connectorInstanceId: instanceId, stream: "first" });
+    await fullCheck();
     __setSemanticVecInventoryFaultHookForTest((phase) => {
       if (phase === "before-insert") {
+        inventoryMade = true;
         // Scheduled before physical verification's first page, after the
         // unrelated sidecar scan, so that scan's yields cannot pass this test.
         timer = setTimeout(() => observedTimer.resolve(physicalPages), 0);
@@ -458,12 +474,16 @@ test("physical semantic verification yields between pages and shutdown abort ret
       pagesWhenTimerFired > 0 && pagesWhenTimerFired < 3,
       `timer must run before all three physical pages finish; observed ${pagesWhenTimerFired}`
     );
-    assert.ok(physicalPages >= 6, "both complete physical proofs must still inspect every page");
+    assert.ok(physicalPages >= 3, "the full check must still inspect every page");
 
     const controller = new AbortController();
     physicalPages = 0;
+    inventoryMade = false;
+    await fullCheck();
     __setSemanticVecInventoryFaultHookForTest((phase) => {
-      if (phase === "before-insert") timer = setTimeout(() => controller.abort(), 0);
+      if (phase !== "before-insert") return;
+      inventoryMade = true;
+      timer = setTimeout(() => controller.abort(), 0);
     });
     const result = await runSearchIndexDirtyReconcileRound({
       maxDurationMs: 60_000,

@@ -150,12 +150,13 @@ export interface SearchHybridSourceResult {
 
 /**
  * Per-source result envelope, as returned by `runLexicalSearch` /
- * `runSemanticSearch`. The operation reads `data[]` only; `has_more` and
- * other fields are ignored — v1 hybrid does NOT honor underlying
+ * `runSemanticSearch`. The operation reads `data[]` and `has_more`; other
+ * fields are ignored — v1 hybrid does NOT honor underlying
  * `next_cursor`s and does NOT publish a hybrid `next_cursor`.
  */
 export interface SearchHybridSourceEnvelope {
   data: SearchHybridSourceResult[];
+  has_more?: boolean;
   [extra: string]: unknown;
 }
 
@@ -685,12 +686,15 @@ export async function executeSearchHybrid(
 
   // 4. Trim to the caller-requested limit AFTER dedup+merge so hybrid never
   //    returns fewer hits than requested purely because of cross-source
-  //    overlap. `has_more` honestly reports whether we truncated the merged
-  //    list. v1 hybrid has no cursor so `has_more` is informational only —
-  //    we never emit `next_cursor`.
+  //    overlap. `has_more` reports whether we truncated the merged list, or
+  //    either source had more hits than it handed over here. v1 hybrid has no
+  //    cursor so `has_more` is informational only — we never emit `next_cursor`.
   const all = Array.from(merged.values()).map(shapeResult);
   const slice = all.slice(0, params.limit);
-  const hasMore = all.length > params.limit;
+  const hasMore =
+    all.length > params.limit ||
+    lexicalOutcome.envelope.has_more === true ||
+    semanticOutcome.envelope.has_more === true;
 
   // Merge warnings: hybrid's own (deprecated alias on the hybrid request)
   // plus any warnings the underlying lexical / semantic sub-envelopes

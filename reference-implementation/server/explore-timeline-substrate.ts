@@ -1056,28 +1056,44 @@ async function postgresListPartitions(
   // than one distinct connector_id on live data), so this is not a new invariant,
   // just reading a column that was already functionally determined.
   //
-  // The seed step and the lateral seek step both scan the SAME unaliased `records`
-  // table in their own FROM clause, so the scope predicate below (unqualified
-  // column names) is reused byte-identical in both places — Postgres resolves
-  // connector_instance_id/stream/deleted against each step's own scan; only the
-  // seek predicate needs the outer `t.` qualifier to name the previous row.
-  const whereParts = ["deleted = FALSE"];
+  // Only what the index can seek by goes inside the walk: `deleted` and the named
+  // connections. The person and every other scope rule are checked on the pairs the
+  // walk found. Inside the walk they would be tested row by row, so one unwanted
+  // kind of 100,000 records would be read in full to reach the kind after it.
+  //
+  // Named connections are walked side by side, each from its own first kind. A list
+  // of them next to the pair comparison would make every step start at the first
+  // named connection again and read the index up to where the walk stood.
+  //
+  // `t AS records` lets the scope predicate name the same columns as elsewhere.
+  const scopeParts: string[] = [];
   const params: (string | number | readonly string[])[] = [];
-  appendPostgresScope(whereParts, params, person, scope);
-  const whereClause = whereParts.join(" AND ");
+  appendPostgresScope(scopeParts, params, person, scope);
+  let named = "";
+  let first = "TRUE";
+  let next = "(connector_instance_id, stream) > (t.connector_instance_id, t.stream)";
+  if (scope?.connectionIds?.length) {
+    params.push(scope.connectionIds);
+    named = `(SELECT DISTINCT unnest($${params.length}::text[]) AS id) AS named, `;
+    first = "connector_instance_id = named.id";
+    next = "connector_instance_id = t.connector_instance_id AND stream > t.stream";
+  }
   const partitions = `SELECT connector_instance_id AS "connectorId", connector_id AS "connectorType", stream
      FROM t AS records
-     WHERE connector_instance_id IS NOT NULL AND ${POSTGRES_OWNER_TIMELINE_KIND}`;
+     WHERE connector_instance_id IS NOT NULL AND ${scopeParts.join(" AND ")} AND ${POSTGRES_OWNER_TIMELINE_KIND}`;
   const recursive = `WITH RECURSIVE t AS (
-       (SELECT connector_instance_id, connector_id, stream FROM records
-        WHERE ${whereClause}
-        ORDER BY connector_instance_id, stream, deleted
-        LIMIT 1)
+       SELECT kind.connector_instance_id, kind.connector_id, kind.stream
+       FROM ${named}LATERAL (
+         SELECT connector_instance_id, connector_id, stream FROM records
+         WHERE deleted = FALSE AND ${first}
+         ORDER BY connector_instance_id, stream, deleted
+         LIMIT 1
+       ) kind
        UNION ALL
        SELECT nxt.connector_instance_id, nxt.connector_id, nxt.stream
        FROM t, LATERAL (
          SELECT connector_instance_id, connector_id, stream FROM records
-         WHERE ${whereClause} AND (connector_instance_id, stream) > (t.connector_instance_id, t.stream)
+         WHERE deleted = FALSE AND ${next}
          ORDER BY connector_instance_id, stream, deleted
          LIMIT 1
        ) nxt

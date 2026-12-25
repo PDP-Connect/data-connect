@@ -1500,7 +1500,7 @@ export function renderPendingConsentNotFoundHtml(providerName: string, ui: Conse
         ariaLabel: "Consent request expired",
         children: `<div ${consentRefusalAttributes("unavailable", 404)}>${ui.renderResultState({
           body: approvalLabels.reconnectFromApp,
-          title: "Nothing was shared",
+          title: approvalLabels.requestGone,
           tone: "neutral",
         })}</div>`,
         surface: "human",
@@ -1510,7 +1510,7 @@ export function renderPendingConsentNotFoundHtml(providerName: string, ui: Conse
     ].join("\n"),
     consoleStyle: true,
     providerName,
-    title: "Nothing was shared",
+    title: approvalLabels.requestGone,
   });
 }
 
@@ -1899,6 +1899,8 @@ function renderApprovalTick(formId: string): string {
     if (choiceForm) document.addEventListener("change", event => {
       if (event.target !== box && event.target.form === choiceForm) sync();
     });
+    // Back restores the ticks after this script has run, and sends no change event for them.
+    window.addEventListener("pageshow", sync);
     sync();
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire);
@@ -2851,6 +2853,12 @@ function encodeStreamKey(name: string): string {
   return Buffer.from(name, "utf8").toString("base64url");
 }
 
+/** The UTC day a stored time bound falls on, or null when it cannot be read. */
+export function utcDayOf(bound: string): string | null {
+  const at = Date.parse(bound);
+  return Number.isFinite(at) ? new Date(at).toISOString().slice(0, 10) : null;
+}
+
 // Per-source owner narrowing controls, rendered in each source's Details
 // disclosure and associated with that source's confirm form. The owner may
 // drop staged streams (uncheck), reduce a stream's fields
@@ -2904,11 +2912,15 @@ function buildSourceNarrowingControls(
             .join("")}<p class="pdpp-caption">${recordIdentifierDisclosure}</p></div>`
         : "";
 
-      const since = stream.time_constraint?.since;
-      const sinceControl = since
-        ? `<label class="hosted-ui-narrow-since">Start no earlier than <input type="text" name="narrow_since_${index}__${encoded}" value="${ui.escapeHtml(
-            since
-          )}" placeholder="${ui.escapeHtml(since)}"${formAttribute} /></label>`
+      const { since, until } = stream.time_constraint ?? {};
+      const firstDay = since ? utcDayOf(since) : null;
+      // The end is the first moment left out, so the last day to pick is the day of the moment before it.
+      const lastDay = until && utcDayOf(until) ? utcDayOf(new Date(Date.parse(until) - 1).toISOString()) : null;
+      // The staged start travels beside the picked day: the server keeps it exactly when the day is not changed, and
+      // takes its form (a day or an instant) when it is. See `pickedStart` in as-consent.ts.
+      // A refused day in a closed "Narrow this source" would show no message, so the control opens what hides it.
+      const sinceControl = since && firstDay
+        ? `<label class="hosted-ui-narrow-since">Start no earlier than <input type="date" name="narrow_since_day_${index}__${encoded}" value="${firstDay}" min="${firstDay}"${lastDay ? ` max="${lastDay}"` : ""} data-day-starts="${since.includes("T") ? " at 00:00 UTC" : ""}" oninvalid="for(let d=this.closest('details');d;d=d.parentElement.closest('details'))d.open=true"${formAttribute} /></label><input type="hidden" name="narrow_since_${index}__${encoded}" value="${ui.escapeHtml(since)}"${formAttribute} />${since.includes("T") ? '<p class="pdpp-caption">A day starts at 00:00 UTC.</p>' : ""}`
         : "";
 
       return `<div class="hosted-ui-narrow-stream-row" data-narrow-stream="${ui.escapeHtml(stream.name)}">${streamToggle}${sinceControl}${fieldControls}</div>`;
@@ -2978,7 +2990,7 @@ function buildBatchConsentSummaryScript(): string {
   const summaryBdi = summaryLine?.querySelector("bdi");
   const summaryRest = summaryBdi && summaryBdi.textContent.includes(${separator}) ? summaryBdi.textContent.slice(summaryBdi.textContent.indexOf(${separator})) : "";
   const formatDate = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
-  for (const limit of document.querySelectorAll("[data-approval-field-limit], [data-approval-date-limit]")) {
+  for (const limit of document.querySelectorAll("[data-approval-field-limit], [data-approval-date-limit] bdi")) {
     limit.dataset.initial = limit.textContent;
   }
   const update = () => {
@@ -2999,7 +3011,6 @@ function buildBatchConsentSummaryScript(): string {
         const key = Array.from(form.elements).find(input => input.name === "narrow_streams_" + index && input.value === name)?.dataset.narrowKey;
         if (!key) continue;
         const fields = Array.from(form.elements).filter(input => input.type === "checkbox" && input.name === "narrow_fields_" + index + "__" + key);
-        const since = posted.get("narrow_since_" + index + "__" + key);
         const fieldLimit = row.querySelector("[data-approval-field-limit]");
         if (fieldLimit) {
           const checked = fields.filter(field => field.checked);
@@ -3007,13 +3018,14 @@ function buildBatchConsentSummaryScript(): string {
           const changed = checked.length > 0 && checked.length < fields.length;
           fieldLimit.textContent = changed ? "Fields: " + selectedLabels.join(", ") + "." : fieldLimit.dataset.initial;
         }
-        const dateLimit = row.querySelector("[data-approval-date-limit]");
-        const sinceInput = form.elements.namedItem("narrow_since_" + index + "__" + key);
+        // The first line holds the bounds; the lines after it say what the date means and do not change.
+        const dateLimit = row.querySelector("[data-approval-date-limit] bdi");
+        const sinceInput = form.elements.namedItem("narrow_since_day_" + index + "__" + key);
         if (dateLimit && sinceInput) {
           const initial = dateLimit.dataset.initial;
-          const date = since ? new Date(since) : null;
-          dateLimit.textContent = date && Number.isFinite(date.getTime()) && since !== sinceInput.defaultValue
-            ? initial.replace(formatDate.format(new Date(sinceInput.defaultValue)), formatDate.format(date))
+          const day = sinceInput.value;
+          dateLimit.textContent = day && day !== sinceInput.defaultValue
+            ? initial.replace(/^From .*? \\(included\\)/, "From " + formatDate.format(new Date(day)) + sinceInput.dataset.dayStarts + " (included)")
             : initial;
         }
       }
@@ -5440,13 +5452,18 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
 
 /** Owner-facing copy for the failures a browser can actually reach. */
 const HOSTED_ERROR_PAGE_COPY: Record<string, { title: string; body: string }> = {
+  // A used link may have ended in a yes, so this page does not say that nothing was shared.
   expired_link: {
     body: "This link expired or was already used. Go back to the app and start again.",
+    title: "This link no longer works",
+  },
+  invalid_link: {
+    body: "Your server can't accept the link this app sent. Go back to the app and start again. If this keeps happening, tell the people who make the app.",
     title: "Nothing was shared",
   },
   server_error: {
     body: "Your server could not finish this. Go back to the app and try again.",
-    title: "Nothing was shared",
+    title: approvalSubmissionInterrupted,
   },
   interrupted: {
     body: approvalTryAgainFromApp,
@@ -5455,6 +5472,10 @@ const HOSTED_ERROR_PAGE_COPY: Record<string, { title: string; body: string }> = 
   sources_changed: {
     body: "Your data sources changed while this page was open. Go back to the app and start again.",
     title: "Nothing was shared",
+  },
+  start_date: {
+    body: "The start date must be on or after the start the app asked for, and before the end. Nothing was shared yet.",
+    title: "Choose another start date",
   },
   stale_review: {
     body: "This request changed while you were reviewing it. Go back to the app and start again.",
@@ -5491,21 +5512,35 @@ export const HOSTED_DENIAL_COPY = {
   title: "You didn't share anything",
 } as const;
 
-/** The fallback every unmapped failure lands on. Safe, honest, and terminal. */
+/** The fallback every unmapped failure lands on. It says that nothing was shared only when the caller knows it (`refusedStatus`). */
 const HOSTED_ERROR_PAGE_FALLBACK = HOSTED_ERROR_PAGE_COPY.server_error as { title: string; body: string };
+
+/** How much an Accept header wants a media type, from 0 to 1. The most specific range that covers it decides (RFC 9110 12.5.1). */
+function acceptedQuality(accept: string, type: string): { quality: number; named: boolean } {
+  const ranges = new Map(accept.split(",").map((entry) => {
+    const [range = "", ...parameters] = entry.split(";").map((part) => part.trim().toLowerCase());
+    const weight = parameters.find((parameter) => /^q\s*=/.test(parameter));
+    return [range, weight ? Number.parseFloat(weight.slice(weight.indexOf("=") + 1)) || 0 : 1] as const;
+  }));
+  const named = ranges.get(type) ?? ranges.get(`${type.split("/")[0]}/*`);
+  return { named: named !== undefined, quality: named ?? ranges.get("*/*") ?? 0 };
+}
 
 /**
  * Whether this request is a browser navigation that should receive an HTML
  * page rather than the JSON error body.
  *
- * Deliberately narrow: only an explicit `text/html` flips the response. A
- * bare catch-all Accept (curl's default) and a missing Accept header both
- * keep the JSON contract every existing API client and conformance test
- * depends on, so this can only ever add a page where there was an unreadable
- * blob — it can never take JSON away from something that was getting it.
+ * Deliberately narrow: only a header that names HTML, and wants it at least as
+ * much as JSON, flips the response. A bare catch-all Accept (curl's default)
+ * and a missing Accept header both keep the JSON contract every existing API
+ * client and conformance test depends on, so this can only ever add a page
+ * where there was an unreadable blob — it can never take JSON away from
+ * something that was getting it.
  */
 export function prefersHtmlErrorPage(accept: unknown): boolean {
-  return typeof accept === "string" && accept.includes("text/html");
+  if (typeof accept !== "string") return false;
+  const html = acceptedQuality(accept, "text/html");
+  return html.named && html.quality > 0 && html.quality >= acceptedQuality(accept, "application/json").quality;
 }
 
 /**
@@ -5518,11 +5553,14 @@ export function prefersHtmlErrorPage(accept: unknown): boolean {
  * log, and the audit record.
  */
 export function renderHostedErrorPage({
+  back,
   code,
   providerName,
   refusedStatus,
   ui,
 }: {
+  /** Where the person can answer again, when the request is still open. */
+  back?: { readonly href: string; readonly label: string };
   code: unknown;
   /** Protocol-level detail. Accepted, never rendered — see above. */
   description?: unknown;
@@ -5533,17 +5571,18 @@ export function renderHostedErrorPage({
 }): string {
   const key = typeof code === "string" ? code : "";
   const copy = HOSTED_ERROR_PAGE_COPY[key] ?? HOSTED_ERROR_PAGE_FALLBACK;
+  const title = copy === HOSTED_ERROR_PAGE_FALLBACK && refusedStatus !== undefined ? "Nothing was shared" : copy.title;
   const intro = ui.renderPageIntro({
     eyebrow: "Data access request",
     lede: copy.body,
-    title: copy.title,
-  });
+    title,
+  }) + (back ? `<p class="pdpp-body"><a href="${ui.escapeHtml(back.href)}">${ui.escapeHtml(back.label)}</a></p>` : "");
   const body = refusedStatus === undefined ? intro : `<div ${consentRefusalAttributes("failed", refusedStatus)}>${intro}</div>`;
   return ui.renderHostedDocument({
     body,
     consoleStyle: true,
     approval: true,
     providerName,
-    title: copy.title,
+    title,
   });
 }

@@ -21,7 +21,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
 
 export async function listHiddenTodayKinds(): Promise<HiddenTodayKind[]> {
   const response = await request("/v1/owner/show-on-today")
-  if (!response.ok) throw new Error(`Could not load Today preferences (${response.status}).`)
+  if (!response.ok) throw new Error(`Could not load the choices for Home (${response.status}).`)
   const body = await response.json() as { data?: unknown }
   return Array.isArray(body.data) ? body.data as HiddenTodayKind[] : []
 }
@@ -42,5 +42,5 @@ export async function setTodayKindVisible(connectionId: string, stream: string, 
     headers: { "Content-Type": "application/json" },
     method: "POST",
   })
-  if (!response.ok) throw new Error(`Could not save Today preference (${response.status}).`)
+  if (!response.ok) throw new Error(`Could not save the choice for Home (${response.status}).`)
 }

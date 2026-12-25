@@ -22,6 +22,7 @@ import { spaceUsedWords } from "../space-used-words.ts";
 import { personDateWithYear } from "@pdpp/display/date-words";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Troubleshooting" };
 
 interface DeploymentPageParams {
   demo?: string;
@@ -68,12 +69,14 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
   const storageWords = storage === null ? "Couldn’t read the storage size." : spaceUsedWords(storage.serverStorageBytes ?? null, storage.serverMeasuredAt);
   const running = <RowGroup label="What is running"><Row name="DataConnect" second={identity.version} /><Row name={identity.protocolName} second="Protocol" /></RowGroup>;
   const restart = desktopRestartOffer();
+  const history = report?.history_upgrade;
   const measurements = (
     <RowGroup label="Measuring and rebuilding">
       <Row name="Server storage" href="/settings/storage" time={storageWords} />
       <Row name="Storage list" second={<>{activeSummary ? "Measuring now. " : null}{computedAt ? <>Last completed <time dateTime={computedAt}>{personDateWithYear(computedAt.slice(0, 10), "en", false)}</time>.</> : "No completed measurement reported."}</>} />
       {report?.lexical.index.backfill_progress ? <Row name="Text search" second="Rebuilding the search index." /> : null}
       {report?.semantic.index.backfill_progress ? <Row name="Semantic search" second="Rebuilding the search index." /> : null}
+      {history ? <Row name="Older history" second={history.state === "running" ? `Updating to the current format. ${history.percent}% done.` : <>Updated to the current format{history.completed_at ? <> on <time dateTime={history.completed_at}>{personDateWithYear(history.completed_at.slice(0, 10), "en", false)}</time></> : null}.</>} /> : null}
     </RowGroup>
   );
   if (unreachable || !report) {
@@ -83,7 +86,7 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
           {running}
           <RowGroup label="Remote access"><RemoteAccessSetting appVersion={identity.version} restart={restart} technical /></RowGroup>
           {measurements}
-          <p>Server checks couldn’t load. <a href="/settings/troubleshooting">Check again</a>.</p>
+          <p>The checks couldn’t load. <a href="/settings/troubleshooting">Check again</a>.</p>
           <SupportCopy kind="load_failed" />
         </CheckPage>
       </RecordroomShellWithPalette>

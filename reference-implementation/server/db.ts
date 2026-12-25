@@ -1302,7 +1302,9 @@ CREATE TABLE IF NOT EXISTS people (
   sign_in_help_revision      INTEGER NOT NULL DEFAULT 0,
   sign_in_help_notice_link_id TEXT,
   sign_in_help_device_hash   TEXT,
-  sign_in_help_origin        TEXT
+  sign_in_help_origin        TEXT,
+  -- Goes up when the person signs browsers out. The marks of known browsers (known-browser.ts) are bound to it.
+  known_browser_revision     INTEGER NOT NULL DEFAULT 0
 );
 
 -- A pause has no deletion date. Removal starts the seven-day retention window.
@@ -2000,6 +2002,8 @@ CREATE TABLE IF NOT EXISTS run_history (
 
 CREATE INDEX IF NOT EXISTS idx_run_history_connector_completed
   ON run_history(connector_id, completed_at, id);
+CREATE INDEX IF NOT EXISTS idx_run_history_instance_latest
+  ON run_history(connector_instance_id, (COALESCE(completed_at, started_at)) DESC, id DESC);
 
 -- run_id alone is NOT globally unique: two different connections can
 -- independently mint the same run_id (Date.now()-based generators with no
@@ -2907,9 +2911,10 @@ CREATE INDEX IF NOT EXISTS idx_connector_summary_evidence_connector
 -- module for the semantics of each column and why completion may never be
 -- inferred from the data.
 --
--- SQLite's only writer is run_history's device-run provenance repair
--- (migrateRunHistoryDeviceRunProvenance), a one-statement pass that needs a
--- receipt but no resume cursor. The local-device canonicalization
+-- Here most writers are single passes at start that need a receipt but no
+-- resume cursor. The exception is the rewrite of token names in history
+-- (stores/history-token-upgrade-store.ts), which runs in batches after the
+-- server answers and saves its position. The local-device canonicalization
 -- (migrateLocalDeviceConnectorInstances below) writes none, deliberately: it
 -- is a synchronous single-file transaction whose cost profile is not the one
 -- the Postgres ledger exists to bound -- there is no pre-listen multi-GB index
@@ -3010,8 +3015,8 @@ CREATE TABLE IF NOT EXISTS manifest_write_violations (
 -- record-index-dirty-store.ts). Cleared (dirty=0) only after a reconcile
 -- pass proves the lexical+semantic drift-checks for this scope both report
 -- in-sync. A present dirty=1 row is a hint to re-check, not proof of actual
--- drift -- the existing exact-comparison drift-checks (search.ts
--- backfillLexicalStream, search-semantic.ts semanticBackfillIndexIsInSync)
+-- drift -- the passes themselves (search.ts backfillLexicalStream,
+-- search-semantic.ts updateSemanticIndexForStream)
 -- remain the source of truth for whether a rebuild is actually needed.
 -- attempts/next_attempt_at implement backoff-based starvation avoidance: a
 -- scope that fails reconcile repeatedly must not occupy the front of the
@@ -5706,6 +5711,8 @@ function migrateRunHistoryRename(scope: SystemScope, raw: SqliteDatabase): void 
 DROP INDEX IF EXISTS idx_scheduler_run_history_connector_completed;
 CREATE INDEX IF NOT EXISTS idx_run_history_connector_completed
   ON run_history(connector_id, completed_at, id);
+CREATE INDEX IF NOT EXISTS idx_run_history_instance_latest
+  ON run_history(connector_instance_id, (COALESCE(completed_at, started_at)) DESC, id DESC);
 `);
   })();
 
@@ -5803,7 +5810,7 @@ ALTER TABLE run_history_new RENAME TO run_history;
 `);
     // The rebuild drops every index the source table carried (SQLite does
     // not preserve indexes across a table rename-in-place substitution
-    // here since run_history_new never had them) — recreate both indexes
+    // here since run_history_new never had them) — recreate the indexes
     // this table is known to carry so a repair on an already-migrated
     // database does not silently lose them. The unique index is
     // (run_id, connector_instance_id), not run_id alone — run_id is NOT
@@ -5816,6 +5823,8 @@ ALTER TABLE run_history_new RENAME TO run_history;
     raw.exec(`
 CREATE INDEX IF NOT EXISTS idx_run_history_connector_completed
   ON run_history(connector_id, completed_at, id);
+CREATE INDEX IF NOT EXISTS idx_run_history_instance_latest
+  ON run_history(connector_instance_id, (COALESCE(completed_at, started_at)) DESC, id DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_run_history_run_id_instance
   ON run_history(run_id, connector_instance_id) WHERE run_id IS NOT NULL;
 `);
@@ -5942,6 +5951,25 @@ function rewriteLegacyConnectorReferencesAfterRename(
   return rewrittenRows;
 }
 
+/**
+ * The vectors in the sqlite-vec table keep the old connection id, so search does not find them. The saved
+ * position moves with the connection and would hide that: ask for a full check, which embeds them again.
+ */
+function askFullSemanticCheck(scope: SystemScope, raw: SqliteDatabase, connectorInstanceId: string): void {
+  requireSystemScope(scope);
+  const now = new Date().toISOString();
+  raw
+    .prepare(
+      `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check, marks_since_full_check)
+       SELECT connector_instance_id, connector_id, stream, 1, ?, 1, 0, 1, 0 FROM semantic_search_meta WHERE connector_instance_id = ?
+       UNION
+       SELECT connector_instance_id, connector_id, stream, 1, ?, 1, 0, 1, 0 FROM semantic_search_backfill_progress WHERE connector_instance_id = ?
+       ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
+         dirty = 1, needs_full_check = 1, revision = revision + 1, marks_since_full_check = 0`
+    )
+    .run(now, connectorInstanceId, now, connectorInstanceId);
+}
+
 function rewriteLegacyConnectorInstance(
   scope: SystemScope,
   context: LegacyConnectorMigrationContext,
@@ -5972,10 +6000,14 @@ function rewriteLegacyConnectorInstance(
       );
     }
     context.renameDestination.run(newId, context.defaultBindingJson, now, oldId);
-    return {
-      rewrittenInstanceCount: 1,
-      rewrittenRows: rewriteLegacyConnectorReferencesAfterRename(context.raw, context.existingTables, oldId, newId),
-    };
+    const rewrittenRows = rewriteLegacyConnectorReferencesAfterRename(
+      context.raw,
+      context.existingTables,
+      oldId,
+      newId
+    );
+    askFullSemanticCheck(scope, context.raw, newId);
+    return { rewrittenInstanceCount: 1, rewrittenRows };
   }
 
   const rewrittenRows = rewriteLegacyConnectorReferences(
@@ -5984,6 +6016,7 @@ function rewriteLegacyConnectorInstance(
     oldId,
     destination.connector_instance_id
   );
+  askFullSemanticCheck(scope, context.raw, destination.connector_instance_id);
   context.deleteRow.run(oldId);
   return { rewrittenInstanceCount: 1, rewrittenRows };
 }
@@ -7460,6 +7493,7 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   );
   addColumnIfMissing(raw, "people", "sign_in_help_device_hash", "TEXT");
   addColumnIfMissing(raw, "people", "sign_in_help_origin", "TEXT");
+  addColumnIfMissing(raw, "people", "known_browser_revision", "INTEGER NOT NULL DEFAULT 0");
   // Existing names: the install owner's placeholder is the default (the person the install was adopted with, or
   // before adoption its earliest person, while still called "Admin"). A person with no password of their own who
   // signs in through a service was made by an invitation, whose name an admin typed ('invite'). Everyone else is
@@ -7500,6 +7534,8 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   // still correctly fails its clear CAS if a mark landed in between. It must
   // exist before the park-flag step below, which updates it.
   addColumnIfMissing(raw, "search_index_dirty", "revision", "INTEGER NOT NULL DEFAULT 0");
+  // Marks after the newest one that asked for a full check (see the PostgreSQL schema).
+  addColumnIfMissing(raw, "search_index_dirty", "marks_since_full_check", "INTEGER NOT NULL DEFAULT 0");
   raw.transaction(() => {
     if (addColumnIfMissing(raw, "search_index_dirty", "needs_full_check", "INTEGER NOT NULL DEFAULT 0")) {
       raw.exec("UPDATE search_index_dirty SET needs_full_check = 1 WHERE dirty <> 0");
@@ -7725,6 +7761,13 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
   raw.exec(
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_spine_events_seq ON spine_events(event_seq) WHERE event_seq IS NOT NULL"
   );
+  // Each start looks through the run starts for runs the last one left open
+  // (lib/controller-boot.ts); without this it reads the whole history.
+  raw.exec(
+    `CREATE INDEX IF NOT EXISTS idx_spine_events_run_started
+      ON spine_events(event_seq)
+      WHERE event_type = 'run.started'`
+  );
   // Terminal-run events are the fold source for the connector-summary
   // per-stream evidence; this seq-leading partial index serves the fold's
   // max-seq and delta-range reads (idx_spine_events_run_terminal leads with
@@ -7752,6 +7795,23 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
   //       reference-connector-instances/spec.md
   addColumnIfMissing(raw, "grants", "trust_signal_json", "TEXT");
   addColumnIfMissing(raw, "lexical_search_meta", "indexed_through_version", "INTEGER");
+  // How far the index by meaning is (see the PostgreSQL schema). NULL: read all records again.
+  addColumnIfMissing(raw, "semantic_search_meta", "indexed_through_version", "INTEGER");
+  addColumnIfMissing(raw, "semantic_search_meta", "indexed_identity", "TEXT");
+  addColumnIfMissing(raw, "semantic_search_meta", "full_check_revision", "INTEGER");
+  addColumnIfMissing(raw, "semantic_search_backfill_progress", "indexed_through_version", "INTEGER");
+  addColumnIfMissing(raw, "semantic_search_backfill_progress", "indexed_identity", "TEXT");
+  addColumnIfMissing(raw, "semantic_search_backfill_progress", "cursor_key", "TEXT");
+  addColumnIfMissing(raw, "semantic_search_backfill_progress", "full_check_revision", "INTEGER");
+  // A reset ends the stream's version sequence, so its positions go in the same transaction: a stop before the
+  // reset has cleared the index too would else leave a position that the new records can pass.
+  raw.exec(`
+    CREATE TRIGGER IF NOT EXISTS semantic_search_position_reset AFTER DELETE ON version_counter
+    BEGIN
+      DELETE FROM semantic_search_meta WHERE connector_instance_id = OLD.connector_instance_id AND stream = OLD.stream;
+      DELETE FROM semantic_search_backfill_progress WHERE connector_instance_id = OLD.connector_instance_id AND stream = OLD.stream;
+    END;
+  `);
   addColumnIfMissing(raw, "spine_events", "connector_instance_id", "TEXT");
   // Terminal provenance is source-bound, not projection-bound. This trigger
   // shares SQLite's single-writer ordering with registry mutation. It accepts

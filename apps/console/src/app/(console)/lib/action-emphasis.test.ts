@@ -12,7 +12,7 @@ test("the needed action is filled; the optional button goes quiet only while som
   assert.deepEqual(actionEmphasis(false), { needed: "filled", optional: "filled" });
 });
 
-test("Today keeps its optional app link quiet; Data sources retains the button rule", () => {
+test("Home keeps its optional app link quiet; Data sources retains the button rule", () => {
   const home = read("../components/views/standing-overview.tsx");
   // First-answer fix brief: records take priority over connecting another app.
   assert.match(home, /<Link href=\{data.appsHref\}>Connect an app<\/Link>/);
