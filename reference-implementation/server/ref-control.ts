@@ -152,6 +152,7 @@ import {
   expectedStaticSecretCredentialKind,
   manualUploadSetupFromManifest,
   staticSecretCredentialCaptureFromManifest,
+  signInReturnsToConnection,
 } from "./connection-setup-plan.ts";
 import {
   type CoverageEvidenceStrategy,
@@ -1182,6 +1183,8 @@ export interface ConnectorSummary {
   readonly revoked_at: string | null;
   readonly schedule: unknown;
   readonly source_binding_kind: string | null;
+  /** Whether signing in again returns to this same connection. See {@link signInReturnsToConnection}. */
+  readonly sign_in_returns_to_this_connection: boolean;
   /** What the connection saved to sign in with, as its connector declares it ("api_key", "username_password"). Null when it saved nothing. */
   readonly credential_kind: string | null;
   /**
@@ -7691,6 +7694,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     revoked_at: instance.revokedAt ?? null,
     schedule: localDeviceBacked ? null : schedule,
     source_binding_kind: connectionBindingKind(instance),
+    sign_in_returns_to_this_connection: signInReturnsToConnection(instance.sourceBinding, manifest),
     credential_kind: connectionBindingKind(instance) === "static_secret" ? expectedStaticSecretCredentialKind(instance.connectorId, manifest) : null,
     source_kind: instance.sourceKind,
     source_visibility: sourceVisibility,

@@ -15,7 +15,10 @@ import { profilePurgeSentence } from "../../lib/connection-control-result.ts";
 import { connectionDisplayName } from "../../lib/connection-display-name.ts";
 import { connectionForRemoval, deleteRefusal } from "../../lib/delete-confirmation.ts";
 import { deleteConnectionWithRunCancel } from "../../lib/delete-connection-with-run-cancel.ts";
-import { getConnectionSetupStatus, listConnectorSummaries } from "../../lib/ref-client.ts";
+import { buildOwnerConnectorCatalog } from "../../lib/connection-catalog.ts";
+import { getConnectionSetupStatus, listConnectorSummaries, type RefConnectorSummary } from "../../lib/ref-client.ts";
+import { signInReturns } from "../../lib/source-status-words.ts";
+import { supportsProviderAuth } from "../../connect/provider-auth/[connectorId]/provider-auth-support.ts";
 import { setupHref } from "../../connect/status/[connectionId]/connect-status-links.ts";
 import {
   cancelRun,
@@ -451,6 +454,8 @@ export async function reactivateConnectionAction(formData: FormData) {
     redirect(recordsListHref(undefined, "This connection has no addressable id to reactivate."));
   }
 
+  await signInFirstWhereNeeded(connectionId);
+
   let message: string | undefined;
   let error: string | undefined;
   let reactivated = false;
@@ -474,6 +479,41 @@ export async function reactivateConnectionAction(formData: FormData) {
     redirect(await afterReactivateHref(connectionId, message));
   }
   redirect(error ? recordsListHref(message, error) : recordsListHref(message));
+}
+
+/**
+ * A source that signs in at its provider is not turned on here: with its saved sign-in deleted it would look healthy
+ * until a sync failed. The person goes to the sign-in, and finishing it brings this source back; leaving it unfinished
+ * leaves the source removed. Returns only for a source that is safe to turn on first.
+ */
+async function signInFirstWhereNeeded(connectionId: string): Promise<void> {
+  let source: RefConnectorSummary | undefined;
+  try {
+    source = (await listConnectorSummaries({ connectionRouteId: connectionId })).data.find(
+      (candidate) => candidate.connection_id === connectionId
+    );
+  } catch (err) {
+    redirect(recordsListHref(undefined, errorMessage(err)));
+  }
+  // A source that is not listed is left to the reactivate call, which answers for a missing one.
+  if (!source) {
+    return;
+  }
+  if (!signInReturns(source)) {
+    redirect(connectorHref(connectionId));
+  }
+  if (source.source_binding_kind !== "provider_auth_account") {
+    return;
+  }
+  // Loaded here: the resource-server client is server-only, and only this branch needs it.
+  const { listConnectorManifests, listOwnerConnectorTemplates } = await import("../../lib/rs-client.ts");
+  const [manifests, templates] = await Promise.all([listConnectorManifests(), listOwnerConnectorTemplates()]);
+  // Where the sign-in page cannot be used, the add page says why.
+  redirect(
+    supportsProviderAuth(buildOwnerConnectorCatalog(manifests, templates), source.connector_id)
+      ? `/connect/provider-auth/${encodeURIComponent(source.connector_id)}`
+      : `/data-sources/add?source_q=${encodeURIComponent(source.connector_id)}`
+  );
 }
 
 /**

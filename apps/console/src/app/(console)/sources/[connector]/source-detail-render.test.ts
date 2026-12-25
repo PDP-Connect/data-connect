@@ -2068,3 +2068,19 @@ test("a removed source offers Sync again as its one way back", async () => {
   assert.deepEqual(offers, ["Sync again"]);
   assert.doesNotMatch(text, /Set up again|Reactivate/);
 });
+
+test("a removed source's page offers the return only where signing in again reaches it", async () => {
+  const base = buildRecoveryDemoModel(16, false);
+  const offered = async (kind: string, returns: boolean | undefined) => {
+    const removed = { ...base, connectionPrimaryAction: null, overview: { ...base.overview, connectionStatus: "revoked", revokedAt: NOW.toISOString(), localDeviceProgress: null }, source: { ...base.source, status: "revoked", revoked_at: NOW.toISOString(), source_kind: "account", source_binding_kind: kind, sign_in_returns_to_this_connection: returns, local_device_progress: null } } as typeof base;
+    const { document, text } = await renderModelPage(removed);
+    const buttons = [...document.querySelectorAll("button, a")].map((node) => node.textContent?.trim()).filter((label) => /^(Sync again|Set up again)$/.test(label ?? ""));
+    return { buttons, needsNewSetup: /needs a new setup\. Your old records stay where they are\./.test(text) };
+  };
+  for (const [kind, returns] of [["static_secret", true], ["browser_collector", true], ["account", true], ["provider_auth_account", true]] as const) {
+    assert.deepEqual(await offered(kind, returns), { buttons: ["Sync again"], needsNewSetup: false }, kind);
+  }
+  for (const returns of [false, undefined]) {
+    assert.deepEqual(await offered("provider_auth_account", returns), { buttons: ["Set up again"], needsNewSetup: true }, String(returns));
+  }
+});

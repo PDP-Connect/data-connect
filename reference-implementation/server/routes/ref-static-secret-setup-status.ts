@@ -34,7 +34,11 @@ import {
   type SetupStatusMaterialMetadata,
   type SetupStatusRun,
 } from "../../runtime/static-secret-setup-status.ts";
-import { type ConnectorManifestLike, staticSecretCredentialCaptureFromManifest } from "../connection-setup-plan.ts";
+import {
+  type ConnectorManifestLike,
+  signInReturnsToConnection,
+  staticSecretCredentialCaptureFromManifest,
+} from "../connection-setup-plan.ts";
 import { readCollectionFactsFromTerminalData } from "../runtime-collection-facts.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
@@ -660,7 +664,9 @@ async function handleRefStaticSecretSetupStatus(
       setupKind
     );
 
-    res.status(200).json(status);
+    res
+      .status(200)
+      .json({ ...status, sign_in_returns_to_this_connection: signInReturnsToConnection(instance.sourceBinding, manifest) });
   } catch (err) {
     ctx.handleError(res, err);
   }

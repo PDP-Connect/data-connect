@@ -142,3 +142,20 @@ test("Remove opens the source's own removal section", () => {
   const items = sourceRowMenuItems(row("Mine"));
   assert.deepEqual(items.find((item) => item.kind === "remove"), { kind: "remove", href: `${live().detailHref}#danger-zone`, label: "Remove…" });
 });
+
+test("a removed source offers Sync again only where signing in again returns to it, for each way of signing in", () => {
+  const [base] = buildSourcesDemoSummaries("healthy");
+  assert.ok(base);
+  const buttons = (kind: string, returns: boolean | undefined) => {
+    const views = toSourcesView([{ ...base, status: "revoked", revoked_at: NOW.toISOString(), source_binding_kind: kind, sign_in_returns_to_this_connection: returns }], { now: NOW });
+    const doc = render(views);
+    return [...doc.querySelectorAll("[data-source-row] .rr-g-need-action")].map((node) => node.textContent);
+  };
+  assert.deepEqual(buttons("static_secret", true), ["Sync again"], "a saved key");
+  assert.deepEqual(buttons("browser_collector", true), ["Sync again"], "a browser sign-in");
+  assert.deepEqual(buttons("account", true), ["Sync again"], "no sign-in");
+  assert.deepEqual(buttons("provider_auth_account", true), ["Sync again"], "a provider sign-in with a verified account");
+  assert.deepEqual(buttons("provider_auth_account", false), ["Set up again"], "a provider sign-in without one");
+  assert.deepEqual(buttons("provider_auth_account", undefined), ["Set up again"], "an older server says nothing about a provider sign-in");
+  assert.deepEqual(buttons("static_secret", undefined), ["Sync again"], "an older server, another way of signing in");
+});

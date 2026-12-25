@@ -400,6 +400,11 @@ function pausedSentence(source: RefConnectorSummary, options: SourceStatusOption
   return `Paused. ${recordsKept(language)}${lastSync}`;
 }
 
+/** Whether signing in again returns to this same connection. An older reference does not say: then only a provider sign-in is unknown, and unknown is no. */
+export function signInReturns(source: RefConnectorSummary): boolean {
+  return source.sign_in_returns_to_this_connection ?? source.source_binding_kind !== "provider_auth_account";
+}
+
 function lifecycleRow(
   source: RefConnectorSummary,
   projection: ReturnType<typeof projectSourceActionability>,
@@ -414,8 +419,8 @@ function lifecycleRow(
     return {row:2,needsOwner:false,words:text,tone:"faint",action:action("continue_setup","Set up again",true),sentence:{text,slot:null},problem:true};
   }
   if (projection.revoked) {
-    // Turning a removed source back on brings it back, except an imported archive: it has nothing to sync from.
-    const back = source.source_binding_kind !== "historical_archive";
+    // A removed source comes back, except an imported archive (nothing to sync from) and one a new sign-in would not return to.
+    const back = source.source_binding_kind !== "historical_archive" && signInReturns(source);
     const text = back ? `Disconnected. ${recordsKept(options.language ?? DEFAULT_LANGUAGE)}` : `${name} needs a new setup. Your old records stay where they are.`;
     return { row: 3, words: "Disconnected", tone: "faint", action: back ? action("sync_again", "Sync again", false) : action("set_up_again", "Set up again", false), sentence: { text, slot: null }, problem: false };
   }
