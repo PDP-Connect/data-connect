@@ -393,6 +393,7 @@ export function ConnectView({
           <>
             <OpenExternalLink className={primaryActionClass} href={addLink} rel="noreferrer" target="_blank">Add to {assistant.name}</OpenExternalLink>
             <p className="rr-g-second">{assistant.name} opens with this address filled in. Check it, add it, then connect.</p>
+            {assistant.addLinkNote ? <p className="rr-g-second">{assistant.addLinkNote}</p> : null}
             <p className="rr-g-second">Or add it by hand:</p>
           </>
         ) : null}

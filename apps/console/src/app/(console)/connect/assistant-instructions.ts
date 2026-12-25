@@ -22,6 +22,8 @@ interface AssistantPresentation {
   readonly commandForAddress?: (address: string) => string;
   /** A documented link that opens the assistant with this address filled in. The person still checks it and adds it. */
   readonly addLinkForAddress?: (address: string) => string;
+  /** Who that link is for, said beside it. */
+  readonly addLinkNote?: string;
 }
 
 export const ASSISTANT_SERVER_NAME = "dataconnect";
@@ -61,6 +63,7 @@ export const assistantInstructions: readonly AssistantPresentation[] = [
       full: "Works on every Claude plan. On Free you can add one custom connector. On Team and Enterprise, an owner adds it first, then each person connects.",
     },
     addLinkForAddress: claudeAddLink,
+    addLinkNote: "This button is for personal plans. On Team and Enterprise, an owner adds it first.",
     help: "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",
     steps: [
       "Open “Customize”, then “Connectors”. Press “Add”, then “Add custom connector”.",

@@ -780,6 +780,7 @@ test("Add to Claude opens Claude with this address, only for an address Claude c
   const html = render({ apps: [], appId: "claude", origin: "https://data.example" });
   const [link] = links(html);
   assert.equal(new URL(link!.href).searchParams.get("connectorUrl"), "https://data.example/mcp");
+  assert.match(html, /This button is for personal plans\. On Team and Enterprise, an owner adds it first\./);
   assert.match(html, /Or add it by hand:/);
   assert.match(html, /Add custom connector/);
   for (const [appId, serverAddress] of [

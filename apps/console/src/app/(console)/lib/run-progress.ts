@@ -20,6 +20,8 @@ const PROGRESS_EVENT = "run.progress_reported";
 /** Too few items, or too short a time, says nothing about the pace. */
 const MIN_ITEMS_FOR_PACE = 10;
 const MIN_MS_FOR_PACE = 60_000;
+/** Longer than this between two reports, the computer slept or the sync waited for the person: not time spent copying. */
+const LONGEST_WORKING_GAP_MS = 10 * 60_000;
 
 /** A progress report about the sync itself, not about the connector's own debug trace. */
 export function isUserFacingProgressEvent(event: SpineEvent): boolean {
@@ -55,17 +57,36 @@ export function getRunProgress(events: readonly SpineEvent[], complete: boolean,
   const movedOn = reports.slice(lastIndex + 1).some((event) => typeof event.data.message === "string" && event.stream_id !== last.stream_id);
   if (movedOn) return null;
 
-  // The pace is read only from the unbroken run of reports about this same part: same kind, same total, never counting down.
-  let first = { at: Date.parse(last.occurred_at), count: numbers.count };
+  // The same part goes on without numbers: the last count is old, so a time worked out from it would only grow.
+  const countIsOld = reports.slice(lastIndex + 1).some((event) => typeof event.data.message === "string");
+
+  // The pace is read only from the unbroken run of reports about this same part: same kind, same total, never counting
+  // down. A long gap counts neither as time nor for the items reported at its end, nor does one in which the clock was
+  // set back.
+  let later = { at: Date.parse(last.occurred_at), count: numbers.count };
+  const sinceLast = Math.max(0, now - later.at);
+  let elapsed = sinceLast;
+  let done = 0;
+  let leftOut = 0;
   for (const event of reports.slice(0, lastIndex).reverse()) {
     const earlier = numbersOf(event);
     if (!earlier) continue;
-    if (event.stream_id !== last.stream_id || earlier.total !== numbers.total || earlier.count > first.count) break;
-    first = { at: Date.parse(event.occurred_at), count: earlier.count };
+    if (event.stream_id !== last.stream_id || earlier.total !== numbers.total || earlier.count > later.count) break;
+    const at = Date.parse(event.occurred_at);
+    const gap = later.at - at;
+    const items = later.count - earlier.count;
+    if (gap >= 0 && gap <= LONGEST_WORKING_GAP_MS) {
+      elapsed += gap;
+      done += items;
+    } else if (gap > 0) {
+      leftOut += items;
+    }
+    later = { at, count: earlier.count };
   }
-  const done = numbers.count - first.count;
-  const elapsed = now - first.at;
-  const minutesLeft = done >= MIN_ITEMS_FOR_PACE && elapsed >= MIN_MS_FOR_PACE
+  // When half as many came at the ends of long gaps as between the others, long gaps are how this sync works, not a pause.
+  const paceIsKnown = !countIsOld && sinceLast <= LONGEST_WORKING_GAP_MS && leftOut * 2 < done &&
+    done >= MIN_ITEMS_FOR_PACE && elapsed >= MIN_MS_FOR_PACE;
+  const minutesLeft = paceIsKnown
     ? Math.round(((numbers.total - numbers.count) * elapsed) / done / 60_000)
     : null;
   return { ...numbers, minutesLeft };

@@ -59,9 +59,38 @@ test("the pace is read from this part only, not from an earlier part or an earli
   assert.equal(read([list, report(10, "messages", 0, 1000), report(12, "messages", 100, 1000)], 12)?.minutesLeft, 18, "a count that went down starts a new pace");
 });
 
-test("a sync that stops reporting shows more time left, never less", () => {
+test("a sync that stops reporting shows more time left, and none once it has been quiet for long", () => {
   const events = [report(0, "messages", 1, 1300), report(4, "messages", 240, 1300)];
   assert.ok(read(events, 8)!.minutesLeft! > read(events, 4)!.minutesLeft!);
+  assert.deepEqual(read(events, 60), { count: 240, total: 1300, minutesLeft: null });
+});
+
+test("hours in which nothing ran are not part of the pace", () => {
+  const before = [report(0, "messages", 1, 1300), report(4, "messages", 240, 1300)];
+  // Eight hours asleep, then five more items.
+  assert.equal(read([...before, report(484, "messages", 245, 1300)], 484)?.minutesLeft, 18);
+  // Three hours until the person signed in again, then the same pace.
+  assert.equal(read([...before, report(184, "messages", 241, 1300), report(185, "messages", 300, 1300)], 185)?.minutesLeft, 17);
+  // Nothing but long gaps: no pace.
+  assert.equal(read([report(0, "messages", 1, 1300), report(60, "messages", 240, 1300)], 60)?.minutesLeft, null);
+});
+
+test("a clock that was set back does not shorten the time", () => {
+  const events = [report(60, "messages", 0, 1000), report(62, "messages", 100, 1000), report(4, "messages", 200, 1000), report(6, "messages", 300, 1000)];
+  assert.equal(read(events, 6)?.minutesLeft, 14, "200 items in the four minutes that can be measured");
+});
+
+test("a sync that itself takes long steps gives no time", () => {
+  // Steps of 2 and 12 minutes in turn, 20 items each: the short steps alone would say 20 minutes for 70.
+  const events = [0, 2, 14, 16, 28, 30].map((minute, step) => report(minute, "messages", step * 20, 300));
+  assert.equal(read(events, 30)?.minutesLeft, null);
+  assert.equal(read(events.slice(0, 4), 16)?.minutesLeft, null);
+});
+
+test("a part that goes on without numbers keeps its count but gives no time", () => {
+  const events = [report(0, "messages", 1, 50), report(2, "messages", 20, 50), report(3, "messages", undefined, undefined, "Reading attachments")];
+  assert.deepEqual(read(events, 4), { count: 20, total: 50, minutesLeft: null });
+  assert.equal(read([...events, report(5, "messages", 40, 50)], 5)?.minutesLeft, 1, "new numbers bring the time back");
 });
 
 test("a long estimate is said in hours", () => {
