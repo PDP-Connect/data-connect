@@ -1,7 +1,7 @@
 "use client";
 import { SourceName } from "../../../../components/source-name.tsx";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { appAccessEndLine, appAccessKindLine, appAccessLimitLines, CAN_READ_EVERYTHING, FULL_ACCESS_UNKNOWN, approvedDays, approvedOn, connectionName, knownAppPlace, removeConnectionEffect, removeConnectionQuestion } from "../app-access-words.ts";
+import { appAccessEndLine, appAccessKindLine, appAccessLimitLines, CAN_READ_EVERYTHING, FULL_ACCESS_UNKNOWN, allowedDaysLine, approvedOn, connectionName, knownAppPlace, removeConnectionEffect, removeConnectionQuestion } from "../app-access-words.ts";
 import { appAccessRemovalReason, type AppAccessRemovalFailure } from "../app-action-words.ts";
 import { ARCHIVED_SENTENCE } from "../../lib/source-status-words.ts";
 // Copyright The PDP-Connect Contributors
@@ -131,7 +131,7 @@ export function AppPage({
     const choice = ending?.key === key ? ending.choice : null;
     const moments = [...new Set(limits.map(({ issuedAt }) => issuedAt))];
     // A question that ends several approvals names them all.
-    const effect = [moments.length > 1 ? `Allowed ${approvedDays(moments, approvedAt, moments, language)}.` : "", sentence].filter(Boolean).join(" ");
+    const effect = [allowedDaysLine(moments, approvedAt, language), sentence].filter(Boolean).join(" ");
     return (
     <div aria-label={title} className="rr-g-stack" role="alertdialog">
       <p><strong>{title}</strong></p>

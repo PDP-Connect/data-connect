@@ -57,6 +57,12 @@ export function approvedDays(moments: readonly string[], write: (at: string, bes
     : write(first, beside)), language);
 }
 
+/** The line that names every approval a question ends: "Allowed Nov 1, Nov 12 and Dec 9." A single approval is named by the question itself. */
+export function allowedDaysLine(moments: readonly string[], write: (at: string, beside: readonly string[]) => string, language = "en-US"): string {
+  if (moments.length < 2) return "";
+  return `Allowed ${approvedDays(moments, write, moments, language)}.`;
+}
+
 /** One removable row: a single approval, or several that only end together. `days` are theirs, oldest first. */
 export function connectionName(days: readonly string[], language = "en-US"): string {
   if (!days.length) return "Approval";
