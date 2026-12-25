@@ -358,6 +358,12 @@ jobs:
           pnpm --dir packages/collector-runtime run build
           pnpm --dir reference-implementation/vendor/mcp-server run build
 
+      # A changed browser file selects the browser tests, and they launch
+      # Patchright's bundled Chromium, as the app does.
+      - name: Install Patchright Chromium
+        if: steps.plan.outputs.run == 'true' && matrix.cohort == 'reference-implementation'
+        run: pnpm exec patchright install chromium
+
       - name: Build console
         # The dry run executes this cohort's selected tests, and those tests
         # require the console's production build for the same reason the test
