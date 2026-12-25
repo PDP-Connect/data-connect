@@ -52,7 +52,7 @@ import {
 } from "../operations/rs-search-lexical/index.ts";
 import { resolveClientBindingConnectorId } from "../operations/search-binding-connector-id.ts";
 import {
-  listActiveOwnerBindingsForConnectors,
+  listReadableOwnerBindingsForConnectors,
   resolveCanonicalConnectorInstanceIdsForBindings,
   resolveDisplayNamesForBindings,
   resolveFanInBindings,
@@ -2294,7 +2294,7 @@ function createLexicalSearchNativeDependencies({
     getAdvertisement: () => advertisement,
     listOwnerVisibleBindings: async () => {
       const connectorIds = await resolveOwnerVisibleConnectorIds();
-      return await listActiveOwnerBindingsForConnectors({
+      return await listReadableOwnerBindingsForConnectors({
         connectorIds,
         ownerSubjectId,
       });

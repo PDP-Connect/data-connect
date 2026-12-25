@@ -266,6 +266,15 @@ export function parsePairwiseReadSelectorSyntax(
 	return values[0] ?? null;
 }
 
+/** The refusal of a request that names no instance while its scope covers more than one. */
+export function instanceIdRequired(): Error & { code: string; param?: string } {
+	return identityError(
+		"invalid_request",
+		"instance_id is required when more than one record instance is available",
+		"instance_id",
+	);
+}
+
 /**
  * Parse the selector pair. Equal aliases are accepted; duplicate or malformed values fail closed. The value is a
  * public handle, or, for a saved link, a stored id that the caller's own scope holds.
@@ -290,11 +299,7 @@ export function parsePairwiseReadSelector(
 				"instance_id",
 			);
 		}
-		throw identityError(
-			"invalid_request",
-			"instance_id is required when more than one record instance is available",
-			"instance_id",
-		);
+		throw instanceIdRequired();
 	}
 	const internalId = readMap.byHandle.get(handle);
 	if (!internalId) {

@@ -5,7 +5,10 @@ import { resolveRequestConnectionId } from "./connection-id-request.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { personScopeFromOwnerToken } from "./person-scope.ts";
 import { createRequestConnectorInstanceStore, storageTargetForConnectorNamespace } from "./request-store-factories.ts";
-import { resolveOwnerConnectorInstanceNamespace } from "./stores/connector-instance-store.ts";
+import {
+  READABLE_CONNECTION_STATUSES,
+  resolveOwnerConnectorInstanceNamespace,
+} from "./stores/connector-instance-store.ts";
 
 export interface SourceDescriptor {
   id: string;
@@ -124,6 +127,7 @@ export async function resolveOwnerReadScope(req: RequestWithQuery, opts: SourceD
     const connectorKey = connectorId ? (canonicalConnectorKey(connectorId) ?? connectorId) : null;
     const namespace = await resolveOwnerConnectorInstanceNamespace({
       allowDefaultAccount: false,
+      allowStatuses: READABLE_CONNECTION_STATUSES,
       connectorId: connectorKey,
       connectorInstanceId: requestedConnection.connectionId,
       connectorInstanceStore: createRequestConnectorInstanceStore(),

@@ -63,7 +63,7 @@ const baseManifest = withFixtureSourceDeclaration(
 // rejects unknown fields) pinning storage_binding.connector_instance_id to
 // the SAME id `ingestRecord` writes to below. Without this,
 // resolveLexicalBackfillConnectorInstanceIds falls back to
-// listActiveOwnerBindingsForConnectors (no owner binding exists for a raw
+// listReadableOwnerBindingsForConnectors (no owner binding exists for a raw
 // direct-ingest probe) and then to the synthetic default account instance
 // id -- a DIFFERENT (empty) scope than the one this probe actually wrote to,
 // so the drift-check would trivially report "in sync" against zero records

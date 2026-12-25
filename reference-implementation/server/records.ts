@@ -74,7 +74,7 @@ import {
 } from "./connection-id-request.ts";
 import {
   AmbiguousConnectionError,
-  listActiveBindingsForGrant,
+  listReadableConnections,
   projectBindingForWire,
   resolveRecordIdentityForBinding,
   resolveRequestBindings,
@@ -9024,8 +9024,8 @@ export async function resolveReadRequestBindings({
   const connectorInstanceIdHint = storageBinding?.connector_instance_id || null;
   const streamGrant = streamName ? (grant?.streams?.find((s) => s.name === streamName) ?? null) : null;
   const authorizedInstanceIds = ownerRead
-    ? (await listActiveBindingsForGrant({ connectorId, ownerSubjectId })).map(
-        (binding) => binding.connectorInstanceId
+    ? (connectorId ? await listReadableConnections(person, connectorId) : []).map(
+        (connection) => connection.connectorInstanceId
       )
     : streamName
       ? (streamGrant?.instance_ids ?? [])

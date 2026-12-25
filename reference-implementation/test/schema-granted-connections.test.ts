@@ -319,9 +319,9 @@ test("non-granted connections under a different owner do not leak into granted_c
   }
 });
 
-// ─── Revoked (non-active) connections do not appear ───────────────────────
+// ─── Disconnected connections stay listed ─────────────────────────────────
 
-test("revoked connections do not appear in granted_connections", async () => {
+test("a disconnected connection stays in granted_connections: its saved records are still read, by name", async () => {
   initDb();
   try {
     await registerConnector(baseManifest);
@@ -337,8 +337,7 @@ test("revoked connections do not appear in granted_connections", async () => {
       connectorId: CONNECTOR_ID,
       ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
     });
-    assert.equal(granted.length, 1);
-    assert.equal(at(granted, 0).connection_id, INSTANCE_A);
+    assert.deepEqual(granted.map((connection) => connection.connection_id).sort(), [INSTANCE_A, INSTANCE_B].sort());
   } finally {
     closeDb();
   }
