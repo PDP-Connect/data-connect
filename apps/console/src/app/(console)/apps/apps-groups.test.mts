@@ -7,6 +7,7 @@ import { JSDOM } from "jsdom";
 
 const THREE_REQUESTS_RE = /3 requests/;
 const NOT_READ_LATELY_RE = /apps that have not read lately/;
+const ONE_NOT_READ_LATELY_RE = /1 app that has not read lately/;
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost/apps",
@@ -598,10 +599,10 @@ test("a list that draws only what reads now groups an app by the newest read of 
   // The fold is a button only beside an app that did read lately.
   const fresh = { ...current, hrefId: "fresh", name: "Fresh app", presentationIdentity: "another-app", lastRead: "2026-11-25T00:00:00Z" };
   const alone = render(React.createElement(AppsGroups, { now, apps: [current, fresh] }));
-  assert.ok(alone.queryByRole("button", { name: NOT_READ_LATELY_RE }));
+  assert.ok(alone.queryByRole("button", { name: ONE_NOT_READ_LATELY_RE }));
   cleanup();
   const joined = render(React.createElement(AppsGroups, { now, apps: [current, fresh], registrations: [current, earlier, fresh] }));
-  assert.equal(joined.queryByRole("button", { name: NOT_READ_LATELY_RE }), null);
+  assert.equal(joined.queryByRole("button", { name: ONE_NOT_READ_LATELY_RE }), null);
 });
 
 test("the list for one source says the newest read over the registrations it is given", () => {

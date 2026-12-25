@@ -218,11 +218,52 @@ test("schedule editor and action errors remain visible when row details are clos
   // PAGE-RULES.md #1: moving technical facts into Details must keep controls usable.
   const editorIndex = src.indexOf("{editState === \"editing\" && (");
   const detailsIndex = src.indexOf("<details className=\"rr-g-text-small text-muted-foreground\">");
-  const toastIndex = src.indexOf("{toast && (");
   assert.ok(editorIndex >= 0 && editorIndex < detailsIndex);
-  assert.ok(toastIndex >= 0 && toastIndex < detailsIndex);
   assert.match(src, /Next sync <IcTimestamp mode="relative" value=\{schedule\.next_due_at\} \/>/);
+
+  const { container, root, close } = openDom();
+  const { ScheduleRow } = await import("./schedule-row.tsx");
+  syncingResult = { message: "server unavailable", ok: false };
+  try {
+    await act(async () => root.render(createElement(ScheduleRow, {
+      runsHref: "/sync-history", summary: makeSummary({ source_kind: "account" as never, schedule: makeSchedule() }),
+    })));
+    assert.equal(container.querySelector("details")?.open, false);
+    const pause = [...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Pause");
+    assert.ok(pause);
+    await act(async () => pause.click());
+    const error = container.querySelector('[role="status"]');
+    assert.equal(error?.textContent, "server unavailable");
+    assert.equal(error?.closest("details"), null);
+  } finally {
+    syncingResult = { ok: true };
+    await close();
+  }
 });
+
+/** A browser for one drawn row; `close` unmounts it and puts the globals back. */
+function openDom() {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/schedules", pretendToBeVisual: true });
+  const descriptors = new Map<string, PropertyDescriptor | undefined>();
+  for (const name of ["document", "window", "self", "IS_REACT_ACT_ENVIRONMENT", "Node", "Element", "HTMLElement",
+    "Event", "MouseEvent", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) {
+    descriptors.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    const value = name === "IS_REACT_ACT_ENVIRONMENT" ? true : name === "self" ? dom.window : Reflect.get(dom.window, name);
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true,
+      value: typeof value === "function" && /^[a-z]/u.test(name) ? value.bind(dom.window) : value });
+  }
+  const container = dom.window.document.getElementById("root");
+  assert.ok(container);
+  const root = createRoot(container);
+  const close = async () => {
+    await act(async () => root.unmount());
+    for (const [name, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  };
+  return { container, root, close };
+}
 
 test("schedule row empty and populated states use plain visible words", async () => {
   const { ScheduleRow } = await import("./schedule-row.tsx");
@@ -398,19 +439,8 @@ test("a scheduled row that is turned off or waiting for a sign-in says so instea
 });
 
 test("a paused archive resumes by its sign-in, a paused account by a button, and a failure says which change failed", async () => {
-  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/schedules", pretendToBeVisual: true });
-  const descriptors = new Map<string, PropertyDescriptor | undefined>();
-  for (const name of ["document", "window", "self", "IS_REACT_ACT_ENVIRONMENT", "Node", "Element", "HTMLElement",
-    "Event", "MouseEvent", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) {
-    descriptors.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    const value = name === "IS_REACT_ACT_ENVIRONMENT" ? true : name === "self" ? dom.window : Reflect.get(dom.window, name);
-    Object.defineProperty(globalThis, name, { configurable: true, writable: true,
-      value: typeof value === "function" && /^[a-z]/u.test(name) ? value.bind(dom.window) : value });
-  }
+  const { container, root, close } = openDom();
   const { ScheduleRow } = await import("./schedule-row.tsx");
-  const container = dom.window.document.getElementById("root");
-  assert.ok(container);
-  const root = createRoot(container);
   const draw = (key: string, overrides: Partial<RefConnectorSummary>) => act(async () => root.render(createElement(ScheduleRow, {
     key, presentation: "plain", runsHref: "/sync-history", summary: makeSummary({ source_kind: "account" as never, schedule: makeSchedule(), ...overrides }),
   })));
@@ -439,10 +469,6 @@ test("a paused archive resumes by its sign-in, a paused account by a button, and
     assert.deepEqual(syncingCalls, [["resume", "source-test-id"], ["pause", "source-test-id"]]);
   } finally {
     syncingResult = { ok: true };
-    await act(async () => root.unmount());
-    for (const [name, descriptor] of descriptors) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-      else Reflect.deleteProperty(globalThis, name);
-    }
+    await close();
   }
 });

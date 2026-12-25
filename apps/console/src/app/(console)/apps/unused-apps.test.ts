@@ -51,4 +51,6 @@ test("an app whose earlier registration read lately is not under not read lately
   const earlier = { ...current, hrefId: "earlier", state: "stopped" as const, lastRead: "2026-11-25T12:00:00Z" };
   assert.deepEqual(unusedApps([current], now, [current, earlier]), []);
   assert.deepEqual(unusedApps([current], now, [current, { ...earlier, lastRead: "2026-09-03T00:00:00Z" }]), [current]);
+  // A registration that still reads is one the person may remove by itself: its sibling's read does not hide it.
+  assert.deepEqual(unusedApps([current], now, [current, { ...earlier, state: "reading" }]), [current]);
 });

@@ -4,8 +4,9 @@ import { newestRegistrationReads } from "./app-presentation.ts";
 import type { AppAccess } from "./app-access.ts";
 export function unusedApps(apps: readonly AppAccess[], now = Date.now(), everyRegistration: readonly AppAccess[] = apps): AppAccess[] {
   return apps.filter((app) => {
-    // The same date the row says, so an app never stands under "not read lately" while its row says it just read.
-    const { lastRead } = newestRegistrationReads(app, everyRegistration);
+    // An ended registration of the app counts: it is the same app reading. One that still reads does not, so an old
+    // connection left beside a newer one can still be removed.
+    const { lastRead } = newestRegistrationReads(app, everyRegistration.filter((other) => other.state === "stopped"));
     return app.state === "reading" && Boolean(app.since) && Date.parse(app.since as string) < now - 30 * 86_400_000 && (!lastRead || Date.parse(lastRead) < now - 30 * 86_400_000);
   });
 }

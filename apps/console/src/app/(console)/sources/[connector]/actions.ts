@@ -15,10 +15,8 @@ import { profilePurgeSentence } from "../../lib/connection-control-result.ts";
 import { connectionDisplayName } from "../../lib/connection-display-name.ts";
 import { connectionForRemoval, deleteRefusal } from "../../lib/delete-confirmation.ts";
 import { deleteConnectionWithRunCancel } from "../../lib/delete-connection-with-run-cancel.ts";
-import { buildOwnerConnectorCatalog } from "../../lib/connection-catalog.ts";
 import { getConnectionSetupStatus, listConnectorSummaries, type RefConnectorSummary } from "../../lib/ref-client.ts";
 import { signInReturns } from "../../lib/source-status-words.ts";
-import { supportsProviderAuth } from "../../connect/provider-auth/[connectorId]/provider-auth-support.ts";
 import { setupHref } from "../../connect/status/[connectionId]/connect-status-links.ts";
 import {
   cancelRun,
@@ -487,20 +485,8 @@ async function signInFirstWhereNeeded(connectionId: string): Promise<void> {
   if (source.source_binding_kind !== "provider_auth_account") {
     return;
   }
-  // Loaded here: the resource-server client is server-only, and only this branch needs it.
-  const { listConnectorManifests, listOwnerConnectorTemplates } = await import("../../lib/rs-client.ts");
-  let catalog: Parameters<typeof buildOwnerConnectorCatalog> | undefined;
-  try {
-    catalog = await Promise.all([listConnectorManifests(), listOwnerConnectorTemplates()]);
-  } catch (err) {
-    redirect(recordsListHref(undefined, errorMessage(err)));
-  }
-  // Where the sign-in page cannot be used, the add page says why.
-  redirect(
-    supportsProviderAuth(buildOwnerConnectorCatalog(...catalog), source.connector_id)
-      ? `/connect/provider-auth/${encodeURIComponent(source.connector_id)}`
-      : `/data-sources/add?source_q=${encodeURIComponent(source.connector_id)}`
-  );
+  // The sign-in page says why when it cannot be used. Choosing here would read the catalog with the owner's key.
+  redirect(`/connect/provider-auth/${encodeURIComponent(source.connector_id)}`);
 }
 
 /**

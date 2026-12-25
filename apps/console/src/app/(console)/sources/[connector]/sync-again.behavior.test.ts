@@ -10,7 +10,6 @@ import test, { mock } from "node:test";
 let setupKind: string | null = null;
 // What the list says about the source, and what turning it on was asked.
 let listed: Record<string, unknown> | "unreadable" | null = null;
-let signInPage = true;
 let turnedOn = 0;
 mock.module("next/cache", { namedExports: { revalidatePath() {} } });
 mock.module("next/navigation", { namedExports: { redirect(href: string) { throw new Error(`redirect:${href}`); } } });
@@ -25,14 +24,10 @@ mock.module("../../lib/ref-client.ts", { namedExports: {
     return { data: listed ? [{ connection_id: "cin_1", connector_id: "northwind", ...listed }] : [] };
   },
 } });
-let catalogFails = false;
-mock.module("../../lib/rs-client.ts", { namedExports: { listConnectorManifests: async () => { if (catalogFails) throw new Error("the catalog could not be read"); return []; }, listOwnerConnectorTemplates: async () => [] } });
-mock.module("../../lib/connection-catalog.ts", { namedExports: { buildOwnerConnectorCatalog: () => [] } });
 mock.module("../../lib/source-status-words.ts", { namedExports: {
   signInReturns: (source: { sign_in_returns_to_this_connection?: boolean; source_binding_kind?: string }) =>
     source.sign_in_returns_to_this_connection ?? source.source_binding_kind !== "provider_auth_account",
 } });
-mock.module("../../connect/provider-auth/[connectorId]/provider-auth-support.ts", { namedExports: { supportsProviderAuth: () => signInPage } });
 const names = ["cancelRun", "deleteConnection", "deleteConnectionSchedule", "deleteConnectorSchedule", "pauseConnection", "pauseConnectionSchedule", "pauseConnectorSchedule", "purgeConnectionBrowserProfile", "reactivateConnection", "resetConnectionState", "resumeConnection", "resumeConnectionSchedule", "resumeConnectorSchedule", "revokeConnection", "runConnectionNow", "runConnectorNow", "saveConnectionSchedule", "saveConnectorSchedule", "setConnectionDisplayName"];
 mock.module("../../lib/operator-runs.ts", { namedExports: Object.fromEntries(names.map((name) => [name, async () => { if (name === "reactivateConnection") turnedOn += 1; return { status: "reactivated" }; }])) });
 
@@ -71,9 +66,8 @@ test("when the set-up cannot be read, the person lands on the source's page", as
 
 const provider = { source_binding_kind: "provider_auth_account" };
 
-async function providerDestination(source: Record<string, unknown> | "unreadable", pageUsable = true) {
+async function providerDestination(source: Record<string, unknown> | "unreadable") {
   listed = source;
-  signInPage = pageUsable;
   turnedOn = 0;
   try {
     return { href: await destination("unknown"), turnedOn };
@@ -84,10 +78,6 @@ async function providerDestination(source: Record<string, unknown> | "unreadable
 
 test("a provider sign-in that returns to this source goes to the sign-in page, and nothing is turned on before it is finished", async () => {
   assert.deepEqual(await providerDestination({ ...provider, sign_in_returns_to_this_connection: true }), { href: "/connect/provider-auth/northwind", turnedOn: 0 });
-});
-
-test("where the sign-in page cannot be used, the add page says why, and the source stays removed", async () => {
-  assert.deepEqual(await providerDestination({ ...provider, sign_in_returns_to_this_connection: true }, false), { href: "/data-sources/add?source_q=northwind", turnedOn: 0 });
 });
 
 test("a source a new sign-in would not return to is never turned on", async () => {
@@ -102,15 +92,4 @@ test("when the list cannot be read, nothing is turned on", async () => {
   const { href, turnedOn: count } = await providerDestination("unreadable");
   assert.match(href, /^\/sources\?|^\/data-sources\?/);
   assert.equal(count, 0);
-});
-
-test("when the catalog cannot be read, the person is told on the list and nothing is turned on", async () => {
-  catalogFails = true;
-  try {
-    const { href, turnedOn: count } = await providerDestination({ ...provider, sign_in_returns_to_this_connection: true });
-    assert.match(href, /^\/sources\?|^\/data-sources\?/);
-    assert.equal(count, 0);
-  } finally {
-    catalogFails = false;
-  }
 });
