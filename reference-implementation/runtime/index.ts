@@ -401,7 +401,7 @@ interface RuntimeDetailGapStoreCapabilities {
     expectedAttemptCount: number,
     options?: Record<string, unknown>
   ) => Promise<DurableDetailGap | null>;
-  markGapStatus?: (gapId: string, status: string, options: { runId: string }) => Promise<DurableDetailGap | null>;
+  markGapStatus?: (gapId: string, status: string, options: { runId?: string }) => Promise<DurableDetailGap | null>;
   markLeasedGapAttempt?: (lease: ServedGapLease) => Promise<DurableDetailGap | null>;
   reclaimStrandedInProgressGaps?: (options: {
     connectorId: string;
@@ -3971,7 +3971,6 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   const unstorableRecordGaps = createUnstorableRecordGaps<DurableDetailGap>({
     connectorId,
     connectorInstanceId: normalizedConnectorInstanceId,
-    runId,
     store: detailGapStore,
   });
   // The key and data, digits as written, of each record that holds a whole number JavaScript cannot keep.

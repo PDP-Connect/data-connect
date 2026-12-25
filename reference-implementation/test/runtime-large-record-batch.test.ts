@@ -126,6 +126,26 @@ test("one record too large for any request is reported and stops nothing else, u
   assert.deepEqual(later.known, []);
 });
 
+test("a gap from an earlier sync closes for a copy that fits and opens again for a later one that does not", async (t) => {
+  const sync = await openSource(t);
+  await sync([
+    { id: "r0", size: TOO_LARGE },
+    { id: "r1", size: SMALL },
+  ]);
+  const { gaps, keys, known, result } = await sync([
+    { id: "r0", size: SMALL },
+    { id: "r0", size: TOO_LARGE },
+  ]);
+  assert.equal(result.status, "succeeded");
+  assert.deepEqual(keys, ["r0", "r1"]);
+  assert.deepEqual(gaps, [gapOf("r0", "pending")], "the newest copy is not stored");
+  assert.deepEqual(known, [["detail_gap", PAGES, "source_unrepresentable"]]);
+
+  const later = await sync([{ id: "r0", size: SMALL }]);
+  assert.deepEqual(later.gaps, [gapOf("r0", "recovered")]);
+  assert.deepEqual(later.known, []);
+});
+
 test("in one sync, a copy that fits after one that is too large leaves nothing missing", async (t) => {
   const sync = await openSource(t);
   const { gaps, keys, known, result } = await sync([

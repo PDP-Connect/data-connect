@@ -37,7 +37,7 @@ export interface UnstorableRecordGapStore<Gap extends StoredGap> {
         }
       ) => Promise<Gap[]>)
     | undefined;
-  markGapStatus: (gapId: string, status: string, options: { runId: string }) => Promise<Gap | null>;
+  markGapStatus: (gapId: string, status: string, options: { runId?: string }) => Promise<Gap | null>;
 }
 
 function isMadeByRuntime(gap: StoredGap): boolean {
@@ -48,12 +48,10 @@ function isMadeByRuntime(gap: StoredGap): boolean {
 export function createUnstorableRecordGaps<Gap extends StoredGap>({
   connectorId,
   connectorInstanceId,
-  runId,
   store,
 }: {
   connectorId: string;
   connectorInstanceId: string | null;
-  runId: string;
   store: UnstorableRecordGapStore<Gap>;
 }) {
   // stream -> record key -> ids. A key can have one gap per grant.
@@ -105,8 +103,10 @@ export function createUnstorableRecordGaps<Gap extends StoredGap>({
       }
       for (const recordKey of recordKeys) {
         for (const gapId of byKey.get(recordKey) ?? []) {
+          // The store keeps a gap closed for the rest of the run it names. This run can still meet a copy that cannot
+          // be stored, and that must open the gap again, so no run is named; the run's own event says which it was.
           // biome-ignore lint/performance/noAwaitInLoops: rare, and one write at a time on the run's connection.
-          const gap = await store.markGapStatus(gapId, "recovered", { runId });
+          const gap = await store.markGapStatus(gapId, "recovered", {});
           if (gap) {
             closed.push(gap);
           }
