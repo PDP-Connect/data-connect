@@ -74,7 +74,6 @@ const PALETTE_MATCH_CALL_RE = /matchDashboardCommands\(query, \{ basePath, mode,
 const PALETTE_SEARCH_ROW_RE = /command-palette-search-row/;
 const PALETTE_SEARCH_KIND_RE = /kind === "search"/;
 const PALETTE_NO_FORM_SUBMIT_RE = /onSubmit=\{submit\}/;
-const PALETTE_NO_SEARCH_REDIRECT_RE = /\/search\?q=/;
 const NAV_LABEL_STANDING_RE = /label:\s*["']Standing["']/;
 const NAV_LABEL_JUMP_RE = /label:\s*["']Jump["']/;
 const NAV_LABEL_RUNS_RE = /label:\s*["']Runs["']/;
@@ -194,13 +193,8 @@ test("free-text search is an explicit selectable row, not the default Enter redi
   assert.match(src, PALETTE_SEARCH_ROW_RE);
   assert.match(src, PALETTE_SEARCH_KIND_RE);
   // The old behavior — a form submit that unconditionally pushed to /search on
-  // Enter — must be gone.
+  // Enter — must be gone. Only a typed ID opens /search (command-palette-scroll.test.ts).
   assert.equal(PALETTE_NO_FORM_SUBMIT_RE.test(src), false, "Enter must not auto-redirect via a form submit");
-  assert.equal(
-    PALETTE_NO_SEARCH_REDIRECT_RE.test(src),
-    false,
-    "Enter must not silently redirect into the search route"
-  );
 });
 
 // ── Behavior: live filtering + row model ───────────────────────────────────
@@ -232,7 +226,6 @@ test("the jump list keeps one entry for Explore and Data sources, using their me
   assert.deepEqual(sources.map((command) => command.title), ["Data sources"]);
   assert.equal(commands.some((command) => command.title === "Record activity"), false);
   assert.equal(commands.some((command) => command.title === "Records by data source"), false);
-  assert.equal(commands.find((command) => command.href === "/search")?.title, "Search");
   // data-pages.md, decision 6: visible command names and descriptions use plain words.
   assert.doesNotMatch(
     commands.map(({ title, description }) => `${title} ${description}`).join(" "),

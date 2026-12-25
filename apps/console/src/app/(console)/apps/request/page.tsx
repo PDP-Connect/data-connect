@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { navTrail } from "../../components/navigation-trail.ts";
+import { developersTrail } from "../../settings/settings-trail.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput, IcSelect, IcTimestamp } from "@pdpp/brand-react";
 import { approvalConfirmation } from "@pdpp/display";
@@ -33,6 +33,7 @@ import {
 import { buttonClass } from "../../components/button.tsx";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Test an access request" };
 
 interface Params {
   workspace?: string;
@@ -421,13 +422,13 @@ export default async function GrantRequestPage({ searchParams }: { searchParams:
 
   return (
     <RecordroomShellWithPalette>
-      <DeveloperModeGate title="Developer request tool">
+      <DeveloperModeGate title="Test an access request">
         <PageHeader
           actions={<HeaderActions ownerLoginUrl={ownerLoginUrl} />}
-          breadcrumbs={navTrail("/apps", { label: "Developer request tool" })}
+          breadcrumbs={developersTrail({ label: "Test an access request" })}
           description="Set up and review a test request."
           meta={<HeaderMeta workspace={workspace} />}
-          title="Developer request tool"
+          title="Test an access request"
         />
 
         {error ? <WorkspaceError message={error} /> : null}

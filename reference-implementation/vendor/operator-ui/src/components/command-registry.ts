@@ -90,15 +90,6 @@ function buildNavigationCommands(basePath: string, segments: DashboardSegments):
       title: "Explore",
     },
     {
-      description: "Find a sync, app access or activity entry by its ID.",
-      href: `${basePath}/search`,
-      id: "nav-search",
-      keywords: ["jump", "trace", "grant", "run", "id"],
-      kind: "jump",
-      section: "Navigate",
-      title: "Search",
-    },
-    {
       description: "Who read what, when, and anything that failed.",
       href: `${basePath}/${segments.traces}`,
       id: "nav-traces",
@@ -225,15 +216,6 @@ function buildLiveOnlyQuickActions(basePath: string, segments: DashboardSegments
       kind: "action",
       section: "Quick action",
       title: "Create an access token",
-    },
-    {
-      description: "For developers: register a test app and send an access request.",
-      href: `${basePath}/${segments.grants}/request`,
-      id: "quick-grant-request",
-      keywords: ["grant request", "par", "register client", "consent", "dcr"],
-      kind: "action",
-      section: "Quick action",
-      title: "Test an access request",
     },
     {
       description: "Activity entries that failed.",

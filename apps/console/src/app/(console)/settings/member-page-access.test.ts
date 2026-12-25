@@ -175,7 +175,7 @@ test("each server management page opens for the admin and answers Page not found
     const memberSettings = await render(member, settings);
     assert.doesNotMatch(memberSettings, /href="\/settings\/data-source-updates"/u);
     assert.doesNotMatch(memberSettings, /How people sign in/);
-    assert.match(memberSettings, /More developer settings/);
+    assert.match(memberSettings, /For developers/);
     assert.match(memberSettings, /Only a server admin can change these settings/);
     assert.doesNotMatch(memberSettings, /Troubleshooting/);
     const adminSettings = await render(admin, settings);

@@ -28,9 +28,10 @@ export default async function DeveloperSettingsPage() {
           <Row href="/server-checks/access-for-scripts-and-tools" name={SCRIPT_ACCESS_LABEL} second="Let a script you run read your data without signing in." />
           {canManageServer ? <Row href="/server-checks/sign-in-apps-for-data-sources" name="Sign-in apps for data sources" second="Shared sign-in details that some data sources need." /> : null}
           <Row href="/webhooks" name="Webhooks" second="Tell another app when something new arrives." />
+          {flags?.developmentSources ? <Row href="/apps/request" name="Test an access request" second="Register a test app and answer its request yourself." /> : null}
         </RowGroup>
         <RowGroup label={canManageServer ? "Your server" : "Your devices"}>
-          {flags?.deviceSources ? <Row href="/device-exporters" name="Copy from your own devices · Early" second="Send data from a phone or computer DataConnect cannot reach." /> : null}
+          {flags?.deviceSources ? <Row href="/device-exporters" name="Collectors on your devices · Early" second="Send data from a phone or computer DataConnect cannot reach." /> : null}
           <Row id="developer-mode" href="/settings#early-features" name="Early features" />
         </RowGroup>
       </ListPage>

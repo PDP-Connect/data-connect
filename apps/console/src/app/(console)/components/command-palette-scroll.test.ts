@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 import React, { act, createElement } from "react";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 
-test("arrow navigation and Tab focus keep the last palette row in the scrolling list", {
+test("arrow navigation and Tab focus keep the last palette row in the scrolling list, and a typed ID opens its item", {
   timeout: 10000,
 }, async () => {
   const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", {
@@ -71,9 +71,10 @@ test("arrow navigation and Tab focus keep the last palette row in the scrolling 
     const { CommandPalette, CommandPaletteProvider, CommandPaletteTrigger } = await import(
       "@pdpp/operator-ui/components/command-palette"
     );
+    const pushed: string[] = [];
     const router = {
       bfcacheId: "test",
-      push() {},
+      push: (href: string) => void pushed.push(href),
       replace() {},
       refresh() {},
       back() {},
@@ -122,6 +123,15 @@ test("arrow navigation and Tab focus keep the last palette row in the scrolling 
     for (let index = 0; index < rows.length; index += 1) await act(async () => user.tab());
     assert.equal(calls.at(-1)?.element.dataset.testid, rows.at(-1)?.dataset.testid);
     assert.deepEqual(calls.at(-1)?.options, { block: "nearest" });
+    // Ordinary words offer record search only; a sync, access or activity ID is opened by Enter.
+    const idRow = () => dom.window.document.querySelector('[data-testid="command-palette-id-row"]');
+    await act(async () => user.type(input, "coffee run_"));
+    assert.equal(idRow(), null);
+    await act(async () => user.clear(input));
+    await act(async () => user.type(input, "run_4f2a"));
+    assert.equal((idRow() as HTMLElement | null)?.dataset.active, "true");
+    await act(async () => user.keyboard("{Enter}"));
+    assert.deepEqual(pushed, ["/search?q=run_4f2a"]);
   } finally {
     await act(async () => root.unmount());
     for (const [name, descriptor] of previous) {

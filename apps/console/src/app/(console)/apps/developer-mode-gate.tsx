@@ -32,7 +32,7 @@ export function DeveloperModeAccessTools() {
   return (
     <nav aria-label="Developer tools" className="rr-g-developer-tools">
       <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/apps/grant-packages">Packages</Link>
-      <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/apps/request">Developer request tool</Link>
+      <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/apps/request">Test an access request</Link>
     </nav>
   );
 }
