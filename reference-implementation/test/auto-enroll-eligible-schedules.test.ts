@@ -106,6 +106,7 @@ function makeFakeSchedule(connectorId: string, patch: ConnectorSchedulePatch, cr
     created_at: createdAt,
     effective_mode: patch.enabled === false ? "paused" : "automatic",
     enabled: patch.enabled ?? true,
+    hold: null,
     human_attention_needed: false,
     ineligibility_reason: null,
     interval_seconds: patch.interval_seconds,

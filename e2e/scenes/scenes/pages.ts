@@ -31,9 +31,9 @@ export const pageScenes = [
     id: "home-one-healthy",
     journey: "home",
     pages: [
-      { also: homeReadyRows, expect: "Steam", heading: "Today", path: "/" },
-      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Scene Assistant", heading: "Today", holdHomeSummary: "release", name: "home-summary-released", path: "/" },
-      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Couldn’t update this page.", heading: "Today", holdHomeSummary: "reject", name: "home-summary-rejected", path: "/" },
+      { also: homeReadyRows, expect: "Steam", heading: "Home", path: "/" },
+      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Scene Assistant", heading: "Home", holdHomeSummary: "release", name: "home-summary-released", path: "/" },
+      { absent: homeFalseEmpty, also: homeReadyRows, expect: "Couldn’t update this page.", heading: "Home", holdHomeSummary: "reject", name: "home-summary-rejected", path: "/" },
     ],
     step: 2,
     steps: [
@@ -52,9 +52,10 @@ export const pageScenes = [
   defineScene({
     id: "home-one-source-no-apps",
     journey: "home",
-    // One source and no app: Home is Today, and the Apps section carries the one call to connect an assistant.
+    // One source and no app: Home is its usual page, and the Apps section offers to connect one. The scene's own key has full access,
+    // so the section says that, never that nothing can read the data.
     pages: [
-      { absent: ["Set up DataConnect"], also: [{ in: "Apps that can read your data", text: "Connect an app" }], expect: "No app can read your data yet.", heading: "Today", path: "/" },
+      { absent: ["Set up DataConnect", "No app can read your data yet."], also: [{ in: "Apps that can read your data", text: "Connect an app" }], expect: "1 script or tool has full access", heading: "Home", path: "/" },
       {
         absent: ["Set up DataConnect", "No app can read your data yet.", "No data sources yet", "Your newest records will appear here."],
         also: ["Reload"],
@@ -62,7 +63,7 @@ export const pageScenes = [
         captureFault: "loading-after-deadline",
         delayRead: "^/_ref/(?:approvals|connectors)(?:\\?|$)",
         expect: "This page didn’t finish loading.",
-        heading: "Today",
+        heading: "Home",
         name: "home-heading-first",
         path: "/",
       },
@@ -88,14 +89,14 @@ export const pageScenes = [
       absent: ["Want a message on this device", "Turn on notifications"],
       expect: "Venmo is waiting for a security code.",
       failRead: "^/_ref/web-push/config$",
-      heading: "Today",
+      heading: "Home",
       name: "notifications-unavailable",
       path: "/",
     }, {
       // Chrome can show the offer. Chrome Headless Shell denies notifications.
       also: ["Needs you", "3 new records today."],
       expect: "Venmo is waiting for a security code.",
-      heading: "Today",
+      heading: "Home",
       path: "/",
     }],
     steps: [
@@ -108,14 +109,14 @@ export const pageScenes = [
   defineScene({
     id: "home-source-failed",
     journey: "home",
-    pages: [{ absent: ["Set up DataConnect", "1 data source"], expect: "Needs you", heading: "Today", path: "/" }],
+    pages: [{ absent: ["Set up DataConnect", "1 data source"], expect: "Needs you", heading: "Home", path: "/" }],
     step: 4,
     steps: [steam("a", { messages: [failedDone("upstream_unavailable", "Steam answered 503", 0, true)] })],
     title: "Home: a first sync failed because Steam was not available",
   }),
   defineScene({
     id: "home-source-check-failed",
-    title: "Today: an app request is visible while the data source check fails",
+    title: "Home: an app request is visible while the data source check fails",
     steps: [
       steam("a", steamRun(2)),
       { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"] } },
@@ -130,7 +131,7 @@ export const pageScenes = [
   defineScene({
     id: "home-many-sources",
     journey: "home",
-    pages: [{ absent: ["Set up DataConnect"], expect: "Needs you", heading: "Today", path: "/" }],
+    pages: [{ absent: ["Set up DataConnect"], expect: "Needs you", heading: "Home", path: "/" }],
     step: 5,
     steps: [
       steam("a", steamRun(2)),
@@ -416,7 +417,7 @@ export const pageScenes = [
       { expect: "Data source updates", name: "packages", path: "/settings/data-source-updates" },
       { expect: "For developers", name: "for-developers", path: "/settings/for-developers" },
       { expect: "Data sources still in development", name: "legacy-developer-mode", path: "/settings#developer-mode" },
-      { expect: "Tokens", name: "tokens", path: "/server-checks/access-for-scripts-and-tools" },
+      { expect: "Scripts and tools with full access", name: "tokens", path: "/server-checks/access-for-scripts-and-tools" },
       { expect: "Notifications", name: "notifications", path: "/notifications" },
       { expect: "Privacy", name: "privacy", path: "/privacy" },
       { expectedConsole: [{ match: "status of 409", why: "The scene stack has no background service, so the reachability reads answer 409 and the page says so." }], expect: "Troubleshooting", name: "technical", path: "/settings/technical" },

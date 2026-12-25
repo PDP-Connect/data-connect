@@ -35,7 +35,7 @@ const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
 // Round 11 (F15): every group on Settings has a heading, and no row stands alone as its own group.
 test("every Settings group has a heading", () => {
   const groups = page.match(/<RowGroup[^>]*>/g) ?? [];
-  assert.ok(groups.length >= 3);
+  assert.ok(groups.length >= 2);
   for (const tag of groups) assert.match(tag, /label=/, tag);
 });
 
@@ -77,10 +77,9 @@ async function drawnSettingsGroups(isAdmin: boolean): Promise<{ label: string; r
 test("People is in the Server group with How people sign in and Storage", async () => {
   const admin = await drawnSettingsGroups(true);
   const server = admin.find((group) => group.label === "This server");
-  assert.deepEqual(server?.rows.slice(0, 5), ["People", "How people sign in", "Remote access", "Storage", "Updates"]);
+  assert.deepEqual(server?.rows.slice(0, 5), ["People", "How people sign in", "Remote access", "Storage", "Data source updates"]);
   assert.deepEqual(admin.filter((group) => group.rows.includes("People")).map((group) => group.label), ["This server"]);
-  const developers = admin.find((group) => group.label === "For developers");
-  assert.ok(developers?.rows.includes("More developer settings"));
+  assert.equal(admin.filter((group) => group.rows.includes("For developers")).length, 1);
   const invited = await drawnSettingsGroups(false);
   assert.equal(invited.some((group) => group.rows.includes("People")), false);
   assert.equal(invited.some((group) => group.label === "This server"), false);
@@ -118,14 +117,14 @@ function group(label: string) {
   return page.split(new RegExp(`<RowGroup label="${label}"[^>]*>`))[1]?.split("</RowGroup>")[0] ?? "";
 }
 
-test("Settings places This computer and Recovery code under This server and script access under For developers", () => {
+test("Settings places This computer and Recovery code under This server and one row for developers under Your account", () => {
   assert.equal(page.includes('label="Advanced"'), false);
   assert.ok(group("This server").includes("ThisComputerRow"));
   assert.ok(group("This server").includes('href="/settings/recovery-code"'));
   assert.ok(group("This server").includes('href="/settings/data-source-updates"'));
-  const developerRows = group("For developers");
-  for (const href of ["/server-checks/access-for-scripts-and-tools", "/webhooks", "/device-exporters", "/settings/for-developers"]) {
-    assert.ok(developerRows.includes(`href="${href}"`), href);
+  assert.ok(group("Your account").includes('href="/settings/for-developers"'));
+  for (const href of ["/server-checks/access-for-scripts-and-tools", "/webhooks", "/device-exporters", "/apps/request"]) {
+    assert.equal(page.includes(`href="${href}"`), false, href);
   }
   assert.equal(page.includes("<DeveloperModeSetting"), false);
   assert.match(page, /<EarlyFeatureRows canManage=/);
@@ -134,11 +133,11 @@ test("Settings places This computer and Recovery code under This server and scri
 test("For developers lists every page for someone who runs a server, with one line each", () => {
   const developers = readFileSync(new URL("./for-developers/page.tsx", import.meta.url), "utf8");
   assert.equal(developers.includes('href="/settings/troubleshooting"'), false);
-  for (const href of ["/server-checks/access-for-scripts-and-tools", "/server-checks/sign-in-apps-for-data-sources", "/webhooks", "/device-exporters"]) {
+  for (const href of ["/server-checks/access-for-scripts-and-tools", "/server-checks/sign-in-apps-for-data-sources", "/webhooks", "/apps/request", "/device-exporters"]) {
     assert.ok(developers.includes(`href="${href}"`), href);
   }
-  assert.equal((developers.match(/<Row href=/g) ?? []).length, 4);
-  assert.equal((developers.match(/second="/g) ?? []).length, 4);
+  assert.equal((developers.match(/<Row href=/g) ?? []).length, 5);
+  assert.equal((developers.match(/second="/g) ?? []).length, 5);
   assert.match(developers, /flags\?\.deviceSources/);
   assert.ok(developers.includes('href="/settings#early-features"'));
 });

@@ -1650,8 +1650,24 @@ test("a stop with no reason uses the same plain sentence as an unrecognised reas
 test("a sync cut off by a restart while it waited for the person says so and offers to start it again", () => {
   const run = { ...(failedRun(null, "controller_terminated_while_awaiting_owner_interaction") as object), status: "abandoned" } as never;
   const answer = sourceAnswer(source({ ...fixture(13), last_run: run, owner_state: { ...healthyState, resolver: "healthy" } }), { now: NOW });
-  assert.equal(answer.sentence.text, "DataConnect restarted while this sync was waiting for you. Start it again.");
+  assert.equal(answer.sentence.text, "DataConnect restarted while Example source was waiting for you. Sync again to get a new request.");
   assert.equal(answer.action?.kind, "sync_now");
+});
+
+test("a source whose syncs took DataConnect down says when it tries again, and after three asks for the person", () => {
+  const cut = { ...(failedRun(null, "controller_terminated_before_run_finished") as object), status: "abandoned" } as never;
+  const held = (reason: string, start: "later" | "person", next_due_at: string | null) =>
+    sourceAnswer(source({ ...fixture(13), last_run: cut, owner_state: { ...healthyState, resolver: "healthy" }, schedule: { effective_mode: "automatic", enabled: true, hold: { crashes: 3, reason, start }, human_attention_needed: start === "person", interval_seconds: 3600, next_due_at } as never }), { now: NOW });
+
+  const later = held("crashed", "later", new Date(NOW.getTime() + 30 * 60_000).toISOString());
+  assert.equal(later.sentence.text, "DataConnect closed unexpectedly while Example source was syncing. It will try again in 30 minutes.");
+  assert.equal(later.needsYou, false);
+
+  const waits = held("crashed", "person", null);
+  assert.equal(waits.sentence.text, "DataConnect closed unexpectedly 3 times while Example source was syncing, so Example source is waiting for you.");
+  assert.equal(waits.action?.label, "Sync again");
+  assert.equal(waits.needsYou, true);
+  assert.equal(held("asked_cut", "person", null).needsYou, true);
 });
 
 // The three recovery hints with their own words. {Source} is the source's own display name, passed in, never in code.

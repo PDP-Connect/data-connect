@@ -1237,7 +1237,8 @@ laneTest("a scope change between the projection's reads composes no positive fro
   const hook = changeBoundaryMidProjection(lane, async () => {
     await putSyncState(
       { connector_id: CONNECTOR_ID, connector_instance_id: lane.enrolled.connector_instance_id },
-      { [COLLECTION_SCOPE_STATE_KEY]: buildStoredCollectionScope(null, new Date().toISOString()) }
+      { [COLLECTION_SCOPE_STATE_KEY]: buildStoredCollectionScope(null, new Date().toISOString()) },
+      { person: defaultOwnerScope }
     );
   });
   try {
@@ -1277,7 +1278,8 @@ laneTest(
         },
         {
           [COLLECTION_SCOPE_STATE_KEY]: buildStoredCollectionScope(null, new Date().toISOString()),
-        }
+        },
+        { person: defaultOwnerScope }
       );
     });
     try {

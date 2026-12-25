@@ -233,7 +233,7 @@ test("Update all runs on the server, keeps success, and retries only the failed 
     assert.deepEqual(attempts, ["github", "mail"]);
     assert.match(github?.textContent ?? "", /Up to date/);
     assert.match(mailRow.textContent ?? "", /1\.0\.0 → 2\.0\.0.*Couldn’t update Mail\. DataConnect couldn’t reach the service that provides updates\./);
-    assert.ok(mailRow.querySelector('a[href="/server-checks"]'));
+    assert.ok(mailRow.querySelector('a[href="/settings/troubleshooting"]'));
     assert.doesNotMatch(mailRow.textContent ?? "", /raw details/);
     assert.match(container.textContent ?? "", /1 updated\. 1 couldn’t update\./);
 
@@ -270,7 +270,7 @@ for (const { row: refused, words, notWords } of UPDATE_REFUSAL_WORDS) {
       assert.deepEqual(attempts, [refused.connectorId]);
       assert.match(refusedRow.textContent ?? "", words);
       assert.doesNotMatch(refusedRow.textContent ?? "", notWords);
-      assert.ok(refusedRow.querySelector('a[href="/server-checks"]'));
+      assert.ok(refusedRow.querySelector('a[href="/settings/troubleshooting"]'));
       assert.equal([...refusedRow.querySelectorAll("button")].some((item) => /Retry update|^Update$/.test(item.textContent?.trim() ?? "")), false);
       assert.doesNotMatch(refusedRow.textContent ?? "", /raw details|couldn’t determine/);
     });
@@ -287,7 +287,7 @@ test("an update refused for an unrecognised reason claims nothing changed and ke
     assert.ok(gmail);
     assert.match(gmail.textContent ?? "", /Couldn’t update Gmail\. Check the installed version before trying again\. The server couldn’t confirm that the update finished\./);
     assert.doesNotMatch(gmail.textContent ?? "", /Nothing changed|older way|safely replace|raw details|couldn’t determine/);
-    assert.ok(gmail.querySelector('a[href="/server-checks"]'));
+    assert.ok(gmail.querySelector('a[href="/settings/troubleshooting"]'));
     assert.ok(button(gmail, "Try again"));
   });
 });

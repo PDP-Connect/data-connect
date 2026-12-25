@@ -20,7 +20,7 @@ export const unknownFailureScenes = [
     title: "Steam: one scheduled failure whose reason DataConnect does not recognise; no retry is promised; not in Needs you",
     steps: [steam("a", steamRun(2)), scheduledFailure],
     pages: [
-      { expect: "Today", name: "home", path: "/" },
+      { expect: "New in your data", heading: "Home", name: "home", path: "/" },
       { expect: "The last sync stopped. DataConnect couldn’t tell why.", name: "sources", path: "/data-sources" },
     ],
   }),
@@ -29,7 +29,7 @@ export const unknownFailureScenes = [
     title: "Steam: three scheduled failures whose reason DataConnect does not recognise; the same words, no retry promised",
     steps: [steam("a", steamRun(2)), scheduledFailure, scheduledFailure, scheduledFailure],
     pages: [
-      { expect: "Today", name: "home", path: "/" },
+      { expect: "New in your data", heading: "Home", name: "home", path: "/" },
       { expect: "The last sync stopped. DataConnect couldn’t tell why.", name: "sources", path: "/data-sources" },
     ],
   }),

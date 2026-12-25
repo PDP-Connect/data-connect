@@ -727,6 +727,21 @@ function spentChainAnswer(source: RefConnectorSummary, run: RefConnectorRunSumma
   return source.saving_chain_spent === true && cutShort ? wordedStopAnswer(source, run, SPENT_SAVING_CHAIN_STOP, name, options) : null;
 }
 
+/** The source’s own syncs took DataConnect down: it waits before the next one, and after several for the person. */
+function crashedAnswer(source: RefConnectorSummary, name: string, options: SourceStatusOptions): MatchedStatus | null {
+  const { schedule } = source;
+  const hold = schedule?.hold;
+  if (hold?.reason !== "crashed") return null;
+  const waits = hold.start === "person";
+  if (!(waits || schedule?.next_due_at)) return null;
+  const now = options.now.getTime();
+  const coming = Date.parse(schedule?.next_due_at ?? "") > now ? formatRelative(schedule?.next_due_at, now, personOf(options)) : "soon";
+  const text = waits
+    ? `DataConnect closed unexpectedly ${hold.crashes} times while ${name} was syncing, so ${name} is waiting for you.${refusalTail(source, options)}`
+    : `DataConnect closed unexpectedly while ${name} was syncing. It will try again ${coming}.`;
+  return { needsOwner: waits, row: waits ? 16 : 12, words: text, tone: waits ? "attention" : "plain", action: canStartSync(source) ? action("sync_now", syncAgainLabel(), waits) : null, genericStart: true, sentence: { text, slot: null }, problem: waits };
+}
+
 /** A run the person stopped, or that DataConnect closing cut off: neither is a failure, and each has its own words. */
 function endedRunAnswer(source: RefConnectorSummary, name: string, options: SourceStatusOptions): MatchedStatus | null {
   const run = source.last_run;
@@ -738,7 +753,8 @@ function endedRunAnswer(source: RefConnectorSummary, name: string, options: Sour
     return spent;
   }
   const { stop } = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name, { viewerIsRunOwner: options.viewerIsRunOwner ?? source.viewer_is_run_owner ?? false });
-  return stop ? wordedStopAnswer(source, run, stop, name, options) : null;
+  const answer = stop ? wordedStopAnswer(source, run, stop, name, options) : null;
+  return answer && source.schedule?.hold?.reason === "asked_cut" ? { ...answer, needsOwner: true, tone: "attention" } : answer;
 }
 
 /** The server's refusal as a trailing sentence, or nothing: for a row that ends on a stop with no sync to offer. */
@@ -986,7 +1002,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
         : null;
     return { row: 10, words: withWhen(AUTOMATIC_SYNC_OFF), tone: "faint", action: ownerPausedAction , sentence: { text: pausedSentence(source, options, when), slot: null }, problem: false };
   }
-  const ended = endedRunAnswer(source, name, options);
+  const ended = crashedAnswer(source, name, options) ?? endedRunAnswer(source, name, options);
   if (ended) {
     return ended;
   }

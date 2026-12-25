@@ -95,6 +95,7 @@ export {
   unverifiedAppWarning,
   approvalEachApp,
   approvalDeletionReceiptWords,
+  approvalEndingLines,
   approvalEndingReason,
   approvalEndingTerms,
   approvalEndingWords,

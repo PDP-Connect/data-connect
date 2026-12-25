@@ -754,7 +754,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
       try {
         await page.goto(`${stack.baseUrl}/`, { waitUntil: "networkidle" })
         await page.getByRole("button", { name: "Skip setup", exact: true }).click()
-        await page.getByRole("heading", { name: "Today", exact: true }).waitFor()
+        await page.getByRole("heading", { name: "Home", exact: true }).waitFor()
       } finally {
         await page.close()
       }

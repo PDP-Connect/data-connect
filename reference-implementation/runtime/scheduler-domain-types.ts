@@ -17,10 +17,12 @@
  */
 
 import type { HistoryImport } from "../lib/history-import.ts";
+import type { SourceHold } from "../lib/source-hold.ts";
 import type { SchedulerStore } from "../server/stores/scheduler-store.ts";
 import type { DispatchTicket } from "./scheduler/admission.ts";
 import type { ConnectorEnvironmentBinding } from "./connector-child-environment.ts";
 import type { LaunchAuthority } from "./index.ts";
+import type { SavedKeyStore } from "./refused-saved-key.ts";
 import type { RunBaseLogger } from "./run-logger.ts";
 import type { PendingPressureGap } from "./scheduler-source-pressure-cooldown.ts";
 
@@ -164,11 +166,25 @@ export interface RunRecord {
 }
 
 export type InteractionHandler = (...args: unknown[]) => unknown;
+/** A request the person answers outside DataConnect, with the run it belongs to. */
+export interface ScheduledAssistance {
+  readonly connector_display_name: string;
+  readonly connector_id: string;
+  readonly connector_instance_id: string;
+  readonly run_id: string | null;
+  readonly [field: string]: unknown;
+}
+/** Called when a scheduled run asks for a step in another app. Not awaited; it handles its own failure. */
+export type AssistanceHandler = (assistance: ScheduledAssistance) => void;
 export type RunCompleteHandler = (record: RunRecord) => void;
 export type GetStateHandler = (connectorId: string, connectorInstanceId?: string) => Promise<unknown>;
 export type SetStateHandler = (connectorId: string, state: unknown, connectorInstanceId?: string) => Promise<void>;
-export type NeedsHumanHandler = (connectorId: string, connectorInstanceId?: string) => void;
-export type IsNeedsHumanHandler = (connectorId: string, connectorInstanceId?: string) => boolean;
+/** Whether the source may start by itself, read from its stored runs and saved key (`lib/source-hold.ts`). */
+export type GetSourceHoldHandler = (connectorId: string, connectorInstanceId: string) => Promise<SourceHold>;
+/** Whether another source whose last run crashed DataConnect is running now, whoever started it. */
+export type HasMarkedRunInProgressHandler = (exceptConnectorInstanceId: string) => Promise<boolean>;
+/** Whether the source is running now, whoever started it. */
+export type IsRunActiveHandler = (connectorId: string, connectorInstanceId: string) => boolean;
 
 export interface RunCancellationRegistration {
   readonly cancel: () => void;
@@ -339,12 +355,12 @@ export type ResolveStaticSecretRunEnv = (args: {
  * Called ONCE per transition into a human-required state:
  *   - 'blocked':          the failure back-off ladder reached gave_up
  *                         (scheduler stops auto-dispatching; owner must act).
- *   - 'needs_attention':  the needs-human gate first fired for this connection
- *                         (automatic runs suppressed until the owner resolves).
+ *   - 'needs_attention':  an automatic run just ended and left the source waiting
+ *                         for a person (`SourceHold`), so no further run starts by itself.
  *
- * Dedup mirrors the existing announce-once maps (announcedBlockedClass and
- * notifiedNeedsHumanSkips) so the callback fires exactly once per streak/flag,
- * not on every tick. Defaults to a no-op so existing callers are unaffected.
+ * 'blocked' is announced once per streak (announcedBlockedClass). 'needs_attention' needs no
+ * announce-once state: no automatic run follows the one that raised it until the person acts.
+ * Defaults to a no-op so existing callers are unaffected.
  *
  * Ref: docs/research/slvp-ideal-whole-system-spec-2026-06-11.md §10-F
  */
@@ -369,8 +385,7 @@ export type HumanRequiredStateEscalationHandler = (info: {
 export type EscalationOutcome = void | "dropped";
 
 /**
- * How the dispatch governor and the pre-run gate raise an escalation: the
- * escalation plus the admission ticket of the automatic dispatch that raised it,
+ * How the dispatch governor raises an escalation: the escalation plus the admission ticket of the automatic dispatch that raised it,
  * passed explicitly by the caller. The scheduler binds the escalation to that
  * ticket and drops it when there is none (nothing to bind it to), so no
  * escalation is ever attributed to a dispatch that did not raise it.
@@ -535,8 +550,12 @@ export interface SchedulerOptions {
   getForwardEvidenceDebt?: GetForwardEvidenceDebtHandler;
   getLastSuccessfulRunAt?: GetLastSuccessfulRunAtHandler;
   getNonPressureRecoverableCount?: GetNonPressureRecoverableCountHandler;
+  /** Asked before every automatic start and once after it. Optional: defaults to "may start". */
+  getSourceHold?: GetSourceHoldHandler;
   getSourcePressureGaps?: GetSourcePressureGapsHandler;
   getState?: GetStateHandler;
+  /** Asked only for a source that is itself marked. Optional: defaults to "none". */
+  hasMarkedRunInProgress?: HasMarkedRunInProgressHandler;
   hasUnresolvedAttention?: HasUnresolvedAttentionHandler;
   /**
    * Predicate: is this connector managed (browser-surface-leased)? Used to DEFER
@@ -544,7 +563,8 @@ export interface SchedulerOptions {
    * wired, instead of cold-dispatching it. Optional: defaults to "not managed".
    */
   isManagedConnector?: IsManagedConnectorHandler;
-  isNeedsHuman?: IsNeedsHumanHandler;
+  /** Optional: defaults to "not running", which leaves the check to the run reservation. */
+  isRunActive?: IsRunActiveHandler;
   /**
    * Base structured logger (a real Pino instance in production; see
    * `server/transport.ts` `buildLogger`) to bind run identity onto via
@@ -555,7 +575,6 @@ export interface SchedulerOptions {
    * structured JSON log stream the rest of the server already writes to.
    */
   logger?: RunBaseLogger;
-  markNeedsHuman?: NeedsHumanHandler;
   /**
    * Maximum no-progress budget for a direct scheduler connector attempt.
    *
@@ -570,6 +589,7 @@ export interface SchedulerOptions {
    * controller.runNow and use the controller watchdog.
    */
   maxRunWallClockMs?: number;
+  onAssistance?: AssistanceHandler;
   onHumanRequiredStateEscalation?: HumanRequiredStateEscalationHandler;
   onInteraction: InteractionHandler;
   onRunComplete?: RunCompleteHandler;
@@ -577,6 +597,11 @@ export interface SchedulerOptions {
   referenceBaseUrl?: string | null;
   registerRunCancellation?: RegisterRunCancellationHandler;
   resolveStaticSecretRunEnv?: ResolveStaticSecretRunEnv | null;
+  /**
+   * Where a run launched here marks the saved key it used when the provider
+   * refuses it (`refused-saved-key.ts`). Absent: no key is marked.
+   */
+  savedKeyStore?: SavedKeyStore | null;
   rsUrl?: string;
   /**
    * Admits each attempt that `runConnector` launches directly: the scheduler
@@ -629,6 +654,14 @@ export interface SchedulerOptions {
     // Optional so fakes without a schedule table keep working. When present, a
     // tick mints its admission ticket from the schedule row, and every launch
     // re-reads the row so a disable or a stop is honoured even by a stale dispatch.
-    Partial<Pick<SchedulerStore, "bumpScheduleGenerations" | "getSchedule" | "reconcileScheduleInvalidations">>;
+    Partial<
+      Pick<
+        SchedulerStore,
+        | "bumpScheduleGenerations"
+        | "getLatestSettledRunHistoryForProductByConnectionId"
+        | "getSchedule"
+        | "reconcileScheduleInvalidations"
+      >
+    >;
   setState?: SetStateHandler;
 }

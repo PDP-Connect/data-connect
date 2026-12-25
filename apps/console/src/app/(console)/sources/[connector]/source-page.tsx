@@ -550,7 +550,7 @@ export default async function ConnectorPage({
   const appsConnectionId = model.connectorInstanceId ?? model.connectionId;
   const practiceApps = practiceModel ? practiceSourceApps(sp.demo, model) : null;
   const sourceApps = practiceApps !== null
-    ? Promise.resolve(practiceApps)
+    ? Promise.resolve({ scoped: practiceApps, full: [], fullUnknown: false })
     : sourceNeverConnected(model.source) ? Promise.resolve(null) : readSourceApps(appsConnectionId, offset);
   return (
     <ConnectorPageView
@@ -981,7 +981,9 @@ export function ConnectorPageView({
   const unfinishedHistory = archived || revoked ? null : unfinishedHistorySentence(sourceInstances, language) ?? historyImportSentence(source.history_import, scheduleArmed(answerSource, renderedAt), sourceCanStartSync(source));
   const recordTotal = sourceRecordCount(source);
   const hasBrowseableRecords = (recordTotal.count ?? recordTotal.countHint ?? 0) > 0 || Boolean(model.newestRecords?.length);
-  const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;
+  const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href={`/explore?connection=${encodeURIComponent(connectionId)}`}>Browse {serviceName} records</Link> : undefined;
+  // Sync history lists its sources by instance id, so its filter needs that id to show this source by name.
+  const syncHistoryHref = `/sync-history?connection_id=${encodeURIComponent(connectorInstanceId ?? connectionId)}`;
   // A count waiting for its recount keeps its last number and is worded by the same writer the lists use.
   const visibleTotal = recordTotal.count !== null && isTotalRecordsAuthoritative(recordTotal.state)
     ? countWords(recordTotal.count, { one: "record", other: "records" }, language)
@@ -1058,6 +1060,12 @@ export function ConnectorPageView({
         <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} mayFix={updateMayFixLastSync(answerSource)} updates={updates} version={null} />
       </Suspense></div> : null}
       {!archived ? <RecordsNotUpdatedNotice count={lastRun?.records_not_updated} language={language} updateAvailable={updateReady === true && viewerCanUpdateConnectors} /> : null}
+      {!archived && lastRun?.records_before_start_date ? <RowGroup label="Older records left out"><p>
+        {countWords(lastRun.records_before_start_date, {
+          one: "record from before this source’s start date was not saved in the last sync.",
+          other: "records from before this source’s start date were not saved in the last sync.",
+        }, language)}
+      </p></RowGroup> : null}
       {unfinishedHistory ? <RowGroup label="More history is still to come"><p>{unfinishedHistory}</p></RowGroup> : null}
       {!archived ? <RenamedRecordsNotice language={language} renamed={source.records_renamed} /> : null}
       {!neverConnected ? <SourceRecords action={browseRecords} language={language} model={model} now={renderedAt.getTime()} zone={zone}>
@@ -1069,7 +1077,7 @@ export function ConnectorPageView({
       {!neverConnected && (model.newestRecordsFailed || (model.newestRecords !== undefined && (model.newestRecords.length > 0 || noRecordsAnywhere))) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records.</StateMark> <TryAgain /></p> : model.newestRecords?.length ? groupDateFallbackRuns(model.newestRecords, undefined, language, () => null).slice(0, NEWEST_RECORDS_SHOWN).map(item => "run" in item ? <RecordRunRow language={language} key={item.run[0]?.recordId} at={recordTimeValue(item.run[0] as ExplorerFeedEntry)} connectorId={item.run[0]?.connectorId ?? ""} label={item.label} now={renderedAt.getTime()} source={item.run[0]?.sourceName ?? "Data source"} zone={zone} hideMark>{item.run.map(member => <RecordRow key={member.recordId} language={language} entry={member} now={renderedAt.getTime()} zone={zone} hideMark hideSource sourceList />)}</RecordRunRow> : <RecordRow key={`${item.entry.stream}/${item.entry.recordId}`} language={language} entry={item.entry} now={renderedAt.getTime()} zone={zone} hideMark hideSource sourceList />) : <p>No records yet.</p>}</RowGroup> : null}
       {!neverConnected ? apps : null}
 
-      {!archived && !neverConnected ? <RecentRunsSection language={language} now={renderedAt.getTime()} recentRuns={runningSyncs} zone={zone} /> : null}
+      {!archived && !neverConnected ? <RecentRunsSection historyHref={syncHistoryHref} language={language} name={serviceName} now={renderedAt.getTime()} recentRuns={runningSyncs} zone={zone} /> : null}
           {model.configurationUnavailable && !neverConnected ? <p role="alert"><StateMark tone="attention">Could not load source settings.</StateMark> <TryAgain /></p> : null}
           {configuration && !neverConnected ? (
             <ConnectionConfiguration
@@ -1084,7 +1092,7 @@ export function ConnectorPageView({
       {!practiceState && !neverConnected && !archived && !oneTime && schedule?.enabled && connectorInstanceId ? <Suspense fallback={null}>
         <SourceWaitRecommendation connectorId={connectorId} connectionId={connectorInstanceId} displayName={displayName} />
       </Suspense> : null}
-            {!archived && !neverConnected && recentRuns.length > 0 && runningSyncs.length === 0 ? <Row name="Sync history" href="/sync-history" /> : null}
+            {!archived && !neverConnected && recentRuns.length > 0 && runningSyncs.length === 0 ? <Row name={`All syncs of ${serviceName}`} href={syncHistoryHref} /> : null}
             {!neverConnected ? <RenameConnection
               connectionId={renameSelector}
               currentLabel={deviceSource ? collectorDeviceName(connectionLabelSeed, serviceName) ?? "" : connectionLabelSeed}
@@ -1891,10 +1899,10 @@ function acquisitionMediaCoverageLabel(mediaCoverage: unknown): string | null {
  * `ConnectorPageView` under the cognitive complexity budget while containing
  * the conditional branches needed for the banner and run rows.
  */
-function RecentRunsSection({ language, now, recentRuns, zone }: { language: string; now: number; recentRuns: RunSummary[]; zone: PersonZone }) {
+function RecentRunsSection({ historyHref, language, name, now, recentRuns, zone }: { historyHref: string; language: string; name: string; now: number; recentRuns: RunSummary[]; zone: PersonZone }) {
   if (recentRuns.length === 0) return null;
   return (
-    <RowGroup action={<Link className="text-primary hover:underline" href="/sync-history">All sync history</Link>} label="Sync history">
+    <RowGroup action={<Link className="text-primary hover:underline" href={historyHref}>All syncs of {name}</Link>} label="Sync history">
       {recentRuns.slice(0, 3).map((r) => (
         <Row
           href={`/sync-history/${encodeURIComponent(r.run_id)}`}

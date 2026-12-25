@@ -383,7 +383,7 @@ export { formatSourceRowSchedule };
 export type SourceRowMenuItem =
   | { kind: "sync"; label: ReturnType<typeof sourceRowSyncLabel> }
   | { kind: "add_export"; href: string; label: "Add another export" }
-  | { kind: "reprocess"; label: "Reprocess all exports" }
+  | { kind: "reprocess"; label: "Read the files again" }
   | { kind: "revoke"; label: typeof REMOVE_KEEP_LABEL }
   | { kind: "delete"; href: string; label: "Delete this data source" }
   | { kind: "reactivate"; label: "Reactivate" }
@@ -416,7 +416,7 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
   }
   if (instance.manualUploadHref) {
     items.push({ kind: "add_export", href: instance.manualUploadHref, label: "Add another export" });
-    items.push({ kind: "reprocess", label: "Reprocess all exports" });
+    items.push({ kind: "reprocess", label: "Read the files again" });
   }
   if (interactive && instance.connectionId && !instance.revoked && !instance.setupFailed) {
     // The server disconnects only a source that finished setup; one still in setup can only be deleted.

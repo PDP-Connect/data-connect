@@ -35,9 +35,9 @@ test("only recognized notices report a token or credential change", async () => 
   const { default: Page } = await import("../../server-checks/access-for-scripts-and-tools/page.tsx");
   for (const notice of ["unknown", "renamed", "revoked", "token_revoked"]) {
     const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ notice }) }));
-    if (notice === "unknown") assert.doesNotMatch(html, /Token removed|Token renamed|Full access removed/);
-    if (notice === "renamed") assert.match(html, /Token renamed/);
+    if (notice === "unknown") assert.doesNotMatch(html, /Token removed|New name saved|Full access removed/);
+    if (notice === "renamed") assert.match(html, /New name saved/);
     if (notice === "revoked") assert.match(html, /Full access removed/);
-    if (notice === "token_revoked") assert.match(html, /Other tokens on this credential still work/);
+    if (notice === "token_revoked") assert.match(html, /This script’s other tokens still work/);
   }
 });

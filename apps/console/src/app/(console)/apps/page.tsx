@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { productPageNames } from "@pdpp/display/product-words";
 import { buttonClass } from "../components/button.tsx";
 import { ListPage } from "../components/page-kinds.tsx";
 import { RowGroup, type ListGroupData } from "../components/row.tsx";
@@ -20,6 +21,7 @@ import { fullAccessDetailId, groupFullAccess, loadFullAccess } from "./full-acce
 import { CAN_READ_EVERYTHING, FULL_ACCESS, FULL_ACCESS_UNKNOWN, NO_APP_CAN_READ_YET, SCRIPT_OR_TOOL } from "./app-access-words.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export const dynamic = "force-dynamic";
+export const metadata = { title: productPageNames.apps };
 /** The time a page is drawn at; named so the clock is read in one place, outside the component. */
 const currentTime = () => Date.now();
 export default async function AppsPage({

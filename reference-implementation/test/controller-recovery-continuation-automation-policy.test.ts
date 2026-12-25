@@ -10,7 +10,6 @@ import type { ControllerOptions } from "../runtime/controller.ts";
 import {
   __resetControllerInteractionStateForTests,
   createController,
-  isNeedsHumanAttention,
 } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
 import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
@@ -291,13 +290,6 @@ test("a manual-only connector does not self-chain a recovery continuation", asyn
   // was pending, and no continuation had run recently. The ONLY thing stopping
   // a second envelope is the manifest automation policy.
   assert.equal(calls.length, 1, "manual-only connector must not launch an unattended recovery continuation");
-
-  // Withholding the continuation does not, on its own, change owner-visible
-  // attention state: the run succeeded and no interaction failed. The pending
-  // gaps stay durable and an owner-initiated run picks them up. Whether a
-  // withheld continuation should ALSO raise a needs-owner-action signal is a
-  // separate, deliberately separable decision.
-  assert.equal(isNeedsHumanAttention(CONNECTOR, { connectorInstanceId: CONNECTION }), false);
 });
 
 test("an automatic-mode connector still self-chains a recovery continuation", async (t) => {
@@ -309,9 +301,6 @@ test("an automatic-mode connector still self-chains a recovery continuation", as
   assert.equal(calls[1]?.connectorInstanceId, CONNECTION);
   assert.equal(calls[1]?.recoveryOnly, true);
   assert.equal(calls[1]?.triggerKind, "manual");
-
-  // The gate did not fire, so nothing was flagged for the owner.
-  assert.equal(isNeedsHumanAttention(CONNECTOR, { connectorInstanceId: CONNECTION }), false);
 });
 
 test("a connector with no declared refresh policy still self-chains", async (t) => {
@@ -323,7 +312,6 @@ test("a connector with no declared refresh policy still self-chains", async (t) 
   const calls = await runRootWithDurableProgress(manifestWithRefreshPolicy(null));
 
   assert.equal(calls.length, 2, "absent refresh_policy must not be read as manual-only");
-  assert.equal(isNeedsHumanAttention(CONNECTOR, { connectorInstanceId: CONNECTION }), false);
 });
 
 test("a paused connector does not self-chain a recovery continuation", async (t) => {
@@ -332,7 +320,6 @@ test("a paused connector does not self-chain a recovery continuation", async (t)
   const calls = await runRootWithDurableProgress(manifestWithRefreshPolicy({ rationale: "Owner paused refresh.", recommended_mode: "paused" }));
 
   assert.equal(calls.length, 1, "paused connector must not launch an unattended recovery continuation");
-  assert.equal(isNeedsHumanAttention(CONNECTOR, { connectorInstanceId: CONNECTION }), false);
 });
 
 test("recommended_mode manual with an explicit background_safe opt-in still self-chains", async (t) => {
@@ -350,5 +337,4 @@ test("recommended_mode manual with an explicit background_safe opt-in still self
   );
 
   assert.equal(calls.length, 2, "an explicit background_safe:true opt-in must be honored");
-  assert.equal(isNeedsHumanAttention(CONNECTOR, { connectorInstanceId: CONNECTION }), false);
 });

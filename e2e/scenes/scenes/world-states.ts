@@ -110,7 +110,7 @@ export const worldStateScenes = [
       { as: "g", connect: "github", first: { messages: [record("user", "u1", { bio: "Bakes bread on weekends and writes about it.", id: "u1", login: "sam-bakes" }), done(1)] } },
       { dial: "search=model-missing" },
     ],
-    title: "Server checks: search is catching up and the model is unavailable",
+    title: "Troubleshooting: search is catching up and the model is unavailable",
   }),
   defineScene({
     dials: { password: "desktop" },
@@ -131,7 +131,7 @@ export const worldStateScenes = [
   defineScene({
     id: "sign-in-apps-google",
     pages: [
-      // F2 (fixed): a listed group draws its form; it used to throw and show the Server checks error.
+      // F2 (fixed): a listed group draws its form; it used to throw and show the page's error.
       { expect: "These details let data sources start a sign-in with their provider.", name: "sign-in-apps", path: "/server-checks/sign-in-apps-for-data-sources" },
       // F4: saved shared sign-in details do not unblock the provider's setup.
       { expect: "Google Calendar", name: "add-google", path: "/data-sources/add/google-calendar" },

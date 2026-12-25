@@ -852,6 +852,9 @@ test("scheduled failure streak ignores manual runs and resets on scheduled succe
 const HISTORY_IDS = ["cin_history_import_a", "cin_history_import_b", "cin_history_import_other"] as const;
 const OTHER_PERSONS_CONNECTION = [HISTORY_IDS[2], "another-person", SEMANTIC_CONNECTOR, "Another person's", "account", HISTORY_IDS[2], "2026-11-24T12:00:00.000Z"] as const;
 const OTHER_PERSONS_COLUMNS = "connector_instance_id, owner_subject_id, connector_id, display_name, source_kind, source_binding_key, created_at, updated_at";
+const UNANSWERED_GAP = { kind: "interaction_required", reason: "interaction_timeout" };
+const SIGN_IN_GAP = { kind: "auth", recovery_hint: { action: "refresh_credentials" } };
+const CUT_FACTS = JSON.stringify({ asked_unanswered: true, ended_by: "crash", known_gaps: [{ kind: "partial" }, UNANSWERED_GAP, SIGN_IN_GAP, "text"] });
 function historyImportRows(): [id: string, run: string, status: string, at: string, done: string | null, reason: string | null, facts: string][] {
   const at = (n: number) => new Date(Date.parse("2026-11-24T12:00:00.000Z") + n * 60_000).toISOString();
   const part = (applied: number) => JSON.stringify({ history_continuation: { applied, moved: true, slowedDown: false, streams: ["stream_x"] } });
@@ -859,13 +862,17 @@ function historyImportRows(): [id: string, run: string, status: string, at: stri
   return [
     ...Array.from({ length: HISTORY_IMPORT_ROWS }, (_, n): ReturnType<typeof historyImportRows>[number] => [a, `part-${n}`, "succeeded", at(n), at(n), null, part(n)]),
     [a, "details", "succeeded", at(HISTORY_IMPORT_ROWS + 0), at(HISTORY_IMPORT_ROWS + 0), null, '{"asked_person":true,"recovery_only":true}'],
-    [a, "cut", "failed", at(HISTORY_IMPORT_ROWS + 1), at(HISTORY_IMPORT_ROWS + 1), "controller_restarted", "{}"],
+    [a, "cut", "failed", at(HISTORY_IMPORT_ROWS + 1), at(HISTORY_IMPORT_ROWS + 1), "controller_restarted", CUT_FACTS],
     [a, "going", "running", at(HISTORY_IMPORT_ROWS + 2), null, null, "{}"],
     ...Array.from({ length: 5 }, (_, n): ReturnType<typeof historyImportRows>[number] => [a, `tick-${n}`, "skipped", at(HISTORY_IMPORT_ROWS + 3 + n), at(HISTORY_IMPORT_ROWS + 3 + n), null, "{}"]),
     [b, "whole", "succeeded", at(1), at(1), null, '{"recovery_only":false}'],
     [other, "other", "succeeded", at(1), at(1), null, part(1)],
   ];
 }
+const HISTORY_IMPORT_COLUMN_FACTS = [
+  `UPDATE run_history SET connector_error_json = '{"message":"key refused"}' WHERE run_id = 'cut'`,
+  `UPDATE run_history SET known_gaps_json = '${JSON.stringify([{ kind: "partial" }, SIGN_IN_GAP])}' WHERE run_id = 'details'`,
+];
 async function assertHistoryImportRuns(store: SchedulerStore): Promise<void> {
   assert.ok(store.listHistoryImportRuns);
   const owner = scopeFor("owner_local");
@@ -885,6 +892,21 @@ async function assertHistoryImportRuns(store: SchedulerStore): Promise<void> {
     ],
     "newest first, with the facts the decision needs"
   );
+  const { askedUnanswered, connectorError, endedBy, failureReason, knownGaps, runId, startedAt } = first[1] ?? assert.fail("no cut run");
+  assert.deepEqual(
+    { askedUnanswered, connectorError, endedBy, failureReason, knownGaps, runId, startedAt },
+    {
+      askedUnanswered: true,
+      connectorError: { message: "key refused" },
+      endedBy: "crash",
+      failureReason: "controller_restarted",
+      knownGaps: [UNANSWERED_GAP, SIGN_IN_GAP],
+      runId: "cut",
+      startedAt: historyImportRows().find(([, run]) => run === "cut")?.[3],
+    },
+    "and what says whether the source may start by itself, without the gaps nobody can act on"
+  );
+  assert.deepEqual([first[2]?.askedUnanswered, first[2]?.endedBy, first[2]?.knownGaps], [false, null, [SIGN_IN_GAP]], "a run the scheduler wrote itself keeps its gaps in their own column");
   assert.deepEqual(
     rows.filter((row) => row.connectorInstanceId === HISTORY_IDS[1]).map((row) => [row.status, row.recoveryOnly, row.continuation]),
     [["succeeded", false, null]]
@@ -896,6 +918,7 @@ test("the runs that say whether an older history is still coming in are read new
     const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, failure_reason, facts_json, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?, ?, 1)");
     getDb().prepare(`INSERT INTO connector_instances (${OTHER_PERSONS_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...OTHER_PERSONS_CONNECTION, OTHER_PERSONS_CONNECTION[6]);
     for (const [id, runId, status, at, done, reason, facts] of historyImportRows()) insert.run(id, SEMANTIC_CONNECTOR, runId, status, at, done, reason, facts);
+    for (const sql of HISTORY_IMPORT_COLUMN_FACTS) getDb().prepare(sql).run();
     await assertHistoryImportRuns(store);
   });
 });
@@ -933,6 +956,7 @@ test("PostgreSQL reads the same runs for an older history still coming in", { sk
     for (const [id, runId, status, at, done, reason, facts] of historyImportRows()) {
       await postgresQuery("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, failure_reason, facts_json, scheduler_managed) VALUES ($1, $2, $3, '{}', $4, $5, $6, $7, $8, true)", [id, SEMANTIC_CONNECTOR, runId, status, at, done, reason, facts]);
     }
+    for (const sql of HISTORY_IMPORT_COLUMN_FACTS) await postgresQuery(sql);
     await assertHistoryImportRuns(createPostgresSchedulerStore());
   } finally {
     await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])", [[...HISTORY_IDS]]);

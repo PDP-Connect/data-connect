@@ -72,7 +72,7 @@
 
 // ─── Errors ────────────────────────────────────────────────────────────────
 
-import { searchAuthorityKey } from "../search-authority-key.ts";
+import { planEntriesForAuthorityKey, searchAuthorityKey } from "../search-authority-key.ts";
 import { resolveClientBindingConnectorId } from "../search-binding-connector-id.ts";
 
 export type SearchSemanticErrorCode =
@@ -1013,7 +1013,7 @@ export async function executeSearchSemantic(
     plans: perConnectorPlans.map((plan) => ({
       connector_id: plan.connectorId,
       grant: plan.grant,
-      plan_entries: plan.planEntries,
+      plan_entries: planEntriesForAuthorityKey(plan.planEntries),
     })),
     query: {
       filter: params.filter,

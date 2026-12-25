@@ -217,7 +217,7 @@ async function runSteps(
   ownerToken: string,
   manifest: Record<string, unknown>,
   steps: readonly Step[],
-  options: { exitCode?: number } = {}
+  options: { exitCode?: number; since?: string } = {}
 ): Promise<RunOutcome> {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-host-blob-test-"));
   const connectorPath = join(dir, "connector.mjs");
@@ -258,7 +258,12 @@ rl.on('line', (line) => {
       ownerToken,
       persistState: true,
       rsUrl: `http://localhost:${server.rsPort}`,
-      scope: { streams: [{ name: STREAM }, { name: OTHER_STREAM }] },
+      scope: {
+        streams: [
+          { name: STREAM, ...(options.since ? { time_range: { since: options.since } } : {}) },
+          { name: OTHER_STREAM },
+        ],
+      },
       state: null,
     });
   } catch (err) {
@@ -354,6 +359,45 @@ test("a BLOB-declaring connector runs; its BLOB and RECORD round-trip to bytes t
 
   assert.ok(outcome.spoolDir, "a declaring connector gets a spool directory");
   assert.equal(existsSync(outcome.spoolDir as string), false, "the spool directory is removed after the run");
+});
+
+// Behavior: a record from before the start date is dropped with its file, and the pair after it is stored.
+// Defect: the file of a dropped record is uploaded, and no record ever points at it.
+// Oracle: the owner's records, and the RS asked for both files.
+test("the file of a record from before the start date is not stored", async (t) => {
+  const stream = manifestStream(STREAM, true);
+  const schema = stream.schema as { properties: Record<string, unknown> };
+  schema.properties.sent_at = { format: "date-time", type: "string" };
+  const manifest = blobManifest({
+    streams: [{ ...stream, consent_time_field: "sent_at" }, manifestStream(OTHER_STREAM, true)],
+  });
+  const { ownerToken, server } = await setup(t, manifest);
+  const pair = (ids: Ids, sentAt: string): Step[] => {
+    const message = recordMessage(ids);
+    return [
+      writeStep(ids),
+      emit(blobMessage(ids)),
+      emit({ ...message, data: { ...(message.data as Record<string, unknown>), sent_at: sentAt } }),
+    ];
+  };
+  const old = contentFor("before-start");
+  const recent = contentFor("after-start");
+  const outcome = await runSteps(
+    server,
+    ownerToken,
+    manifest,
+    [...pair(old, "2025-12-31T23:59:59Z"), ...pair(recent, "2026-01-01T00:00:00Z"), emit(DONE(2))],
+    { since: "2026-01-01T00:00:00Z" }
+  );
+
+  assert.equal(outcome.result?.status, "succeeded", failureOf(outcome));
+  assert.deepEqual(
+    (await storedRecords(server, ownerToken, manifest)).map((r) => r.data.id),
+    [recent.key]
+  );
+  const status = async (ids: Ids) => (await fetchBlob(server, ownerToken, manifest, `blob_sha256_${ids.sha256}`)).status;
+  assert.equal(await status(recent), 200);
+  assert.equal(await status(old), 404);
 });
 
 // Behavior: START lists BLOB and only connectors that declare it get a spool.

@@ -1,4 +1,4 @@
-import { developersTrail } from "../../settings/settings-trail.ts";
+import { navTrail } from "../../components/navigation-trail.ts";
 import { requireAdminConsolePage } from "../../settings/admin-page-guard.ts";
 import { unstable_rethrow } from "next/navigation";
 // Copyright The PDP-Connect Contributors
@@ -36,6 +36,7 @@ import {
 } from "../../lib/ref-client.ts"
 
 export const dynamic = "force-dynamic"
+export const metadata = { title: "Technical details for Troubleshooting" }
 
 interface DeploymentPageParams {
   error?: string
@@ -149,10 +150,10 @@ export default async function DeploymentPage({
     <RecordroomShellWithPalette>
       <LivePoller enabled={isDeploymentIndexing(report)} />
       <TechnicalPage
-        intro="For admins: storage, search and notification details behind the server checks."
+        intro="For admins: storage, search and notification details behind Troubleshooting."
        
-        title="Technical details for server checks"
-        trail={developersTrail({ href: "/server-checks", label: "Server checks" }, { label: "Technical details" })}
+        title="Technical details for Troubleshooting"
+        trail={navTrail("/settings", { href: "/settings/troubleshooting", label: "Troubleshooting" }, { label: "Technical details" })}
       >
         <RowGroup label="Notifications">
           <NotificationDiagnostics />
@@ -170,8 +171,8 @@ export default async function DeploymentPage({
             Server diagnostics
           </summary>
           <DeploymentDiagnosticsView
-            breadcrumbs={developersTrail({ href: "/server-checks", label: "Server checks" }, { label: "Technical details" })}
-            description="Full server checks and storage details."
+            breadcrumbs={navTrail("/settings", { href: "/settings/troubleshooting", label: "Troubleshooting" }, { label: "Technical details" })}
+            description="Every check, and storage details."
             projection={projection}
             projectionActionError={params.error ?? null}
             projectionActionNotice={

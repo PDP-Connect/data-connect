@@ -33,6 +33,7 @@ import { countsAsConnectedSource, formatConnectorNameForDisplay, isFallbackConne
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import { indexCollectionReportByStream } from "../lib/collection-report.ts";
 import { runStatusWithGaps } from "../lib/run-gaps.ts";
+import { savedCount } from "../lib/saved-count.ts";
 import { classifySourceGap, FINISHED_PARTIAL_SYNC, sourceGapClasses } from "../lib/source-status-words.ts";
 import type { FailureSummary } from "../lib/connection-evidence.ts";
 import { connectorRunSummaryId, isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
@@ -689,7 +690,7 @@ function buildSyncRows(input: { connector: RefConnectorSummary; connectionRuns: 
       browseHref: browseStreamHref(connector.connection_id, stream),
       // Per-stream facts from collection_report. Null when absent (honest
       // empty state for pre-Tranche-C references).
-      collectedThisRun: reportEntry !== null && Number.isFinite(reportEntry.collected) ? reportEntry.collected : null,
+      collectedThisRun: reportEntry !== null && Number.isFinite(reportEntry.collected) ? savedCount(reportEntry) : null,
       coverageCondition: reportEntry === null ? null : reportEntry.coverage_condition,
       // `failed` is the connection-level last-run outcome, used only as a
       // fallback for streams that have NO per-stream report. When a stream

@@ -6,7 +6,8 @@
 // a sync with "unclear-sign-in" fails without saying why.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after } from "node:test";
@@ -66,6 +67,26 @@ export const APPLE_CONTACTS: Account = {
   setupFields: { account_email: "made-up@example.com" },
   stream: "address_books",
 };
+export const STEAM: Account = {
+  checksAtOnce: false,
+  connector: "steam",
+  fields: ["id"],
+  file: "steam.json",
+  kind: "api_key",
+  secret: (value) => value,
+  setupFields: { steamid: "76561190000000000" },
+  stream: "owned_games",
+};
+export const YNAB: Account = {
+  checksAtOnce: false,
+  connector: "ynab",
+  fields: ["id"],
+  file: "ynab.json",
+  kind: "personal_access_token",
+  secret: (value) => value,
+  setupFields: {},
+  stream: "budgets",
+};
 export const GMAIL: Account = {
   checksAtOnce: true,
   connector: "gmail",
@@ -94,11 +115,18 @@ const connectorPath = join(connectorDir, "connector.mjs");
 writeFileSync(
   connectorPath,
   `
+import { existsSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-createInterface({ input: process.stdin }).once("line", (line) => {
+createInterface({ input: process.stdin }).once("line", async (line) => {
   const given = line + JSON.stringify(process.env);
-  const refused = given.includes("wrong-sign-in") || given.includes("unclear-sign-in");
-  const done = given.includes("unclear-sign-in")
+  const ending = /ends-with-([A-Za-z0-9_-]+)/.exec(given)?.[1];
+  const { error, file } = ending ? JSON.parse(Buffer.from(ending, "base64url").toString()) : {};
+  if (file) writeFileSync(file + ".used", "");
+  while (file && !existsSync(file + ".released")) await new Promise((resolve) => setTimeout(resolve, 10));
+  const refused = given.includes("wrong-sign-in") || given.includes("unclear-sign-in") || Boolean(ending);
+  const done = ending
+    ? { type: "DONE", status: "failed", records_emitted: 0, error }
+    : given.includes("unclear-sign-in")
     ? { type: "DONE", status: "failed", records_emitted: 0, error: { message: "it did not work", retryable: false } }
     : refused
     ? { type: "DONE", status: "failed", records_emitted: 0, error: { code: "credential_rejected", message: "sign-in refused", retryable: false } }
@@ -108,6 +136,24 @@ createInterface({ input: process.stdin }).once("line", (line) => {
 `,
   "utf8"
 );
+const ending = (value: Json) => `ends-with-${Buffer.from(JSON.stringify(value)).toString("base64url")}`;
+/** A sign-in whose sync fails with exactly this error. */
+export const endsWith = (error: Json): string => ending({ error });
+/** The same, but the sync that uses it goes on until `release` is called. */
+export function endsWithOnRelease(error: Json) {
+  const file = join(connectorDir, randomUUID());
+  return {
+    key: ending({ error, file }),
+    release: () => writeFileSync(`${file}.released`, ""),
+    async untilASyncUsesIt(): Promise<void> {
+      for (let attempt = 0; attempt < 400; attempt += 1) {
+        if (existsSync(`${file}.used`)) return;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      throw new Error("no sync used this sign-in");
+    },
+  };
+}
 after(() => rmSync(connectorDir, { force: true, recursive: true }));
 
 async function request(url: string, init: RequestInit = {}): Promise<{ body: Json; status: number }> {
@@ -290,6 +336,17 @@ export class Journey {
     return stored.secret;
   }
 
+  /** Puts a sign-in in the place of the stored one, as when the provider stops accepting a key that worked. */
+  async store(value: string): Promise<void> {
+    await createRequestConnectorInstanceCredentialStore().capture({
+      connectorInstanceId: this.connectionId,
+      credentialKind: this.#account.kind as "api_key",
+      now: new Date().toISOString(),
+      ownerSubjectId: OWNER,
+      secret: this.#account.secret(value),
+    });
+  }
+
   async put(state: "active" | "paused" | "revoked"): Promise<void> {
     if (state === "active") return;
     const changed = await post(
@@ -327,6 +384,37 @@ export class Journey {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     return false;
+  }
+
+  storedKey() {
+    return createRequestConnectorInstanceCredentialStore().getMetadata(this.connectionId);
+  }
+
+  /** Lets the scheduler start one sync, and waits until it has recorded the end. */
+  async scheduledSync(): Promise<void> {
+    await this.untilNoSyncRuns();
+    const lastRun = async () => (await createSchedulerStore().getLatestRunHistoryForConnection(this.connectionId))?.runId;
+    const before = await lastRun();
+    await this.#schedule(true);
+    try {
+      for (let attempt = 0; attempt < 400; attempt += 1) {
+        if ((await lastRun()) !== before) return;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      throw new Error("the scheduler recorded no sync");
+    } finally {
+      await this.#schedule(false);
+    }
+  }
+
+  // The first sync succeeded a moment ago, so the interval is the shortest there is.
+  async #schedule(enabled: boolean): Promise<void> {
+    const saved = await request(`${this.#asUrl}/_ref/connections/${this.connectionId}/schedule`, {
+      body: JSON.stringify({ enabled, interval_seconds: 1 }),
+      headers: JSON_HEADERS,
+      method: "PUT",
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
   }
 
   /** Waits for the sync that saving a sign-in started. */

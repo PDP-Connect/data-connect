@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { productPageNames } from "@pdpp/display/product-words";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import {
   ConnectorSummaryPageError,
@@ -25,6 +26,7 @@ import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 const SCHEDULES_PATH = "/schedules";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: productPageNames.schedules };
 
 function fetchSchedulesPage(pageState: ReturnType<typeof parseConnectorSummaryPageState>) {
   return loadConnectorSummaryPage(pageState, (opts) => listConnectorSummaries(opts));

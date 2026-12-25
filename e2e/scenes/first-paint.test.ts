@@ -18,7 +18,7 @@ async function pageWatching(t: TestContext) {
   await page.addInitScript("globalThis.__name = (fn) => fn")
   await page.clock.setFixedTime(new Date("2026-12-03T12:00:00Z"))
   await page.addInitScript(watchForbiddenText, [FORBIDDEN])
-  await page.goto(documentWith(`<h1>Today</h1><p id="prompt" hidden>${FORBIDDEN}</p>`))
+  await page.goto(documentWith(`<h1>Home</h1><p id="prompt" hidden>${FORBIDDEN}</p>`))
   return page
 }
 
@@ -30,16 +30,16 @@ test("a prompt shown across a frame by an attribute change is remembered after i
     await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
     prompt.hidden = true
   })
-  assert.equal(await page.innerText("body"), "Today")
+  assert.equal(await page.innerText("body"), "Home")
   assert.deepEqual(await page.evaluate(forbiddenSeenScript), [FORBIDDEN])
-  const scenePage = { path: "/", expect: "Today", absent: [FORBIDDEN] }
+  const scenePage = { path: "/", expect: "Home", absent: [FORBIDDEN] }
   for (const checkPositive of [false, true]) {
-    const result = await captureExpectation(page, "Today", scenePage, checkPositive)
+    const result = await captureExpectation(page, "Home", scenePage, checkPositive)
     assert.equal(result.found, false)
     assert.deepEqual(result.problems, [`"${FORBIDDEN}" must not be shown, and was shown while the page loaded`])
   }
 
-  await page.goto(documentWith("<h1>Today</h1>"))
+  await page.goto(documentWith("<h1>Home</h1>"))
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   assert.deepEqual(await page.evaluate(forbiddenSeenScript), [], "a new document starts with a new witness")
 })
@@ -48,7 +48,7 @@ test("a delayed capture can omit settled text but cannot show a forbidden prompt
   const page = await pageWatching(t)
   await page.goto(documentWith("<p>Loading</p>"))
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-  const scenePage = { path: "/", expect: "Records", heading: "Today", also: ["Apps"], absent: [FORBIDDEN] }
+  const scenePage = { path: "/", expect: "Records", heading: "Home", also: ["Apps"], absent: [FORBIDDEN] }
   assert.equal((await captureExpectation(page, "Loading", scenePage, false)).found, true)
   assert.equal((await captureExpectation(page, "Loading", scenePage, true)).found, false)
 
@@ -66,6 +66,6 @@ test("a hidden prompt stays unseen, and a missing watcher cannot pass as clean",
 
   const unwatched = await browser.newPage()
   t.after(() => unwatched.close())
-  await unwatched.goto(documentWith("<h1>Today</h1>"))
+  await unwatched.goto(documentWith("<h1>Home</h1>"))
   assert.equal(await unwatched.evaluate(forbiddenSeenScript), null)
 })

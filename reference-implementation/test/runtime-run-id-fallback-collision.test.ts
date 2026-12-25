@@ -34,10 +34,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { mock, type TestContext } from "node:test";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
+import { recordedLaunch } from "./helpers/recorded-launch.ts";
 import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts";
 import {
-  createRunExecutor,
   type RunExecutorDeps,
   type RunExecutorRuntimeState,
 } from "../runtime/scheduler/run-executor.ts";
@@ -336,7 +336,7 @@ function makeSchedulerHarness(
   runtime: RunExecutorRuntimeState,
   rsUrl: string,
   connectorInstanceId: string
-): ReturnType<typeof createRunExecutor>["launchRun"] {
+): ReturnType<typeof recordedLaunch> {
   const deps: RunExecutorDeps = {
     admitLaunch: bundledLaunchAdmission,
     admitRunConnection: async ({ connectorId, ownerSubjectId }) => ({
@@ -346,9 +346,6 @@ function makeSchedulerHarness(
     }),
     getState: async () => null,
     isManagedConnector: () => false,
-    markNeedsHuman: () => {
-      // Needs-human escalation is out of scope for this test.
-    },
     maxRunWallClockMs: 60_000,
     onInteraction: async () => ({ status: "cancelled" }),
     onRunComplete: () => {
@@ -372,7 +369,7 @@ function makeSchedulerHarness(
       // State persistence is out of scope for this test.
     },
   };
-  return createRunExecutor(deps).launchRun;
+  return recordedLaunch(deps);
 }
 
 async function setupSchedulerConnectorManifest(asUrl: string, connectorId: string): Promise<void> {

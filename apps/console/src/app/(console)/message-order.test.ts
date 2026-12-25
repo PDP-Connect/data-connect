@@ -55,13 +55,13 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
   { sources: true, apps: false, primaryHref: "/connect-an-app", primaryLabel: "Connect an app" },
   { sources: true, apps: true, primaryHref: null, primaryLabel: null },
 ]) {
-  test(`Today message order with sources=${sources} and apps=${apps}`, async () => {
+  test(`Home message order with sources=${sources} and apps=${apps}`, async () => {
     const inputs = buildDemoInputs("calm", homeHrefs);
     if (!sources) {
       inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
     }
     if (!apps) {
-      Object.assign(demoAppsReads(inputs), { appRegistrations: [], ownerClients: [] });
+      Object.assign(demoAppsReads(inputs), { appRegistrations: [], fullAccessCount: 0, ownerClients: [] });
       if (sources) {
         // Several source syncs fill another page of Activity without any app access.
         demoAppsReads(inputs).tracesHaveMore = true;
@@ -86,7 +86,7 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
 
     const text = document.body.textContent ?? "";
     const headings = [...document.querySelectorAll("h2")].map((heading) => heading.textContent);
-    // Every Today section shows, with one line when it is empty.
+    // Every Home section shows, with one line when it is empty.
     assert.ok(headings.includes("Data sources"));
     assert.ok(headings.includes("Apps that can read your data"));
     if (!apps) {
@@ -108,9 +108,9 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
   });
 }
 
-test("Today reports an unavailable app read instead of prompting as if there were no apps", async () => {
+test("Home reports an unavailable app read instead of prompting as if there were no apps", async () => {
   const inputs = buildDemoInputs("calm", homeHrefs);
-  Object.assign(demoAppsReads(inputs), { appRegistrations: [], ownerClients: [], grantsFailed: true });
+  Object.assign(demoAppsReads(inputs), { appRegistrations: [], fullAccessCount: 0, ownerClients: [], grantsFailed: true });
   const data = buildHomeViewModel({ ...inputs, language: "en-US" });
   const { StandingOverview } = await import("./components/views/standing-overview.tsx");
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));

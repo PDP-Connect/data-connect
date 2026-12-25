@@ -689,6 +689,8 @@ interface ReadRequestBinding {
 interface SyncStateOptions {
   allowedStreams?: Iterable<string> | null;
   grantId?: string | null;
+  /** Whose connection it is; a write that moves its start date back needs it. */
+  person?: PersonScope;
 }
 interface StreamVisibleRow {
   emitted_at: string;
@@ -9071,9 +9073,9 @@ export async function putSyncState(
 ) {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  const { grantId = null, allowedStreams = null } = opts;
+  const { grantId = null, allowedStreams = null, person } = opts;
   const store = getDefaultConnectorStateStore();
-  await store.putState({ connectorId, connectorInstanceId, grantId }, stateMap);
+  await store.putState({ connectorId, connectorInstanceId, grantId, ...(person ? { person } : {}) }, stateMap);
   return store.getState({ connectorId, connectorInstanceId, grantId }, { allowedStreams });
 }
 

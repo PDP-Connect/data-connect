@@ -207,9 +207,10 @@ export const peopleScenes = [
         path: "/data-sources",
       },
       {
-        // Its own page: which apps can read it, and an app offered, since the approval chooser offers it.
-        absent: ["Sync now", "No app can read your data yet.", "Account 1", "Account 2"],
-        also: ["No app can read this.", "Connect an app"],
+        // Its own page: what can read it (here the scene's own key, which has full access), and an app offered, since the
+        // approval chooser offers it.
+        absent: ["Sync now", "No app can read this.", "No app can read your data yet.", "Account 1", "Account 2"],
+        also: [{ in: "Full access", text: "DataConnect console" }, "Connect an app"],
         expect: "Saved from a data source that was removed.",
         name: "before-invite-unowned-archived-page",
         path: "/data-sources/{conn:removed}",
@@ -219,7 +220,8 @@ export const peopleScenes = [
         // and the feed names them "Steam (removed)" alongside the named current accounts.
         absent: ["Removed ·", "Saved from a data source that was removed."],
         also: ["6 new records today from 2 data sources.", "Steam · Account 1", "Steam · Account 2", "Steam (removed)"],
-        expect: "Today",
+        expect: "New in your data",
+        heading: "Home",
         name: "before-invite-unowned-home",
         path: "/",
       },
@@ -592,9 +594,9 @@ export const peopleScenes = [
   }),
   defineScene({
     id: "today-member",
-    title: "Today, for an invited person with their own data source and app",
+    title: "Home, for an invited person with their own data source and app",
     steps: memberWithApp,
-    pages: [{ path: "/", signedInAs: "maya", expect: "Today" }],
+    pages: [{ path: "/", signedInAs: "maya", expect: "New in your data", heading: "Home" }],
   }),
   defineScene({
     id: "header-long-name",
@@ -604,9 +606,9 @@ export const peopleScenes = [
   }),
   defineScene({
     id: "today-admin",
-    title: "Today, for the admin of a household",
+    title: "Home, for the admin of a household",
     steps: household,
-    pages: [{ path: "/", expect: "Today" }],
+    pages: [{ path: "/", expect: "New in your data", heading: "Home" }],
   }),
   defineScene({
     id: "apps-member",

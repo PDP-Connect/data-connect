@@ -1601,7 +1601,7 @@ function makeBlobFlatIndex({
       }
       const placeholders = scopeKeys.map(() => "?").join(",");
       const recordKeyClause = Array.isArray(recordKeys)
-        ? `AND record_key IN (${recordKeys.map(() => "?").join(",")})`
+        ? "AND record_key IN (SELECT value FROM json_each(?))"
         : "";
       // REVIEWED-DYNAMIC: SCOPE_KEY and RECORD_KEY IN-clauses have variable
       // cardinality from the grant-narrowed plan; SQL composed at call time;
@@ -1621,7 +1621,7 @@ function makeBlobFlatIndex({
           connectorId,
           ...(connectorInstanceId ? [connectorInstanceId] : []),
           ...scopeKeys,
-          ...(recordKeys || []),
+          ...(recordKeys ? [JSON.stringify(recordKeys)] : []),
         ]),
         connectorId,
         queryVector,
@@ -1993,7 +1993,7 @@ function makeSqliteVecIndex({
              FROM semantic_search_rowid
              WHERE connector_id = ?
                AND scope_key IN (${placeholders})
-               AND record_key IN (${recordKeys.map(() => "?").join(",")})
+               AND record_key IN (SELECT value FROM json_each(?))
            )`
         : "";
       const buf = Buffer.from(queryVector.buffer, queryVector.byteOffset, queryVector.byteLength);
@@ -2019,7 +2019,7 @@ function makeSqliteVecIndex({
           instanceId,
           connectorId,
           ...scopeKeys,
-          ...(recordKeys ? [connectorId, ...scopeKeys, ...recordKeys] : []),
+          ...(recordKeys ? [connectorId, ...scopeKeys, JSON.stringify(recordKeys)] : []),
           limit,
         ];
         for (const r of iterateDynamicSqlAcknowledged(sql, params)) {

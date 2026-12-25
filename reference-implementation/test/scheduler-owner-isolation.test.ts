@@ -53,6 +53,7 @@ const WRONG_CREDENTIAL_KEY = "scheduler-owner-isolation-wrong-key";
 const BLANK_OWNER_FAILURE_RE = /ownerSubjectId is required and must be nonblank/u;
 const OWNER_MISMATCH_FAILURE_RE = /does not belong to owner/u;
 const DECRYPT_FAILURE_RE = /credential_decrypt_failed/u;
+const MARKER_ADDED_INSTANCE = "cin_added_marker";
 const MARKER_DEFAULT_INSTANCE = makeDefaultAccountConnectorInstanceId("owner_local", CONNECTOR_ID);
 const MARKER_PREFIX = "schedule.back_off.started:";
 const MARKER_REASON = "terminal:authentication_error";
@@ -399,7 +400,7 @@ async function runBackendOwnerIsolationScenarios({
   await assertWrongOwnerFailsBeforeDecryptAndSpawn(wrongKeyCredentialStore, connectorInstanceStore);
 }
 
-function legacyMarkerRecord({
+function legacyMarkerRecord(connectorInstanceId: string, {
   completedAt,
   error,
   runId = null,
@@ -413,7 +414,7 @@ function legacyMarkerRecord({
     checkpointSummary: null,
     completedAt,
     connectorId: CONNECTOR_ID,
-    connectorInstanceId: MARKER_DEFAULT_INSTANCE,
+    connectorInstanceId,
     error,
     knownGaps: [],
     recordsEmitted: 0,
@@ -424,7 +425,7 @@ function legacyMarkerRecord({
   };
 }
 
-async function assertLegacyMarkerProbe(store: SchedulerStore): Promise<void> {
+async function assertLegacyMarkerProbe(store: SchedulerStore, connectorInstanceId: string): Promise<void> {
   if (!store.hasLegacySchedulerEventMarker) {
     throw new Error("SchedulerStore marker probe is required for this regression suite");
   }
@@ -437,23 +438,23 @@ async function assertLegacyMarkerProbe(store: SchedulerStore): Promise<void> {
   for (let index = 0; index < 501; index += 1) {
     // biome-ignore lint/performance/noAwaitInLoops: the ordered 501-row prefix proves the uncapped durable scan.
     await store.appendRunHistory(
-      legacyMarkerRecord({
+      legacyMarkerRecord(connectorInstanceId, {
         completedAt: "2026-08-11T12:00:00.000Z",
         error: `${MARKER_PREFIX} malformed-${index}`,
       })
     );
   }
   await store.appendRunHistory(
-    legacyMarkerRecord({ completedAt: MARKER_COMPLETED_AT, error: `${MARKER_PREFIX} ${validPayload}` })
+    legacyMarkerRecord(connectorInstanceId, { completedAt: MARKER_COMPLETED_AT, error: `${MARKER_PREFIX} ${validPayload}` })
   );
   await store.appendRunHistory(
-    legacyMarkerRecord({
+    legacyMarkerRecord(connectorInstanceId, {
       completedAt: "2026-08-11T12:00:11.000Z",
       error: `${MARKER_PREFIX} not-json "reason_class":"payload-only"`,
     })
   );
   await store.appendRunHistory(
-    legacyMarkerRecord({
+    legacyMarkerRecord(connectorInstanceId, {
       completedAt: "2026-08-11T12:00:12.000Z",
       error: `${MARKER_PREFIX} ${JSON.stringify({ reason_class: "run-id-filter" })}`,
       runId: "run_marker_non_null",
@@ -461,27 +462,27 @@ async function assertLegacyMarkerProbe(store: SchedulerStore): Promise<void> {
   );
 
   assert.equal(
-    await probe(CONNECTOR_ID, MARKER_DEFAULT_INSTANCE, MARKER_PREFIX, MARKER_REASON, null),
+    await probe(CONNECTOR_ID, connectorInstanceId, MARKER_PREFIX, MARKER_REASON, null),
     true,
     "an uncapped marker scan must find a valid payload after 501 matching malformed rows"
   );
   assert.equal(
-    await probe(CONNECTOR_ID, MARKER_DEFAULT_INSTANCE, MARKER_PREFIX, "payload-only", null),
+    await probe(CONNECTOR_ID, connectorInstanceId, MARKER_PREFIX, "payload-only", null),
     false,
     "prefix text containing reason_class is not a JSON marker payload"
   );
   assert.equal(
-    await probe(CONNECTOR_ID, MARKER_DEFAULT_INSTANCE, MARKER_PREFIX, "run-id-filter", null),
+    await probe(CONNECTOR_ID, connectorInstanceId, MARKER_PREFIX, "run-id-filter", null),
     false,
     "a marker with a non-null run id is not legacy evidence"
   );
   assert.equal(
-    await probe(CONNECTOR_ID, `${MARKER_DEFAULT_INSTANCE}-other`, MARKER_PREFIX, MARKER_REASON, null),
+    await probe(CONNECTOR_ID, `${connectorInstanceId}-other`, MARKER_PREFIX, MARKER_REASON, null),
     false,
-    "non-default instance requests must not read the default marker"
+    "another connection must not read this connection's marker"
   );
   assert.equal(
-    await probe(CONNECTOR_ID, MARKER_DEFAULT_INSTANCE, MARKER_PREFIX, MARKER_REASON, MARKER_COMPLETED_AT),
+    await probe(CONNECTOR_ID, connectorInstanceId, MARKER_PREFIX, MARKER_REASON, MARKER_COMPLETED_AT),
     false,
     "completed_at comparison is strict committed-text ordering"
   );
@@ -504,11 +505,13 @@ test("scheduler owner identity isolates distinct encrypted secrets on SQLite", a
   }
 });
 
-test("scheduler legacy marker probes use the representable default row on SQLite", async () => {
+test("scheduler legacy marker probes answer for a default and for an added connection on SQLite", async () => {
   initDb(":memory:");
   try {
-    seedSqliteConnection({ connectorInstanceId: MARKER_DEFAULT_INSTANCE, ownerSubjectId: "owner_local" });
-    await assertLegacyMarkerProbe(createSqliteSchedulerStore());
+    for (const connectorInstanceId of [MARKER_DEFAULT_INSTANCE, MARKER_ADDED_INSTANCE]) {
+      seedSqliteConnection({ connectorInstanceId, ownerSubjectId: "owner_local" });
+      await assertLegacyMarkerProbe(createSqliteSchedulerStore(), connectorInstanceId);
+    }
   } finally {
     closeDb();
   }
@@ -551,7 +554,7 @@ test("scheduler owner identity isolates distinct encrypted secrets on disposable
   );
 });
 
-test("scheduler legacy marker probes use the representable default row on disposable Postgres", {
+test("scheduler legacy marker probes answer for a default and for an added connection on disposable Postgres", {
   skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
   assert.ok(POSTGRES_URL);
@@ -564,8 +567,10 @@ test("scheduler legacy marker probes use the representable default row on dispos
     async (databaseUrl) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl });
       try {
-        await seedPostgresConnection({ connectorInstanceId: MARKER_DEFAULT_INSTANCE, ownerSubjectId: "owner_local" });
-        await assertLegacyMarkerProbe(createPostgresSchedulerStore());
+        for (const connectorInstanceId of [MARKER_DEFAULT_INSTANCE, MARKER_ADDED_INSTANCE]) {
+          await seedPostgresConnection({ connectorInstanceId, ownerSubjectId: "owner_local" });
+          await assertLegacyMarkerProbe(createPostgresSchedulerStore(), connectorInstanceId);
+        }
       } finally {
         await closePostgresStorage();
       }

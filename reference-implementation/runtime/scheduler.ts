@@ -28,10 +28,11 @@ import {
   type RunTriggerKind,
 } from "./run-automation-policy.ts";
 import { createRunLogger, NOOP_RUN_BASE_LOGGER } from "./run-logger.ts";
+import { SOURCE_HISTORY_ROWS } from "./scheduler-backoff.ts";
 import { createDispatchGovernor } from "./scheduler/dispatch-governor.ts";
 import { admitAutomaticStart, bindDispatchEscalation, type DispatchTicket } from "./scheduler/admission.ts";
 import { createEscalationLedger } from "./scheduler/escalation-ledger.ts";
-import { createPreRunGate, type EndingGateDecision } from "./scheduler/pre-run-gate.ts";
+import { createPreRunGate, type EndingGateDecision, NEEDS_HUMAN_SKIP_ERROR } from "./scheduler/pre-run-gate.ts";
 import { createRunExecutor } from "./scheduler/run-executor.ts";
 import { resolveNonNegativeMsOrInfinity } from "./scheduler-config.ts";
 import type { TerminalReason } from "./scheduler-retry-classifier.ts";
@@ -60,15 +61,16 @@ export type {
   ConnectorSchedule,
   GetLastSuccessfulRunAtHandler,
   GetNonPressureRecoverableCountHandler,
+  GetSourceHoldHandler,
   GetSourcePressureGapsHandler,
   GetStateHandler,
   HasLegacySchedulerEventMarkerHandler,
+  HasMarkedRunInProgressHandler,
   HasUnresolvedAttentionHandler,
   HumanRequiredStateEscalationHandler,
   InteractionHandler,
   IsManagedConnectorHandler,
-  IsNeedsHumanHandler,
-  NeedsHumanHandler,
+  IsRunActiveHandler,
   RegisterRunCancellationHandler,
   ResolveStaticSecretRunEnv,
   RunCompleteHandler,
@@ -270,9 +272,13 @@ interface SchedulerRuntime {
   // emitter; an absent identity (pressure recovered) clears the entry so the
   // next observed cooldown emits a fresh skip.
   readonly notifiedCooldownIdentity: Map<string, string>;
-  // Tracks connectors for which we have already emitted one needs-human skip
-  // record this cycle. Cleared when the owner clears the needs-human flag via
-  // clearNeedsHuman / runNow so the next automatic tick emits a fresh skip.
+  // The one source now running by itself although it crashed DataConnect last
+  // time: a second one waits, because two together could take each other down.
+  // Set in the same step as the launch, so two due together cannot both pass.
+  markedRun: string | null;
+  // Tracks sources for which we have already emitted one needs-human skip
+  // record. Cleared when the source may start again, so a later hold emits a
+  // fresh skip.
   readonly notifiedNeedsHumanSkips: Set<string>;
   readonly notifiedNotReadySkips: Map<string, string>;
   running: boolean;
@@ -286,6 +292,7 @@ function buildRuntime(): SchedulerRuntime {
     announcedBlockedClass: new Map(),
     history: [],
     lastRunTime: new Map(),
+    markedRun: null,
     notifiedAttentionSkips: new Map(),
     notifiedCooldownIdentity: new Map(),
     notifiedNeedsHumanSkips: new Set(),
@@ -411,6 +418,9 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     rsUrl = process.env.RS_URL || "http://localhost:7663",
     referenceBaseUrl = null,
     onInteraction,
+    onAssistance = () => {
+      // no-op
+    },
     onHumanRequiredStateEscalation = () => {
       // no-op: §10-F escalation is optional; existing callers unaffected
     },
@@ -423,10 +433,9 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     setState = async () => {
       // no-op
     },
-    markNeedsHuman = () => {
-      // no-op
-    },
-    isNeedsHuman = () => false,
+    getSourceHold = async () => ({ marked: false, start: "now" }),
+    hasMarkedRunInProgress = async () => false,
+    isRunActive = () => false,
     hasUnresolvedAttention = () => null,
     getSourcePressureGaps = () => [],
     getNonPressureRecoverableCount = async () => 0,
@@ -451,6 +460,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     setInterval: setDispatchInterval = globalThis.setInterval,
     now: schedulerNow = Date.now,
     resolveStaticSecretRunEnv = null,
+    savedKeyStore = null,
     runManagedConnectorViaController = null,
     admitLaunch = null,
     blobUploadCredentialHooks = null,
@@ -468,6 +478,8 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
 
   const runtime = buildRuntime();
   let hydrationStarted = false;
+  // The history writes begun so far. A run's own end must be stored before it is read back.
+  let historyWrites: Promise<unknown> = Promise.resolve();
   // `stop()` gives each of this scheduler's schedules a fresh durable
   // generation; `start()` waits for that write before it ticks. An automatic
   // dispatch holds the generation it was admitted under (its ticket), so one that
@@ -508,11 +520,12 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   function recordAndNotify(record: RunRecord): RunRecord {
     runtime.history.push(record);
     if (schedulerStore) {
-      Promise.resolve(schedulerStore.appendRunHistory(toStoredRunRecord(record))).catch((err: unknown) => {
+      const write = Promise.resolve(schedulerStore.appendRunHistory(toStoredRunRecord(record))).catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
         console.error(`[scheduler] failed to persist run history for ${record.connectorId}: ${message}`);
         logRunHistoryPersistFailure(record, message);
       });
+      historyWrites = historyWrites.then(() => write);
     }
     onRunComplete(record);
     return record;
@@ -537,7 +550,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
     hydrationStarted = true;
     const [history, lastRunTimes] = await Promise.all([
-      Promise.resolve(schedulerStore.listRunHistory(500)),
+      Promise.resolve(schedulerStore.listRunHistory(SOURCE_HISTORY_ROWS, connectors.map(runtimeKey))),
       Promise.resolve(schedulerStore.listLastRunTimes()),
     ]);
     if (runtime.history.length === 0) {
@@ -592,8 +605,8 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
   }
 
-  // Escalations come from the governor and the pre-run gate while they apply an
-  // automatic dispatch's decision, each with the ticket that dispatch
+  // Escalations raised here come from the governor while it applies an
+  // automatic dispatch's decision, with the ticket that dispatch
   // was admitted under. The handler's own `shouldDeliver` re-check (called
   // right before its push) covers a stop or disable during its own awaits.
   const raiseDispatchEscalation = bindDispatchEscalation(onHumanRequiredStateEscalation, dispatchStillValid);
@@ -601,14 +614,25 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   const escalationLedger = createEscalationLedger();
 
   const preRunGate = createPreRunGate({
-    escalationLedger,
+    getSourceHold,
+    hasMarkedRunInProgress,
     hasUnresolvedAttention,
-    isNeedsHuman,
-    onHumanRequiredStateEscalation: raiseDispatchEscalation,
+    isRunActive,
     readinessChecker,
     recordAndNotify,
     runtime,
+    tellPerson: (connectorId, connectorInstanceId) => void tellPerson(connectorId, connectorInstanceId),
+    wasToldBefore: async (connectorInstanceId) => {
+      const newest = await schedulerStore?.getLatestSettledRunHistoryForProductByConnectionId?.(
+        connectorInstanceId,
+        nowIso()
+      );
+      return newest?.status === "skipped" && newest.error === NEEDS_HUMAN_SKIP_ERROR;
+    },
   });
+
+  // The sources whose request for a person was already pushed while the run asked it.
+  const pushedRequests = new Set<string>();
 
   const runExecutor = createRunExecutor({
     refreshOwnerToken,
@@ -621,9 +645,15 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     getState,
     isManagedConnector,
     logger: baseLogger,
-    markNeedsHuman,
     maxRunWallClockMs: schedulerMaxRunWallClockMs,
-    onInteraction,
+    onInteraction: (interaction) => {
+      pushedRequests.add(String((interaction as { connector_instance_id?: unknown }).connector_instance_id));
+      return onInteraction(interaction);
+    },
+    onAssistance: (assistance) => {
+      pushedRequests.add(assistance.connector_instance_id);
+      onAssistance(assistance);
+    },
     ...(onConnectorSpawnedForTest ? { onConnectorSpawnedForTest } : {}),
     ...(retryBackoffForTest ? { retryBackoffForTest } : {}),
     ...(dispatchLivenessTimers ? { dispatchLivenessTimers } : {}),
@@ -636,6 +666,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     referenceBaseUrl,
     registerRunCancellation,
     resolveStaticSecretRunEnv,
+    savedKeyStore,
     rsUrl,
     runManagedConnectorViaController,
     runtime,
@@ -646,8 +677,8 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   });
 
   // Settles a gate decision that ends the dispatch. A skip is a side effect of
-  // the dispatch, so it is committed (recorded, announce-once state marked,
-  // escalation raised) only while the dispatch is still valid: scheduler running
+  // the dispatch, so it is committed (recorded, announce-once state marked)
+  // only while the dispatch is still valid: scheduler running
   // AND schedule still enabled with the admitted generation. A dropped skip leaves
   // no trace, and the next valid tick decides it afresh. A manual run is the
   // owner's own request and is never gated.
@@ -673,38 +704,85 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   // timeout and nothing can cancel them, so on timeout we just stop awaiting:
   // `executeRun`'s `finally` still clears `activeRuns` normally. The abandoned
   // gate can still resolve later, but it only ever returns a decision (see
-  // `GateDecision`): it records nothing, marks no skip as announced and raises
-  // no escalation itself. Nobody awaits or commits that late decision, so a late
+  // `GateDecision`): it records nothing and marks no skip as announced. Nobody awaits or commits that late decision, so a late
   // resolution cannot trigger a second emission or launch.
   async function runBoundedPreflight(
     schedule: ConnectorSchedule,
     key: string,
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
     ticket: DispatchTicket | undefined
-  ): Promise<"proceed" | RunRecord | null> {
+  ): Promise<{ readonly marked: boolean } | { readonly ended: RunRecord | null }> {
     const preflight = await raceDispatchLivenessDeadline(
-      preRunGate.runAutomaticPreflight(schedule, key, automationPolicy, ticket),
+      preRunGate.runAutomaticPreflight(schedule, key, automationPolicy),
       schedulerDispatchLivenessCeilingMs
     );
     if (preflight !== DISPATCH_LIVENESS_TIMEOUT) {
       if (preflight.kind !== "proceed") {
-        return settleGateDecision(preflight, ticket, false);
+        return { ended: await settleGateDecision(preflight, ticket, false) };
       }
       // Resets of announce-once state are applied only for a dispatch that is
       // still valid and whose evaluation was not abandoned.
       if (preflight.commit) {
         if (!(await isTicketValid(ticket))) {
-          return null;
+          return { ended: null };
         }
         preflight.commit();
       }
-      return "proceed";
+      return { marked: preflight.marked === true };
     }
     // Recording the wedge is a side effect of the dispatch: skip it when the
     // schedule was disabled while the gate was stuck.
-    return (await isTicketValid(ticket))
-      ? recordAndNotify(dispatchWedgedRecord(schedule.connectorId, schedule.connectorInstanceId))
-      : null;
+    return {
+      ended: (await isTicketValid(ticket))
+        ? recordAndNotify(dispatchWedgedRecord(schedule.connectorId, schedule.connectorInstanceId))
+        : null,
+    };
+  }
+
+  const scheduleIsOn = async (connectorInstanceId: string): Promise<boolean> =>
+    !readSchedule || (await readSchedule(connectorInstanceId))?.enabled === true;
+
+  async function tellPerson(connectorId: string, connectorInstanceId: string): Promise<void> {
+    try {
+      await onHumanRequiredStateEscalation({
+        connectorId,
+        connectorInstanceId,
+        reason: "needs_attention",
+        shouldDeliver: () => scheduleIsOn(connectorInstanceId),
+      });
+    } catch (err) {
+      logTellFailure(connectorId, err);
+    }
+  }
+
+  function logTellFailure(connectorId: string, err: unknown): void {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`[scheduler] could not tell the person that ${connectorId} waits for them: ${message}`);
+  }
+
+  // Tells the person once, when an automatic run ends and leaves its source waiting for them. A request the run already
+  // pushed when it asked is not told again; a browser-surface run pushes its own requests in the controller.
+  async function tellPersonIfHeld(schedule: ConnectorSchedule, key: string): Promise<void> {
+    const { connectorId } = schedule;
+    const requestPushed = pushedRequests.delete(key) || isManagedConnector(connectorId);
+    try {
+      await historyWrites;
+      const hold = await getSourceHold(connectorId, key);
+      if (hold.start !== "person" || (hold.reason === "asked" && requestPushed)) {
+        return;
+      }
+      if (hold.reason === "key_missing") {
+        // The same single notice as for a key that went bad without a run.
+        const decision = await preRunGate.gateMissingKey(connectorId, key, key);
+        if (decision.kind !== "proceed" && (await scheduleIsOn(key))) {
+          decision.commit?.();
+        }
+        return;
+      }
+      await tellPerson(connectorId, key);
+    } catch (err) {
+      logTellFailure(connectorId, err);
+    }
   }
 
   async function executeRun(
@@ -732,19 +810,33 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     try {
       if (!isManual) {
         const preflight = await runBoundedPreflight(schedule, key, automationPolicy, options.ticket);
-        if (preflight !== "proceed") {
-          return preflight;
+        if ("ended" in preflight) {
+          return preflight.ended;
+        }
+        if (preflight.marked) {
+          if (runtime.markedRun !== null) {
+            return null;
+          }
+          runtime.markedRun = key;
         }
       }
       // Not deadlined: `launchRun` owns its own much longer connector-attempt
       // watchdog (`maxRunWallClockMs`, hours-scale) once actually launched.
-      return await runExecutor.launchRun(schedule, isManual, automationPolicy, {
+      const record = await runExecutor.launchRun(schedule, isManual, automationPolicy, {
         recoveryOnly,
         ...(options.savingResumeTry ? { savingResumeTry: options.savingResumeTry } : {}),
         ...(options.ticket ? { ticket: options.ticket } : {}),
       });
+      if (!isManual && record && record.status !== "skipped") {
+        // Not awaited: a slow push must not hold the source or the marked place. It handles its own failure.
+        void tellPersonIfHeld(schedule, key);
+      }
+      return record;
     } finally {
       runtime.activeRuns.delete(key);
+      if (runtime.markedRun === key) {
+        runtime.markedRun = null;
+      }
       try {
         onRunSettledForTest?.(key);
       } catch {

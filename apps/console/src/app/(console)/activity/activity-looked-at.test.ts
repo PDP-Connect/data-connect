@@ -34,6 +34,14 @@ test("a look by an app this person has no approval of is not shown, and 'Only ch
   assert.deepEqual(days([look()], { only_access: "true" }), []);
 });
 
+test("'Only failed activity' lists what apps were refused, and nothing else", () => {
+  const refused = { day: "2026-11-25", client_id: app.clientIds[0]!, app, reads: 3, across_sources: 3, sources: [], permission_refusals: 2, last_at: "2026-11-25T12:00:00.000Z", last_refusal_at: "2026-11-25T11:00:00.000Z" };
+  const list = (params: Record<string, string | undefined>) =>
+    activityItems({ rows: [refused], changes: [], looks: [look()], apps: [app], sources: [], params }).map((item) => item.key);
+  assert.equal(list({}).length, 3);
+  assert.deepEqual(list({ only_failed: "true" }), [`refused-${app.hrefId}`]);
+});
+
 test("a day with only a look is not an empty Activity page", () => {
   const items = activityItems({ rows: [], changes: [], looks: [look()], apps: [app], sources: [] });
   assert.equal(items.length, 1);

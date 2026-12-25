@@ -12,6 +12,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { holdOfRecords } from "./helpers/hold-of-records.ts";
 import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { createScheduler } from "../runtime/scheduler.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
@@ -97,7 +98,6 @@ async function runThroughScheduler(
   connectorPath: string,
   onInteraction: (message: { request_id: string }) => Promise<Record<string, unknown>>
 ): Promise<SchedulerOutcome> {
-  const needsHuman = new Set<string>();
   const completed: RunRecord[] = [];
   let attempts = 0;
   let runStatus = "";
@@ -114,8 +114,7 @@ async function runThroughScheduler(
         ownerToken: "test-owner-token",
       },
     ],
-    isNeedsHuman: (_connectorId, instanceId) => needsHuman.has(instanceId ?? CONNECTOR_ID),
-    markNeedsHuman: (_connectorId, instanceId) => needsHuman.add(instanceId ?? CONNECTOR_ID),
+    getSourceHold: async () => holdOfRecords(completed),
     onInteraction: onInteraction as never,
     onRunComplete: (record) => completed.push(record),
     rsUrl: "http://localhost.invalid",
@@ -152,7 +151,7 @@ async function runThroughScheduler(
   }
   const [record] = completed;
   assert.ok(record, "the scheduler recorded the run");
-  return { attempts, needsHuman: needsHuman.has(INSTANCE_ID), record, runStatus };
+  return { attempts, needsHuman: holdOfRecords(completed).start === "person", record, runStatus };
 }
 
 async function waitFor(condition: () => boolean, timeoutMs = 10_000): Promise<void> {

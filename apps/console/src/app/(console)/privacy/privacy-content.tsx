@@ -19,7 +19,7 @@ const sections = [
       "DataConnect encrypts some saved sign-in details. Your server can unlock them when it needs them.",
       "Disconnecting a data source stops future syncs and keeps the records already saved. Deleting the data source removes its records and schedule and keeps its activity and sync history. Wait for an active sync to finish before deleting.",
       "After deleting the records, DataConnect tries to clear the saved browser sign-in. If the app stops first, that sign-in can remain.",
-      "The recovery kit restores keys. It does not contain a backup of your records.",
+      "The recovery code restores keys. It does not contain a backup of your records.",
     ],
   },
   {

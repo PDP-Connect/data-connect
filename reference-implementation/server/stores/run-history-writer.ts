@@ -152,6 +152,8 @@ const FACTS_JSON_KEYS = [
   "records_accepted",
   // Changed copies kept unsaved; the summary reads it as records_not_updated.
   "records_conflicted",
+  // Records older than the owner's start date, sent by the connector and not saved.
+  "records_before_start_date",
   "records_permanently_rejected",
   "records_unresolved_retryable",
   "records_flushed",
@@ -166,6 +168,8 @@ const FACTS_JSON_KEYS = [
   // What a succeeded run left of a long history (lib/history-import.ts).
   "history_continuation",
   "asked_person",
+  // The run's newest request to a person got no answer (lib/source-hold.ts).
+  "asked_unanswered",
   "recovery_only",
   "collection_rate",
 ] as const;

@@ -136,6 +136,37 @@ export function buildStoredCollectionScope(
 }
 
 /**
+ * Whether writing `next` over `previous` (two connector-state maps) moves the owner's start date back, or removes
+ * it. A position saved under the old date is then past records the owner now asks for. A first date, a later one
+ * and an unchanged one ask for nothing older.
+ */
+export function startDateMovesBack(
+  previous: Readonly<Record<string, unknown>> | null | undefined,
+  next: Readonly<Record<string, unknown>>
+): boolean {
+  if (!Object.hasOwn(next, COLLECTION_SCOPE_STATE_KEY)) {
+    return false;
+  }
+  const before = canonicalSince(readStoredCollectionScope(previous).scope)?.since;
+  const after = canonicalSince(readStoredCollectionScope(next).scope)?.since;
+  return Boolean(before) && (!after || Date.parse(after) < Date.parse(before as string));
+}
+
+/**
+ * Whether a stored manifest (JSON text on SQLite, an object on PostgreSQL) promises, with
+ * `capabilities.handles_moved_start_date`, that its connector compares the start date with the one its position was
+ * read under, for every stream and every position it ever saved, and reads the older records itself when the date
+ * moved back. The server then keeps the positions: only with them can the connector tell what was deleted meanwhile.
+ */
+export function handlesMovedStartDate(storedManifest: unknown): boolean {
+  const manifest = (typeof storedManifest === "string" ? JSON.parse(storedManifest) : storedManifest) as
+    | { readonly capabilities?: { readonly handles_moved_start_date?: unknown } | null }
+    | null
+    | undefined;
+  return manifest?.capabilities?.handles_moved_start_date === true;
+}
+
+/**
  * Whether changing the declared scope must invalidate prior coverage proof.
  *
  * True whenever the boundary's identity changes — including to and from

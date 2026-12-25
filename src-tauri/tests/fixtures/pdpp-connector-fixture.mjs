@@ -49,6 +49,18 @@ switch (mode) {
   case "wrong-resource":
     emit({ ...record, key: "item-2", data: { ...record.data, id: "item-2" } })
     break
+  case "delete-key-only":
+    emit({ ...record, op: "delete", data: { id: "item-1" } })
+    emit(done)
+    break
+  case "delete-old-date":
+    emit({ ...record, op: "delete", data: { ...record.data, source_updated_at: "2020-01-01T00:00:00Z" } })
+    emit(done)
+    break
+  case "upsert-without-date":
+    emit({ ...record, data: { id: "item-1" } })
+    emit(done)
+    break
   case "compound-key":
     emit({ ...record, key: ["user-1", "item-1"], data: { id: "item-1" } })
     emit(done)
