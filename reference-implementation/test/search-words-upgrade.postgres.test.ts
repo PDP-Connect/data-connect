@@ -292,29 +292,40 @@ words("rows that swap places between the read and the write never get each other
   assert.deepEqual(await staleRows(), []);
 });
 
-words("a lock that passes its limit costs one wait, not the whole walk", async () => {
-  await seed(keys(0, ROWS));
-  await seedMeta("items", OLD, 1);
+/** Refuses the first `times` updates of `table`, as PostgreSQL does when a lock is held past its limit. */
+async function refuseUpdates(table: string, times: number): Promise<void> {
   await postgresQuery("CREATE SEQUENCE refusals");
   await postgresQuery(`CREATE FUNCTION refuse() RETURNS trigger AS $$
     BEGIN
-      IF nextval('refusals') <= 3 THEN
+      IF nextval('refusals') <= ${times} THEN
         RAISE EXCEPTION 'canceling statement due to lock timeout' USING ERRCODE = '55P03';
       END IF;
       RETURN NULL;
     END; $$ LANGUAGE plpgsql`);
   await postgresQuery(
-    "CREATE TRIGGER refuse AFTER UPDATE ON lexical_search_index FOR EACH STATEMENT EXECUTE FUNCTION refuse()"
+    `CREATE TRIGGER refuse AFTER UPDATE ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION refuse()`
   );
-  __setLexicalPageRetryWaitForTest(1);
-  try {
-    await upgrade();
-  } finally {
-    __setLexicalPageRetryWaitForTest(null);
-  }
-  assert.deepEqual(await staleRows(), []);
-  assert.equal(await fingerprint(), NEW);
-});
+}
+
+for (const [what, table] of [
+  ["a page", "lexical_search_index"],
+  ["the mark at the end", "lexical_search_meta"],
+] as const) {
+  words(`a lock on ${what} that passes its limit costs a wait, not the whole walk`, async () => {
+    await seed(keys(0, ROWS));
+    await seedMeta("items", OLD, 1);
+    await refuseUpdates(table, 3);
+    __setLexicalPageRetryWaitForTest(1);
+    try {
+      const lines = await upgrade();
+      assert.equal(lines.filter((line) => line.includes("reading all rows once more")).length, 1);
+    } finally {
+      __setLexicalPageRetryWaitForTest(null);
+    }
+    assert.deepEqual(await staleRows(), []);
+    assert.equal(await fingerprint(), NEW);
+  });
+}
 
 words("a queued stream waits for the running walk without a failure, and then reads only what is new", async () => {
   await registerConnector(manifest());

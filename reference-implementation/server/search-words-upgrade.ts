@@ -133,7 +133,13 @@ export async function upgradeLexicalWords({
         log(`[PDPP] Lexical index: rewrote the words of ${rewritten} rows; reading all rows once more to check`);
         extent = after;
       }
-      await markWordsReplaced(scope, streams, generation);
+      // One small write, but without it the whole walk is lost.
+      await runWithinStatementBudget(
+        { chunkSize: 1 },
+        1,
+        () => markWordsReplaced(scope, streams, generation),
+        (failures) => waitToRetryPage(pages, failures)
+      );
       log(`[PDPP] Lexical index: old words replaced in ${streams.length} streams`);
     });
   } finally {
