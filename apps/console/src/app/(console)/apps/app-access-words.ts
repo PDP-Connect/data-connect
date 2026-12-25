@@ -70,6 +70,15 @@ export function connectionName(days: readonly string[], language = "en-US"): str
   return `${countWords(days.length, APPROVALS, language)}, the latest on ${days.at(-1)}`;
 }
 
+/** The line of an app's only approval row. `days` are its approvals, oldest first. */
+export function approvedThisApp(days: readonly string[], language = "en-US"): string {
+  const last = days.at(-1);
+  if (!last) return "Approval";
+  const on = last.startsWith("on ") ? last : `on ${last}`;
+  if (days.length === 1) return `You approved this app ${on}`;
+  return `You approved this app ${countWords(days.length, { one: "time", other: "times" }, language)}, last ${on}`;
+}
+
 /** The question that asks before ending what one row holds, with the day it was given when that is known. */
 export function removeConnectionQuestion(appName: string, days: readonly string[], language = "en-US"): string {
   if (!days.length) return "Remove this access?";

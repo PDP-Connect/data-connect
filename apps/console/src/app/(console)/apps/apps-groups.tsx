@@ -208,7 +208,7 @@ export function AppsGroups({
                 <RowGroup>
                   <Row
                     expanded={foldShown}
-                    name={countWords(unused.length, { one: "app that has not read lately", other: "apps that have not read lately" }, language)}
+                    name={countWords(unused.length, { one: "more app, not read in 30 days", other: "more apps, not read in 30 days" }, language)}
                     onClick={() => setFoldOpen(!foldOpen)}
                   />
                 </RowGroup>

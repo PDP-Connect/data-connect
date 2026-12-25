@@ -744,7 +744,7 @@ test("condition 1: the full terms of the picked answer are open before the butto
 test("condition 2: what ends, and apart from it what already ended, is listed before the button", async () => {
   serverReview = (id) => id === "cli_0" ? [serverGrant("a", "gmail"), endedGrant("b", "notes")] : [];
   const question = await askToRemove(group, "Remove all access");
-  const ends = within(question).getByRole("region", { name: "Access that ends now" });
+  const ends = within(question).getByRole("region", { name: "It will no longer read:" });
   const ended = within(question).getByRole("region", { name: "Access that already ended" });
   assert.match(ends.textContent ?? "", /Gmail · allowed/);
   assert.doesNotMatch(ends.textContent ?? "", /Removed|Notes/i);
@@ -961,7 +961,7 @@ test("condition 5: with narrower access in its place, both answers say they cove
   assert.equal(submitOf(question).disabled, true);
   assert.equal(lineUnder(question, "keep"), "It may keep what it has, also data its current access leaves out, and use it only for what you allowed.");
   assert.equal(lineUnder(question, "delete"), "It must delete it, also data its current access leaves out, within 30 days of getting your request. DataConnect can’t check that it did. It can still read and keep what its current access covers.");
-  assert.doesNotMatch(question.textContent ?? "", /can’t read anything new|Access that ends now/, "its current access stays");
+  assert.doesNotMatch(question.textContent ?? "", /can’t read anything new|It will no longer read:/, "its current access stays");
   pick(question, "keep");
   assert.match(openTerms(question)[0]!.textContent ?? "", /This covers everything it received under this access, also data that any other access leaves out\./);
   pick(question, "delete");
@@ -998,7 +998,7 @@ test("an answer given on an old page ends nothing that was approved since", asyn
   const question = await screen.findByRole("alertdialog");
   await within(question).findByText(QUESTION_RE);
   assert.equal(lineUnder(question, "keep"), "It may keep what it has, also data its current access leaves out, and use it only for what you allowed.");
-  assert.doesNotMatch(question.textContent ?? "", /can’t read anything new|Access that ends now/);
+  assert.doesNotMatch(question.textContent ?? "", /can’t read anything new|It will no longer read:/);
   await answerReviewedRemoval(question, "Save answer");
   await waitFor(() => assert.deepEqual(endingCalls, [{ action: "revoke", grant_ids: ["before"], dispositions: { before: "keep" } }]));
 });

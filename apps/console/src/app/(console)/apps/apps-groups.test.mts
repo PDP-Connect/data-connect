@@ -6,8 +6,8 @@ import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 
 const THREE_REQUESTS_RE = /3 requests/;
-const NOT_READ_LATELY_RE = /apps that have not read lately/;
-const ONE_NOT_READ_LATELY_RE = /1 app that has not read lately/;
+const NOT_READ_LATELY_RE = /more apps, not read in 30 days/;
+const ONE_NOT_READ_LATELY_RE = /1 more app, not read in 30 days/;
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost/apps",
@@ -215,7 +215,7 @@ test("bulk removal starts empty and names exactly the chosen apps", async () => 
     assert.ok(question.textContent?.includes(app.name));
     for (const source of app.sources) assert.ok(question.textContent?.includes(source), `${app.name}: ${source} is named before the button`);
   }
-  assert.equal(within(question).getAllByText("Access that ends now").length, 2, "one list for each chosen app");
+  assert.equal(within(question).getAllByText("It will no longer read:").length, 2, "one list for each chosen app");
   assert.equal(calls.length,0);
   assert.equal(submitOf(question).disabled,true,"no answer about the data, no removal");
   pick(question, "delete");
@@ -250,9 +250,9 @@ test("several apps: each shows what ends and what already ended, and the answer 
   const question = await openQuestion(view, 2);
   const first = within(question).getByRole("region", { name: "First app · first.example" });
   const second = within(question).getByRole("region", { name: "Second app · second.example" });
-  assert.ok(within(first).getByText("Access that ends now"));
+  assert.ok(within(first).getByText("It will no longer read:"));
   assert.match(within(first).getByText("Access that already ended").closest("section")!.textContent ?? "", /Notes · allowed .+ · Removed/);
-  assert.ok(within(second).getByText("Access that ends now"));
+  assert.ok(within(second).getByText("It will no longer read:"));
   assert.equal(within(second).queryByText("Access that already ended"), null);
 
   pick(question, "keep");
@@ -301,7 +301,7 @@ test("unused registrations grouped under a recent sibling can still be removed",
   const view = render(React.createElement(AppsGroups, {
     now: Date.parse("2026-12-06"), apps: [recent, dormant],
   }));
-  fireEvent.click(view.getByRole("button", { name: "1 app that has not read lately" }));
+  fireEvent.click(view.getByRole("button", { name: "1 more app, not read in 30 days" }));
   fireEvent.click(view.getByRole("button", { name: "Remove access for several apps" }));
   assert.deepEqual(view.getAllByRole<HTMLInputElement>("checkbox").map((tick) => tick.value), ["dormant"]);
   fireEvent.click(view.getByRole("button", { name: "Tick all" }));
@@ -329,7 +329,7 @@ test("filtering after Tick all discards hidden selections", async () => {
   const view = render(React.createElement(AppsGroups, {
     now: Date.parse("2026-12-06"), apps: [...recent, ...dormant],
   }));
-  fireEvent.click(view.getByRole("button", { name: "2 apps that have not read lately" }));
+  fireEvent.click(view.getByRole("button", { name: "2 more apps, not read in 30 days" }));
   fireEvent.click(view.getByRole("button", { name: "Remove access for several apps" }));
   fireEvent.click(view.getByRole("button", { name: "Tick all" }));
   assert.ok(view.getByRole("button", { name: "Remove access for 2 apps" }));
@@ -462,9 +462,9 @@ test("when the second of three apps fails, the first shows as ended and only the
   assert.equal(submitOf(question).textContent, "Remove access for 2 apps");
   assert.ok(listOf("First").getByText("Access that already ended"));
   assert.ok(listOf("First").getByText(/Removed · You let it keep the data/));
-  assert.equal(listOf("First").queryByText("Access that ends now"), null);
+  assert.equal(listOf("First").queryByText("It will no longer read:"), null);
   for (const name of ["Second", "Third"]) {
-    assert.ok(listOf(name).getByText("Access that ends now"));
+    assert.ok(listOf(name).getByText("It will no longer read:"));
     assert.equal(listOf(name).queryByText(/Removed/), null, `${name} is not shown as removed`);
   }
   assert.equal(submitOf(question).disabled, true, "the old answer is not sent again");

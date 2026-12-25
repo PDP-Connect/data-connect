@@ -1,7 +1,7 @@
 "use client";
 import { SourceName } from "../../../../components/source-name.tsx";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { appAccessEndLine, appAccessKindLine, appAccessLimitLines, CAN_READ_EVERYTHING, FULL_ACCESS_UNKNOWN, allowedDaysLine, approvedOn, connectionName, knownAppPlace, removeConnectionEffect, removeConnectionQuestion } from "../app-access-words.ts";
+import { appAccessEndLine, appAccessKindLine, appAccessLimitLines, CAN_READ_EVERYTHING, FULL_ACCESS_UNKNOWN, allowedDaysLine, approvedOn, approvedThisApp, connectionName, knownAppPlace, removeConnectionEffect, removeConnectionQuestion } from "../app-access-words.ts";
 import { appAccessRemovalReason, type AppAccessRemovalFailure } from "../app-action-words.ts";
 import { ARCHIVED_SENTENCE } from "../../lib/source-status-words.ts";
 // Copyright The PDP-Connect Contributors
@@ -358,13 +358,13 @@ export function AppPage({
   ].filter(Boolean).join(" · ");
   const momentsOf = (connection: (typeof connections)[number]) =>
     connection.approvals?.length ? connection.approvals.map((approval) => approval.issued_at) : connection.since ? [connection.since] : [];
-  // The only row of several approvals names the day of the latest and nothing more. How many data sources and when it
-  // last read are higher on the page, and there is no other row to tell it from.
+  // The only row says how often the owner approved this app, and when last. How many data sources and when it last
+  // read are higher on the page, and there is no other row to tell it from.
   const rowWords = (connection: (typeof connections)[number], days: readonly string[]) => {
     const latest = [...momentsOf(connection)].sort((a, b) => Date.parse(b) - Date.parse(a))[0];
-    if (connections.length === 1 && days.length > 1 && latest) {
-      const name = connectionName([...days.slice(0, -1), date(latest)], language);
-      return { name, line: name };
+    if (connections.length === 1 && latest) {
+      const name = approvedThisApp(days.length > 1 ? [...days.slice(0, -1), date(latest)] : days, language);
+      return { name, line: `${name}.` };
     }
     const name = connectionName(days, language);
     return { name, line: approvalLine(connection, name) };

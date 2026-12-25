@@ -341,7 +341,7 @@ test("what an app can read is listed by the name shown", async () => {
   assert.ok(html.indexOf("Apple notes") < html.indexOf("Zebra notes"));
 });
 
-test("the only row of several approvals says the day of the latest and nothing that is higher on the page", async () => {
+test("the only row says how often the app was approved and when last, and nothing that is higher on the page", async () => {
   const app = buildAppPractice("several").apps.find(item => item.state === "reading");
   assert.ok(app);
   const now = Date.parse("2026-12-10T12:00:00Z");
@@ -351,6 +351,6 @@ test("the only row of several approvals says the day of the latest and nothing t
     approvals: ["2026-12-04T10:00:00Z", "2026-12-09T09:00:00Z", "2026-12-09T09:00:00Z"].map((issued_at, index) => ({ id: `only_${index}`, issued_at })),
   };
   const html = (await renderApp({ app: { ...app, clientIds: ["cli_only"], returnsToThisComputer: true, localSignIns: true, connections: [connection] }, recent })).replace(/\u00a0/g, " ");
-  assert.match(html, /3 approvals, the latest on Dec 9</);
-  assert.doesNotMatch(html, /the latest on Dec 9 (?:at|·)/);
+  assert.match(html, /You approved this app 3 times, last on Dec 9\.</);
+  assert.doesNotMatch(html, /last on Dec 9 (?:at|·)/);
 });
