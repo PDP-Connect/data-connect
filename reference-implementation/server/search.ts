@@ -3396,7 +3396,7 @@ function querySqliteFtsPlanEntry({
   // ordering honestly rather than normalizing it.
   const snippetExpr = allowsSnippets ? `snippet(lexical_search_index, 5, '<mark>', '</mark>', '…', 48)` : "NULL";
   const recordKeyConstraint = Array.isArray(entry.candidateRecordKeys)
-    ? `AND r.record_key IN (${entry.candidateRecordKeys.map(() => "?").join(",")})`
+    ? "AND r.record_key IN (SELECT value FROM json_each(?))"
     : "";
   // REVIEWED-DYNAMIC: FTS query has conditional snippet/candidate predicates;
   // SQL composed at call time; the bounded candidate window
@@ -3430,7 +3430,7 @@ function querySqliteFtsPlanEntry({
     entry.streamName,
     field,
     ftsQuery,
-    ...(entry.candidateRecordKeys || []),
+    ...(entry.candidateRecordKeys ? [JSON.stringify(entry.candidateRecordKeys)] : []),
   ])) {
     rows.push(row);
   }
