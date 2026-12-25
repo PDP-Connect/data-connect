@@ -4,7 +4,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +18,7 @@ import { promisify } from "node:util";
 // tarball via npx.
 import { startServer } from "../../../server/index.ts";
 import { CREDENTIAL_ENCRYPTION_KEY_ENV } from "../../../server/stores/credential-encryption.ts";
+import { loopbackPort } from "../../../test/helpers/loopback-port.ts";
 import {
   addNodeProbeToEnvironment,
   assertArtifactReceipt,
@@ -63,20 +63,6 @@ const FIXTURE_CONNECTOR_KEY = FIXTURE_MANIFEST.connector_key ?? "gmail";
 interface FixtureServer {
   asServer: { close: (cb?: (err?: Error) => void) => unknown; closeAllConnections: () => void };
   rsServer: { close: (cb?: (err?: Error) => void) => unknown; closeAllConnections: () => void };
-}
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolvePort, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolvePort());
-  });
-  const address = server.address();
-  await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
-  if (!address || typeof address === "string") {
-    throw new Error("could not determine a free port");
-  }
-  return address.port;
 }
 
 async function closeFixtureServer(server: FixtureServer): Promise<void> {
@@ -342,8 +328,8 @@ try {
   // source-level unit test. This is the release-blocker gate finding 4 fix —
   // pack-install-run.ts previously only ran --help and the offline collector
   // failure, never a command that touches the generated validator.
-  const asPort = await freePort();
-  const rsPort = await freePort();
+  const asPort = await loopbackPort();
+  const rsPort = await loopbackPort();
   const asUrl = `http://127.0.0.1:${asPort}`;
   const rsUrl = `http://127.0.0.1:${rsPort}`;
   const previousCredentialKey = process.env[CREDENTIAL_ENCRYPTION_KEY_ENV];
