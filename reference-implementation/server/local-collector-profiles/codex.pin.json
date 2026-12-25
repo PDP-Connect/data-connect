@@ -1,6 +1,6 @@
 {
   "connector_key": "codex",
-  "version": "0.3.34",
-  "digest": "sha256:8390b0d7bb9619d2a6c48f8da38dd9ca530432abe3e01e97dda8442e86244eb5",
-  "profile_sha256": "sha256:50c32dda54f222880d70da23adcdb55e9c51de2d43e9d150824a3b11256a3623"
+  "version": "0.3.35",
+  "digest": "sha256:ced7a9001db1c2085a823017b7afc77b627eb7a893c61e4eaa3cca615b7ba65f",
+  "profile_sha256": "sha256:a0202c7d5e255ac6ece8e2d7a199571559f86426c3ec7eb3bcbb157f6941f75b"
 }
