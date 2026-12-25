@@ -8,7 +8,7 @@ import { isActiveSourceListRow, toSourceInstanceView } from "../../sources/sourc
 // SPDX-License-Identifier: Apache-2.0
 
 import { countsAsConnectedSource, formatRelative, humanizeFieldLabel } from "@pdpp/display";
-import { appConnectionIds, appNamesByClientId, appSourceName, fullAccessTokenCount, groupGrantAccessByApp, pendingApprovalAppName } from "../../apps/app-access.ts";
+import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName } from "../../apps/app-access.ts";
 import { OWNER_DEVICE_READS, appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientHeadlineName, pendingClientIdentity } from "../../apps/app-access-words.ts";
 import { requestIdentityUnreadable } from "../../apps/request-identity.ts";
 import { appReadsPhrase } from "../../apps/app-rows.tsx";
@@ -526,12 +526,10 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
         ...(endSoon ? { endSoon } : {}),
       };
     });
-  // Only full-access sign-ins can read everything; a limited sign-in still shows as an app row above.
-  const activeTokenCount = fullAccessTokenCount(reads?.ownerClients ?? []);
+  const activeTokenCount = (reads?.ownerClients ?? []).reduce((sum, client) => sum + Math.max(0, client.active_token_count), 0);
   // More owner-made clients than one page is not a failure: show what was read
-  // and link to the full list instead of a count that may be short. An older server
-  // that does not say which sign-ins are full-access likewise gives no count, not zero.
-  const tokenReadIncomplete = reads !== null && (reads.ownerClientsFailed || reads.ownerClientsHaveMore || activeTokenCount === null);
+  // and link to the full list instead of a count that may be short.
+  const tokenReadIncomplete = reads !== null && (reads.ownerClientsFailed || reads.ownerClientsHaveMore);
   const appError = reads !== null && (reads.grantsFailed || reads.tracesFailed || reads.ownerClientsFailed);
   // More Activity rows do not make the app-access list incomplete.
   const appsEmpty =

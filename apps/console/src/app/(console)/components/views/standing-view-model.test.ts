@@ -1019,7 +1019,6 @@ test("apps group active grants, say what can be read, and include only matching 
       client_id: "Atlas",
       client_name: "Atlas",
       created_at: SUCCESS,
-      full_access_tokens: [{ id: "token-atlas", createdAt: SUCCESS }],
     },
   ];
   const data = buildHomeViewModel({ ...(base({
@@ -1050,32 +1049,6 @@ test("apps group active grants, say what can be read, and include only matching 
   assert.equal(data.activeTokenCount, 1);
 });
 
-test("only full-access sign-ins count as reading everything; limited apps still show", () => {
-  const limitedOnly = buildHomeViewModel({ ...(base({
-      grants: [grant("g1", "Calendar app", ["calendar"])],
-      ownerClients: [{ active_token_count: 2, client_id: "Calendar app", client_name: "Calendar app", created_at: SUCCESS, full_access_tokens: [] }],
-    })), language: "en-US" });
-  // The limited app is still listed where apps with limited access are shown.
-  assert.equal(limitedOnly.apps.length, 1);
-  assert.equal(limitedOnly.apps[0]?.name, "Calendar app");
-  assert.equal(limitedOnly.activeTokenCount, 0, "limited access is not reading everything");
-
-  const mixed = buildHomeViewModel({ ...(base({
-      ownerClients: [
-        { active_token_count: 2, client_id: "limited", client_name: "Limited", created_at: SUCCESS, full_access_tokens: [] },
-        { active_token_count: 3, client_id: "full", client_name: "Full", created_at: SUCCESS, full_access_tokens: [{ id: "token-full", createdAt: SUCCESS }] },
-      ],
-    })), language: "en-US" });
-  assert.equal(mixed.activeTokenCount, 1, "one full-access sign-in, however many limited ones");
-
-  const olderServer = buildHomeViewModel({ ...(base({
-      ownerClients: [{ active_token_count: 1, client_id: "owner", client_name: "Owner tool", created_at: SUCCESS }],
-    })), language: "en-US" });
-  assert.equal(olderServer.activeTokenCount, null, "an older server gives no count, not zero");
-  assert.equal((olderServer.appsState === "empty"), false);
-  assert.equal(olderServer.firstRun, false);
-});
-
 test("single app links, token links, and empty-state conditions are exact", () => {
   const singleGrant = buildHomeViewModel({ ...(base({ grants: [grant("g1", "Atlas")] })), language: "en-US" });
   // DIRECTION.md, Home § Apps that can read your data: one permission uses the matching access page.
@@ -1088,7 +1061,6 @@ test("single app links, token links, and empty-state conditions are exact", () =
           client_id: "owner",
           client_name: "Owner tool",
           created_at: SUCCESS,
-          full_access_tokens: [{ id: "token-1", createdAt: SUCCESS }, { id: "token-2", createdAt: SUCCESS }],
         },
       ],
     })), language: "en-US" });

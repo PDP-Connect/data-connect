@@ -355,23 +355,6 @@ export function appNamesByClientId(
   return names;
 }
 
-/** A client's sign-ins that can read everything; limited sign-ins are not in this list. */
-export function fullAccessTokensOf(client: Pick<OwnerIssuedClient, "full_access_tokens">) {
-  return client.full_access_tokens ?? [];
-}
-
-/**
- * How many sign-ins can read everything, by the one rule every page uses: only full-access
- * sign-ins count, never every active sign-in. Null when an older server did not say which
- * sign-ins are full-access and some are active: unknown is not zero.
- */
-export function fullAccessTokenCount(
-  clients: readonly Pick<OwnerIssuedClient, "active_token_count" | "full_access_tokens">[]
-): number | null {
-  if (clients.some((client) => client.active_token_count > 0 && client.full_access_tokens === undefined)) return null;
-  return clients.reduce((sum, client) => sum + fullAccessTokensOf(client).length, 0);
-}
-
 /** The one name every page uses for an app that did not give a usable name. */
 export const UNKNOWN_APP_NAME = unknownAppName;
 
