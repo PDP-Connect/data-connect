@@ -30,7 +30,7 @@ import { closeDb, getDb } from "../../server/db.ts";
 import { startServer } from "../../server/index.ts";
 import { createSqliteConnectorInstanceCredentialStore } from "../../server/stores/connector-instance-credential-store.ts";
 import { CREDENTIAL_ENCRYPTION_KEY_ENV } from "../../server/stores/credential-encryption.ts";
-import { makeDefaultAccountConnectorInstanceId } from "../../server/stores/connector-instance-store.ts";
+import { createSqliteConnectorInstanceStore } from "../../server/stores/connector-instance-store.ts";
 import { resolveCredentialFreeFixtureRunEnv } from "./credential-free-run-fixture.ts";
 import { withFixtureSourceDeclaration } from "./fixture-source-declaration.ts";
 
@@ -106,6 +106,9 @@ export const manifestOf = (
 		{ sourceId: `https://registry.pdpp.dev/connectors/${connector}` },
 	);
 
+/** A connection as a person adds it in the app. Its id is not the one that a connector without a named account gets. */
+export const connectionOf = (connector: string) => `cin_added_${connector.replaceAll("-", "_")}`;
+
 /** What the stand-in does in its n-th run (from 1); it reads its next part when the run is not named. */
 export type Turn =
 	| "ask-and-hang"
@@ -113,6 +116,7 @@ export type Turn =
 	| "ask-elsewhere"
 	| "ask-elsewhere-and-hang"
 	| "crash"
+	| "fail"
 	| "fail-stretch"
 	| "hang"
 	| "slow-down"
@@ -124,6 +128,7 @@ export type Turn =
  * Reads PER_RUN items from its saved position, newest first, saves the position, and says so when more is left.
  * `hang`: sends its records and then nothing. `fail-stretch`: could not read the last item, and reports that.
  * `stuck`: says there is more without getting further. `crash`: exits before it did anything.
+ * `fail`: reports a failure that trying again at once cannot help, so one sync is one failure.
  * `slow-down`: reads its part, and says the source limited how fast it could read another stream.
  * `ask-and-hang`, `ask-elsewhere-and-hang`: asks for a code or an approval in another app, and nobody gives it. `ask-code`: asks for a code, and reads its part whatever the
  * answer. `ask-elsewhere`: asks for an approval in another app, sees it given, and reads its part. `tell`: says it is
@@ -163,9 +168,13 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   const to = Math.min(${TOTAL}, from + ${PER_RUN});
   const read = Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
   if (turn === "fail-stretch") read.pop();
-  if (turn === "crash") read.length = 0;
+  if (turn === "crash" || turn === "fail") read.length = 0;
   appendFileSync(reads, JSON.stringify(read) + "\\n");
   if (turn === "crash") process.exit(1);
+  if (turn === "fail") {
+    send({ type: "DONE", status: "failed", records_emitted: 0, error: { code: "stand_in_failed", message: "The stand-in failed.", retryable: false } });
+    process.exit(1);
+  }
   if (turn === "ask-and-hang") {
     hang(nth).unref();
     send({ type: "INTERACTION", kind: "otp", request_id: "unanswered", message: "Enter the code." });
@@ -240,7 +249,7 @@ export async function until(
  */
 function managedBrowserFor(connector: string, closed: () => boolean) {
 	const at = new Date().toISOString();
-	const profile = `${connector}:${makeDefaultAccountConnectorInstanceId("owner_local", connector)}`;
+	const profile = `${connector}:${connectionOf(connector)}`;
 	return {
 		browserSurfaceLeaseManager: new BrowserSurfaceLeaseManager({
 			config: {
@@ -432,18 +441,28 @@ export async function installSources(
 			body: manifestOf(connector, posture, savedKey),
 			method: "POST",
 		});
+		const at = new Date().toISOString();
+		await createSqliteConnectorInstanceStore().upsert({
+			connectorId: connector,
+			connectorInstanceId: connectionOf(connector),
+			createdAt: at,
+			displayName: "Long history",
+			ownerSubjectId: "owner_local",
+			sourceBinding: { kind: "account" },
+			sourceBindingKey: "added",
+			sourceKind: "account",
+			status: "active",
+			updatedAt: at,
+		});
 	}
 
 	function source(connector: string) {
 		const standIn = standIns.get(connector);
 		assert.ok(standIn);
-		const connection = makeDefaultAccountConnectorInstanceId(
-			"owner_local",
-			connector,
-		);
+		const connection = connectionOf(connector);
 		const settledRuns = () => count(connector, "AND status <> 'running'");
 		const schedule = (enabled: boolean) =>
-			api(`/_ref/connectors/${connector}/schedule`, {
+			api(`/_ref/connections/${connection}/schedule`, {
 				body: { enabled, interval_seconds: DAY / 1000, jitter_seconds: 0 },
 				method: "PUT",
 			});
@@ -501,7 +520,7 @@ export async function installSources(
 			},
 			/** A person starts a sync. */
 			sync: () =>
-				api(`/_ref/connectors/${connector}/run`, { body: {}, method: "POST" }),
+				api(`/_ref/connections/${connection}/run`, { body: {}, method: "POST" }),
 			/** Lets `ms` pass and then `times` runs start and end, one source interval apart, each by a scheduler tick and after `tries` tries. */
 			async runsAfter(ms: number, times = 1, tries = 1) {
 				for (let n = 0; n < times; n += 1) {
@@ -540,6 +559,15 @@ export async function installSources(
 						)
 						.all(connector) as { status: string }[]
 				).map((row) => row.status),
+			/** How often the scheduler wrote an entry that starts with `text`. */
+			noted: (text: string) => 
+				(
+					getDb()
+						.prepare(
+							"SELECT COUNT(*) AS n FROM run_history WHERE connector_id = ? AND instr(error, ?) = 1",
+						)
+						.get(connector, text) as { n: number }
+				).n,
 			settledRuns,
 			/** What each run stored about the history it left, oldest first; null for a run that left none. */
 			told: () =>

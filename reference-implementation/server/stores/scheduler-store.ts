@@ -43,7 +43,6 @@ import {
   withConnectorLifecycleLock,
   withConnectorLifecycleLockSync,
 } from "../connector-lifecycle-lock.ts";
-import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../owner-auth.ts";
 import { postgresPersonConnectionFilter, type StorageScope, sqlitePersonConnectionFilter } from "../person-scope.ts";
 import {
   getStorageBackendKind,
@@ -52,7 +51,6 @@ import {
   postgresQueryWithoutJit,
   withPostgresTransaction,
 } from "../postgres-storage.ts";
-import { makeDefaultAccountConnectorInstanceId } from "./connector-instance-store.ts";
 
 // ─── Domain records (public, semantic) ──────────────────────────────────────
 
@@ -293,7 +291,9 @@ export interface SchedulerStore {
    * temporarily stale) answer, never a fabricated one.
    */
   getLatestSettledRunHistoryForProductByConnectionId?: (
-    connectorInstanceId: string
+    connectorInstanceId: string,
+    /** Leaves out rows that ended after this instant: the clock was set back since they were written. */
+    endedBy?: string
   ) => Promise<ProductRunHistoryRecord | null> | ProductRunHistoryRecord | null;
   /** Exact product run-history lookup fenced by the addressed connection. */
   getProductRunHistoryForConnectionRunId?: (
@@ -753,13 +753,8 @@ function activeRunInsertParameters(record: ActiveRunRecord): (string | number)[]
   ];
 }
 
-// Legacy scheduler markers were backfilled through the same default-account
-// migration as the other scheduler rows. The marker probe must therefore use
-// the representable default instance identity, not a nullable instance column.
-function legacySchedulerDefaultInstanceId(connectorId: string): string {
-  return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);
-}
-
+// A marker ("back-off started", "gave up") says that this was already announced in the current failure streak. It is
+// a skipped row, which the scheduler's start-up read leaves out, so after a restart this probe is the only evidence.
 function parseLegacyMarkerPayload(error: string | null, prefix: string): unknown | null {
   if (typeof error !== "string" || !error.startsWith(prefix)) {
     return null;
@@ -932,7 +927,7 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       return row ? rowToProductRunHistoryRecord(row) : null;
     },
 
-    getLatestSettledRunHistoryForProductByConnectionId(connectorInstanceId) {
+    getLatestSettledRunHistoryForProductByConnectionId(connectorInstanceId, endedBy) {
       // REVIEWED-DYNAMIC: single-connection settled/terminal read for the
       // product reader — no scheduler_managed scope, `status <> 'running'`
       // excludes only the live in-progress placeholder.
@@ -942,9 +937,10 @@ export function createSqliteSchedulerStore(): SchedulerStore {
            FROM run_history
            WHERE connector_instance_id = ?
              AND status <> 'running'
+             AND (? IS NULL OR COALESCE(completed_at, started_at) <= ?)
            ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
            LIMIT 1`,
-          [connectorInstanceId]
+          [connectorInstanceId, endedBy ?? null, endedBy ?? null]
         ),
       ].at(0);
       return row ? rowToProductRunHistoryRecord(row) : null;
@@ -974,9 +970,6 @@ export function createSqliteSchedulerStore(): SchedulerStore {
     },
 
     hasLegacySchedulerEventMarker(connectorId, connectorInstanceId, prefix, reasonClass, sinceCompletedAt) {
-      if (connectorInstanceId !== legacySchedulerDefaultInstanceId(connectorId)) {
-        return false;
-      }
       return hasLegacyMarkerPayload(
         iterateDynamicSqlAcknowledged<{ error: string | null }>(
           // REVIEWED-DYNAMIC: legacy marker evidence is intentionally
@@ -1586,15 +1579,16 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       return result.rows[0] ? rowToProductRunHistoryRecord(result.rows[0] as SchedulerRunHistoryRow) : null;
     },
 
-    async getLatestSettledRunHistoryForProductByConnectionId(connectorInstanceId) {
+    async getLatestSettledRunHistoryForProductByConnectionId(connectorInstanceId, endedBy) {
       const result = await postgresQuery(
         `SELECT ${PRODUCT_RUN_HISTORY_COLUMNS}
          FROM run_history
          WHERE connector_instance_id = $1
            AND status <> 'running'
+           AND ($2::text IS NULL OR COALESCE(completed_at, started_at) <= $2::text)
          ORDER BY COALESCE(completed_at, started_at) DESC, id DESC
          LIMIT 1`,
-        [connectorInstanceId]
+        [connectorInstanceId, endedBy ?? null]
       );
       return result.rows[0] ? rowToProductRunHistoryRecord(result.rows[0] as SchedulerRunHistoryRow) : null;
     },
@@ -1625,9 +1619,6 @@ export function createPostgresSchedulerStore(): SchedulerStore {
     },
 
     async hasLegacySchedulerEventMarker(connectorId, connectorInstanceId, prefix, reasonClass, sinceCompletedAt) {
-      if (connectorInstanceId !== legacySchedulerDefaultInstanceId(connectorId)) {
-        return false;
-      }
       const result = await postgresQuery(
         `SELECT error FROM run_history
          WHERE connector_id = $1 AND connector_instance_id = $2 AND run_id IS NULL

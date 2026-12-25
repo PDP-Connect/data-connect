@@ -150,3 +150,15 @@ eachBackend("a dispatched credential rejection still stops the next automatic ru
   assert.equal(resultingSkip.error, PRIOR_SKIP_ERROR);
   assert.deepEqual(recorded, [resultingSkip]);
 });
+
+eachBackend("the newest settled entry leaves out those from before the clock was set back, when asked", async () => {
+  const store = createSchedulerStore();
+  const now = "2026-05-19T12:00:00.000Z";
+  const newest = async (endedBy?: string) =>
+    (await store.getLatestSettledRunHistoryForProductByConnectionId?.(CONNECTION_ID, endedBy))?.runId ?? null;
+  await store.appendRunHistory({ ...priorSuccess, completedAt: "2026-05-29T12:00:00.000Z", runId: "run_future" });
+  assert.equal(await newest(now), null);
+  await store.appendRunHistory({ ...priorSuccess, completedAt: now, runId: "run_now" });
+  assert.equal(await newest(now), "run_now");
+  assert.equal(await newest(), "run_future");
+});

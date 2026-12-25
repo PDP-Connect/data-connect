@@ -494,19 +494,17 @@ export function createEscalationDelivery({
  */
 export function createAssistanceDelivery({
   logger,
-  ownerSubjectId,
   resolveRecipients,
   webPushConfig,
   webPushSubscriptionStore,
-}: Omit<EscalationDeliveryDeps, "controller" | "project">): AssistanceHandler {
+}: Pick<EscalationDeliveryDeps, "logger" | "webPushConfig" | "webPushSubscriptionStore"> &
+  Required<Pick<EscalationDeliveryDeps, "resolveRecipients">>): AssistanceHandler {
   async function deliver(assistance: ScheduledAssistance): Promise<void> {
     const { connector_id: connectorId, connector_instance_id: connectorInstanceId, run_id: runId } = assistance;
     if (!runId) {
       return;
     }
-    const target = resolveRecipients
-      ? await resolveRecipients(connectorId, connectorInstanceId)
-      : { ownerSubjectId: ownerSubjectId as string | null, recipients: [ownerSubjectId as string] };
+    const target = await resolveRecipients(connectorId, connectorInstanceId);
     const requestId = assistance.assistance_request_id;
     const attentionStore = getDefaultConnectorAttentionStore();
     const recordOutcome =
@@ -994,7 +992,12 @@ export function createReferenceSchedulerManager({
       // announcedBlockedClass) and once when a run ends and leaves its source
       // waiting for a person. Errors are swallowed
       // so a push delivery failure never crashes the scheduler loop.
-      onAssistance: createAssistanceDelivery({ logger, ownerSubjectId, webPushConfig, webPushSubscriptionStore }),
+      onAssistance: createAssistanceDelivery({
+        logger,
+        resolveRecipients: async () => ({ ownerSubjectId, recipients: [ownerSubjectId] }),
+        webPushConfig,
+        webPushSubscriptionStore,
+      }),
       onHumanRequiredStateEscalation: createEscalationDelivery({
         controller: controller as unknown as EscalationController,
         logger,

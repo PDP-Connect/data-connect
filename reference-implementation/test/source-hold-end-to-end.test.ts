@@ -159,6 +159,64 @@ for (const how of ["refused", "revoked"] as const) {
   });
 }
 
+/** Turns the schedule on and lets days pass until the source failed `times` times in a row. */
+async function failTimes(t: TestContext, source: Awaited<ReturnType<typeof install>>, times: number) {
+  await source.resume();
+  for (let nth = 1; nth <= times; nth += 1) {
+    await until(`failure ${nth}`, () => source.settledRuns() === nth, () => {
+      if (source.reads().length < nth) {
+        t.mock.timers.tick(DAY / 4);
+        source.tick();
+      }
+    });
+  }
+}
+
+/** Starts DataConnect three more times, with a day of checks after each start. */
+async function threeMoreStarts(source: Awaited<ReturnType<typeof install>>) {
+  const notices: number[] = [];
+  for (let starts = 0; starts < 3; starts += 1) {
+    await source.restart({ closing });
+    await source.quietFor(DAY, DAY);
+    notices.push(source.pushes());
+  }
+  return notices;
+}
+
+test("a source that DataConnect gave up on after failures in a row is not given up on again at each restart", async (t) => {
+  const source = await install(t, "fails-on", {}, "fail");
+  await failTimes(t, source, 7);
+  await source.quietFor(30 * DAY, 10 * DAY);
+  // The scheduler raises the "blocked" notice together with this entry.
+  assert.equal(source.noted("schedule.gave_up:"), 1);
+  await threeMoreStarts(source);
+  assert.equal(source.noted("schedule.gave_up:"), 1);
+  assert.equal(source.noted("schedule.back_off.started:"), 1);
+});
+
+test("a key that goes bad after 3 failed syncs tells the person once, and not again at each restart", async (t) => {
+  const source = await install(t, "fails-then-key", {}, "fail", { savedKey: true });
+  await source.pause();
+  await source.saveKey();
+  await failTimes(t, source, 3);
+  await source.loseKey("revoked");
+  await source.quietFor(3 * DAY, DAY);
+  assert.equal(source.pushes(), 1);
+  assert.deepEqual(await threeMoreStarts(source), [1, 1, 1]);
+});
+
+test("a key that goes bad after the clock was set back tells the person once, and not again at each restart", async (t) => {
+  const source = await install(t, "key-clock-back", {}, undefined, { savedKey: true });
+  await source.pause();
+  await source.saveKey();
+  await source.connect();
+  t.mock.timers.setTime(Date.now() - 20 * DAY);
+  await source.loseKey("revoked");
+  await source.quietFor(2 * DAY, DAY);
+  assert.equal(source.pushes(), 1);
+  assert.deepEqual(await threeMoreStarts(source), [1, 1, 1], "the sync that ended in the future is not the newest");
+});
+
 test("a source that only said what it was waiting for when DataConnect restarted starts again by itself", async (t) => {
   const source = await install(t, "tells", { 1: "tell-and-hang" });
   await source.resume();

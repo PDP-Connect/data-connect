@@ -622,7 +622,10 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     runtime,
     tellPerson: (connectorId, connectorInstanceId) => void tellPerson(connectorId, connectorInstanceId),
     wasToldBefore: async (connectorInstanceId) => {
-      const newest = await schedulerStore?.getLatestSettledRunHistoryForProductByConnectionId?.(connectorInstanceId);
+      const newest = await schedulerStore?.getLatestSettledRunHistoryForProductByConnectionId?.(
+        connectorInstanceId,
+        nowIso()
+      );
       return newest?.status === "skipped" && newest.error === NEEDS_HUMAN_SKIP_ERROR;
     },
   });

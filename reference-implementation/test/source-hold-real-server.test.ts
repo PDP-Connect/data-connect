@@ -17,7 +17,7 @@ import type { ScheduleApi } from "../runtime/controller.ts";
 import { registerEphemeralOrigin, unregisterEphemeralOrigin } from "../scripts/hermetic/guard.ts";
 import { createFileLocalConnectorSourceStore } from "../server/connector-install/local-source.ts";
 import { testProcessMark } from "../server/real-home-guard.ts";
-import { DAY, manifestOf, MIN } from "./helpers/installed-sources.ts";
+import { connectionOf, DAY, manifestOf, MIN } from "./helpers/installed-sources.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import Database from "./helpers/sqlite-driver.ts";
@@ -27,7 +27,16 @@ const CONNECTOR = "takes-it-down";
 const PASSWORD = "stand-in-owner-password";
 const PASSED_OVER = "SELECT id FROM run_history WHERE status = 'skipped'";
 
+/** A connection as a person adds it in the app: its id is not the one that a connector without a named account gets. */
+const CONNECTION = connectionOf(CONNECTOR);
+const ADD_CONNECTION = `INSERT INTO connector_instances(
+    connector_instance_id, owner_subject_id, connector_id, display_name, status,
+    source_kind, source_binding_key, source_binding_json, created_at, updated_at)
+  SELECT '${CONNECTION}', 'owner_local', connector_id, 'Added', 'active', 'account', 'added', '{}', created_at, created_at
+  FROM connectors WHERE connector_id LIKE '%${CONNECTOR}'`;
+
 interface Store {
+  readonly addConnection: () => Promise<void>;
   readonly env: NodeJS.ProcessEnv;
   /** Makes every stored sync `ms` older: the same as waiting that long. */
   readonly letPass: (ms: number) => Promise<void>;
@@ -168,7 +177,7 @@ async function sourceThatTakesTheServerDown(t: TestContext, dir: string, store: 
       },
       /** Saves the schedule as it is, which makes the server look at once at what is due. */
       schedule: () =>
-        api(`/_ref/connectors/${CONNECTOR}/schedule`, "PUT", { enabled: true, interval_seconds: DAY / 1000, jitter_seconds: 0 }),
+        api(`/_ref/connections/${CONNECTION}/schedule`, "PUT", { enabled: true, interval_seconds: DAY / 1000, jitter_seconds: 0 }),
       wait,
     };
   }
@@ -179,6 +188,7 @@ async function closedThenTakenDown(t: TestContext, dir: string, store: Store) {
   const { source, start } = await sourceThatTakesTheServerDown(t, dir, store);
   let server = await start();
   await server.connect();
+  await store.addConnection();
   await server.schedule();
 
   for (const nth of [1, 2, 3]) {
@@ -219,6 +229,11 @@ test("the real server on SQLite: closing it is no crash, and a source that takes
   const dir = scratch(t);
   const path = join(dir, "test.db");
   await closedThenTakenDown(t, dir, {
+    addConnection: async () => {
+      const db = new Database(path, { timeout: 10_000 });
+      assert.equal(db.prepare(ADD_CONNECTION).run().changes, 1);
+      db.close();
+    },
     env: { PDPP_DATABASE_URL: "", PDPP_DB_PATH: path, PDPP_STORAGE_BACKEND: "sqlite" },
     letPass: async (ms) => {
       const db = new Database(path, { timeout: 10_000 });
@@ -244,6 +259,12 @@ test("the real server on PostgreSQL: closing it is no crash, and a source that t
     { connectionString: configuredPostgresTestUrl, databaseName: "pdpp_source_hold_real_server" },
     async (databaseUrl) => {
       await closedThenTakenDown(t, scratch(t), {
+        addConnection: async () => {
+          const client = new pg.Client({ connectionString: databaseUrl });
+          await client.connect();
+          assert.equal((await client.query(ADD_CONNECTION)).rowCount, 1);
+          await client.end();
+        },
         env: { PDPP_DATABASE_URL: databaseUrl, PDPP_STORAGE_BACKEND: "postgres" },
         letPass: async (ms) => {
           const client = new pg.Client({ connectionString: databaseUrl });
