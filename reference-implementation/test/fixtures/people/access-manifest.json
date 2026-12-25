@@ -4611,6 +4611,13 @@
 			"reason": "The silence sweep and its alerts carry the device owner and send only to that person's subscriptions (people-risk-push.test.ts, P6).",
 			"kind": "alert"
 		},
+		"job timer server/index.ts#recordDerivedRepairTimer": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Writes the stored sort and filter values of every record again after a connector update; no person is selected and nothing is returned.",
+			"kind": "install_maintenance"
+		},
 		"job timer server/index.ts#postgresDerivedIndexMaintenanceTimer": {
 			"class": "public",
 			"evidence": "read",

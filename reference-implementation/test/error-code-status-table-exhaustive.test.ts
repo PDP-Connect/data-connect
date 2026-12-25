@@ -138,6 +138,7 @@ const EXPECTED_CODE_TO_STATUS = {
   provider_auth_release_unreadable: 503,
   provider_pressure_cooldown: 425,
   query_not_found: 404,
+  record_list_timeout: 503,
   resource_limit: 413,
   resource_unconfigured: 503,
   run_already_active: 409,
