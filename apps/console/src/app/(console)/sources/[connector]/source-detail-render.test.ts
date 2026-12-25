@@ -1757,6 +1757,13 @@ test("the source's page says when changed records were not saved, with a link on
     "1 record changed, but the changes were not saved. The version of the connector that ran the last sync said that these records never change. An update of the connector may change that."
   );
   assert.equal(ready.querySelector('a[href="#source-update"]')?.textContent, "An update of the connector");
+  delete model.source.last_run.records_not_updated;
+
+  model.source.last_run.records_before_start_date = 2;
+  assert.equal(
+    notice(render())?.textContent,
+    "2 records from before this source’s start date were not saved in the last sync."
+  );
 });
 
 function reportEntry(stream: string, extra: Record<string, unknown> = {}) {

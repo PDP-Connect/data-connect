@@ -3849,6 +3849,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   let recordsConflicted = 0;
   // Saved records that were new or different; null once a save did not say what each of its writes did.
   let recordsApplied: number | null = 0;
+  // Per stream, the records the connector sent that are dated before the window's start. The runtime drops them.
+  const beforeStartDateByStream = new Map<string, number>();
   let finalStatus: RuntimeRunConnectorResult["status"] = "failed";
   let pendingInteraction: ConnectorMessage | null = null;
   let terminalEventRecorded = false;
@@ -3938,11 +3940,13 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   }
 
   function buildIngestAccountingFields(): Record<string, number> {
+    const recordsBeforeStartDate = [...beforeStartDateByStream.values()].reduce((sum, count) => sum + count, 0);
     return {
       records_accepted: recordsAccepted,
       records_attempted: recordsAttempted,
       records_flushed: recordsAccepted,
       ...(recordsConflicted > 0 ? { records_conflicted: recordsConflicted } : {}),
+      ...(recordsBeforeStartDate > 0 ? { records_before_start_date: recordsBeforeStartDate } : {}),
       records_permanently_rejected: recordsPermanentlyRejected,
       records_unresolved_retryable: recordsUnresolvedRetryable(),
     };
@@ -4231,6 +4235,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       committedStateStreams,
       detailCoverageByStateStream: settledDetailCoverage(),
       durableDetailGaps,
+      beforeStartDateByStream,
       emittedByStream,
       knownGaps,
       manifestDetailParentStreamsByStream,
@@ -6507,13 +6512,18 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       onProgress({ ...msg, status: "recovered" });
     }
 
-    function validateRecordAdmission(
+    /**
+     * Whether to store a record. False for one dated before the window's start: the connector looked too far back,
+     * which harms nothing. A record that breaks any other part of the scope fails the run.
+     */
+    function admitRecord(
       stream: string,
       streamScope: StreamScope,
       manifestStream: ManifestStream | null,
       key: unknown,
-      data: unknown
-    ): void {
+      data: unknown,
+      op: unknown
+    ): boolean {
       if (!recordMatchesScopeResource(streamScope.resources, key, data, manifestStream)) {
         throw new Error(`Connector emitted RECORD outside declared resources for stream: ${stream}`);
       }
@@ -6527,12 +6537,18 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
           );
         }
       }
-      if (streamScope.time_range && data && typeof data === "object") {
+      // A delete needs only its key fields (Collection Profile §5.2), so its date, if it has one, decides nothing.
+      if (op !== "delete" && streamScope.time_range && data && typeof data === "object") {
         const consentTimeField = manifestStream?.consent_time_field || null;
         if (consentTimeField && !passesTimeRange(data, streamScope.time_range, consentTimeField)) {
+          // Without the start, only an unreadable date or the window's end can still refuse the record.
+          if (passesTimeRange(data, { until: streamScope.time_range.until ?? null }, consentTimeField)) {
+            return false;
+          }
           throw new Error(`Connector emitted RECORD outside declared time_range for stream: ${stream}`);
         }
       }
+      return true;
     }
 
     /** Fail the run when the acceptance rules reject a message. */
@@ -6581,9 +6597,15 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
      * record whose `blob_ref.blob_id` is `sha256:<hex>` must follow the BLOB
      * with the same stream, key, hash, size and type. The bytes are uploaded
      * and the record's `blob_id` is replaced with the id the RS serves. Any
-     * other record is returned unchanged.
+     * other record is returned unchanged. For a record that will not be stored
+     * the pair is still checked, but nothing is uploaded.
      */
-    async function bindHostBlob(msg: ConnectorMessage, stream: string, data: unknown): Promise<unknown> {
+    async function bindHostBlob(
+      msg: ConnectorMessage,
+      stream: string,
+      data: unknown,
+      admitted: boolean
+    ): Promise<unknown> {
       const blobRef = hostBlobRefOf(data);
       const decision = hostBlobAcceptance.decide({
         key: msg.key as string | string[],
@@ -6603,6 +6625,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         blobRef.mime_type !== blob.mimeType
       ) {
         throw new Error("Connector emitted a RECORD whose blob_ref does not match the BLOB before it");
+      }
+      if (!admitted) {
+        return data;
       }
       const blobId = await uploadHostBlob(blob);
       return { ...(data as Record<string, unknown>), blob_ref: { ...blobRef, blob_id: blobId } };
@@ -6633,12 +6658,21 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
 
       const manifestStream = manifestByStream.get(stream) || null;
-      validateRecordAdmission(stream, streamScope, manifestStream, key, data);
+      const admitted = admitRecord(stream, streamScope, manifestStream, key, data, op);
 
       // A host blob is stored before its record is buffered, so no accepted
       // record ever points at a blob the RS lacks. If the upload fails the run
       // fails and the record is never sent.
-      const storedData = await bindHostBlob(msg, stream, data);
+      const storedData = await bindHostBlob(msg, stream, data, admitted);
+      // Both count what the connector sent, stored or not, as DONE.records_emitted does.
+      totalEmitted += 1;
+      emittedByStream.set(stream, (emittedByStream.get(stream) || 0) + 1);
+      if (!admitted) {
+        beforeStartDateByStream.set(stream, (beforeStartDateByStream.get(stream) || 0) + 1);
+        // STREAM_EVIDENCE counts every key the connector sent, so a dropped key counts as answered for.
+        acceptedKeysDb.record(stream, [{ data, emitted_at, key, op }], new Set(), () => []);
+        return;
+      }
 
       let streamBatch = recordBatch[stream];
       if (!streamBatch) {
@@ -6646,8 +6680,6 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         recordBatch[stream] = streamBatch;
       }
       streamBatch.push({ data: storedData, emitted_at, key, op });
-      totalEmitted += 1;
-      emittedByStream.set(stream, (emittedByStream.get(stream) || 0) + 1);
 
       if (streamBatch.length >= BATCH_SIZE) {
         await flushBatch(stream);

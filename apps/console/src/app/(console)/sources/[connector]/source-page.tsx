@@ -1060,6 +1060,12 @@ export function ConnectorPageView({
         <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} mayFix={updateMayFixLastSync(answerSource)} updates={updates} version={null} />
       </Suspense></div> : null}
       {!archived ? <RecordsNotUpdatedNotice count={lastRun?.records_not_updated} language={language} updateAvailable={updateReady === true && viewerCanUpdateConnectors} /> : null}
+      {!archived && lastRun?.records_before_start_date ? <RowGroup label="Older records left out"><p>
+        {countWords(lastRun.records_before_start_date, {
+          one: "record from before this source’s start date was not saved in the last sync.",
+          other: "records from before this source’s start date were not saved in the last sync.",
+        }, language)}
+      </p></RowGroup> : null}
       {unfinishedHistory ? <RowGroup label="More history is still to come"><p>{unfinishedHistory}</p></RowGroup> : null}
       {!archived ? <RenamedRecordsNotice language={language} renamed={source.records_renamed} /> : null}
       {!neverConnected ? <SourceRecords action={browseRecords} language={language} model={model} now={renderedAt.getTime()} zone={zone}>

@@ -951,6 +951,15 @@ export function validateRefreshPolicyCapability(manifest: Record<string, unknown
 const DECLARED_REASON_TOKEN_MIN_LENGTH = 24;
 const DECLARED_REASON_TOKEN_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 
+/** `capabilities.handles_moved_start_date`: see `handlesMovedStartDate` in local-collection-scope.ts. */
+function validateHandlesMovedStartDateCapability(manifest: Record<string, unknown>, code: string): void {
+  const capabilities = manifest.capabilities as Record<string, unknown> | null | undefined;
+  const value = capabilities?.handles_moved_start_date;
+  if (value !== undefined && typeof value !== "boolean") {
+    throw invalidConnectorManifest("capabilities.handles_moved_start_date must be a boolean when declared", code);
+  }
+}
+
 export function validateDeclaredReasonTokensCapability(manifest: Record<string, unknown>, code: string): void {
   // biome-ignore lint/style/useDestructuring: Explicit property access documents this compatibility boundary.
   const capabilities = manifest.capabilities;
@@ -2203,6 +2212,7 @@ export function validateConnectorManifest(
   validateHumanInteractionCapability(manifest, code);
   validateRefreshPolicyCapability(manifest, code);
   validateDeclaredReasonTokensCapability(manifest, code);
+  validateHandlesMovedStartDateCapability(manifest, code);
   validateProvenCapability(manifest, code);
   validateManifestSensitivity(manifest, code);
   validateManifestIcon(manifest, code);

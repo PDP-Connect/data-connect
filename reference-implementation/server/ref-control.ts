@@ -571,6 +571,8 @@ export interface RuntimeCollectionFactSkip {
 export interface RuntimeCollectionFact {
   readonly checkpoint: string | null;
   readonly collected: number;
+  /** How many of `collected` were older than the owner's start date and not saved. Omitted when zero. */
+  readonly records_before_start_date?: number;
   /** Declared boundary fingerprint measured by this stream. */
   readonly collection_scope?: string;
   readonly considered: number | null;
@@ -674,6 +676,8 @@ export interface ConnectorRunSummary {
   readonly records_accepted?: number;
   /** Changed copies of records declared never to change, kept unsaved by this run (terminal `records_conflicted`); absent when none. */
   readonly records_not_updated?: number;
+  /** Records older than the owner's start date that the connector sent and this run did not save; absent when none. */
+  readonly records_before_start_date?: number;
   readonly records_emitted?: number | null;
   /**
    * Set while this run waits for DataConnect to finish saving (the server answered a batch busy); `since` is when
@@ -1815,6 +1819,9 @@ export function productRunHistoryToConnectorRunSummary(
     ...(recordCount(facts?.records_accepted) !== null ? { records_accepted: facts?.records_accepted as number } : {}),
     ...(recordCount(facts?.records_conflicted) !== null && (facts?.records_conflicted as number) > 0
       ? { records_not_updated: facts?.records_conflicted as number }
+      : {}),
+    ...(recordCount(facts?.records_before_start_date)
+      ? { records_before_start_date: facts?.records_before_start_date as number }
       : {}),
     ...(isActiveRunSummaryStatus(status) && readIngestWaitSince(facts) !== null
       ? { waiting_for_save: { since: readIngestWaitSince(facts) as string } }
@@ -3866,6 +3873,8 @@ export interface CollectionReportEntry {
   readonly checkpoint: string;
   /** Raw per-stream collected count from the runtime fact block (never a verdict). */
   readonly collected: number;
+  /** How many of `collected` were older than the owner's start date and not saved. Omitted when zero. */
+  readonly records_before_start_date?: number;
   /** Known considered denominator, or `unknown` when the connector declared none. */
   readonly considered: ConsideredAxis;
   /** Derived coverage condition from the canonical {@link CoverageAxis} vocabulary. */
@@ -4415,6 +4424,9 @@ function buildCollectionReportEntry(input: {
   return {
     checkpoint: effectiveFact.checkpoint ?? "unknown",
     collected: effectiveFact.collected,
+    ...(effectiveFact.records_before_start_date
+      ? { records_before_start_date: effectiveFact.records_before_start_date }
+      : {}),
     considered: effectiveFact.considered === null ? "unknown" : effectiveFact.considered,
     coverage_condition: coverageCondition,
     coverage_strategy: readCoverageEvidenceStrategy(manifestStream),

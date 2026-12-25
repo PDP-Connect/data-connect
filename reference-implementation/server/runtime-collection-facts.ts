@@ -59,7 +59,8 @@ export function readRuntimeCollectionFact(raw: unknown): RuntimeCollectionFact |
     considered: readSafeNonNegativeInteger(entry.considered),
     covered: readSafeNonNegativeInteger(entry.covered),
     pending_detail_gaps: pending,
-    ...permanentDetailGapsField(entry.permanent_detail_gaps),
+    ...positiveCountField("permanent_detail_gaps", entry.permanent_detail_gaps),
+    ...positiveCountField("records_before_start_date", entry.records_before_start_date),
     ...(coverageStatuses ? { coverage_statuses: coverageStatuses } : {}),
     skipped: readRuntimeSkipFact(entry.skipped),
     stream: entry.stream,
@@ -68,10 +69,13 @@ export function readRuntimeCollectionFact(raw: unknown): RuntimeCollectionFact |
   return fact;
 }
 
-/** Omitted unless a positive safe integer: absence reads as no permanent loss, never a fabricated count. */
-function permanentDetailGapsField(value: unknown): { permanent_detail_gaps: number } | Record<string, never> {
+/** Omitted unless a positive safe integer: absence reads as none, never a fabricated count. */
+function positiveCountField<Name extends "permanent_detail_gaps" | "records_before_start_date">(
+  name: Name,
+  value: unknown
+): Partial<Record<Name, number>> {
   const count = readSafeNonNegativeInteger(value);
-  return count !== null && count > 0 ? { permanent_detail_gaps: count } : {};
+  return count !== null && count > 0 ? ({ [name]: count } as Partial<Record<Name, number>>) : {};
 }
 
 function readCoverageStatuses(value: unknown): readonly string[] | undefined {
