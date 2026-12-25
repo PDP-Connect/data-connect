@@ -821,6 +821,11 @@ export interface RefConnectorSummary {
   scheduled_failure_streak?: number | null;
   /** `started_at` of the first failed scheduled run after the last scheduled success, sent only when the newest settled run is that streak's own last failure. `null`: the streak is not behind the current state (a later manual run). Absent: a reference that does not report it. */
   scheduled_failure_streak_since?: string | null;
+  /**
+   * An older history is still coming in, in parts. `continuing`: more is waiting, and DataConnect starts the next part
+   * itself while the schedule is on. `stopped`: recent syncs said so but got no further. Absent: none is under way.
+   */
+  history_import?: { readonly state: "continuing" | "stopped" };
   /** Which automatic try the newest run was (0: a person or the schedule started it), while it stopped because DataConnect could not save. `null` or absent: the newest run did not stop that way. */
   saving_resume_tries?: number | null;
   /** The newest run ended a chain of saving stops (the last automatic try failed or was cut short): nothing resumes it again. */

@@ -16,6 +16,7 @@
  * back from the retry classifier; the prior type-graph edge to that spoke is gone.
  */
 
+import type { HistoryImport } from "../lib/history-import.ts";
 import type { SchedulerStore } from "../server/stores/scheduler-store.ts";
 import type { DispatchTicket } from "./scheduler/admission.ts";
 import type { ConnectorEnvironmentBinding } from "./connector-child-environment.ts";
@@ -272,6 +273,12 @@ export type GetSavingStopHandler = (
   ownerSubjectId: string
 ) => Promise<{ readonly endedAt: number; readonly tries: number } | null> | { readonly endedAt: number; readonly tries: number } | null;
 
+/** The older history still coming in for one source (see `historyImport`), or null when none is under way. */
+export type GetHistoryImportHandler = (
+  connectorInstanceId: string,
+  ownerSubjectId: string
+) => Promise<HistoryImport | null> | HistoryImport | null;
+
 /**
  * Returns the epoch ms of the most recent GENUINELY-SUCCESSFUL run for this
  * connection from a durable cross-path projection (the spine run timeline),
@@ -523,6 +530,8 @@ export interface SchedulerOptions {
    * in-history-only streak walk).
    */
   getSavingStop?: GetSavingStopHandler;
+  /** Lets the scheduler start the next part of a long history before the schedule's next check. */
+  getHistoryImport?: GetHistoryImportHandler;
   getForwardEvidenceDebt?: GetForwardEvidenceDebtHandler;
   getLastSuccessfulRunAt?: GetLastSuccessfulRunAtHandler;
   getNonPressureRecoverableCount?: GetNonPressureRecoverableCountHandler;

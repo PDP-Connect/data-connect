@@ -26,6 +26,8 @@ export interface IngestRejectionReceipt {
 }
 
 export interface IngestResult {
+  /** What each submitted record did ("applied", "unchanged", "conflict", "rejected"), in order. Older servers leave it out. */
+  outcomes?: readonly string[];
   records_accepted: number;
   records_attempted: number;
   /** Accepted records an append-only stream kept as they were although different data was sent. Older servers leave it out. */
