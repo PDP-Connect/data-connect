@@ -918,7 +918,7 @@ export function approvalPickerIdentity({ name, clientId, verifiedHost, setUpOnSe
   returnHost?: string | null;
 }) {
   const unnamed = !name?.trim() || name.trim() === unknownAppName;
-  const vouched = approvalNameVouched({ verifiedHost, setUpOnServer });
+  const vouched = approvalNameVouched({ verifiedHost: verifiedHost ?? null, setUpOnServer: setUpOnServer === true });
   const place = !returnHost ? null : returnHost === "this computer" ? { thisComputer: true as const } : approvalPlace(returnHost);
   const goesBack = !returnHost ? (vouched ? "" : noAppAddressSentence) : !place ? returnAddressUnreadable
     : place.thisComputer ? "You come back to this computer." : `You go back to ${place.host}.`;
