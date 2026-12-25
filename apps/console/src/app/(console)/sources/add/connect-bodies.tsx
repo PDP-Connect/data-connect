@@ -197,6 +197,7 @@ export function KeyConnectBody({
         definition={service.definition}
         icon={service.icon}
         name={name}
+        showDefinitionRemoval={mode !== "replace"}
         promise={storageReady ? savesDataLine(name, dataHome()) : undefined}
         technicalFold={storageReady ? undefined : (
           <ul className="grid gap-1">
