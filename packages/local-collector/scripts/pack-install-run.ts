@@ -219,16 +219,25 @@ async function main(): Promise<void> {
     }
 
     if (await pathExists(referenceServerEntry)) {
-      await runFixtureBackedEnrollRunSmoke({
-        projectDir,
-        env,
-        advertisedProtocolVersion: advertised.collector_protocol_version,
-      });
+      for (const connectorId of ["codex", "claude-code"] as const) {
+        await runFixtureBackedEnrollRunSmoke({
+          projectDir,
+          env,
+          advertisedProtocolVersion: advertised.collector_protocol_version,
+          connectorId,
+        });
+      }
       await runProtocolMismatchSmoke({ projectDir, env });
       await runImessageSampleSmoke({ projectDir, env });
       await runFixtureBackedGoogleTakeoutEnrollRunSmoke({ projectDir, env });
       await runApplePhotosSampleSmoke({ projectDir, env });
-      await assertRunsUsedInstalledProfiles(stateRoot, ["codex", "imessage", "google-takeout", "apple-photos"]);
+      await assertRunsUsedInstalledProfiles(stateRoot, [
+        "codex",
+        "claude-code",
+        "imessage",
+        "google-takeout",
+        "apple-photos",
+      ]);
       await runTamperedProfileSmoke({ projectDir, env, stateRoot });
     } else {
       log("SKIP fixture-backed enroll/run smoke: reference-implementation/server/index.ts not present.");
@@ -463,21 +472,23 @@ async function runUnpinnedConnectorRefusalSmoke({
  * Fixture-backed enroll + run smoke (tasks 7.1).
  *
  * Boots the reference server in-process against an ephemeral SQLite memory
- * db, generates a real Codex-on-disk fixture, drives the *installed*
- * `pdpp-local-collector enroll` and `run --connector codex` against the
- * server, and asserts records persisted at ingest. No real owner token,
- * no remote deployment, no live Codex home is required.
+ * db, writes a small home folder for the connector, drives the *installed*
+ * `pdpp-local-collector enroll` and `run` against the server, and asserts
+ * records persisted at ingest. No real owner token, no remote deployment, no
+ * live Codex or Claude Code home is required.
  */
 async function runFixtureBackedEnrollRunSmoke({
   projectDir,
   env,
   advertisedProtocolVersion,
+  connectorId,
 }: {
   projectDir: string;
   env: NodeJS.ProcessEnv;
   advertisedProtocolVersion: string;
+  connectorId: keyof typeof HOME_FIXTURES;
 }): Promise<void> {
-  log("Booting in-process reference server for fixture-backed enroll/run smoke...");
+  log(`Booting in-process reference server for the ${connectorId} enroll/run smoke...`);
   const { startServer } = await import(`file://${referenceServerEntry}`);
   const { getDb } = await import(`file://${referenceDbModule}`);
   // biome-ignore lint/suspicious/noExplicitAny: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
@@ -489,11 +500,12 @@ async function runFixtureBackedEnrollRunSmoke({
     rsPort: 0,
   })) as ServerInstance;
   const baseUrl = `http://127.0.0.1:${server.asPort}`;
-  const codexHome = await prepareCodexFixture();
+  const fixture = HOME_FIXTURES[connectorId];
+  const home = await fixture.prepare();
   try {
     log("Creating enrollment code...");
     const codeResp = await postJson(`${baseUrl}/_ref/device-exporters/enrollment-codes`, {
-      connector_id: "codex",
+      connector_id: connectorId,
       local_binding_name: "pack-install-run-laptop",
     });
     assert.equal(
@@ -533,8 +545,8 @@ async function runFixtureBackedEnrollRunSmoke({
       "device row should persist the protocol version the runner advertised"
     );
 
-    log("Running installed pdpp-local-collector run --connector codex against the in-process reference server...");
-    const queuePath = path.join(projectDir, "pack-install-run-outbox.json");
+    log(`Running installed pdpp-local-collector run --connector ${connectorId} against the in-process reference server...`);
+    const queuePath = path.join(projectDir, `pack-install-run-outbox-${connectorId}.json`);
     const runResult = await run(
       "npx",
       [
@@ -544,7 +556,7 @@ async function runFixtureBackedEnrollRunSmoke({
         "--base-url",
         baseUrl,
         "--connector",
-        "codex",
+        connectorId,
         "--device-id",
         enrollment.device_id,
         "--device-token",
@@ -554,23 +566,23 @@ async function runFixtureBackedEnrollRunSmoke({
         "--queue",
         queuePath,
         "--streams",
-        "prompts,rules",
+        fixture.streams,
       ],
       {
         cwd: projectDir,
-        env: { ...env, CODEX_HOME: codexHome },
+        env: { ...env, [fixture.homeVariable]: home },
       }
     );
     const runOutput = JSON.parse(runResult.stdout) as RunOutput;
     assert.equal(
       runOutput.done?.status,
       "succeeded",
-      `codex connector did not report DONE.status=succeeded: ${runResult.stdout}`
+      `${connectorId} connector did not report DONE.status=succeeded: ${runResult.stdout}`
     );
-    assert.ok((runOutput.recordsQueued ?? 0) > 0, `codex connector did not queue any records: ${runResult.stdout}`);
+    assert.ok((runOutput.recordsQueued ?? 0) > 0, `${connectorId} connector did not queue any records: ${runResult.stdout}`);
     assert.ok(
       (runOutput.sentBatches ?? 0) > 0,
-      `codex connector did not send any batches to the reference server: ${runResult.stdout}`
+      `${connectorId} connector did not send any batches to the reference server: ${runResult.stdout}`
     );
 
     // biome-ignore lint/suspicious/noExplicitAny: Preserves established ordered async behavior, boundary contract, or dynamic test-harness type where a mechanical rewrite would change semantics.
@@ -581,15 +593,15 @@ async function runFixtureBackedEnrollRunSmoke({
           WHERE connector_id = ?
             AND connector_instance_id = ?`
       )
-      .get("codex", enrollment.connector_instance_id);
+      .get(connectorId, enrollment.connector_instance_id);
     assert.ok(
       persisted.n > 0,
       `expected at least one persisted record for connector_instance ${enrollment.connector_instance_id}; got ${persisted.n}`
     );
-    log(`Fixture-backed enroll/run smoke PASS: ${persisted.n} record(s) persisted at ingest.`);
+    log(`Fixture-backed ${connectorId} enroll/run smoke PASS: ${persisted.n} record(s) persisted at ingest.`);
   } finally {
     await closeServer(server);
-    await rm(codexHome, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
   }
 }
 
@@ -736,6 +748,48 @@ async function prepareCodexFixture(): Promise<string> {
   await writeFile(path.join(rulesDir, "trust.rules"), "# trust registry\nallow shell pwd\n");
   return codexHome;
 }
+
+/** One short Claude Code session: a prompt and its answer. */
+async function prepareClaudeCodeFixture(): Promise<string> {
+  const claudeHome = await mkdtemp(path.join(tmpdir(), "pdpp-local-collector-claude-code-fixture-"));
+  const project = path.join(claudeHome, "projects", "-fixture-project");
+  await mkdir(project, { recursive: true });
+  const sessionId = "0f7f9c52-2a5b-4d0c-9a0e-3d1a5b6c7d8e";
+  const common = { cwd: "/fixture/project", isSidechain: false, sessionId, userType: "external", version: "2.1.0" };
+  const now = Date.now();
+  const lines = [
+    {
+      ...common,
+      message: { content: "Say hello", role: "user" },
+      parentUuid: null,
+      timestamp: new Date(now - 60_000).toISOString(),
+      type: "user",
+      uuid: "5b1f1c1e-0b7a-4c55-8a53-6f0f4c3b2a10",
+    },
+    {
+      ...common,
+      message: {
+        content: [{ text: "Hello", type: "text" }],
+        id: "msg_fixture_1",
+        model: "fixture-model",
+        role: "assistant",
+        type: "message",
+        usage: { input_tokens: 1, output_tokens: 1 },
+      },
+      parentUuid: "5b1f1c1e-0b7a-4c55-8a53-6f0f4c3b2a10",
+      timestamp: new Date(now - 30_000).toISOString(),
+      type: "assistant",
+      uuid: "9d3c0a77-7a3e-4b7d-b0f1-1c2d3e4f5a6b",
+    },
+  ];
+  await writeFile(path.join(project, `${sessionId}.jsonl`), `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+  return claudeHome;
+}
+
+const HOME_FIXTURES = {
+  "claude-code": { homeVariable: "CLAUDE_CODE_HOME", prepare: prepareClaudeCodeFixture, streams: "sessions,messages" },
+  codex: { homeVariable: "CODEX_HOME", prepare: prepareCodexFixture, streams: "prompts,rules" },
+} as const;
 
 const IMESSAGE_FIXTURE_MESSAGE_COUNT = 500;
 const IMESSAGE_SAMPLE_LIMIT = 20;

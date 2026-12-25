@@ -24,11 +24,8 @@ x-bounded-logging: &bounded-logging
 services:
   core:
     logging: *bounded-logging
-    # Pinned to the newest published Core image. core:latest does not exist
-    # until the first stable release (only prerelease images are published so
-    # far); after that release this default switches to core:latest. Override
-    # with PDPP_CORE_IMAGE to pin another immutable release tag.
-    image: ${PDPP_CORE_IMAGE:-ghcr.io/pdp-connect/data-connect/core:0.7.62}
+    # The newest stable release. Set PDPP_CORE_IMAGE to pin one release tag.
+    image: ${PDPP_CORE_IMAGE:-ghcr.io/pdp-connect/data-connect/core:latest}
     restart: unless-stopped
     environment:
       # The single public origin this node advertises. Override this when
@@ -37,10 +34,12 @@ services:
       PDPP_REFERENCE_ORIGIN: ${PDPP_REFERENCE_ORIGIN:-http://localhost:7662}
       # Mark this as hosted so an unclaimed instance requires the setup wizard.
       # Only the console port is published below; AS/RS ports stay private.
-      # Loopback works with the localhost origin. Set 0.0.0.0 for a hosted
-      # public-origin deployment; keep local and proxy hosts in the allowlist.
+      # Keep loopback behind a proxy or tunnel too. Keep local and proxy hosts
+      # in the allowlist.
       PDPP_BIND_HOST: ${PDPP_BIND_HOST:-127.0.0.1}
       PDPP_TRUSTED_HOSTS: ${PDPP_TRUSTED_HOSTS:-localhost,127.0.0.1}
+      # Without a value here, Compose sets it only when .env does.
+      PDPP_TRUSTED_PROXIES:
       PDPP_CONNECTOR_ENVIRONMENT_POLICY: ${PDPP_CONNECTOR_ENVIRONMENT_POLICY:-}
       # Postgres is the storage backend; the runtime selects it because this
       # database URL is present. Credentials live on the compose-private
@@ -88,7 +87,8 @@ services:
       # It reads no file from it. Without it the builder skips and says why.
       - pdpp-postgres-data:/var/lib/pdpp-postgres-volume:ro
     ports:
-      - "${PDPP_WEB_PORT:-7662}:3000"
+      # This machine only, unless PDPP_WEB_PORT names another address.
+      - "${PDPP_WEB_PORT:-127.0.0.1:7662}:3000"
     depends_on:
       postgres:
         condition: service_healthy

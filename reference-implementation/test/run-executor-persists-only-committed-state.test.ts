@@ -88,9 +88,6 @@ test("a succeeded scheduled run does not persist a cursor the runtime withheld",
       }),
       getState: async () => null,
       isManagedConnector: () => false,
-      markNeedsHuman: () => {
-        // Out of scope.
-      },
       maxRunWallClockMs: 0,
       onInteraction: async () => ({ status: "cancelled" }),
       onRunComplete: () => {

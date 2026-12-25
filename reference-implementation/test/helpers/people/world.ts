@@ -687,6 +687,8 @@ export interface PeopleWorldOptions {
 	 * theirs, no sign-in name. The first-invite check runs against this.
 	 */
 	readonly soloOwner?: boolean;
+	/** The sign-in limit, for a test that uses it up. */
+	readonly signInLimit?: { readonly max: number; readonly maxLocal: number };
 	/** The push store the server uses, so a test can see whose subscriptions it reads. */
 	readonly webPushSubscriptionStore?: WebPushSubscriptionStore;
 	/** A provider-authorization double and the connector keys it serves, for the callback route. */
@@ -772,6 +774,10 @@ export async function startPeopleWorld(
 		dataDir = await mkdtemp(join(tmpdir(), "pdpp-people-world-data-"));
 		process.env.PDPP_DATA_DIR = dataDir;
 	}
+	// Some routes read or write settings in the home folder. The person running the tests has their own there.
+	const realHome = process.env.HOME;
+	const homeDir = await mkdtemp(join(tmpdir(), "pdpp-people-world-home-"));
+	process.env.HOME = homeDir;
 	let dbPath = ":memory:";
 	if (options.appManagedPassword) {
 		if (!postgresUrl) {
@@ -817,6 +823,7 @@ export async function startPeopleWorld(
 					...(options.providerAuth.exchanger ? { providerAuthExchanger: options.providerAuth.exchanger } : {}),
 				}
 			: {}),
+		...(options.signInLimit ? { ownerAuthLoginRateLimit: options.signInLimit } : {}),
 		...(options.reachability ? { reachability: options.reachability } : {}),
 		...(options.configuredPublicAddress ? { configuredPublicAddress: options.configuredPublicAddress } : {}),
 		...(options.connectorInstallService ? { connectorInstallService: options.connectorInstallService } : {}),
@@ -862,6 +869,9 @@ export async function startPeopleWorld(
 			delete process.env.PDPP_DATA_DIR;
 			await rm(dataDir, { force: true, recursive: true });
 		}
+		if (realHome === undefined) delete process.env.HOME;
+		else process.env.HOME = realHome;
+		await rm(homeDir, { force: true, recursive: true });
 	};
 	try {
 		assert.equal(

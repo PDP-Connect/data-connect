@@ -44,7 +44,7 @@ export function OneSyncView({ model, offset, zone = offset, language, now = cloc
     ? `/data-sources/${encodeURIComponent(m.connection)}`
     : historySourceDetailHref(m.currentSource);
   const viewerIsRunOwner = m.viewerIsRunOwner ?? m.currentSource?.viewerIsRunOwner ?? false;
-  const cause = resolveSyncCause(m.evidence ?? {error:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner});
+  const cause = resolveSyncCause(m.evidence ?? {error:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner,credentialKind:m.currentSource?.credentialKind});
   const waiting = sameRunAnswer?.row === 8 ? sameRunAnswer.sentence?.text.split(/(?<=\.)\s/)[0] ?? null : null;
   const unexpectedSignIn = m.outcome === "failed" && cause.signInPageUnexpected === true;
   const sections = oneSyncSections(m);

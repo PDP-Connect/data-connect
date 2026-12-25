@@ -117,3 +117,31 @@ test("a key page whose server cannot store keys shows no setting names in the ma
 	assert.doesNotMatch(main, /PDPP_CREDENTIAL_ENCRYPTION_KEY/);
 	assert.match(fold, /PDPP_CREDENTIAL_ENCRYPTION_KEY/);
 });
+
+test("the removal box is on the add page, not on the page for a new key", () => {
+	const addedService = {
+		...service,
+		definition: { connectorId: "steam", origin: "added_on_server", removal: "in_use", revision: "r1" } as const,
+	};
+	const render = (mode: "new" | "replace") =>
+		renderToStaticMarkup(
+			<KeyConnectBody
+				action={() => undefined}
+				blockers={[]}
+				connectionId={mode === "replace" ? "conn-1" : undefined}
+				credentialKind="api_key"
+				fields={[{ autocomplete: null, label: "API key", name: "secret", placeholder: null, required: true, secret: true, type: "password" }]}
+				helpUrl="https://example.com/key"
+				keyIsOptional={false}
+				mode={mode}
+				service={addedService}
+				storageReady
+			/>,
+		);
+	const add = render("new");
+	assert.match(add, /A data source uses this\. Remove that data source first\./);
+	assert.match(add, /Remove from this list/);
+	const replace = render("replace");
+	assert.doesNotMatch(replace, /A data source uses this\. Remove that data source first\./);
+	assert.doesNotMatch(replace, /Remove from this list/);
+});

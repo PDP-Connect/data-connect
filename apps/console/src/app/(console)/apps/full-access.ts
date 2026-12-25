@@ -21,10 +21,11 @@ export interface FullAccessApp {
   approvalId?: string;
 }
 
-export async function loadFullAccess(demo?: string) {
+/** A caller that already started the client read passes it in, so one load makes it once. */
+export async function loadFullAccess(demo?: string, clientsRead?: ReturnType<typeof listOwnerIssuedClients>) {
   if (demo) return { apps: [], incomplete: false, isMember: false };
   const [clients, session] = await Promise.all([
-    listOwnerIssuedClients().catch((error) => { unstable_rethrow(error); return null; }),
+    (clientsRead ?? listOwnerIssuedClients()).catch((error) => { unstable_rethrow(error); return null; }),
     loadOwnerSessionInventory("/apps").catch((error) => { unstable_rethrow(error); return null; }),
   ]);
   const apps = new Map<string, FullAccessApp>();
@@ -48,7 +49,8 @@ export async function loadFullAccess(demo?: string) {
   }
   return {
     apps: [...apps.values()],
-    incomplete: !clients || clients.has_more === true || !session || session.enabled === false ||
+    // With sign-in off the server keeps no key list, and never will: the client list is then the whole answer.
+    incomplete: !clients || clients.has_more === true || !session ||
       clients.data.some((client) => client.active_token_count > 0 && client.full_access_tokens === undefined),
     isMember: session?.isAdmin !== true,
   };

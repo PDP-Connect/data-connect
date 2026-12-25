@@ -79,12 +79,11 @@ export function createPostgresLexicalRetrievalDriver({ databaseUrl }: { database
           order: "higher_is_better",
           value_semantics: "implementation_relative",
         },
-        // Production uses plainto_tsquery, which ANDs the query terms with no
-        // phrase ordering, so the Postgres lexical path does not support phrase
-        // queries. Declared honestly rather than overclaimed.
+        // Quotes in user text are not an operator, on either database. The words
+        // inside one part of the text (an address, a path) must stand together.
         supports_phrase_query: false,
         supports_snippets: true,
-        tokenizer: "simple",
+        tokenizer: "unicode61",
       };
     },
 
@@ -99,7 +98,7 @@ export function createPostgresLexicalRetrievalDriver({ databaseUrl }: { database
       searchableFields: string[];
       q: string;
     }): Promise<LexicalHit[]> {
-      const rows = await postgresLexicalSearch({ connectorId, limit: 200, q, searchableFields, stream });
+      const { rows } = await postgresLexicalSearch({ connectorId, limit: 200, q, searchableFields, stream });
       // Collapse per-(record_key) to the hit shape the conformance suite reads:
       // { recordKey, score, snippet?: { field, text }, matchedFields }. The
       // production function returns one row per matching (record, field); the

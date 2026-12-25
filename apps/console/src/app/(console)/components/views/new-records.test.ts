@@ -31,7 +31,7 @@ const FIGURE = /class="rr-g-record-figure">\$12\.34/;
 const TODAY = />Today</;
 const YESTERDAY = />Yesterday</;
 
-test("Today gives dated records their declared names, author or source subtitles, amounts and time", () => {
+test("Home gives dated records their declared names, author or source subtitles, amounts and time", () => {
   const message = { ...named("Shelf delivery", "12:00"), stream: "messages", recordLabel: "Messages", preview: { title: "Shelf delivery", kind: "message" as const, author: "Practice sender", } };
   const payment = {
     ...named("Workshop deposit", "10:15", "Pay", "2026-11-29"),
@@ -70,7 +70,7 @@ test("day headings use the viewer’s timezone near midnight", () => {
   assert.match(html, YESTERDAY);
 });
 
-test("Today shows at most six records and two newest from a source each day", () => {
+test("Home shows at most six records and two newest from a source each day", () => {
   const html = show([
     named("Mail third", "09:00", "Mail"),
     named("Mail first", "12:00", "Mail"),
@@ -92,7 +92,7 @@ test("Today shows at most six records and two newest from a source each day", ()
   assert.equal((twoDays.match(RECORD_NAMES) ?? []).length, 2);
 });
 
-test("parts, facets and accounts are never promoted to Today rows", () => {
+test("parts, facets and accounts are never promoted to Home rows", () => {
   const excluded = (["part", "facet", "account"] as const).map(role => ({
     ...named(role, "12:05"), feedRole: role,
   }));
@@ -197,7 +197,7 @@ test("the subtitle's count of today's records is exact only when the read return
   // With more behind the page, an older row proves nothing about where today ended: it is a floor.
   assert.deepEqual(count(mixed, { hasMore: true }), { partial: true, records: 5, sources: 2 });
   assert.deepEqual(count(todays(4), { hasMore: true }), { partial: true, records: 4, sources: 1 });
-  // A kind the person hid from Today is not counted, as it is not listed.
+  // A kind the person hid from Home is not counted, as it is not listed.
   assert.equal(count(mixed, { hiddenKinds: [{ connectionId: "Pay", stream: "owned_games" }] })?.records, 3);
   // Without the person's day, "today" is not known.
   assert.equal(count(mixed, { offset: null }), null);

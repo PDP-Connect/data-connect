@@ -461,6 +461,7 @@ export function buildDemoInputs(scenario: DemoScenario, hrefs: HomeHrefs): HomeI
         appRegistrations: buildAppPractice("one").registrations,
         grantsFailed: false,
         grantsHaveMore: false,
+        fullAccessCount: 2,
         ownerClients: CLIENTS,
         ownerClientsFailed: false,
         ownerClientsHaveMore: false,

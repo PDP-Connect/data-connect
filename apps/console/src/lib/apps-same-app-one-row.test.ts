@@ -4,8 +4,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { presentAppRegistrations, verifiedPresentationIdentity } from "../app/(console)/apps/app-presentation.ts";
-import { removeUnusedApps } from "../app/(console)/apps/unused-apps.ts";
-import type { AppAccess } from "../app/(console)/apps/app-access.ts";
 
 function row(hrefId: string, lastRead: string | null, sources: string[], presentationIdentity?: string) {
   return { hrefId, lastRead, sources, state: "reading" as const,
@@ -60,18 +58,12 @@ test("different names or verified websites stay apart; return-to-this-computer d
   assert.equal(presentAppRegistrations(rows).length, 5);
 });
 
-test("presentation never combines mutation IDs; removing an earlier raw row selects exactly its registration", async () => {
+test("a display row carries no ids that could end access", () => {
   const identity = verifiedPresentationIdentity("https://service.example", "Example", false);
-  const earlier = { ...row("old", null, ["Mail"], identity), clientIds: ["client-old"], grantIds: ["grant-old"] } as AppAccess;
-  const current = { ...row("new", "2026-12-05T00:00:00Z", ["Files"], identity), clientIds: ["client-new"], grantIds: ["grant-new"] } as AppAccess;
+  const earlier = { ...row("old", null, ["Mail"], identity), clientIds: ["client-old"], grantIds: ["grant-old"] };
+  const current = { ...row("new", "2026-12-05T00:00:00Z", ["Files"], identity), clientIds: ["client-new"], grantIds: ["grant-new"] };
   const [display] = presentAppRegistrations([earlier, current]);
   assert.deepEqual(display?.earlier, [{ hrefId: "old", lastRead: null }]);
   assert.equal("grantIds" in (display ?? {}), false);
-  let clientIds: string[] | undefined;
-  await removeUnusedApps([earlier], "keep", [], async (input) => {
-    clientIds = input.client_ids;
-    return { ok: true, message: null };
-  });
-  assert.deepEqual(clientIds, ["client-old"]);
-  assert.deepEqual(current.grantIds, ["grant-new"]);
+  assert.equal("clientIds" in (display ?? {}), false);
 });

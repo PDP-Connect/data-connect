@@ -15,6 +15,7 @@ import { once } from "node:events";
 import { closeSync, createWriteStream, openSync } from "node:fs";
 import { link, mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import {
   type ManualUploadValidationResult,
@@ -30,6 +31,7 @@ import {
 import { cleanUnclaimedManualImportSets } from "../manual-import-set-deletion.ts";
 import { type PersonScope, personScopeFromCheckedSubject, type SystemScope } from "../person-scope.ts";
 import { MAX_MANUAL_IMPORT_FILES, manualUploadMaxBytes, manualUploadSingleFileMessage } from "../manual-upload-limits.ts";
+import { type UnreadableUpload, unreadableUpload } from "../upload-file-type-check.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 import {
@@ -244,7 +246,7 @@ interface ManualUploadArtifactStore {
       fileSizeBytes?: number | null;
       finalPath?: string | null;
       status?: "uploaded" | "validating" | "staged" | "duplicate" | "failed";
-      validation?: ManualUploadValidationResult | null;
+      validation?: ManualUploadValidationResult | UnreadableUpload | null;
     }
   ) => Promise<ManualUploadArtifact | null> | ManualUploadArtifact | null;
 }
@@ -400,6 +402,29 @@ async function rejectManualUploadRequest(
   });
   ctx.pdppError(res, args.httpStatus, args.errorCode, args.message, args.param);
   return null;
+}
+
+/**
+ * Admits a signed-in person, and then only the content type that arrives as a
+ * stream. It runs before the body is read, so no parser gathers an upload in memory.
+ */
+function requireOwnerUpload(ctx: MountRefManualUploadDraftConnectionContext, what: string): MiddlewareHandler {
+  return (...args) => {
+    const [req, res, next] = args as [RouteRequest, RouteResponse, () => void];
+    return ctx.requireOwnerSession(req, res, () => {
+      if (req.is?.(MANUAL_UPLOAD_STREAM_CONTENT_TYPE)) {
+        next();
+        return;
+      }
+      ctx.pdppError(
+        res,
+        415,
+        "manual_upload_stream_required",
+        `Use Content-Type: ${MANUAL_UPLOAD_STREAM_CONTENT_TYPE} for ${what}.`,
+        "content-type"
+      );
+    });
+  };
 }
 
 async function requireManualUploadSetup(
@@ -655,7 +680,8 @@ async function writeUploadBodyToPath(
     };
 
     if (isAsyncIterableBody(body)) {
-      for await (const raw of body) {
+      // A file that is too large ends the loop early. The request must stay open then, for the answer.
+      for await (const raw of body instanceof Readable ? body.iterator({ destroyOnReturn: false }) : body) {
         await writeChunk(raw);
       }
       // A genuinely empty stream (zero chunks, or chunks totaling zero
@@ -808,6 +834,15 @@ async function createManualUploadDraftConnection(
  * the whole artifact even to compute its own hash a second time.
  */
 async function validateStagedArtifact(
+  ...args: Parameters<typeof connectorFileCheck>
+): Promise<ManualUploadValidationResult | UnreadableUpload | null> {
+  const [{ stagingPath }, , , fileName] = args;
+  // The connector's check says more, but a server may not have it. Null then
+  // means the contents were not checked, never that they are right.
+  return (await connectorFileCheck(...args)) ?? (await unreadableUpload(stagingPath, fileName));
+}
+
+async function connectorFileCheck(
   args: {
     fileSha256: string;
     fileSizeBytes: number | null;
@@ -1364,7 +1399,7 @@ function mountPostValidationPreview(app: AppLike, ctx: MountRefManualUploadDraft
   app.post(
     "/_ref/connectors/:connectorId/manual-upload-validation-preview",
     { bodyLimit: manualUploadMaxBytes() },
-    ctx.requireOwnerSession,
+    requireOwnerUpload(ctx, "manual-upload previews"),
     async (req: RouteRequest, res: RouteResponse) => {
       const rawConnectorId = decodeURIComponent(req.params.connectorId as string);
       const connectorId = ctx.canonicalConnectorKey(rawConnectorId) ?? rawConnectorId;
@@ -1380,18 +1415,6 @@ function mountPostValidationPreview(app: AppLike, ctx: MountRefManualUploadDraft
           ownerSubjectId,
         });
         if (!setup) {
-          return;
-        }
-        if (req.is?.(MANUAL_UPLOAD_STREAM_CONTENT_TYPE) === false) {
-          await rejectManualUploadRequest(ctx, req, res, {
-            connectorId,
-            errorCode: "manual_upload_stream_required",
-            httpStatus: 415,
-            message: `Use Content-Type: ${MANUAL_UPLOAD_STREAM_CONTENT_TYPE} for manual-upload previews.`,
-            operation: "validate",
-            ownerSubjectId,
-            param: "content-type",
-          });
           return;
         }
         const upload = await stageAcceptedUpload(ctx, req, res, {
@@ -1474,7 +1497,7 @@ function mountPostStagedArtifact(app: AppLike, ctx: MountRefManualUploadDraftCon
   app.post(
     "/_ref/connectors/:connectorId/manual-upload-staged-artifact",
     { bodyLimit: manualUploadMaxBytes() },
-    ctx.requireOwnerSession,
+    requireOwnerUpload(ctx, "staged manual uploads"),
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this route coordinates streaming upload, owner target validation, staging, and async validation handoff in one request boundary.
     async (req: RouteRequest, res: RouteResponse) => {
       const rawConnectorId = decodeURIComponent(req.params.connectorId as string);
@@ -1494,17 +1517,6 @@ function mountPostStagedArtifact(app: AppLike, ctx: MountRefManualUploadDraftCon
           return;
         }
         maxFileBytesForError = setup.validation?.maxFileBytes ?? null;
-        if (req.is?.(MANUAL_UPLOAD_STREAM_CONTENT_TYPE) === false) {
-          await rejectManualUploadRequest(ctx, req, res, {
-            connectorId,
-            errorCode: "manual_upload_stream_required",
-            httpStatus: 415,
-            message: `Use Content-Type: ${MANUAL_UPLOAD_STREAM_CONTENT_TYPE} for staged manual uploads.`,
-            ownerSubjectId,
-            param: "content-type",
-          });
-          return;
-        }
 
         const fileName = normalizeFileName(firstQueryValue(req.query?.file_name));
         if (!fileName) {
@@ -1758,7 +1770,7 @@ function mountPostDraftConnection(app: AppLike, ctx: MountRefManualUploadDraftCo
   app.post(
     "/_ref/connectors/:connectorId/manual-upload-draft-connection",
     { bodyLimit: manualUploadMaxBytes() },
-    ctx.requireOwnerSession,
+    requireOwnerUpload(ctx, "manual uploads"),
     async (req: RouteRequest, res: RouteResponse) => {
       const rawConnectorId = decodeURIComponent(req.params.connectorId as string);
       const connectorId = ctx.canonicalConnectorKey(rawConnectorId) ?? rawConnectorId;
@@ -1773,17 +1785,6 @@ function mountPostDraftConnection(app: AppLike, ctx: MountRefManualUploadDraftCo
           ownerSubjectId,
         });
         if (!setup) {
-          return;
-        }
-        if (req.is?.(MANUAL_UPLOAD_STREAM_CONTENT_TYPE) === false) {
-          await rejectManualUploadRequest(ctx, req, res, {
-            connectorId,
-            errorCode: "manual_upload_stream_required",
-            httpStatus: 415,
-            message: `Use Content-Type: ${MANUAL_UPLOAD_STREAM_CONTENT_TYPE} for manual uploads.`,
-            ownerSubjectId,
-            param: "content-type",
-          });
           return;
         }
         const upload = await stageAcceptedUpload(ctx, req, res, { connectorId, ownerSubjectId, setup });

@@ -7,6 +7,7 @@ import test from "node:test"
 import { isLocalOrPrivateRequestOrigin, resolvePublicUrl } from "../server/metadata.ts"
 import {
   ReachabilityContractError,
+  browserIsOnHttps,
   defaultAsPublicUrl,
   evaluateReachabilityRequest,
   getReachabilityRequestContext,
@@ -510,4 +511,22 @@ test("the console's forwarded host names an address only; it makes no request co
   const viaRoute = { "x-forwarded-host": "fixture.app.lhr.life", "x-forwarded-proto": "http" }
   assert.deepEqual(judge(now, viaRoute), { local: false, route: published[0] })
   assert.deepEqual(judge(before, viaRoute), { local: true, route: null })
+})
+
+test("a browser is on https when it came for an https address of this server or the proxy says so", () => {
+  const contract = hostedContract({ PDPP_REFERENCE_ORIGIN: "https://vault.example.com:8443" })
+  const cases: [Record<string, string>, boolean][] = [
+    [{ host: "vault.example.com:8443" }, true],
+    [{ host: "127.0.0.1:7662", "x-forwarded-host": "VAULT.example.com:8443", "x-forwarded-proto": "http" }, true],
+    [{ host: "vault.example.com", "x-forwarded-proto": "https" }, true],
+    [{ host: "vault.example.com" }, false],
+    [{ host: "vault.example.com:7662" }, false],
+    [{ host: "localhost:7662", "x-forwarded-proto": "http" }, false],
+    [{ host: "held.example.net" }, true],
+    [{ host: "held.example.net:80" }, false],
+    [{}, false],
+  ]
+  for (const [headers, expected] of cases) {
+    assert.equal(browserIsOnHttps(request(headers), contract, ["https://held.example.net"]), expected, JSON.stringify(headers))
+  }
 })

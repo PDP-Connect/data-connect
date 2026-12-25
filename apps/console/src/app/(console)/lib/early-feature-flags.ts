@@ -4,6 +4,11 @@
 export const EARLY_FEATURE_KEYS = ["chat", "developmentSources", "deviceSources"] as const;
 export type EarlyFeature = typeof EARLY_FEATURE_KEYS[number];
 export type EarlyFeatureFlags = Record<EarlyFeature, boolean>;
+/** Lists the connectors that are not yet supported, and opens the developer pages. */
+export const DEVELOPMENT_SOURCES_SWITCH = {
+  id: "early-feature-development-sources",
+  label: "Data sources still in development",
+} as const;
 export const DEVICE_SOURCES_SWITCH = {
   id: "early-feature-device-sources",
   label: "Data sources that copy from your own devices",

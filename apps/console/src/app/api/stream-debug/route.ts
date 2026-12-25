@@ -4,6 +4,8 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { NextResponse } from "next/server";
+import { answerWithoutBody, ORDINARY_BODY_MAX_BYTES, readBodyWithin } from "../../../lib/request-body.ts";
+import { readDashboardOwnerSession } from "../../(console)/lib/owner-token.ts";
 
 export const runtime = "nodejs";
 
@@ -122,9 +124,18 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
 
+  if (!(await readDashboardOwnerSession())) {
+    return answerWithoutBody(request, NextResponse.json({ error: "owner_session_required" }, { status: 401 }));
+  }
+
+  const body = await readBodyWithin(request, ORDINARY_BODY_MAX_BYTES);
+  if (body instanceof Response) {
+    return body;
+  }
+
   let payload: unknown;
   try {
-    payload = await request.json();
+    payload = JSON.parse(new TextDecoder().decode(body));
   } catch {
     return NextResponse.json({ error: "invalid_json" }, { status: 400 });
   }

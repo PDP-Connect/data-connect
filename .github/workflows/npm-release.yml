@@ -102,6 +102,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # @pdpp/local-collector installs exactly the connector versions pinned in it. An older pin than the published
+      # connector stops the release before anything is tagged or published.
+      - name: Require current built-in connectors
+        run: pnpm --dir packages/local-collector run check:collection-profiles
+
       # Reads what the registry holds for the newest release tag, so a
       # partially-published prior version is REPORTED rather than discovered
       # by whoever installs next.

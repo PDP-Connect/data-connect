@@ -201,6 +201,34 @@ function createLegacyInstanceMigrationFixture(
   }
 }
 
+/** The finished mark of the index by meaning, as a server from before connection ids wrote it. */
+function insertSemanticMark(raw: Database.Database, connectorInstanceId: string) {
+  raw.exec(`
+    CREATE TABLE semantic_search_meta (
+      connector_instance_id TEXT NOT NULL,
+      connector_id        TEXT NOT NULL,
+      stream              TEXT NOT NULL,
+      fields_fingerprint  TEXT NOT NULL,
+      model_id            TEXT NOT NULL,
+      dimensions          INTEGER NOT NULL,
+      distance_metric     TEXT NOT NULL,
+      updated_at          TEXT NOT NULL,
+      PRIMARY KEY(connector_instance_id, stream)
+    );
+    INSERT INTO semantic_search_meta VALUES('${connectorInstanceId}', '${GMAIL}', 'messages', 'fields', 'model', 8, 'cosine', '${NOW}');
+  `);
+}
+
+/** Vectors keep the old connection id when a connection moves, so its index needs a full check. */
+function assertFullCheckAsked(connectorInstanceId: string) {
+  assert.deepEqual(
+    getDb()
+      .prepare("SELECT connector_instance_id, stream, dirty, needs_full_check FROM search_index_dirty")
+      .all(),
+    [{ connector_instance_id: connectorInstanceId, dirty: 1, needs_full_check: 1, stream: "messages" }]
+  );
+}
+
 function insertRecordRow(raw: Database.Database, connectorInstanceId: string, recordKey: string, subject: string) {
   raw
     .prepare(
@@ -298,6 +326,7 @@ test("existing legacy connector instance rows migrate to default account ids and
       INSERT INTO connector_schedules(connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, created_at, updated_at)
       VALUES('${oldInstanceId}', '${GMAIL}', 900, 10, 1, '${NOW}', '${NOW}');
     `);
+    insertSemanticMark(raw, oldInstanceId);
     raw.close();
 
     initDb(dbPath);
@@ -332,6 +361,7 @@ test("existing legacy connector instance rows migrate to default account ids and
     });
     assert.equal(migratedRecord.connector_instance_id, defaultAccountInstanceId);
     assert.equal(migratedSchedule.connector_instance_id, defaultAccountInstanceId);
+    assertFullCheckAsked(defaultAccountInstanceId);
     const schemaSql = connectorSchema.sql;
     assert.ok(typeof schemaSql === "string", "connector_instances schema SQL is present");
     assert.equal(schemaSql.includes("'legacy'"), false);
@@ -363,6 +393,7 @@ test("legacy default rows merge into an existing default account connection when
     createLegacyInstanceMigrationFixture(raw, { defaultAccountInstanceId, oldInstanceId });
     insertRecordRow(raw, oldInstanceId, "legacy_msg", "legacy row");
     insertRecordRow(raw, defaultAccountInstanceId, "default_msg", "default row");
+    insertSemanticMark(raw, oldInstanceId);
     raw.close();
 
     initDb(dbPath);
@@ -376,6 +407,7 @@ test("legacy default rows merge into an existing default account connection when
     assert.ok(retiredInstanceCount && defaultRecordCount, "migration count queries return their rows");
     assert.equal(retiredInstanceCount.count, 0);
     assert.equal(defaultRecordCount.count, 2);
+    assertFullCheckAsked(defaultAccountInstanceId);
     assert.deepEqual(
       db
         .prepare("SELECT record_key FROM records WHERE connector_instance_id = ? ORDER BY record_key")

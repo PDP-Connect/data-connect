@@ -103,6 +103,17 @@ async function semanticState(instance: string, keyPrefix: string, stream: string
   return JSON.stringify({ blobs: blobs.rows, meta: meta.rows });
 }
 
+/** The finished mark of the index by meaning: what a write of it changed, and whether it was written at all. */
+async function finishedMark(instance: string, stream: string) {
+  const { rows } = await postgresQuery<Record<string, unknown>>(
+    `SELECT *, xmin::text AS xmin FROM semantic_search_meta WHERE connector_instance_id = $1 AND stream = $2`,
+    [instance, stream]
+  );
+  assert.equal(rows.length, 1);
+  const { full_check_revision, updated_at, xmin, ...position } = rows[0] as Record<string, unknown>;
+  return { answered: Number(full_check_revision), position, written: { updated_at, xmin } };
+}
+
 async function currentScope(connectorId: string, instance: string, stream: string): Promise<DirtySearchIndexScope> {
   const { rows } = await postgresQuery<{ revision: string; marked_at: string; needs_full_check: number }>(
     "SELECT revision::text AS revision, marked_at, needs_full_check FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = $2",
@@ -219,20 +230,34 @@ if (POSTGRES_URL) {
       "alpha itself converged"
     );
 
-    // Noop semantic: re-reconciling an already-converged scope writes no vector rows.
-    const stable = await semanticState(one, "a", "alpha");
-    await markSearchIndexDirtyPostgres(
-      getPostgresPool(),
-      { connectorId, connectorInstanceId: one, stream: "alpha" },
-      new Date().toISOString(),
-      true
-    );
-    const markedScope = await currentScope(connectorId, one, "alpha");
+    // A full check of an index that is right writes no vector rows, and the finished mark once: the mark names the
+    // check that it answers. Without that, a source that syncs during each check would be read in full every time.
+    const blobs = JSON.parse(alphaOne).blobs;
+    const markBefore = await finishedMark(one, "alpha");
+    const mark = async (needsFullCheck: boolean) => {
+      await markSearchIndexDirtyPostgres(
+        getPostgresPool(),
+        { connectorId, connectorInstanceId: one, stream: "alpha" },
+        new Date().toISOString(),
+        needsFullCheck
+      );
+      return currentScope(connectorId, one, "alpha");
+    };
+    const markedScope = await mark(true);
     assert.equal(markedScope.needsFullCheck, true, "the production dirty mark preserves full-check debt");
     const noop = await reconcileSearchIndexDirtyScope(markedScope);
     assert.equal(noop.outcome, "converged");
     assert.equal((await currentScope(connectorId, one, "alpha")).needsFullCheck, false, "convergence clears full-check debt");
-    assert.equal(await semanticState(one, "a", "alpha"), stable, "noop semantic reconcile: identical xmin/meta");
+    const checked = await semanticState(one, "a", "alpha");
+    assert.deepEqual(JSON.parse(checked).blobs, blobs, "noop full check: identical vector rows (xmin)");
+    const markAfter = await finishedMark(one, "alpha");
+    assert.deepEqual(markAfter.position, markBefore.position, "the position and what it holds for did not change");
+    assert.notEqual(markBefore.answered, markedScope.revision);
+    assert.equal(markAfter.answered, markedScope.revision, "the only new content is the check that was answered");
+
+    // Noop semantic: re-reconciling an already-converged scope writes nothing.
+    assert.equal((await reconcileSearchIndexDirtyScope(await mark(false))).outcome, "converged");
+    assert.equal(await semanticState(one, "a", "alpha"), checked, "noop semantic reconcile: identical xmin/meta");
     configureSemanticBackend(null);
   });
 

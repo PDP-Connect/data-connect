@@ -940,7 +940,7 @@ test("single final approve requires browser confirmation while deny stays indepe
 test("Allow is greyed with its reason directly above the buttons until the confirmation is ticked", async () => {
  const {createRequire}=await import("node:module");
  type El = {disabled:boolean;hidden:boolean;checked:boolean;textContent:string|null;nextElementSibling:El|null;tagName:string;querySelector(selector:string):El|null;dispatchEvent(event:unknown):boolean};
- type Win = {document:{readyState:string;querySelector(selector:string):El|null};addEventListener(type:string,listener:()=>void):void;Event:new(type:string,options:{bubbles:boolean})=>unknown;close():void};
+ type Win = {document:{readyState:string;querySelector(selector:string):El|null};addEventListener(type:string,listener:()=>void):void;dispatchEvent(event:unknown):boolean;Event:new(type:string,options:{bubbles:boolean})=>unknown;close():void};
  const {JSDOM}=createRequire(import.meta.url)("jsdom") as {JSDOM:new(html:string,options:{runScripts:string})=>{window:Win}};
  const {renderPendingGrantConsentHtml}=await import("../server/routes/as-consent-ui-helpers.ts");
  const realUi={...consentUi,renderActionRow:(actions:Parameters<ConsentUiRenderer["renderActionRow"]>[0])=>actions.map(a=>"href" in a?`<a href="${a.href}">${a.label}</a>`:`<form action="${a.action}"><button>${a.label}</button></form>`).join("")};
@@ -964,6 +964,10 @@ test("Allow is greyed with its reason directly above the buttons until the confi
   tick.checked=false;tick.dispatchEvent(new window.Event("change",{bubbles:true}));
   assert.equal(allow.disabled,true,"unticked again: Allow is greyed again");
   assert.equal(reason.hidden,false);
+  // Back restores the tick after the page's own script has run, and sends no change event.
+  tick.checked=true;window.dispatchEvent(new window.Event("pageshow",{bubbles:false}));
+  assert.equal(allow.disabled,false,"back on the page with the box still ticked: Allow can be pressed");
+  assert.equal(reason.hidden,true);
  } finally {window.close();}
 });
 

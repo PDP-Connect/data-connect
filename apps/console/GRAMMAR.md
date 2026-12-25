@@ -14,7 +14,7 @@ few shapes every page is made of, so intention is applied once and every page in
 |---|---|---|
 | **List** | Home, Data sources, Apps, Explore, Schedules, Sync history, Activity, Tokens, Webhooks, Collectors, Updates, Settings itself | Head. Optional one-line summary. Groups of rows. At most one button in the head (the "add"). |
 | **Thing** | one source, one app, one record, one sync, one token | Head with the thing's mark and name. State line with its one action. Then groups of rows: what it holds, who can read it, schedule, history, manage. No paragraphs between buttons. |
-| **Task** | add a source, every setup step, connect an app, approve a request, remote access setup, create a token, pairing | Head says the task. Numbered or single step. The facts the person needs to decide are on the page, never folded. One filled button, last. |
+| **Task** | add a source, every setup step, connect an app, approve a request, remote access setup, give a script full access, pairing | Head says the task. Numbered or single step. The facts the person needs to decide are on the page, never folded. One filled button, last. |
 | **Check** | Server, a failed sync, any "what went wrong" | Head. One sentence verdict. Rows, each: what was checked, what was found, and (only if not fine) what to do, as the row's action. |
 
 One component per kind (`ListPage`, `ThingPage`, `TaskPage`, `CheckPage`) owns the head, margins,
@@ -69,7 +69,7 @@ mark; for how long. Then Allow (filled, large) and Don't allow (outlined, large)
 
 ### 8. Empty is a designed state
 An empty List shows the group label, then one muted row-height line saying what will appear here, then
-the add action as a row ("+ Create a token"), in the place the first row will take. No floating
+the add action as a row ("+ Give a script full access"), in the place the first row will take. No floating
 sentence, no rule above nothing. A page that cannot do its job yet (Remote access with the background
 service stopped) is a Check page: verdict, the one thing to do, and the true cause.
 

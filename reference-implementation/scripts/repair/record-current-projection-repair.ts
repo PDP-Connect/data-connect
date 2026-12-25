@@ -84,6 +84,7 @@ import process from "node:process";
 import pg from "pg";
 import { admitOwnerOperationDatabase } from "../../server/postgres-test-database-guard.ts";
 import { OWNER_HELD_ROW_SQL } from "../../server/record-erasure.ts";
+import { markSearchIndexDirtyPostgres } from "../../server/stores/search-index-dirty-store.ts";
 
 const { Pool } = pg;
 
@@ -647,6 +648,16 @@ export async function runRepair({
         }
       }
     }
+    // The records changed without a new version, which is how the search index
+    // finds changes. So it must check all records of the stream again.
+    const changed = await client.query<{ connector_id: string }>(
+      "SELECT connector_id FROM records WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3",
+      [connectorInstanceId, stream, affectedKeys[0]]
+    );
+    const connectorId = changed.rows[0]?.connector_id;
+    if (connectorId === undefined) throw new Error("a repaired record has no current row");
+    const scope = { connectorId, connectorInstanceId, stream };
+    await markSearchIndexDirtyPostgres(client, scope, new Date().toISOString(), true);
 
     await client.query("COMMIT");
   } catch (err) {

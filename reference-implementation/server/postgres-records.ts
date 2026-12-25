@@ -38,6 +38,8 @@ import { canonicalConnectorKey } from "./connector-key.ts";
 import { assertConnectorManifestStreamSubsetWithClient } from "./connector-manifest-write-fence.ts";
 import { assertManifestReadAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { semanticScopeByteBounds } from "./postgres-semantic-key-index.ts";
+import { utcSpelling, utcSpellingSql } from "./sort-instant.ts";
+import { markRecordDerivedRepairPendingPostgres } from "./stores/record-derived-repair-store.ts";
 import {
   type BulkChunkBudget,
   isPostgresStorageBackend,
@@ -64,6 +66,7 @@ import {
   assertReadableStringField,
   buildWindowEnvelope,
   classifyFieldType,
+  countChars,
   fieldWindowError,
   normalizeWindowSelector,
 } from "./record-field-window.ts";
@@ -359,6 +362,8 @@ interface IngestOutcome {
   changed: boolean;
   /** An append-only stream kept the record it already had; the data sent differs from it. */
   conflict?: true;
+  /** The live record that this write replaced or deleted. */
+  previousData?: JsonObject | null;
   retainedSizeDelta?: JsonObject;
   /** The size delta committed with the write; the caller must not add it again. */
   retainedSizeDeltaApplied?: boolean;
@@ -369,6 +374,7 @@ interface IngestOutcome {
 interface DurableIngestOutcome {
   kind: "noop" | "changed" | "conflict";
   op?: "upsert" | "delete";
+  previousData?: JsonObject | null;
   retainedSizeDelta?: JsonObject;
   retainedSizeDeltaApplied?: boolean;
   selfHeal?: boolean;
@@ -708,7 +714,7 @@ function cursorValue(data: JsonObject | null, manifestStream: ManifestStream | n
     return null;
   }
   const value = data?.[field];
-  return value === undefined || value === null ? null : String(value);
+  return value === undefined || value === null ? null : utcSpelling(String(value));
 }
 
 // SEMANTIC time (when the thing happened) to stamp on a record at ingest, for
@@ -807,9 +813,10 @@ function manifestConnectorId(manifest: ConnectorManifest | null | undefined): st
 
 /**
  * Repair manifest-derived cursor values without entering the ingest writer
- * fence. The update is set-based and derives its value from each row's
- * current JSON payload, so a manifest refresh can restore the canonical sort
- * key while retrieval-index maintenance is intentionally disabled.
+ * fence. Only a stream that holds a wrong value is repaired, page by page, so
+ * no statement locks a whole stream. A manifest refresh can so restore the
+ * canonical sort key while retrieval-index maintenance is intentionally
+ * disabled.
  */
 export async function postgresBackfillRecordCursorValuesForManifest(
   manifest: ConnectorManifest
@@ -825,28 +832,39 @@ export async function postgresBackfillRecordCursorValuesForManifest(
   const streamFacts = manifest.streams
     .map((manifestStream) => ({
       cursorField: nonEmptyJsonField(manifestStream?.cursor_field),
+      definition: recordDerivedColumnsStream(manifestStream),
       stream: typeof manifestStream?.name === "string" ? manifestStream.name : null,
     }))
-    .filter((facts): facts is { cursorField: string; stream: string } => Boolean(facts.stream && facts.cursorField));
+    .filter((facts): facts is typeof facts & { cursorField: string; stream: string } =>
+      Boolean(facts.stream && facts.cursorField)
+    );
 
-  const updated = await streamFacts.reduce(async (previous, { stream, cursorField }) => {
+  const updated = await streamFacts.reduce(async (previous, { definition, stream, cursorField }) => {
     const total = await previous;
-    const result = await postgresQuery(
-      `UPDATE records
-          SET cursor_value = CASE
-                WHEN record_json ? $3 THEN record_json ->> $3
-                ELSE NULL
-              END
+    // Reading takes no lock on the rows, and finds nothing in the usual case.
+    const wrong = await postgresQuery(
+      `SELECT DISTINCT connector_instance_id
+         FROM records
         WHERE connector_id = $1
           AND stream = $2
           AND deleted = FALSE
-          AND cursor_value IS DISTINCT FROM CASE
-                WHEN record_json ? $3 THEN record_json ->> $3
-                ELSE NULL
-              END`,
+          AND cursor_value IS DISTINCT FROM ${utcSpellingSql("(record_json ->> $3)")}`,
       [connectorId, stream, cursorField]
     );
-    return total + Number(result.rowCount || 0);
+    return wrong.rows.reduce(async (streamPrevious, { connector_instance_id: connectorInstanceId }) => {
+      const streamTotal = await streamPrevious;
+      const scope = { connectorId, connectorInstanceId: String(connectorInstanceId), stream };
+      try {
+        const budget: BulkChunkBudget = { chunkSize: RECORD_DERIVED_REPAIR_PAGE };
+        return streamTotal + (await repairRecordDerivedColumnsStream({ ...scope, budget, manifest, manifestStream: definition }));
+      } catch {
+        // A sync holds the records, or the database is slow: the background repair does it, and tries again if it must.
+        await withPostgresTransaction((client) =>
+          markRecordDerivedRepairPendingPostgres(client, scope, new Date().toISOString())
+        );
+        return streamTotal;
+      }
+    }, Promise.resolve(total));
   }, Promise.resolve(0));
   return { updated };
 }
@@ -971,6 +989,28 @@ export async function postgresRepairRecordDerivedColumnsPage(input: {
   };
 }
 
+/** `postgresRepairRecordDerivedColumnsPage` for one stream of one connection, from its first record to its last. */
+async function repairRecordDerivedColumnsStream(input: {
+  readonly budget: BulkChunkBudget;
+  readonly connectorId: string;
+  readonly connectorInstanceId: string;
+  readonly manifest: ConnectorManifest;
+  readonly manifestStream: ManifestStream;
+  readonly stream: string;
+}): Promise<number> {
+  const manifest = input.manifest as unknown as Record<string, unknown>;
+  let afterRecordKey: string | null = null;
+  let updated = 0;
+  for (;;) {
+    const page = await postgresRepairRecordDerivedColumnsPage({ ...input, afterRecordKey, manifest });
+    updated += page.updated;
+    if (page.done) {
+      return updated;
+    }
+    afterRecordKey = page.lastRecordKey;
+  }
+}
+
 export async function postgresBackfillRecordSortPositionsForManifest(
   manifest: ConnectorManifest
 ): Promise<{ updated: number }> {
@@ -1005,26 +1045,15 @@ export async function postgresBackfillRecordSortPositionsForManifest(
     [connectorId, streamFacts.map(({ stream }) => stream)]
   );
   const repairBudget: BulkChunkBudget = { chunkSize: RECORD_DERIVED_REPAIR_PAGE };
-  const backfillStream = async (connectorInstanceId: string, facts: (typeof streamFacts)[number]): Promise<number> => {
-    let afterRecordKey: string | null = null;
-    let updated = 0;
-    for (;;) {
-      const page = await postgresRepairRecordDerivedColumnsPage({
-        afterRecordKey,
-        budget: repairBudget,
-        connectorId,
-        connectorInstanceId,
-        manifest: manifest as unknown as Record<string, unknown>,
-        manifestStream: manifestStreamFromFacts(facts),
-        stream: facts.stream,
-      });
-      updated += page.updated;
-      if (page.done) {
-        return updated;
-      }
-      afterRecordKey = page.lastRecordKey;
-    }
-  };
+  const backfillStream = (connectorInstanceId: string, facts: (typeof streamFacts)[number]): Promise<number> =>
+    repairRecordDerivedColumnsStream({
+      budget: repairBudget,
+      connectorId,
+      connectorInstanceId,
+      manifest,
+      manifestStream: manifestStreamFromFacts(facts),
+      stream: facts.stream,
+    });
   const updated = await instances.rows.reduce(async (previous, { connector_instance_id: connectorInstanceId }) => {
     const total = await previous;
     if (!connectorInstanceId) {
@@ -2507,6 +2536,7 @@ export async function postgresIngestRecord(
       return finishDurableOutcome({
         kind: "changed",
         op,
+        previousData: current && !current.deleted ? (current.record_json as JsonObject | null) : null,
         retainedSizeDeltaApplied: true,
         selfHeal,
         version: nextVersion,
@@ -2530,6 +2560,7 @@ export async function postgresIngestRecord(
   const result: IngestOutcome = {
     accepted: true,
     changed: true,
+    ...(outcome.previousData ? { previousData: outcome.previousData } : {}),
     ...(outcome.retainedSizeDelta ? { retainedSizeDelta: outcome.retainedSizeDelta } : {}),
     ...(outcome.retainedSizeDeltaApplied ? { retainedSizeDeltaApplied: true } : {}),
     ...(outcome.version === undefined ? {} : { version: outcome.version }),
@@ -2773,48 +2804,35 @@ async function queryPostgresRecordPage({
   }
   // The seek selects rows strictly after a position in the ORDER BY below.
   // The null-cursor group comes after present rows in both directions (Core
-  // §8 "Stable sort"), ordered by primary key. `cursor = NULL` is never true,
-  // so a position inside the null group needs its own predicate.
+  // §8 "Stable sort"), ordered by primary key. A page of a stream with a cursor
+  // field reads the two groups one after the other (`readGroups`).
   const cmp = order === "asc" ? ">" : "<";
   // `emitted_at` is NOT NULL, so a stream ordered by it has no null group: the seek is one row comparison and the
-  // order names no NULLS placement. Both read from `idx_pg_records_list_order` and stop after the page; the general
-  // seek below has an OR that no index can bound.
+  // order names no NULLS placement. Both read from `idx_pg_records_list_order` and stop after the page.
   const orderedByEmittedAt = cursorSql === "emitted_at";
   function seekAfter(position: OrderPosition, params: unknown[]): string {
     if (keyOrder) {
       params.push(position.primary_key_text);
       return ` AND ${primarySql} ${cmp} $${params.length}`;
     }
-    const cursorValue = position.cursor_value ?? null;
-    if (orderedByEmittedAt && cursorValue !== null) {
-      params.push(cursorValue, position.primary_key_text);
-      return ` AND (${cursorSql}, ${primarySql}) ${cmp} ($${params.length - 1}, $${params.length})`;
-    }
-    if (cursorValue === null) {
-      params.push(position.primary_key_text);
-      return ` AND (${cursorSql} IS NULL AND ${primarySql} ${cmp} $${params.length})`;
-    }
-    params.push(cursorValue, position.primary_key_text);
-    const cursorParam = `$${params.length - 1}`;
-    const keyParam = `$${params.length}`;
-    return ` AND (
-        (${cursorSql} = ${cursorParam} AND ${primarySql} ${cmp} ${keyParam})
-        OR (${cursorSql} IS NOT NULL AND ${cursorSql} ${cmp} ${cursorParam})
-        OR ${cursorSql} IS NULL
-      )`;
+    params.push(position.cursor_value ?? null, position.primary_key_text);
+    return ` AND (${cursorSql}, ${primarySql}) ${cmp} ($${params.length - 1}, $${params.length})`;
   }
   const dir = order === "asc" ? "ASC" : "DESC";
-  const nulls = orderedByEmittedAt ? "" : " NULLS LAST";
   // Person scope: the connection this read names is chosen by the route before the read runs.
   // `mountRsRecordsList` (server/routes/rs-read.ts) resolves the caller's connections from
   // `personScopeFromBearer(tokenInfo)`, and only the console's own owner bearer (`isTextBrowse`) reaches the
   // placed-time path. test/people-owner-bearer.test.ts lists it as each person on SQLite and PostgreSQL.
-  // Placement order reads the dated rows, then the undated ones, each by its own index. `readOrdered` below is the one
-  // statement for both groups and for a page with no placement; `group` picks the dated or the undated rows.
-  async function readPlacement(client: PgClient, position: OrderPosition | null, rowLimit: number): Promise<{ rows: PgRow[] }> {
+  // A nullable order (placement, or a stream's cursor field) reads the rows that have a value, then the rows that have
+  // none, each by its own index. One statement for both would sort the whole stream for every page: descending with
+  // the nulls last is an order no index here has. `readOrdered` below is the one statement for both groups and for an
+  // order that is never null; `group` picks the rows with a value ("dated") or without ("undated").
+  const readsGroups = Boolean(placementMode) || !(keyOrder || orderedByEmittedAt);
+  const groupKeySql = placementMode ? "record_key" : primarySql;
+  async function readGroups(client: PgClient, position: OrderPosition | null, rowLimit: number): Promise<{ rows: PgRow[] }> {
     const rows: PgRow[] = [];
     for (const dated of [true, false]) {
-      if (dated && position && position.cursor_value === null) continue;
+      if (dated && position && position.cursor_value == null) continue;
       if (!dated && placementMode === "emitted") continue;
       rows.push(...(await readOrdered(client, position, rowLimit - rows.length, dated ? "dated" : "undated")).rows);
       if (rows.length === rowLimit) break;
@@ -2822,43 +2840,57 @@ async function queryPostgresRecordPage({
     return { rows };
   }
 
-  function readOrdered(
+  async function readOrdered(
     client: PgClient,
     position: OrderPosition | null,
     rowLimit: number,
     group?: "dated" | "undated"
   ): Promise<{ rows: PgRow[] }> {
-    if (placementMode && group === undefined) return readPlacement(client, position, rowLimit);
+    if (readsGroups && group === undefined) return readGroups(client, position, rowLimit);
     const params: unknown[] = [...(browseParams ?? countParams)];
     let where = countWhere + (browseWhere ? ` AND ${browseWhere}` : "");
     let keySql = primarySql;
-    let orderBy = keyOrder ? `${primarySql} ${dir}` : `${cursorSql} ${dir}${nulls}, ${primarySql} ${dir}`;
+    let orderBy = keyOrder ? `${primarySql} ${dir}` : `${cursorSql} ${dir}, ${primarySql} ${dir}`;
+    // A position with a UTC offset is the spelling that older versions stored. It is a place in the order only while
+    // its row still has that spelling, so this read starts at the row itself and checks it.
+    const startsAtRow = group === "dated" && !placementMode && hasOlderSpelling(position?.cursor_value);
     if (group === undefined) {
       if (position) where += seekAfter(position, params);
     } else {
       const dated = group === "dated";
-      keySql = "record_key";
+      keySql = groupKeySql;
       where += ` AND ${cursorSql} IS ${dated ? "NOT " : ""}NULL`;
       if (dated && position?.cursor_value != null) {
         params.push(position.cursor_value, position.primary_key_text);
-        where += ` AND (${cursorSql}, record_key) ${cmp} ($${params.length - 1}, $${params.length})`;
-      } else if (!dated && position?.cursor_value === null) {
-        where += ` AND record_key ${cmp} $${params.push(position.primary_key_text)}`;
+        where += ` AND (${cursorSql}, ${groupKeySql}) ${cmp}${startsAtRow ? "=" : ""} ($${params.length - 1}, $${params.length})`;
+      } else if (!dated && position && position.cursor_value == null) {
+        where += ` AND ${groupKeySql} ${cmp} $${params.push(position.primary_key_text)}`;
       }
-      orderBy = `${dated ? `${cursorSql} ${dir}, ` : ""}record_key ${dir}`;
+      // `idx_pg_records_stream_cursor` serves the rows without a value only when the order names the cursor column too,
+      // though it is NULL on every one of them. The undated rows of a placement have an index of their own on the key.
+      orderBy = `${dated || !placementMode ? `${cursorSql} ${dir}, ` : ""}${groupKeySql} ${dir}`;
     }
-    params.push(rowLimit);
-    return client.query(
+    params.push(startsAtRow ? rowLimit + 1 : rowLimit);
+    const { rows } = await client.query(
       `SELECT record_key, record_json, emitted_at,
               ${clientFilter ? "record_json::text AS record_json_text," : ""}
               ${cursorSql} AS cursor_value,
-              ${keySql} AS primary_key_text${group === undefined ? "" : ", semantic_time <> '' AS has_event_time"}
+              ${keySql} AS primary_key_text${placementMode === undefined ? "" : ", semantic_time <> '' AS has_event_time"}
        FROM records
        ${where}
        ORDER BY ${orderBy}
        LIMIT $${params.length}`,
       params
     );
+    if (startsAtRow) {
+      const row = rows.shift();
+      if (row?.cursor_value !== position?.cursor_value || row?.primary_key_text !== position?.primary_key_text) {
+        const err: PgQueryError = new Error("The order of these records changed since this cursor was made. Start again without a cursor");
+        err.code = "invalid_cursor";
+        throw err;
+      }
+    }
+    return { rows };
   }
   // A client filter is tested on the row the page serves. The scan stops once
   // it holds `limit + 1` matches or reaches the end of the stream, so a sparse
@@ -3438,6 +3470,11 @@ export async function postgresRankFanInKeys(
   return ranks;
 }
 
+/** True for a sort value that this version stores in UTC, but that an older version stored with its offset. */
+function hasOlderSpelling(sortValue: unknown): boolean {
+  return typeof sortValue === "string" && utcSpelling(sortValue) !== sortValue;
+}
+
 /** A row's place in the list order: its sort value and primary key text. */
 type OrderPosition = Pick<PgRow, "cursor_value" | "primary_key_text">;
 
@@ -3888,7 +3925,7 @@ export async function postgresGetRecordFieldWindow(
 
   const window = buildWindowEnvelope({
     limit: selector.limit,
-    matchEndChars: selector.mode === "query" ? queryMatchStart + (selector.query?.length ?? 0) : null,
+    matchEndChars: selector.mode === "query" ? queryMatchStart + countChars(selector.query ?? "") : null,
     matchStartChars: selector.mode === "query" ? queryMatchStart : null,
     offset: windowOffset,
     text: row.window_text ?? "",

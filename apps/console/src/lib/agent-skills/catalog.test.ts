@@ -127,6 +127,18 @@ test("console llms index points trusted owner agents at canonical onboarding sur
   assert.match(skill, OWNER_SKILL_FRONTMATTER_NAME);
 });
 
+test("the served data access guide shows only requests a server accepts", async () => {
+  for (const file of ["SKILL.md", "references/grant-design.md", "references/query-cookbook.md"]) {
+    const served = await readAgentSkillFile(`pdpp-data-access/${file}`);
+    assert.ok(served, file);
+    const text = served.body.toString("utf8");
+    for (const [, purpose] of text.matchAll(/purpose_code"?: "([^"]+)"/g)) {
+      assert.ok(URL.canParse(purpose ?? ""), `${file}: the server refuses purpose_code "${purpose}", which is not a URI`);
+    }
+    assert.doesNotMatch(text, /registry\.pdpp\.dev\/connectors\//, `${file}: a data source is named by its /sources/ id`);
+  }
+});
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

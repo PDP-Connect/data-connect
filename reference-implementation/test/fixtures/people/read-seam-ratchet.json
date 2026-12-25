@@ -225,10 +225,6 @@
 		"server/stores/run-history-backfill-stage.ts": {
 			"<top level> | import { getConnectorInstanceStore , isPublicReferenceConnector , listRegisteredConnectorRows , REFERENCE_OWNER_SUBJECT_ID , resolveSummaryManifest } from \"../ref-control.ts\"": 1,
 			"fn resolveLegacyConnectorWideInstanceId | instance = await Promise . resolve ( getConnectorInstanceStore (  ) . resolveActiveByConnector ( REFERENCE_OWNER_SUBJECT_ID , connectorId ) )": 1
-		},
-		"server/stores/scheduler-store.ts": {
-			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\"": 1,
-			"fn legacySchedulerDefaultInstanceId | return makeDefaultAccountConnectorInstanceId ( OWNER_AUTH_DEFAULT_SUBJECT_ID , connectorId )": 1
 		}
 	}
 }

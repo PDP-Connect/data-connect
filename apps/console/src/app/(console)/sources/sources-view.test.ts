@@ -560,6 +560,18 @@ test("a source waiting for a security code leads to the sync where the code is e
   };
   const html = renderSourcesView(toSourcesView([waiting], { now: NOW }));
   assert.match(html, /<a[^>]*href="\/sync-history\/run-code"[^>]*>Enter the code<\/a>/);
+
+  // A sign-in the running sync waits for is a step for the person, not a sync that goes on by itself.
+  assert.ok(base.last_run);
+  const signIn = {
+    ...waiting,
+    last_run: { ...base.last_run, run_id: "run-code", status: "in_progress" as const },
+    connection_health: { ...waiting.connection_health, conditions: [{ expires_at: null, id: "AttentionClear:manual_action_required", message: "x", observed_at: null, origin: "runtime", reason: "manual_action_required", remediation: null, sensitivity: "owner", severity: "blocked", status: "false", type: "AttentionClear" }] as never },
+  };
+  const signInHtml = renderSourcesView(toSourcesView([signIn], { now: NOW }));
+  assert.match(signInHtml, /<a[^>]*href="\/sync-history\/run-code"[^>]*>Finish the step<\/a>/);
+  assert.match(signInHtml, /Waiting for you to finish a step/);
+  assert.doesNotMatch(signInHtml, /Syncing now/);
 });
 
 

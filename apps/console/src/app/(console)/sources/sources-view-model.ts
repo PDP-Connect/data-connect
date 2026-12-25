@@ -74,7 +74,7 @@ import {
   type SourcePrimaryVerdictAction,
   type SourceStatusFlag,
 } from "../lib/source-actionability.ts";
-import { ENTER_THE_CODE, manifestCredentialKind, manualStartWithheld, manualStartWithheldWords, onlyUnmeasuredCompleteness, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
+import { ENTER_THE_CODE, FINISH_THE_STEP, manualStartWithheld, manualStartWithheldWords, onlyUnmeasuredCompleteness, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { formatTotalRecordsLabel, isTotalRecordsAuthoritative } from "../lib/total-records-label.ts";
 import { summarizeVersionChurn } from "../lib/version-churn-summary.ts";
@@ -214,8 +214,8 @@ export interface SourceInstanceView {
    * Sync/Reauthorize controls for a source the owner cannot repair.
    */
   primaryVerdictAction: SourcePrimaryVerdictAction | null;
-  /** The sync where a pending security code is entered; set only while the source waits for one. */
-  codeEntryHref?: string | null;
+  /** The sync where the person answers what it waits for (a security code, or another step); set only while it waits. */
+  pendingStepHref?: string | null;
   revoked: boolean;
   /** The server classified this connection as a retired setup attempt. */
   setupFailed: boolean;
@@ -383,8 +383,9 @@ export { formatSourceRowSchedule };
 export type SourceRowMenuItem =
   | { kind: "sync"; label: ReturnType<typeof sourceRowSyncLabel> }
   | { kind: "add_export"; href: string; label: "Add another export" }
-  | { kind: "reprocess"; label: "Reprocess all exports" }
+  | { kind: "reprocess"; label: "Read the files again" }
   | { kind: "revoke"; label: typeof REMOVE_KEEP_LABEL }
+  | { kind: "delete"; href: string; label: "Delete this data source" }
   | { kind: "reactivate"; label: "Reactivate" }
   | { kind: "open"; href: string; label: "Open this data source" };
 
@@ -415,10 +416,13 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
   }
   if (instance.manualUploadHref) {
     items.push({ kind: "add_export", href: instance.manualUploadHref, label: "Add another export" });
-    items.push({ kind: "reprocess", label: "Reprocess all exports" });
+    items.push({ kind: "reprocess", label: "Read the files again" });
   }
   if (interactive && instance.connectionId && !instance.revoked && !instance.setupFailed) {
-    items.push({ kind: "revoke", label: REMOVE_KEEP_LABEL });
+    // The server disconnects only a source that finished setup; one still in setup can only be deleted.
+    items.push(instance.sourceScope === "draft"
+      ? { kind: "delete", href: `/data-sources/${encodeURIComponent(instance.connectionId)}#danger-zone`, label: "Delete this data source" }
+      : { kind: "revoke", label: REMOVE_KEEP_LABEL });
   }
   if (interactive && instance.connectionId && instance.revoked && !instance.setupFailed) {
     items.push({ kind: "reactivate", label: "Reactivate" });
@@ -755,7 +759,7 @@ export function toSourceInstanceView(
     accountLine = formatSourceListFacts(summary, language, summary.streams.length);
   }
   const { primaryVerdictAction } = actionability;
-  const statusWordsNow = sourceStatusWords(summary, { serviceName: service, now: options.now ?? new Date(),language:options.language,offset:options.offset,updateReady: options.updateReadyFor?.(connectorId),viewerCanUpdateConnectors: options.viewerCanUpdateConnectors,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
+  const statusWordsNow = sourceStatusWords(summary, { serviceName: service, now: options.now ?? new Date(),language:options.language,offset:options.offset,updateReady: options.updateReadyFor?.(connectorId),viewerCanUpdateConnectors: options.viewerCanUpdateConnectors,streams: manifest?.streams as StreamManifestEntry[] | undefined });
   const nextAction = primaryVerdictAction?.ownerRunnable ? null : actionability.nextAction;
   const { ownerActionCue } = actionability;
   const status = actionability.renderedStatus;
@@ -849,7 +853,7 @@ export function toSourceInstanceView(
     archived,
     passportFields,
     primaryVerdictAction,
-    codeEntryHref: statusWordsNow.action?.label === ENTER_THE_CODE && actionability.primaryAction?.target?.kind === "sync"
+    pendingStepHref: [ENTER_THE_CODE, FINISH_THE_STEP].includes(statusWordsNow.action?.label ?? "") && actionability.primaryAction?.target?.kind === "sync"
       ? `/sync-history/${encodeURIComponent(actionability.primaryAction.target.run_id)}`
       : null,
     revoked,

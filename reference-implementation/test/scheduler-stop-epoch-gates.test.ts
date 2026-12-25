@@ -7,8 +7,8 @@
 // `scheduler-stop-epoch.test.ts` and `scheduler-stop-epoch-attempts.test.ts`
 // cover launching attempts. These tests cover everything the dispatch writes
 // BEFORE a launch: the pre-run gate's skip records (unresolved attention,
-// automation policy, readiness, needs-human), the
-// governor's back-off and gave_up announcements, and the escalations those raise.
+// automation policy, readiness, source hold), the
+// governor's back-off and gave_up announcements, and the escalations gave_up raises.
 // All of them are side effects of the dispatch, so none may happen once the
 // scheduler is stopped or the schedule is disabled, and a decision that is
 // dropped must leave no announce-once mark behind: the next valid tick has to
@@ -21,6 +21,7 @@ import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 
 import { BLOCKED_PROMOTION_THRESHOLD } from "../runtime/connection-health-policy.ts";
+import type { SourceHold } from "../lib/source-hold.ts";
 import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts";
 import { createDispatchGovernor, type DispatchGovernorRuntimeState } from "../runtime/scheduler/dispatch-governor.ts";
 import { bindDispatchEscalation, type DispatchTicket } from "../runtime/scheduler/admission.ts";
@@ -38,7 +39,7 @@ import type {
   SchedulerReadinessResult,
   UnresolvedAttentionEvidence,
 } from "../runtime/scheduler-domain-types.ts";
-import type { SchedulerRunHistoryRecord } from "../server/stores/scheduler-store.ts";
+import { WAITS_FOR_PERSON } from "./helpers/hold-of-records.ts";
 import {
   buildConnectorSchedule,
   buildStore,
@@ -47,11 +48,13 @@ import {
   directScheduler,
   drain,
   eventOrQuiet,
+  failures,
   HANG_GUARD,
   INSTANCE_ID,
   type ScheduleRow,
   type SchedulerOptions,
   type ScheduleSpec,
+  storedFailures,
 } from "./helpers/scheduler-stop-harness.ts";
 
 type EscalationInfo = Parameters<HumanRequiredStateEscalationHandler>[0];
@@ -122,16 +125,15 @@ const GATE_CASES: readonly GateCase[] = [
   {
     build: (park) => ({
       extra: {
-        isNeedsHuman: () => true,
-        readinessChecker: async () => {
+        getSourceHold: async () => {
           await park();
-          return { ready: true };
+          return WAITS_FOR_PERSON;
         },
       },
     }),
     error: /^needs_human_attention/,
-    escalations: 1,
-    name: "needs-human",
+    escalations: 0,
+    name: "source hold",
   },
 ];
 
@@ -197,8 +199,9 @@ for (const gateCase of GATE_CASES) {
 function gateHarness(
   inputs: {
     attention?: UnresolvedAttentionEvidence | null;
-    needsHuman?: boolean;
+    hold?: SourceHold;
     readiness?: SchedulerReadinessResult;
+    toldBefore?: boolean;
   } = {}
 ) {
   const runtime: PreRunGateRuntimeState = {
@@ -207,21 +210,24 @@ function gateHarness(
     notifiedNotReadySkips: new Map(),
   };
   const records: RunRecord[] = [];
-  const escalations: Array<{ info: Parameters<DispatchEscalationHandler>[0]; ticket: DispatchTicket | undefined }> = [];
+  const told: string[] = [];
   const gate = createPreRunGate({
+    getSourceHold: async () => inputs.hold ?? { marked: false, start: "now" },
+    hasMarkedRunInProgress: async () => false,
     hasUnresolvedAttention: async () => inputs.attention ?? null,
-    isNeedsHuman: () => inputs.needsHuman === true,
-    onHumanRequiredStateEscalation: (info, ticket) => {
-      escalations.push({ info, ticket });
-    },
+    isRunActive: () => false,
     readinessChecker: async () => inputs.readiness ?? { ready: true },
     recordAndNotify: (record) => {
       records.push(record);
       return record;
     },
     runtime,
+    tellPerson: (_connectorId, connectorInstanceId) => {
+      told.push(connectorInstanceId);
+    },
+    wasToldBefore: async () => inputs.toldBefore === true,
   });
-  return { escalations, gate, records, runtime };
+  return { gate, records, runtime, told };
 }
 
 function expectEnding(decision: GateDecision, kind: EndingGateDecision["kind"]): EndingGateDecision {
@@ -241,13 +247,12 @@ function expectSkip(decision: GateDecision): Extract<GateDecision, { kind: "skip
 
 const KEY = INSTANCE_ID;
 
-// Each gate's skip decision holds its record, announce-once mark and escalation
-// until it is committed. `decide` takes the decision; `marks` counts the
+// Each gate's skip decision holds its record and announce-once mark until it is
+// committed. `decide` takes the decision; `marks` counts the
 // announce-once marks it leaves; `silentAfter` is whether deciding again, after
 // the commit, is silent.
 interface HoldingCase {
   readonly decide: (h: ReturnType<typeof gateHarness>) => Promise<GateDecision> | GateDecision;
-  readonly escalates?: boolean;
   readonly inputs?: Parameters<typeof gateHarness>[0];
   readonly marks: (h: ReturnType<typeof gateHarness>) => number;
   readonly name: string;
@@ -259,6 +264,8 @@ const blockedPolicy = projectRunAutomationPolicy({
   refreshPolicy: { background_safe: false, recommended_mode: "automatic" },
   triggerKind: "scheduled",
 });
+
+const MISSING_KEY: SourceHold = { crashes: 0, reason: "key_missing", runId: null, start: "person" };
 
 const HOLDING_CASES: readonly HoldingCase[] = [
   {
@@ -282,96 +289,51 @@ const HOLDING_CASES: readonly HoldingCase[] = [
     silentAfter: true,
   },
   {
-    decide: (h) => h.gate.gateNeedsHuman(CONNECTOR_ID, INSTANCE_ID, KEY, TICKET),
-    escalates: true,
-    inputs: { needsHuman: true },
+    decide: (h) => h.gate.gateSourceHold(CONNECTOR_ID, INSTANCE_ID, KEY),
+    inputs: { hold: WAITS_FOR_PERSON },
     marks: (h) => h.runtime.notifiedNeedsHumanSkips.size,
-    name: "needs-human",
+    name: "source hold",
+    silentAfter: true,
+  },
+  {
+    decide: (h) => h.gate.gateMissingKey(CONNECTOR_ID, INSTANCE_ID, KEY),
+    inputs: { hold: MISSING_KEY },
+    marks: (h) => h.runtime.notifiedNeedsHumanSkips.size,
+    name: "missing key",
     silentAfter: true,
   },
 ];
 
+test("a key that went bad tells the person when its skip is committed, and not again after a restart", async () => {
+  const first = gateHarness({ hold: MISSING_KEY });
+  expectSkip(await first.gate.gateMissingKey(CONNECTOR_ID, INSTANCE_ID, KEY)).commit();
+  assert.deepEqual(first.told, [INSTANCE_ID]);
+  const restarted = gateHarness({ hold: MISSING_KEY, toldBefore: true });
+  expectEnding(await restarted.gate.gateMissingKey(CONNECTOR_ID, INSTANCE_ID, KEY), "silent").commit?.();
+  assert.deepEqual([restarted.told, restarted.records], [[], []]);
+  const waits = gateHarness({ hold: WAITS_FOR_PERSON });
+  expectSkip(await waits.gate.gateSourceHold(CONNECTOR_ID, INSTANCE_ID, KEY)).commit();
+  assert.deepEqual(waits.told, [], "the run that led to this hold told the person when it ended");
+});
+
 for (const holding of HOLDING_CASES) {
-  test(`a ${holding.name} decision holds its record, announce-once mark and escalation until it is committed`, async () => {
+  test(`a ${holding.name} decision holds its record and announce-once mark until it is committed`, async () => {
     const h = gateHarness(holding.inputs);
     holding.setup?.(h);
     const skip = expectSkip(await holding.decide(h));
     assert.deepEqual(h.records, []);
     assert.equal(holding.marks(h), 0);
-    assert.equal(h.escalations.length, 0);
     // A decision that is dropped leaves no trace, so deciding again is not silent.
     expectSkip(await holding.decide(h));
 
     const record = skip.commit();
     assert.deepEqual(h.records, [record]);
     assert.equal(holding.marks(h), holding.silentAfter ? 1 : 0);
-    assert.equal(h.escalations.length, holding.escalates ? 1 : 0);
-    if (holding.escalates) {
-      assert.equal(h.escalations[0]?.info.reason, "needs_attention");
-    }
     expectEnding(await holding.decide(h), holding.silentAfter ? "silent" : "skip");
   });
 }
 
-test("the needs-human escalation carries the ticket the preflight was given, and invents none", async () => {
-  const schedule = buildConnectorSchedule(UNUSED_CONNECTOR);
-  const policy = projectRunAutomationPolicy({ refreshPolicy: null, triggerKind: "scheduled" });
-
-  const withTicket = gateHarness({ needsHuman: true });
-  expectSkip(await withTicket.gate.runAutomaticPreflight(schedule, KEY, policy, TICKET)).commit();
-  assert.equal(withTicket.escalations.length, 1);
-  assert.equal(withTicket.escalations[0]?.ticket, TICKET, "bound to the dispatch's own ticket");
-
-  const withoutTicket = gateHarness({ needsHuman: true });
-  expectSkip(await withoutTicket.gate.runAutomaticPreflight(schedule, KEY, policy)).commit();
-  assert.equal(withoutTicket.escalations.length, 1);
-  assert.equal(withoutTicket.escalations[0]?.ticket, undefined, "no ticket is substituted for a missing one");
-});
-
 // ── governor: announcements and the gave_up escalation ─────────────────────
-
-function failedRun(index: number): RunRecord {
-  const startedAt = Date.now() - 3_600_000 + index * 1000;
-  return {
-    attempt: 1,
-    checkpointSummary: { commit_status: "not_committed" },
-    completedAt: new Date(startedAt + 500).toISOString(),
-    connectorError: { code: "something_else", message: "the connector failed", retryable: true },
-    connectorId: CONNECTOR_ID,
-    connectorInstanceId: INSTANCE_ID,
-    knownGaps: [],
-    recordsEmitted: 0,
-    source: { id: CONNECTOR_ID, kind: "connector" },
-    startedAt: new Date(startedAt).toISOString(),
-    status: "failed",
-    terminalReason: "connector_reported_failed",
-  };
-}
-
-function failures(count: number): RunRecord[] {
-  return Array.from({ length: count }, (_, index) => failedRun(index));
-}
-
-function storedFailures(count: number): SchedulerRunHistoryRecord[] {
-  return failures(count).map((run, index) => ({
-    attempt: run.attempt,
-    checkpointSummary: run.checkpointSummary,
-    completedAt: run.completedAt,
-    connectorError: run.connectorError ? { ...run.connectorError } : null,
-    connectorId: run.connectorId,
-    connectorInstanceId: INSTANCE_ID,
-    failureReason: null,
-    knownGaps: [],
-    recordsEmitted: 0,
-    reportedRecordsEmitted: null,
-    runId: null,
-    source: { ...run.source },
-    startedAt: run.startedAt,
-    status: run.status,
-    terminalReason: run.terminalReason ?? null,
-    traceId: `trace-${index}`,
-  }));
-}
 
 function governorHarness(history: RunRecord[]) {
   const runtime: DispatchGovernorRuntimeState = {
@@ -560,8 +522,8 @@ test("an escalation is bound to the ticket it is raised with, and dropped when t
 
 const ABANDON_CEILING_MS = 30;
 
-for (const late of ["not-ready", "needs-human"] as const) {
-  test(`a gate that resolves ${late === "not-ready" ? "not ready" : "needs-human"} after the liveness ceiling abandoned it records and escalates nothing`, HANG_GUARD, async (t) => {
+for (const late of ["not-ready", "held"] as const) {
+  test(`a gate that resolves ${late === "not-ready" ? "not ready" : "held"} after the liveness ceiling abandoned it records and escalates nothing`, HANG_GUARD, async (t) => {
     // The ceiling is advanced by hand; nothing waits on a real timer.
     mock.timers.enable({ apis: ["setTimeout"] });
     t.after(() => mock.timers.reset());
@@ -574,7 +536,7 @@ for (const late of ["not-ready", "needs-human"] as const) {
       buildStore(() => ({ enabled: true })),
       {
         dispatchLivenessCeilingMs: ABANDON_CEILING_MS,
-        isNeedsHuman: () => late === "needs-human",
+        getSourceHold: async () => (late === "held" ? WAITS_FOR_PERSON : { marked: false, start: "now" }),
         onHumanRequiredStateEscalation: (info) => {
           escalations.push(info);
         },
@@ -617,34 +579,6 @@ const DROPPING_ONCE = (calls: EscalationInfo[]): HumanRequiredStateEscalationHan
     return calls.length === 1 ? "dropped" : undefined;
   };
 };
-
-test("a needs-human escalation the handler dropped is raised again on a later valid tick, once, without a second skip", HANG_GUARD, async (t) => {
-  const calls: EscalationInfo[] = [];
-  const handler = DROPPING_ONCE(calls);
-  const { completed, scheduler } = directScheduler(
-    UNUSED_CONNECTOR,
-    buildStore(() => ({ enabled: true })),
-    { isNeedsHuman: () => true, onHumanRequiredStateEscalation: (info) => handler(info) }
-  );
-  t.after(() => scheduler.stop());
-
-  scheduler.start();
-  await drain();
-  assert.equal(completed.length, 1, "the needs-human skip is recorded");
-  assert.equal(calls.length, 1, "the first push was dropped");
-
-  scheduler.stop();
-  scheduler.start();
-  await drain();
-  assert.equal(completed.length, 1, "the skip is not recorded again");
-  assert.equal(calls.length, 2, "the dropped push is raised again");
-
-  scheduler.stop();
-  scheduler.start();
-  await drain();
-  assert.equal(completed.length, 1);
-  assert.equal(calls.length, 2, "a delivered push is not raised a third time");
-});
 
 test("a gave_up escalation the handler dropped is raised again on a later valid tick, once, without a second gave_up", HANG_GUARD, async (t) => {
   const calls: EscalationInfo[] = [];
@@ -742,15 +676,18 @@ test("a gate evaluation abandoned before it resolved cannot reset the announce-o
     Promise.resolve({ ready: false, reason: "offline" }),
   ];
   const gate = createPreRunGate({
+    getSourceHold: async () => ({ marked: false, start: "now" }),
+    hasMarkedRunInProgress: async () => false,
     hasUnresolvedAttention: async () => null,
-    isNeedsHuman: () => false,
-    onHumanRequiredStateEscalation: () => undefined,
+    isRunActive: () => false,
     readinessChecker: () => answers.shift() ?? Promise.resolve({ ready: true }),
     recordAndNotify: (record) => {
       records.push(record);
       return record;
     },
     runtime,
+    tellPerson: () => undefined,
+    wasToldBefore: async () => false,
   });
   const schedule = buildConnectorSchedule(UNUSED_CONNECTOR);
 

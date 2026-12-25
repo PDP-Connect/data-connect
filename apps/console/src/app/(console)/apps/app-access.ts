@@ -18,12 +18,17 @@ import {
   appAccessConnectorKey,
   canonicalAppAccessSource,
   connectorDisplayNamesFromManifests,
+  joinAppAccessApprovals,
+  joinAppAccessKinds,
   mergeAppAccessSources,
+  setAppAccessKinds,
 } from "pdpp-reference-implementation/app-access";
 import { isInternalOwnerClient } from "pdpp-reference-implementation/reference-local-defaults";
-import type { GrantPackageChild, GrantSummary, OwnerIssuedClient } from "../lib/ref-client.ts";
+import type { AccessEndingGrant, GrantPackageChild, GrantSummary, OwnerIssuedClient } from "../lib/ref-client.ts";
+import { type StatedLimit, statedLimits } from "./ending-disposition.ts";
 
 import { verifiedPresentationIdentity } from "./app-presentation.ts";
+import type { KindLimits } from "../../../components/consent-screen/limit-summary.ts";
 import { compareNames } from "@pdpp/display/plain-words";
 
 export interface AppAccess {
@@ -32,7 +37,7 @@ export interface AppAccess {
   presentationIdentity?: string;
   setUpOnServer?: boolean;
   returnsToThisComputer?: boolean;
-  /** This group is a list of local sign-ins, not a verified identity or a unit of revocation. */
+  /** This group is a list of local sign-ins, not a verified identity: removing it lists every sign-in's access first. */
   localSignIns?: boolean;
   expiresAt: string | null;
   grantIds: string[];
@@ -58,6 +63,8 @@ export interface AppAccess {
     name?: string;
     declaredSourceId?: string;
     kindNames?: string[];
+    /** The kinds the person limited, in the order of `kindNames`, each with the limits of every approval that allows it. */
+    limitedKinds?: { name: string; limits: KindLimits[] }[];
     accountNames?: string[];
     neverRead?: boolean;
     /** The row reads an archived entry: records saved from a data source that was removed. */
@@ -97,8 +104,12 @@ export interface AppConnection {
   inForce: boolean;
   lastRead: string | null;
   since: string | null;
+  /** The approvals it reads through now, oldest first. Removing the connection ends them all. */
+  approvals?: import("../lib/ref-client.ts").AppAccessSource["active_approvals"];
   /** The names of its sources, for display only: two different sources can have the same name. */
   sources: string[];
+  /** What each approval it reads through now says about how long it keeps data. */
+  limits?: StatedLimit[];
   /** Which sources it reads now, by `appSourceKeys`: ids, never names. */
   sourceKeys: string[];
 }
@@ -190,22 +201,32 @@ export function isSharedReturnHost(host: string): boolean {
   return !name.includes(".") || /\.(local|localhost|internal|lan|home\.arpa|localdomain|intranet)$/.test(name);
 }
 
-/** One approval inside an app: the data sources the person first allowed on one day. */
+/** One approval inside an app, with the data sources it covers now. */
 export interface AppApproval {
-  day: string;
+  id: string;
+  at: string;
   sourceCount: number;
 }
 
 /** The approvals behind a reading app, newest first. Stopped apps have none in force. */
 export function appApprovals(app: Pick<AppAccess, "sourceAccess" | "state">, offset: number): AppApproval[] {
   if (app.state !== "reading") return [];
-  const byDay = new Map<string, number>();
+  const byId = new Map<string, AppApproval>();
   for (const row of app.sourceAccess) {
     if (!row.in_force) continue;
-    const day = personDay(row.first_issued_at, offset);
-    byDay.set(day, (byDay.get(day) ?? 0) + (row.all_accounts ? Math.max(row.connection_ids?.length ?? 0, 1) : 1));
+    const sourceCount = row.all_accounts ? Math.max(row.connection_ids?.length ?? 0, 1) : 1;
+    // A row that does not say which approvals it came from is grouped by its day.
+    const from = row.active_approvals?.length ? row.active_approvals : [{ id: personDay(row.first_issued_at, offset), issued_at: row.first_issued_at }];
+    for (const { id, issued_at } of from) {
+      const known = byId.get(id);
+      byId.set(id, {
+        id,
+        at: known && Date.parse(known.at) <= Date.parse(issued_at) ? known.at : issued_at,
+        sourceCount: (known?.sourceCount ?? 0) + sourceCount,
+      });
+    }
   }
-  return [...byDay].map(([day, sourceCount]) => ({ day, sourceCount })).sort((a, b) => b.day.localeCompare(a.day));
+  return [...byId.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id));
 }
 
 /** Active permissions can be pinned to one connection or cover several accounts of a service. */
@@ -245,7 +266,10 @@ export function appSourceNames(app: Pick<AppAccess, "sourceAccess" | "state">): 
     .flatMap(row => row.accountNames?.length ? row.accountNames : [row.name || "Data source"]))];
 }
 
-/** Current app access with successful local removals applied before refresh. */
+/**
+ * Current app access with successful local removals applied before refresh. "all" goes with a `grant:` entry for each
+ * permission the page showed then, so access given since then is shown as soon as the page has it.
+ */
 export function deriveAppReadingView(app: Pick<AppAccess, "connections" | "state" | "sourceAccess">, removed: readonly string[]) {
   const removals = new Set(removed);
   const waiting = app.state === "waiting";
@@ -264,8 +288,10 @@ export function deriveAppReadingView(app: Pick<AppAccess, "connections" | "state
         appSourceKeys(row).some((key) => connection.sourceKeys.includes(key)) &&
         row.active_grant_ids.some((grantId) => connection.grantIds.includes(grantId))
     );
-  const currentRows = app.state === "reading" && !removals.has("all")
-    ? app.sourceAccess.filter(row => row.in_force && !removals.has(JSON.stringify(row.source)) && stillProvided(row))
+  const endedWithAll = (row: AppAccess["sourceAccess"][number]) =>
+    removals.has("all") && row.active_grant_ids.every((id) => removals.has(`grant:${id}`));
+  const currentRows = app.state === "reading"
+    ? app.sourceAccess.filter(row => row.in_force && !endedWithAll(row) && !removals.has(JSON.stringify(row.source)) && stillProvided(row))
     : [];
   const reading = currentRows.length > 0;
   const stopped = !waiting && !reading;
@@ -297,6 +323,14 @@ export function appSourceName(
     service === service.toLowerCase() ? humanizeFieldLabel(service) : service,
     connectorId
   );
+}
+
+/** The name of the source a listed permission reads, as this app's own rows name it. */
+export function endingSourceName(app: Pick<AppAccess, "sourceAccess"> | undefined, grant: Pick<AccessEndingGrant, "grant_id" | "source_id">): string {
+  const rows = app?.sourceAccess ?? [];
+  const source = rows.find((row) => row.grant_ids.includes(grant.grant_id))
+    ?? rows.find((row) => grant.source_id !== null && (row.source.id === grant.source_id || row.declaredSourceId === grant.source_id));
+  return (source ? source.name || appSourceName(source.source) : grant.source_id ? appSourceName({ kind: "connector", id: grant.source_id }) : null) || "Data source";
 }
 
 export type AppSourceNamer = (source: SourceDisplayInput | null | undefined, sourceNames?: ReadonlyMap<string, string>) => string | null;
@@ -457,7 +491,9 @@ export function groupGrantAccessByApp(
     };
     const live = registration.sources.filter((row) =>
       row.in_force && (!row.expires_at || Date.parse(row.expires_at) > now) && rowSurvives(row as AppAccess["sourceAccess"][number]));
-    const issued = registration.sources.map((row) => row.first_issued_at).sort()[0] ?? null;
+    const approvals = joinAppAccessApprovals(...live.map((row) => row.active_approvals));
+    // The first approval in force. An older one that ended is not what this connection reads through, or what its removal ends.
+    const issued = approvals[0]?.issued_at ?? (live.length ? live : registration.sources).map((row) => row.first_issued_at).sort()[0] ?? null;
     (app.connections ??= []).push({
       clientId: registration.client_id,
       grantIds: [...new Set(live.flatMap((row) => row.active_grant_ids))],
@@ -465,7 +501,9 @@ export function groupGrantAccessByApp(
       inForce: live.length > 0,
       lastRead: newestRead(registration.sources.map((row) => row.last_read_at), (value) => value, now)?.at ?? null,
       since: issued,
+      approvals,
       sources: [...new Set(live.map((row) => sourceLabel(row as AppAccess["sourceAccess"][number])))],
+      limits: live.flatMap((row) => statedLimits(sourceLabel(row as AppAccess["sourceAccess"][number]), row)),
       sourceKeys: [...new Set(live.flatMap((row) => appSourceKeys(row as AppAccess["sourceAccess"][number])))],
     });
     for (const row of registration.sources) {
@@ -478,9 +516,7 @@ export function groupGrantAccessByApp(
         previous.in_force ||= inForce;
         previous.connector_display_name ??= row.connector_display_name;
         // Only grants in force say what the app can read now; a stopped one adds nothing to an active one.
-        previous.kinds = wasInForce && !inForce ? previous.kinds
-          : !wasInForce && inForce ? [...row.kinds]
-          : [...new Set([...previous.kinds, ...row.kinds])];
+        if (inForce || !wasInForce) setAppAccessKinds(previous, inForce && !wasInForce ? row : joinAppAccessKinds(previous, row));
         // The same rule decides the accounts: a record in force widens or narrows what the app can read now,
         // a stopped one adds nothing to an active one, and two of the same kind combine.
         if (!wasInForce && inForce) {
@@ -498,6 +534,7 @@ export function groupGrantAccessByApp(
           ...new Set([...previous.active_grant_ids, ...(inForce ? row.active_grant_ids : [])]),
         ];
         previous.package_ids = [...new Set([...previous.package_ids, ...row.package_ids])];
+        if (inForce && row.active_approvals) previous.active_approvals = joinAppAccessApprovals(previous.active_approvals, row.active_approvals);
         if (row.first_issued_at < previous.first_issued_at) {
           previous.first_issued_at = row.first_issued_at;
         }
@@ -525,6 +562,7 @@ export function groupGrantAccessByApp(
           kinds: [...row.kinds],
           grant_ids: [...row.grant_ids],
           active_grant_ids: inForce ? [...row.active_grant_ids] : [],
+          active_approvals: inForce ? row.active_approvals : undefined,
           package_ids: [...row.package_ids],
           // A read after now is not a read, whether this row stands alone or is merged into by a later one.
           last_read_at: newestRead([row.last_read_at], (value) => value, now)?.at ?? null,
@@ -582,7 +620,7 @@ export function groupGrantAccessByApp(
     const surviving = app.sourceAccess.filter((source) => source.in_force);
     const visible = surviving.length ? surviving : app.sourceAccess;
     app.sources = appSourceNames(app);
-    app.since = visible.map((row) => row.first_issued_at).sort()[0] || null;
+    app.since = visible.map((row) => row.active_approvals?.[0]?.issued_at ?? row.first_issued_at).sort()[0] || null;
     app.lastRead = newestRead(visible, (row) => row.last_read_at, now)?.at ?? null;
     app.expiresAt =
       app.state === "reading" && surviving.every((row) => row.expires_at)

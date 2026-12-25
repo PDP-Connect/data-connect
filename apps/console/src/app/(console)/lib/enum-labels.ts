@@ -29,6 +29,7 @@ const ENUM_LABELS: Readonly<Record<string, string>> = Object.freeze({
   starting: "Starting",
   stopped: "Stopped",
   unknown: "Unknown",
+  run_ended_without_records: "The last run stopped before it read anything new",
   // Schedule mode
   automatic: "Automatic",
   manual: "Manual",

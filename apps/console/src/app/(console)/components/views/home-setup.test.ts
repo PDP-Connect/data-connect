@@ -26,7 +26,7 @@ test("first-answer: empty first-run keeps Add a data source current", async () =
   inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
   inputs.summary = null;
   inputs.summaryFailed = false;
-  Object.assign(demoAppsReads(inputs), { appRegistrations: [], ownerClients: [] });
+  Object.assign(demoAppsReads(inputs), { appRegistrations: [], fullAccessCount: 0, ownerClients: [] });
   inputs.approvals = [];
   const data = buildHomeViewModel({ ...(inputs), language: "en-US" });
   assert.equal(data.firstRun, true);
@@ -61,10 +61,10 @@ test("skipping setup with no sources keeps the add-source action and hides the r
   for (const todayChoicesUnavailable of [false, true]) {
     const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data, todayChoicesUnavailable }));
     const { document } = new JSDOM(html).window;
-    assert.equal(document.querySelector("h1")?.textContent, "Today");
+    assert.equal(document.querySelector("h1")?.textContent, "Home");
     assert.equal(document.querySelector('a[href="/sources/add"]')?.textContent, "Add a data source");
     assert.ok(![...document.querySelectorAll("h2")].some(heading => heading.textContent === "New in your data"));
-    assert.equal(document.body.textContent?.includes("Couldn’t load your Today choices."), todayChoicesUnavailable);
+    assert.equal(document.body.textContent?.includes("Couldn’t load your choices for Home."), todayChoicesUnavailable);
   }
 });
 

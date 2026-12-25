@@ -29,12 +29,12 @@ import test from "node:test";
 import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts";
 import { createRunLogger, type RunBaseLogger } from "../runtime/run-logger.ts";
 import {
-  createRunExecutor,
   type RunExecutorDeps,
   type RunExecutorRuntimeState,
 } from "../runtime/scheduler/run-executor.ts";
 import type { ConnectorSchedule, RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { recordedLaunch } from "./helpers/recorded-launch.ts";
 import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
 const HISTORY_PERSIST_FAILURE_MESSAGE_RE = /failed to persist run history/;
@@ -136,9 +136,6 @@ test(
       getState: async () => null,
       isManagedConnector: () => false,
       logger,
-      markNeedsHuman: () => {
-        // Out of scope for this oracle.
-      },
       maxRunWallClockMs: 0,
       onInteraction: async () => ({ status: "cancelled" }),
       onRunComplete: () => {
@@ -172,7 +169,7 @@ test(
       },
     };
 
-    const record: RunRecord = await createRunExecutor(deps).launchRun(
+    const record: RunRecord = await recordedLaunch(deps)(
       schedule(writeFailingConnector(tmpDir)),
       false,
       SCHEDULED_POLICY

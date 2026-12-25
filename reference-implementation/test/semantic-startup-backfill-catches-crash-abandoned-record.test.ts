@@ -41,6 +41,7 @@ import {
 } from "../server/search-semantic.ts";
 import { SEMANTIC_C_KEY_INDEX } from "../server/postgres-semantic-key-index.ts";
 import { listDirtySearchIndexScopes } from "../server/stores/search-index-dirty-store.ts";
+import { askFullIndexCheck } from "./helpers/ask-full-index-check.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -464,6 +465,14 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
           orphanStreamCleanup: false,
         });
       }
+      async function askFullCheck(stream = "items") {
+        await askFullIndexCheck({ connectorId: connector, connectorInstanceId: instance, stream });
+      }
+      /** After changes made with SQL, which no saved position knows of. */
+      async function repairAll(stream = "items") {
+        await askFullCheck(stream);
+        await repair(stream);
+      }
       async function repairWithLog(stream: string, log: (message: string) => void) {
         await semanticIndexBackfillForManifest({
           log,
@@ -524,6 +533,8 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
         sql,
         ingest,
         repair,
+        askFullCheck,
+        repairAll,
         rows,
         vector,
         writes,
@@ -550,10 +561,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
           assert.equal(f.inputs.at(-1), "B");
           const calls = f.inputs.length,
             dml = await f.writes();
-          // Vec0 cannot host audit triggers. Its repair captures one
-          // metadata-only TEMP inventory row per physical vector; audit
-          // triggers below still prove no durable semantic DML on a healthy
-          // pass.
+          // Vec0 cannot host audit triggers; the change count covers it.
           const sqliteChanges =
             kind === "postgres" ? null : getDb().prepare("SELECT total_changes() AS n").get<{ n: number }>()?.n;
           await f.repair();
@@ -562,7 +570,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
           if (kind !== "postgres")
             assert.equal(
               getDb().prepare("SELECT total_changes() AS n").get<{ n: number }>()?.n,
-              (sqliteChanges ?? 0) + (kind === "sqlite-vec" ? 1 : 0)
+              sqliteChanges
             );
           await f.ingest("k1", "B");
           await f.repair();
@@ -602,7 +610,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
           const canonicalEmpty = JSON.stringify(["", ""]);
           await insertDerivedScope(canonicalSibling, "sibling-unicode");
           await insertDerivedScope(canonicalEmpty, "sibling-empty");
-          await f.repair();
+          await f.repairAll();
           assert.equal(
             (
               await f.sql(`SELECT scope_key FROM ${f.table} WHERE connector_instance_id = $1 AND record_key = $2`, [
@@ -615,7 +623,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
           );
 
           await insertDerivedScope("not json", "malformed");
-          await assert.rejects(f.repair(), /semantic index did not converge/);
+          await assert.rejects(f.repairAll(), /semantic index did not converge/);
           await insertDerivedScope('["items","subject" ]', "noncanonical-two-strings");
           assert.equal(
             (
@@ -834,7 +842,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
             ["zz-orphan", f.instance, '["items","subject"]']
           );
           await f.sql("DELETE FROM records WHERE connector_instance_id = $1 AND stream = $2", [f.instance, "items"]);
-          await f.repair();
+          await f.repairAll();
           assert.deepEqual(await f.rows(), []);
           // A wildcard stream must not interpret '_'/'%' as LIKE syntax.
           for (const stream of ["item_", "item%"]) {
@@ -842,7 +850,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
               `UPDATE ${f.table} SET input_identity = NULL, scope_key = $1 WHERE connector_instance_id = $2 AND scope_key = $3`,
               [JSON.stringify([stream, "removed"]), f.instance, JSON.stringify([stream, "subject"])]
             );
-            await f.repair(stream);
+            await f.repairAll(stream);
             const removed = await f.sql(
               `SELECT record_key FROM ${f.table} WHERE connector_instance_id = $1 AND scope_key = $2`,
               [f.instance, JSON.stringify([stream, "removed"])]
@@ -868,14 +876,14 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
             `UPDATE ${f.table} SET scope_key = $1, record_key = $2 WHERE connector_instance_id = $3 AND record_key = $4`,
             ['["items","wrong"]', "wrong-key", f.instance, "k2"]
           );
-          await f.repair();
+          await f.repairAll();
           assert.deepEqual(
             (await f.rows()).map((r) => r.record_key),
             ["k1", "k2"]
           );
           const calls = f.inputs.length;
           await f.sql(`UPDATE ${f.table} SET input_identity = NULL WHERE connector_instance_id = $1`, [f.instance]);
-          await f.repair();
+          await f.repairAll();
           assert.equal(f.inputs.length, calls + 2);
           const calls2 = f.inputs.length;
           await f.repair();
@@ -916,26 +924,44 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
         })
     );
 
-    await t.test(
-      "canonical change at delete barrier preserves current publication and its newer dirty generation",
-      async () =>
-        fixture(async (f) => {
-          await f.ingest("k1", "A");
-          await f.repair();
-          await f.ingest("k1", "");
-          let ran = false;
-          __setSemanticRepairPhaseHookForTest(async (phase) => {
-            if (phase !== "before-prune-page" || ran) return;
-            ran = true;
-            await f.ingest("k1", "resurrected");
-          });
-          await assert.rejects(f.repair(), /did not converge/);
-          __setSemanticRepairPhaseHookForTest(null);
-          assert.equal((await f.rows()).length, 1, "cleanup may not delete a now-live current input");
-          await f.repair();
-          assert.equal(f.inputs.at(-1), "resurrected");
-        })
-    );
+    // An entry goes with the page of its record, or in the removal step when its record changed after that page.
+    for (const barrier of ["after-field-batch-publish", "before-prune-page"] as const) {
+      await t.test(
+        `canonical change at delete barrier preserves current publication and its newer dirty generation (${barrier})`,
+        async () =>
+          fixture(async (f) => {
+            await f.ingest("k1", "A");
+            await f.repair();
+            let emptied = barrier === "after-field-batch-publish";
+            if (emptied) await f.ingest("k1", "");
+            let resurrected = false;
+            __setSemanticRepairPhaseHookForTest(async (phase) => {
+              if (phase === "after-page-publish" && !emptied) {
+                emptied = true;
+                await f.ingest("k1", "");
+              }
+              if (phase !== barrier || resurrected) return;
+              resurrected = true;
+              await f.ingest("k1", "resurrected");
+            });
+            if (barrier === "before-prune-page") await f.askFullCheck();
+            const observed = required(
+              (await listDirtySearchIndexScopes(1000)).find((s) => s.connectorInstanceId === f.instance)
+            );
+            assert.equal((await reconcileSearchIndexDirtyScope(observed)).outcome, "recontended");
+            __setSemanticRepairPhaseHookForTest(null);
+            assert.equal(resurrected, true);
+            assert.equal((await f.rows()).length, 1, "cleanup may not delete a now-live current input");
+            assert.ok(
+              (await listDirtySearchIndexScopes(1000)).some(
+                (s) => s.connectorInstanceId === f.instance && s.revision > observed.revision
+              )
+            );
+            await f.repair();
+            assert.equal(f.inputs.at(-1), "resurrected");
+          })
+      );
+    }
 
     if (kind === "postgres")
       await t.test(
@@ -957,22 +983,23 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
             });
             assert.ok(computed);
             let reached!: () => void, resume!: () => void;
-            const atPrune = new Promise<void>((resolve) => {
+            const atDelete = new Promise<void>((resolve) => {
               reached = resolve;
             });
-            const resumePrune = new Promise<void>((resolve) => {
+            const resumeDelete = new Promise<void>((resolve) => {
               resume = resolve;
             });
             let once = false;
             __setSemanticRepairPhaseHookForTest(async (phase) => {
-              if (phase === "before-prune-page" && !once) {
+              // The entry of an emptied record is deleted right after this, with its page.
+              if (phase === "after-field-batch-publish" && !once) {
                 once = true;
                 reached();
-                await resumePrune;
+                await resumeDelete;
               }
             });
             const repair = reconcileSearchIndexDirtyScope(scope);
-            await atPrune;
+            await atDelete;
             const pool = new pg.Pool({
               connectionString: configuredPostgresTestUrl,
             });
@@ -999,7 +1026,8 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
               });
               resume();
               let waited = false;
-              for (let attempt = 0; attempt < 100; attempt++) {
+              // Upkeep first gives way to record saves for a moment (PDPP_INGEST_BACKGROUND_QUIET_MS), then asks.
+              for (let attempt = 0; attempt < 1000; attempt++) {
                 const locks = await peer.query(
                   "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
                 );
@@ -1303,7 +1331,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
             },
           });
           const result = await reconcileSearchIndexDirtyScope(observed);
-          assert.equal(result.outcome, "failed");
+          assert.equal(result.outcome, "recontended");
           assert.deepEqual(await f.vector(), before, "B cannot overwrite a row whose canonical version advanced to C");
           const newer = required(
             (
@@ -1342,7 +1370,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
           ]);
         const calls = f.inputs.length;
         resetVectorIndexForTests(kind === "blob-flat" ? "blob-flat" : undefined);
-        await f.repair();
+        await f.repairAll();
         assert.equal(f.inputs.length, calls + 1);
         assert.deepEqual(await f.vector(), before);
       })
@@ -1450,6 +1478,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
         await f.ingest("k1", "A");
         await f.repair();
         await f.ingest("k1", "B");
+        await f.askFullCheck();
         let observed = required(
           (await listDirtySearchIndexScopes(1000)).find((s) => s.connectorInstanceId === f.instance)
         );
@@ -1470,6 +1499,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
         __setSemanticRepairPhaseHookForTest(null);
         await registerConnector(f.manifest, { backfillRetrievalIndexes: false });
         await f.ingest("k1", "C");
+        await f.askFullCheck();
         observed = required((await listDirtySearchIndexScopes(1000)).find((s) => s.connectorInstanceId === f.instance));
         __setSemanticRepairPhaseHookForTest((phase) => {
           if (phase === "after-verification") configureSemanticBackend({ ...f.embedding });
@@ -1528,7 +1558,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
             legacyPreprocessing,
             f.instance,
           ]);
-          await f.repair();
+          await f.repairAll();
           assert.equal(f.inputs.length, calls + 1, "preprocessing version is part of source identity");
           for (const changedBackend of [
             { ...f.embedding, model: () => "replacement-model" },
@@ -1575,7 +1605,11 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
               const calls = f.inputs.length;
               await f.repair();
               assert.equal(f.inputs.length, calls);
-              getDb().exec(`ALTER TABLE ${f.table} DROP COLUMN input_identity`);
+              // A server that did not write identities did not save a position either.
+              getDb().exec(`ALTER TABLE ${f.table} DROP COLUMN input_identity;
+                ALTER TABLE semantic_search_meta DROP COLUMN indexed_through_version;
+                ALTER TABLE semantic_search_meta DROP COLUMN indexed_identity;
+                ALTER TABLE semantic_search_meta DROP COLUMN full_check_revision;`);
               closeDb();
               initDb(dbPath);
               resetVectorIndexForTests(kind === "blob-flat" ? "blob-flat" : undefined);
@@ -1600,14 +1634,19 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
         fixture(async (f) => {
           await f.ingest("k1", "A");
           await f.repair();
-          await f.ingest("k1", "");
           const candidate = required(
             (
               await f.sql(`SELECT rowid, input_identity FROM ${f.table} WHERE connector_instance_id = $1`, [f.instance])
             )[0]
           );
+          let emptied = false;
           let once = false;
           __setSemanticRepairPhaseHookForTest(async (phase) => {
+            // Emptied after the page of its record, so that the removal step has to find the entry.
+            if (phase === "after-page-publish" && !emptied) {
+              emptied = true;
+              await f.ingest("k1", "");
+            }
             if (phase !== "before-prune-page" || once) return;
             once = true;
             await f.ingest("sibling", "healthy", "itemX");
@@ -1648,7 +1687,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
                 ]
               );
           });
-          await f.repair();
+          await f.repairAll();
           assert.equal(once, true);
           assert.equal(
             (await f.rows("itemX")).length,
@@ -1683,7 +1722,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
             2,
             "the fixture has both the healthy owned vector and a physical orphan"
           );
-          await f.repair();
+          await f.repairAll();
           assert.equal(
             (
               await f.sql(
@@ -1733,7 +1772,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
                   throw new Error("injected inventory DROP fault");
                 }
               });
-              await assert.rejects(f.repair(), /injected inventory DROP fault/);
+              await assert.rejects(f.repairAll(), /injected inventory DROP fault/);
               assert.deepEqual(
                 getDb()
                   .prepare("SELECT name FROM sqlite_temp_master WHERE name LIKE 'semantic_repair_vec_inventory_%'")
@@ -1744,7 +1783,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
               assert.equal(isSemanticIndexBackfillActive(), false, "DROP failure releases active job admission");
               assert.equal(getSemanticIndexBackfillProgress(), null, "DROP failure removes its visible job record");
               __setSemanticVecInventoryFaultHookForTest(null);
-              await f.repair();
+              await f.repairAll();
               assert.equal((await f.rows()).length, 1, "a retry after DROP failure remains healthy");
             } finally {
               __setSemanticVecInventoryFaultHookForTest(null);
@@ -1763,7 +1802,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
               "INSERT INTO semantic_search_vec(connector_instance_id,connector_id,scope_key,record_key,embedding) VALUES($1,$2,$3,$4,$5)",
               [f.instance, f.connector, '[\"items\",\"subject\"]', "orphan", Buffer.from(staleVector.buffer)]
             );
-            await f.repair();
+            await f.repairAll();
             assert.equal(
               (
                 await f.sql(
@@ -1810,7 +1849,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
             502,
             "the fixture has one healthy vector plus 501 independent physical orphans"
           );
-          await f.repair();
+          await f.repairAll();
           assert.equal(
             (
               await f.sql(
@@ -1846,8 +1885,8 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
           assert.equal(await f.writes(), writes, "the next repair does not mutate semantic sidecars");
           assert.equal(
             getDb().prepare("SELECT total_changes() AS n").get<{ n: number }>()?.n,
-            (sqliteChanges ?? 0) + 1,
-            "the only second-pass write is one transient metadata inventory row"
+            sqliteChanges,
+            "the next pass has nothing to do and writes nothing"
           );
         })
       );
@@ -1886,7 +1925,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
             );
             await f.sql("DELETE FROM semantic_search_vec WHERE rowid = $1", [row.rowid]);
             const calls = f.inputs.length;
-            await f.repair();
+            await f.repairAll();
             assert.equal(f.inputs.length, calls + 1);
             assert.ok(await f.vector(), "a sidecar alone must not pass verification");
           }

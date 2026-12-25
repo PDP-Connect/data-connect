@@ -445,6 +445,24 @@ test("limit is applied after dedup; merged list trims and reports has_more", asy
   );
 });
 
+test("has_more is true when either source had more hits than it handed over", async () => {
+  for (const [lexicalMore, semanticMore] of [
+    [true, false],
+    [false, true],
+    [false, false],
+  ] as const) {
+    const deps = makeDeps({
+      runLexical: () => ({ envelope: { data: [lexicalHit({ record_key: "both" })], has_more: lexicalMore } }),
+      runSemantic: () => ({ envelope: { data: [semanticHit({ record_key: "both" })], has_more: semanticMore } }),
+    });
+    // biome-ignore lint/performance/noAwaitInLoops: one case after the other.
+    const out = await executeSearchHybrid({ actor: ownerActor, query: { limit: "1", q: "foo" } }, deps);
+    assert.equal(out.envelope.data.length, 1);
+    assert.equal(out.envelope.has_more, lexicalMore || semanticMore);
+    assert.equal(out.disclosureData.has_more, lexicalMore || semanticMore);
+  }
+});
+
 // ─── No next_cursor in v1 hybrid envelope ─────────────────────────────────
 
 test("envelope never carries next_cursor in v1", async () => {

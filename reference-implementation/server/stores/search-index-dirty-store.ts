@@ -14,10 +14,10 @@
  * has no independent future re-trigger if this exact scope never receives
  * another write -- the same-transaction write is required, not optional.
  *
- * A dirty=1 row is a HINT to re-check, not proof of drift: the existing
- * exact-comparison drift-checks (search.ts's backfillLexicalStream,
- * search-semantic.ts's semanticBackfillIndexIsInSync, both already
- * idempotent no-ops when actually in sync) remain the source of truth.
+ * A dirty=1 row is a HINT to re-check, not proof of drift: the passes
+ * themselves (search.ts's backfillLexicalStream, search-semantic.ts's
+ * updateSemanticIndexForStream, both no-ops when nothing changed since their
+ * saved position) remain the source of truth.
  * `clearSearchIndexDirty` is called only after both checks report in-sync
  * for that scope.
  */
@@ -68,6 +68,7 @@ export function markSearchIndexDirtySqlite(
     key.stream,
     nowIso,
     Number(needsFullCheck),
+    Number(!needsFullCheck),
   ]);
 }
 
@@ -83,12 +84,14 @@ export async function markSearchIndexDirtyPostgres(
   // shape and this file's DirtySearchIndexScope doc comment for why this,
   // not marked_at, is the reconcile clear's CAS token.
   await client.query(
-    `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check)
-     VALUES ($1, $2, $3, 1, $4, 1, 0, $5)
+    `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check, marks_since_full_check)
+     VALUES ($1, $2, $3, 1, $4, 1, 0, $5::integer, 1 - $5::integer)
      ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
        connector_id = excluded.connector_id,
        dirty = 1,
        needs_full_check = GREATEST(search_index_dirty.needs_full_check, excluded.needs_full_check),
+       marks_since_full_check = CASE WHEN excluded.needs_full_check <> 0
+         THEN 0 ELSE search_index_dirty.marks_since_full_check + 1 END,
        marked_at = excluded.marked_at,
        attempts = CASE WHEN search_index_dirty.operator_parked = 0 THEN 0 ELSE search_index_dirty.attempts END,
        next_attempt_at = CASE WHEN search_index_dirty.operator_parked = 0 THEN NULL ELSE search_index_dirty.next_attempt_at END,
@@ -252,7 +255,7 @@ export async function recordSearchIndexDirtyEvidence(key: SearchIndexScopeKey, e
 export async function rearmSearchIndexDirtyScope(key: SearchIndexScopeKey): Promise<boolean> {
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery(
-      "UPDATE search_index_dirty SET attempts = 0, next_attempt_at = NULL, operator_parked = 0, revision = revision + 1 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0",
+      "UPDATE search_index_dirty SET attempts = 0, next_attempt_at = NULL, operator_parked = 0, revision = revision + 1, marks_since_full_check = marks_since_full_check + 1 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0",
       [key.connectorInstanceId, key.stream]
     );
     return (result.rowCount ?? 0) > 0;
@@ -263,7 +266,7 @@ export async function rearmSearchIndexDirtyScope(key: SearchIndexScopeKey): Prom
 export async function parkSearchIndexDirtyScope(key: SearchIndexScopeKey): Promise<boolean> {
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery(
-      "UPDATE search_index_dirty SET operator_parked = 1, revision = revision + 1 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0",
+      "UPDATE search_index_dirty SET operator_parked = 1, revision = revision + 1, marks_since_full_check = marks_since_full_check + 1 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0",
       [key.connectorInstanceId, key.stream]
     );
     return (result.rowCount ?? 0) > 0;
@@ -284,6 +287,20 @@ export async function isSearchIndexScopeDirty(key: SearchIndexScopeKey): Promise
     key.stream,
   ]);
   return Boolean(row?.dirty);
+}
+
+/**
+ * SQLite: may this scope's index lack something? An ingest mark alone does not
+ * say so (the write also wrote its index rows); a queued exact check, a failed
+ * index write or a failed repair does. PostgreSQL asks the same in
+ * `postgresLexicalStreamGaps`.
+ */
+export function isSearchIndexScopeUnproven(key: SearchIndexScopeKey): boolean {
+  const row = getOne<{ unproven: number }>(referenceQueries.searchIndexDirtyGetByScope, [
+    key.connectorInstanceId,
+    key.stream,
+  ]);
+  return Boolean(row?.unproven);
 }
 
 /**
@@ -459,10 +476,13 @@ export async function markStartupSearchIndexFailure({
   connectorId,
   connectorInstanceId,
   generation,
+  needsFullCheck = true,
 }: {
   connectorId: string;
   connectorInstanceId: string;
   generation: number;
+  /** False only when the word pass finished and search by meaning did not get its turn: its saved position holds. */
+  needsFullCheck?: boolean;
 }): Promise<void> {
   await withConnectorInstanceControlPlaneWrite(connectorInstanceId, async () => {
     assertCurrentStorageGeneration(generation);
@@ -482,8 +502,25 @@ export async function markStartupSearchIndexFailure({
           // Decode semantic keys here, not with a SQL jsonb cast: one malformed key
           // must not fail the whole mark. Untrusted keys name no stream and are left
           // for the repair that fails closed on them (same rule as the SQLite query).
+          // Loose index scan: one probe per scope key, not one read per entry.
           const blobKeys = await client.query<{ scope_key: string }>(
-            "SELECT DISTINCT scope_key FROM semantic_search_blob WHERE connector_instance_id = $1 AND connector_id = $2",
+            `WITH RECURSIVE scopes(scope_key) AS (
+               (SELECT scope_key FROM semantic_search_blob
+                 WHERE connector_instance_id = $1
+                 ORDER BY scope_key COLLATE "C" LIMIT 1)
+               UNION ALL
+               SELECT next_scope.scope_key FROM scopes prior
+               CROSS JOIN LATERAL (
+                 SELECT scope_key FROM semantic_search_blob
+                  WHERE connector_instance_id = $1
+                    AND scope_key COLLATE "C" > prior.scope_key COLLATE "C"
+                  ORDER BY scope_key COLLATE "C" LIMIT 1
+               ) next_scope
+             )
+             SELECT scope_key FROM scopes
+             WHERE EXISTS (SELECT 1 FROM semantic_search_blob entry
+                            WHERE entry.connector_instance_id = $1 AND entry.connector_id = $2
+                              AND entry.scope_key COLLATE "C" = scopes.scope_key COLLATE "C")`,
             [connectorInstanceId, connectorId]
           );
           const streams = new Set(extant.rows.map((row) => row.stream));
@@ -498,8 +535,8 @@ export async function markStartupSearchIndexFailure({
             assertCurrentStorageGeneration(generation);
             // biome-ignore lint/performance/noAwaitInLoops: One connection's stream batch shares its deletion fence and transaction.
             await client.query(
-              `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check)
-             SELECT $1, $2, $3, 1, $4, 1, 0, 1
+              `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check, marks_since_full_check)
+             SELECT $1, $2, $3, 1, $4, 1, 0, $5::integer, 1 - $5::integer
              WHERE NOT EXISTS (SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 AND connector_id <> $2)
                AND NOT EXISTS (SELECT 1 FROM connector_instance_tombstones WHERE connector_instance_id = $1)
              ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
@@ -507,8 +544,12 @@ export async function markStartupSearchIndexFailure({
                marked_at = CASE WHEN search_index_dirty.dirty <> 0 THEN search_index_dirty.marked_at ELSE excluded.marked_at END,
                attempts = CASE WHEN search_index_dirty.dirty <> 0 OR search_index_dirty.operator_parked <> 0 THEN search_index_dirty.attempts ELSE 0 END,
                next_attempt_at = CASE WHEN search_index_dirty.dirty <> 0 OR search_index_dirty.operator_parked <> 0 THEN search_index_dirty.next_attempt_at ELSE NULL END,
-               dirty = 1, needs_full_check = 1, revision = search_index_dirty.revision + 1`,
-              [connectorInstanceId, connectorId, stream, now]
+               dirty = 1,
+               needs_full_check = GREATEST(search_index_dirty.needs_full_check, excluded.needs_full_check),
+               marks_since_full_check = CASE WHEN excluded.needs_full_check <> 0
+                 THEN 0 ELSE search_index_dirty.marks_since_full_check + 1 END,
+               revision = search_index_dirty.revision + 1`,
+              [connectorInstanceId, connectorId, stream, now, Number(needsFullCheck)]
             );
           }
           assertCurrentStorageGeneration(generation);
@@ -530,6 +571,8 @@ export async function markStartupSearchIndexFailure({
           connectorId,
           stream,
           now,
+          Number(needsFullCheck),
+          Number(needsFullCheck),
           connectorInstanceId,
           connectorId,
           connectorInstanceId,
@@ -539,16 +582,62 @@ export async function markStartupSearchIndexFailure({
   });
 }
 
-/** Every instance that holds records or search-index state for a connector. Instances with neither cannot need a ticket. */
+/**
+ * Two PostgreSQL CTEs, `<table>_ids(id)` and `<table>_scopes(id, scope)`: the
+ * connections of a large table and the streams (or scope keys) of each. Loose
+ * index scan: one probe per connection and per scope, not one read per row.
+ */
+function postgresScopesOf(table: string, scope: string): string {
+  return `${table}_ids(id) AS (
+         SELECT min(connector_instance_id) FROM ${table}
+         UNION ALL
+         SELECT (SELECT min(t.connector_instance_id) FROM ${table} t WHERE t.connector_instance_id > prior.id)
+         FROM ${table}_ids prior WHERE prior.id IS NOT NULL
+       ), ${table}_scopes(id, scope) AS (
+         SELECT ids.id, (SELECT min(${scope}) FROM ${table} t WHERE t.connector_instance_id = ids.id)
+         FROM ${table}_ids ids WHERE ids.id IS NOT NULL
+         UNION ALL
+         SELECT prior.id,
+                (SELECT min(${scope}) FROM ${table} t WHERE t.connector_instance_id = prior.id AND ${scope} > prior.scope)
+         FROM ${table}_scopes prior WHERE prior.scope IS NOT NULL
+       )`;
+}
+
+/**
+ * Every instance that holds records or search-index state for a connector. Instances with neither cannot need a ticket.
+ *
+ * One connection can hold rows of two connector ids: the local-device migration
+ * renames the connection and its `local-device:` rows only, so rows under
+ * another older id stay, and later saves add rows under the current id. So the
+ * connector is read from the rows. Saves set the id and a new version together,
+ * so the oldest and newest record of a stream show both ids; a delete on SQLite
+ * keeps the older id with a new version, so for the connector that the
+ * connection names, any record counts. Index entries have no version; their
+ * first and last record key are read.
+ */
 export async function listStartupSearchIndexInstances(connectorId: string): Promise<string[]> {
   if (isPostgresStorageBackend()) {
+    // ORDER BY with LIMIT, not EXISTS: the planner can turn EXISTS into one read of the whole table.
+    // CASE, not AND: a connection without a connector_instances row gives NULL, and AND would still read its records.
     const result = await postgresQuery<{ connector_instance_id: string }>(
-      `SELECT connector_instance_id FROM records WHERE connector_id = $1
+      `WITH RECURSIVE ${postgresScopesOf("records", "t.stream")},
+       ${postgresScopesOf("lexical_search_index", "t.stream")},
+       ${postgresScopesOf("semantic_search_blob", 't.scope_key COLLATE "C"')}
+       SELECT id AS connector_instance_id FROM records_scopes s WHERE scope IS NOT NULL AND (
+         $1 = (SELECT connector_id FROM records WHERE connector_instance_id = s.id AND stream = s.scope ORDER BY version LIMIT 1)
+         OR $1 = (SELECT connector_id FROM records WHERE connector_instance_id = s.id AND stream = s.scope ORDER BY version DESC LIMIT 1))
+       UNION SELECT id FROM records_ids s WHERE
+         CASE WHEN $1 = (SELECT connector_id FROM connector_instances WHERE connector_instance_id = s.id)
+              THEN (SELECT true FROM records WHERE connector_instance_id = s.id AND connector_id = $1 ORDER BY stream, version LIMIT 1) END
+       UNION SELECT id FROM lexical_search_index_scopes s WHERE scope IS NOT NULL AND (
+         $1 = (SELECT connector_id FROM lexical_search_index WHERE connector_instance_id = s.id AND stream = s.scope ORDER BY record_key LIMIT 1)
+         OR $1 = (SELECT connector_id FROM lexical_search_index WHERE connector_instance_id = s.id AND stream = s.scope ORDER BY record_key DESC LIMIT 1))
+       UNION SELECT id FROM semantic_search_blob_scopes s WHERE scope IS NOT NULL AND (
+         $1 = (SELECT connector_id FROM semantic_search_blob WHERE connector_instance_id = s.id AND scope_key COLLATE "C" = s.scope ORDER BY record_key COLLATE "C" LIMIT 1)
+         OR $1 = (SELECT connector_id FROM semantic_search_blob WHERE connector_instance_id = s.id AND scope_key COLLATE "C" = s.scope ORDER BY record_key COLLATE "C" DESC LIMIT 1))
        UNION SELECT connector_instance_id FROM lexical_search_meta WHERE connector_id = $1
-       UNION SELECT connector_instance_id FROM lexical_search_index WHERE connector_id = $1
        UNION SELECT connector_instance_id FROM semantic_search_meta WHERE connector_id = $1
-       UNION SELECT connector_instance_id FROM semantic_search_backfill_progress WHERE connector_id = $1
-       UNION SELECT connector_instance_id FROM semantic_search_blob WHERE connector_id = $1`,
+       UNION SELECT connector_instance_id FROM semantic_search_backfill_progress WHERE connector_id = $1`,
       [connectorId]
     );
     return result.rows.map((row) => row.connector_instance_id);
@@ -556,7 +645,7 @@ export async function listStartupSearchIndexInstances(connectorId: string): Prom
   return [
     ...iterate<{ connector_instance_id: string }>(
       referenceQueries.searchIndexDirtyStartupIndexInstances,
-      Array.from({ length: 7 }, () => connectorId)
+      [connectorId]
     ),
   ].map((row) => row.connector_instance_id);
 }

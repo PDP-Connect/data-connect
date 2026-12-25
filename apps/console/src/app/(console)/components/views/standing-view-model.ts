@@ -9,7 +9,7 @@ import { isActiveSourceListRow, toSourceInstanceView } from "../../sources/sourc
 
 import { countsAsConnectedSource, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName } from "../../apps/app-access.ts";
-import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientHeadlineName, pendingClientIdentity } from "../../apps/app-access-words.ts";
+import { OWNER_DEVICE_READS, appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientHeadlineName, pendingClientIdentity } from "../../apps/app-access-words.ts";
 import { requestIdentityUnreadable } from "../../apps/request-identity.ts";
 import { appReadsPhrase } from "../../apps/app-rows.tsx";
 import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../apps/app-access.ts";
@@ -57,6 +57,8 @@ export interface HomeAppsReads {
   appRegistrations?: AppAccess[];
   grantsFailed: boolean;
   grantsHaveMore: boolean;
+  /** Scripts and tools with full access, as Apps lists them. Null: the check did not finish, so not a number. */
+  fullAccessCount: number | null;
   ownerClients: OwnerIssuedClient[];
   ownerClientsFailed: boolean;
   ownerClientsHaveMore: boolean;
@@ -74,8 +76,8 @@ export type AppsRead = { status: "not-read" } | { status: "read"; reads: HomeApp
 /** The apps reads have not finished (or not started). */
 export const APPS_NOT_READ: AppsRead = { status: "not-read" };
 
-/** What Home says in place of the records when the person's Today choices could not be read. */
-export const TODAY_CHOICES_UNAVAILABLE = "Couldn’t load your Today choices.";
+/** What Home says in place of the records when the person's choices for Home could not be read. */
+export const TODAY_CHOICES_UNAVAILABLE = "Couldn’t load your choices for Home.";
 
 export type HomeSummaryRead =
   | { status: "not-read" }
@@ -97,7 +99,7 @@ export type HomeReads = {
   };
   serverUnreachable?: boolean;
   /**
-   * The Server checks headline for this server, read by the page when Home's
+   * The Troubleshooting headline for this server, read by the page when Home's
    * empty state would otherwise say nothing needs the person. Null or absent
    * is unknown: it is never read as ready.
    */
@@ -178,8 +180,8 @@ export type HomeAppsState = "not-read" | "failed" | "empty" | "incomplete" | "so
 
 export interface HomeData {
   addSourceHref: string;
-  /** Full-access sign-ins in use. Null while the apps are unread or the read was short: not zero, not known. */
-  activeTokenCount: number | null;
+  /** Scripts and tools with full access. Null while the apps are unread or the read was short: not zero, not known. */
+  fullAccessCount: number | null;
   allAppsHref: string;
   allAppsLink: string | null;
   allTokensLink: boolean;
@@ -326,7 +328,6 @@ function approvalRow(
 ): HomeNeedItem {
   const name = pendingApprovalAppName(approval.client ? approval.client.display_name : knownNames.get(approval.client_id ?? ""));
   const when = relativeWhen(approval.created_at, now, person);
-  const asksFor = approvalReads(approval);
   const review = hrefs.approval(approval.approval_id);
   const damaged = approval.kind === "consent" && approval.damaged === true;
   const unreadable = requestIdentityUnreadable(approval);
@@ -338,7 +339,7 @@ function approvalRow(
     actionLabel: "Review",
     detail: damaged
       ? `${DAMAGED_REQUEST_LINE}${when ? ` · ${when}` : ""}`
-      : `Asks to read ${asksFor}${when ? ` · ${when}` : ""}`,
+      : `Asks to ${approval.kind === "owner_device" ? OWNER_DEVICE_READS : `read ${approvalReads(approval)}`}${when ? ` · ${when}` : ""}`,
     ...(unnamed ? { heading: UNCHECKED_ASKING_HEADING, reviewLabel: UNCHECKED_REVIEW_LABEL } : {}),
     href: review,
     iconId: approval.client_id || name,
@@ -527,21 +528,19 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
         ...(endSoon ? { endSoon } : {}),
       };
     });
-  const activeTokenCount = (reads?.ownerClients ?? []).reduce((sum, client) => sum + Math.max(0, client.active_token_count), 0);
   // More owner-made clients than one page is not a failure: show what was read
   // and link to the full list instead of a count that may be short.
-  const tokenReadIncomplete = reads !== null && (reads.ownerClientsFailed || reads.ownerClientsHaveMore);
+  const fullAccessCount = reads === null || reads.ownerClientsFailed || reads.ownerClientsHaveMore ? null : reads.fullAccessCount;
   const appError = reads !== null && (reads.grantsFailed || reads.tracesFailed || reads.ownerClientsFailed);
   // More Activity rows do not make the app-access list incomplete.
   const appsEmpty =
     reads !== null &&
     apps.length === 0 &&
-    activeTokenCount === 0 &&
+    fullAccessCount === 0 &&
     !reads.grantsFailed &&
     !reads.grantsHaveMore &&
-    !reads.tracesFailed &&
-    !tokenReadIncomplete;
-  const appsIncomplete = reads !== null && apps.length === 0 && (reads.grantsHaveMore || tokenReadIncomplete);
+    !reads.tracesFailed;
+  const appsIncomplete = reads !== null && apps.length === 0 && (reads.grantsHaveMore || fullAccessCount === null);
   const appsState: HomeAppsState = reads === null ? "not-read" : appError ? "failed" : appsEmpty ? "empty" : appsIncomplete ? "incomplete" : "some";
   const needsReadFailed = input.approvalsFailed;
   const needsReadIncomplete = needsReadFailed || input.approvalsHaveMore;
@@ -554,11 +553,11 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     !needsReadIncomplete &&
     reads !== null &&
     apps.length === 0 &&
-    activeTokenCount === 0 &&
+    fullAccessCount === 0 &&
     !appError &&
     !reads.grantsHaveMore &&
     !reads.tracesHaveMore;
-  // A confirmed empty source list gets the add action on Today unless something needs attention.
+  // A confirmed empty source list gets the add action on Home unless something needs attention.
   const noSources =
     !firstRun && sourceReadComplete && connectedSources.length === 0 && !anyNeed && !needsReadIncomplete;
 
@@ -605,7 +604,6 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
       ? `All ${countWords(connectedSources.length, { one: "data source", other: "data sources" }, language)}`
       : null;
   return {
-    activeTokenCount: reads === null || tokenReadIncomplete ? null : activeTokenCount,
     allAppsHref: input.hrefs.grants,
     allAppsLink: reads !== null && !reads.grantsFailed && (reads.grantsHaveMore || apps.length > HOME_APP_LIMIT)
       ? homeAllApps(reads.grantsHaveMore ? null : apps.length) : null,
@@ -614,6 +612,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     appsState,
     appsHref: input.hrefs.connect,
     dataSourceCount,
+    fullAccessCount,
     dataSourceError: sourceReadFailed,
     partialSourceCount: input.sourcePage.kind === "ok" && input.sourcePage.hasMore ? input.sourcePage.sources.length : null,
     dataSources,

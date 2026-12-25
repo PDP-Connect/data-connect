@@ -776,6 +776,21 @@ test("POST /_ref/connections/:id/revoke flips one instance to revoked via the sh
   });
 });
 
+test("POST /_ref/connections/:id/revoke disconnects a paused source too", async () => {
+  await withServer(async ({ asUrl }) => {
+    const manifest = await registerSpotifyManifest(asUrl);
+    await seedSpotifyInstance(connectorKeyForManifest(manifest));
+    const store = createSqliteConnectorInstanceStore();
+    await store.updateStatus(SPOTIFY_INSTANCE_ID, { status: "paused", updatedAt: new Date().toISOString() });
+    const { status, body } = await fetchJson<RefConnectionEnvelope>(
+      `${asUrl}/_ref/connections/${SPOTIFY_INSTANCE_ID}/revoke`,
+      { method: "POST" }
+    );
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.equal((await store.get(SPOTIFY_INSTANCE_ID))?.status, "revoked");
+  });
+});
+
 test("POST /_ref/connections/:id/revoke is a zero-cascade soft flip: the row is preserved (not deleted), repeat returns connector_instance_inactive", async () => {
   await withServer(async ({ asUrl }) => {
     const manifest = await registerSpotifyManifest(asUrl);

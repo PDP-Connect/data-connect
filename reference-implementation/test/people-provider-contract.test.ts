@@ -96,7 +96,7 @@ interface World {
 
 async function withProviderWorld(
 	run: (world: World) => Promise<void>,
-	options: { readProviderLabel?: () => Promise<string | undefined>; desktopPassword?: boolean } = {},
+	options: { readProviderLabel?: () => Promise<string | undefined>; desktopPassword?: boolean; providerPort?: number | undefined } = {},
 ): Promise<void> {
 	const people = createPeopleStore();
 	await people.adoptInstallOwner(ownerSubject);
@@ -123,8 +123,10 @@ async function withProviderWorld(
 		}
 	}
 	const listening = app;
+	// The server keeps a provider's keys by its address. This provider is new, even on an address an earlier one had.
+	forgetProviderKeys();
 	const ca = getCACertificates("default");
-	const fixture = await startHouseholdProviderFixture({ callbackUrl: `${origin}/owner/provider/callback` })
+	const fixture = await startHouseholdProviderFixture({ callbackUrl: `${origin}/owner/provider/callback`, port: options.providerPort })
 		.catch(async (error: unknown) => {
 			await listening.fastify.close();
 			throw error;
@@ -1761,10 +1763,10 @@ peopleTest("with-an-environment-password-the-server-command-resets-another-admin
 	const environment = { PDPP_OWNER_PASSWORD: OWNER_PASSWORD };
 	await world.fixture.close();
 
-	// The first admin's way in is the environment password, so the command refuses them before it asks for anything.
+	// The first admin's way in is the environment password, so the command asks for none and prints a one-time code.
 	const refused = await runResetCommand(["--person", owner.personId], environment);
-	assert.notEqual(refused.code, 0);
-	assert.match(refused.output, /PDPP_OWNER_PASSWORD is set/u);
+	assert.equal(refused.code, 0, refused.output);
+	assert.match(refused.output, /PDPP_OWNER_PASSWORD is set[\s\S]*One-time code: \S+/u);
 	assert.doesNotMatch(refused.output, /New owner password/u);
 
 	// Any other admin is reset as usual: the provider is down and Jo has neither a name nor a password.
@@ -1777,6 +1779,12 @@ peopleTest("with-an-environment-password-the-server-command-resets-another-admin
 		headers: { Accept: "application/json", "Content-Type": "application/json" }, redirect: "manual",
 	});
 	assert.equal((await signIn("jo", password)).status, 302, "Jo signs in by name with the new password");
+	const recoveryCode = /New recovery code: (\S+)/u.exec(reset.output)?.[1];
+	const recovered = await fetch(new URL("/owner/recover", world.origin), {
+		method: "POST", body: JSON.stringify({ newPassword: "jo's password, set with the code", recoveryCode, signInName: "jo" }),
+		headers: { Accept: "application/json", "Content-Type": "application/json" },
+	});
+	assert.equal(recovered.status, 200, "the code the command printed is Jo's");
 	assert.equal((await people.findBySubject(ownerSubject))?.hasVerifier, owner.hasVerifier, "the first admin's password is not touched");
 })));
 
@@ -1932,6 +1940,27 @@ peopleTest("people-signing-in-together-share-one-fetch-of-the-providers-keys", (
 	for (const response of await Promise.all(pending)) assert.equal(response.status, 303);
 	assert.equal(fixture.jwksRequests() - before, 1);
 })));
+
+peopleTest("a-new-test-provider-on-an-earlier-ones-port-is-checked-with-its-own-keys", async () => {
+	const signInAt = async (providerPort?: number) => {
+		let port = 0;
+		await onConfiguredStorage(() => withProviderWorld(async (world) => {
+			port = Number(new URL(world.fixture.issuer).port);
+			assert.equal((await world.providerSignIn("sam")).status, 303);
+		}, { providerPort }));
+		return port;
+	};
+	// Another program can take the port once the first provider lets it go; then a new pair is tried.
+	for (let tries = 1; ; tries += 1) {
+		const port = await signInAt();
+		try {
+			assert.equal(await signInAt(port), port);
+			return;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE" || tries === 5) throw error;
+		}
+	}
+});
 
 peopleTest("the-password-page-never-waits-on-the-providers-settings", () => {
 	let reads = 0;
@@ -2170,7 +2199,7 @@ peopleTest("the-forgot-password-page-puts-the-sign-in-service-way-below-the-devi
 		return await page.text();
 	};
 	// One person, the admin, whose password is the server's environment password, with the service linked to them:
-	// a new password cannot be set through the service, so the page does not offer it (nor a recovery code).
+	// a new password cannot be set through the service, so the page does not offer it. It takes a one-time code from the server.
 	const active = await readOidcConfig("active");
 	assert.ok(active);
 	const owner = await world.people.findBySubject(ownerSubject);
@@ -2181,30 +2210,31 @@ peopleTest("the-forgot-password-page-puts-the-sign-in-service-way-below-the-devi
 	assert.match(alone, /Forgot it\? The password is set where DataConnect was installed\. Change it there\./u);
 
 	// Several people, but nobody whose password DataConnect keeps (the admin's is the environment's, Maya signs in only
-	// through the service): neither the recovery code nor the service way can work for anyone, so neither is offered.
+	// through the service): only the admin's one-time code can work, so only that is offered.
 	const maya = await joinThroughProvider(world, "Maya", "maya");
 	const nobody = await forgotPage();
-	assert.doesNotMatch(nobody, /Sign in with Household|Set a new password|Use your recovery code|action="\/owner\/recover"/u);
-	assert.match(nobody, /If you can’t get back in/u);
+	assert.doesNotMatch(nobody, /Sign in with Household|Set a new password|Use your recovery code|name="newPassword"/u);
+	assert.match(nobody, /Use a one-time code[\s\S]*If you run this server/u);
 
 	// Maya adds a password DataConnect keeps, with the service linked to her. The page still cannot know who forgot,
 	// so the service way says when it works, without naming anyone.
 	const first = await world.authorize(await addPassword(world, maya), "maya");
 	assert.equal((await world.get(first.callback, `${maya}; ${first.browser}`)).status, 200);
-	// A password added through the service comes with no recovery code, so no code form is offered for it.
+	// A password added through the service comes with no recovery code. The page does not tell that.
 	const serviceOnly = await forgotPage();
 	assert.match(serviceOnly, /Sign in with Household/u);
-	assert.doesNotMatch(serviceOnly, /Use your recovery code|action="\/owner\/recover"/u, "nobody here has a recovery code");
-	// Once Maya has a code, the code way is offered too.
+	assert.match(serviceOnly, /Use your recovery code/u);
 	await world.people.setRecoveryCodeHash((await readPerson(world, "Maya")).subjectId, hashRecoveryCode("maya-saved-code"));
 	const html = await forgotPage();
+	const withoutToken = (page: string) => page.replace(/name="_csrf" value="[^"]+"/gu, "");
+	assert.equal(withoutToken(html), withoutToken(serviceOnly), "the page is the same once Maya has a code");
 	// The device sentence is never the last word while a service is linked: the way through the service follows it.
 	const device = html.indexOf("A device that is still signed in keeps working. It can’t set a new password without the old one.");
 	const code = html.indexOf("Use your recovery code");
 	const service = html.indexOf("Sign in with Household");
-	const lost = html.indexOf("If you can’t get back in");
+	const lost = html.indexOf("If you run this server");
 	assert.ok(device > -1, "the device sentence is shown");
-	assert.ok(code > device && service > code && lost > service, "device sentence, recovery code, sign-in service, then what is lost");
+	assert.ok(code > device && service > code && lost > service, "device sentence, recovery code, sign-in service, then the server's own way");
 	assert.match(html, /<form class="hosted-ui-surface" method="POST" action="\/owner\/provider\/login">/u);
 	assert.match(html, /name="return_to" value="\/settings\/sign-in"/u);
 	assert.match(html, /If you also sign in with Household, sign in with it, then open Settings, then My sign-in\. Choose Set a new password if it is there\./u);
@@ -2258,7 +2288,7 @@ peopleTest("the-forgot-password-page-offers-each-way-only-when-it-can-work-for-s
 			assert.doesNotMatch(withoutMaya, /Sign in with Household|Set a new password/u, `Maya is ${state}`);
 			assert.match(withoutMaya, /Use your recovery code/u, `Lee can still use a code while Maya is ${state}`);
 			await setState("person_lee_ways", paused, removed);
-			assert.doesNotMatch(await forgotPage(world), ways, `everyone DataConnect keeps a password for is ${state}`);
+			assert.doesNotMatch(await forgotPage(world), /Sign in with Household|Set a new password|Use your recovery code/u, `everyone DataConnect keeps a password for is ${state}`);
 			await setState("person_lee_ways", false, false);
 			await setState(mayaSubject, false, false);
 		}

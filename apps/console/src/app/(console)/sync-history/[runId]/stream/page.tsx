@@ -173,7 +173,7 @@ export default async function RunInteractionStreamPage({
           <section className="rounded-lg border border-destructive/30 p-6">
             <h1 className="pdpp-heading text-foreground">{CANT_REACH_DATACONNECT}</h1>
             <p className="mt-3 text-muted-foreground text-sm leading-6">
-              Try again. If it still does not work, check server settings.
+              Try again. If it still does not work, open Troubleshooting.
             </p>
             <div className="mt-5 flex flex-wrap gap-4 text-sm">
               <a
@@ -182,8 +182,8 @@ export default async function RunInteractionStreamPage({
               >
                 Try again
               </a>
-              <a className="text-primary underline-offset-2 hover:underline" href="/server-checks">
-                Server settings
+              <a className="text-primary underline-offset-2 hover:underline" href="/settings/troubleshooting">
+                Troubleshooting
               </a>
             </div>
           </section>

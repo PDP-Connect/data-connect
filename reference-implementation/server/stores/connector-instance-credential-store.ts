@@ -108,6 +108,7 @@ interface CredentialStoreRun {
   delete: (connectorInstanceId: string) => Promise<void>;
   markRejected: (args: {
     connectorInstanceId: string;
+    fingerprint: string | null;
     rejectedAt: string;
     reason: string | null;
     stateChange: CredentialStateChange;
@@ -169,6 +170,8 @@ export interface ConnectorInstanceCredentialStore {
   hasActiveCredential: (connectorInstanceId: string) => Promise<boolean>;
   markRejected: (args: {
     connectorInstanceId: string;
+    /** The credential the provider refused. If another one is stored by now, nothing is marked. */
+    fingerprint: string | null;
     rejectedAt: string;
     reason: string | null;
     stateChange?: CredentialStateChange;
@@ -549,17 +552,20 @@ function buildStore({
      */
     async markRejected({
       connectorInstanceId,
+      fingerprint,
       rejectedAt,
       reason,
       stateChange = { cause: "provider_rejected" },
     }: {
       connectorInstanceId: string;
+      fingerprint: string | null;
       rejectedAt: string;
       reason: string | null;
       stateChange?: CredentialStateChange;
     }) {
       await run.markRejected({
         connectorInstanceId,
+        fingerprint,
         reason: typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 500) : null,
         rejectedAt,
         stateChange,
@@ -695,11 +701,13 @@ export function createSqliteConnectorInstanceCredentialStore({
       },
       markRejected({
         connectorInstanceId,
+        fingerprint,
         rejectedAt,
         reason,
         stateChange,
       }: {
         connectorInstanceId: string;
+        fingerprint: string | null;
         rejectedAt: string;
         reason: string | null;
         stateChange: CredentialStateChange;
@@ -708,7 +716,7 @@ export function createSqliteConnectorInstanceCredentialStore({
         if (!(query && isMutationQuery(query))) {
           throw new Error("connectorInstanceCredentialsMarkRejectedByInstance query is not registered");
         }
-        exec(query, [rejectedAt, reason, serializeCredentialStateChange(stateChange), connectorInstanceId]);
+        exec(query, [rejectedAt, reason, serializeCredentialStateChange(stateChange), connectorInstanceId, fingerprint]);
         return Promise.resolve();
       },
       markActiveRejectedForLostCredentialKey({
@@ -807,11 +815,13 @@ export function createPostgresConnectorInstanceCredentialStore({
       },
       async markRejected({
         connectorInstanceId,
+        fingerprint,
         rejectedAt,
         reason,
         stateChange,
       }: {
         connectorInstanceId: string;
+        fingerprint: string | null;
         rejectedAt: string;
         reason: string | null;
         stateChange: CredentialStateChange;
@@ -824,8 +834,9 @@ export function createPostgresConnectorInstanceCredentialStore({
                revoked_at = NULL,
                state_change_json = $3::jsonb
            WHERE connector_instance_id = $4
-             AND status <> 'revoked'`,
-          [rejectedAt, reason, serializeCredentialStateChange(stateChange), connectorInstanceId]
+             AND status <> 'revoked'
+             AND fingerprint IS NOT DISTINCT FROM $5`,
+          [rejectedAt, reason, serializeCredentialStateChange(stateChange), connectorInstanceId, fingerprint]
         );
       },
       async markActiveRejectedForLostCredentialKey({

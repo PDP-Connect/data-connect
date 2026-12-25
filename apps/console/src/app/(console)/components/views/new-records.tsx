@@ -21,7 +21,7 @@ function sourceDayKey(entry: ExplorerFeedEntry, day: string | null): string {
 
 type HiddenKinds = readonly { connectionId: string; stream: string }[];
 
-/** The records Home may lead with: feed rows with a time, minus the kinds the person hid from Today. One rule for the rows and for the subtitle's count. */
+/** The records Home may lead with: feed rows with a time, minus the kinds the person hid from Home. One rule for the rows and for the subtitle's count. */
 function eligibleHomeEntries(entries: ExplorerFeedEntry[], hiddenKinds: HiddenKinds, zone: ViewerTimeZone) {
   const hidden = new Set(hiddenKinds.map(choice => JSON.stringify([choice.connectionId, choice.stream])));
   const visible = entries.filter(entry => isMixedFeedRow(entry) && !hidden.has(JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream])));

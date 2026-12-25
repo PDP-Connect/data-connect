@@ -5,6 +5,7 @@ import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import pg from "pg";
 
 import { emitSpineEvent, listSpineCorrelations, listSpineEventsPage, searchSpine } from "../lib/spine.ts";
 import { spineOwnerPredicate } from "../lib/spine-owner.ts";
@@ -43,7 +44,6 @@ import {
 import {
   __acquirePostgresBootstrapLockForTest,
   closePostgresStorage,
-  getPostgresPool,
   getStorageBackendKind,
   initPostgresStorage,
   postgresQuery,
@@ -396,6 +396,24 @@ test("polyfill manifest reconciliation defaults on for Postgres deployments", ()
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 
+/**
+ * Calls `seen` with the parameters of every newest-first run scan. It runs on a connection of its own, with JIT off
+ * for the statement, so it is seen on the client, not the pool. Returns the function that stops.
+ */
+function onNewestScan(seen: (params: unknown[], sql: string) => void): () => void {
+  const client = pg.Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+  const original = client.query;
+  client.query = function (this: unknown, ...args: unknown[]) {
+    if (typeof args[0] === "string" && args[0].startsWith("WITH batch AS")) {
+      seen(args[1] as unknown[], args[0]);
+    }
+    return original.apply(this, args);
+  };
+  return () => {
+    client.query = original;
+  };
+}
+
 if (POSTGRES_URL) {
   test("postgres runtime storage initializes through startServer config", async () => {
     let server: { asServer: import("node:http").Server; rsServer: import("node:http").Server } | null = null;
@@ -475,7 +493,7 @@ if (POSTGRES_URL) {
         stream,
       });
 
-      const rows = await postgresLexicalSearch({
+      const { rows } = await postgresLexicalSearch({
         connectorId,
         connectorInstanceId,
         limit: 2,
@@ -1540,14 +1558,14 @@ if (POSTGRES_URL) {
         recordKey: "shared",
         stream,
       });
-      const lexicalHits = await postgresLexicalSearch({
+      const { rows: lexicalHits } = await postgresLexicalSearch({
         connectorId,
         q: "alpha",
         searchableFields: ["title", "body"],
         stream,
       });
-      assert.equal(lexicalHits[0].record_key, "a");
-      const accountALexicalHits = await postgresLexicalSearch({
+      assert.equal(lexicalHits[0]?.record_key, "a");
+      const { rows: accountALexicalHits } = await postgresLexicalSearch({
         connectorId,
         connectorInstanceId: accountA.connector_instance_id,
         q: "account",
@@ -2371,18 +2389,15 @@ if (POSTGRES_URL) {
     const shape = (rows: { id: string; first_at: string; last_at: string; event_count: number }[]) =>
       rows.map((row) => ({ event_count: row.event_count, first_at: row.first_at, id: row.id, last_at: row.last_at }));
 
-    const pool = (await import("../server/postgres-storage.ts")).getPostgresPool();
     const scanStatements = async (run: () => Promise<unknown>) => {
       let count = 0;
-      const original = pool.query.bind(pool);
-      (pool as unknown as { query: unknown }).query = (...args: unknown[]) => {
-        if (typeof args[0] === "string" && args[0].startsWith("WITH batch AS")) count += 1;
-        return (original as (...a: unknown[]) => unknown)(...args);
-      };
+      const restore = onNewestScan(() => {
+        count += 1;
+      });
       try {
         await run();
       } finally {
-        (pool as unknown as { query: unknown }).query = original;
+        restore();
       }
       return count;
     };
@@ -2456,6 +2471,13 @@ if (POSTGRES_URL) {
       postgresListSpineCorrelations("run", { connectorInstanceId: instance, limit, sourceId: connectorId, sourceKind: "connector", subjectId: "owner_local" });
     const listStatements: string[] = [];
     const scans: { sql: string; params: unknown[] }[] = [];
+    let capturing = false;
+    const restoreScans = onNewestScan((params, sql) => {
+      if (capturing) {
+        listStatements.push(sql);
+        scans.push({ params, sql });
+      }
+    });
     const original = pool.query.bind(pool);
 
     try {
@@ -2472,11 +2494,9 @@ if (POSTGRES_URL) {
       await seed(mine, 30, 40, 0);
       await seed(theirs, 5, 40, 10_000_000);
 
-      let capturing = false;
       (pool as unknown as { query: unknown }).query = (...args: unknown[]) => {
-        if (capturing && typeof args[0] === "string" && /^(WITH batch AS|SELECT run_id AS id)/.test(args[0].trim())) {
+        if (capturing && typeof args[0] === "string" && args[0].trim().startsWith("SELECT run_id AS id")) {
           listStatements.push(args[0]);
-          if (args[0].trim().startsWith("WITH batch AS")) scans.push({ params: args[1] as unknown[], sql: args[0] });
         }
         return (original as (...a: unknown[]) => unknown)(...args);
       };
@@ -2527,6 +2547,7 @@ if (POSTGRES_URL) {
       assert.deepEqual(await oracle(theirs, 5), []);
       assert.deepEqual((await list(theirs, 5)).summaries, []);
     } finally {
+      restoreScans();
       (pool as unknown as { query: unknown }).query = original;
       await postgresQuery("DELETE FROM spine_events WHERE scenario_id = $1", [scenario]);
       await postgresQuery("DELETE FROM connector_instances WHERE connector_id = $1", [connectorId]);
@@ -2689,20 +2710,13 @@ if (POSTGRES_URL) {
              FROM generate_series(1, 3) t CROSS JOIN generate_series(1, 100) e`
           );
           const { listRecentCorrelationAggregates } = await import("../lib/postgres-spine.ts");
-          const pool = getPostgresPool();
           const widths: unknown[] = [];
-          const original = pool.query.bind(pool);
-          (pool as unknown as { query: unknown }).query = (...args: unknown[]) => {
-            if (typeof args[0] === "string" && args[0].startsWith("WITH batch AS")) {
-              widths.push((args[1] as unknown[])[0]);
-            }
-            return (original as (...a: unknown[]) => unknown)(...args);
-          };
+          const restore = onNewestScan((params) => widths.push(params[0]));
           let rows: Awaited<ReturnType<typeof listRecentCorrelationAggregates>>;
           try {
             rows = await listRecentCorrelationAggregates("trace_id", 10, "owner_local", 2);
           } finally {
-            (pool as unknown as { query: unknown }).query = original;
+            restore();
           }
           assert.deepEqual(widths, [2, 20, 200, null], "every tier ran, the last reading every row");
           assert.deepEqual(

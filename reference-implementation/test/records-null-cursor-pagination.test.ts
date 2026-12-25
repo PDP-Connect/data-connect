@@ -24,9 +24,12 @@ import { isDeepStrictEqual } from "node:util";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
-import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
+import { systemScope } from "../server/person-scope.ts";
+import { postgresBackfillRecordCursorValuesForManifest } from "../server/postgres-records.ts";
+import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { queueOffsetSortValueRepairs, runRecordDerivedRepairRound } from "../server/record-derived-repair.ts";
 import { ingestRecord, queryRecords } from "../server/records.ts";
-import { sortInstant } from "../server/sort-instant.ts";
+import { sortInstant, utcSpelling, utcSpellingSql } from "../server/sort-instant.ts";
 import {
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
@@ -297,6 +300,195 @@ CASES.push([
   },
 ]);
 
+// Times written with an offset, among times in UTC. Their text order is not their time order.
+const OFFSET_ROWS: Json[] = [
+  { id: "o3", updated_at: "2026-04-01T09:00:00-08:00" },
+  { id: "o1", updated_at: "2026-04-01T23:59:00+14:00" },
+  { id: "o2", updated_at: "2026-04-01T16:30:00Z" },
+  { id: "o5", updated_at: "2026-04-01T19:30:00.250-08:00" },
+  { id: "o4", updated_at: "2026-04-01T18:00:00Z" },
+  { id: "o6" },
+];
+const OFFSET_ASC = ["o1", "o2", "o3", "o4", "o5"];
+
+async function assertOffsetOrder(read: (params: Json) => Promise<ListPage>): Promise<void> {
+  for (const order of ["asc", "desc"] as const) {
+    const [expected] = acceptedOrders(OFFSET_ASC, ["o6"], order);
+    for (const limit of [100, ...LIMITS]) {
+      assert.deepEqual(await pageIds(read, order, limit), expected, `${order} limit=${limit}`);
+    }
+  }
+}
+
+CASES.push([
+  "dated: times with a UTC offset sort by time among times in UTC, and records keep their own spelling",
+  async (store) => {
+    const read = await seedConnection(store, DATED, OFFSET_ROWS);
+    await assertOffsetOrder(read);
+    const { data } = await read({ limit: 100, order: "asc" });
+    assert.equal((data[2]?.data as Json).updated_at, "2026-04-01T09:00:00-08:00");
+  },
+]);
+
+const POSTGRES_CASES: Array<[string, Case]> = [
+  [
+    "dated: sort values that an older version stored with their offset are found once and repaired",
+    async (store) => {
+      const read = await seedConnection(store, DATED, OFFSET_ROWS);
+      const asStoredBefore = "UPDATE records SET cursor_value = record_json ->> 'updated_at' WHERE record_key LIKE 'o%'";
+      await postgresQuery(asStoredBefore);
+      const system = systemScope("test offset sort values");
+      await queueOffsetSortValueRepairs(system);
+      const { completed, failed } = await runRecordDerivedRepairRound(system);
+      assert.ok(completed > 0);
+      assert.equal(failed, 0);
+      await assertOffsetOrder(read);
+      await postgresQuery(asStoredBefore);
+      await queueOffsetSortValueRepairs(system);
+      assert.equal((await runRecordDerivedRepairRound(system)).attempted, 0, "the search runs once per database");
+    },
+  ],
+  [
+    "dated: a page token from before the repair works until its record is repaired, then asks to start again",
+    async (store) => {
+      const read = await seedConnection(store, DATED, OFFSET_ROWS);
+      const mine = `record_key LIKE 'o%' AND connector_instance_id = 'cin_null_cursor_pagination_${caseCounter}'`;
+      await postgresQuery(`UPDATE records SET cursor_value = record_json ->> 'updated_at' WHERE ${mine}`);
+      for (const order of ["asc", "desc"] as const) {
+        assertExactlyOnce(await pageIds(read, order, 1), [...OFFSET_ASC, "o6"], `${order} before the repair`);
+      }
+      const first = await read({ limit: 1, order: "asc" });
+      assert.equal(first.data[0]?.id, "o3", "the older order is by text");
+      const next = { cursor: first.next_cursor, limit: 100, order: "asc" };
+      assert.equal((await read(next)).data.length, 5);
+      await postgresQuery(`UPDATE records SET cursor_value = ${utcSpellingSql("(record_json ->> 'updated_at')")} WHERE ${mine}`);
+      await assert.rejects(read(next), { code: "invalid_cursor", message: /Start again/ });
+      await assertOffsetOrder(read);
+    },
+  ],
+  [
+    "dated: a refresh of the connector's description keeps the time order",
+    async (store) => {
+      const read = await seedConnection(store, DATED, OFFSET_ROWS);
+      const manifest = manifestFor(`null-cursor-pagination-${caseCounter}`);
+      assert.deepEqual(await postgresBackfillRecordCursorValuesForManifest(manifest as never), { updated: 0 });
+      await postgresQuery("UPDATE records SET cursor_value = NULL WHERE record_key LIKE 'o%'");
+      await postgresBackfillRecordCursorValuesForManifest(manifest as never);
+      await assertOffsetOrder(read);
+    },
+  ],
+  [
+    "dated: a refresh repairs a long stream in pages, and leaves records that a sync holds to the background repair",
+    async (store) => {
+      const read = await seedConnection(store, DATED, OFFSET_ROWS);
+      const manifest = manifestFor(`null-cursor-pagination-${caseCounter}`);
+      const instanceId = `cin_null_cursor_pagination_${caseCounter}`;
+      await postgresQuery(
+        `INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, semantic_time, version, primary_key_text)
+         SELECT connector_id, connector_instance_id, stream, 'a' || lpad(n::text, 4, '0'),
+                jsonb_build_object('id', 'a' || lpad(n::text, 4, '0'), 'updated_at', '2026-03-01T09:00:00-08:00'),
+                emitted_at, semantic_time, 100 + n, 'a' || lpad(n::text, 4, '0')
+           FROM records, generate_series(1, 600) AS n WHERE connector_instance_id = $1 AND record_key = 'o1'`,
+        [instanceId]
+      );
+      await postgresQuery("UPDATE records SET cursor_value = record_json ->> 'updated_at' WHERE connector_instance_id = $1", [instanceId]);
+      const wrong = async () => {
+        const { rows } = await postgresQuery<{ n: string }>(
+          "SELECT count(*) AS n FROM records WHERE connector_instance_id = $1 AND cursor_value LIKE '%-08:00'",
+          [instanceId]
+        );
+        return Number(rows[0]?.n);
+      };
+      assert.equal(await wrong(), 602);
+      const sync = await getPostgresPool().connect();
+      try {
+        await sync.query("BEGIN");
+        await sync.query("SELECT 1 FROM records WHERE connector_instance_id = $1 AND record_key = 'o5' FOR UPDATE", [instanceId]);
+        await postgresBackfillRecordCursorValuesForManifest(manifest as never);
+        assert.equal(await wrong(), 90, "512 records are repaired beside the one that the sync holds");
+      } finally {
+        await sync.query("ROLLBACK");
+        sync.release();
+      }
+      const { completed, failed } = await runRecordDerivedRepairRound(systemScope("test busy sort values"));
+      assert.deepEqual([completed, failed, await wrong()], [1, 0, 0]);
+      assert.equal((await read({ limit: 1, order: "desc" })).data[0]?.id, "o5");
+    },
+  ],
+  [
+    "dated: a connection too large to search in time is repaired too, and does not stop the ones after it",
+    async (store) => {
+      const reads = [await seedConnection(store, DATED, OFFSET_ROWS), await seedConnection(store, DATED, OFFSET_ROWS)];
+      const [large, after] = [`cin_null_cursor_pagination_${caseCounter - 1}`, `cin_null_cursor_pagination_${caseCounter}`];
+      await postgresQuery(
+        "UPDATE records SET cursor_value = record_json ->> 'updated_at' WHERE connector_instance_id IN ($1, $2)",
+        [large, after]
+      );
+      await postgresQuery("DELETE FROM record_derived_repair_pending");
+      // Search again from just before the large one.
+      await postgresQuery(
+        `UPDATE storage_migration_ledger SET status = 'running', cursor =
+           (SELECT max(connector_instance_id) FROM connector_instances WHERE connector_instance_id < $1)
+          WHERE migration_id = 'record_sort_values_in_utc_v1'`,
+        [large]
+      );
+      const system = systemScope("test large connection");
+      const configured = process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS;
+      process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS = "1500";
+      const holder = await getPostgresPool().connect();
+      try {
+        // While this lock is held, a read of `records` lasts longer than the limit, as it does on a very large one.
+        await holder.query("BEGIN");
+        await holder.query("LOCK TABLE records IN ACCESS EXCLUSIVE MODE");
+        await queueOffsetSortValueRepairs(system, { maxDurationMs: 1 });
+      } finally {
+        await holder.query("ROLLBACK");
+        holder.release();
+        if (configured === undefined) {
+          delete process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS;
+        } else {
+          process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS = configured;
+        }
+      }
+      const queued = await postgresQuery<{ stream: string }>(
+        "SELECT stream FROM record_derived_repair_pending WHERE connector_instance_id = $1 ORDER BY stream",
+        [large]
+      );
+      assert.deepEqual(queued.rows.map((row) => row.stream), [DATED, RANKED].sort());
+      await queueOffsetSortValueRepairs(system);
+      assert.equal((await runRecordDerivedRepairRound(system)).failed, 0);
+      for (const read of reads) {
+        await assertOffsetOrder(read);
+      }
+    },
+  ],
+  [
+    "the UTC spelling is the same in a statement as in an ingest",
+    async () => {
+      const values = [
+        ...OFFSET_ROWS.flatMap((row) => (row.updated_at ? [String(row.updated_at)] : [])),
+        "2026-04-01T09:00:00+00:00",
+        "2026-04-01t09:00:00.123456789-03:30",
+        "2024-02-29T23:30:00-01:00",
+        "2026-02-30T09:00:00-08:00",
+        "2026-04-01T09:00:60-08:00",
+        "2026-04-01T24:00:00-08:00",
+        "2026-04-01T09:00:00+15:00",
+        "2026-04-01",
+        "2026-04-01T09:00:00",
+        "-08:00",
+        "",
+      ];
+      for (const value of values) {
+        const { rows } = await postgresQuery<{ at: string }>(`SELECT ${utcSpellingSql("$1::text")} AS at`, [value]);
+        assert.equal(rows[0]?.at, utcSpelling(value), value);
+      }
+      assert.equal(utcSpelling("2026-04-01T19:30:00.250-08:00"), "2026-04-02T03:30:00.250Z");
+      assert.equal(utcSpelling("2026-02-30T09:00:00-08:00"), "2026-02-30T09:00:00-08:00");
+    },
+  ],
+];
+
 const SQLITE_CASES: Array<[string, Case]> = [
   [
     "dated: records sort by the instant their value names, and pages agree with the unpaged order",
@@ -336,7 +528,7 @@ if (POSTGRES_URL) {
         initDb(":memory:");
         await initPostgresStorage({ backend: "postgres", databaseUrl });
         try {
-          for (const [name, run] of CASES) {
+          for (const [name, run] of [...CASES, ...POSTGRES_CASES]) {
             await t.test(name, () => run(createPostgresConnectorInstanceStore()));
           }
         } finally {

@@ -87,8 +87,8 @@ export function ServerUnreachableView({
         <>
           <div className="rr-g-buttons mt-3">
             <TryAgain />
-            <Link className={buttonClass({ tone: "outlined" })} href="/server-checks">
-              Server checks
+            <Link className={buttonClass({ tone: "outlined" })} href="/settings/troubleshooting">
+              Troubleshooting
             </Link>
           </div>
           <details className="pdpp-caption mt-3 text-muted-foreground">

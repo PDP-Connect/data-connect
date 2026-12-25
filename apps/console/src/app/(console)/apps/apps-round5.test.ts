@@ -17,5 +17,5 @@ test("the app page puts the warning before Remove access, and says 'not read yet
   assert.ok(page.indexOf("could not confirm who runs this app") < page.indexOf("name={removeAllLabel}"));
   // round-5.md: an empty reading message belongs in the access group.
   assert.ok(page.includes("recent && !hasRecentReading"));
-  assert.match(page, /aria-label=\{approvalOnly \? `Remove approval for \$\{name\}` : `Stop reading \$\{name\}`\}/);
+  assert.match(page, /\{removeLabel\} to \{name\}<\/Menu\.Item>/);
 });

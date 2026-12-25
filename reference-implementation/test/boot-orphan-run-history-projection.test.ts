@@ -17,7 +17,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import Database from "./helpers/sqlite-driver.ts";
-import { emitControllerBootedAndStashEpoch, reconcileOrphanedRunsAtBoot } from "../lib/controller-boot.ts";
+import {
+  emitControllerBootedAndStashEpoch,
+  reconcileOrphanedRunsAtBoot,
+  recordControllerClosing,
+} from "../lib/controller-boot.ts";
 import { clearCurrentBootEpoch, emitSpineEvent } from "../lib/spine.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
@@ -566,25 +570,126 @@ async function exerciseTerminalDriftIsolation(query: DriftFixtureQuery, postgres
   ]);
 }
 
+function sqliteFixtureQuery(raw: InstanceType<typeof Database>): DriftFixtureQuery {
+  return (sql, params) => {
+    // Expand repeated placeholders to positional bindings for the SQLite fixture.
+    const values: (string | null)[] = [];
+    const statement = sql.replace(/\$([1-9][0-9]*)/gu, (_match, index: string) => {
+      values.push(params[Number(index) - 1] ?? null);
+      return "?";
+    });
+    const stmt = raw.prepare(statement);
+    if (statement.trimStart().startsWith("SELECT")) {
+      return Promise.resolve(stmt.all(...values));
+    }
+    stmt.run(...values);
+    return Promise.resolve([]);
+  };
+}
+
 test("SQLite boot drift repair requires a terminal event from the same exact connection", async () => {
   const dbPath = tempDbPath();
   initDb(dbPath);
   const raw = new Database(dbPath);
   try {
-    await exerciseTerminalDriftIsolation((sql, params) => {
-      // Expand repeated placeholders to positional bindings for the SQLite fixture.
-      const values: (string | null)[] = [];
-      const statement = sql.replace(/\$([1-9][0-9]*)/gu, (_match, index: string) => {
-        values.push(params[Number(index) - 1] ?? null);
-        return "?";
+    await exerciseTerminalDriftIsolation(sqliteFixtureQuery(raw), false);
+  } finally {
+    raw.close();
+    closeDb();
+    clearCurrentBootEpoch();
+  }
+});
+
+interface EndedCase {
+  /** What the run was asking when its process ended. */
+  readonly asks?: { readonly answered?: boolean; readonly ownerAction: string };
+  /** The server that ran it wrote down that it was closing. */
+  readonly closed?: boolean;
+  readonly endedBy: "close" | "crash" | null;
+  /** It ran on a version from before closes were written down. */
+  readonly oldVersion?: boolean;
+  readonly previousExit?: "other" | "self";
+}
+
+const HOW_RUNS_END: Record<string, EndedCase> = {
+  "the desktop app stopped the server": { endedBy: "close", previousExit: "other" },
+  "the process went away without a word": { endedBy: "crash" },
+  "the server closed": { closed: true, endedBy: "close" },
+  "the server closed, and the desktop app saw it end": { closed: true, endedBy: "close", previousExit: "self" },
+  "the server ended by itself under the desktop app": { endedBy: "crash", previousExit: "self" },
+  "the version could not say how it ended": { endedBy: "close", oldVersion: true, previousExit: "self" },
+  "waiting for a browser sign-in": { asks: { ownerAction: "act_elsewhere" }, endedBy: null },
+  "waiting for a browser sign-in, then answered": {
+    asks: { answered: true, ownerAction: "act_elsewhere" },
+    endedBy: "crash",
+  },
+  "waiting for a browser sign-in while the server closed": {
+    asks: { ownerAction: "act_elsewhere" },
+    closed: true,
+    endedBy: null,
+  },
+  "waiting for something no person does": { asks: { ownerAction: "none" }, endedBy: "crash" },
+};
+
+/** Each case is one server that runs a sync, ends its way, and the next server that says how it ended. */
+async function exerciseHowRunsEnded(query: DriftFixtureQuery): Promise<void> {
+  const suffix = `${Date.now()}_${Math.round(Math.random() * 1e8)}`;
+  const controllerId = `ended_${suffix}`;
+  const boot = (name: string) =>
+    emitControllerBootedAndStashEpoch({ bootEpoch: `${name}_${suffix}`, controllerId });
+  for (const [index, [name, ended]] of Object.entries(HOW_RUNS_END).entries()) {
+    const runId = `run_ended_${index}_${suffix}`;
+    const event = (type: string, data: Record<string, unknown>) =>
+      emitSpineEvent({
+        actor_id: CONNECTOR_ID,
+        actor_type: "runtime",
+        data: { connection_id: INSTANCE_ID, connector_instance_id: INSTANCE_ID, ...data },
+        event_type: type,
+        object_id: runId,
+        object_type: "run",
+        run_id: runId,
+        status: "started",
       });
-      const stmt = raw.prepare(statement);
-      if (statement.trimStart().startsWith("SELECT")) {
-        return Promise.resolve(stmt.all(...values));
+    // biome-ignore lint/performance/noAwaitInLoops: one server after the other.
+    const epoch = await boot(`runs_${index}`);
+    await event("run.started", { ...epoch, ...(ended.oldVersion ? {} : { closes_are_recorded: true }) });
+    if (ended.asks) {
+      const request = { assistance_request_id: `asst_${runId}`, owner_action: ended.asks.ownerAction };
+      await event("run.assistance_requested", request);
+      if (ended.asks.answered) {
+        await event("run.assistance_resolved", request);
       }
-      stmt.run(...values);
-      return Promise.resolve([]);
-    }, false);
+    }
+    if (ended.closed) {
+      await recordControllerClosing();
+    }
+    clearCurrentBootEpoch();
+    const next = await boot(`next_${index}`);
+    const { crashed } = await reconcileOrphanedRunsAtBoot(next, { previousExit: ended.previousExit });
+    const [row] = (await query(
+      "SELECT terminal_reason, facts_json, (SELECT data_json FROM spine_events WHERE run_id = $1 AND event_type = 'run.abandoned') AS event_json FROM run_history WHERE run_id = $2",
+      [runId, runId]
+    )) as { event_json: unknown; facts_json: unknown; terminal_reason: string }[];
+    const read = (value: unknown) => (typeof value === "string" ? JSON.parse(value) : value) as { ended_by?: string };
+    assert.equal(read(row?.facts_json).ended_by ?? null, ended.endedBy, name);
+    assert.equal(read(row?.event_json).ended_by ?? null, ended.endedBy, `${name}: the event says the same`);
+    assert.equal(
+      row?.terminal_reason,
+      ended.endedBy === null
+        ? "controller_terminated_while_awaiting_owner_interaction"
+        : "controller_terminated_before_run_finished",
+      name
+    );
+    assert.deepEqual(crashed, ended.endedBy === "crash" ? [{ connectorInstanceId: INSTANCE_ID, runId }] : [], name);
+  }
+}
+
+test("SQLite: the next start says whether DataConnect closed or crashed under a sync", async () => {
+  const dbPath = tempDbPath();
+  initDb(dbPath);
+  const raw = new Database(dbPath);
+  try {
+    await exerciseHowRunsEnded(sqliteFixtureQuery(raw));
   } finally {
     raw.close();
     closeDb();
@@ -599,6 +704,18 @@ if (configuredPostgresTestUrl) {
     await initPostgresStorage({ backend: "postgres", databaseUrl });
     try {
       await exerciseTerminalDriftIsolation(async (sql, params) => (await postgresQuery(sql, [...params])).rows, true);
+    } finally {
+      await closePostgresStorage();
+      closeDb();
+      clearCurrentBootEpoch();
+    }
+  });
+
+  test("PostgreSQL: the next start says whether DataConnect closed or crashed under a sync", async () => {
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl });
+    try {
+      await exerciseHowRunsEnded(async (sql, params) => (await postgresQuery(sql, [...params])).rows);
     } finally {
       await closePostgresStorage();
       closeDb();

@@ -87,10 +87,18 @@ import {
   RecordsIngestSystemicFailureError,
   type RejectionReceipt,
 } from "../../operations/rs-records-ingest/index.ts";
+import { listReadableConnections } from "../connection-identity.ts";
 import { canonicalConnectorKey } from "../connector-key.ts";
-import { HOSTED_INGEST_MAX_LINE_BYTES } from "../hosted-ingest-limits.ts";
-import { type PairwiseReadToken, pairwiseOwnerReadMap, parsePairwiseReadSelector } from "../pairwise-rs-identity.ts";
+import { HOSTED_INGEST_MAX_LINE_BYTES, HOSTED_INGEST_MAX_REQUEST_BYTES } from "../hosted-ingest-limits.ts";
+import {
+  instanceIdRequired,
+  type PairwiseReadToken,
+  pairwiseOwnerReadMap,
+  parsePairwiseReadSelector,
+} from "../pairwise-rs-identity.ts";
+import { personScopeFromOwnerToken } from "../person-scope.ts";
 import { noteOwnerDelete, noteRecordsCleared } from "../records-renamed-notice.ts";
+import { READABLE_CONNECTION_STATUSES } from "../stores/connector-instance-store.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
@@ -612,7 +620,7 @@ function insertHostedRejectionReceipt(
 export function mountRsBlobsUpload(app: AppLike, ctx: MountRsMutationContext): void {
   app.post(
     "/v1/blobs",
-    { contract: "uploadBlob" },
+    { bodyLimit: HOSTED_INGEST_MAX_REQUEST_BYTES, contract: "uploadBlob" },
     ctx.requireBlobUploadAuth,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
@@ -970,7 +978,11 @@ interface OwnerDeleteTarget {
  * handle that rows carry, by the same rule as a single-record read; the source then follows from the account. The
  * stored-id alias `connector_instance_id` keeps working when neither is sent.
  */
-async function resolveOwnerDeleteTarget(ctx: MountRsMutationContext, req: RouteRequest): Promise<OwnerDeleteTarget> {
+async function resolveOwnerDeleteTarget(
+  ctx: MountRsMutationContext,
+  req: RouteRequest,
+  allowStatuses?: readonly string[]
+): Promise<OwnerDeleteTarget> {
   const { connector_instance_id: storedIdAlias, ...query } = req.query;
   const connectorId = canonicalizeConnectorId(ctx.resolveSingleConnectorIdQueryValue(query.connector_id));
   const connectorInstanceId = ctx.resolveSingleConnectorIdQueryValue(storedIdAlias);
@@ -983,11 +995,33 @@ async function resolveOwnerDeleteTarget(ctx: MountRsMutationContext, req: RouteR
     if (connectorInstanceId && connectorInstanceId !== internalId) {
       throw Object.assign(new Error("Instance selectors must name the same instance"), { code: "invalid_request" });
     }
-    const namespace = await ctx.resolveOwnerConnectorNamespace(req, connectorId, { connectorInstanceId: internalId });
+    const namespace = await ctx.resolveOwnerConnectorNamespace(req, connectorId, {
+      ...(allowStatuses ? { allowStatuses } : {}),
+      connectorInstanceId: internalId,
+    });
     return { connectorId: connectorId ?? namespace.connectorId, connectorInstanceId: internalId };
   } catch (err) {
     return { connectorId, connectorInstanceId: null, refusal: err as Error & { code?: string } };
   }
+}
+
+/**
+ * The account a single-record delete acts on. A saved record can be deleted wherever it can be read, so paused and
+ * disconnected accounts count: a request that names none is refused when there are two, whatever their state, and
+ * means the only one otherwise (Core, "Delete a record").
+ */
+async function resolveOwnerRecordDeleteTarget(
+  ctx: MountRsMutationContext,
+  req: RouteRequest
+): Promise<OwnerDeleteTarget> {
+  const target = await resolveOwnerDeleteTarget(ctx, req, READABLE_CONNECTION_STATUSES);
+  if (target.refusal || target.connectorInstanceId || !target.connectorId) {
+    return target;
+  }
+  const readable = await listReadableConnections(personScopeFromOwnerToken(req), target.connectorId);
+  return readable.length > 1
+    ? { ...target, refusal: instanceIdRequired() }
+    : { ...target, connectorInstanceId: readable[0]?.connectorInstanceId ?? null };
 }
 
 // DELETE /v1/streams/:stream/records (polyfill mode only)
@@ -1110,7 +1144,7 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
     ctx.requireOwner,
     ctx.rejectUnsupportedCoreVersion,
     async (req: RouteRequest, res: RouteResponse) => {
-      const { connectorId, connectorInstanceId, refusal } = await resolveOwnerDeleteTarget(ctx, req);
+      const { connectorId, connectorInstanceId, refusal } = await resolveOwnerRecordDeleteTarget(ctx, req);
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       const requestedRecordId = req.params.id ?? "";
       const mutationContext = ctx.buildMutationContext(req, res, {
@@ -1132,6 +1166,7 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
             const namespace =
               storageNamespace ??
               (await ctx.resolveOwnerConnectorNamespace(req, cid, {
+                allowStatuses: READABLE_CONNECTION_STATUSES,
                 connectorInstanceId,
               }));
             // ctx.deleteRecord is untyped (.js host): SQLite returns the deleted
@@ -1149,6 +1184,7 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
             const visible = Boolean((manifest.streams || []).find((stream) => stream.name === streamName));
             if (visible) {
               storageNamespace = await ctx.resolveOwnerConnectorNamespace(req, cid, {
+                allowStatuses: READABLE_CONNECTION_STATUSES,
                 connectorInstanceId,
               });
             }
@@ -1236,7 +1272,7 @@ function requestBodyBytes(body: unknown): Buffer {
 
 export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext): void {
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this route adapter is the audited HTTP boundary for ingest admission, instrumentation, hosted rejection receipts, and response mapping; splitting it during the durable-rejection fix would obscure the unchanged route contract.
-  app.post("/v1/ingest/:stream", ctx.requireToken, ctx.requireOwner, async (req: RouteRequest, res: RouteResponse) => {
+  app.post("/v1/ingest/:stream", { bodyLimit: HOSTED_INGEST_MAX_REQUEST_BYTES }, ctx.requireToken, ctx.requireOwner, async (req: RouteRequest, res: RouteResponse) => {
     const connectorId = canonicalizeConnectorId(ctx.resolveSingleConnectorIdQueryValue(req.query.connector_id));
     const connectorInstanceId = ctx.resolveSingleConnectorIdQueryValue(req.query.connector_instance_id);
     // Run-bound connector ingestion threads its run_id through so the storage
@@ -1289,6 +1325,8 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
         return storageNamespace;
       };
       const { ingestRecords } = ctx;
+      // Each record is saved on its own, so a request that fails can still have saved some.
+      let savedCount = 0;
       const dependencies: RecordsIngestDependencies = {
         hasManifestStream: async (cid: string, streamName: string) => {
           const manifest = await ctx.resolveRegisteredConnectorManifest(cid);
@@ -1297,6 +1335,7 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
         ingestRecord: async (cid: string, _cin: string | null, record: Record<string, unknown>) => {
           const namespace = storageNamespace ?? (await resolveAdmittedNamespace(cid, _cin));
           const result = await ingestRecordClassified(ctx, namespace, record, runId);
+          savedCount += 1;
           if (ctx.getAcquisitionBatchForIngest && namespace.connectorInstanceId) {
             acquisitionBatchPromise ??= Promise.resolve(
               ctx.getAcquisitionBatchForIngest(namespace.connectorInstanceId, runId)
@@ -1375,6 +1414,7 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
                   afterRecord,
                   { requireConnectionAdmission: Boolean(namespace.connectorInstanceId), runId }
                 );
+                savedCount += outcomes.filter((outcome) => batchOutcomeError(outcome) === null).length;
                 return mapBatchIngestOutcomes(records, outcomes);
               },
             }
@@ -1428,6 +1468,13 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
               retryable_failure_count: opErr.retryableFailureCount,
             });
           }
+          // A source that holds records has left set-up, also when the request that saved them failed. Storage has
+          // just failed, so this write may fail too; the start-up repair then does it.
+          await maybeActivateDraftAfterIngest(ctx, storageNamespace, savedCount).catch((err: unknown) =>
+            console.warn("rs.records.ingest could not finish set-up after a partial save", {
+              code: (err as { code?: unknown } | null)?.code ?? null,
+            })
+          );
           return await ctx.rejectMutation(res, req, mutationContext, mapped);
         }
         throw opErr;
@@ -1579,6 +1626,7 @@ export function mountRsConnectorStateGet(app: AppLike, ctx: MountRsMutationConte
 export function mountRsConnectorStatePut(app: AppLike, ctx: MountRsMutationContext): void {
   app.put(
     "/v1/state/:connectorId",
+    { bodyLimit: HOSTED_INGEST_MAX_REQUEST_BYTES },
     ctx.requireToken,
     ctx.requireOwner,
     async (req: RouteRequest, res: RouteResponse) => {

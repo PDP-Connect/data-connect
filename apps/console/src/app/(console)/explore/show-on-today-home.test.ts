@@ -10,7 +10,7 @@ import type { TodayKindChoices } from "../lib/today-choices.ts"
 
 Object.assign(globalThis, { React });
 
-test("Today hides a selected connection and kind, and restores it when enabled", () => {
+test("Home hides a selected connection and kind, and restores it when enabled", () => {
   const entries = [
     { connectionId: "one", connectorId: "mail", stream: "messages", displayAt: "2026-11-28T12:00:00Z", object: "timeline_record", recordId: "a", preview: {}, source: "mail" },
     { connectionId: "two", connectorId: "mail", stream: "messages", displayAt: "2026-11-28T11:00:00Z", object: "timeline_record", recordId: "b", preview: {}, source: "mail" },
@@ -20,7 +20,7 @@ test("Today hides a selected connection and kind, and restores it when enabled",
   assert.equal(homeRecordRows(entries, 0, []).length, 2)
 })
 
-test("Today keeps the existing empty messages when nothing qualifies or no records exist", () => {
+test("Home keeps the existing empty messages when nothing qualifies or no records exist", () => {
   const entry = { connectionId: "one", connectorId: "mail", stream: "messages", displayAt: "2026-11-28T12:00:00Z", object: "timeline_record", recordId: "a", preview: {}, source: "mail" } as never
   const render = (entries: never[], hiddenKinds: { connectionId: string; stream: string }[]) => renderToStaticMarkup(createElement(NewRecords, { language: "en-US", entries, failed: false, hiddenKinds, now: Date.parse("2026-11-28T12:00:00Z"), timezoneOffset: 0 }))
   assert.match(render([], []), /Your newest records will appear here\./)
@@ -52,11 +52,11 @@ async function renderToday(choices: TodayKindChoices, entries: never[]) {
   return html;
 }
 
-const UNAVAILABLE_LINE = "Couldn’t load your Today choices.";
+const UNAVAILABLE_LINE = "Couldn’t load your choices for Home.";
 const hiddenEntry = { connectionId: "one", connectorId: "mail", stream: "messages", displayAt: "2026-11-28T12:00:00Z", object: "timeline_record", recordId: "hidden-mail", preview: { title: "Hidden mail kind" }, source: "mail" } as never;
 const shownEntry = { connectionId: "two", connectorId: "bank", stream: "transactions", displayAt: "2026-11-28T11:00:00Z", object: "timeline_record", recordId: "shown-bank", preview: { title: "Shown bank kind" }, source: "bank" } as never;
 
-test("Today leaves the preview out and shows the one-line notice when the choices read fails", async () => {
+test("Home leaves the preview out and shows the one-line notice when the choices read fails", async () => {
   const html = await renderToday({ state: "unavailable" }, [hiddenEntry, shownEntry]);
   assert.ok(html.includes(UNAVAILABLE_LINE));
   assert.equal(html.split(UNAVAILABLE_LINE).length - 1, 1);
@@ -64,10 +64,10 @@ test("Today leaves the preview out and shows the one-line notice when the choice
   assert.ok(!html.includes("Hidden mail kind"), "a kind the person hid must not show when the choices cannot be read");
   assert.ok(!html.includes("Shown bank kind"));
   assert.ok(!html.includes("New in your data"));
-  assert.doesNotMatch(html, /Could not|\(\d{3}\)|HTTP|Today preferences/);
+  assert.doesNotMatch(html, /Could not|\(\d{3}\)|HTTP/);
 });
 
-test("Today hides the saved kind and shows no notice when the choices read succeeds", async () => {
+test("Home hides the saved kind and shows no notice when the choices read succeeds", async () => {
   const html = await renderToday({ state: "ready", hidden: [{ connectionId: "one", stream: "messages" }] }, [hiddenEntry, shownEntry]);
   assert.ok(!html.includes(UNAVAILABLE_LINE));
   assert.ok(!html.includes("Hidden mail kind"));

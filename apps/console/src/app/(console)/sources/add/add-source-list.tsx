@@ -15,6 +15,7 @@ import {
   ADD_SOURCE_COPY,
   type AddSourceListModel,
   type AddSourceRow,
+  hiddenMatchCopy,
   noMatchCopy,
   searchAddSourceList,
 } from "./add-source-list-model.ts";
@@ -232,6 +233,12 @@ export function AddSourceList({
             {noMatchCopy(result.query)}
           </p>
         )
+      ) : result.kind === "hidden" ? (
+        // One link for everyone: a member's Early features is read-only and says only an admin can change it.
+        <p className="rr-g-second" data-testid="add-source-hidden" role="status">
+          {hiddenMatchCopy(result.query, result.switches)}{" "}
+          <Link className="text-primary underline" href={`/settings#${result.switches[0]?.id}`}>Early features</Link>.
+        </p>
       ) : (
         <>
           {mainRows.length ? (

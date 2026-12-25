@@ -37,18 +37,13 @@ const OWNER_ROUTE_PREFIXES = [
   "/webhooks",
   "/search",
   "/stream-playground",
-  "/settings/data-source-updates",
-  "/settings/password-and-sign-in",
-  "/settings/for-developers",
+  "/settings",
   // Return targets issued before the address move resolve through Next redirects.
   "/sources",
   "/syncs",
   "/connect",
   "/deployment",
   "/event-subscriptions",
-  "/settings/packages",
-  "/settings/sign-in",
-  "/settings/developers",
 ] as const;
 
 // Character-code scan instead of a regex literal. A regex form with

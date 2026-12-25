@@ -39,9 +39,15 @@ import {
   type OwnerSourcesDomEvidence,
   type StreamHealthAuthorityResult,
 } from "../scripts/stream-health-audit/authority.ts";
-import { emitControllerBootedAndStashEpoch, reconcileOrphanedRunsAtBoot } from "../lib/controller-boot.ts";
+import {
+  emitControllerBootedAndStashEpoch,
+  type ReconcileResult,
+  reconcileOrphanedRunsAtBoot,
+  recordControllerClosing,
+} from "../lib/controller-boot.ts";
 import { exec, getOne, referenceQueries, transaction } from "../lib/db.ts";
-import { checkOrphanedRecordsAtBoot } from "../lib/orphaned-record-check.ts";
+import { historyImport } from "../lib/history-import.ts";
+import { checkOrphanedRecords } from "../lib/orphaned-record-check.ts";
 import {
   createTraceContext,
   emitSpineEvent,
@@ -58,6 +64,7 @@ import {
   type RunKey,
   searchSpine,
 } from "../lib/spine.ts";
+import { displayRecoveryHint } from "../lib/sync-cause.ts";
 import { buildEventPayload } from "../operations/as-client-event-subscriptions/index.ts";
 import type {
   ConnectorIdentityPageBoundary,
@@ -109,7 +116,7 @@ import {
 import { sealClientEventToken } from "./client-event-tokens.ts";
 import { removeConnectorActivation } from "./connector-install/activation-authority.ts";
 import { listConnectorDefinitionFacts, listConnectorDefinitionRemovals, manifestProviderIdentityGroup, removeConnectorDefinition } from "./connector-definition-store.ts";
-import { installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
+import { deviceProfileToStore, installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
 import { connectorHasActiveRun, previousSyncsOfConnector, startConnectorAutoUpdates } from "./connector-auto-update-runtime.ts";
 import { validateConnectorManifest } from "./connector-manifest-validation.ts";
 import {
@@ -134,6 +141,7 @@ import { createInstanceIdentityProvider } from "./instance-identity.ts";
 import { ACCEPT_NEW_IDENTITY_ENV, enforceInstanceIdentityPin } from "./instance-identity-pin.ts";
 import { createRecoveryKeyStore } from "./recovery-key-store.ts";
 import {
+  createAssistanceDelivery,
   createEscalationDelivery,
   probeNonPressureRecoverableCount,
   probeSourcePressureGaps,
@@ -176,6 +184,7 @@ import {
   getCimdDocument,
   getConfiguredNativeManifest,
   getConnectorManifest,
+  getReadableConnectorManifest,
   getCumulativeClientAccessForPackage,
   getGrantPackageAccess,
   getGrantPackageForOwner,
@@ -222,6 +231,7 @@ import {
   SUPPORTED_COLLECTOR_PROTOCOL_VERSIONS,
 } from "./collector-protocol.ts";
 import { attachActivationScheduleIfAutomatic } from "./connection-activation-schedules.ts";
+import { type DraftHistoryRepairInput, repairDraftsWithHistory } from "./stores/draft-history-repair.ts";
 import { projectStorageDisplayName, resolveRequestConnectionId } from "./connection-id-request.ts";
 import {
   AmbiguousConnectionError,
@@ -260,6 +270,7 @@ import { composeFleetHealthVerdict } from "./fleet-health.ts";
 import {
   type PinnedLocalCollectorManifestResult,
   readPinnedLocalCollectorManifest,
+  storedProfileIsLater,
   readLocalCollectorArtifactDigest,
   readLocalCollectorRelease,
 } from "./local-collector-profiles.ts";
@@ -342,7 +353,7 @@ import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isActivePerson, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
 import { resolvePushRecipients } from "./push-recipients.ts";
-import { mountOwnerSetupRoutes } from "./owner-setup.ts";
+import { mountClaimedSetupRedirect, mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
 import {
   createOwnerPasswordVerifier,
@@ -406,6 +417,7 @@ import {
 } from "./sqlite-relation-key-indexes.ts";
 import {
   aggregateRecordsAcrossBindings,
+  type ClientEventChange,
   assertSqliteConnectorInstanceWritableWithinTransaction,
   classifyIngestFailure,
   deleteAllRecords,
@@ -644,6 +656,7 @@ import { mountRefRunStatus } from "./routes/ref-run-status.ts";
 import { mountRefGrants, mountRefRuns, mountRefTraces } from "./routes/ref-spine-correlations.ts";
 import { mountRefAppHistory } from "./routes/ref-app-history.ts";
 import { mountRefLifecycleTokenDisable } from "./routes/ref-lifecycle-token-disable.ts";
+import { readHistoryUpgradeState, upgradeHistoryTokenNames } from "./stores/history-token-upgrade-store.ts";
 import { disableLifecycleTokenForOwner, disableLifecycleTokensOfGrant, readOwnerGrantLifecycles } from "./stores/grant-lifecycle-storage.ts";
 import { mountRefSyncHistory } from "./routes/ref-sync-history.ts";
 import { mountRefAccessEndings } from "./routes/ref-access-endings.ts";
@@ -687,7 +700,7 @@ import {
   runLexicalSearch,
 } from "./search.ts";
 import { runHybridSearch } from "./search-hybrid.ts";
-import { triggerSearchIndexDirtySelfHeal } from "./search-index-reconcile.ts";
+import { neverRanThisScopesWork, triggerSearchIndexDirtySelfHeal } from "./search-index-reconcile.ts";
 import {
   computeIndexState as computeSemanticIndexState,
   computeSearchIndexHealth,
@@ -759,6 +772,7 @@ import {
   foreignConnectionAsUnknown,
   isExpectedMissingConnectorInstance,
   makeConnectorInstanceSourceBindingKey,
+  READABLE_CONNECTION_STATUSES,
   resolveOwnerConnectorInstanceNamespace,
 } from "./stores/connector-instance-store.ts";
 import { createConsentStore } from "./stores/consent-store.ts";
@@ -805,6 +819,7 @@ import {
   createResumableRunHistoryBackfillStage,
   runStartupRunHistoryBackfillToCompletion,
 } from "./stores/run-history-backfill-stage.ts";
+import { createSourceHolds, type SourceHolds } from "./source-holds.ts";
 import { getDefaultSchedulerStore, invalidateAdmittedWorkAtBoot, type SchedulerStore } from "./stores/scheduler-store.ts";
 import {
   connectorHasRetainedSemanticState,
@@ -1319,6 +1334,7 @@ interface OwnerDeviceAuthStore {
   ) => Promise<unknown>;
 }
 
+const HISTORY_IMPORT_SCOPE = systemScope("the scheduler continues a source's older history for its owner");
 // The maintenance tick, not a request, names a connection in the device-silence push; it acts as that connection's owner.
 const DEVICE_SILENCE_PUSH_SCOPE = systemScope("device-silence push names the owner's connection");
 const AS_PORT = Number.parseInt(process.env.AS_PORT || "7662", 10);
@@ -1336,7 +1352,8 @@ function resolveOwnerLive(opts: ServerOpts): LiveRevisions {
     const dataDir = process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data");
     processOwnerLive = createLiveRevisions();
     registerDefaultLiveTopics(processOwnerLive, {
-      appConfigPath: appConfigPath(),
+      // Asked for at each read, so that a test's server starts without a home of its own.
+      get appConfigPath(): string { return appConfigPath(); },
       autostartPath: autostartStatePath(dataDir),
       remoteAccessPath: remoteAccessConfigPath(dataDir),
     });
@@ -1631,16 +1648,16 @@ async function runRetrievalStartupBackfill({
   // that outlasts a fixed number of attempts still ends in a ticket. No new
   // durable state: if the process stops first, the next startup repeats the
   // backfill.
-  const queueWriteFailed: ConnectorManifest[] = [];
-  const queueRetry = async (manifest: ConnectorManifest, err: unknown) => {
+  const queueWriteFailed: { manifest: ConnectorManifest; needsFullCheck: boolean }[] = [];
+  const queueRetry = async (manifest: ConnectorManifest, err: unknown, needsFullCheck: boolean) => {
     try {
-      await queueStartupSearchIndexRetry(manifest as never, generation);
+      await queueStartupSearchIndexRetry(manifest as never, generation, needsFullCheck);
     } catch (queueError) {
       logger.warn(
         { connectorId: manifest.connector_id, err, queueError },
         "retrieval startup backfill retry queue write failed"
       );
-      queueWriteFailed.push(manifest);
+      queueWriteFailed.push({ manifest, needsFullCheck });
     }
   };
 
@@ -1650,6 +1667,7 @@ async function runRetrievalStartupBackfill({
       return;
     }
     const connectorId = manifest.connector_id;
+    let wordPassDone = false;
     try {
       logger.info({ connectorId }, "retrieval startup backfill connector started");
       // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
@@ -1659,6 +1677,7 @@ async function runRetrievalStartupBackfill({
         manifest: manifest as never,
         signal,
       });
+      wordPassDone = true;
       const semanticBackend = getSemanticBackend();
       if (semanticBackend?.available()) {
         await semanticIndexBackfillForManifest({
@@ -1677,7 +1696,7 @@ async function runRetrievalStartupBackfill({
         // With no backend configured at all nothing is queued, or every boot would
         // dirty every semantic connector.
         logger.warn({ connectorId }, "retrieval startup backfill skipped semantic pass: backend unavailable");
-        await queueRetry(manifest, new Error("semantic backend unavailable at startup"));
+        await queueRetry(manifest, new Error("semantic backend unavailable at startup"), false);
         continue;
       }
       logger.info({ connectorId }, "retrieval startup backfill connector completed");
@@ -1689,7 +1708,9 @@ async function runRetrievalStartupBackfill({
         return;
       }
       logger.warn({ connectorId, err }, "retrieval startup backfill failed for connector");
-      await queueRetry(manifest, err);
+      // Search by meaning saves its position with every page. A word pass does not: it can stop
+      // with some pages written beside the finished mark of the description before.
+      await queueRetry(manifest, err, !(wordPassDone && neverRanThisScopesWork(err)));
     }
   }
 
@@ -1700,11 +1721,11 @@ async function runRetrievalStartupBackfill({
       logger.info({ reason: "shutdown" }, "retrieval startup ticket retry aborted");
       return;
     }
-    const stillFailing: ConnectorManifest[] = [];
-    for (const manifest of pending) {
+    const stillFailing: typeof queueWriteFailed = [];
+    for (const { manifest, needsFullCheck } of pending) {
       try {
         // biome-ignore lint/performance/noAwaitInLoops: Never hold more than one instance deletion fence.
-        await queueStartupSearchIndexRetry(manifest as never, generation);
+        await queueStartupSearchIndexRetry(manifest as never, generation, needsFullCheck);
       } catch (queueError) {
         if (signal?.aborted) {
           return;
@@ -1713,7 +1734,7 @@ async function runRetrievalStartupBackfill({
           { attempt: attempt + 1, connectorId: manifest.connector_id, queueError },
           "retrieval startup backfill ticket write failed again; retrying"
         );
-        stillFailing.push(manifest);
+        stillFailing.push({ manifest, needsFullCheck });
       }
     }
     pending = stillFailing;
@@ -1757,20 +1778,23 @@ function scheduleRetrievalStartupBackfill({
 }
 
 function schedulePolyfillManifestReconciliation({
+  deviceProfilesOnly = false,
   enabled,
   logger,
   manifestsDir,
   reconcile = reconcilePolyfillManifests,
 }: {
+  deviceProfilesOnly?: boolean;
   enabled: boolean;
   logger: LoggerLike;
   manifestsDir?: string;
   reconcile?: typeof reconcilePolyfillManifests;
 }): Promise<void> {
-  logger.info({ enabled }, "polyfill manifest reconciliation scheduled after AS/RS listen");
+  logger.info({ deviceProfilesOnly, enabled }, "polyfill manifest reconciliation scheduled after AS/RS listen");
   return new Promise((resolve) => setImmediate(resolve))
     .then(async () => {
       const summary = await reconcile({
+        deviceProfilesOnly,
         enabled,
         includeUnlisted: process.env.PDPP_EXPOSE_UNPROVEN_CONNECTORS_UAT === "1",
         log: (msg) => logger.info(msg),
@@ -1998,11 +2022,20 @@ async function ensureReferenceConnectorCatalogEntry(
     // index); real retrieval-index maintenance happens on the ingest write path
     // and on any manifest (re)registration. See
     // decouple-device-enrollment-from-ingest-writer-admission design D1.
-    await registerConnector(localCollectorResult.manifest, {
-      backfillRetrievalIndexes: false,
-      // The server's own shipped manifest: a trusted publication, so it may
-      // supersede the accepted content recorded for its version.
-      replaceAcceptedDigest: true,
+    const pinned = localCollectorResult.manifest;
+    // The write depends on what is stored, so it takes the lock that installs
+    // hold. Otherwise an install that finishes between the read and the write
+    // would lose the streams it added.
+    await withConnectorLifecycleLock(connectorLifecycleDataDir(), String(pinned.connector_id), async () => {
+      const stored = await getReadableConnectorManifest(pinned.connector_id);
+      if (storedProfileIsLater(pinned, stored)) return;
+      await registerConnector(await deviceProfileToStore(pinned), {
+        backfillRetrievalIndexes: false,
+        keepServerMadeSourceId: true,
+        // The server's own shipped manifest: a trusted publication, so it may
+        // supersede the accepted content recorded for its version.
+        replaceAcceptedDigest: true,
+      });
     });
     return;
   }
@@ -2593,7 +2626,7 @@ async function rejectMutation(res: ResLike, req: ReqLike, context: MutationConte
     },
   });
   const answer = answerOf(res, err);
-  return pdppError(res, answer.status, answer.code, answer.message);
+  return pdppError(res, answer.status, answer.code, answer.message, err.param ?? null);
 }
 
 // ─── Auth middleware ─────────────────────────────────────────────────────────
@@ -2912,6 +2945,17 @@ function createRequestConnectorInstanceStore() {
   return isPostgresStorageBackend() ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
 }
 
+const DRAFT_HISTORY_SCOPE = systemScope("restore sources left in set-up with history");
+
+function restoreDraftsWithHistory(options: Pick<DraftHistoryRepairInput, "connectorInstanceId" | "logger">) {
+  return repairDraftsWithHistory(DRAFT_HISTORY_SCOPE, {
+    ...options,
+    promoteBinding: (binding, now) =>
+      (typeof binding.kind === "string" ? SETUP_BINDING_PROMOTIONS[binding.kind]?.(binding, now) : undefined) ??
+      binding,
+  });
+}
+
 type DeleteOwnedConnectionOptions = Omit<Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["deleteConnection"]>[1], "purge">;
 
 function deleteOwnedConnection(connectorInstanceId: string, options: DeleteOwnedConnectionOptions) {
@@ -3183,26 +3227,6 @@ function buildControllerStaticSecretRunEnvResolver() {
       manifest,
       ownerSubjectId,
       sourceBinding: connectorInstance?.sourceBinding ?? null,
-    });
-  };
-}
-
-function buildControllerStaticSecretCredentialRejectionMarker() {
-  return async ({
-    connectorInstanceId,
-    reason,
-    rejectedAt,
-  }: {
-    connectorInstanceId: string;
-    reason: string | null;
-    rejectedAt: string;
-    [k: string]: unknown;
-  }) => {
-    const credentialStore = createRequestConnectorInstanceCredentialStore();
-    await credentialStore.markRejected({
-      connectorInstanceId,
-      reason,
-      rejectedAt,
     });
   };
 }
@@ -3589,7 +3613,7 @@ async function resolveOwnerConnectorNamespace(
     connectorInstanceId?: string | null;
     ownerSubjectId?: string | null;
     allowDefaultAccount?: boolean;
-    allowStatuses?: string[];
+    allowStatuses?: readonly string[];
     displayName?: string | null;
     now?: string;
   } = {}
@@ -3759,6 +3783,7 @@ async function resolveOwnerReadScope(req: ReqLike, opts: ServerOpts = {}) {
     const store = createRequestConnectorInstanceStore();
     const namespace = await resolveOwnerConnectorInstanceNamespace({
       allowDefaultAccount: false,
+      allowStatuses: READABLE_CONNECTION_STATUSES,
       connectorId: connectorKey,
       connectorInstanceId: requestedConnection.connectionId,
       connectorInstanceStore: { ...store, get: (id) => store.getForOwner(id, ownerSubjectId) },
@@ -4052,7 +4077,8 @@ function envPositiveInt(readEnv: boolean, name: string): number | undefined {
   return Number(raw.trim());
 }
 
-function resolveOwnerAuthLoginRateLimit(
+/** Exported for its test: how the sign-in limit reads the server's settings. */
+export function resolveOwnerAuthLoginRateLimit(
   opts: ServerOpts,
   readOwnerAuthEnv: boolean
 ):
@@ -4135,6 +4161,7 @@ async function resolveOwnerManifestFromScope(ownerScope: Record<string, unknown>
     try {
       const namespace = await resolveOwnerConnectorInstanceNamespace({
         allowDefaultAccount: false,
+        allowStatuses: READABLE_CONNECTION_STATUSES,
         connectorId: storageBinding.connector_id,
         connectorInstanceId: storageBinding.connector_instance_id ?? null,
         connectorInstanceStore: createRequestConnectorInstanceStore(),
@@ -5275,6 +5302,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
       rateLimit: ownerAuthConfig.loginRateLimit === false ? {} : ownerAuthConfig.loginRateLimit,
       token: opts.ownerSetupToken,
     });
+  } else if (ownerAuth.enabled) {
+    mountClaimedSetupRedirect(app as unknown as Parameters<typeof mountClaimedSetupRedirect>[0]);
   }
 
   // The one answer to "who is reading, and whose data": see `read-authority.ts`.
@@ -6219,6 +6248,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           getConnectorManifest: (connectorId: string) => getConnectorManifest(connectorId),
           getDb: () => getDb(),
           getDiskHeadroom: () => probeDiskHeadroom(opts.dbPath || DB_PATH),
+          getHistoryUpgradeState: () => readHistoryUpgradeState(),
           getLexicalBackendPosture: () => getPostgresLexicalBackendState(),
           getLexicalBackfillProgress: () => getLexicalIndexBackfillProgress(),
           getPostgresDerivedIndexMaintenanceReceipt: () => getLastPostgresDerivedIndexMaintenanceReceipt(),
@@ -6287,6 +6317,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         {
           dbPath: opts.dbPath || DB_PATH,
           mcpResource: base ? trustedMcpResource(base) : null,
+          ownerSignInRequired: ownerAuth.enabled,
         }
       );
     },
@@ -6897,6 +6928,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         };
 
   const refConnectorsContext = {
+    restoreDraftWithHistory: (connectorInstanceId: string) => restoreDraftsWithHistory({ connectorInstanceId }),
     ownerGapReader: (req: ReqLike) => ownerGapReaderFor(ownerPersonScope(req)),
     requireReadAuthority,
     canonicalConnectorKey,
@@ -7217,6 +7249,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     probeStaticSecretCredential: opts.staticSecretCredentialProber as unknown as Parameters<
       typeof mountRefStaticSecretCredentialCapture
     >[1]["probeStaticSecretCredential"],
+    readSourceHolds: (sources: Parameters<SourceHolds["read"]>[0]) => createSourceHolds(getDefaultSchedulerStore()).read(sources),
     requireOwnerSession: ownerAuth.requireOwnerSession,
     requireReadAuthority,
     resolveOwnerConnectorNamespace,
@@ -8632,11 +8665,10 @@ function buildRsApp(opts: ServerOpts = {}) {
         const instance = await store.get(binding.rs_instance);
         if (
           !instance ||
-          instance.status !== "active" ||
-          instance.revokedAt !== null ||
+          !READABLE_CONNECTION_STATUSES.includes(instance.status) ||
           instance.ownerSubjectId !== person.personId
         ) {
-          throw Object.assign(new Error("Authenticated instance binding is outside the active owner scope"), {
+          throw Object.assign(new Error("Authenticated instance binding is outside the owner's readable scope"), {
             code: "grant_invalid",
           });
         }
@@ -9872,15 +9904,15 @@ async function startServerOwned(
     );
   }
 
-  // Record-attribution consistency check. Every owner surface enumerates
-  // connections from `connector_instances` and scopes record reads by
-  // `connector_instance_id`, so a live record whose instance row is gone is
-  // reachable from no surface at all. Read-only and non-fatal: it reports a
-  // pre-existing data condition the owner must adjudicate, and refusing to
-  // boot over it would take every VISIBLE record offline too. Runs here, with
-  // the other boot reconciliations and before HTTP routes mount, so a restart
-  // can never leave the system silently inconsistent (P1).
-  await checkOrphanedRecordsAtBoot(systemScope("boot check for records that belong to no connection"), logger);
+  // Sources that hold history but were left in set-up by an older version. After the orphan reconciliation, which
+  // finishes the runs this reads, and before any route can show such a source as never set up.
+  const draftRepair = await restoreDraftsWithHistory({ logger });
+  if (draftRepair.repaired > 0) {
+    logger.info(
+      { examined: draftRepair.examined, repaired: draftRepair.repaired },
+      "boot-time source repair: restored sources that hold history from set-up"
+    );
+  }
 
   // Browser-image preflight: log, once, whether the Chromium the bundled
   // Patchright expects exists. Non-fatal and skipped outside browser images; a
@@ -9923,6 +9955,9 @@ async function startServerOwned(
   // manifests and trigger record/index work; it is correctness maintenance,
   // not required schema bootstrap or listener readiness.
   let reconcilePolyfillManifestsEnabled = false;
+  // A server that nobody switched off, such as the desktop app, still refreshes the manifests of connectors that run on
+  // the owner's own computers: nothing else replaces them after an update.
+  let reconcileDeviceProfilesOnly = false;
   if (!nativeConfig?.nativeManifest) {
     const resolvedDbPath = opts.dbPath || DB_PATH;
     const envToggle = process.env.PDPP_RECONCILE_POLYFILL_MANIFESTS;
@@ -9939,6 +9974,8 @@ async function startServerOwned(
           ? defaultEnabled
           : envEnabled
         : !!opts.reconcilePolyfillManifests;
+    reconcileDeviceProfilesOnly =
+      !reconcilePolyfillManifestsEnabled && opts.reconcilePolyfillManifests === undefined && envEnabled === undefined;
   }
 
   // Semantic retrieval experimental extension — configure the embedding
@@ -10143,6 +10180,7 @@ async function startServerOwned(
       };
     },
     ownerSubjectId: ownerAuthSubjectId,
+    readSourceHolds: createSourceHolds(getDefaultSchedulerStore()).read,
     ...(connectorInstallService.isConnectorRestorePending
       ? { isConnectorRestorePending: connectorInstallService.isConnectorRestorePending }
       : {}),
@@ -10171,8 +10209,7 @@ async function startServerOwned(
         await presentationTerminalBarrier.releaseLease(args);
       }
     },
-    markStaticSecretCredentialRejected:
-      buildControllerStaticSecretCredentialRejectionMarker() as import("../runtime/controller.ts").MarkStaticSecretCredentialRejected,
+    savedKeyStore: createRequestConnectorInstanceCredentialStore(),
     resolveStaticSecretRunEnv:
       connectionScopedRunEnvResolver as import("../runtime/controller.ts").StaticSecretRunEnvResolver,
     runtimeContext,
@@ -10384,6 +10421,7 @@ async function startServerOwned(
     refresh: () => Promise<void>;
     start: () => Promise<void>;
     stop: () => void;
+    tellAboutCrashes: (crashed: ReconcileResult["crashed"]) => Promise<void>;
   } | null = null;
 
   // Client event subscriptions: install the post-commit hook from
@@ -10391,16 +10429,7 @@ async function startServerOwned(
   // enqueues envelopes after a record_changes row has committed; the
   // worker handles signing, HTTP delivery, and retry.
   const clientEventEnqueueTasks = new Set<Promise<void>>();
-  async function enqueueClientEvents(change: {
-    connectorId: string;
-    connectorInstanceId: string;
-    connectionId?: string | null;
-    data: Record<string, unknown> | null;
-    stream: string;
-    version: number | null;
-    emittedAt: string;
-    recordKey: string;
-  }): Promise<void> {
+  async function enqueueClientEvents(change: ClientEventChange): Promise<void> {
     try {
       const subs = await listActiveSubscriptions();
       if (subs.length === 0) {
@@ -10419,6 +10448,7 @@ async function startServerOwned(
           data: change.data,
           emittedAt: change.emittedAt,
           ownerSubjectId: changedInstanceOwner,
+          previousData: change.previousData,
           recordKey: change.recordKey,
           stream: change.stream,
           version: Number(change.version) || 0,
@@ -10467,16 +10497,7 @@ async function startServerOwned(
     }
   }
   setClientEventEnqueueHook(
-    (change: {
-      connectorId: string;
-      connectorInstanceId: string;
-      connectionId?: string | null;
-      data: Record<string, unknown> | null;
-      stream: string;
-      version: number | null;
-      emittedAt: string;
-      recordKey: string;
-    }) => {
+    (change: ClientEventChange) => {
       const task = enqueueClientEvents(change);
       clientEventEnqueueTasks.add(task);
       // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
@@ -10582,6 +10603,7 @@ async function startServerOwned(
     onManualUploadValidationTask: opts.onManualUploadValidationTask,
     ownerAuthForceSecureCookies: opts.ownerAuthForceSecureCookies,
     ownerAuthLoginRateLimit: opts.ownerAuthLoginRateLimit,
+    trustedProxies: opts.trustedProxies,
     ownerAuthPassword: opts.ownerAuthPassword,
     ownerPasswordManagedByDesktop: opts.ownerPasswordManagedByDesktop,
     ownerAuthPasswordVerifier: ownerPasswordVerifier,
@@ -10859,17 +10881,39 @@ async function startServerOwned(
         })
       : Promise.resolve();
 
+  // History that an older version wrote is updated in batches after listen. Tracked with the pairwise work, because that
+  // handle is what every way of closing this server waits for before it closes storage.
+  const historyUpgradeDone = pairwiseShutdown.track(
+    upgradeHistoryTokenNames({
+      log: { info: (message) => logger.info(message), warn: (message) => logger.warn(message) },
+      signal: pairwiseShutdown.signal,
+    })
+  );
+
+  // Record-attribution consistency check. Every owner surface enumerates
+  // connections from `connector_instances` and scopes record reads by
+  // `connector_instance_id`, so a live record whose instance row is gone is
+  // reachable from no surface at all. Every start reports it, so a restart can
+  // never leave the system silently inconsistent (P1). It only writes a log
+  // line, so nothing waits for it.
+  const orphanedRecordCheckDone = pairwiseShutdown.track(
+    checkOrphanedRecords(systemScope("boot check for records that belong to no connection"), logger, {
+      signal: pairwiseShutdown.signal,
+    })
+  );
+
   // Manifest reconciliation is optional maintenance, not a listener gate.
   // Start it only after both protocol listeners bind. Retrieval backfill waits
   // for this step so a manifest correction cannot race an index rebuild using
   // the previous declaration.
   // Then date the records an update renamed. This is the one start-up call, and it runs whether or not manifests are
-  // reconciled: the desktop app reconciles none, and an install there may have stopped before it marked.
+  // reconciled: the desktop app reconciles no installs, and an install there may have stopped before it marked.
   const manifestReconciliationDone = (
     nativeConfig?.nativeManifest
       ? Promise.resolve()
       : schedulePolyfillManifestReconciliation({
-          enabled: reconcilePolyfillManifestsEnabled,
+          deviceProfilesOnly: reconcileDeviceProfilesOnly,
+          enabled: reconcilePolyfillManifestsEnabled || reconcileDeviceProfilesOnly,
           logger,
           ...(opts.polyfillManifestsDir === undefined ? {} : { manifestsDir: opts.polyfillManifestsDir }),
           ...(opts.reconcilePolyfillManifestsImpl === undefined
@@ -10997,6 +11041,10 @@ async function startServerOwned(
   owner.own("scheduler", () => startingScheduler.stop());
   await startingScheduler.start();
   owner.checkpoint("scheduler start");
+  // Not awaited: a slow push must not hold the start.
+  startingScheduler.tellAboutCrashes(reconciled.crashed).catch((err: unknown) => {
+    logger.warn({ err }, "could not tell the person about a source that crashed the server");
+  });
   const startupBackfillAbortController = new AbortController();
   const startupBackfillGeneration = currentStorageGeneration();
   const startupBackfillDone = manifestReconciliationDone
@@ -11325,6 +11373,10 @@ async function startServerOwned(
     // write outlasts `timeoutMs`; storage must not be closed under it. See `closeStartedServerStorage`.
     drainPairwiseBackfill: (timeoutMs: number) => pairwiseShutdown.drain(timeoutMs),
     asServer,
+    // Settles when the history of older versions is updated, or when shutdown stops that work.
+    historyUpgradeDone,
+    // Settles when the check for records without a connection has reported, or when shutdown stops it.
+    orphanedRecordCheckDone,
     // Exposed for the CLI entrypoint and for callers that need to await
     // in-flight `runConnector` promises (`drainActiveRuns`, the watchdog,
     // `awaitRun`).
@@ -11705,6 +11757,22 @@ export function createReferenceSchedulerManager({
   type ScheduledRun = import("../runtime/scheduler-domain-types.ts").RunCancellationRegistration;
   const directRunCancellations = new Map<string, ScheduledRun>();
 
+  const sourceHolds = createSourceHolds(schedulerStore);
+  const delivery = {
+    logger,
+    ownerSubjectId,
+    resolveRecipients: (connectorId: string, connectorInstanceId: string | null) =>
+      resolvePushRecipients({
+        connectorId,
+        instanceId: connectorInstanceId,
+        log: logger,
+        store: createRequestConnectorInstanceStore(),
+      }),
+    webPushConfig,
+    webPushSubscriptionStore,
+  };
+  const deliverEscalation = createEscalationDelivery({ controller, ...delivery });
+
   let scheduler: import("../runtime/scheduler.ts").Scheduler | null = null;
   let stopped = false;
   let refreshChain = Promise.resolve();
@@ -11911,6 +11979,10 @@ export function createReferenceSchedulerManager({
             if (typeof terminalData.connector_error_retryable === "boolean") {
               connectorError.retryable = terminalData.connector_error_retryable;
             }
+            const displayHint = displayRecoveryHint(terminalData.connector_error_recovery_hint);
+            if (displayHint) {
+              connectorError.recovery_hint = displayHint;
+            }
           }
           // The runtime reports the checkpoint outcome as the flat
           // `checkpoint_commit_status`; scheduler records read `commit_status`.
@@ -12026,6 +12098,12 @@ export function createReferenceSchedulerManager({
           return null;
         }
       },
+      // Every run of the connection counts, whoever started it: the page reads the same rows (`history_import`).
+      getHistoryImport: async (connectorInstanceId, scheduledOwnerSubjectId) => {
+        // A schedule changed by a request restarts the scheduler inside that request; its ticks are the server's own work.
+        const owner = detachFromRequest(() => personScopeForConnectionOwner(HISTORY_IMPORT_SCOPE, scheduledOwnerSubjectId));
+        return historyImport((await schedulerStore.listHistoryImportRuns?.(owner, [connectorInstanceId])) ?? []);
+      },
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
       getNonPressureRecoverableCount: async (connectorId, connectorInstanceId) => {
         // Durable non-pressure recovery probe for the cross-run eligibility split
@@ -12095,11 +12173,9 @@ export function createReferenceSchedulerManager({
       },
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
       hasUnresolvedAttention: async (connectorId, connectorInstanceId) => {
-        // Durable attention projection. The in-memory `isNeedsHuman` flag
-        // is process-local; this probe consults the structured
-        // attention_request store so a scheduled tick after process
-        // restart still recognizes unresolved owner action and does not
-        // launch a doomed run. The projection is read-bounded
+        // Durable attention projection: this probe consults the structured
+        // attention_request store, so a scheduled tick recognizes unresolved
+        // owner action and does not launch a doomed run. The projection is read-bounded
         // (`listOpenAttentionForConnection` clamps `limit` to 50) and
         // returns the most-recently-updated open record first.
         const projection = await getConnectorAttentionProjection(connectorId, {
@@ -12144,40 +12220,26 @@ export function createReferenceSchedulerManager({
       // controller.runNow uses to decide whether to acquire a managed surface.
       isManagedConnector: (connectorId) =>
         Boolean(controller?.browserSurfaceLeaseManager?.isManagedConnector?.(connectorId)),
-      isNeedsHuman: (connectorId, connectorInstanceId) =>
-        (connectorInstanceId === null || connectorInstanceId === undefined
-          ? controller.isNeedsHuman(connectorId)
-          : controller.isNeedsHuman(connectorId, { connectorInstanceId })) ||
-        Boolean(
-          connectorInstanceId === null || connectorInstanceId === undefined
-            ? controller.getActiveRun(connectorId)
-            : controller.getActiveRun(connectorId, { connectorInstanceId })
-        ),
-      markNeedsHuman: (connectorId, connectorInstanceId) =>
-        connectorInstanceId === null || connectorInstanceId === undefined
-          ? controller.markNeedsHuman(connectorId)
-          : controller.markNeedsHuman(connectorId, { connectorInstanceId }),
+      // Whether the source may start by itself: read before every automatic start and once after it, from the same rows
+      // as the page.
+      getSourceHold: async (connectorId, connectorInstanceId) =>
+        (await sourceHolds.read([{ connectorId, connectorInstanceId }])).get(connectorInstanceId) ?? {
+          marked: false,
+          start: "now",
+        },
+      hasMarkedRunInProgress: sourceHolds.markedRunInProgress,
+      isRunActive: (connectorId, connectorInstanceId) =>
+        Boolean(controller.getActiveRun(connectorId, { connectorInstanceId })),
       // §10-F: push escalation on transition into human-required state.
-      // Fires ONCE per streak/flag (dedup lives in the scheduler runtime maps
-      // announcedBlockedClass + notifiedNeedsHumanSkips). Errors are swallowed
+      // Fires ONCE per failure streak (dedup lives in the scheduler's
+      // announcedBlockedClass) and once when a run ends and leaves its source
+      // waiting for a person. Errors are swallowed
       // so a push delivery failure never crashes the scheduler loop. The shared
       // consumer re-checks `shouldDeliver` after its verdict projection, so an
       // escalation from a stopped scheduler or a disabled schedule sends no push.
       // Recipients are the people who hold the connection, not the install owner.
-      onHumanRequiredStateEscalation: createEscalationDelivery({
-        controller,
-        logger,
-        ownerSubjectId,
-        resolveRecipients: (connectorId, connectorInstanceId) =>
-          resolvePushRecipients({
-            connectorId,
-            instanceId: connectorInstanceId,
-            log: logger,
-            store: createRequestConnectorInstanceStore(),
-          }),
-        webPushConfig,
-        webPushSubscriptionStore,
-      }),
+      onAssistance: createAssistanceDelivery(delivery),
+      onHumanRequiredStateEscalation: deliverEscalation,
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
       onInteraction: async (...args: unknown[]) => {
         const interaction = args[0] as Record<string, unknown>;
@@ -12229,8 +12291,8 @@ export function createReferenceSchedulerManager({
                   reason: reason || null,
                 });
               } : null,
-              // Scheduled interactions are immediately marked needs-human and
-              // cancelled so the scheduler does not wait unattended. Notify the
+              // Scheduled interactions are cancelled at once, so the scheduler
+              // does not wait unattended. Notify the
               // owner, but route to the durable run context rather than a
               // transient stream that may already be closed.
               routeTo: instanceOwner ? "run" : "connector",
@@ -12264,6 +12326,7 @@ export function createReferenceSchedulerManager({
       registerRunCancellation,
       resolveStaticSecretRunEnv:
         resolveScheduledConnectionScopedRunEnv as import("../runtime/scheduler-domain-types.ts").ResolveStaticSecretRunEnv,
+      savedKeyStore: createRequestConnectorInstanceCredentialStore(),
       // Route managed-connector scheduled runs through controller.runNow so
       // they acquire the neko browser-surface lease (warm persistent profile,
       // cf_clearance cookie present) instead of launching a fresh headless
@@ -12316,7 +12379,34 @@ export function createReferenceSchedulerManager({
     });
   }
 
-  return { cancelRun, cancelRunsForPerson, refresh, start: refresh, stop };
+  /**
+   * Tells the person about each source that this start found waiting for them, because its sync crashed the last server
+   * too. Only the start that recorded the crash passes it here, so a later restart tells nobody again.
+   */
+  async function tellAboutCrashes(crashed: ReconcileResult["crashed"]): Promise<void> {
+    const runOf = new Map(crashed.map((run) => [run.connectorInstanceId, run.runId]));
+    const enabled = async () => (await schedulerStore.listSchedules()).filter((schedule) => schedule.enabled);
+    const sources = (await enabled())
+      .filter((schedule) => runOf.has(schedule.connector_instance_id))
+      .map((schedule) => ({ connectorId: schedule.connector_id, connectorInstanceId: schedule.connector_instance_id }));
+    const holds = await sourceHolds.read(sources);
+    await Promise.all(
+      sources.map(async ({ connectorId, connectorInstanceId }) => {
+        const hold = holds.get(connectorInstanceId);
+        if (hold?.start === "person" && hold.reason === "crashed" && hold.runId === runOf.get(connectorInstanceId)) {
+          await deliverEscalation({
+            connectorId,
+            connectorInstanceId,
+            reason: "needs_attention",
+            shouldDeliver: async () =>
+              (await enabled()).some((schedule) => schedule.connector_instance_id === connectorInstanceId),
+          });
+        }
+      })
+    );
+  }
+
+  return { cancelRun, cancelRunsForPerson, refresh, start: refresh, stop, tellAboutCrashes };
 }
 
 export interface ShutdownStorageCloseDependencies {
@@ -12606,6 +12696,9 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     }
     shuttingDown = true;
     cliLogger.info({ signal }, "shutdown signal received");
+    // First, before anything that can hang: without this mark the next start counts a crash against every source that
+    // is syncing now.
+    await recordControllerClosing();
     // Close HTTP servers FIRST so in-flight handlers can finish their
     // SQLite writes (commit or rollback) before we release the DB
     // handle. Closing the DB underneath active handlers can leave a

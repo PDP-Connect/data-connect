@@ -23,6 +23,7 @@ import { developersTrail } from "../../settings/settings-trail.ts"
 import { readIsInvitedPerson } from "../../settings/admin-page-guard.ts"
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export const dynamic = "force-dynamic"
+export const metadata = { title: SCRIPT_ACCESS_LABEL }
 export default async function TokensPage({
   searchParams,
 }: {
@@ -59,9 +60,9 @@ export default async function TokensPage({
       <ListPage
         intro={
           <>
-            A token lets a script or tool of yours read all your data without
-            signing in. Give one only to something you run yourself. For ChatGPT,
-            Claude and other apps, use{" "}
+            Full access lets a script or tool read all your data without signing
+            in. Give it only to something you run yourself. For ChatGPT, Claude
+            and other apps, use{" "}
             <Link className="underline" href="/connect-an-app">
               Connect an app
             </Link>{" "}
@@ -84,12 +85,12 @@ export default async function TokensPage({
         ) : null}
         {["renamed", "revoked", "token_revoked"].includes(params.notice ?? "") ? (
           <p role="status">
-            {params.notice === "renamed" ? "Token renamed." : params.notice === "token_revoked" ? "Token removed. Other tokens on this credential still work." : "Full access removed. Any approvals still work."}
+            {params.notice === "renamed" ? "New name saved." : params.notice === "token_revoked" ? "Token removed. This script’s other tokens still work." : "Full access removed. Any approvals still work."}
           </p>
         ) : null}
         {inventoryFailed ? (
           <p role="status">
-            Some tokens could not be loaded. <TryAgain />
+            Couldn’t check all scripts and tools with full access. <TryAgain />
           </p>
         ) : null}
         {created ? (

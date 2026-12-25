@@ -117,7 +117,7 @@ test("the owner grant list gives receipt statements only for its stored instruct
     assert.equal(response.status, 200);
     const rows = response.body.data as { grant_id: string; lifecycle?: { statements?: string[] } }[];
     const owned = rows.find(row => row.grant_id === "grant_owned_receipt");
-    assert.ok(owned?.lifecycle?.statements?.some(line => line.includes("not proof of deletion")));
+    assert.ok(owned?.lifecycle?.statements?.some(line => line.includes("not proof that the data is gone")));
     assert.equal(rows.some(row => row.grant_id === "grant_foreign_receipt"), false);
   });
 });

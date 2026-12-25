@@ -34,7 +34,6 @@ import test from "node:test";
 
 import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts";
 import {
-  createRunExecutor,
   type RunExecutorDeps,
   type RunExecutorRuntimeState,
 } from "../runtime/scheduler/run-executor.ts";
@@ -44,6 +43,7 @@ import type {
   RunRecord,
 } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { recordedLaunch } from "./helpers/recorded-launch.ts";
 import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
 const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/backoff-cleared-marker";
@@ -107,7 +107,7 @@ function isClearedMarker(record: RunRecord): boolean {
 
 interface Harness {
   completions: RunRecord[];
-  launchRun: ReturnType<typeof createRunExecutor>["launchRun"];
+  launchRun: ReturnType<typeof recordedLaunch>;
   runtime: RunExecutorRuntimeState;
 }
 
@@ -134,9 +134,6 @@ function makeHarness(runtime: RunExecutorRuntimeState, options: HarnessOptions =
     }),
     getState: async () => null,
     isManagedConnector: () => options.managedResult !== undefined,
-    markNeedsHuman: () => {
-      // Needs-human escalation is out of scope for the marker oracle.
-    },
     maxRunWallClockMs: 0,
     onInteraction: async () => ({ status: "cancelled" }),
     onRunComplete: notifyCompletion,
@@ -161,7 +158,7 @@ function makeHarness(runtime: RunExecutorRuntimeState, options: HarnessOptions =
       // State persistence is out of scope for the marker oracle.
     },
   };
-  return { completions, launchRun: createRunExecutor(deps).launchRun, runtime };
+  return { completions, launchRun: recordedLaunch(deps), runtime };
 }
 
 function schedule(connectorPath: string): ConnectorSchedule {

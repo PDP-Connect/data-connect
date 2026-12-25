@@ -17,7 +17,7 @@ import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
 import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words, rejectedCredentialWords, scheduleIsArmed, stopRetriesByItself } from "../../../lib/source-status-words.ts";
-import { keptSentence, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, STOPPED_REASONS, STOPPED_SYNC, stopSentence } from "../../../lib/sync-cause.ts";
+import { keptSentence, RETRY_AFTER_FAILURE_LABEL, refusedDetails, resolveSyncCause, STOPPED_REASONS, STOPPED_SYNC, stopSentence } from "../../../lib/sync-cause.ts";
 import { resultHref, setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { isRetryableAttempt } from "./connect-status-poll.ts";
 
@@ -35,7 +35,7 @@ interface MissingKind {
   readonly message: string;
 }
 
-type RetrySchedule = Pick<RefSchedule, "human_attention_needed" | "ineligibility_reason" | "next_due_at">;
+type RetrySchedule = Pick<RefSchedule, "hold" | "human_attention_needed" | "ineligibility_reason" | "next_due_at">;
 type FirstSyncSchedule = ScheduleFacts & Partial<RetrySchedule>;
 
 export interface FirstSyncFacts {
@@ -111,7 +111,6 @@ export interface FirstSyncOutcome {
 const ADD_ANOTHER: OutcomeLink = { href: dashboardRoutes.section.addSource, label: words.addAnother, quiet: true };
 const CONNECT_APP: OutcomeLink = { href: dashboardRoutes.section.connect, label: words.connectApp };
 const DATA_SOURCES: OutcomeLink = { href: dashboardRoutes.section.records, label: words.dataSources };
-const KEY_REJECTION_END = /the sign-in\.$/;
 const GENERIC_SERVICE_SUBJECT = /^the service/;
 const TERMINAL_FAILURES = new Set(["failed", "cancelled", "canceled", "abandoned", "expired", "surface_failed", "timed_out"]);
 
@@ -299,9 +298,7 @@ function describeCause(
   }
   const sentence = cause.sentence.replace(GENERIC_SERVICE_SUBJECT, "The service");
   if (cause.credentialRejected && status.setup_kind === "static_secret") {
-    return status.credential.credential_kind === "username_password"
-      ? `${sentence} ${words.checkSignIn}`
-      : `${sentence.replace(KEY_REJECTION_END, "that key.")} ${words.checkKey}`;
+    return `${sentence} ${status.credential.credential_kind === "username_password" ? words.checkSignIn : words.checkKey}`;
   }
   return sentence;
 }
@@ -335,7 +332,7 @@ function partialResult(status: ConnectionSetupStatus, name: string | null, facts
     unaccounted.map(([stream, count]) => [stream, new Set([words.countMissing(count)])]),
   );
   for (const gap of coverage) {
-    const cause = resolveSyncCause({ error: gap.message, reason: gap.reason }, name ?? "the service");
+    const cause = resolveSyncCause({ error: gap.message, reason: gap.reason }, name ?? "the service", { credentialKind: status.credential.credential_kind });
     const stream = gap.stream || null;
     const message = describeCause(status, cause);
     const prior = missingByStream.get(stream);
@@ -401,16 +398,19 @@ function failurePresentation(
     };
   }
 
-  const cause = resolveSyncCause(
+  const reported = resolveSyncCause(
     // The run's own typed reason, when it has one, speaks in the typed slot ahead of the status's last error.
     { connector_error: facts.connectorError, error: facts.failureReason, reason },
     name ?? "the service",
+    { credentialKind: status.credential.credential_kind },
   );
   // A first run that never completed was never signed in: a rejected credential
   // is wrong details to check in the filled form, not a new sign-in to ask for.
-  const wrongDetails = !copyStarted && facts.hasRetainedRecords !== true && status.setup_kind === "static_secret" &&
+  const neverSignedIn = !copyStarted && facts.hasRetainedRecords !== true && status.setup_kind === "static_secret";
+  const cause = neverSignedIn ? refusedDetails(reported) : reported;
+  const wrongDetails = neverSignedIn &&
     (cause.credentialRejected === true || cause.newSignInAsked === true)
-    ? rejectedCredentialWords(name, status.credential.credential_kind, false, cause.credentialRejected === true)
+    ? rejectedCredentialWords(name, status.credential.credential_kind, cause.credentialRejected === true)
     : null;
   const repair = wrongDetails ? wrongDetails.action
     : cause.needsPerson && status.setup_kind !== "manual_upload" ? repairLabel(status) : null;

@@ -10,7 +10,7 @@
  * standing up the full Fastify host. The native shell wiring in
  * `server/search.js` is itself unit-tested by `lexical-retrieval.test.js`
  * and the storage-layer fan-in helpers (`resolveFanInBindings`,
- * `listActiveOwnerBindingsForConnectors`) are covered by
+ * `listReadableOwnerBindingsForConnectors`) are covered by
  * `storage-fan-in-read-contract.test.js`.
  *
  * What this file proves:

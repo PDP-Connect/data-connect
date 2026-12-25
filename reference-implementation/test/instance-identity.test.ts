@@ -92,9 +92,12 @@ test("the invitation-link key is derived from the identity file: 32 bytes, stabl
     assert.notDeepEqual(loadOrCreateInstanceIdentity(join(dir, "b")).peopleInviteKey(), key);
     assert.equal(first.clientEventTokenKey().length, 32);
     assert.notDeepEqual(first.clientEventTokenKey(), key);
+    assert.equal(first.knownBrowserKey().length, 32);
+    assert.notDeepEqual(first.knownBrowserKey(), key);
+    assert.notDeepEqual(first.knownBrowserKey(), first.clientEventTokenKey());
     // No open "derive a key for any label" capability: a later caller cannot reuse the invitation label
     // or mint a key under a label of its own.
     assert.equal("deriveKey" in first, false);
-    assert.deepEqual(Object.keys(first).sort(), ["clientEventTokenKey", "fingerprint", "peopleInviteKey", "publicKey", "sign"]);
+    assert.deepEqual(Object.keys(first).sort(), ["clientEventTokenKey", "fingerprint", "knownBrowserKey", "peopleInviteKey", "publicKey", "sign"]);
   });
 });

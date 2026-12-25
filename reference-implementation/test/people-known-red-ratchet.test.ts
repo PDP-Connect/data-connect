@@ -150,6 +150,7 @@ const GREEN_GUARD_BASELINE = [
 	"provider-link-write-refuses-past-the-cutoff-even-after-a-wait-inside-the-fence",
 	"provider-link-write-refuses-when-the-session-ends-first-during-a-slow-write",
 	"people-signing-in-together-share-one-fetch-of-the-providers-keys",
+	"a-new-test-provider-on-an-earlier-ones-port-is-checked-with-its-own-keys",
 	"the-password-page-never-waits-on-the-providers-settings",
 	"turning-the-provider-off-names-anyone-left-with-no-way-in-and-refuses-until-resolved",
 	"provider-link-deadline-uses-the-server-clock-alone-whatever-the-database-clock-says",

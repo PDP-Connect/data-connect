@@ -195,8 +195,8 @@ export function consoleKeys(): { routes: string[]; actions: string[] } {
 }
 
 /**
- * Console route keys whose handler forwards the request to a server listener
- * (it calls `proxyReferenceRequest` or `proxyReferenceCatchAll`).
+ * Console route keys whose handler forwards the request to a server listener:
+ * its file imports `src/app/reference-proxy.ts`, whichever of its functions it uses.
  */
 export function consoleProxyKeys(): string[] {
 	const keys: string[] = [];
@@ -204,7 +204,7 @@ export function consoleProxyKeys(): string[] {
 		if (!/\/route\.(tsx|ts|jsx|js|mjs)$/.test(file.split(sep).join("/")))
 			return;
 		const source = readFileSync(file, "utf8");
-		if (!/proxyReference(Request|CatchAll)\(/.test(stripComments(source))) return;
+		if (!/\bfrom\s+["'](?:[^"']*\/)?reference-proxy(?:\.ts)?["']/.test(stripComments(source))) return;
 		for (const method of consoleRouteMethods(source))
 			keys.push(`console route ${method} ${urlPathOf(file)}`);
 	});

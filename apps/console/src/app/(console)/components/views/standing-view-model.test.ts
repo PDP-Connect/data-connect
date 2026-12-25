@@ -323,7 +323,7 @@ const SUMMARY: DatasetSummary = {
   total_retained_bytes: 0,
 };
 
-const APPS_READ_KEYS = ["projectedApps", "appRegistrations", "grantsFailed", "grantsHaveMore", "ownerClients", "ownerClientsFailed", "ownerClientsHaveMore", "traces", "tracesFailed", "tracesHaveMore"] as const;
+const APPS_READ_KEYS = ["projectedApps", "appRegistrations", "grantsFailed", "grantsHaveMore", "fullAccessCount", "ownerClients", "ownerClientsFailed", "ownerClientsHaveMore", "traces", "tracesFailed", "tracesHaveMore"] as const;
 /** Apps overrides are the reads' own fields; `grants` is shorthand for registrations derived from grant summaries. */
 type BaseOverrides = Partial<Extract<HomeInputs, { summaryFailed: boolean }>> & Partial<HomeAppsReads> & { grants?: GrantSummary[] };
 
@@ -338,6 +338,7 @@ function base(overrides: BaseOverrides = {}): HomeInputs {
   const reads: HomeAppsReads = {
     grantsFailed: false,
     grantsHaveMore: false,
+    fullAccessCount: 0,
     ownerClients: [],
     ownerClientsFailed: false,
     ownerClientsHaveMore: false,
@@ -440,6 +441,14 @@ test("Home source labels use shared names and preserve all sources", () => {
     grantReads({ ...grant("one", "app", ["token.issued"]), source: { id: "spotify", kind: "connector" } }),
     "reads only Spotify",
   );
+});
+
+test("a script or tool that asks to sign in as the owner is shown on Home as asking for everything", () => {
+  const device = { approval_id: "a_device", client_id: "owner_cli", created_at: SUCCESS, kind: "owner_device", object: "approval" } as PendingApproval;
+  const home = buildHomeViewModel({ ...(base({ approvals: [device] })), language: "en-US" });
+  const row = home.needs.find((need) => need.id === "approval:a_device");
+  assert.ok(row?.kind === "approval");
+  assert.match(row.detail ?? "", /^Asks to read and manage all your data/);
 });
 
 test("a damaged request still counts as a need and links to its page, which can dismiss it", () => {
@@ -939,7 +948,7 @@ test("summary totals stay honest when the summary is stale, unknown, or failed",
   // DIRECTION.md, Home: unknown summary state does not prove a current record total.
   assert.equal(unknown.recordCount, "0");
 
-  // An empty source list has no totals in Today.
+  // An empty source list has no totals on Home.
   assert.equal(buildHomeViewModel({ ...(base()), language: "en-US" }).subtitle, null);
   assert.equal(
     buildHomeViewModel({ ...(base({ summary: { ...SUMMARY, connector_count: 1, record_count: 1 } })), language: "en-US" }).subtitle,
@@ -1037,8 +1046,8 @@ test("apps group active grants, say what can be read, and include only matching 
   assert.equal(data.apps[0]?.href, HREFS.grant("g1"));
   // The permission list supplies the last-read time. by the same app supplies last-read text.
   assert.match(data.apps[0]?.lastRead ?? "", /ago|today|yesterday/);
-  // DIRECTION.md, Home § Apps that can read your data: token rows count active owner-made tokens directly.
-  assert.equal(data.activeTokenCount, 1);
+  // An app with a small approval holds a live token; only the Apps page rule says what has full access.
+  assert.equal(data.fullAccessCount, 0);
 });
 
 test("single app links, token links, and empty-state conditions are exact", () => {
@@ -1047,6 +1056,7 @@ test("single app links, token links, and empty-state conditions are exact", () =
   assert.equal(singleGrant.apps[0]?.href, HREFS.grant("g1"));
 
   const withTokens = buildHomeViewModel({ ...(base({
+      fullAccessCount: 1,
       ownerClients: [
         {
           active_token_count: 2,
@@ -1074,6 +1084,9 @@ test("single app links, token links, and empty-state conditions are exact", () =
   assert.equal(clientsIncomplete.appsState, "incomplete");
   const incompleteWithApp = buildHomeViewModel({ ...(base({ grants: [grant("g1", "Atlas")], grantsHaveMore: true })), language: "en-US" });
   assert.equal(incompleteWithApp.appsState, "some", "an app was listed, so it is some");
+  const fullAccessUnknown = buildHomeViewModel({ ...(base({ fullAccessCount: null })), language: "en-US" });
+  assert.equal(fullAccessUnknown.appsState, "incomplete", "an unfinished check of full access cannot claim no app has access");
+  assert.equal(fullAccessUnknown.firstRun, false);
   const ownerClientsFailed = buildHomeViewModel({ ...(base({ ownerClientsFailed: true })), language: "en-US" });
   // DIRECTION.md, Home § Apps that can read your data: a failed token read cannot claim no app has access.
   assert.equal((ownerClientsFailed.appsState === "empty"), false);
@@ -1136,7 +1149,7 @@ test("a read with more than it returned is not a failure: show what was read and
   assert.equal((moreClients.appsState === "failed"), false);
   assert.equal(moreClients.warning, false);
   // DIRECTION.md, Home: "No count is ever made by subtraction"; a short page gives a link, not a count.
-  assert.equal(moreClients.activeTokenCount, null, "a short page of clients is not a count of tokens");
+  assert.equal(moreClients.fullAccessCount, null, "a short page of clients is not a count of tokens");
   assert.equal(moreClients.allTokensLink, true);
   assert.equal((moreClients.appsState === "empty"), false);
   assert.equal(moreClients.apps.length, 1);
@@ -1173,8 +1186,8 @@ test("more than twelve data sources: a complete read names the total, a paged re
   assert.equal(paged.showMoreSources, true);
 });
 
-test("Today leaves out empty totals while the summary is refreshing or rebuilding", () => {
-  // Today leaves out the totals while the source list is empty.
+test("Home leaves out empty totals while the summary is refreshing or rebuilding", () => {
+  // Home leaves out the totals while the source list is empty.
   assert.equal(
     buildHomeViewModel({ ...(base({ summary: { ...SUMMARY, projection: { state: "refreshing" } } })), language: "en-US" }).subtitle,
     null,
@@ -1182,7 +1195,7 @@ test("Today leaves out empty totals while the summary is refreshing or rebuildin
   // DIRECTION.md, Home: "Leave out the record total when the server marks it stale or unknown."
   assert.equal(
     buildHomeViewModel({ ...(base({ summary: { ...SUMMARY, projection: { state: "rebuilding" } } })), language: "en-US" }).subtitle,
-    // The source list is empty, so Today leaves out the totals.
+    // The source list is empty, so Home leaves out the totals.
     null,
   );
 });
@@ -1698,8 +1711,8 @@ test("unread apps are not read-and-empty: three distinct states, and unread apps
   assert.deepEqual([unread.appsState, empty.appsState, failed.appsState], ["not-read", "empty", "failed"]);
   assert.deepEqual(unread.apps, []);
   // Unread is not zero: a count Home has not read must not look like "no tokens".
-  assert.equal(unread.activeTokenCount, null);
-  assert.equal(empty.activeTokenCount, 0, "a read that found none is zero");
+  assert.equal(unread.fullAccessCount, null);
+  assert.equal(empty.fullAccessCount, 0, "a read that found none is zero");
   assert.equal(unread.allAppsLink, null);
   assert.equal(unread.allTokensLink, false);
   // With no source and the apps unread, Home cannot call this a first run: first run says no app has ever read.
@@ -1982,11 +1995,11 @@ test("Home's empty state shows the server-checks headline only to an admin", () 
   }));
   const admin = render({ viewerCanSeeServerChecks: true });
   assert.match(admin, /A server check needs attention/);
-  assert.match(admin, /Check server status/);
+  assert.match(admin, /Open Troubleshooting/);
   for (const permission of [{ viewerCanSeeServerChecks: false }, {}]) {
     const member = render(permission);
     assert.doesNotMatch(member, /A server check needs attention/, JSON.stringify(permission));
-    assert.doesNotMatch(member, /Check server status/, JSON.stringify(permission));
+    assert.doesNotMatch(member, /Open Troubleshooting/, JSON.stringify(permission));
     assert.match(member, /No data sources yet/, JSON.stringify(permission));
   }
 });

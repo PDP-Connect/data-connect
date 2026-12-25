@@ -713,6 +713,33 @@ test("zero-record ingest leaves the draft invisible (no phantom active connectio
   });
 });
 
+test("a first sync that saves one record and then fails still shows the source with that record", async () => {
+  await withCredentialKey(TEST_KEY, async () => {
+    await withOpenServer(async ({ asUrl, rsUrl }) => {
+      await registerConnector(asUrl, "gmail");
+      const created = await createDraft(asUrl, "", "gmail");
+      const connectionId = requireString(created.body.connection_id, "created.body.connection_id");
+      const ownerToken = await issueOwnerToken(asUrl);
+      // The disk fails on the second record. The first one is already saved: each record is its own write.
+      getDb().exec(
+        `CREATE TRIGGER disk_fault BEFORE INSERT ON records WHEN NEW.record_key = 'm2'
+         BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`
+      );
+      const failed = await ingest(rsUrl, ownerToken, "gmail", connectionId, "messages", [
+        { emitted_at: "2026-05-04T12:00:00.000Z", id: "m1", received_at: "2026-05-04T12:00:00.000Z", subject: "one", thread_id: "t1" },
+        { emitted_at: "2026-05-04T12:00:00.000Z", id: "m2", received_at: "2026-05-04T12:00:00.000Z", subject: "two", thread_id: "t1" },
+      ]);
+      assert.equal(failed.status, 503, `the save must fail: ${failed.text}`);
+
+      const saved = getDb().prepare("SELECT record_key FROM records WHERE connector_instance_id = ?").all(connectionId);
+      assert.deepEqual(saved, [{ record_key: "m1" }]);
+      const list = await listConnections(asUrl, "");
+      const row = dataArrayOf(list.body).find((entry) => entry.connector_instance_id === connectionId);
+      assert.equal(row?.status, "active", "a source that holds a record is not still being set up");
+    });
+  });
+});
+
 // ─── fix-pending-connection-discovery regression coverage ──────────────────
 //
 // Root cause: a freshly created draft connection was invisible on every

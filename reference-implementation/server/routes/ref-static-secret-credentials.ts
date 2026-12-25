@@ -28,6 +28,7 @@ import {
   staticSecretIdentityClaim,
   staticSecretSetupFieldsFromBinding,
 } from "../static-secret-identity.ts";
+import type { SourceHolds } from "../source-holds.ts";
 import type { CredentialStateChange } from "../stores/connector-instance-credential-store.ts";
 import { isCredentialEncryptionConfigured } from "../stores/credential-encryption.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
@@ -250,6 +251,9 @@ export interface MountRefStaticSecretCredentialsContext {
     context: StaticSecretProbeContext;
     secret: string;
   }) => Promise<StaticSecretProbeResult>;
+  // Whether a source waits for a person, and why: the scheduler and the source page read the same answer. Optional only
+  // for narrow injected callers; without it, only the saved key's own status can show that the provider refused it.
+  readSourceHolds?: SourceHolds["read"];
   requireOwnerSession: MiddlewareHandler;
   requireReadAuthority: MiddlewareHandler;
   resolveOwnerConnectorNamespace: (
@@ -630,6 +634,27 @@ async function resolveIdentityBindingConflict(
   return { deduplicated: true, instance: winner };
 }
 
+// What the replacement guard needs to know of the saved key and the submitted one. A source that waits because the
+// provider refused its key says that of this very key, so the key counts as refused here although its own status does
+// not say so: not every connector reports a refusal in a way that marks the key.
+async function savedAndSubmittedKey(
+  ctx: MountRefStaticSecretCredentialsContext,
+  current: ConnectorInstanceRow,
+  secret: string
+) {
+  const { connectorId, connectorInstanceId } = current;
+  const credentialStore = ctx.createRequestConnectorInstanceCredentialStore();
+  const saved = await credentialStore.getMetadata(connectorInstanceId);
+  const hold = saved && (await ctx.readSourceHolds?.([{ connectorId, connectorInstanceId }]))?.get(connectorInstanceId);
+  const refused = hold?.start === "person" && hold.reason === "key_refused";
+  return {
+    existingCredentialFingerprint: saved?.fingerprint ?? null,
+    existingCredentialStatus: refused ? "rejected" : (saved?.status ?? null),
+    hasExistingCredential: saved !== null,
+    newSecretFingerprint: credentialStore.fingerprintCandidate(secret),
+  };
+}
+
 async function claimProbedStaticSecretIdentity(
   ctx: MountRefStaticSecretCredentialsContext,
   input: {
@@ -654,12 +679,8 @@ async function claimProbedStaticSecretIdentity(
     (current.status === "active" || current.status === "paused") &&
     isStaticSecretPipelineBinding(current.sourceBinding)
   ) {
-    const credentialStore = ctx.createRequestConnectorInstanceCredentialStore();
-    const existingCredential = await credentialStore.getMetadata(input.connectorInstanceId);
     assertStaticSecretActiveCredentialReplacementAllowed({
-      existingCredentialFingerprint: existingCredential?.fingerprint ?? null,
-      hasExistingCredential: existingCredential !== null,
-      newSecretFingerprint: credentialStore.fingerprintCandidate(input.secret),
+      ...(await savedAndSubmittedKey(ctx, current, input.secret)),
       probedIdentity: identity,
       sourceBinding: current.sourceBinding,
       status: current.status,
@@ -719,12 +740,8 @@ async function assertActiveReplacementAllowedWithoutProbe(
   ) {
     return;
   }
-  const credentialStore = ctx.createRequestConnectorInstanceCredentialStore();
-  const existingCredential = await credentialStore.getMetadata(input.connectorInstanceId);
   assertStaticSecretActiveCredentialReplacementAllowed({
-    existingCredentialFingerprint: existingCredential?.fingerprint ?? null,
-    hasExistingCredential: existingCredential !== null,
-    newSecretFingerprint: credentialStore.fingerprintCandidate(input.secret),
+    ...(await savedAndSubmittedKey(ctx, current, input.secret)),
     sourceBinding: current.sourceBinding,
     status: current.status,
   });

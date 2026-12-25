@@ -151,16 +151,15 @@ test("a remote browser hides controls for this computer", async () => {
 
 test("settings keeps the required section order and leaves the developer pages to For developers", async () => {
   const html = await render(true)
-  const order = ["Your account", "This server", "For developers", "About"]
+  const order = ["Your account", "For developers", "This server", "About"]
   const positions = order.map((label) => html.indexOf(label))
   assert.ok(positions.every((position) => position >= 0))
   assert.deepEqual(positions, [...positions].sort((left, right) => left - right))
-  for (const href of ["/settings/for-developers", "/server-checks/access-for-scripts-and-tools", "/webhooks"]) {
-    assert.ok(html.includes(`href="${href}"`), href)
+  assert.ok(html.includes('href="/settings/for-developers"'))
+  for (const href of ["/server-checks/access-for-scripts-and-tools", "/webhooks", "/device-exporters", "/apps/request"]) {
+    assert.equal(html.includes(`href="${href}"`), false, href)
   }
   assert.doesNotMatch(html, /id="developer-mode"/u)
-  // With the early features unread here, the device collectors stay hidden.
-  assert.doesNotMatch(html, /href="\/device-exporters"/u)
 })
 
 test("only an admin can open the server sign-in settings and Storage", async () => {

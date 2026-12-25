@@ -106,9 +106,11 @@ export function activityItems({rows,changes,looks=[],apps,sources,removals=[],pa
     const key=JSON.stringify([change.day,app.hrefId,changeSentence(change,app,sources)]);
     const prior=repeats.get(key);if(prior) { prior.count++; }else { repeats.set(key,{...change,count:1}); }
   }
+  const refusals = rows.filter(row => row.permission_refusals).map(row => ({ day: row.day, at: row.last_refusal_at ?? row.last_at ?? "", key: `refused-${row.app.hrefId}`, refusal: row }));
+  if (params.only_failed === "true") return refusals.sort((a,b) => newestFirst(a.at, b.at));
   return [
     ...rows.filter(row => params.only_access !== "true" && row.reads).map(row => ({ day: row.day, at: row.last_at ?? "", key: `read-${row.app.hrefId}`, row })),
-    ...rows.filter(row => row.permission_refusals).map(row => ({ day: row.day, at: row.last_refusal_at ?? row.last_at ?? "", key: `refused-${row.app.hrefId}`, refusal: row })),
+    ...refusals,
     ...[...repeats.values()].map(change => ({ day: change.day, at: change.at, key: change.id, change })),
     // An app that asked what it can read read no records, and it is not a change to access: only the plain list shows it.
     ...(params.only_access === "true" ? [] : looks.filter(look => byClient.has(look.client_id)).map(look => ({ day: look.day, at: look.at, key: look.id, look }))),
@@ -184,9 +186,9 @@ export function ActivityView({ rows, changes, looks = [], apps, sources, removal
     app.state === "reading" && app.clientIds.some((id) => !OWN_SYNC_CLIENT_IDS.has(id)));
   return <ListPage intro="What apps read, and when. DataConnect records what an app read, not what it asked for." title="Activity">
     {signInHelp}
-    {hasHistory ? <HistoryFilters path="/activity">{demo ? <input type="hidden" name="demo" value={demo} /> : null}<input name="app" type="hidden" value={params.app ?? ""} /><input name="connection_id" type="hidden" value={params.connection_id ?? ""} /><RecentSyncsFilterPopover path="/activity" currentValue={params.app ?? ""} label="App" name="app" options={appFilterOptions(apps)} params={params} /><RecentSyncsFilterPopover path="/activity" currentValue={params.connection_id ?? ""} label="Data source" name="connection_id" options={[{value:"",label:"All data sources"},...sources.map(source => ({value:source.id,label:source.name}))]} params={params} /><label className="rr-g-filter"><input name="only_access" type="checkbox" value="true" defaultChecked={params.only_access === "true"} />Only changes to access</label></HistoryFilters> : null}
-    {!hasItems && (params.app || params.connection_id || params.only_access) ? <RowGroup><EmptyRows add={{ href: "/activity", label: "Show everything" }} note="Nothing matches." /></RowGroup> : null}
-    {hasItems || params.app || params.connection_id || params.only_access ? null : hasHistory ? (
+    {hasHistory ? <HistoryFilters path="/activity">{demo ? <input type="hidden" name="demo" value={demo} /> : null}<input name="app" type="hidden" value={params.app ?? ""} /><input name="connection_id" type="hidden" value={params.connection_id ?? ""} /><RecentSyncsFilterPopover path="/activity" currentValue={params.app ?? ""} label="App" name="app" options={appFilterOptions(apps)} params={params} /><RecentSyncsFilterPopover path="/activity" currentValue={params.connection_id ?? ""} label="Data source" name="connection_id" options={[{value:"",label:"All data sources"},...sources.map(source => ({value:source.id,label:source.name}))]} params={params} /><label className="rr-g-filter"><input name="only_access" type="checkbox" value="true" defaultChecked={params.only_access === "true"} />Only changes to access</label><label className="rr-g-filter"><input name="only_failed" type="checkbox" value="true" defaultChecked={params.only_failed === "true"} />Only failed activity</label></HistoryFilters> : null}
+    {!hasItems && (params.app || params.connection_id || params.only_access || params.only_failed) ? <RowGroup><EmptyRows add={{ href: "/activity", label: "Show everything" }} note="Nothing matches." /></RowGroup> : null}
+    {hasItems || params.app || params.connection_id || params.only_access || params.only_failed ? null : hasHistory ? (
       <RowGroup><EmptyRows note="No activity today." /></RowGroup>
     ) : (
       <RowGroup>

@@ -5,6 +5,7 @@ import { countForm, countWords, formatCount, joinList } from "@pdpp/display/plai
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { TechnicalDisclosure } from "../../components/page-kinds.tsx";
 import { UNKNOWN_GAP_SENTENCE } from "../../lib/gap-reason-sentence.ts";
+import { TRY_AGAIN_AT_NEXT_CHECK } from "../../lib/sync-cause.ts";
 import { IcTimestamp } from "@pdpp/brand-react";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
@@ -306,6 +307,44 @@ function computerHoldingData(labels: readonly string[], language: string): strin
   if (labels.length === 0) return "the computer that holds this data";
   const computer = countForm(Math.max(1, labels.length), { one: "computer that holds", other: "computers that hold" });
   return `the ${computer} this data (${joinList(labels, language)})`;
+}
+
+/**
+ * What to say while a long history is still arriving, or null. The collector
+ * stops each run at a limit and keeps an open `policy_budget` gap until a run
+ * reaches the end. One that reports itself blocked on that gap may be an older
+ * collector that does not continue, so it gets no promise of a next part.
+ */
+export function unfinishedHistorySentence(sourceInstances: readonly DeviceSourceInstance[], language: string): string | null {
+  const unfinished = sourceInstances.filter(
+    ({ local_collector_gaps: gaps }) => gaps && gaps.pending_count > 0 && gaps.reasons.includes("policy_budget")
+  );
+  if (unfinished.length === 0) return null;
+  const collector = `DataConnect on ${computerHoldingData(boundHostLabels(unfinished), language)}`;
+  return unfinished.some((instance) => instance.last_heartbeat_status === "blocked")
+    ? `${collector} stopped before the end of a long history.`
+    : `${collector} sends a long history in parts. Each run sends the next part.`;
+}
+
+/**
+ * The same for a source DataConnect syncs itself, or null when no older history is on its way. `automatic`: the
+ * schedule is on, so DataConnect starts the next part itself (the scheduler reads the same `history_import`).
+ * `canStart`: the page offers "Sync now". `stopped` covers a saved position that did not move and one that moved while
+ * nothing new was saved, so its words claim neither.
+ */
+export function historyImportSentence(
+  history: { readonly state: "continuing" | "stopped" } | null | undefined,
+  automatic: boolean,
+  canStart: boolean
+): string | null {
+  if (!history) return null;
+  if (history.state === "stopped") {
+    const next = automatic ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : canStart ? " To try again, choose Sync now." : "";
+    return `There may be more history to copy, but the last syncs made too little progress.${next} The records copied so far are kept.`;
+  }
+  return automatic
+    ? "DataConnect is still importing your older history. It copies one part at a time and starts the next part on its own."
+    : "Your older history comes in parts. Each sync copies the next part.";
 }
 
 function BackgroundLocalDeviceDrainPanel({ language, person, summary }: { language: string; person: PersonDateSettings; summary: BackgroundLocalDeviceDrain }) {
@@ -1002,7 +1041,7 @@ function LocalCollectorGapDiagnostics({ language, source }: { language: string; 
  */
 const LOCAL_COLLECTOR_GAP_REASON_COPY: Readonly<Record<string, string>> = Object.freeze({
   connector_child_failure: "DataConnect on that computer crashed while gathering this data",
-  policy_budget: "DataConnect on that computer stopped at its scan limit",
+  policy_budget: "DataConnect on that computer stopped before the end of a long history",
 });
 
 function localCollectorGapReasonLabel(reason: string): string {
@@ -1112,6 +1151,8 @@ function outboxCauseExplanation(cause: RefActionRemediation["cause"], hostPhrase
   switch (cause) {
     case "dead_letter_backlog":
       return `Some records were saved on ${hostPhrase}, but they did not upload to this server. This page cannot fix that from here. ${commandAdvice}`;
+    case "run_ended_without_records":
+      return `The last run of DataConnect on ${hostPhrase} stopped before it read anything new. No records are waiting to be sent. DataConnect shows the reason on that computer when you run it. ${commandAdvice}`;
     case "state_read_failed":
       return `The server cannot read what DataConnect on ${hostPhrase} last saved. ${commandAdvice} You do not need to retry the failed uploads.`;
     case "stale_pending":

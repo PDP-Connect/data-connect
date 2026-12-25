@@ -115,6 +115,7 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   browser_enrollment_shell_required: 400,
   connection_is_grouping_canonical: 409,
   connection_not_found: 404,
+  connection_has_records: 409,
   connection_run_active: 409,
   // A connector download stopped by one of its checks (see connector-install/registry-fetch.ts).
   connector_download_address_refused: 502,

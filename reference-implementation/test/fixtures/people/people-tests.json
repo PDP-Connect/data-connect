@@ -300,6 +300,12 @@
 			"slice": "S5",
 			"status": "green_guard"
 		},
+		"a-new-test-provider-on-an-earlier-ones-port-is-checked-with-its-own-keys": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A test provider that gets the port of an earlier one in the same run is not checked with the earlier one's keys.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
 		"the-password-page-never-waits-on-the-providers-settings": {
 			"file": "people-provider-contract.test.ts",
 			"reason": "An explicit password request skips the provider settings read, and every other sign-in page gives up on a read that never settles.",

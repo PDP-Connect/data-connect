@@ -492,9 +492,7 @@ export function runLexicalRetrievalConformance({
         // alphanumeric core. This tolerates `…`, `...`, FTS5 mark
         // characters, etc., without coupling the harness to one
         // backend's snippet syntax. Strip HTML-like highlight tags (`<mark>`,
-        // `</mark>`) FIRST so the tag-name letters do not pollute the core
-        // (SQLite emits one `<mark>…</mark>` pair; Postgres ts_headline marks
-        // each token, so the tags must be removed before alphanumeric coring).
+        // `</mark>`) FIRST so the tag-name letters do not pollute the core.
         const stripMarks = (s: string): string => s.replace(/<\/?[a-zA-Z][^>]*>/g, "");
         const core = stripMarks(hit.snippet.text)
           .replace(/[^a-zA-Z0-9_]/g, "")

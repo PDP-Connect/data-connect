@@ -118,7 +118,16 @@ export interface HeartbeatOutboxDiagnostics {
  */
 export interface HeartbeatLastError {
   /** Discriminates the stall shape so the dashboard can pick remediation. */
-  kind: "state_read_failed" | "dead_letter_backlog" | "terminal_run_commit_unacknowledged";
+  kind:
+    | "state_read_failed"
+    | "dead_letter_backlog"
+    | "terminal_run_commit_unacknowledged"
+    /**
+     * The run ended before the connector emitted a record, and only failure
+     * notes wait in the outbox: there is nothing to send or recover. The reason
+     * stays on this computer, because it can name the owner's files.
+     */
+    | "run_ended_without_records";
   /** Top redacted dead-letter error classes (present for backlog stalls). */
   top_dead_letter_classes?: { count: number; error_class: string }[];
 }

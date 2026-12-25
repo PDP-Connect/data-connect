@@ -116,8 +116,12 @@ async function signIn(asUrl: string, connectorKey: string, states: string[]): Pr
   return finished.status;
 }
 
-async function runReconnect(name: string, databaseUrl?: string): Promise<void> {
-  const connectorKey = `reconnect-${name}-${Date.now()}`;
+async function runReconnect(
+  name: string,
+  databaseUrl?: string,
+  state: "active" | "paused" | "revoked" = "active"
+): Promise<void> {
+  const connectorKey = `reconnect-${name}-${state}-${Date.now()}`;
   const manifest = providerManifest(connectorKey);
   const previousEnv = { id: process.env.TEST_RECONNECT_CLIENT_ID, secret: process.env.TEST_RECONNECT_CLIENT_SECRET };
   process.env.TEST_RECONNECT_CLIENT_ID = "client-id";
@@ -153,6 +157,13 @@ async function runReconnect(name: string, databaseUrl?: string): Promise<void> {
     const [first] = await connections();
     assert.equal(first?.status, "active");
 
+    if (state !== "active") {
+      await createRequestConnectorInstanceStore().updateStatus(String(first?.connectorInstanceId), {
+        status: state,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
     const failed = await signIn(asUrl, connectorKey, states);
     assert.notEqual(failed, 201, "the second sign-in reports that it failed");
     const after = await connections();
@@ -162,8 +173,9 @@ async function runReconnect(name: string, databaseUrl?: string): Promise<void> {
         connection.status,
         connection.displayName,
       ]),
-      [[first?.connectorInstanceId, "active", "owner 2"]],
-      "the working connection is still active, and the second sign-in stopped after its first write"
+      // Only a working connection takes the new account details before its tokens are saved.
+      [[first?.connectorInstanceId, state, state === "active" ? "owner 2" : "owner 1"]],
+      "the connection keeps its state, and is not put back to unfinished"
     );
     const credentials = createRequestConnectorInstanceCredentialStore();
     const stored = await credentials.getMetadata(String(first?.connectorInstanceId));
@@ -384,3 +396,18 @@ test(
     await runReconnect("postgres", configuredPostgresTestUrl);
   }
 );
+
+for (const state of ["paused", "revoked"] as const) {
+  test(`a ${state} connection stays ${state} when a new sign-in cannot be saved, on SQLite`, async () => {
+    await runReconnect("sqlite", undefined, state);
+  });
+
+  test(
+    `a ${state} connection stays ${state} when a new sign-in cannot be saved, on PostgreSQL`,
+    { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL is required" },
+    async () => {
+      assert.ok(configuredPostgresTestUrl);
+      await runReconnect("postgres", configuredPostgresTestUrl, state);
+    }
+  );
+}

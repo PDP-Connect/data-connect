@@ -244,20 +244,20 @@ test("owner detail validates every binding's shape and uniqueness before selecto
 	assertNoInternalIds(reply.text);
 });
 
-test("an owner connection retired since the token was issued does not block a read of another, and is refused itself", async (t) => {
+test("an owner connection disconnected since the token was issued does not block a read of another, and is itself still read", async (t) => {
 	const fx = await makeFixture(t);
 	const bindings = fx.introspection.get(OWNER_TOKEN)!
 		.pdpp_instance_bindings as Array<Record<string, unknown>>;
-	// The second connection is now retired: the token still carries its binding.
+	// The second connection is now disconnected, and holds no record: the token still carries its binding.
 	bindings[1]!.rs_instance = INTERNAL_INACTIVE;
 	const live = await fx.owner(
 		`/v1/streams/top_artists/records/unique-a?connector_id=${CONNECTOR_ID}&instance_id=${OWNER_A}`,
 	);
 	assert.equal(live.status, 200, live.text);
 	assert.equal(live.body.instance_id, OWNER_A);
-	const retired = await fx.owner(
+	const disconnected = await fx.owner(
 		`/v1/streams/top_artists/records/shared?connector_id=${CONNECTOR_ID}&instance_id=${OWNER_B}`,
 	);
-	assert.equal(retired.status, 403, retired.text);
-	assertNoInternalIds(retired.text);
+	assert.equal(disconnected.status, 404, disconnected.text);
+	assertNoInternalIds(disconnected.text);
 });

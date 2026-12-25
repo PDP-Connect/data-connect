@@ -93,14 +93,14 @@ async function settings(isAdmin: boolean): Promise<string> {
   return as(isAdmin, async () => renderToStaticMarkup(await Page({})))
 }
 
-test("a member’s Settings has no Updates group; the admin’s keeps it", async () => {
+test("a member’s Settings has no Data source updates row; the admin’s keeps it", async () => {
   const member = await settings(false)
-  assert.doesNotMatch(member, /Updates/)
+  assert.doesNotMatch(member, /Data source updates/)
   assert.doesNotMatch(member, /See the latest version/)
   const adminHtml = await settings(true)
-  assert.match(adminHtml, /Updates/)
+  assert.match(adminHtml, /Data source updates/)
   assert.doesNotMatch(adminHtml, /See the latest version/)
-  assert.match(adminHtml, /all up to date/)
+  assert.match(adminHtml, /data sources up to date/)
 })
 
 test("desktop pairing is not a Settings row for anyone", async () => {
@@ -123,12 +123,12 @@ test("Remote access and the server’s own check pages are not there for a membe
   }
 })
 
-test("a member keeps Access for scripts and tools, without the link to the server’s technical page", async () => {
+test("a member keeps Scripts and tools with full access, without the link to the server’s technical page", async () => {
   const { default: Page } = await import("../server-checks/access-for-scripts-and-tools/page.tsx")
   const render = (isAdmin: boolean) => as(isAdmin, async () => renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) })))
   const technical = /href="\/server-checks\/access-for-scripts-and-tools\/technical"/
   const member = await render(false)
-  assert.match(member, /A token lets a script or tool of yours read all your data/)
+  assert.match(member, /Full access lets a script or tool read all your data/)
   assert.doesNotMatch(member, technical)
   assert.match(await render(true), technical)
 })
@@ -137,7 +137,6 @@ test("a member’s Settings has no Data source updates row and a For developers 
   const member = await settings(false)
   assert.doesNotMatch(member, /href="\/settings\/data-source-updates"/u)
   assert.match(member, /For developers/)
-  assert.match(member, /More developer settings/)
   assert.doesNotMatch(member, /Troubleshooting/)
   const adminHtml = await settings(true)
   assert.match(adminHtml, /href="\/settings\/data-source-updates"/u)
@@ -150,7 +149,7 @@ test("the For developers page gives a member their own tokens, webhooks and devi
   assert.doesNotMatch(member, /Troubleshooting/)
   assert.doesNotMatch(member, /Sign-in apps for data sources/)
   assert.match(member, /Webhooks/)
-  assert.match(member, /Copy from your own devices/)
+  assert.match(member, /Collectors on your devices/)
   const adminHtml = await as(true, async () => renderToStaticMarkup(await Page()))
   assert.doesNotMatch(adminHtml, /Troubleshooting/)
   assert.match(adminHtml, /Sign-in apps for data sources/)

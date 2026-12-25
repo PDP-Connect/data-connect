@@ -15,9 +15,9 @@ const KEY = "claude-code";
 function envelope(connectorId: string, batchId: string) {
   const body = {
     connector_id: connectorId,
-    data: { id: "m-1" },
+    data: { id: batchId },
     emitted_at: "2026-05-19T12:00:00.000Z",
-    record_key: "m-1",
+    record_key: batchId,
     stream: "messages",
   };
   return {

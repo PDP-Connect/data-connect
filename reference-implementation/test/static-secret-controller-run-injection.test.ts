@@ -7,7 +7,6 @@ import test from "node:test";
 import {
   __resetControllerInteractionStateForTests,
   createController,
-  type MarkStaticSecretCredentialRejected,
   type StaticSecretRunEnvResolver,
 } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorOptions, RuntimeRunConnectorResult } from "../runtime/index.ts";
@@ -238,7 +237,7 @@ function freshDb(t: TestContext): void {
 function makeController(
   calls: RuntimeRunConnectorOptions[],
   overrides: {
-    markStaticSecretCredentialRejected?: MarkStaticSecretCredentialRejected;
+    savedKeyStore?: ReturnType<typeof captureStore>;
     runConnectorImpl?: (opts: RuntimeRunConnectorOptions) => Promise<RuntimeRunConnectorResult>;
   } = {}
 ) {
@@ -344,9 +343,7 @@ test("a connector credential_rejected terminal marks the injected stored credent
 
   const calls: RuntimeRunConnectorOptions[] = [];
   const controller = makeController(calls, {
-    markStaticSecretCredentialRejected: async ({ connectorInstanceId, rejectedAt, reason }) => {
-      await captureStore().markRejected({ connectorInstanceId, reason, rejectedAt });
-    },
+    savedKeyStore: store,
     runConnectorImpl: (opts) => {
       calls.push(opts);
       return Promise.resolve({

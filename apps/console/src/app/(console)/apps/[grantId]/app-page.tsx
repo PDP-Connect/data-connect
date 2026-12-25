@@ -1,7 +1,7 @@
 "use client";
 import { SourceName } from "../../../../components/source-name.tsx";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { appAccessEndLine, appAccessKindLine, CAN_READ_EVERYTHING, FULL_ACCESS_UNKNOWN, knownAppPlace, removeConnectionQuestion } from "../app-access-words.ts";
+import { appAccessEndLine, appAccessKindLine, appAccessLimitLines, CAN_READ_EVERYTHING, FULL_ACCESS_UNKNOWN, allowedDaysLine, approvedOn, connectionName, knownAppPlace, removeConnectionEffect, removeConnectionQuestion } from "../app-access-words.ts";
 import { appAccessRemovalReason, type AppAccessRemovalFailure } from "../app-action-words.ts";
 import { ARCHIVED_SENTENCE } from "../../lib/source-status-words.ts";
 // Copyright The PDP-Connect Contributors
@@ -14,21 +14,22 @@ import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { TryAgain } from "../../components/try-again.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
-import { type AppAccess, appActiveConnections, appApprovals, appSourceName, deriveAppReadingView } from "../app-access.ts";
+import { type AppAccess, appActiveConnections, appApprovals, appSourceName, deriveAppReadingView, endingSourceName } from "../app-access.ts";
 import { appIdentityDescription, appNameSharedLine, approvalEnd, approvalEndingWords } from "@pdpp/display";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { relativeTime } from "@pdpp/display/relative-time";
-import { personDate, personDateWithYear, personDay } from "../../history/day-cut.ts";
+import { personDate, personDateWithYear, personDay, personTime } from "../../history/day-cut.ts";
 import { usePersonDate } from "../../history/person-date-context.tsx";
 import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
 import { type EarlierRemoval, useAppRemoval } from "./use-app-removal.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
 import type { EndingDisposition } from "../../lib/ref-client.ts";
-import { EndingChoice } from "../ending-choice.tsx";
-import { ReviewAppRemoval } from "../remove-access-confirmation.tsx";
+import { EndingChoice, type EndingLines } from "../ending-choice.tsx";
+import { practiceEnding, practiceEndingReview } from "../practice-ending.ts";
+import { CURRENT_ACCESS_STAYS, InlineQuestion, ReviewAppRemoval } from "../remove-access-confirmation.tsx";
 import { endAppAccessAction, reviewAppEndingAction } from "../remove-app-action.ts";
-import { endingRetention } from "../ending-disposition.ts";
-import { type AppConnectionRow, type AppEnding, appEndingLine, unknownAppEndingLines } from "../app-presentation.ts";
+import { approvalMoments, statedEndingTerms, type StatedLimit, statedLimits } from "../ending-disposition.ts";
+import { type AppConnectionRow, type AppEnding, appEndingLine, unansweredServerEndingLines, unknownAppEndingLines } from "../app-presentation.ts";
 import { EarlierConnections } from "./earlier-connections.tsx";
 // The source rows' "…" menu is drawn by the sources stylesheet; a page opened directly (not from Data sources) must load it too.
 import "../../sources/sources-view.css";
@@ -37,6 +38,9 @@ import "../../sources/sources-view.css";
 export const CONNECTIONS_SHOWN = 3;
 
 export const LAST_SOURCE_REMOVED = "The data sources this app could read were removed.";
+
+const EARLIER_DATA = "earlier-data";
+const CHOOSE_FOR_DATA = "Choose what happens to it";
 
 type Removal = (choice: EndingDisposition, shown: readonly string[]) => void;
 
@@ -63,6 +67,12 @@ export function AppPage({
   const keepsFullAccess = fullAccess
     ? `${app.name} keeps its full access.`
     : "Any full access stays in place.";
+  const keepsOtherAccess = `${app.name} keeps its other access.`;
+  // One verb for every removal. An app that also has full access keeps that, so its label says which access goes.
+  const removeLabel = approvalOnly ? "Remove approved access" : "Remove access";
+  /** An app that still reads through other access is not said to read nothing new; the answers say what that access changes. */
+  const linesWhen = (keeps: string | null): EndingLines | undefined =>
+    keeps === null ? undefined : { reads: null, ...(approvalOnly ? { readsAgainThrough: fullAccess ? "its full access" : "any full access it has" } : { leftOutBy: "its other access" }) };
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
@@ -74,6 +84,9 @@ export function AppPage({
   const relativeOptions = { language, now, zone };
   // The loader's clock, not the render's: with no clock every date shows its year, so the server and the browser agree.
   const date = (value: string) => recent?.now === undefined ? personDateWithYear(personDay(value, zone), language, true) : personDate(value, zone, language, recent.now);
+  const approvedAt = (at: string, beside: readonly string[]) => approvedOn(at, beside, { date, time: (value) => personTime(value, zone, language) });
+  // A made-up app has no server to list its access, so the practice page lists what it shows.
+  const [reviewEnding] = useState(() => demo ? practiceEndingReview(app) : reviewAppEndingAction);
   const removal = useAppRemoval(
     app.clientIds,
     Boolean(demo),
@@ -84,6 +97,8 @@ export function AppPage({
         : null,
     demo === "app-remove-failed"
   );
+  // The place a question about all access was opened in. A refresh while it is open must not move it: it would lose what it says.
+  const [allAskedOnTop, setAllAskedOnTop] = useState<boolean | null>(null);
   const projectedClientIds = new Set(connectionRows.map((row) => row.clientId));
   const { reading, visibleRows, showRemoveAll, justRemoved, lastSourceRemoved } = deriveAppReadingView(app, removal.removed);
   // When access ends, in the same words as the Allow bar the person agreed from. Said once when every source the app
@@ -94,13 +109,15 @@ export function AppPage({
   const until = reading && ends.size === 1 ? approvalEnd(onlyEnd ?? null, { includeTime: true, language, offsetMinutes: offset, ...(recent?.timeZone ? { timeZone: recent.timeZone } : {}), ...(recent?.now === undefined ? {} : { now: recent.now }) }) : "";
   const endingId = useId();
   const removalOpenerId = `${endingId}-opener`;
-  const returnToRemovalOpener = () => {
-    const row = document.getElementById(removalOpenerId)?.nextElementSibling;
+  const earlierDataOpenerId = `${endingId}-earlier-data`;
+  const returnToOpener = (openerId: string) => () => {
+    const row = document.getElementById(openerId)?.nextElementSibling;
     return row?.matches("button") ? row as HTMLElement : row?.querySelector<HTMLElement>("button");
   };
   // Only one confirmation is open at a time. The answer belongs to the question it was given for, and to the
   // permissions the page showed when it was given: a second try sends those, never ones that arrived since.
   const [ending, setEnding] = useState<{ key: string; choice: EndingDisposition; shown: readonly string[] } | null>(null);
+  const menuId = (key: string) => `${endingId}-menu-${key}`;
   const confirmation = (
     key: string,
     title: string,
@@ -109,18 +126,23 @@ export function AppPage({
     shown: readonly string[],
     label: string,
     cancel: () => void,
-    sources: typeof app.sourceAccess = app.sourceAccess,
+    limits: readonly StatedLimit[],
+    lines?: EndingLines,
   ) => {
     const choice = ending?.key === key ? ending.choice : null;
+    const moments = [...approvalMoments(limits).values()];
+    // A question that ends several approvals names them all.
+    const effect = [allowedDaysLine(moments, approvedAt, language), sentence].filter(Boolean).join(" ");
     return (
-    <div aria-label={title} className="rr-g-stack" role="alertdialog">
-      <p><strong>{title}</strong></p>
-      {sentence ? <p className="rr-g-second">{sentence}</p> : null}
+    <InlineQuestion title={title} onCancel={() => { setEnding(null); cancel(); }} returnFocus={() => document.getElementById(menuId(key))}>
+      {(close) => <>
+      {effect ? <p className="rr-g-second">{effect}</p> : null}
       <EndingChoice
         app={app.name}
         id={`${endingId}-${key}`}
+        lines={lines}
         onChange={(next) => setEnding({ key, choice: next, shown })}
-        retention={endingRetention(app.name, sources)}
+        statements={statedEndingTerms(app.name, limits, (at) => `allowed ${approvedAt(at, moments)}`)}
         value={choice}
       />
       <div className="rr-g-buttons">
@@ -132,11 +154,12 @@ export function AppPage({
         >
           {label}
         </Button>
-        <Button tone="outlined" onClick={() => { setEnding(null); cancel(); }}>
+        <Button tone="outlined" onClick={close}>
           Cancel
         </Button>
       </div>
-    </div>
+      </>}
+    </InlineQuestion>
     );
   };
   // A new permission arrived: nothing ended, and the person answers again for what the refreshed page shows.
@@ -150,9 +173,10 @@ export function AppPage({
     submit: Removal,
     shown: readonly string[],
     label: string,
-    sources?: typeof app.sourceAccess,
+    limits: readonly StatedLimit[],
+    lines?: EndingLines,
   ) =>
-    removal.question === key ? confirmation(key, title, sentence, submit, shown, label, () => removal.setQuestion(null), sources) : null;
+    removal.question === key ? confirmation(key, title, sentence, submit, shown, label, () => removal.setQuestion(null), limits, lines) : null;
   /** A second try repeats the answer already given; without one it opens the question again. */
   const retryWith = (key: string, run: Removal) => () => {
     if (ending?.key === key) run(ending.choice, ending.shown);
@@ -176,31 +200,46 @@ export function AppPage({
   );
   const failure = (source: string, retry: () => void) =>
     removal.error?.source === source ? removalFailure(removal.error.reason, { retry, technicalHref: `/apps/${encodeURIComponent(app.hrefId)}/technical` }) : null;
+  /** An earlier registration whose access the person ended here, when nothing new was approved for it since. */
+  const removedHere = ({ clientId, activeGrantIds }: AppConnectionRow) => {
+    const entry = clientId ? removal.earlierRemovals.get(clientId) : undefined;
+    return entry?.status === "removed" && (activeGrantIds === null || activeGrantIds.every((id) => entry.grantIds.includes(id)));
+  };
+  // The app can have another registration that reads. No removal on this page ends that one as well.
+  const otherReading = (except?: string | null) =>
+    connectionRows.some((row) => row.otherReading && (!except || row.clientId !== except) && !removedHere(row));
+  const readsElsewhere = otherReading();
+  /** What stays when all access on this page has ended. */
+  const keepsAfterAll = approvalOnly ? keepsFullAccess : readsElsewhere ? keepsOtherAccess : null;
   const earlierDetails = (
     key: string,
     entry: EarlierRemoval | undefined,
     clientId: string | null | undefined,
+    sources: readonly string[],
+    limits: readonly StatedLimit[],
     action?: { retry: () => void; submit: Removal; shown: readonly string[]; technicalHref: string },
   ) => {
-    const otherApproval = connections.some((connection) => connection.clientId !== clientId);
-    const earlierRemovalEffect = otherApproval
-      ? `This connection ends. ${app.name} can still read your data through its other approval.`
-      : approvalOnly ? keepsFullAccess : "It will no longer be able to read your data.";
+    const otherApproval = connections.some((connection) => connection.clientId !== clientId) || otherReading(clientId);
+    const keeps = approvalOnly ? keepsFullAccess : otherApproval ? keepsOtherAccess : null;
     return entry && entry.status !== "removed" ? (
       <>
         {entry.confirmationOpen ? confirmation(
           key,
-          "Remove this earlier connection?",
-          action ? earlierRemovalEffect : approvalOnly ? "This approval is no longer listed." : "No longer has access.",
+          "Remove this earlier access?",
+          action ? removeConnectionEffect(sources, keeps, language) : approvalOnly ? "This approval is no longer listed." : `${app.name} can’t read your data through it any more.`,
           action?.submit,
           action?.shown ?? [],
-          "Remove connection",
+          removeLabel,
           removal.cancelEarlier,
+          limits,
+          linesWhen(keeps),
         ) : null}
         {entry.status === "failed" ? removalFailure(entry.reason, action) : null}
       </>
     ) : null;
   };
+  const relativeWhen = (at: string) => relativeTime(at, relativeOptions);
+  const latestEnding = app.stoppedAt ? appEndingLine(app.name, relativeWhen(app.stoppedAt), endings) : "";
   const state =
     fullAccess ? <span>{CAN_READ_EVERYTHING}.</span> : app.state === "waiting" ? (
       <>
@@ -218,12 +257,11 @@ export function AppPage({
       </span>
     ) : (
       <span>
-        {approvalOnly ? "The approval is no longer in place." : "No longer has access."}
+        {approvalOnly ? "The approval is no longer in place." : `${app.name} can’t read your data${readsElsewhere ? " through this access" : ""} any more.`}
         {justRemoved
-          ? ` You removed it ${relativeTime(now, relativeOptions)}.`
-          : app.stoppedAt
-            ? ` ${appEndingLine(app.name, relativeTime(app.stoppedAt, relativeOptions), endings)}`
-            : ""}
+          ? ` You ended this access ${relativeTime(now, relativeOptions)}.`
+          : latestEnding ? ` ${latestEnding}` : ""}
+        {!approvalOnly && readsElsewhere ? ` ${keepsOtherAccess}` : ""}
       </span>
     );
   const connections = reading ? appActiveConnections(app).filter((connection) => !removal.removed.includes(`connection:${connection.clientId}`)) : [];
@@ -234,46 +272,53 @@ export function AppPage({
   const showEndedData = !demo && !reading && app.state !== "waiting";
   const dataUndecided = showEndedData && endings.some(entry => !entry.deletionAsked && !entry.disposition);
   const dataKept = showEndedData && !dataUndecided && endings.some(entry => entry.disposition === "keep");
-  const removeAllLabel = approvalOnly ? "Remove approved access" : joined ? "Remove all" : "Remove access";
-  const removeAllPractice: Removal = (choice, shown) => void removal.remove("all", choice, shown);
+  // The same app can be approved again before the person answers, or after "keep". The new approval says nothing about
+  // the data from the access that ended, so that question stays here, beside what the app can read now.
+  const endedEarlier = !demo && reading ? endings.filter(entry => entry.at !== null && !entry.deletionAsked && entry.serverReason !== "approval_not_completed") : [];
+  const earlierUndecided = endedEarlier.some(entry => !entry.disposition);
+  const earlierEnding = endedEarlier.map(entry => entry.at ?? "").sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+  const earlierKept = !earlierUndecided && endedEarlier.some(entry => entry.disposition === "keep");
+  const latestEarlierEnding = earlierEnding ? appEndingLine(app.name, relativeWhen(earlierEnding), endedEarlier) : "";
+  // The sentences above name the latest ending only, and none beside full access. The question covers every ending, so the other reasons stand beside it.
+  const serverEndings = dataUndecided && !justRemoved ? unansweredServerEndingLines(app.name, relativeWhen, endings, fullAccess ? "" : latestEnding)
+    : earlierUndecided ? unansweredServerEndingLines(app.name, relativeWhen, endedEarlier, latestEarlierEnding) : [];
+  const otherServerEndings = serverEndings.map((line) => <p className="rr-g-second" key={line}>{line}</p>);
+  const removeAllLabel = joined && keepsAfterAll === null ? "Remove all access" : removeLabel;
   // The remove-access question and its failure are one pair, shown by whichever "Remove access" the page draws.
   const removeAllQuestion = (
     <>
-      {demo ? question(
-        "all",
-        approvalOnly ? `Remove ${app.name}’s approved access?` : `Remove ${app.name}’s access?`,
-        approvalOnly
-          ? keepsFullAccess
-          : `${app.name} will no longer be able to read your data.`,
-        removeAllPractice,
-        app.grantIds,
-        removeAllLabel
-      ) : removal.question === "all" ? (
+      {removal.question === "all" ? (
         <ReviewAppRemoval
           app={app.name}
           clientIds={app.clientIds}
           id={`${endingId}-all`}
-          sentence={dataUndecided ? approvalEndingWords.question(app.name) : dataKept ? `${approvalEndingWords.askToDelete(app.name)}?` : approvalOnly ? `Remove ${app.name}’s approved access? ${keepsFullAccess}` : `Remove ${app.name}’s access?`}
+          sentence={dataUndecided ? CHOOSE_FOR_DATA : dataKept ? `${approvalEndingWords.askToDelete(app.name)}?` : approvalOnly ? `Remove ${app.name}’s approved access? ${keepsFullAccess}` : readsElsewhere ? `Remove this access? ${keepsOtherAccess}` : `Remove ${joined ? "all of " : ""}${app.name}’s access?`}
+          lines={linesWhen(keepsAfterAll)}
           submitLabel={dataUndecided ? "Save answer" : dataKept ? approvalEndingWords.askToDelete(app.name) : removeAllLabel}
+          answerEnded={dataUndecided}
           deleteKept={dataKept}
-          review={reviewAppEndingAction}
-          end={endAppAccessAction}
-          sourceName={(grant) => {
-            const source = app.sourceAccess.find((row) => row.grant_ids.includes(grant.grant_id))
-              ?? app.sourceAccess.find((row) => grant.source_id !== null && (row.source.id === grant.source_id || row.declaredSourceId === grant.source_id));
-            return source ? source.name || appSourceName(source.source) || "Data source" : "Data source";
-          }}
-          date={(issuedAt) => Number.isFinite(Date.parse(issuedAt)) ? date(issuedAt) : "on an unknown date"}
+          review={reviewEnding}
+          end={demo ? practiceEnding : endAppAccessAction}
+          sourceName={(grant) => endingSourceName(app, grant)}
+          date={approvedAt}
           onCancel={() => removal.setQuestion(null)}
-          returnFocus={returnToRemovalOpener}
-          onComplete={removal.completeReviewedRemoval}
+          returnFocus={returnToOpener(removalOpenerId)}
+          onComplete={dataUndecided || dataKept
+            ? removal.completeRecordedAnswer
+            : () => removal.completeReviewedRemoval(app.sourceAccess.flatMap((source) => source.active_grant_ids))}
         />
       ) : null}
-      {demo ? failure("all", retryWith("all", removeAllPractice)) : null}
+      {demo ? failure("all", () => removal.setQuestion("all")) : null}
     </>
   );
   // A removal prompt in the identity sentence keeps the page-level action beside it.
-  const unrecognized = reading && !app.verified && !app.returnsToVerifiedOrigin;
+  // Several sign-ins on this computer keep it below their list, because the sentence is about one of them.
+  const removeOnTop = !app.verified && !app.returnsToVerifiedOrigin && !(local && joined);
+  const unrecognized = reading && (removal.question === "all" ? allAskedOnTop ?? removeOnTop : removeOnTop);
+  const askToRemoveAll = () => {
+    setAllAskedOnTop(removeOnTop);
+    removal.setQuestion("all");
+  };
   const identity = reading ? appIdentityDescription({
     verifiedHost: app.verifiedHost,
     place: knownAppPlace(app.place),
@@ -293,23 +338,24 @@ export function AppPage({
     (connections.length === 1 ? visibleRows.length : connection.sourceKeys.length) > 0 ? countWords(connections.length === 1 ? visibleRows.length : connection.sourceKeys.length, { one: "data source", other: "data sources" }, language) : null,
     connection.lastRead ? `${local ? "last used" : "last read"} ${relativeTime(connection.lastRead, relativeOptions)}` : null,
   ].filter(Boolean).join(" · ");
-  const approvalLabel = (day: string, count: number) =>
-    `Allowed ${date(day)}, ${countWords(count, { one: "data source", other: "data sources" }, language)}`;
+  const momentsOf = (connection: (typeof connections)[number]) =>
+    connection.approvals?.length ? connection.approvals.map((approval) => approval.issued_at) : connection.since ? [connection.since] : [];
+  const connectionMoments = connections.flatMap(momentsOf);
+  const approvalLabel = (at: string, count: number) =>
+    `Allowed ${approvedAt(at, approvals.map((approval) => approval.at))}, ${countWords(count, { one: "data source", other: "data sources" }, language)}`;
   return (
     <ThingPage
       state={<>{state}{identity ? <span className="rr-g-second">{identity}</span> : null}{reading && app.sharesName ? <StateMark tone="attention">{appNameSharedLine(app.name)}</StateMark> : null}{unrecognized ? (
         <>
-          {!local ? <>
-            {removal.question === "all" ? null : (
-              <>
-                <span id={removalOpenerId} hidden />
-                <Button tone="danger" aria-expanded={false} onClick={() => removal.setQuestion("all")}>
-                  {removeAllLabel}
-                </Button>
-              </>
-            )}
-            {removeAllQuestion}
-          </> : null}
+          {removal.question === "all" ? null : (
+            <>
+              <span id={removalOpenerId} hidden />
+              <Button tone="danger" aria-expanded={false} onClick={askToRemoveAll}>
+                {removeAllLabel}
+              </Button>
+            </>
+          )}
+          {removeAllQuestion}
         </>
       ) : null}</>}
       technical={`/apps/${encodeURIComponent(app.hrefId)}/technical${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`}
@@ -317,7 +363,7 @@ export function AppPage({
       trail={navTrail("/apps", { label: app.name })}
     >
       {fullAccessUnknown ? <p role="alert"><StateMark tone="attention">{FULL_ACCESS_UNKNOWN}</StateMark> <TryAgain /></p> : null}
-      {app.state !== "waiting" && !reading && !approvalOnly ? (
+      {app.state !== "waiting" && !reading && keepsAfterAll === null ? (
         <p className="rr-g-second">
           {lastSourceRemoved ? `${LAST_SOURCE_REMOVED} ` : ""}To let it read again, connect it again from {app.name}.
         </p>
@@ -339,18 +385,18 @@ export function AppPage({
             const sourceHref = retired ? undefined : connectionId ? `/data-sources/${encodeURIComponent(connectionId)}` : "/data-sources";
             const name = source.name || appSourceName(source.source) || "Data source";
             const canRead = reading && !local;
-            const removeSourceLabel = approvalOnly ? "Remove approval for this source" : "Stop reading this source";
             const label = joinList(source.accountNames ?? [], language) || name;
             const sourceLabel = label.includes(" · ") ? <SourceName value={label} /> : label;
+            const otherSources = visibleRows.length > 1;
             const removeSource: Removal = (choice, shown) =>
               void answerAgainIfChanged(removal.remove(key, choice, shown, source.source));
             return (
               <Row
                 action={canRead ? (
                   <Menu.Root>
-                    <Menu.Trigger aria-label={`More actions for ${name}`} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
-                    <Menu.Portal><Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}><Menu.Popup className="rr-s-menu">
-                      <Menu.Item aria-label={approvalOnly ? `Remove approval for ${name}` : `Stop reading ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>{removeSourceLabel}</Menu.Item>
+                    <Menu.Trigger aria-label={`More actions for ${name}`} id={menuId(key)} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
+                    <Menu.Portal><Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}><Menu.Popup className="rr-s-menu" finalFocus={() => removal.question !== key}>
+                      <Menu.Item className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>{removeLabel} to {name}</Menu.Item>
                     </Menu.Popup></Menu.Positioner></Menu.Portal>
                   </Menu.Root>
                 ) : undefined}
@@ -365,14 +411,16 @@ export function AppPage({
                   [appAccessKindLine(source, language), reading && source.in_force && (source.short_lived || ends.size > 1) ? appAccessEndLine(source.expires_at, { offset, timeZone: recent?.timeZone }, language, recent?.now) : ""].filter(Boolean).join(" · "),
                 ].filter(Boolean).join(" ")}
               >
+                {appAccessLimitLines(source, language).map((line) => <p className="rr-g-second" key={line}>{line}</p>)}
                 {question(
                   key,
-                  approvalOnly ? `Remove approval for ${name}?` : `Stop ${app.name} reading ${name}?`,
-                  approvalOnly ? keepsFullAccess : null,
+                  `Remove ${app.name}’s ${approvalOnly ? "approved " : ""}access to ${name}?`,
+                  keepsAfterAll ?? (otherSources ? keepsOtherAccess : null),
                   removeSource,
                   source.grant_ids,
-                  approvalOnly ? "Remove approval" : "Stop",
-                  [source]
+                  removeLabel,
+                  statedLimits(name, source),
+                  keepsAfterAll ? linesWhen(keepsAfterAll) : { reads: `It can’t read anything new from ${name}.`, ...(otherSources && { stays: "its other access" }) }
                 )}
                 {failure(key, retryWith(key, removeSource))}
               </Row>
@@ -385,20 +433,19 @@ export function AppPage({
         <RowGroup label="Approvals">
           {(connectionsOpen ? connections : connections.slice(0, CONNECTIONS_SHOWN)).map((connection) => {
             const key = `connection:${connection.clientId}`;
-            const name = connection.since
-              ? `Allowed ${date(connection.since)}`
-              : "Approval";
+            const days = momentsOf(connection).map((at) => approvedAt(at, connectionMoments));
+            const name = connectionName(days, language);
             const shown = connection.allGrantIds ?? connection.grantIds;
             const removeApproval: Removal = (choice, seen) =>
               void answerAgainIfChanged(removal.remove(key, choice, seen, undefined, [connection.clientId]));
-            const removeApprovalLabel = approvalOnly ? `Remove ${app.name}’s approval` : `Remove ${app.name}`;
+            const keeps = keepsAfterAll ?? (joined ? keepsOtherAccess : null);
             return (
               <Row
                 action={
                   <Menu.Root>
-                    <Menu.Trigger aria-label={`More actions for ${name}`} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
-                    <Menu.Portal><Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}><Menu.Popup className="rr-s-menu">
-                      <Menu.Item aria-label={`${removeApprovalLabel}: ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>{removeApprovalLabel}</Menu.Item>
+                    <Menu.Trigger aria-label={`More actions for ${name}`} id={menuId(key)} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
+                    <Menu.Portal><Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}><Menu.Popup className="rr-s-menu" finalFocus={() => removal.question !== key}>
+                      <Menu.Item aria-label={`${removeLabel}: ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>{removeLabel}</Menu.Item>
                     </Menu.Popup></Menu.Positioner></Menu.Portal>
                   </Menu.Root>
                 }
@@ -408,11 +455,13 @@ export function AppPage({
               >
                 {question(
                   key,
-                  removeConnectionQuestion(app.name, name),
-                  approvalOnly ? keepsFullAccess : "That connection will no longer be able to read your data.",
+                  removeConnectionQuestion(app.name, days, language),
+                  removeConnectionEffect(connection.sources, keeps, language),
                   removeApproval,
                   shown,
-                  "Remove approval"
+                  removeLabel,
+                  connection.limits ?? [],
+                  linesWhen(keeps)
                 )}
                 {failure(key, retryWith(key, removeApproval))}
               </Row>
@@ -430,7 +479,7 @@ export function AppPage({
       {approvals.length > 1 && !approvalsAreConnections ? (
         <RowGroup label="Approvals">
           {(approvalsOpen ? approvals : approvals.slice(0, 1)).map((approval) => (
-            <Row key={approval.day} label="approval" name={approvalLabel(approval.day, approval.sourceCount)} />
+            <Row key={approval.id} label="approval" name={approvalLabel(approval.at, approval.sourceCount)} />
           ))}
           {approvals.length > 1 ? (
             <Row
@@ -442,34 +491,64 @@ export function AppPage({
         </RowGroup>
       ) : null}
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
-      {dataUndecided || dataKept ? (
-        <RowGroup label="Data it already has">
-          {dataKept && !endings.some(entry => entry.at === null && entry.disposition === "keep" && !entry.deletionAsked) ? <p className="rr-g-second">{approvalEndingWords.kept(app.name)}</p> : null}
-          <span id={removalOpenerId} hidden />
-          {removal.question === "all" ? removeAllQuestion : (
-            <Row label="action" name={dataKept ? approvalEndingWords.askToDelete(app.name) : "Choose what happens to it"} onClick={() => removal.setQuestion("all")} />
+      {earlierUndecided || earlierKept ? (
+        <RowGroup label="Data from earlier access">
+          {earlierKept ? <p className="rr-g-second">{approvalEndingWords.kept(app.name)}</p> : null}
+          <p className="rr-g-second">{latestEarlierEnding ? `${latestEarlierEnding} ` : ""}What {app.name} can read now does not change.</p>
+          {otherServerEndings}
+          <span id={earlierDataOpenerId} hidden />
+          {removal.question === EARLIER_DATA ? (
+            <ReviewAppRemoval
+              app={app.name}
+              clientIds={app.clientIds}
+              id={`${endingId}-${EARLIER_DATA}`}
+              sentence={earlierUndecided ? CHOOSE_FOR_DATA : `${approvalEndingWords.askToDelete(app.name)}?`}
+              lines={CURRENT_ACCESS_STAYS}
+              submitLabel={earlierUndecided ? "Save answer" : approvalEndingWords.askToDelete(app.name)}
+              answerEnded={earlierUndecided}
+              deleteKept={earlierKept}
+              review={reviewAppEndingAction}
+              end={endAppAccessAction}
+              sourceName={(grant) => endingSourceName(app, grant)}
+              date={approvedAt}
+              onCancel={() => removal.setQuestion(null)}
+              returnFocus={returnToOpener(earlierDataOpenerId)}
+              onComplete={removal.completeRecordedAnswer}
+            />
+          ) : (
+            <Row label="action" name={earlierKept ? approvalEndingWords.askToDelete(app.name) : CHOOSE_FOR_DATA} onClick={() => removal.setQuestion(EARLIER_DATA)} />
           )}
         </RowGroup>
       ) : null}
-      {showRemoveAll && !unrecognized && !local ? (
+      {dataUndecided || dataKept ? (
+        <RowGroup label="Data it already has">
+          {dataKept && !endings.some(entry => entry.at === null && entry.disposition === "keep" && !entry.deletionAsked) ? <p className="rr-g-second">{approvalEndingWords.kept(app.name)}</p> : null}
+          {otherServerEndings}
+          <span id={removalOpenerId} hidden />
+          {removal.question === "all" ? removeAllQuestion : (
+            <Row label="action" name={dataKept ? approvalEndingWords.askToDelete(app.name) : CHOOSE_FOR_DATA} onClick={() => removal.setQuestion("all")} />
+          )}
+        </RowGroup>
+      ) : null}
+      {showRemoveAll && !unrecognized ? (
         <RowGroup label="Remove">
           {removal.question === "all" ? removeAllQuestion : (
             <>
               <span id={removalOpenerId} hidden />
-              <Row label="action" name={removeAllLabel} onClick={() => removal.setQuestion("all")} tone="danger">
+              <Row label="action" name={removeAllLabel} onClick={askToRemoveAll} tone="danger">
                 {removeAllQuestion}
               </Row>
             </>
           )}
         </RowGroup>
       ) : null}
-      <EarlierConnections rows={[
+      <EarlierConnections label={!reading && readsElsewhere ? "Other connections" : undefined} rows={[
         ...connectionRows.flatMap((row) => {
-          const { clientId, activeGrantIds, href, words, technicalHref } = row;
+          const { clientId, activeGrantIds, href, words, technicalHref, sources } = row;
           const entry = clientId ? removal.earlierRemovals.get(clientId) : undefined;
-          const removed = entry?.status === "removed" &&
-            (activeGrantIds === null || activeGrantIds.every((id) => entry.grantIds.includes(id)));
-          if (!row.earlier && !removed && (!entry || entry.status === "removed")) return [];
+          const removed = removedHere(row);
+          // When this page's own access has ended, the registration that still reads stays on the page.
+          if (!row.earlier && !(row.otherReading && !reading) && !removed && (!entry || entry.status === "removed")) return [];
           const submit = clientId && activeGrantIds && !removed
             ? (choice: EndingDisposition, seen: readonly string[]) => void answerAgainIfChanged(removal.removeEarlier(clientId, choice, words, activeGrantIds, seen))
             : undefined;
@@ -482,20 +561,20 @@ export function AppPage({
             words,
             href,
             action: row.earlier && submit && clientId ? (
-              <Button aria-expanded={entry?.status !== "removed" && entry?.confirmationOpen === true} disabled={removal.busy} onClick={() => removal.confirmEarlier(clientId, words)} tone="outlined">
-                Remove connection
+              <Button aria-label={`${removeLabel}: ${words}`} aria-expanded={entry?.status !== "removed" && entry?.confirmationOpen === true} disabled={removal.busy} onClick={() => removal.confirmEarlier(clientId, words)} tone="outlined">
+                {removeLabel}
               </Button>
             ) : undefined,
             details: <>
               {(row.deletionLines ?? []).map(words => <p key={words} className="rr-g-second">{words}</p>)}
-              {earlierDetails(endingKey, entry, clientId, retry && submit ? { retry, submit, shown: row.shownGrantIds, technicalHref } : undefined)}
+              {earlierDetails(endingKey, entry, clientId, sources, row.limits, retry && submit ? { retry, submit, shown: row.shownGrantIds, technicalHref } : undefined)}
             </>,
           }];
         }),
         ...[...removal.earlierRemovals].flatMap(([clientId, entry]) =>
           entry.status !== "removed" && (entry.confirmationOpen || entry.status === "failed") &&
           !projectedClientIds.has(clientId)
-            ? [{ key: clientId, words: entry.words, details: earlierDetails(`earlier:${clientId}`, entry, clientId) }]
+            ? [{ key: clientId, words: entry.words, details: earlierDetails(`earlier:${clientId}`, entry, clientId, [], []) }]
             : []),
       ]} />
     </ThingPage>

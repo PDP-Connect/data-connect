@@ -239,7 +239,7 @@ still showing only loading placeholders is reported in the manifest without a pi
 3. Add it to the state it shows in `coverage.ts`.
    `publicOrigin` makes the scene browser forward a public reverse-proxy address while the harness
    still listens on loopback. It exercises address classification, not an actual tunnel or internet reachability.
-   `{ skipSetup: true }` presses Home's real **Skip setup** button and waits for **Today**; later
+   `{ skipSetup: true }` presses Home's real **Skip setup** button and waits for **Home**; later
    photographs reload with that browser's cookie, so the remembered choice is exercised.
 4. Run `shoot --scene <id> --size phone --theme light` and read `consoleDecided` and `expect` in the
    manifest. A `store` or `uninstall` step marks the scene `seededBy: "store"`; use one only when no

@@ -25,6 +25,14 @@ import {
 import { sumCountRows } from "./search-index-counts.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
 import { requireSystemScope, type SystemScope } from "./person-scope.ts";
+import {
+  CUT_DOCUMENT_QUERY,
+  postgresSearchDocument,
+  postgresWordQuery,
+  searchExcerpt,
+  withPostgresSearchDocuments,
+} from "./search-words.ts";
+import { setImmediate as yieldImmediate } from "node:timers/promises";
 
 export { semanticScopeByteBounds } from "./postgres-semantic-key-index.ts";
 
@@ -69,6 +77,9 @@ interface LexicalIndexEntry {
   /** `records.version` the text was read at; the insert re-checks it is still current. */
   version: number;
 }
+
+/** An entry with the words of its text (`withPostgresSearchDocuments`), computed before the write transaction opens. */
+type LexicalIndexRowEntry = LexicalIndexEntry & { document: string };
 
 interface LexicalTextEntry {
   field: string;
@@ -132,11 +143,19 @@ async function upsertLexicalEntries(
     return;
   }
   await client.query(
-    `INSERT INTO lexical_search_index (connector_id, connector_instance_id, stream, record_key, field, value)
-       VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO lexical_search_index (connector_id, connector_instance_id, stream, record_key, field, value, document)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::tsvector)
        ON CONFLICT (connector_instance_id, stream, record_key, field) DO UPDATE
-         SET value = EXCLUDED.value`,
-    [scope.connectorId, scope.connectorInstanceId, scope.stream, scope.recordKey, entry.field, entry.value]
+         SET value = EXCLUDED.value, document = EXCLUDED.document`,
+    [
+      scope.connectorId,
+      scope.connectorInstanceId,
+      scope.stream,
+      scope.recordKey,
+      entry.field,
+      entry.value,
+      postgresSearchDocument(entry.value),
+    ]
   );
   await upsertLexicalEntries(entries, index + 1, scope, client);
 }
@@ -222,6 +241,9 @@ export async function postgresLexicalIndexPublishWithClient(
   // statements, so such a branch would be unreachable-by-effect: removing it
   // leaves every test in lexical-index-skip-unchanged-postgres.test.ts green,
   // which is exactly the evidence that it earns nothing.
+  //
+  // A row keeps its old words when its text did not change; the rebuild that the
+  // saved fingerprint asks for (`POSTGRES_WORDS_VERSION`) replaces them.
   const current = await client.query<{ field: string; value: string }>(
     "SELECT field, value FROM lexical_search_index WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3",
     [connectorInstanceId, stream, recordKey]
@@ -283,7 +305,8 @@ export async function postgresLexicalIndexDeleteByConnectorStreamWithClient(
 export async function postgresLexicalIndexInsertMany(
   scope: ConnectorStreamScope & { entries: readonly LexicalIndexEntry[] }
 ) {
-  return await withPostgresTransaction((client) => postgresLexicalIndexInsertManyWithClient(client, scope), {
+  const entries = await withPostgresSearchDocuments(scope.entries);
+  return await withPostgresTransaction((client) => postgresLexicalIndexInsertManyWithClient(client, { ...scope, entries }), {
     lockConnectorInstanceId: scope.connectorInstanceId ?? defaultConnectorInstanceId(scope.connectorId),
   });
 }
@@ -295,7 +318,7 @@ export async function postgresLexicalIndexInsertManyWithClient(
     connectorInstanceId = defaultConnectorInstanceId(connectorId),
     stream,
     entries,
-  }: ConnectorStreamScope & { entries: readonly LexicalIndexEntry[] }
+  }: ConnectorStreamScope & { entries: readonly LexicalIndexRowEntry[] }
 ) {
   if (!Array.isArray(entries) || entries.length === 0) {
     return 0;
@@ -317,6 +340,9 @@ export async function postgresLexicalIndexInsertManyWithClient(
   // skipped rather than resurrected/overwritten. See
   // harden-connector-instance-write-fence-transaction-native.
   //
+  // The words are compared too: a row written under an older splitter has the
+  // right text and the wrong words.
+  //
   // Write-elided: the `IS DISTINCT FROM` guard on the conflict update means a
   // tuple whose indexed columns already match is left physically untouched.
   // Without it, a backfill that re-reads unchanged text rewrites every row and
@@ -325,9 +351,10 @@ export async function postgresLexicalIndexInsertManyWithClient(
   // (the function reports `entries.length`), so eliding equal writes does not
   // change observable behavior.
   await client.query(
-    `INSERT INTO lexical_search_index (connector_id, connector_instance_id, stream, record_key, field, value)
-     SELECT $1, $2, $3, rows.record_key, rows.field, rows.value
-     FROM unnest($4::text[], $5::text[], $6::text[], $7::bigint[]) AS rows(record_key, field, value, version)
+    `INSERT INTO lexical_search_index (connector_id, connector_instance_id, stream, record_key, field, value, document)
+     SELECT $1, $2, $3, rows.record_key, rows.field, rows.value, rows.document::tsvector
+     FROM unnest($4::text[], $5::text[], $6::text[], $7::bigint[], $8::text[])
+       AS rows(record_key, field, value, version, document)
      JOIN records r
        ON r.connector_instance_id = $2
       AND r.stream = $3
@@ -336,9 +363,10 @@ export async function postgresLexicalIndexInsertManyWithClient(
       AND r.deleted = FALSE
      ON CONFLICT (connector_instance_id, stream, record_key, field) DO UPDATE
        SET connector_id = EXCLUDED.connector_id,
-           value = EXCLUDED.value
-       WHERE (lexical_search_index.connector_id, lexical_search_index.value)
-             IS DISTINCT FROM (EXCLUDED.connector_id, EXCLUDED.value)`,
+           value = EXCLUDED.value,
+           document = EXCLUDED.document
+       WHERE (lexical_search_index.connector_id, lexical_search_index.value, lexical_search_index.document)
+             IS DISTINCT FROM (EXCLUDED.connector_id, EXCLUDED.value, EXCLUDED.document)`,
     [
       connectorId,
       connectorInstanceId,
@@ -347,6 +375,7 @@ export async function postgresLexicalIndexInsertManyWithClient(
       entries.map((entry) => entry.field),
       entries.map((entry) => entry.text),
       entries.map((entry) => entry.version),
+      entries.map((entry) => entry.document),
     ]
   );
   return entries.length;
@@ -637,7 +666,7 @@ export async function postgresLexicalIndexKeysPageAfter({
   connectorInstanceId,
   stream,
   after,
-  limit,
+  limit = 500,
 }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">> & {
   after: { field: string; recordKey: string } | null;
   limit: number;
@@ -691,17 +720,24 @@ export async function postgresLexicalRecordsPageAfterVersion({
   afterRecordKey,
   maxVersion,
   limit,
+  background = false,
 }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">> & {
   afterRecordKey: string | null;
   afterVersion: number;
+  /** Reads on the connections for background work, as `postgresSemanticRecordsPage` does. */
+  background?: boolean;
   limit: number;
   maxVersion: number;
 }) {
-  const result = await postgresQuery(
+  const query = background ? postgresBulkQuery : postgresQuery;
+  // `version >= $3` repeats what the next line says: only this form lets the
+  // index start at the position and not at the stream's first record.
+  const result = await query(
     `SELECT id, record_key, record_json::text AS record_json, version, deleted
      FROM records
      WHERE connector_instance_id = $1
        AND stream = $2
+       AND version >= $3
        AND (version > $3 OR ($4::text IS NOT NULL AND version = $3 AND record_key > $4::text))
        AND version <= $5
      ORDER BY version ASC, record_key ASC
@@ -711,6 +747,12 @@ export async function postgresLexicalRecordsPageAfterVersion({
   return result.rows;
 }
 
+/**
+ * One page in id order. The leading equality keys do not change that order; they
+ * make PostgreSQL use the index that starts with them. With `id` alone it walks
+ * the primary key past the records of every other connection when this one holds
+ * a large share of the table.
+ */
 export async function postgresLexicalRecordsPageNonDeleted({
   connectorInstanceId,
   stream,
@@ -724,13 +766,70 @@ export async function postgresLexicalRecordsPageNonDeleted({
        AND stream = $2
        AND deleted = FALSE
        AND id > $3
-     ORDER BY id ASC
+     ORDER BY connector_instance_id ASC, stream ASC, deleted ASC, id ASC
      LIMIT $4`,
     [connectorInstanceId, stream, afterId, limit]
   );
   return result.rows;
 }
 
+/** Why one stream's word index may not hold the whole answer. */
+export interface LexicalStreamGap {
+  /** Rows may still hold the words of the splitter before this one. */
+  oldWords: boolean;
+}
+
+/**
+ * The streams whose index may not hold every word of every record: it was built
+ * under another fingerprint (the rebuild has not finished), a repair or a failed
+ * write is still queued, or a searched text has more different words than one
+ * document holds. Streams without a gap are absent.
+ */
+export async function postgresLexicalStreamGaps({
+  connectorInstanceId,
+  streams,
+}: {
+  connectorInstanceId: string;
+  streams: readonly { fields: readonly string[]; fingerprint: string; stream: string }[];
+}): Promise<Map<string, LexicalStreamGap>> {
+  const result = await postgresQuery<{ cut: boolean; queued: boolean; rebuilding: boolean; stream: string }>(
+    `SELECT s.stream,
+            COALESCE(m.fields_fingerprint <> s.fingerprint, FALSE) AS rebuilding,
+            COALESCE(d.dirty <> 0 AND (d.needs_full_check <> 0 OR d.attempts > 0 OR d.last_error IS NOT NULL), FALSE)
+              AS queued,
+            EXISTS (
+              SELECT 1 FROM lexical_search_index l
+               WHERE l.connector_instance_id = $1 AND l.stream = s.stream AND s.fields ? l.field
+                 AND l.document @@ $3::tsquery
+            ) AS cut
+       FROM jsonb_to_recordset($2::jsonb) AS s(stream TEXT, fingerprint TEXT, fields JSONB)
+       LEFT JOIN lexical_search_meta m ON m.connector_instance_id = $1 AND m.stream = s.stream
+       LEFT JOIN search_index_dirty d ON d.connector_instance_id = $1 AND d.stream = s.stream`,
+    [connectorInstanceId, JSON.stringify(streams), CUT_DOCUMENT_QUERY]
+  );
+  return new Map(
+    result.rows
+      .filter((row) => row.rebuilding || row.queued || row.cut)
+      .map((row) => [row.stream, { oldWords: row.rebuilding }])
+  );
+}
+
+type LexicalSearchRow = {
+  connector_id: string;
+  emitted_at: string;
+  field: string;
+  record_json: string;
+  record_key: string;
+  score: number;
+  snippet_text: string;
+  stream: string;
+};
+
+/**
+ * `rows` are the matches, best first. `windowFilled` says the LIMIT was reached,
+ * so there may be more; it counts candidates, some of which `searchExcerpt` can
+ * have refused.
+ */
 export async function postgresLexicalSearch({
   connectorId,
   connectorInstanceId = defaultConnectorInstanceId(connectorId),
@@ -739,64 +838,31 @@ export async function postgresLexicalSearch({
   q,
   limit = 25,
   recordKeys = null,
+  oldWords = false,
 }: ConnectorStreamScope & {
   searchableFields?: readonly string[];
   q: string;
   limit?: number;
   recordKeys?: readonly string[] | null;
-}) {
+  /** Also match rows whose words PostgreSQL's own parser made (a rebuild that has not finished). */
+  oldWords?: boolean;
+}): Promise<{ rows: LexicalSearchRow[]; windowFilled: boolean }> {
+  const query = postgresWordQuery(q);
+  if (!query || (Array.isArray(recordKeys) && recordKeys.length === 0)) {
+    return { rows: [], windowFilled: false };
+  }
+  const rowLimit = Math.min(Math.max(Number(limit) || 25, 1), 100);
+  const params: unknown[] = [connectorInstanceId, stream, query.document, query.rank, rowLimit];
+  const param = (value: unknown) => `$${params.push(value)}`;
+  const match = oldWords ? `($3::tsquery || plainto_tsquery('simple', ${param(q)}))` : "$3::tsquery";
   const fields = Array.isArray(searchableFields) && searchableFields.length > 0 ? searchableFields : null;
-  const params: unknown[] = [connectorInstanceId, stream, q, Math.min(Math.max(Number(limit) || 25, 1), 100)];
-  let fieldParam: number | null = null;
-  if (fields) {
-    params.push(fields);
-    fieldParam = params.length;
-  }
-  let recordClause = "";
-  if (Array.isArray(recordKeys)) {
-    if (recordKeys.length === 0) {
-      return [];
-    }
-    params.push(recordKeys);
-    recordClause = `AND lsi.record_key = ANY($${params.length}::text[])`;
-  }
-  const fieldClause = (alias = "lsi") =>
-    fieldParam === null ? "" : `AND ${alias}.field = ANY($${fieldParam}::text[])`;
-  const broadCandidateWindow = !Array.isArray(recordKeys);
+  const fieldClause = fields ? `AND lsi.field = ANY(${param(fields)}::text[])` : "";
   let sql = "";
-  if (broadCandidateWindow) {
-    params.push(postgresLexicalCandidateLimit());
-    const candidateLimitParam = params.length;
-    sql = `WITH candidates AS MATERIALIZED (
-       SELECT connector_id, stream, record_key, field, value, document
-       FROM lexical_search_index lsi
-       WHERE lsi.connector_instance_id = $1
-         AND lsi.stream = $2
-         ${fieldClause("lsi")}
-         AND lsi.document @@ plainto_tsquery('simple', $3)
-       LIMIT $${candidateLimitParam}
-     )
-     SELECT lsi.connector_id, lsi.stream, lsi.record_key, lsi.field,
+  if (Array.isArray(recordKeys)) {
+    sql = `SELECT lsi.connector_id, lsi.stream, lsi.record_key, lsi.field, lsi.value,
             r.emitted_at,
             r.record_json::text AS record_json,
-            ts_rank_cd(lsi.document, plainto_tsquery('simple', $3)) AS score,
-            ts_headline('simple', lsi.value, plainto_tsquery('simple', $3),
-              'StartSel=<mark>, StopSel=</mark>, MaxWords=48, MinWords=12') AS snippet_text
-     FROM candidates lsi
-     JOIN records r
-       ON r.connector_instance_id = $1
-      AND r.stream = lsi.stream
-      AND r.record_key = lsi.record_key
-     WHERE r.deleted = FALSE
-     ORDER BY score DESC, lsi.record_key ASC
-     LIMIT $4`;
-  } else {
-    sql = `SELECT lsi.connector_id, lsi.stream, lsi.record_key, lsi.field,
-            r.emitted_at,
-            r.record_json::text AS record_json,
-            ts_rank_cd(document, plainto_tsquery('simple', $3)) AS score,
-            ts_headline('simple', value, plainto_tsquery('simple', $3),
-              'StartSel=<mark>, StopSel=</mark>, MaxWords=48, MinWords=12') AS snippet_text
+            ts_rank_cd(lsi.document, $4::tsquery) AS score
      FROM lexical_search_index lsi
      JOIN records r
        ON r.connector_instance_id = lsi.connector_instance_id
@@ -804,12 +870,34 @@ export async function postgresLexicalSearch({
       AND r.record_key = lsi.record_key
      WHERE lsi.connector_instance_id = $1
        AND lsi.stream = $2
-       ${fieldClause("lsi")}
-       ${recordClause}
-       AND document @@ plainto_tsquery('simple', $3)
+       ${fieldClause}
+       AND lsi.record_key = ANY(${param(recordKeys)}::text[])
+       AND lsi.document @@ ${match}
        AND r.deleted = FALSE
      ORDER BY score DESC, lsi.record_key ASC
-     LIMIT $4`;
+     LIMIT $5`;
+  } else {
+    sql = `WITH candidates AS MATERIALIZED (
+       SELECT connector_id, stream, record_key, field, value, document
+       FROM lexical_search_index lsi
+       WHERE lsi.connector_instance_id = $1
+         AND lsi.stream = $2
+         ${fieldClause}
+         AND lsi.document @@ ${match}
+       LIMIT ${param(postgresLexicalCandidateLimit())}
+     )
+     SELECT lsi.connector_id, lsi.stream, lsi.record_key, lsi.field, lsi.value,
+            r.emitted_at,
+            r.record_json::text AS record_json,
+            ts_rank_cd(lsi.document, $4::tsquery) AS score
+     FROM candidates lsi
+     JOIN records r
+       ON r.connector_instance_id = $1
+      AND r.stream = lsi.stream
+      AND r.record_key = lsi.record_key
+     WHERE r.deleted = FALSE
+     ORDER BY score DESC, lsi.record_key ASC
+     LIMIT $5`;
   }
   const result = await withPostgresTransaction(async (client) => {
     // Parallel FTS plans allocate dynamic shared memory; Docker's default
@@ -817,9 +905,30 @@ export async function postgresLexicalSearch({
     // Keep this scoped to the lexical read transaction rather than mutating
     // global Postgres settings.
     await client.query("SET LOCAL max_parallel_workers_per_gather = 0");
-    return client.query(sql, params);
+    return client.query<Omit<LexicalSearchRow, "snippet_text"> & { value: string }>(sql, params);
   });
-  return result.rows;
+  const rows: LexicalSearchRow[] = [];
+  for (const { value, ...row } of result.rows) {
+    const snippet = searchExcerpt(value, q);
+    if (snippet !== null) {
+      rows.push({ ...row, snippet_text: snippet });
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: a long text takes a while to read; other requests go in between.
+    await yieldImmediate();
+  }
+  return { rows, windowFilled: result.rows.length >= rowLimit };
+}
+
+const SEMANTIC_INDEX_WRITER_MARK = "set_config('pdpp.semantic_index_writer', 'on', true)";
+
+/**
+ * Says that this transaction is one of the server's own index writers. The
+ * triggers on `semantic_search_blob` then keep the saved positions, which any
+ * other change of entries clears. A writer that forgets this only costs a full
+ * pass; one that says it must keep the entries right for the records.
+ */
+export async function postgresMarkSemanticIndexWriter(client: PostgresTransactionClient): Promise<void> {
+  await client.query(`SELECT ${SEMANTIC_INDEX_WRITER_MARK}`);
 }
 
 export const POSTGRES_SEMANTIC_EXACT_DELETE_SQL = `WITH RECURSIVE stream_scopes(scope_key) AS (
@@ -861,20 +970,32 @@ export interface SemanticIndexCandidate {
   candidate_cursor_rowid?: number;
 }
 
+/** An entry to remove, and what must still be true of it and of its record then. */
+export type SemanticObsoleteEntry = Pick<
+  SemanticIndexCandidate,
+  "input_identity" | "record_key" | "scope_key" | "version"
+> & { index_version: string | null };
+
 /**
  * Index -> canonical, at most 500 entries followed by indexed record probes.
  * Canonical JSON scope encoding has a bytewise C-collation prefix interval;
  * the matching C-collation index makes this one bounded statement rather than
  * an unbounded next-distinct-scope loop under the instance lock.
+ * `withRecords: false` leaves the record columns NULL, for a caller whose
+ * answer does not depend on the record.
  */
 export async function postgresSemanticIndexCandidatesPage({
   connectorInstanceId,
   stream,
   after,
+  limit = 500,
+  withRecords = true,
   client,
 }: {
   connectorInstanceId: string;
+  limit?: number;
   stream: string;
+  withRecords?: boolean;
   after: { scope_key: string; record_key: string } | null;
   client?: PostgresTransactionClient;
 }): Promise<SemanticIndexCandidate[]> {
@@ -887,15 +1008,15 @@ export async function postgresSemanticIndexCandidatesPage({
        WHERE connector_instance_id = $1
          AND scope_key COLLATE "C" >= $2 AND scope_key COLLATE "C" < $3
          AND ($4::text IS NULL OR (scope_key COLLATE "C", record_key COLLATE "C") > ($4::text, $5::text))
-       ORDER BY scope_key COLLATE "C", record_key COLLATE "C" LIMIT 500
+       ORDER BY scope_key COLLATE "C", record_key COLLATE "C" LIMIT $8
      )
      SELECT p.*, r.record_json, r.version, r.deleted, TRUE AS vector_exists
      FROM page p LEFT JOIN LATERAL (
        SELECT record_json, version, deleted FROM records
-       WHERE connector_instance_id = $1 AND stream = $6 AND record_key = p.record_key LIMIT 1
+       WHERE $7::boolean AND connector_instance_id = $1 AND stream = $6 AND record_key = p.record_key LIMIT 1
      ) r ON TRUE
      ORDER BY p.scope_key COLLATE "C", p.record_key COLLATE "C"`,
-    [connectorInstanceId, lower, upper, after?.scope_key ?? null, after?.record_key ?? null, stream]
+    [connectorInstanceId, lower, upper, after?.scope_key ?? null, after?.record_key ?? null, stream, withRecords, limit]
   );
   return result.rows as SemanticIndexCandidate[];
 }
@@ -905,24 +1026,29 @@ export async function postgresSemanticIndexCandidatesPage({
  * the manifest publication lock. Tuple generation + identity protect against
  * a concurrent index publisher, and canonical version is rechecked in SQL.
  * An absent canonical row is protected from resurrection by the instance lock.
+ * `withRecords: false` skips the version recheck for candidates read without
+ * their record: they go whatever the record says. A candidate without an
+ * `index_version` was found through its record, so record version and identity decide.
  */
 export async function postgresSemanticDeleteCandidatesWithClient(
   client: PostgresTransactionClient,
   connectorInstanceId: string,
   stream: string,
-  candidates: readonly SemanticIndexCandidate[]
+  candidates: readonly SemanticObsoleteEntry[],
+  withRecords = true
 ): Promise<void> {
   if (candidates.length === 0) return;
+  await postgresMarkSemanticIndexWriter(client);
   await client.query(
     `DELETE FROM semantic_search_blob b
      USING unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::bigint[])
        AS c(scope_key, record_key, input_identity, index_version, version)
      WHERE b.connector_instance_id = $1 AND b.scope_key COLLATE "C" = c.scope_key AND b.record_key COLLATE "C" = c.record_key
-       AND b.xmin::text = c.index_version
+       AND (c.index_version IS NULL OR b.xmin::text = c.index_version)
        AND b.input_identity IS NOT DISTINCT FROM c.input_identity
-       AND (SELECT r.version FROM records r
+       AND (NOT $8::boolean OR (SELECT r.version FROM records r
             WHERE r.connector_instance_id = $1 AND r.stream = $2 AND r.record_key = c.record_key)
-           IS NOT DISTINCT FROM c.version`,
+           IS NOT DISTINCT FROM c.version)`,
     [
       connectorInstanceId,
       stream,
@@ -931,6 +1057,7 @@ export async function postgresSemanticDeleteCandidatesWithClient(
       candidates.map((c) => c.input_identity),
       candidates.map((c) => c.index_version),
       candidates.map((c) => c.version),
+      withRecords,
     ]
   );
 }
@@ -966,16 +1093,32 @@ export async function postgresSemanticIndexDeleteByConnectorStream({
   );
 }
 
+/**
+ * The connections that hold records or index state of this connector's stream.
+ * Loose index scan: one probe per connection, not one read per record. The
+ * oldest and newest record show the stream's connector ids, as explained at
+ * listStartupSearchIndexInstances in stores/search-index-dirty-store.ts.
+ */
 export async function postgresListSemanticConnectorInstanceIds({
   connectorId,
   stream,
 }: Pick<ConnectorStreamScope, "connectorId" | "stream">) {
   const result = await postgresQuery(
-    `SELECT connector_instance_id
+    `WITH RECURSIVE held(id) AS (
+       SELECT min(connector_instance_id) FROM records
+       UNION ALL
+       SELECT (SELECT min(r.connector_instance_id) FROM records r WHERE r.connector_instance_id > held.id)
+       FROM held WHERE held.id IS NOT NULL
+     )
+     SELECT connector_instance_id
      FROM (
-       SELECT DISTINCT connector_instance_id
-       FROM records
-       WHERE connector_id = $1 AND stream = $2
+       SELECT id AS connector_instance_id
+       FROM held
+       WHERE $1 = (SELECT connector_id FROM records WHERE connector_instance_id = held.id AND stream = $2 ORDER BY version LIMIT 1)
+          OR $1 = (SELECT connector_id FROM records WHERE connector_instance_id = held.id AND stream = $2 ORDER BY version DESC LIMIT 1)
+          OR CASE WHEN $1 = (SELECT connector_id FROM connector_instances WHERE connector_instance_id = held.id)
+                  THEN (SELECT true FROM records WHERE connector_instance_id = held.id AND stream = $2 AND connector_id = $1
+                         ORDER BY version LIMIT 1) END
        UNION
        SELECT DISTINCT connector_instance_id
        FROM semantic_search_meta
@@ -992,13 +1135,15 @@ export async function postgresListSemanticConnectorInstanceIds({
   return result.rows.map((row) => row.connector_instance_id).filter(Boolean);
 }
 
+/** The live records that changed after this version. */
 export async function postgresCountSemanticRecords({
+  afterVersion,
   connectorInstanceId,
   stream,
-}: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>) {
+}: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">> & { afterVersion: number }) {
   const result = await postgresQuery(
-    "SELECT COUNT(*) AS n FROM records WHERE connector_instance_id = $1 AND stream = $2 AND deleted = FALSE",
-    [connectorInstanceId, stream]
+    "SELECT COUNT(*) AS n FROM records WHERE connector_instance_id = $1 AND stream = $2 AND deleted = FALSE AND version > $3",
+    [connectorInstanceId, stream, afterVersion]
   );
   return Number(result.rows[0]?.n || 0);
 }
@@ -1213,7 +1358,7 @@ async function insertSemanticRows(
  * (`applySemanticEntriesWithClient`/`applySemanticEntriesSync` in
  * search-semantic.ts) — that caller already owns a version-gated
  * transaction around this call, so no per-row check happens here. Backfill
- * (`rebuildSemanticIndexForStream`) MUST use `postgresSemanticIndexInsertManyGuarded`
+ * (`indexChangedSemanticRecords`) MUST use `postgresSemanticIndexInsertManyGuarded`
  * instead, since it has no such enclosing transaction of its own and reads
  * each row on its own schedule, well before this insert runs.
  */
@@ -1231,7 +1376,7 @@ export function postgresSemanticIndexInsertMany({
 
 /**
  * Version-guarded semantic insert for the BACKFILL path
- * (`rebuildSemanticIndexForStream`). Every `entries[]` row MUST carry the
+ * (`indexChangedSemanticRecords`). Every `entries[]` row MUST carry the
  * `records.version` its source text was read at (a backfill page read,
  * taken well before this insert runs, with embedding computed in between —
  * unlocked). Re-checks that version is STILL current and the row still
@@ -1264,6 +1409,7 @@ export async function postgresSemanticIndexInsertManyGuarded({
     return 0;
   }
   const vectorMode = isPostgresSemanticVectorEmbedding();
+  if (client) await postgresMarkSemanticIndexWriter(client);
   const query = client ? client.query.bind(client) : postgresBulkQuery;
   await query(
     `INSERT INTO semantic_search_blob (connector_id, connector_instance_id, scope_key, record_key, embedding, input_identity)
@@ -1340,6 +1486,7 @@ export async function postgresSemanticIndexPublishWithClient(
   }
 ): Promise<void> {
   const rows = semanticInsertManyRows(connectorId, connectorInstanceId, entries);
+  await postgresMarkSemanticIndexWriter(client);
   for (const entry of retained) {
     const current = await client.query(
       'SELECT 1 FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key COLLATE "C" = $2 AND record_key COLLATE "C" = $3 AND input_identity = $4',
@@ -1372,8 +1519,9 @@ export async function postgresDeleteCurrentDerivedRows(
 ): Promise<void> {
   requireSystemScope(system);
   if (!candidates.length) return;
+  // Each row that is read also marks the index writer (see postgresMarkSemanticIndexWriter): no extra round trip.
   const current = await client.query<{ record_key: string }>(
-    `SELECT r.record_key FROM records r
+    `SELECT r.record_key, ${SEMANTIC_INDEX_WRITER_MARK} FROM records r
        JOIN unnest($3::text[], $4::bigint[]) AS planned(record_key, version)
          ON planned.record_key = r.record_key AND planned.version = r.version
       WHERE r.connector_instance_id = $1 AND r.stream = $2 AND r.deleted = TRUE
@@ -1398,6 +1546,7 @@ export async function postgresSemanticIndexDeleteWithClient(
   client: PostgresTransactionClient,
   { connectorInstanceId, stream, recordKey }: { connectorInstanceId: string; stream: string; recordKey: string }
 ): Promise<void> {
+  await postgresMarkSemanticIndexWriter(client);
   await client.query(
     POSTGRES_SEMANTIC_EXACT_DELETE_SQL,
     [connectorInstanceId, ...semanticScopeByteBounds(stream), [recordKey], []]
@@ -1416,10 +1565,12 @@ export async function postgresSemanticIndexDeleteWithClient(
  * pathological anyway is cancelled by Postgres instead of holding a
  * connection open indefinitely.
  *
- * Already chunked by construction: the caller (`rebuildSemanticIndexForStream`)
+ * Already chunked by construction: the caller (`indexChangedSemanticRecords`)
  * pages 500 rows at a time and each page is its own statement, so no
  * transaction spans pages and the keyset cursor only advances past a page
  * that committed.
+ *
+ * See `postgresLexicalRecordsPageNonDeleted` for the ORDER BY.
  */
 export async function postgresSemanticRecordsPage({
   connectorInstanceId,
@@ -1434,76 +1585,31 @@ export async function postgresSemanticRecordsPage({
        AND stream = $2
        AND deleted = FALSE
        AND id > $3
-     ORDER BY id ASC
+     ORDER BY connector_instance_id ASC, stream ASC, deleted ASC, id ASC
      LIMIT $4`,
     [connectorInstanceId, stream, lastId, limit]
   );
   return result.rows;
 }
 
-export interface SemanticStartupProof {
-  version: string;
-  dirtyRevision: string;
-  metaRowVersion: string;
-  needsFullCheck: boolean;
-  verifiedVersion: string | null;
-  verifiedDirtyRevision: string | null;
-  fieldsFingerprint: string;
-  modelId: string;
-  dimensions: number;
-  distanceMetric: string;
-}
-
-export async function postgresReadSemanticStartupProof(
-  connectorInstanceId: string, stream: string
-): Promise<SemanticStartupProof | null> {
-  const result = await postgresQuery(
-    `SELECT v.max_version::text AS "version", COALESCE(d.revision, 0)::text AS "dirtyRevision",
-            m.xmin::text AS "metaRowVersion", COALESCE(d.needs_full_check, 0) <> 0 AS "needsFullCheck",
-            m.verified_through_version::text AS "verifiedVersion",
-            m.verified_dirty_revision::text AS "verifiedDirtyRevision",
-            m.fields_fingerprint AS "fieldsFingerprint", m.model_id AS "modelId",
-            m.dimensions, m.distance_metric AS "distanceMetric"
-       FROM semantic_search_meta m
-       JOIN version_counter v USING (connector_instance_id, stream)
-       LEFT JOIN search_index_dirty d USING (connector_instance_id, stream)
-      WHERE m.connector_instance_id = $1 AND m.stream = $2
-        AND NOT EXISTS (SELECT 1 FROM semantic_search_backfill_progress p
-                        WHERE p.connector_instance_id = $1 AND p.stream = $2)`,
-    [connectorInstanceId, stream]
-  );
-  return (result.rows[0] as SemanticStartupProof | undefined) ?? null;
-}
-
-/** The caller holds the instance writer fence. All derived mutations replace the meta row's MVCC version. */
-export async function postgresPublishSemanticStartupProof(
-  client: PostgresTransactionClient, connectorInstanceId: string, stream: string, proof: SemanticStartupProof
-): Promise<boolean> {
-  const result = await client.query(
-    `UPDATE semantic_search_meta m
-        SET verified_through_version = v.max_version, verified_dirty_revision = COALESCE(d.revision, 0)
-       FROM version_counter v
-       LEFT JOIN search_index_dirty d USING (connector_instance_id, stream)
-      WHERE m.connector_instance_id = $1 AND m.stream = $2
-        AND v.connector_instance_id = $1 AND v.stream = $2
-        AND v.max_version = $3::bigint AND COALESCE(d.revision, 0) = $4::bigint
-        AND m.xmin::text = $5
-        AND (COALESCE(d.needs_full_check, 0) <> 0) = $6
-        AND NOT EXISTS (SELECT 1 FROM semantic_search_backfill_progress p
-                        WHERE p.connector_instance_id = $1 AND p.stream = $2)`,
-    [connectorInstanceId, stream, proof.version, proof.dirtyRevision, proof.metaRowVersion, proof.needsFullCheck]
-  );
-  return (result.rowCount ?? 0) === 1;
-}
-
-export async function postgresGetSemanticMeta({
-  connectorInstanceId,
-  stream,
-}: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>) {
-  const result = await postgresQuery(
-    `SELECT fields_fingerprint, model_id, dimensions, distance_metric
-     FROM semantic_search_meta
-     WHERE connector_instance_id = $1 AND stream = $2`,
+/**
+ * The finished mark with its position, and in `asked_check_revision` the queue
+ * revision that asks for a full check, if one does. With a `client` the row stays
+ * locked, so that no other change of entries can clear the position meanwhile.
+ */
+export async function postgresGetSemanticMeta(
+  { connectorInstanceId, stream }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>,
+  client?: PostgresTransactionClient
+) {
+  const query = client ? client.query.bind(client) : postgresQuery;
+  const result = await query(
+    `SELECT m.fields_fingerprint, m.model_id, m.dimensions, m.distance_metric,
+            m.indexed_identity, m.indexed_through_version, m.full_check_revision,
+            (SELECT d.revision - d.marks_since_full_check FROM search_index_dirty d
+              WHERE d.connector_instance_id = m.connector_instance_id AND d.stream = m.stream
+                AND d.needs_full_check <> 0) AS asked_check_revision
+     FROM semantic_search_meta m
+     WHERE m.connector_instance_id = $1 AND m.stream = $2 ${client ? "FOR UPDATE OF m" : ""}`,
     [connectorInstanceId, stream]
   );
   return result.rows[0] || null;
@@ -1543,14 +1649,18 @@ export async function postgresUpsertSemanticMeta({
   );
 }
 
-export interface SemanticIngestProof {
-  verifiedVersion: string;
-  verifiedDirtyRevision: string;
-  scopeVersion: string;
-  scopeDirtyRevision: string;
+/** The saved position of a pass, as both semantic tables hold it. */
+export interface SemanticSavedPosition {
+  fullCheckRevision: number;
+  indexedIdentity: string;
+  indexedThroughVersion: number;
 }
 
-/** Client-scoped variant — see `postgresLexicalIndexPublishWithClient`'s header. */
+/**
+ * Client-scoped variant — see `postgresLexicalIndexPublishWithClient`'s header.
+ * A save says here for which fields and model it made entries, and leaves the
+ * position alone: that one has its own identity, so it is not taken for a new one.
+ */
 export async function postgresUpsertSemanticMetaWithClient(
   client: PostgresTransactionClient,
   {
@@ -1561,37 +1671,29 @@ export async function postgresUpsertSemanticMetaWithClient(
     modelId,
     dimensions,
     distanceMetric,
-    startupProof,
+    position = null,
   }: ConnectorStreamScope & {
-    dimensions: number; distanceMetric: string; fieldsFingerprint: string; modelId: string;
-    startupProof?: SemanticIngestProof | undefined;
+    dimensions: number;
+    distanceMetric: string;
+    fieldsFingerprint: string;
+    modelId: string;
+    position?: SemanticSavedPosition | null;
   }
 ): Promise<void> {
   await client.query(
-    `WITH carry AS (
-       SELECT $9::bigint AS proof_version, $10::bigint AS proof_dirty_revision
-         FROM version_counter v JOIN search_index_dirty d USING (connector_instance_id, stream)
-        WHERE v.connector_instance_id = $1 AND v.stream = $3
-          AND v.max_version = $11::bigint AND d.revision = $12::bigint AND d.needs_full_check = 0
-          AND NOT EXISTS (SELECT 1 FROM semantic_search_backfill_progress p WHERE p.connector_instance_id = $1 AND p.stream = $3)
-     )
-     INSERT INTO semantic_search_meta(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    `INSERT INTO semantic_search_meta(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at,
+       indexed_identity, indexed_through_version, full_check_revision)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
      ON CONFLICT (connector_instance_id, stream) DO UPDATE
        SET connector_id = EXCLUDED.connector_id,
            fields_fingerprint = EXCLUDED.fields_fingerprint,
            model_id = EXCLUDED.model_id,
            dimensions = EXCLUDED.dimensions,
            distance_metric = EXCLUDED.distance_metric,
-           verified_through_version = CASE WHEN
-             (semantic_search_meta.fields_fingerprint, semantic_search_meta.model_id, semantic_search_meta.dimensions, semantic_search_meta.distance_metric) =
-             (EXCLUDED.fields_fingerprint, EXCLUDED.model_id, EXCLUDED.dimensions, EXCLUDED.distance_metric)
-             THEN (SELECT proof_version FROM carry) ELSE NULL END,
-           verified_dirty_revision = CASE WHEN
-             (semantic_search_meta.fields_fingerprint, semantic_search_meta.model_id, semantic_search_meta.dimensions, semantic_search_meta.distance_metric) =
-             (EXCLUDED.fields_fingerprint, EXCLUDED.model_id, EXCLUDED.dimensions, EXCLUDED.distance_metric)
-             THEN (SELECT proof_dirty_revision FROM carry) ELSE NULL END,
-           updated_at = EXCLUDED.updated_at`,
+           updated_at = EXCLUDED.updated_at,
+           indexed_identity = COALESCE(EXCLUDED.indexed_identity, semantic_search_meta.indexed_identity),
+           indexed_through_version = COALESCE(EXCLUDED.indexed_through_version, semantic_search_meta.indexed_through_version),
+           full_check_revision = COALESCE(EXCLUDED.full_check_revision, semantic_search_meta.full_check_revision)`,
     [
       connectorInstanceId,
       connectorId,
@@ -1601,10 +1703,9 @@ export async function postgresUpsertSemanticMetaWithClient(
       dimensions,
       distanceMetric,
       new Date().toISOString(),
-      startupProof?.verifiedVersion ?? null,
-      startupProof?.verifiedDirtyRevision ?? null,
-      startupProof?.scopeVersion ?? null,
-      startupProof?.scopeDirtyRevision ?? null,
+      position?.indexedIdentity ?? null,
+      position?.indexedThroughVersion ?? null,
+      position?.fullCheckRevision ?? null,
     ]
   );
 }
@@ -1619,47 +1720,68 @@ export async function postgresDeleteSemanticMeta({
   ]);
 }
 
-export async function postgresGetSemanticProgress({
-  connectorInstanceId,
-  stream,
-}: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>) {
-  const result = await postgresQuery(
-    `SELECT fields_fingerprint, model_id, dimensions, distance_metric
-     FROM semantic_search_backfill_progress
-     WHERE connector_instance_id = $1 AND stream = $2`,
+/** The row of an unfinished full pass: see `postgresGetSemanticMeta`. */
+export async function postgresGetSemanticProgress(
+  { connectorInstanceId, stream }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>,
+  client?: PostgresTransactionClient
+) {
+  const query = client ? client.query.bind(client) : postgresQuery;
+  const result = await query(
+    `SELECT p.fields_fingerprint, p.model_id, p.dimensions, p.distance_metric,
+            p.indexed_identity, p.indexed_through_version, p.cursor_key, p.full_check_revision,
+            (SELECT d.revision - d.marks_since_full_check FROM search_index_dirty d
+              WHERE d.connector_instance_id = p.connector_instance_id AND d.stream = p.stream
+                AND d.needs_full_check <> 0) AS asked_check_revision
+     FROM semantic_search_backfill_progress p
+     WHERE p.connector_instance_id = $1 AND p.stream = $2 ${client ? "FOR UPDATE OF p" : ""}`,
     [connectorInstanceId, stream]
   );
   return result.rows[0] || null;
 }
 
-export async function postgresUpsertSemanticProgress({
-  connectorId,
-  connectorInstanceId,
-  stream,
-  fieldsFingerprint,
-  modelId,
-  dimensions,
-  distanceMetric,
-}: Required<ConnectorStreamScope> & {
-  dimensions: number;
-  distanceMetric: string;
-  fieldsFingerprint: string;
-  modelId: string;
-}) {
-  await postgresQuery(
-    `WITH invalidated AS (
-       UPDATE semantic_search_meta SET verified_through_version = NULL, verified_dirty_revision = NULL
-        WHERE connector_instance_id = $1 AND stream = $3
-     )
-     INSERT INTO semantic_search_backfill_progress(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+/**
+ * Saves where a full pass stands. Without a `fullCheckRevision` the pass starts:
+ * it then answers the full check that is asked for at this moment (-1: none is).
+ * A check asked for later has another revision, so it is still owed.
+ */
+export async function postgresUpsertSemanticProgress(
+  client: PostgresTransactionClient,
+  {
+    connectorId,
+    connectorInstanceId,
+    stream,
+    fieldsFingerprint,
+    modelId,
+    dimensions,
+    distanceMetric,
+    cursorKey,
+    position,
+  }: Required<ConnectorStreamScope> & {
+    cursorKey: string | null;
+    dimensions: number;
+    distanceMetric: string;
+    fieldsFingerprint: string;
+    modelId: string;
+    position: Omit<SemanticSavedPosition, "fullCheckRevision"> & { fullCheckRevision: number | null };
+  }
+) {
+  await client.query(
+    `INSERT INTO semantic_search_backfill_progress(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at,
+       indexed_identity, indexed_through_version, cursor_key, full_check_revision)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+       COALESCE($12::bigint, (SELECT d.revision - d.marks_since_full_check FROM search_index_dirty d
+         WHERE d.connector_instance_id = $1 AND d.stream = $3 AND d.needs_full_check <> 0), -1))
      ON CONFLICT (connector_instance_id, stream) DO UPDATE
        SET connector_id = EXCLUDED.connector_id,
            fields_fingerprint = EXCLUDED.fields_fingerprint,
            model_id = EXCLUDED.model_id,
            dimensions = EXCLUDED.dimensions,
            distance_metric = EXCLUDED.distance_metric,
-           updated_at = EXCLUDED.updated_at`,
+           updated_at = EXCLUDED.updated_at,
+           indexed_identity = EXCLUDED.indexed_identity,
+           indexed_through_version = EXCLUDED.indexed_through_version,
+           cursor_key = EXCLUDED.cursor_key,
+           full_check_revision = EXCLUDED.full_check_revision`,
     [
       connectorInstanceId,
       connectorId,
@@ -1669,22 +1791,37 @@ export async function postgresUpsertSemanticProgress({
       dimensions,
       distanceMetric,
       new Date().toISOString(),
+      position.indexedIdentity,
+      position.indexedThroughVersion,
+      cursorKey,
+      position.fullCheckRevision,
     ]
   );
 }
 
-export async function postgresDeleteSemanticProgress({
-  connectorInstanceId,
-  stream,
-}: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>) {
-  await postgresQuery(
-    "DELETE FROM semantic_search_backfill_progress WHERE connector_instance_id = $1 AND stream = $2",
-    [connectorInstanceId, stream]
-  );
+export async function postgresDeleteSemanticProgress(
+  client: PostgresTransactionClient,
+  { connectorInstanceId, stream }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>
+) {
+  await client.query("DELETE FROM semantic_search_backfill_progress WHERE connector_instance_id = $1 AND stream = $2", [
+    connectorInstanceId,
+    stream,
+  ]);
 }
 
+/**
+ * A full pass that has not ended, for an index that is not usable yet. The full
+ * pass that only checks a finished index again does not count.
+ */
 export async function postgresAnySemanticProgressRow() {
-  const result = await postgresQuery("SELECT 1 AS n FROM semantic_search_backfill_progress LIMIT 1", []);
+  const result = await postgresQuery(
+    `SELECT 1 AS n FROM semantic_search_backfill_progress p
+      WHERE NOT EXISTS (SELECT 1 FROM semantic_search_meta m
+        WHERE m.connector_instance_id = p.connector_instance_id AND m.stream = p.stream
+          AND m.indexed_identity = p.indexed_identity)
+      LIMIT 1`,
+    []
+  );
   return result.rows[0] || null;
 }
 

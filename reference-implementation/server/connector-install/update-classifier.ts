@@ -119,10 +119,12 @@ function streamChangedBeyondAllowList(before: Json, after: Json): boolean {
   return false;
 }
 
-function withoutAuthAndListingTier(capabilities: unknown): unknown {
+function withoutAuthAndFreeCapabilities(capabilities: unknown): unknown {
   if (!isRecord(capabilities)) return capabilities;
   const rest = { ...capabilities };
   Reflect.deleteProperty(rest, "auth");
+  // Whether the connector or the server starts the positions again after an earlier start date: no right, no setup.
+  if (typeof rest.handles_moved_start_date === "boolean") Reflect.deleteProperty(rest, "handles_moved_start_date");
   const listing = rest.public_listing;
   // A known release tier changes discovery, not the rights or setup of an existing connection.
   // An invalid listing keeps the conservative hold path.
@@ -157,7 +159,7 @@ export function classifyUpdate(before: unknown, after: unknown): UpdateVerdict {
         isRecord(after.capabilities) ? after.capabilities.auth : undefined)) {
         reasons.add("sign_in");
       }
-      if (!isDeepStrictEqual(withoutAuthAndListingTier(before.capabilities), withoutAuthAndListingTier(after.capabilities))) {
+      if (!isDeepStrictEqual(withoutAuthAndFreeCapabilities(before.capabilities), withoutAuthAndFreeCapabilities(after.capabilities))) {
         reasons.add("unknown");
       }
     } else if (!isDeepStrictEqual(before[key], after[key])) {

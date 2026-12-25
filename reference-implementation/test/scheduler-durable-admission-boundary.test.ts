@@ -30,8 +30,7 @@
 //   1. Two independent `createScheduler()` instances (simulating two
 //      processes / a restart) sharing one real durable store: only one may
 //      admit a live run for the same connector instance; the incumbent row
-//      is never overwritten; the second is a neutral skip, not a connector
-//      launch.
+//      is never overwritten; the second starts nothing and records nothing.
 //   2. A scheduler process "restarting" mid-run (fresh scheduler instance,
 //      empty in-memory `activeRuns`, durable row from the still-live prior
 //      process): the new process must not launch a second child.
@@ -63,7 +62,7 @@ import type { Scheduler } from "../runtime/scheduler.ts";
 import { createScheduler } from "./helpers/bundled-launch-admission.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, initDb } from "../server/db.ts";
-import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
+import { createSqliteSchedulerStore, type SchedulerStore } from "../server/stores/scheduler-store.ts";
 import { seedEnabledSchedule } from "./helpers/seed-enabled-schedule.ts";
 
 const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/scheduler-durable-boundary";
@@ -188,6 +187,19 @@ function readAttempts(path: string): number[] {
   }
 }
 
+/** The real store, counting the starts it refuses because a run of the source is already there. */
+function countingRefusals(store: SchedulerStore) {
+  const counts = { refused: 0 };
+  const upsertActiveRun: SchedulerStore["upsertActiveRun"] = async (row) => {
+    const admitted = await store.upsertActiveRun(row);
+    if (!admitted) {
+      counts.refused += 1;
+    }
+    return admitted;
+  };
+  return { counts, store: { ...store, upsertActiveRun } };
+}
+
 function freshDb(t: TestContext): string {
   const dbPath = join(mkdtempSync(join(tmpdir(), "pdpp-durable-boundary-db-")), "pdpp.sqlite");
   initDb(dbPath);
@@ -255,6 +267,7 @@ test("two independent scheduler processes sharing one durable store admit exactl
   // to the SAME durable store. Simulates a second scheduler process (or a
   // restarted process) racing process A while A's run is still genuinely
   // live.
+  const processB = countingRefusals(schedulerStore);
   schedulerB = createScheduler({
     admitRunConnection: ({ connectorId, connectorInstanceId, ownerSubjectId }) =>
       Promise.resolve({
@@ -265,7 +278,7 @@ test("two independent scheduler processes sharing one durable store admit exactl
     connectors: [connectorEntry],
     getState: async () => null,
     onInteraction: () => ({ status: "cancelled", type: "INTERACTION_RESPONSE" }),
-    schedulerStore,
+    schedulerStore: processB.store,
     setState: () => Promise.resolve(),
   });
   schedulerB.start();
@@ -273,10 +286,9 @@ test("two independent scheduler processes sharing one durable store admit exactl
   // Give process B's own immediate tick (scheduler.ts checks immediately on
   // start) a chance to reach durable admission and get rejected.
   await eventually(() => {
-    const history = schedulerB.getHistory();
-    const skip = history.find((r) => r.error?.includes("run_already_active"));
-    assert.ok(skip, "process B should record a neutral run_already_active skip");
-  }, "process B did not record the durable conflict skip");
+    assert.ok(processB.counts.refused > 0, "the store should refuse process B's start");
+  }, "process B did not reach the durable conflict");
+  assert.deepEqual(schedulerB.getHistory(), [], "another run of the source is not a skipped sync");
 
   // The incumbent row must be untouched — not overwritten by process B's
   // conflicting admission attempt (this is the exact failure mode the live
@@ -359,6 +371,7 @@ test("scheduler restart while an incumbent run is genuinely still live does not 
   // `activeRuns` — as a restarted process would have. It must NOT hydrate
   // in-memory `activeRuns` from the durable row (that field is intentionally
   // process-local); the durable gate alone must prevent a second launch.
+  const restarted = countingRefusals(schedulerStore);
   restartedScheduler = createScheduler({
     admitRunConnection: ({ connectorId, connectorInstanceId, ownerSubjectId }) =>
       Promise.resolve({
@@ -369,16 +382,15 @@ test("scheduler restart while an incumbent run is genuinely still live does not 
     connectors: [connectorEntry],
     getState: async () => null,
     onInteraction: () => ({ status: "cancelled", type: "INTERACTION_RESPONSE" }),
-    schedulerStore,
+    schedulerStore: restarted.store,
     setState: () => Promise.resolve(),
   });
   restartedScheduler.start();
 
   await eventually(() => {
-    const history = restartedScheduler.getHistory();
-    const skip = history.find((r) => r.error?.includes("run_already_active"));
-    assert.ok(skip, "restarted process should record a neutral run_already_active skip");
-  }, "restarted process did not record the durable conflict skip");
+    assert.ok(restarted.counts.refused > 0, "the store should refuse the restarted process's start");
+  }, "restarted process did not reach the durable conflict");
+  assert.deepEqual(restartedScheduler.getHistory(), [], "another run of the source is not a skipped sync");
 
   assert.equal(
     readAttempts(connector.attemptsPath).length,
@@ -460,6 +472,7 @@ test("manual controller.runNow racing a scheduled tick for the same connector in
   // Now a scheduled tick (a real scheduler process, real subprocess
   // connector) races against the manual incumbent via the SAME durable
   // store. It must be rejected without spawning a child.
+  const scheduled = countingRefusals(schedulerStore);
   scheduler = createScheduler({
     admitRunConnection: ({ connectorId, connectorInstanceId, ownerSubjectId }) =>
       Promise.resolve({
@@ -480,16 +493,15 @@ test("manual controller.runNow racing a scheduled tick for the same connector in
     ],
     getState: async () => null,
     onInteraction: () => ({ status: "cancelled", type: "INTERACTION_RESPONSE" }),
-    schedulerStore,
+    schedulerStore: scheduled.store,
     setState: () => Promise.resolve(),
   });
   scheduler.start();
 
   await eventually(() => {
-    const history = scheduler.getHistory();
-    const skip = history.find((r) => r.error?.includes("run_already_active"));
-    assert.ok(skip, "scheduled tick should record a neutral run_already_active skip against the manual incumbent");
-  }, "scheduled tick did not record the durable conflict skip");
+    assert.ok(scheduled.counts.refused > 0, "the store should refuse the scheduled start");
+  }, "scheduled tick did not reach the durable conflict");
+  assert.deepEqual(scheduler.getHistory(), [], "a person's own run is not a skipped sync");
 
   assert.equal(
     existsSync(connector.readyPath),

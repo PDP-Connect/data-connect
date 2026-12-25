@@ -40,7 +40,7 @@ test("an existing stop is not told as an owner action; current owner removal sti
   const page = await readFile(new URL("./[grantId]/app-page.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(list, /stoppedReason/);
   assert.doesNotMatch(page, /stoppedReason/);
-  assert.match(page, /justRemoved\s*\? ` You removed it/);
+  assert.match(page, /justRemoved\s*\? ` You ended this access/);
 });
 
 test("Connect's technical app list uses the same data-source names as Apps", async () => {
@@ -131,12 +131,57 @@ test("near deadlines use the actual time zone at expiry and a seven-day cutoff",
   assert.equal(render("2026-03-08T15:00:00Z", false), "");
 });
 
-test("a connection's name joins the question with only its first word lowered, so the date keeps its capital", async () => {
-  const { removeConnectionQuestion } = await import("./app-access-words.ts");
-  assert.equal(removeConnectionQuestion("Concert Finder", "Connected Dec 9"), "Remove Concert Finder’s connected Dec 9?");
-  assert.equal(removeConnectionQuestion("Concert Finder", "Connected Dec 9, 2025"), "Remove Concert Finder’s connected Dec 9, 2025?");
-  assert.equal(removeConnectionQuestion("Concert Finder", "Connection"), "Remove Concert Finder’s connection?");
+test("the question before removing one approval is a sentence, with the day it was given when that is known", async () => {
+  const { removeConnectionEffect, removeConnectionQuestion } = await import("./app-access-words.ts");
+  assert.equal(removeConnectionQuestion("Concert Finder", ["Dec 9"]), "Remove the access you gave Concert Finder on Dec 9?");
+  assert.equal(removeConnectionQuestion("Concert Finder", ["Dec 9, 2025"]), "Remove the access you gave Concert Finder on Dec 9, 2025?");
+  assert.equal(removeConnectionQuestion("Concert Finder", []), "Remove this access?");
+  assert.equal(removeConnectionEffect(["Gmail"], null), "It can no longer read Gmail through this access.");
   const page = await readFile(new URL("./[grantId]/app-page.tsx", import.meta.url), "utf8");
-  assert.match(page, /removeConnectionQuestion\(app\.name, name\)/);
   assert.doesNotMatch(page, /name\.toLowerCase\(\)/);
+});
+
+test("a row that holds several approvals names them all, before and in the question", async () => {
+  const { connectionName, removeConnectionEffect, removeConnectionQuestion } = await import("./app-access-words.ts");
+  const days = ["Nov 20", "Dec 1", "Dec 9"];
+  const plain = (words: string) => words.replace(/\u00a0/g, " ");
+  assert.equal(plain(connectionName(days)), "3 approvals, the latest on Dec 9");
+  assert.equal(plain(removeConnectionQuestion("Concert Finder", days)), "Remove the access you gave Concert Finder in 3 approvals?");
+  assert.equal(removeConnectionEffect(["Gmail", "Notes"], "Concert Finder keeps its other access."), "It can no longer read Gmail and Notes through this access. Concert Finder keeps its other access.");
+});
+
+test("a list of approvals names every day, oldest first, and counts those of one day", async () => {
+  const { approvedDays } = await import("./app-access-words.ts");
+  const days: Record<string, string> = { "2026-11-01": "Nov 1", "2026-11-12": "Nov 12", "2026-12-09": "Dec 9" };
+  const write = (at: string) => days[at.slice(0, 10)] ?? "on an unknown date";
+  assert.equal(approvedDays(["2026-12-09T12:00:00Z", "2026-11-01T12:00:00Z", "2026-11-12T12:00:00Z"], write), "Nov 1, Nov 12 and Dec 9");
+  assert.equal(approvedDays(["2026-11-12T12:00:00Z", "2026-11-12T15:00:00Z"], write), "2 on Nov 12");
+  assert.equal(approvedDays(["2026-11-01T12:00:00Z", "2026-11-12T12:00:00Z", "2026-11-12T15:00:00Z"], write), "Nov 1 and 2 on Nov 12");
+  assert.equal(approvedDays(["", "?"], write), "2 on an unknown date");
+});
+
+test("an approval says the time only beside another one of the same day", async () => {
+  const { approvedOn } = await import("./app-access-words.ts");
+  const write = { date: (at: string) => at.slice(0, 10), time: (at: string) => at.slice(11, 16) };
+  const at = "2026-12-04T10:00:00Z";
+  assert.equal(approvedOn(at, [at, "2026-12-05T10:00:00Z"], write), "2026-12-04");
+  const later = "2026-12-04T10:00:30Z";
+  const plain = (value: string) => approvedOn(value, [later, at], write).replace(/\u00a0/g, " ");
+  assert.equal(plain(at), "2026-12-04 at 10:00 (1 of 2)", "two approvals of one minute never read the same");
+  assert.equal(plain(later), "2026-12-04 at 10:00 (2 of 2)");
+  assert.equal(approvedOn(at, [at, "2026-12-04T15:00:00Z"], write).replace(/\u00a0/g, " "), "2026-12-04 at 10:00");
+});
+
+test("limits from two approvals read as two parts, not as one narrower limit", async () => {
+  const { appAccessLimitLines } = await import("./app-access-words.ts");
+  const row = {
+    limitedKinds: [{ name: "Messages", limits: [
+      { selectedFields: 2, since: "2026-12-01", totalFields: 10 },
+      { selectedFields: 5, totalFields: 10, until: "2026-12-12" },
+      { selectedFields: 5, totalFields: 10, until: "2026-12-12" },
+    ] }, { name: "Calls", limits: [] }],
+  } as unknown as Parameters<typeof appAccessLimitLines>[0];
+  assert.deepEqual(appAccessLimitLines(row).map((line) => line.replace(/\u00a0/g, " ")), [
+    "Messages: 2 of 10 fields \u00b7 from Dec 1, 2026, and also 5 of 10 fields \u00b7 through Dec 12, 2026",
+  ]);
 });

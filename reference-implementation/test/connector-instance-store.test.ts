@@ -192,6 +192,15 @@ interface ConnectorInstanceLike {
   updatedAt?: string;
 }
 
+interface ConnectorInstanceTombstoneLike {
+  connectorId: string;
+  connectorInstanceId: string;
+  deletedAt: string;
+  ownerSubjectId: string;
+  sourceBindingKey: string;
+  sourceKind: string;
+}
+
 // Store shape shared by both backends (structurally satisfied by both
 // `createSqliteConnectorInstanceStore()` and `createPostgresConnectorInstanceStore()`
 // return values — each method may return its result synchronously or via a
@@ -219,10 +228,7 @@ interface ConformanceStoreLike {
   get: (connectorInstanceId: string) => (ConnectorInstanceLike | null) | Promise<ConnectorInstanceLike | null>;
   getTombstoneByConnectionId: (
     connectorInstanceId: string
-  ) =>
-    | { connectorId: string; ownerSubjectId: string }
-    | null
-    | Promise<{ connectorId: string; ownerSubjectId: string } | null>;
+  ) => (ConnectorInstanceTombstoneLike | null) | Promise<ConnectorInstanceTombstoneLike | null>;
   getByBinding: (args: {
     ownerSubjectId: string;
     connectorId: string;
@@ -850,6 +856,22 @@ async function runConformance({
     await driver.call("get", codexOriginal.connectorInstanceId),
     null,
     "no row was created by the rejected upsert — the tombstoned identity stays absent, not half-resurrected"
+  );
+  // The deleted id stays deleted under any other binding too.
+  await assert.rejects(
+    () =>
+      driver.call("upsert", {
+        connectorId: "codex",
+        connectorInstanceId: codexOriginal.connectorInstanceId,
+        createdAt: LATER,
+        displayName: "Codex",
+        ownerSubjectId: "owner_6",
+        sourceBinding: { kind: "local_device", local_binding_name: "another-name" },
+        sourceKind: "local_device",
+        status: "active",
+        updatedAt: LATER,
+      }),
+    (err) => err instanceof ConnectorInstanceDeleteError && err.code === "connection_tombstoned"
   );
 
   // Unaffected-sibling: a DIFFERENT binding (distinct local_binding_name) for

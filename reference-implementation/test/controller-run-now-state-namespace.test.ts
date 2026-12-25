@@ -11,6 +11,7 @@ import { __resetControllerInteractionStateForTests, createController } from "../
 import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
 import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { buildStoredCollectionScope } from "../server/local-collection-scope.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { getSyncState, putSyncState } from "../server/records.ts";
 import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
@@ -379,6 +380,33 @@ test("reset-state run clears its connection cursor and launches one full refresh
   assert.equal(at(calls, 0).collectionMode, "full_refresh");
   assert.equal(at(calls, 0).state, null);
   assert.deepEqual((await getSyncState({ connector_id: AMAZON, connector_instance_id: "cin_reset" })).state, {});
+});
+
+test("reset-state run keeps the owner's start date and nothing else", async (t) => {
+  freshDb(t);
+  const target = { connector_id: AMAZON, connector_instance_id: "cin_reset_scoped" };
+  const startDate = {
+    $collection_scope: buildStoredCollectionScope({ since: "2026-02-01T00:00:00Z" }, "2026-02-02T00:00:00Z"),
+  };
+  await putSyncState(target, { ...SEEDED_ORDERS_STATE, ...startDate });
+
+  const calls: RuntimeRunConnectorOptions[] = [];
+  const controller = makeController(calls);
+  await controller.runNow(AMAZON, {
+    connectorInstanceId: "cin_reset_scoped",
+    fullRefresh: true,
+    manifest: AMAZON_MANIFEST,
+    ownerToken: "owner-token",
+    resetState: true,
+    runId: "run_reset_scoped",
+  });
+  await controller.drainActiveRuns(1000);
+
+  assert.equal(calls.length, 1);
+  assert.equal(at(calls, 0).collectionMode, "full_refresh");
+  // The run reads the start date from this state, so without it the reset copies records older than the date.
+  assert.deepEqual(at(calls, 0).state, startDate);
+  assert.deepEqual((await getSyncState(target)).state, startDate);
 });
 
 test("two connections of the same connector derive mode from their own state", async (t) => {

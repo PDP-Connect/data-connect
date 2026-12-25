@@ -4,6 +4,7 @@
 import { getLatestConnectorRunSummaryBefore, type ReadStreamScope } from "./connector-run-evidence.ts";
 import { RS_FRESHNESS_GRANULARITY_SECONDS } from "./metadata.ts";
 import type { PersonScope } from "./person-scope.ts";
+import { PostgresStatementTimeoutError } from "./postgres-storage.ts";
 
 /**
  * The `freshness` array Core (Section 8, "Freshness metadata") lets a resource server attach to stream
@@ -72,6 +73,18 @@ function newestRun(runs: readonly ({ last_at: string } | null)[]): { last_at: st
   return newest;
 }
 
+/** A read that hit its time limit answers unknown (null), like any other time that cannot be told. */
+async function orUnknown<T>(read: Promise<T>): Promise<T | null> {
+  try {
+    return await read;
+  } catch (err) {
+    if (err instanceof PostgresStatementTimeoutError) {
+      return null;
+    }
+    throw err;
+  }
+}
+
 /** One entry for each instance, once. No instance means no entry. */
 export async function readRsFreshness(input: ReadRsFreshnessInput): Promise<RsFreshnessEntry[]> {
   const nowMs = input.now ?? Date.now();
@@ -84,13 +97,15 @@ export async function readRsFreshness(input: ReadRsFreshnessInput): Promise<RsFr
           : { instance_id: instanceId, last_success_at: null };
       }
       if (input.audience === "client") {
-        const success = await getLatestConnectorRunSummaryBefore(
-          input.connectorId,
-          input.person,
-          "succeeded",
-          instanceId,
-          openIntervalStartMs(nowMs),
-          input.stream
+        const success = await orUnknown(
+          getLatestConnectorRunSummaryBefore(
+            input.connectorId,
+            input.person,
+            "succeeded",
+            instanceId,
+            openIntervalStartMs(nowMs),
+            input.stream
+          )
         );
         return { instance_id: instanceId, last_success_at: success ? truncateToGranularity(success.last_at) : null };
       }
@@ -100,13 +115,12 @@ export async function readRsFreshness(input: ReadRsFreshnessInput): Promise<RsFr
       // Core "Freshness metadata": "A failed operation is one that ended without success." A run that failed, was
       // cancelled, or was closed unfinished (abandoned) ended without success (the same three the sync timeline calls
       // unsuccessful, run-status.ts); a skipped run never started, so it is not a failure.
-      const [success, ...unsuccessful] = await Promise.all([
-        latest("succeeded"),
-        latest("failed"),
-        latest("cancelled"),
-        latest("abandoned"),
+      // The three are one answer: with one of them unknown, the newest of the others could be an older time than the
+      // true one, so the failure time is unknown too.
+      const [success, failure] = await Promise.all([
+        orUnknown(latest("succeeded")),
+        orUnknown(Promise.all([latest("failed"), latest("cancelled"), latest("abandoned")]).then(newestRun)),
       ]);
-      const failure = newestRun(unsuccessful);
       return {
         instance_id: instanceId,
         last_failure_at: failure ? new Date(Date.parse(failure.last_at)).toISOString() : null,

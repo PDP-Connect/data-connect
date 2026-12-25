@@ -6,29 +6,12 @@ import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { CLIENT_ADDRESSES_HEADER } from "pdpp-reference-implementation/request-locality";
 import { POST as postOwner } from "./owner/[...path]/route.ts";
 import { buildProxyHeaders, proxyReferenceRequest } from "./reference-proxy.ts";
 
 const UNREACHABLE_AS = "http://127.0.0.1:1";
 const STARTUP_RETRY_COPY = /This page will retry automatically/;
-const ACTIVE_TUNNEL_PROVIDER_ENV = "PDPP_ACTIVE_TUNNEL_PROVIDER";
-const PRIVATE_TUNNEL_CLIENT_IP_HEADER = "x-pdpp-owner-login-tunnel-client-ip";
-
-function withActiveTunnelProvider(t: { after: (fn: () => void) => void }, provider: string | null): void {
-  const previous = process.env[ACTIVE_TUNNEL_PROVIDER_ENV];
-  if (provider === null) {
-    delete process.env[ACTIVE_TUNNEL_PROVIDER_ENV];
-  } else {
-    process.env[ACTIVE_TUNNEL_PROVIDER_ENV] = provider;
-  }
-  t.after(() => {
-    if (previous === undefined) {
-      delete process.env[ACTIVE_TUNNEL_PROVIDER_ENV];
-    } else {
-      process.env[ACTIVE_TUNNEL_PROVIDER_ENV] = previous;
-    }
-  });
-}
 
 test("the console distinguishes reference startup from a failed service", async (t) => {
   const directory = mkdtempSync(path.join(tmpdir(), "pdpp-reference-proxy-"));
@@ -147,96 +130,16 @@ test("the proxy's startup page says why a large store makes Starting long, escap
   assert.doesNotMatch(escaped, /<script>alert/);
 });
 
-test("owner login proxy stamps Cloudflare CF-Connecting-IP for the private limiter marker", (t) => {
-  withActiveTunnelProvider(t, "cloudflare_tunnel");
-  const headers = buildProxyHeaders(
-    new Request("https://vault.example.com/owner/login", {
-      headers: {
-        "cf-connecting-ip": "198.51.100.10",
-        host: "vault.example.com",
-        "x-forwarded-for": "203.0.113.200",
-      },
-      method: "POST",
-    }),
-    new URL("https://vault.example.com/owner/login"),
-    ["owner", "login"]
-  );
-  assert.equal(headers.get(PRIVATE_TUNNEL_CLIENT_IP_HEADER), "198.51.100.10");
-});
-
-test("owner login proxy strips caller-supplied private marker without Cloudflare CF-Connecting-IP", (t) => {
-  withActiveTunnelProvider(t, "cloudflare_tunnel");
-  const headers = buildProxyHeaders(
-    new Request("https://vault.example.com/owner/login", {
-      headers: {
-        host: "vault.example.com",
-        [PRIVATE_TUNNEL_CLIENT_IP_HEADER]: "198.51.100.10",
-        "x-forwarded-for": "198.51.100.11",
-      },
-      method: "POST",
-    }),
-    new URL("https://vault.example.com/owner/login"),
-    ["owner", "login"]
-  );
-  assert.equal(headers.get(PRIVATE_TUNNEL_CLIENT_IP_HEADER), null);
-});
-
-test("owner login proxy uses ngrok's last X-Forwarded-For entry for the private limiter marker", (t) => {
-  withActiveTunnelProvider(t, "ngrok");
-  const headers = buildProxyHeaders(
-    new Request("https://vault.ngrok-free.app/owner/login", {
-      headers: {
-        host: "vault.ngrok-free.app",
-        "x-forwarded-for": "198.51.100.10, 203.0.113.200",
-      },
-      method: "POST",
-    }),
-    new URL("https://vault.ngrok-free.app/owner/login"),
-    ["owner", "login"]
-  );
-  assert.equal(headers.get(PRIVATE_TUNNEL_CLIENT_IP_HEADER), "203.0.113.200");
-});
-
-test("owner login proxy ignores invalid ngrok X-Forwarded-For values", (t) => {
-  withActiveTunnelProvider(t, "ngrok");
-  const headers = buildProxyHeaders(
-    new Request("https://vault.ngrok-free.app/owner/login", {
-      headers: {
-        host: "vault.ngrok-free.app",
-        "x-forwarded-for": "198.51.100.10, not-an-ip",
-      },
-      method: "POST",
-    }),
-    new URL("https://vault.ngrok-free.app/owner/login"),
-    ["owner", "login"]
-  );
-  assert.equal(headers.get(PRIVATE_TUNNEL_CLIENT_IP_HEADER), null);
-});
-
-test("owner login proxy ignores missing provider client-IP headers", (t) => {
-  withActiveTunnelProvider(t, "cloudflare_tunnel");
-  const headers = buildProxyHeaders(
-    new Request("https://vault.example.com/owner/login", {
-      headers: { host: "vault.example.com" },
-      method: "POST",
-    }),
-    new URL("https://vault.example.com/owner/login"),
-    ["owner", "login"]
-  );
-  assert.equal(headers.get(PRIVATE_TUNNEL_CLIENT_IP_HEADER), null);
-});
-
-test("owner login proxy stamps private limiter markers only on the owner login route", (t) => {
-  withActiveTunnelProvider(t, "ngrok");
-  const headers = buildProxyHeaders(
-    new Request("https://vault.ngrok-free.app/v1/connectors", {
-      headers: {
-        host: "vault.ngrok-free.app",
-        "x-forwarded-for": "198.51.100.10, 203.0.113.200",
-      },
-    }),
-    new URL("https://vault.ngrok-free.app/v1/connectors"),
-    ["v1", "connectors"]
-  );
-  assert.equal(headers.get(PRIVATE_TUNNEL_CLIENT_IP_HEADER), null);
+test("the server is told the chain of client addresses the console received, and only that", () => {
+  const url = new URL("https://vault.example.com/owner/login");
+  const chain = "198.51.100.10, 203.0.113.200";
+  const received: Record<string, string>[] = [
+    { "x-forwarded-for": chain },
+    { "x-forwarded-for": chain, [CLIENT_ADDRESSES_HEADER]: "198.51.100.77", "cf-connecting-ip": "198.51.100.78" },
+  ];
+  for (const headers of received) {
+    assert.equal(buildProxyHeaders(new Request(url, { headers, method: "POST" }), url).get(CLIENT_ADDRESSES_HEADER), chain);
+  }
+  const none = new Request(url, { headers: { [CLIENT_ADDRESSES_HEADER]: "198.51.100.77" }, method: "POST" });
+  assert.equal(buildProxyHeaders(none, url).get(CLIENT_ADDRESSES_HEADER), "127.0.0.1");
 });

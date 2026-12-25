@@ -22,8 +22,8 @@
 
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveLocalBrowserProfileRoot } from "../browser-profile-purge.ts";
 import { loadBrowserHelpers } from "../polyfill-connectors-runtime.ts";
 import { emitRemoteTelemetry } from "./remote-telemetry-registry.ts";
 import type { RunTargetRegistry } from "./run-target-registry.ts";
@@ -1074,7 +1074,7 @@ export function createPlayground(options?: PlaygroundFactoryOptions) {
     // This profile was generated for this acquisition. The packaged launcher
     // and its endpoint helper both resolve through the same profile directory.
     const profileName = `${PROFILE_NAME}-${randomUUID()}`;
-    const profileRoot = process.env.PDPP_BROWSER_PROFILE_ROOT?.trim() || join(homedir(), ".pdpp", "profiles");
+    const profileRoot = resolveLocalBrowserProfileRoot();
     const profileDir = join(profileRoot, profileName);
     let isolated: IsolatedBrowser | undefined;
     let released: Promise<void> | undefined;
