@@ -14,7 +14,7 @@ export function AssistantRows({ sameComputer = false }: { sameComputer?: boolean
           key={app.id}
           href={`/connect-an-app?app=${app.id}`}
           name={app.name}
-          second={sameComputer ? SAME_COMPUTER_LINE[app.runsOn] : undefined}
+          second={(sameComputer ? SAME_COMPUTER_LINE[app.runsOn] : undefined) ?? app.plans?.short}
           mark={<ConnectorMark connectorId={app.id} icon={app.icon} name={app.name} />}
           prefetch={false}
         />

@@ -18,6 +18,8 @@ export const LOCAL_APP_GUIDANCE = "Apps on this computer can connect now.";
 export const RUNS_ON_THIS_COMPUTER = "Runs on this computer, so it needs no remote access.";
 /** The same, under an app the page does not know. */
 export const IF_IT_RUNS_ON_THIS_COMPUTER = "If it runs on this computer, it needs no remote access.";
+/** What a sleeping computer means for an assistant on the internet, when DataConnect runs on the person's own computer. */
+export const worksWhileAwake = (assistant: string) => `${assistant} can reach your data only while your computer is on, awake and running DataConnect.`;
 export const awaitingCopyValue = (kind: "address" | "command", step: number) => `The ${kind} to paste appears here once step ${step} is done.`;
 
 export type AddressKind = "this-computer" | "private-network" | "public" | "unusable";

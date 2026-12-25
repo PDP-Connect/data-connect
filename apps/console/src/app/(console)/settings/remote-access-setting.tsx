@@ -50,7 +50,9 @@ import {
   NO_WAYS,
   SETTINGS_UNREADABLE,
   SETTINGS_UNREADABLE_LABEL,
+  OTHER_WAYS,
   pollDelay,
+  RECOMMENDED,
   STILL_GETTING_READY,
   remoteAccessView,
   type RemoteAccessView,
@@ -108,29 +110,48 @@ function StatusRow({ headline, rest }: { headline: string; rest?: ReactNode }) {
   );
 }
 
+/** One way: what it states about itself, and the button that turns it on. */
+function WayItem({ way, heading, label, disabled, quiet = false, onTurnOn }: { way: WayRow; heading: ReactNode; label: string; disabled: boolean; quiet?: boolean; onTurnOn: (way: WayRow) => void }) {
+  return (
+    <div className="grid gap-2 border-border/70 border-t py-3">
+      {heading ? <Caption as="p">{heading}</Caption> : null}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="grid gap-1">
+          <p className="rr-g-text-body font-medium">{way.name}</p>
+          {way.sentences.length ? <p className="rr-g-text-body text-muted-foreground">{way.sentences.join(" ")}</p> : null}
+          {way.note ? <p className="rr-g-text-body text-muted-foreground">{way.note}</p> : null}
+          {way.support ? (
+            <div>
+              <CopyButton label={COPY_DETAILS} text={way.support} />
+            </div>
+          ) : null}
+        </div>
+        <Button aria-label={`${label} ${way.name}`} disabled={disabled} onClick={() => onTurnOn(way)} tone={quiet ? "outlined" : "filled"} type="button">
+          {label}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function WaysList({ ways, label, disabled, onTurnOn, onCheckAgain }: { ways: WayRow[]; label: string; disabled: boolean; onTurnOn: (way: WayRow) => void; onCheckAgain: () => void }) {
+  const recommended = ways.find((way) => way.recommended);
+  const others = ways.filter((way) => way !== recommended);
+  const headingOf = (way: WayRow) => recommended ? OTHER_WAYS : way.heading;
   return (
     <fieldset aria-label={CHOOSE_A_WAY} className="grid gap-1" disabled={disabled}>
       <legend className="rr-g-text-body">{CHOOSE_A_WAY}</legend>
-      {ways.map((way, index) => (
-        <div className="grid gap-2 border-border/70 border-t py-3" key={way.key}>
-          {index === 0 || ways[index - 1]!.heading !== way.heading ? <Caption as="p">{way.heading}</Caption> : null}
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="grid gap-1">
-              <p className="rr-g-text-body font-medium">{way.name}</p>
-              {way.sentences.length ? <p className="rr-g-text-body text-muted-foreground">{way.sentences.join(" ")}</p> : null}
-              {way.note ? <p className="rr-g-text-body text-muted-foreground">{way.note}</p> : null}
-              {way.support ? (
-                <div>
-                  <CopyButton label={COPY_DETAILS} text={way.support} />
-                </div>
-              ) : null}
-            </div>
-            <Button aria-label={`${label} ${way.name}`} disabled={disabled} onClick={() => onTurnOn(way)} tone="filled" type="button">
-              {label}
-            </Button>
-          </div>
-        </div>
+      {recommended ? <WayItem disabled={disabled} heading={RECOMMENDED} label={label} onTurnOn={onTurnOn} way={recommended} /> : null}
+      {others.map((way, index) => (
+        <WayItem
+          disabled={disabled}
+          heading={index === 0 || headingOf(others[index - 1]!) !== headingOf(way) ? headingOf(way) : null}
+          key={way.key}
+          label={label}
+          onTurnOn={onTurnOn}
+          quiet={recommended !== undefined}
+          way={way}
+        />
       ))}
       <div className="py-3">
         <Button onClick={onCheckAgain} tone="outlined" type="button">
