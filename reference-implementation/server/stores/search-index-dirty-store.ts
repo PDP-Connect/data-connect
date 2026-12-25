@@ -467,7 +467,7 @@ export async function markStartupSearchIndexFailure({
   connectorId: string;
   connectorInstanceId: string;
   generation: number;
-  /** False when the start did not get its turn: that says nothing about the index, so its saved position stays. */
+  /** False only when the word pass finished and search by meaning did not get its turn: its saved position holds. */
   needsFullCheck?: boolean;
 }): Promise<void> {
   await withConnectorInstanceControlPlaneWrite(connectorInstanceId, async () => {
