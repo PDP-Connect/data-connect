@@ -18,11 +18,13 @@ import {
   RefRequestError,
 } from "../../../lib/ref-client.ts";
 import { listConnectorManifests } from "../../../lib/rs-client.ts";
+import { getRunProgress } from "../../../lib/run-progress.ts";
 import { getCurrentRunAssistance, hasResolvedBrowserSurfaceAssistance } from "../../../lib/run-assistance.ts";
 import { extractKnownGapsFromEventData } from "../../../lib/run-gaps.ts";
 import { isTotalRecordsAuthoritative } from "../../../lib/total-records-label.ts";
 import { readServerData } from "../../../lib/server-read.ts";
 import { resumeConnectionAction } from "../../../sources/[connector]/actions.ts";
+import { dataHome } from "../../../sources/add/data-home.ts";
 import { type RunNowResult, runConnectorNowAction } from "../../../sources/actions.ts";
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
 import { getCollectionTerminalEvent } from "../../../syncs/[runId]/collected-kinds.ts";
@@ -110,6 +112,7 @@ async function readFacts(
   const timeline = timelineRead.available ? timelineRead.data : null;
   const runStatus = runStatusRead.available ? runStatusRead.data : null;
   const events = timeline?.events ?? [];
+  const timelineComplete = Boolean(timeline && !timeline.truncated && !timeline.next_cursor);
   const terminal = getCollectionTerminalEvent(events);
   const assistance = terminal || runStatus?.completed_at ? null : getCurrentRunAssistance(events);
   let pendingSignIn: FirstSyncFacts["pendingSignIn"];
@@ -117,7 +120,7 @@ async function readFacts(
     pendingSignIn = "credentials";
   } else if (assistance && assistance.ownerAction !== "none") {
     pendingSignIn = "browser";
-  } else if (timeline && !timeline.truncated && !timeline.next_cursor) {
+  } else if (timelineComplete) {
     pendingSignIn = null;
   }
   const { gaps, summary } = extractKnownGapsFromEventData(runStatus?.known_gaps === undefined ? terminal?.data : runStatus);
@@ -130,7 +133,9 @@ async function readFacts(
   );
   return {
     kinds: getCopiedKinds(events, terminal),
-    arrivedSoFar: terminal ? null : getArrivedSoFar(events, Boolean(timeline && !timeline.truncated && !timeline.next_cursor)),
+    arrivedSoFar: terminal ? null : getArrivedSoFar(events, timelineComplete),
+    runProgress: terminal ? null : getRunProgress(events, timelineComplete, Date.now()),
+    onThisComputer: dataHome() === "desktop",
     startedAt: runStatus?.started_at ?? null,
     schedule: scheduleRead.available ? scheduleRead.data : undefined,
     scheduleUnavailable: !scheduleRead.available,
@@ -159,7 +164,7 @@ async function readFacts(
         !isRetryableAttempt(runStatus.status) && !mapRunHandleStatusToDisplay(runStatus.status)),
       runReadsUnavailable: !runStatusRead.available,
     },
-    timelineComplete: Boolean(timeline && !timeline.truncated && !timeline.next_cursor),
+    timelineComplete,
     resultUnavailable: !(timelineRead.available && runStatusRead.available),
   };
 }

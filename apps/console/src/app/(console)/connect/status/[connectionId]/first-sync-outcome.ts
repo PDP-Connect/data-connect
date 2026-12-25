@@ -14,6 +14,8 @@ import type { ConnectionSetupStatus, RefManualStartAdmission, RefSchedule, RunHa
 import { manualStartRefusalSentence } from "../../../lib/connection-evidence.ts";
 import { manualStartNeedsInstall } from "../../../lib/connector-implementation.ts";
 import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
+import { type NotCopied, notCopiedByConnector } from "../../../lib/not-copied.ts";
+import type { RunProgress } from "../../../lib/run-progress.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
 import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words, rejectedCredentialWords, scheduleIsArmed, stopRetriesByItself } from "../../../lib/source-status-words.ts";
@@ -62,6 +64,10 @@ export interface FirstSyncFacts {
   /** Records stored so far by a sync that has not finished, per kind. */
   readonly arrivedSoFar?: readonly { count: number; kind: string }[] | null;
   readonly startedAt?: string | null;
+  /** How far the running sync is, when its connector reports numbers. */
+  readonly runProgress?: RunProgress | null;
+  /** DataConnect runs on the person's own computer, so a sleeping computer pauses the sync. */
+  readonly onThisComputer?: boolean;
   /** Counts of records accepted by storage for this run; null means no positive proof. */
   readonly kinds: readonly { count: number; kind: string }[] | null;
   /**
@@ -101,9 +107,11 @@ export interface FirstSyncOutcome {
   readonly tertiary?: OutcomeLink;
   readonly collected?: readonly CollectedKind[];
   readonly missing?: readonly MissingKind[];
+  /** What the connector says it never copies, for the kinds this sync copied. */
+  readonly notCopied?: readonly NotCopied[];
   readonly note?: string | null;
   readonly technical?: OutcomeLink;
-  readonly progress?: { readonly runId: string | null; readonly label: string; readonly signedIn: boolean; readonly startedAt: string | null };
+  readonly progress?: { readonly runId: string | null; readonly label: string; readonly signedIn: boolean; readonly startedAt: string | null; readonly done?: RunProgress | null };
   /** The heading over `collected`: records that finished arriving, or records so far. */
   readonly collectedLabel?: string;
 }
@@ -474,6 +482,12 @@ function pendingSignInOutcome(status: ConnectionSetupStatus, name: string | null
   };
 }
 
+/** On the person's own computer a sync goes on only while that computer is awake, so the page does not promise more. */
+function leaveWords(importing: boolean, facts: Pick<FirstSyncFacts, "onThisComputer">): string {
+  if (facts.onThisComputer) return words.leaveOnThisComputer;
+  return importing ? words.leaveImport : words.leave;
+}
+
 function liveOutcome(status: ConnectionSetupStatus, name: string | null, facts: FirstSyncFacts): FirstSyncOutcome | null {
   const runId = status.run?.run_id ?? null;
   const needsCredentials = (facts.pendingSignIn === "credentials" || status.setup_state === "awaiting_credential") &&
@@ -500,7 +514,7 @@ function liveOutcome(status: ConnectionSetupStatus, name: string | null, facts: 
       ? (copying ? words.importing(name) : words.importQueued(name))
       : (copying ? words.copying(name) : words.queued(name)),
     // No run yet means no sign-in can be waiting; an unread timeline stays silent.
-    note: !runId || facts.pendingSignIn === null ? (importing ? words.leaveImport : words.leave) : null,
+    note: !runId || facts.pendingSignIn === null ? leaveWords(importing, facts) : null,
     primary: null,
     secondary: DATA_SOURCES,
     collected: arrived.length ? arrived : undefined,
@@ -510,16 +524,17 @@ function liveOutcome(status: ConnectionSetupStatus, name: string | null, facts: 
       label: copying ? (importing ? words.importingProgress : words.copyingProgress) : words.queuedProgress,
       signedIn: copying && facts.signedIn === true,
       startedAt: facts.startedAt ?? status.run?.started_at ?? null,
+      done: copying ? facts.runProgress : null,
     },
   };
 }
 
-function waitingForRun(status: ConnectionSetupStatus, name: string | null, browserBusy = false): FirstSyncOutcome {
+function waitingForRun(status: ConnectionSetupStatus, name: string | null, facts: FirstSyncFacts, browserBusy = false): FirstSyncOutcome {
   const importing = status.setup_kind === "manual_upload";
   return {
     kind: "running",
     title: importing ? words.importQueued(name) : words.queued(name),
-    note: browserBusy ? words.browserBusy : importing ? words.leaveImport : words.leave,
+    note: browserBusy ? words.browserBusy : leaveWords(importing, facts),
     primary: null,
     secondary: DATA_SOURCES,
     progress: {
@@ -584,11 +599,11 @@ export function firstSyncOutcome(
   }
 
   if (requestedRunId && requestedRunId !== runId) {
-    return waitingForRun(status, name);
+    return waitingForRun(status, name, facts);
   }
   const attemptStatuses = [facts.runStatus, status.run?.status, facts.timelineTerminalStatus];
   if ((status.pending || status.running) && attemptStatuses.some(isRetryableAttempt)) {
-    return waitingForRun(status, name, attemptStatuses.includes("deferred"));
+    return waitingForRun(status, name, facts, attemptStatuses.includes("deferred"));
   }
 
   const failure = failurePresentation(status, name, facts, view, Boolean(open), collected.reduce((sum, kind) => sum + kind.count, 0));
@@ -617,6 +632,8 @@ export function firstSyncOutcome(
     };
   }
 
+  const limits = notCopiedByConnector(collected.map((kind) => kind.stream), facts.streams);
+  const notCopied = limits.length ? { notCopied: limits } : {};
   const partial = partialResult(status, name, facts);
   if (partial) {
     return {
@@ -624,6 +641,7 @@ export function firstSyncOutcome(
       title: open ? words.partial(name) : words.incomplete(name),
       collected,
       missing: partial.missing,
+      ...notCopied,
       note: partial.note,
       ...(partial.repair || !open
         ? {
@@ -639,6 +657,7 @@ export function firstSyncOutcome(
       kind: "worked",
       title: status.setup_kind === "manual_upload" ? words.importComplete : words.ready(name),
       collected,
+      ...notCopied,
       note: status.setup_kind === "manual_upload" ? words.importUpdate : scheduleSentence(name, facts.schedule),
       ...afterRecords(open, [ADD_ANOTHER]),
     };

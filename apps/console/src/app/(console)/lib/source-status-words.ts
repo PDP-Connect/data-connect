@@ -1200,6 +1200,7 @@ export const firstSyncWords = {
   queued: (name: string | null) => name ? `Getting ready to sync ${name}.` : "Getting ready to sync.",
   noneConfirmedBeforeStop: "No records were confirmed before the sync stopped.",
   leave: "You can leave this page. DataConnect will keep syncing.",
+  leaveOnThisComputer: "You can leave this page. Keep your computer awake and DataConnect running.",
   runningFor: (duration: string) => `Running for ${duration}.`,
   soFar: "So far",
   signedIn: "You’re signed in.",
@@ -1234,6 +1235,8 @@ export const firstSyncWords = {
   dataSources: "Go to Data sources",
   copied: "Copied",
   missing: "Still missing",
+  /** What the connector never copies, as opposed to what this sync still owes. */
+  notIncluded: "Not included",
   unknownType: "Some records",
   countMissing: (count: number) => `DataConnect couldn’t copy ${recordCountLabel(count)}.`,
   countRejected: (count: number) => `DataConnect couldn’t save ${recordCountLabel(count)}.`,

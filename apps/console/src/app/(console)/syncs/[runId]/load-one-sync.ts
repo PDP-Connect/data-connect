@@ -3,6 +3,7 @@
 import { syncHistoryFallbackOutcome } from "@pdpp/display/run-status";
 import { getRunStatus, getRunTimeline, listSyncHistory, getConnectionSetupStatus } from "../../lib/ref-client.ts";
 import { getCurrentRunAssistance } from "../../lib/run-assistance.ts";
+import { getRunProgress } from "../../lib/run-progress.ts";
 import { classifyKnownGaps, extractKnownGapsFromEventData, setAsideGaps } from "../../lib/run-gaps.ts";
 import { readPersonClock, readPersonLanguage } from "../../history/server-day.ts";
 import { historyRange, zoneOfClock, type PersonZone } from "../../history/day-cut.ts";
@@ -64,6 +65,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
     knownGaps, retryArmed: currentSource?.lastRunId === id && currentSource.retryArmed === true,
     // Old saved rows do not prove that a retry is armed. Prefer the richer evidence for the same raw stream.
     missing: (persisted?.missing ?? []).map(gap => ({ stream: gap.stream, name: historyKindName(sources,connection,gap.stream), canRetry: gap.retryable })), setAside, assistance,
+    progress: outcome === "syncing" ? getRunProgress(events, Boolean(timeline && !timeline.truncated && !timeline.next_cursor), now) : null,
     retryHref: setup ? setupHref(setup) : connection ? `/data-sources/${encodeURIComponent(connection)}` : null,
     // Missing history owner context keeps the attribution neutral.
     viewerIsRunOwner,
