@@ -1255,71 +1255,155 @@ rl.on('line', (line) => {
     }
   });
 
-  test("runtime rejects RECORD messages outside declared START.scope time_range", async () => {
-    const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
-    const { asPort, rsPort } = server;
+  // Behavior: with a start date, a delete is never refused for its date, and a record dated before the start is
+  // dropped and counted. The run goes on and its position moves.
+  // Defect: one delete, or one old record, ended the run on every sync, so the source never finished again.
+  // Oracle: the owner's records, the saved position and the run's own result, through the real server.
+  describe("a sync with a start date", () => {
+    const since = "2026-01-01T00:00:00Z";
+    const items = {
+      consent_time_field: "source_updated_at",
+      name: "items",
+      primary_key: ["id"],
+      schema: {
+        properties: {
+          id: { type: "string" },
+          source_updated_at: { format: "date-time", type: "string" },
+          title: { type: "string" },
+        },
+        required: ["id"],
+        type: "object",
+      },
+      selection: { fields: true, resources: true },
+      semantics: "mutable_state",
+    };
     const manifest = {
       ...MINIMAL_MANIFEST,
       connector_id: "test-time-range",
-      streams: [
-        {
-          consent_time_field: "source_updated_at",
-          name: "items",
-          primary_key: ["id"],
-          schema: {
-            properties: {
-              id: { type: "string" },
-              source_updated_at: { type: "string", format: "date-time" },
-            },
-            required: ["id", "source_updated_at"],
-            type: "object",
-          },
-          semantics: "append_only",
-        },
-      ],
+      streams: [items, { ...items, coverage_strategy: "checkpoint_window", name: "details", state_stream: "items" }],
     };
-    const { ownerToken, connectorId } = await setupConnector(server, asPort, manifest);
+    const envelope = (id: string, data: Record<string, unknown>) => ({
+      data: { id, ...data },
+      emitted_at: new Date().toISOString(),
+      key: id,
+      stream: "items",
+      type: "RECORD",
+    });
+    const record = (id: string, date?: string) => envelope(id, date ? { source_updated_at: date } : {});
+    const deletion = (id: string, data: Record<string, unknown> = {}) => ({ ...envelope(id, data), op: "delete" });
+    const position = (after: string) => ({ cursor: { after }, stream: "items", type: "STATE" });
+    const done = (count: number) => ({ records_emitted: count, status: "succeeded", type: "DONE" });
 
-    const { connectorPath, cleanup } = createTestConnector([
-      {
-        data: { id: "item_old", source_updated_at: "2025-12-31T23:59:59Z" },
-        emitted_at: new Date().toISOString(),
-        key: "item_old",
-        stream: "items",
-        type: "RECORD",
-      },
-      { records_emitted: 1, status: "succeeded", type: "DONE" },
-    ]);
-
-    try {
-      await assert.rejects(
-        () =>
-          runTestConnector({
-            collectionMode: "full_refresh",
-            connectorId,
-            connectorPath,
-            manifest,
-            onInteraction: async () => ({}),
-            ownerToken,
-            persistState: true,
-            rsUrl: `http://localhost:${rsPort}`,
-            scope: {
-              streams: [
-                {
-                  name: "items",
-                  time_range: { since: "2026-01-01T00:00:00Z" },
-                },
-              ],
-            },
-            state: null,
-          }),
-        // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-        /outside declared time_range/i
-      );
-    } finally {
-      cleanup();
-      await closeServer(server);
+    async function startSource(t: { after: (fn: () => Promise<void>) => void }) {
+      const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+      t.after(() => closeServer(server));
+      const { connectorId, ownerToken } = await setupConnector(server, server.asPort, manifest);
+      const rsUrl = `http://localhost:${server.rsPort}`;
+      return {
+        ids: async () =>
+          (await fetchRecords(server.rsPort, connectorId, ownerToken))
+            .map((row) => (row as unknown as { id: string }).id)
+            .sort(),
+        position: async () => {
+          const response = await fetch(`${rsUrl}/v1/state/${encodeURIComponent(connectorId)}`, {
+            headers: { Authorization: `Bearer ${ownerToken}` },
+          });
+          assert.equal(response.status, 200);
+          return ((await response.json()) as { state: Record<string, unknown> }).state.items;
+        },
+        sync: async (messages: Record<string, unknown>[], scope: Record<string, unknown> = {}) => {
+          const { cleanup, connectorPath } = createTestConnector(messages);
+          try {
+            return await runTestConnector({
+              collectionMode: "full_refresh",
+              connectorId,
+              connectorPath,
+              manifest,
+              onInteraction: async () => ({}),
+              ownerToken,
+              persistState: true,
+              rsUrl,
+              scope: {
+                streams: [
+                  { name: "items", time_range: { since }, ...scope },
+                  { name: "details", time_range: { since } },
+                ],
+              },
+              state: null,
+            });
+          } finally {
+            cleanup();
+          }
+        },
+      };
     }
+
+    test("takes a delete after each record on the first sync, and a delete of a stored record later", async (t) => {
+      const source = await startSource(t);
+      const first = await source.sync([
+        record("me/a", "2026-06-01T09:00:00Z"),
+        deletion("a"),
+        record("me/b", "2026-06-02T09:00:00Z"),
+        deletion("b", { source_updated_at: "2020-06-01T09:00:00Z" }),
+        position("first"),
+        done(4),
+      ]);
+      assert.equal(first.status, "succeeded");
+      assert.equal(first.checkpoint_summary?.records_before_start_date, undefined, "a delete is not an old record");
+      assert.deepEqual(await source.ids(), ["me/a", "me/b"]);
+      assert.deepEqual(await source.position(), { after: "first" });
+
+      const later = await source.sync([deletion("me/a"), position("later"), done(1)]);
+      assert.equal(later.status, "succeeded");
+      assert.deepEqual(await source.ids(), ["me/b"]);
+      assert.deepEqual(await source.position(), { after: "later" });
+    });
+
+    test("drops and counts an old record between two new ones", async (t) => {
+      const source = await startSource(t);
+      const result = await source.sync([
+        record("new_1", since),
+        record("old", "2025-12-31T23:59:59Z"),
+        record("new_2", "2026-06-01T09:00:00Z"),
+        position("new_2"),
+        // The same old detail twice: two records sent, one key answered for.
+        { ...record("old", "2025-12-31T23:59:59Z"), stream: "details" },
+        { ...record("old", "2025-12-31T23:59:59Z"), stream: "details" },
+        { ...record("new_1", since), stream: "details" },
+        {
+          considered: 2,
+          outcomes: { emitted: 2, gapped: 0, unaccounted: 0, unchanged: 0 },
+          reference_only: true,
+          stream: "details",
+          type: "STREAM_EVIDENCE",
+        },
+        done(6),
+      ]);
+      assert.equal(result.status, "succeeded");
+      assert.equal(result.checkpoint_summary?.records_before_start_date, 3);
+      assert.equal(result.checkpoint_summary?.records_accepted, 3);
+      assert.deepEqual(await source.ids(), ["new_1", "new_2"]);
+      assert.deepEqual(await source.position(), { after: "new_2" });
+    });
+
+    test("still fails, and keeps its position, for any other breach of the scope", async (t) => {
+      const source = await startSource(t);
+      await source.sync([record("kept", since), position("kept"), done(1)]);
+      const until = "2026-02-01T00:00:00Z";
+      const range = { time_range: { since, until } };
+      const breaches: [Record<string, unknown>, Record<string, unknown>, RegExp][] = [
+        [record("undated"), range, /outside declared time_range/],
+        [record("unreadable", "yesterday"), range, /outside declared time_range/],
+        [record("at_the_end", until), range, /outside declared time_range/],
+        [deletion("other"), { resources: ["kept"] }, /outside declared resources/],
+        [deletion("kept", { title: "x" }), { fields: ["id"] }, /fields outside START\.scope/],
+      ];
+      for (const [message, scope, reason] of breaches) {
+        await assert.rejects(source.sync([message, position("moved"), done(1)], scope), reason);
+      }
+      assert.deepEqual(await source.ids(), ["kept"]);
+      assert.deepEqual(await source.position(), { after: "kept" });
+    });
   });
 
   // ── 4. Binding matching ──

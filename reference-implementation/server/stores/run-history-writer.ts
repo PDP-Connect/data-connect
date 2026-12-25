@@ -152,6 +152,8 @@ const FACTS_JSON_KEYS = [
   "records_accepted",
   // Changed copies kept unsaved; the summary reads it as records_not_updated.
   "records_conflicted",
+  // Records older than the owner's start date, sent by the connector and not saved.
+  "records_before_start_date",
   "records_permanently_rejected",
   "records_unresolved_retryable",
   "records_flushed",
