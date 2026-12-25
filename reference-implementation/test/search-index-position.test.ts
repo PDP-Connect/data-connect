@@ -196,3 +196,25 @@ test("a record saved at the end of a rebuild does not cost the rebuild", options
     assert.equal((await store.entries(INSTANCE)).length, 10, "one entry for each record");
   });
 });
+
+test("a full check that an older server asked for is still owed after the update", options, async () => {
+  await withSource(async () => {
+    markSearchIndexDirtySqlite(KEY, new Date().toISOString(), true);
+    assert.equal(await repair(), "converged");
+    // A repair of an older server: a record changed in place, and the queue row as that server marks it.
+    getDb()
+      .prepare("UPDATE records SET record_json = ? WHERE connector_instance_id = ? AND record_key = 'a'")
+      .run(JSON.stringify({ id: "a", prose: "repaired", subject: "subject a" }), INSTANCE);
+    getDb()
+      .prepare(
+        "UPDATE search_index_dirty SET dirty = 1, needs_full_check = 1, revision = revision + 1 WHERE connector_instance_id = ?"
+      )
+      .run(INSTANCE);
+    const before = await store.entries(INSTANCE);
+    assert.equal(await repair(), "converged");
+    const changed = (await store.entries(INSTANCE)).filter(
+      (entry) => !before.some((old) => old.record_key === entry.record_key && old.input_identity === entry.input_identity)
+    );
+    assert.deepEqual(changed.map((entry) => entry.record_key), ["a"]);
+  });
+});

@@ -5945,6 +5945,25 @@ function rewriteLegacyConnectorReferencesAfterRename(
   return rewrittenRows;
 }
 
+/**
+ * The vectors in the sqlite-vec table keep the old connection id, so search does not find them. The saved
+ * position moves with the connection and would hide that: ask for a full check, which embeds them again.
+ */
+function askFullSemanticCheck(scope: SystemScope, raw: SqliteDatabase, connectorInstanceId: string): void {
+  requireSystemScope(scope);
+  const now = new Date().toISOString();
+  raw
+    .prepare(
+      `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check, marks_since_full_check)
+       SELECT connector_instance_id, connector_id, stream, 1, ?, 1, 0, 1, 0 FROM semantic_search_meta WHERE connector_instance_id = ?
+       UNION
+       SELECT connector_instance_id, connector_id, stream, 1, ?, 1, 0, 1, 0 FROM semantic_search_backfill_progress WHERE connector_instance_id = ?
+       ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
+         dirty = 1, needs_full_check = 1, revision = revision + 1, marks_since_full_check = 0`
+    )
+    .run(now, connectorInstanceId, now, connectorInstanceId);
+}
+
 function rewriteLegacyConnectorInstance(
   scope: SystemScope,
   context: LegacyConnectorMigrationContext,
@@ -5975,10 +5994,14 @@ function rewriteLegacyConnectorInstance(
       );
     }
     context.renameDestination.run(newId, context.defaultBindingJson, now, oldId);
-    return {
-      rewrittenInstanceCount: 1,
-      rewrittenRows: rewriteLegacyConnectorReferencesAfterRename(context.raw, context.existingTables, oldId, newId),
-    };
+    const rewrittenRows = rewriteLegacyConnectorReferencesAfterRename(
+      context.raw,
+      context.existingTables,
+      oldId,
+      newId
+    );
+    askFullSemanticCheck(scope, context.raw, newId);
+    return { rewrittenInstanceCount: 1, rewrittenRows };
   }
 
   const rewrittenRows = rewriteLegacyConnectorReferences(
@@ -5987,6 +6010,7 @@ function rewriteLegacyConnectorInstance(
     oldId,
     destination.connector_instance_id
   );
+  askFullSemanticCheck(scope, context.raw, destination.connector_instance_id);
   context.deleteRow.run(oldId);
   return { rewrittenInstanceCount: 1, rewrittenRows };
 }
@@ -7504,8 +7528,8 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   // still correctly fails its clear CAS if a mark landed in between. It must
   // exist before the park-flag step below, which updates it.
   addColumnIfMissing(raw, "search_index_dirty", "revision", "INTEGER NOT NULL DEFAULT 0");
-  // The revision of the newest mark that asked for a full check.
-  addColumnIfMissing(raw, "search_index_dirty", "full_check_revision", "INTEGER NOT NULL DEFAULT 0");
+  // Marks after the newest one that asked for a full check (see the PostgreSQL schema).
+  addColumnIfMissing(raw, "search_index_dirty", "marks_since_full_check", "INTEGER NOT NULL DEFAULT 0");
   raw.transaction(() => {
     if (addColumnIfMissing(raw, "search_index_dirty", "needs_full_check", "INTEGER NOT NULL DEFAULT 0")) {
       raw.exec("UPDATE search_index_dirty SET needs_full_check = 1 WHERE dirty <> 0");

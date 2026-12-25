@@ -1,6 +1,6 @@
 -- @terminator: exec
-INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check, full_check_revision)
-SELECT ?, ?, ?, 1, ?, 1, 0, 1, 1
+INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check, marks_since_full_check)
+SELECT ?, ?, ?, 1, ?, 1, 0, 1, 0
 WHERE NOT EXISTS (SELECT 1 FROM connector_instances WHERE connector_instance_id = ? AND connector_id <> ?)
   AND NOT EXISTS (SELECT 1 FROM connector_instance_tombstones WHERE connector_instance_id = ?)
 ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
@@ -10,5 +10,5 @@ ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
   next_attempt_at = CASE WHEN search_index_dirty.dirty <> 0 OR search_index_dirty.operator_parked <> 0 THEN search_index_dirty.next_attempt_at ELSE NULL END,
   dirty = 1,
   needs_full_check = 1,
-  full_check_revision = search_index_dirty.revision + 1,
+  marks_since_full_check = 0,
   revision = search_index_dirty.revision + 1

@@ -68,7 +68,7 @@ export function markSearchIndexDirtySqlite(
     key.stream,
     nowIso,
     Number(needsFullCheck),
-    Number(needsFullCheck),
+    Number(!needsFullCheck),
   ]);
 }
 
@@ -84,14 +84,14 @@ export async function markSearchIndexDirtyPostgres(
   // shape and this file's DirtySearchIndexScope doc comment for why this,
   // not marked_at, is the reconcile clear's CAS token.
   await client.query(
-    `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check, full_check_revision)
-     VALUES ($1, $2, $3, 1, $4, 1, 0, $5::integer, $5::integer)
+    `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check, marks_since_full_check)
+     VALUES ($1, $2, $3, 1, $4, 1, 0, $5::integer, 1 - $5::integer)
      ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
        connector_id = excluded.connector_id,
        dirty = 1,
        needs_full_check = GREATEST(search_index_dirty.needs_full_check, excluded.needs_full_check),
-       full_check_revision = CASE WHEN excluded.needs_full_check <> 0
-         THEN search_index_dirty.revision + 1 ELSE search_index_dirty.full_check_revision END,
+       marks_since_full_check = CASE WHEN excluded.needs_full_check <> 0
+         THEN 0 ELSE search_index_dirty.marks_since_full_check + 1 END,
        marked_at = excluded.marked_at,
        attempts = CASE WHEN search_index_dirty.operator_parked = 0 THEN 0 ELSE search_index_dirty.attempts END,
        next_attempt_at = CASE WHEN search_index_dirty.operator_parked = 0 THEN NULL ELSE search_index_dirty.next_attempt_at END,
@@ -255,7 +255,7 @@ export async function recordSearchIndexDirtyEvidence(key: SearchIndexScopeKey, e
 export async function rearmSearchIndexDirtyScope(key: SearchIndexScopeKey): Promise<boolean> {
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery(
-      "UPDATE search_index_dirty SET attempts = 0, next_attempt_at = NULL, operator_parked = 0, revision = revision + 1 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0",
+      "UPDATE search_index_dirty SET attempts = 0, next_attempt_at = NULL, operator_parked = 0, revision = revision + 1, marks_since_full_check = marks_since_full_check + 1 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0",
       [key.connectorInstanceId, key.stream]
     );
     return (result.rowCount ?? 0) > 0;
@@ -266,7 +266,7 @@ export async function rearmSearchIndexDirtyScope(key: SearchIndexScopeKey): Prom
 export async function parkSearchIndexDirtyScope(key: SearchIndexScopeKey): Promise<boolean> {
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery(
-      "UPDATE search_index_dirty SET operator_parked = 1, revision = revision + 1 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0",
+      "UPDATE search_index_dirty SET operator_parked = 1, revision = revision + 1, marks_since_full_check = marks_since_full_check + 1 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0",
       [key.connectorInstanceId, key.stream]
     );
     return (result.rowCount ?? 0) > 0;
@@ -518,8 +518,8 @@ export async function markStartupSearchIndexFailure({
             assertCurrentStorageGeneration(generation);
             // biome-ignore lint/performance/noAwaitInLoops: One connection's stream batch shares its deletion fence and transaction.
             await client.query(
-              `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check, full_check_revision)
-             SELECT $1, $2, $3, 1, $4, 1, 0, 1, 1
+              `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check, marks_since_full_check)
+             SELECT $1, $2, $3, 1, $4, 1, 0, 1, 0
              WHERE NOT EXISTS (SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 AND connector_id <> $2)
                AND NOT EXISTS (SELECT 1 FROM connector_instance_tombstones WHERE connector_instance_id = $1)
              ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
@@ -527,7 +527,7 @@ export async function markStartupSearchIndexFailure({
                marked_at = CASE WHEN search_index_dirty.dirty <> 0 THEN search_index_dirty.marked_at ELSE excluded.marked_at END,
                attempts = CASE WHEN search_index_dirty.dirty <> 0 OR search_index_dirty.operator_parked <> 0 THEN search_index_dirty.attempts ELSE 0 END,
                next_attempt_at = CASE WHEN search_index_dirty.dirty <> 0 OR search_index_dirty.operator_parked <> 0 THEN search_index_dirty.next_attempt_at ELSE NULL END,
-               dirty = 1, needs_full_check = 1, full_check_revision = search_index_dirty.revision + 1,
+               dirty = 1, needs_full_check = 1, marks_since_full_check = 0,
                revision = search_index_dirty.revision + 1`,
               [connectorInstanceId, connectorId, stream, now]
             );

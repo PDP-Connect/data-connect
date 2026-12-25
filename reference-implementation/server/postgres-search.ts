@@ -1519,7 +1519,7 @@ export async function postgresGetSemanticMeta(
   const result = await query(
     `SELECT m.fields_fingerprint, m.model_id, m.dimensions, m.distance_metric,
             m.indexed_identity, m.indexed_through_version, m.full_check_revision,
-            (SELECT d.full_check_revision FROM search_index_dirty d
+            (SELECT d.revision - d.marks_since_full_check FROM search_index_dirty d
               WHERE d.connector_instance_id = m.connector_instance_id AND d.stream = m.stream
                 AND d.needs_full_check <> 0) AS asked_check_revision
      FROM semantic_search_meta m
@@ -1643,7 +1643,7 @@ export async function postgresGetSemanticProgress(
   const result = await query(
     `SELECT p.fields_fingerprint, p.model_id, p.dimensions, p.distance_metric,
             p.indexed_identity, p.indexed_through_version, p.cursor_key, p.full_check_revision,
-            (SELECT d.full_check_revision FROM search_index_dirty d
+            (SELECT d.revision - d.marks_since_full_check FROM search_index_dirty d
               WHERE d.connector_instance_id = p.connector_instance_id AND d.stream = p.stream
                 AND d.needs_full_check <> 0) AS asked_check_revision
      FROM semantic_search_backfill_progress p
@@ -1683,7 +1683,7 @@ export async function postgresUpsertSemanticProgress(
     `INSERT INTO semantic_search_backfill_progress(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at,
        indexed_identity, indexed_through_version, cursor_key, full_check_revision)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
-       COALESCE($12::bigint, (SELECT d.full_check_revision FROM search_index_dirty d
+       COALESCE($12::bigint, (SELECT d.revision - d.marks_since_full_check FROM search_index_dirty d
          WHERE d.connector_instance_id = $1 AND d.stream = $3 AND d.needs_full_check <> 0), -1))
      ON CONFLICT (connector_instance_id, stream) DO UPDATE
        SET connector_id = EXCLUDED.connector_id,

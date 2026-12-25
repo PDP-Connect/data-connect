@@ -6,6 +6,7 @@ import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, getPostgresBulkPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/postgres-test-database-guard.ts";
 import { drainConnectorInstanceIndexWorkForTests, ingestRecord } from "../server/records.ts";
 import {
   __setSemanticRepairPhaseHookForTest, configureSemanticBackend, makeStubBackend, semanticIndexBackfillForManifest,
@@ -53,6 +54,7 @@ test("PostgreSQL startup reads only what is above the saved position", {
     async (databaseUrl) => {
       initDb(":memory:");
       await initPostgresStorage({ backend: "postgres", databaseUrl });
+      const restart = await createAlreadyAdmittedTestDatabaseChildAttachment(databaseUrl);
       try {
         configureSemanticBackend(makeStubBackend({ dimensions: 8 }));
         await registerConnector(manifest, { backfillRetrievalIndexes: false });
@@ -138,6 +140,22 @@ test("PostgreSQL startup reads only what is above the saved position", {
         const repaired = await postgresQuery("SELECT record_key FROM semantic_search_blob WHERE connector_instance_id = $1", [instance]);
         assert.deepEqual(repaired.rows.map((row) => row.record_key).sort(), ["k1", "k2", "k3"]);
         await run();
+
+        // The same while an older server runs: its trigger function does not end the position, the next start does.
+        await postgresQuery(
+          `CREATE OR REPLACE FUNCTION pdpp_invalidate_semantic_proof() RETURNS trigger AS $$ BEGIN RETURN NULL; END; $$ LANGUAGE plpgsql`
+        );
+        await postgresQuery("DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND record_key = 'k2'", [instance]);
+        assert.ok((await read())?.position);
+        await closePostgresStorage();
+        await initPostgresStorage(
+          { backend: "postgres", databaseUrl },
+          { testOnlyAlreadyAdmittedChildAttachment: restart }
+        );
+        assert.equal((await read())?.position, null);
+        await run();
+        const restored = await postgresQuery("SELECT record_key FROM semantic_search_blob WHERE connector_instance_id = $1", [instance]);
+        assert.deepEqual(restored.rows.map((row) => row.record_key).sort(), ["k1", "k2", "k3"]);
 
         // A save whose index write did not happen: only that record is read.
         const pending = await ingestRecord(target, record("k4"), { deferIndexes: true });

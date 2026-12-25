@@ -278,7 +278,7 @@ if (POSTGRES_URL) {
         stream TEXT NOT NULL,
         dirty INTEGER NOT NULL DEFAULT 1,
         needs_full_check INTEGER NOT NULL DEFAULT 0,
-        full_check_revision BIGINT NOT NULL DEFAULT 0,
+        marks_since_full_check BIGINT NOT NULL DEFAULT 0,
         marked_at TEXT NOT NULL,
         revision BIGINT NOT NULL DEFAULT 0,
         attempts INTEGER NOT NULL DEFAULT 0,

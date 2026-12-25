@@ -4297,8 +4297,26 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       -- indexed_identity (fields, model, storage). NULL: read all records again.
       ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS indexed_through_version BIGINT;
       ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS indexed_identity TEXT;
-      -- The full check (search_index_dirty.full_check_revision) that the last full pass answered.
+      -- The full check (its queue revision) that the last full pass answered.
       ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS full_check_revision BIGINT;
+
+      CREATE TABLE IF NOT EXISTS semantic_search_backfill_progress (
+        connector_id TEXT NOT NULL,
+        connector_instance_id TEXT NOT NULL,
+        stream TEXT NOT NULL,
+        fields_fingerprint TEXT NOT NULL,
+        model_id TEXT NOT NULL,
+        dimensions INTEGER NOT NULL,
+        distance_metric TEXT NOT NULL,
+        cursor_key TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(connector_instance_id, stream)
+      );
+      -- How far the pass is: records up to this version are done, and then
+      -- cursor_key says how far the removal of leftover entries is.
+      ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS indexed_through_version BIGINT;
+      ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS indexed_identity TEXT;
+      ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS full_check_revision BIGINT;
 
       -- Known canonical scope keys invalidate just their stream. Unknown or
       -- malformed spellings invalidate the whole instance, as full proof does.
@@ -4323,6 +4341,19 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         RETURN NULL;
       END;
       $$ LANGUAGE plpgsql IMMUTABLE STRICT;
+
+      -- An older server puts its own version of this function back, and that one
+      -- leaves the positions when something else changes entries. So after a way
+      -- back to such a server and forward again no position is trusted.
+      DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regprocedure('pdpp_invalidate_semantic_proof()')
+                     AND prosrc NOT LIKE '%indexed_through_version%') THEN
+          UPDATE semantic_search_meta SET indexed_through_version = NULL, indexed_identity = NULL
+           WHERE indexed_through_version IS NOT NULL;
+          UPDATE semantic_search_backfill_progress SET indexed_through_version = NULL
+           WHERE indexed_through_version IS NOT NULL;
+        END IF;
+      END $$;
 
       -- Entries changed by anything but the server's own index writers: saved
       -- positions no longer hold, so the next pass reads all records again.
@@ -4382,24 +4413,6 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       INSERT INTO semantic_hnsw_index_build(build_key, state, updated_at)
       VALUES ('semantic_hnsw', 'pending', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
       ON CONFLICT (build_key) DO NOTHING;
-
-      CREATE TABLE IF NOT EXISTS semantic_search_backfill_progress (
-        connector_id TEXT NOT NULL,
-        connector_instance_id TEXT NOT NULL,
-        stream TEXT NOT NULL,
-        fields_fingerprint TEXT NOT NULL,
-        model_id TEXT NOT NULL,
-        dimensions INTEGER NOT NULL,
-        distance_metric TEXT NOT NULL,
-        cursor_key TEXT,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY(connector_instance_id, stream)
-      );
-      -- How far the pass is: records up to this version are done, and then
-      -- cursor_key says how far the removal of leftover entries is.
-      ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS indexed_through_version BIGINT;
-      ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS indexed_identity TEXT;
-      ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS full_check_revision BIGINT;
 
       -- Retained-size read model (reference-only, owner-facing).
       -- See openspec/changes/add-retained-size-read-model/ for spec delta.
@@ -4629,8 +4642,10 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         stream TEXT NOT NULL,
         dirty INTEGER NOT NULL DEFAULT 1,
         needs_full_check INTEGER NOT NULL DEFAULT 0,
-        -- The revision of the newest mark that asked for a full check.
-        full_check_revision BIGINT NOT NULL DEFAULT 0,
+        -- Marks after the newest one that asked for a full check, so that one has the revision
+        -- (revision - marks_since_full_check). A server from before this column does not count its
+        -- marks: they read as newer full checks, never as ones already done.
+        marks_since_full_check BIGINT NOT NULL DEFAULT 0,
         marked_at TEXT NOT NULL,
         revision BIGINT NOT NULL DEFAULT 0,
         reconciled_at TEXT,
@@ -4663,7 +4678,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS next_attempt_at TEXT;
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0;
-      ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS full_check_revision BIGINT NOT NULL DEFAULT 0;
+      ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS marks_since_full_check BIGINT NOT NULL DEFAULT 0;
       DO $$ BEGIN
         IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'search_index_dirty' AND column_name = 'needs_full_check') THEN
           ALTER TABLE search_index_dirty ADD COLUMN needs_full_check INTEGER NOT NULL DEFAULT 0;
@@ -9504,13 +9519,13 @@ async function enqueuePostgresLocalDeviceProjectionRepair(
     // equivalent, so a drift in either shows up as a test failure rather
     // than a silently un-reconciled scope.
     await client.query(
-      `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check, full_check_revision)
-       VALUES ($1, $2, $3, 1, $4, 1, 0, 1, 1)
+      `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check, marks_since_full_check)
+       VALUES ($1, $2, $3, 1, $4, 1, 0, 1, 0)
        ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
          connector_id = excluded.connector_id,
          dirty = 1,
          needs_full_check = 1,
-         full_check_revision = search_index_dirty.revision + 1,
+         marks_since_full_check = 0,
          marked_at = excluded.marked_at,
          attempts = CASE WHEN search_index_dirty.operator_parked = 0 THEN 0 ELSE search_index_dirty.attempts END,
          next_attempt_at = CASE WHEN search_index_dirty.operator_parked = 0 THEN NULL ELSE search_index_dirty.next_attempt_at END,
