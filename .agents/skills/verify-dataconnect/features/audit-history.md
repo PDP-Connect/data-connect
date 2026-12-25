@@ -20,24 +20,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** Overview only shows a recent grouped preview, not the complete log. Event type and raw IDs are technical. Some event payload is redacted, so the person cannot inspect secret values (intentionally). **V** cited files.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `audit-history`. **Combined isolated run:** `audit-history`: **pass**.
-
-**What it verifies:** The capture proves that the audit list route loads.
-
-**Reaches:** The signed-in `/activity` page renders with its “Audit” heading at both viewports.
-
-**Stops at:** The fresh server has no app read activity, so it does not prove an app-read trace or trace detail.
-
-**Run one journey:**
+- [`audit-history`](../../../../e2e/journeys/audit-history.journey.ts): See which app read my data, and that it read again
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: audit-history"
+node e2e/verify-journeys.mjs --only audit-history
 ```
 
-**Evidence:** `evidence/audit-history/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-The empty audit list is a valid page result. It is not evidence that an app read was recorded.
+**Not checked:** Filters, and the page of one read.

@@ -27,6 +27,8 @@ export interface Script {
    * open (the run waits for the person). Default "success".
    */
   readonly answers?: Readonly<Record<string, "success" | "cancelled" | "leave">>
+  /** The one value the made-up provider accepts for an INTERACTION, by request id; any other answer fails the run. */
+  readonly accepts?: Readonly<Record<string, string>>
 }
 
 /** A shipped manifest key under reference-implementation/test/fixtures/shipped-manifests/connectors. */

@@ -22,24 +22,13 @@ If the code is entered in the remote browser instead of the run-detail form, the
 
 **Rough edges:** (1) the run form’s “kind” is raw (`otp`, `credentials`, etc.); (2) no countdown even when timeout is shown; (3) Web Push requires separate per-device setup, while ntfy is best-effort and requires server-side configuration; (4) invalid/late code wording and retries are provider/runtime-specific, not a uniform Console contract.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `provider-verification`. **Combined isolated run:** `provider-verification`: **pass**.
-
-**What it verifies:** The capture opens a completed run using the seeded run identifier.
-
-**Reaches:** The seeded run detail shows “SUCCEEDED” and “View records in Explore”.
-
-**Stops at:** No provider interaction, OTP, pending prompt, or live account is created.
-
-**Run one journey:**
+- [`live-browser`](../../../../e2e/journeys/live-browser.journey.ts): Type the security code a data source asks for, so its sync can finish
+- [`provider-verification`](../../../../e2e/journeys/provider-verification.journey.ts): Learn that my key stopped working, and give a new one
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: provider-verification"
+node e2e/verify-journeys.mjs --only live-browser --only provider-verification
 ```
 
-**Evidence:** `evidence/provider-verification/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-The journey proves a completed-run screen only. Existing server tests cover deterministic interaction fixtures.
+**Not checked:** Verification that must be done in another company's app or page.

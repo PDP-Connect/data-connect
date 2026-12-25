@@ -1,0 +1,18 @@
+Break: The page says that your name is saved, and it is gone when you come back.
+Journey: settings
+Claim: kept
+Rebuild: no
+
+diff --git a/reference-implementation/server/owner-people-routes.ts b/reference-implementation/server/owner-people-routes.ts
+index 51e26e93ef..e36f1efa11 100644
+--- a/reference-implementation/server/owner-people-routes.ts
++++ b/reference-implementation/server/owner-people-routes.ts
+@@ -604,7 +604,7 @@ ${elsewhere}
+ 			error(res, 400, "invalid_name", INVALID_PERSON_NAME_MESSAGE);
+ 			return;
+ 		}
+-		if (!(await deps.people.setOwnName(ownScope(current), name, { onlyWhileSoleActivePerson: Boolean(deps.readOpenPerson) }))) {
++		if (!ownScope(current)) {
+ 			error(res, 403, "person_unavailable", deps.readOpenPerson ? "Turn on sign-in to change your name." : "Sign in again to change your name.");
+ 			return;
+ 		}

@@ -1,0 +1,18 @@
+Break: A data source refused your key, and Home does not tell you.
+Journey: provider-verification
+Claim: told
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/components/views/standing-view-model.ts b/apps/console/src/app/(console)/components/views/standing-view-model.ts
+index d92b9bb11f..3f45f8a0ff 100644
+--- a/apps/console/src/app/(console)/components/views/standing-view-model.ts
++++ b/apps/console/src/app/(console)/components/views/standing-view-model.ts
+@@ -459,7 +459,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
+   const activeSources = preparedSources.filter(
+     (source) => source.status.row !== 1 && source.status.row !== 3,
+   );
+-  const needingSources = preparedSources.filter((source) => source.status.needsYou);
++  const needingSources = preparedSources.filter((source) => source.status.needsYou && source.status.row === 1);
+   // "N data sources" counts connected data sources. An archived entry keeps records from a removed data source: its
+   // records still count, the entry does not.
+   const connectedSources = preparedSources.filter(({ source }) => countsAsConnectedSource(source));

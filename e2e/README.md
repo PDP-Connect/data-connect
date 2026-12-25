@@ -99,6 +99,13 @@ processes and never connect to a server, so only the detached-descendant case
 needs `bwrap` and cgroups. CI runs them (`client-tests`, without a browser). The browser specs
 exercise the HTTP console, not the Tauri webview or native IPC.
 
+## Journeys
+
+`node e2e/verify-journeys.mjs` answers whether the app still works for a person: it walks every
+`journeys/*.journey.ts`, each on its own stack, and answers works, broken or could not tell. With
+`--prove` it also plants every break in `journeys/breaks/` and requires that its journey notices.
+`.agents/skills/verify-dataconnect/SKILL.md` says how to read the answer and add a journey.
+
 ## What the hermetic run does not cover
 
 The connector catalog is not reachable offline, and the vault starts empty. `GET

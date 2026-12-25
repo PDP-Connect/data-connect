@@ -24,24 +24,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** The `/sources/<connector>/<stream>/<recordKey>` detail route is a second way to read an item, while Explore has a side inspector. No app-specific email/purchase/transaction/file card is guaranteed. The list route may show field columns while Explore uses the preview and inspector. Blob availability is conditional on declared manifest metadata and a fetched URL. There is no item-level delete or bulk-export control. **V** cited files above.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `explore-data`. **Combined isolated run:** `explore-data`: **pass**.
-
-**What it verifies:** The fixture emits Spotify records through the real seed connector and the page renders them.
-
-**Reaches:** The Explore page renders and contains the seeded “Radiohead” record.
-
-**Stops at:** This journey does not open a record inspector or prove search filters, field projection, or every stream.
-
-**Run one journey:**
+- [`explore-data`](../../../../e2e/journeys/explore-data.journey.ts): Find one record among my data and open it
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: explore-data"
+node e2e/verify-journeys.mjs --only explore-data
 ```
 
-**Evidence:** `evidence/explore-data/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-The data are fictional seed records. The capture verifies a populated Explore view, not a live provider account.
+**Not checked:** Filters by source and time, and long lists.

@@ -19,24 +19,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** raw connection id is required to delete; deleting does not revoke app grants or their copies; “Revoke” may sound like provider permission revocation although it is DataConnect’s source lifecycle action.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `sources-list-and-detail`, `pause-and-resume-source`. **Combined isolated run:** `sources-list-and-detail`: **pass**, `pause-and-resume-source`: **pass**.
-
-**What it verifies:** The pause/resume journey exercises the reversible source-level pause action; the list journey opens the full detail page.
-
-**Reaches:** The capture opens the Spotify detail page, pauses it, observes “This source is paused”, then resumes it and observes “Collection resumed”.
-
-**Stops at:** It does not rename, stage configuration changes, reset, revoke, or delete the connection.
-
-**Run one journey:**
+- [`pause-and-resume-source`](../../../../e2e/journeys/pause-and-resume-source.journey.ts): Choose how often a data source syncs, pause it, and let it go on
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: sources-list-and-detail"
+node e2e/verify-journeys.mjs --only pause-and-resume-source
 ```
 
-**Evidence:** `evidence/sources-list-and-detail/<run-id>/`, `evidence/pause-and-resume-source/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-The destructive actions need deliberate confirmation controls and are not included in this journey. Pause/resume restores the seed source before the harness exits.
+**Not checked:** Renaming, removing access and deleting.

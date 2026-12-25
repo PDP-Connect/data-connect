@@ -1,0 +1,18 @@
+Break: Opened at the wrong address, Troubleshooting says that all is well.
+Journey: product-health
+Claim: wrong-address
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/deployment/plain-checks.ts b/apps/console/src/app/(console)/deployment/plain-checks.ts
+index 296702774a..51271b7c28 100644
+--- a/apps/console/src/app/(console)/deployment/plain-checks.ts
++++ b/apps/console/src/app/(console)/deployment/plain-checks.ts
+@@ -140,7 +140,7 @@ export function plainServerChecks(
+   const mismatch =
+     address &&
+     expected &&
+-    address.replace(/\/$/, "") !== expected.replace(/\/$/, "")
++    !URL.canParse(address)
+   const warm = inputs.embeddingWarmStatus
+   const searchOff =
+     !inputs.embeddingBackendConfigured ||

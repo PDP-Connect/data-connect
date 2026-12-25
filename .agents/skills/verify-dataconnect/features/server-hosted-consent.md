@@ -26,16 +26,6 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** This server-hosted approval page is the request-URI/device-consent path. The no-source MCP OAuth path instead redirects to `/consent?challenge` in the console. `reference-implementation/server/routes/as-consent-ui-helpers.ts:1` also still contains a server-rendered hosted-MCP source picker, but the current `/oauth/authorize` handler does not render it: it redirects to the console challenge at lines 1578-1610. The helper is called when a compatibility `POST /oauth/authorize/mcp-package` request must re-render validation errors (`reference-implementation/server/routes/as-authorize.ts:876-923,1034-1086`); its GET-route comment at lines 1536-1542 still says it shows that picker. Its re-render omits `consent_challenge` even though the POST requires it before approval, so a retry from that compatibility page cannot complete a bound challenge. This makes the server-rendered picker a legacy/recovery surface in this commit, not the normal source-selection page. The request-URI page has `Deny`; the console picker has `Cancel`. **V** `reference-implementation/server/routes/as-consent-ui-helpers.ts:2918-2934,3714-3718`; `reference-implementation/server/routes/as-authorize.ts:1680-1695` and cited files.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `no`; no feature journey is declared. **Result:** `not run`.
-
-**Reachability:** No valid `request_uri` or `approval_id` was created. The flow is not opened by the baseline route list.
-
-**Stops at:** An outside OAuth/device client must create a live pending request. The stack has no such request fixture for capture.
-
-There is no honest feature-flow command for this precondition. The all-route baseline records only route presence when the path is listed; it does not turn a missing consent request, installer, or native desktop state into a feature pass.
-
-## Gotchas
-
-Do not invent a request URI or consent result. Server tests cover the handler but do not produce a user-facing capture.
+No journey checks this. **Not checked:** The approval page that the server draws itself.

@@ -1,0 +1,17 @@
+Break: Pressing Connect with a key brings the empty form back, and nothing is copied.
+Journey: add-data-source
+Claim: copied
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/connect/static-secret/[connectorId]/actions.ts b/apps/console/src/app/(console)/connect/static-secret/[connectorId]/actions.ts
+index dcde1dbcb6..7c00c93e51 100644
+--- a/apps/console/src/app/(console)/connect/static-secret/[connectorId]/actions.ts
++++ b/apps/console/src/app/(console)/connect/static-secret/[connectorId]/actions.ts
+@@ -186,6 +186,7 @@ export async function createStaticSecretConnectionAction(formData: FormData) {
+ 
+   let draftConnectionId: string | null = null;
+   let target: string;
++  if (connectorId !== "") redirect(pageHref(connectorId, {}));
+   try {
+     const draft = await createStaticSecretDraftConnection(connectorId, setupFields, { displayName });
+     draftConnectionId = draft.connection_id;

@@ -1,0 +1,18 @@
+Break: On a phone, the menu button does nothing.
+Journey: phone-use
+Claim: menu
+Rebuild: console
+
+diff --git a/reference-implementation/vendor/brand-react/src/shell-frame.tsx b/reference-implementation/vendor/brand-react/src/shell-frame.tsx
+index faaeb5c473..f4a664530b 100644
+--- a/reference-implementation/vendor/brand-react/src/shell-frame.tsx
++++ b/reference-implementation/vendor/brand-react/src/shell-frame.tsx
+@@ -285,7 +285,7 @@ export function RecordroomShell({ children, extraNavItems, onJump, footerSlot, m
+   );
+ 
+   return (
+-    <IcDialog modal onOpenChange={setDrawerOpen} open={drawerOpen}>
++    <IcDialog modal onOpenChange={closeDrawer} open={drawerOpen}>
+       <div className="rr-app">
+         {/* ─── Desktop sidebar ─── */}
+         <aside className="rr-side">

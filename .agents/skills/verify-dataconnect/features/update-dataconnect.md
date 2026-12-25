@@ -18,23 +18,9 @@ Release pipeline gates automatic desktop releases on successful client and refer
 
 **Rough edges:** no app update notification or in-app “Check for updates” despite historical update plans/docs; self-host upgrades require operator knowledge; separate console/server versions can drift in manual split installs.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `settings`. **Combined isolated run:** `settings`: **pass**.
-
-**What it verifies:** The capture reaches the installed-version information.
-
-**Reaches:** The Settings page shows the current About version and build.
-
-**Stops at:** It does not check a release, download an installer, replace a server image, or update a desktop app.
-
-**Run one journey:**
-
-```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: settings"
-```
-
-**Evidence:** `evidence/settings/<run-id>/` contains desktop and phone screenshots plus visible text.
+No journey checks this. **Not checked:** Updating.
 
 ## Gotchas
 

@@ -18,24 +18,6 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** tray items are native menu strings outside the React console, so redesigning console components does not change them. “Show logs” launches the file in the operating system; the app does not provide an in-app log viewer.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `settings`. **Combined isolated run:** `settings`: **pass**.
-
-**What it verifies:** The capture reaches the web-rendered desktop-settings section.
-
-**Reaches:** Settings shows Desktop startup controls, including “Launch at login”, “Start minimized”, and “Keep running when the window is closed”.
-
-**Stops at:** The page says “Checking…” while it reads; it does not launch Tauri, create a tray, close a window, or test autostart.
-
-**Run one journey:**
-
-```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: settings"
-```
-
-**Evidence:** `evidence/settings/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-The native lifecycle and tray are not available in this browser harness. A Settings screenshot is only the web-side control surface.
+No journey checks this. **Not checked:** Starting with the computer, and running with the window closed.

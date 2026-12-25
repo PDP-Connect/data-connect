@@ -87,3 +87,5 @@ reports/mutation/
 # Playwright e2e run output
 e2e/test-results/
 e2e/playwright-report/
+# Answers and private copies of e2e/verify-journeys.mjs
+.verify-journeys/

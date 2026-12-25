@@ -20,23 +20,9 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** product errors do not consistently distinguish missing DB, busy port, full disk, and no network in a user page; the actionable evidence is often an OS/provider log. Do not invent exact wording for failures produced by the OS, Docker, Fly, Railway, or database driver.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `product-health`. **Combined isolated run:** `product-health`: **pass**.
-
-**What it verifies:** The capture reaches the checks an operator would inspect first.
-
-**Reaches:** The `/deployment` readiness page renders.
-
-**Stops at:** No broken server, database, port conflict, disk floor, or remote-access outage is intentionally induced.
-
-**Run one journey:**
-
-```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: product-health"
-```
-
-**Evidence:** `evidence/product-health/<run-id>/` contains desktop and phone screenshots plus visible text.
+No journey checks this. **Not checked:** A broken server, database, port or disk.
 
 ## Gotchas
 

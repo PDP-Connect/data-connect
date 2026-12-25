@@ -1,0 +1,17 @@
+Break: You pause a data source, and it goes on syncing.
+Journey: pause-and-resume-source
+Claim: paused
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/schedules/actions.ts b/apps/console/src/app/(console)/schedules/actions.ts
+index eaab82c072..56920c5841 100644
+--- a/apps/console/src/app/(console)/schedules/actions.ts
++++ b/apps/console/src/app/(console)/schedules/actions.ts
+@@ -43,7 +43,6 @@ export async function pauseScheduleAction(
+   connectionId?: string | null
+ ): Promise<ScheduleActionResult> {
+   try {
+-    await (connectionId ? pauseConnectionSchedule(connectionId) : pauseConnectorSchedule(connectorId));
+     revalidatePath("/schedules");
+     revalidatePath("/data-sources");
+     return { ok: true };

@@ -23,24 +23,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** (1) full offered names are instance/runtime dependent, not a fixed catalog in this branch; (2) package lock names and card display names can differ (ChatGPT and GitHub each have two artifacts); (3) connection methods and “what will be collected” are manifest-driven, so the branch alone cannot provide a single literal list of field labels/scopes for every live instance; (4) installable packages can be listed before account setup exists; (5) some entries are visible but dead-end without instance operator changes or a runbook. Locations above.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `add-data-source`. **Combined isolated run:** `add-data-source`: **fail**.
-
-**What it verifies:** The first ready check times out because the isolated catalog request is refused when it tries to fetch `ghcr.io/pdp-connect/connector-catalog:latest`.
-
-**Reaches:** The journey reaches `/sources/add`; the Add source catalog stays at “Loading Sources…” and never reaches the Spotify setup card.
-
-**Stops at:** The baseline captures the stuck catalog route at desktop and phone widths. The journey trace records the failed readiness check. Do not claim that adding or connecting a source passed.
-
-**Run one journey:**
+- [`add-data-source`](../../../../e2e/journeys/add-data-source.journey.ts): Add GitHub, see my records, and find it again later
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: add-data-source"
+node e2e/verify-journeys.mjs --only add-data-source
 ```
 
-**Evidence:** `evidence/add-data-source/<run-id>/` contains desktop and phone screenshots plus visible text. The failed Add source readiness assertion is also recorded in the Playwright trace.
-
-## Gotchas
-
-The seed fixture can create records, but its provider catalog is separate from the source manifests. Offline GHCR access is intentionally blocked by this harness.
+**Not checked:** Sources that sign in through a browser window, file imports, and an unsigned or broken package.

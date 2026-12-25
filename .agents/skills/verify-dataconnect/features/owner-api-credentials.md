@@ -27,24 +27,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** The UI uses “Owner tokens”, “Owner credentials”, and “Manual/debug bearer”, not “API token”. The page says full REST `/v1/*` access, but token expiration is only visible after there are multiple active tokens; it is not a field on the initial issuance result. The raw device `user_code` is stored in flow memory and shown in the protocol transcript, not a user-entered approval step for the composite one-click action. Per-token metadata lives in the auth server; the secret bearer is not recoverable. **V** cited code.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `owner-api-credentials`. **Combined isolated run:** `owner-api-credentials`: **pass**.
-
-**What it verifies:** The capture opens the signed-in owner token page.
-
-**Reaches:** The `/deployment/tokens` page renders with “Owner tokens”.
-
-**Stops at:** It does not issue, copy, revoke, or use an owner bearer.
-
-**Run one journey:**
+- [`owner-api-credentials`](../../../../e2e/journeys/owner-api-credentials.journey.ts): Make a key for my script, use it, and take it back
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: owner-api-credentials"
+node e2e/verify-journeys.mjs --only owner-api-credentials
 ```
 
-**Evidence:** `evidence/owner-api-credentials/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-Owner bearer creation is separate from normal scoped MCP authorization. No credential is emitted by this journey.
+**Not checked:** Keys with less than full access.

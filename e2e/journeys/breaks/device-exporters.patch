@@ -1,0 +1,18 @@
+Break: The setup code on the page is refused by the other computer.
+Journey: device-exporters
+Claim: accepted
+Rebuild: no
+
+diff --git a/reference-implementation/server/routes/ref-device-exporters.ts b/reference-implementation/server/routes/ref-device-exporters.ts
+index e84ffeea8a..9568ba53ce 100644
+--- a/reference-implementation/server/routes/ref-device-exporters.ts
++++ b/reference-implementation/server/routes/ref-device-exporters.ts
+@@ -2086,7 +2086,7 @@ export function mountRefDeviceExporterEnrollmentCodes(app: AppLike, ctx: MountRe
+         const enrollmentCode = ctx.generateReferenceSecret("lde", 18);
+         const expiresAt = new Date(now.getTime() + expiresInSeconds * 1000).toISOString();
+         await ctx.deviceExporterStore.createEnrollmentCode({
+-          codeHash: ctx.hashDeviceSecret(enrollmentCode),
++          codeHash: ctx.hashDeviceSecret(ctx.generateReferenceSecret("lde", 18)),
+           collectionScope: ownerDeclaredScope,
+           connectorId,
+           createdAt: now.toISOString(),

@@ -68,24 +68,10 @@ Sentences for specific codes: “Set a password first so only you can sign in.�
 - Way names, step words and facts are library text, so a redesign cannot read them from the console source. Read a live `/ways` or `/state` answer.
 - The lists of ways and absent ways differ by host system and capabilities. `/ways` also returns `absent` rows (why a way is not offered), which the page does not draw. [V] [view:29; setting:535-554]
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `settings`. **Combined isolated run:** `settings`: **pass**.
-
-**What it verifies:** The capture opens the Settings list.
-
-**Reaches:** `/settings`, with the heading “Settings”. The journey has one step: open `/settings`, wait for “Settings”. It does not open `/settings/remote-access`, so the Remote access page and its statuses are not captured. [V] [e2e/journeys/settings.json:1-15]
-
-**Stops at:** The Settings list. For the Remote access page itself, drive `/settings/remote-access` in a browser, or run the behaviour tests. No public tunnel, external DNS, public address, or second device is available offline.
-
-**Run one journey:**
-
-```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: settings"
-```
-
-**Evidence:** `evidence/settings/<run-id>/` contains desktop and phone screenshots plus visible text.
+No journey checks this. **Not checked:** A tunnel, a public address and a second device: the check has no internet.
 
 ## Gotchas
 
-This is a local loopback harness. It cannot prove access from outside the test namespace. The page's tests are `remote-access-setting.behavior.test.ts` (flows and exact copy), `remote-access-view.test.ts`, `remote-access-values.test.ts` and the fixture `remote-access-snapshots.fixture.ts`, all in `apps/console/src/app/(console)/settings/`. The way names and step words in a real run come from the library, so compare against the live answer, not against a copied list.
+The page's tests are `remote-access-setting.behavior.test.ts` (flows and exact copy), `remote-access-view.test.ts`, `remote-access-values.test.ts` and the fixture `remote-access-snapshots.fixture.ts`, all in `apps/console/src/app/(console)/settings/`. The way names and step words in a real run come from the library, so compare against the live answer, not against a copied list.

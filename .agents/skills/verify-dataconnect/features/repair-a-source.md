@@ -19,24 +19,13 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** (1) provider-specific error words/remedies vary; (2) some required action summaries include raw kind/axis names; (3) a missing connector package is repaired in Add source rather than on the source detail; (4) provider permission and DataConnect’s “Revoke” mean different things; (5) stale site shape is visible only if connector/runtime reports it.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `source-health-and-freshness`, `source-run-actions`. **Combined isolated run:** `source-health-and-freshness`: **pass**, `source-run-actions`: **pass**.
-
-**What it verifies:** The capture sees a seeded source and a successful manual-run request.
-
-**Reaches:** The source health journey opens Syncs and the run-actions journey starts a seeded sync, showing “Sync started.”
-
-**Stops at:** It does not produce expired credentials, provider permission loss, stale connector artifacts, or a “Sign in again” interaction.
-
-**Run one journey:**
+- [`provider-verification`](../../../../e2e/journeys/provider-verification.journey.ts): Learn that my key stopped working, and give a new one
+- [`live-browser`](../../../../e2e/journeys/live-browser.journey.ts): Type the security code a data source asks for, so its sync can finish
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: source-health-and-freshness"
+node e2e/verify-journeys.mjs --only provider-verification --only live-browser
 ```
 
-**Evidence:** `evidence/source-health-and-freshness/<run-id>/`, `evidence/source-run-actions/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-A successful seed source cannot stand in for the owner-repair state. Use the deterministic interaction test as evidence for the model only.
+**Not checked:** Signing in again through a browser window, and a new key for a source other than GitHub.

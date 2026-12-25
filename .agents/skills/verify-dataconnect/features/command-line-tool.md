@@ -19,24 +19,6 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** canonical copy uses `pdpp ...`, which fails if global CLI is absent; tests require parallel `npx` copy. Docs are not a complete in-product command catalog. `@pdpp/local-collector` README on this branch contains a stale warning that versions `1.3.0–1.5.4` are unrunnable and no fix exists yet; this is a docs snapshot, not a current registry check. [packages/local-collector/README.md:64-85]
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `connect-an-mcp-client`. **Combined isolated run:** `connect-an-mcp-client`: **pass**.
-
-**What it verifies:** The capture reaches the product instructions that contain command examples.
-
-**Reaches:** The `/connect` page renders with its “Connect apps” heading and the client setup instructions.
-
-**Stops at:** It does not launch a separate CLI process or verify a client command against the isolated server.
-
-**Run one journey:**
-
-```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: connect-an-mcp-client"
-```
-
-**Evidence:** `evidence/connect-an-mcp-client/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-The CLI has its own command tests. This browser journey verifies the page copy and route only.
+No journey checks this. **Not checked:** The command-line program.

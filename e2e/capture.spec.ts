@@ -1,9 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { expect, test, type Page } from "@playwright/test"
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises"
+import { test, type Page } from "@playwright/test"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { randomBytes } from "node:crypto"
 import { fileURLToPath } from "node:url"
 import {
   doctor,
@@ -12,260 +11,12 @@ import {
   BASE_URL,
 } from "./capture-support.ts"
 
-type Action =
-  | {
-      type: "click"
-      role: "button" | "link" | "switch"
-      name: string
-      withinTestId?: string
-      /** For a switch: the state the saved setting must reach. */
-      expectChecked?: boolean
-    }
-  | { type: "select"; label: string; option?: string; index?: number }
-
-interface JourneyStep {
-  id: string
-  open?: string
-  desktopAction?: Action
-  desktopActions?: Action[]
-  phoneAction?: Action
-  readyText: string
-  desktopReadyHeading?: string
-  phoneReadyHeading?: string
-  readyPathIncludes?: string
-  phonePathIncludes?: string
-  openDetails?: boolean
-  assertText?: string
-  minMainListItems?: number
-}
-
-interface Journey {
-  id: string
-  name: string
-  seed?: string[]
-  steps: JourneyStep[]
-}
-
-const journeyDir = fileURLToPath(new URL("./journeys/", import.meta.url))
 const harnessRoot = process.env.E2E_HARNESS_ROOT
 if (!harnessRoot)
   throw new Error("E2E_HARNESS_ROOT is missing; use e2e/harness.mjs")
 const evidenceRoot = join(dirname(dirname(harnessRoot)), "evidence")
 const desktop = { width: 1440, height: 1000 }
 const phone = { width: 390, height: 844 }
-
-async function readJourneys(): Promise<Journey[]> {
-  const files = (await readdir(journeyDir))
-    .filter(file => file.endsWith(".json"))
-    .sort()
-  return Promise.all(
-    files.map(
-      async file =>
-        JSON.parse(await readFile(join(journeyDir, file), "utf8")) as Journey
-    )
-  )
-}
-
-async function applyAction(page: Page, action?: Action): Promise<void> {
-  if (!action) return
-  if (action.type === "click") {
-    const scope = action.withinTestId
-      ? page.getByTestId(action.withinTestId)
-      : page
-    const target = scope.getByRole(action.role, { name: action.name }).first()
-    await target.click()
-    if (action.expectChecked !== undefined)
-      await expect(target).toBeChecked({ checked: action.expectChecked })
-    return
-  }
-  if (action.type === "select") {
-    await page.getByRole("combobox", { name: action.label }).click()
-    const options = page.getByRole("option")
-    await (action.option
-      ? page.getByRole("option", { name: action.option, exact: true })
-      : options.nth(action.index ?? 0)
-    ).click()
-    return
-  }
-  throw new Error(`Unsupported journey action: ${JSON.stringify(action)}`)
-}
-
-async function waitUntilReady(
-  page: Page,
-  text: string,
-  heading?: string
-): Promise<void> {
-  if (heading) {
-    await page
-      .getByRole("heading", { name: heading, exact: true })
-      .first()
-      .waitFor({ state: "visible", timeout: 15_000 })
-    return
-  }
-  await page
-    .getByText(text, { exact: false })
-    .first()
-    .waitFor({ state: "visible", timeout: 15_000 })
-}
-
-async function saveViewport(
-  page: Page,
-  stepId: string,
-  label: string,
-  size: typeof desktop,
-  target: string
-): Promise<string> {
-  await page.setViewportSize(size)
-  await page.screenshot({
-    path: join(target, `${stepId}--${label}.png`),
-    fullPage: true,
-  })
-  const visibleText = (await page.locator("body").innerText()).trim()
-  return `## ${stepId} · ${label} (${size.width}×${size.height})\nURL: ${page.url()}\n\n${visibleText}`
-}
-
-async function captureJourney(page: Page, journey: Journey): Promise<void> {
-  await doctor(page)
-  for (const connector of journey.seed ?? [])
-    await seedConnector(page, connector)
-  const runId = `${new Date()
-    .toISOString()
-    .replace(/[-:.]/g, "")
-    .replace(/\d{3}Z$/, "Z")}-${randomBytes(3).toString("hex")}`
-  const target = join(evidenceRoot, journey.id, runId)
-  await mkdir(target, { recursive: true, mode: 0o700 })
-  console.log(`[capture] evidence: ${target}`)
-  const transcript: string[] = [
-    `Journey: ${journey.name}`,
-    `Evidence: ${target}`,
-    `Captured: ${new Date().toISOString()}`,
-    "Visible text is taken from the rendered page body in DOM reading order.",
-  ]
-
-  for (const step of journey.steps) {
-    await page.setViewportSize(desktop)
-    if (step.open)
-      await page.goto(
-        `${BASE_URL}${await resolveJourneyPath(page, step.open)}`,
-        {
-          waitUntil: "domcontentloaded",
-        }
-      )
-    await applyAction(page, step.desktopAction)
-    for (const action of step.desktopActions ?? [])
-      await applyAction(page, action)
-    if (step.openDetails)
-      await page.locator("details > summary").first().click()
-    await waitUntilReady(page, step.readyText, step.desktopReadyHeading)
-    if (step.readyPathIncludes)
-      expect(page.url(), `${step.id} must reach its setup route`).toContain(
-        step.readyPathIncludes
-      )
-    const desktopText = await saveViewport(
-      page,
-      step.id,
-      "desktop",
-      desktop,
-      target
-    )
-
-    await page.setViewportSize(phone)
-    if (step.open)
-      await page.goto(
-        `${BASE_URL}${await resolveJourneyPath(page, step.open)}`,
-        {
-          waitUntil: "domcontentloaded",
-        }
-      )
-    await applyAction(page, step.phoneAction)
-    if (step.openDetails)
-      await page.locator("details > summary").first().click()
-    await waitUntilReady(page, step.readyText, step.phoneReadyHeading)
-    if (step.phonePathIncludes)
-      expect(
-        page.url(),
-        `${step.id} must navigate to its detail route`
-      ).toContain(step.phonePathIncludes)
-    const phoneText = await saveViewport(page, step.id, "phone", phone, target)
-    transcript.push(desktopText, phoneText)
-    await writeFile(
-      join(target, "visible-text.txt"),
-      `${transcript.join("\n\n---\n\n")}\n`,
-      { mode: 0o600 }
-    )
-
-    if (step.minMainListItems !== undefined) {
-      const count = await page.locator("main li").count()
-      expect(
-        count,
-        `${step.id} needs at least ${step.minMainListItems} catalog items`
-      ).toBeGreaterThanOrEqual(step.minMainListItems)
-    }
-    if (step.assertText) {
-      const visible = `${desktopText}\n${phoneText}`
-      expect(
-        visible,
-        `${step.id} must show ${JSON.stringify(step.assertText)}`
-      ).toContain(step.assertText)
-    }
-  }
-
-  await writeFile(
-    join(target, "capture.json"),
-    `${JSON.stringify({ journey: journey.id, runId, baseOrigin: new URL(BASE_URL).origin, viewport: { desktop, phone }, files: [...(await readdir(target)), "capture.json"] }, null, 2)}\n`,
-    { mode: 0o600 }
-  )
-}
-
-async function resolveJourneyPath(page: Page, path: string): Promise<string> {
-  const sourceMarker = "/sources/[seed-source:spotify]"
-  const connectionMarker = "[seed-connection:spotify]"
-  const runMarker = "[seed-run:spotify]"
-  if (
-    !path.includes(sourceMarker) &&
-    !path.includes(connectionMarker) &&
-    !path.includes(runMarker)
-  )
-    return path
-  await page.goto(`${BASE_URL}/data-sources`, { waitUntil: "domcontentloaded" })
-  const sourceHref = await page
-    .locator('a[href^="/data-sources/cin_"]')
-    .filter({ hasText: /spotify/i })
-    .first()
-    .getAttribute("href")
-  expect(
-    sourceHref,
-    "seeded Spotify source must have a visible detail link"
-  ).toBeTruthy()
-  let resolved = path.replace(sourceMarker, sourceHref!)
-  const connectionId = sourceHref!.match(/^\/data-sources\/([^/]+)/)?.[1]
-  expect(
-    connectionId,
-    "seeded Spotify source must expose a connection ID"
-  ).toBeTruthy()
-  resolved = resolved.replace(connectionMarker, connectionId!)
-
-  if (path.includes(runMarker)) {
-    // Sync history is where a person opens one past sync.
-    await page.goto(`${BASE_URL}/sync-history`, {
-      waitUntil: "domcontentloaded",
-    })
-    const runHref = await page
-      .locator('a[href^="/sync-history/run_"]')
-      .filter({ hasText: /spotify/i })
-      .first()
-      .getAttribute("href")
-    expect(
-      runHref,
-      "seeded Spotify source must expose a sync detail link"
-    ).toBeTruthy()
-    resolved = resolved.replace(
-      runMarker,
-      runHref!.slice("/sync-history/".length).split("/")[0]
-    )
-  }
-  return resolved
-}
 
 async function captureBaseline(page: Page): Promise<void> {
   const routes = JSON.parse(
@@ -443,11 +194,6 @@ async function captureBaselineRoute(
       { mode: 0o600 }
     )
   }
-}
-
-for (const journey of await readJourneys()) {
-  test(`journey: ${journey.id}`, async ({ page }) =>
-    captureJourney(page, journey))
 }
 
 test("baseline: all console routes", async ({ page }) => {

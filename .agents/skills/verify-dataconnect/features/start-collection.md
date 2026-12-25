@@ -18,24 +18,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** (1) some statuses use “Sync”/“run”/“collection” interchangeably; (2) per-stream detail reports collection facts but has no single-stream run action; (3) manual runs and source schedules are managed on different pages.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `source-run-actions`. **Combined isolated run:** `source-run-actions`: **pass**.
-
-**What it verifies:** The journey reaches the detail page and verifies the successful response copy.
-
-**Reaches:** The seeded source detail page shows “Sync now for Spotify”; clicking it produces “Sync started.”
-
-**Stops at:** It does not test the already-running, missing-package, failure, retry, or cancellation branches.
-
-**Run one journey:**
+- [`source-run-actions`](../../../../e2e/journeys/source-run-actions.journey.ts): Sync now, and get what is new
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: source-run-actions"
+node e2e/verify-journeys.mjs --only source-run-actions
 ```
 
-**Evidence:** `evidence/source-run-actions/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-The run starts against the disposable server. The seeded source is discarded during harness cleanup.
+**Not checked:** A sync that is already running, and cancelling one.

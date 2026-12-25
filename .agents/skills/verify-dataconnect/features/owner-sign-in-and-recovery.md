@@ -23,24 +23,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** `/settings` is not in the main navigation and has no Jump command; a contextual `Developer mode` link appears only when connector cards are hidden. The page shows the pairing control when owner sessions are enabled, but the server mounts pairing routes only when public origin and instance identity are configured. Pairing code expires quickly and then disappears, with only “Create a new code” as recovery. Owner password changes differ by server configuration and may require editing an environment variable and restarting the server. A recovery kit is a secret key backup, not a data backup; the database must be retained separately. The label “Owner tokens” is used for API bearers, while browser/device sessions are a separate list. **V** cited code.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `settings`. **Combined isolated run:** `settings`: **pass**.
-
-**What it verifies:** The capture verifies the web-side configuration sections and their copy.
-
-**Reaches:** Settings displays Owner password, Owner sessions, Attach a desktop app, and Vault recovery code sections.
-
-**Stops at:** It does not change a password, pair Tauri, revoke sessions, export recovery keys, or read a real keyring.
-
-**Run one journey:**
+- [`owner-login-lifecycle`](../../../../e2e/journeys/owner-login-lifecycle.journey.ts): Sign in, stay signed in, and sign out so nobody else gets in
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: settings"
+node e2e/verify-journeys.mjs --only owner-login-lifecycle
 ```
 
-**Evidence:** `evidence/settings/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-These Settings panels are visible in the browser, but native keychain and recovery operations are not exercised.
+**Not checked:** Changing the password, desktop pairing and recovery codes.

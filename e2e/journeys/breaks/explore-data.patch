@@ -1,0 +1,18 @@
+Break: Searching in Explore still shows everything.
+Journey: explore-data
+Claim: search
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/explore/page.tsx b/apps/console/src/app/(console)/explore/page.tsx
+index 8de3b07048..2e5db7b857 100644
+--- a/apps/console/src/app/(console)/explore/page.tsx
++++ b/apps/console/src/app/(console)/explore/page.tsx
+@@ -213,7 +213,7 @@ export default async function RecordsExplorerPage({
+     await verifyDashboardSession();
+     const [{ language, zone: dayZone }, dayOffset] = await Promise.all([readPersonDateSettings(), readPersonOffset()]);
+     const now = requestTime();
+-    const assembled = await assembleExplorerData(params, liveDashboardDataSource, getRsInternalUrl(), date =>
++    const assembled = await assembleExplorerData({ ...params, q: undefined }, liveDashboardDataSource, getRsInternalUrl(), date =>
+       personDate(date, dayZone, language, now));
+     const manifests = await listConnectorManifests();
+     // Each account carries the manifest's own words for its kinds, so every surface names a kind the same way.

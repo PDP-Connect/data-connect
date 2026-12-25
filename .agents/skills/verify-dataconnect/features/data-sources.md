@@ -19,24 +19,13 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** (1) raw run timeline/debug terms require engineering knowledge; (2) timeline pagination means a visible page may omit earlier events; (3) there are several health surfaces and their status vocabulary is not identical (see table); (4) “healthy” is not always the same as verified fresh/current; (5) current health depends on server verdict and missing measurements are explicit but not self-resolving.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `sources-list-and-detail`, `source-health-and-freshness`. **Combined isolated run:** `sources-list-and-detail`: **pass**, `source-health-and-freshness`: **pass**.
-
-**What it verifies:** The list/detail journey seeds Spotify, GitHub, and Reddit and opens the source’s own `/sources/cin_…` page. The health journey sees the seeded run feed.
-
-**Reaches:** The source journey opens the list and full Spotify detail page; the health journey opens the Syncs list.
-
-**Stops at:** The fixtures do not create healthy, stale, failed, owner-attention, or in-progress source evidence. Seeded coverage and freshness remain “not measured”.
-
-**Run one journey:**
+- [`sources-list-and-detail`](../../../../e2e/journeys/sources-list-and-detail.journey.ts): Go from my data sources to one record in one of them
+- [`source-health-and-freshness`](../../../../e2e/journeys/source-health-and-freshness.journey.ts): See that a sync failed, why, and that the next one worked
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: sources-list-and-detail"
+node e2e/verify-journeys.mjs --only sources-list-and-detail --only source-health-and-freshness
 ```
 
-**Evidence:** `evidence/sources-list-and-detail/<run-id>/`, `evidence/source-health-and-freshness/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-A successful seed run does not prove a source is healthy or current. The seeded connector emits no collection coverage receipt.
+**Not checked:** Data that has gone stale, and the remaining states listed in the [map](README.md).

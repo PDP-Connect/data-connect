@@ -21,14 +21,6 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** Source summary counts can be seen beside exact stream totals and Explore loaded counts with no universal shared denominator. Overview’s “healthy and need no action” count may be wrong under the known subtraction defect. A separate dataset-summary endpoint can be rebuilt from `/deployment`, so summary freshness can diverge from other live reads. **V** cited files above.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** no journey of its own. The `home-page` journey opens the same page on a seeded account.
-
-```sh
-pnpm --dir e2e run test:e2e capture.spec.ts -g "journey: home-page"
-```
-
-## Gotchas
-
-A record count does not establish complete collection. The seed source has records but no measured coverage or freshness.
+No journey checks this. **Not checked:** The numbers themselves.

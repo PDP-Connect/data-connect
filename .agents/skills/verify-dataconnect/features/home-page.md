@@ -21,24 +21,14 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** The health “healthy/no action” number has the known subtraction defect described in Counts. Recent audit is a sample. Bearer rows say “reads everything” even though only owner-level REST APIs are intended and `/mcp` rejects them; destination page clarifies. **V** cited files.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `home-page`. **Combined isolated run:** `home-page`: **pass**.
-
-**What it verifies:** The capture sees a real page with seeded source data and its current advisory state.
-
-**Reaches:** The signed-in Overview route renders after the seed connector runs and displays “One or more sources are not healthy.”
-
-**Stops at:** It does not exercise every card, navigation affordance, or health branch. The title’s CSS rendering uses uppercase lettering.
-
-**Run one journey:**
+- [`home-page`](../../../../e2e/journeys/home-page.journey.ts): See what is new in my data today, now and later
+- [`provider-verification`](../../../../e2e/journeys/provider-verification.journey.ts): Learn that my key stopped working, and give a new one
+- [`live-browser`](../../../../e2e/journeys/live-browser.journey.ts): Type the security code a data source asks for, so its sync can finish
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: home-page"
+node e2e/verify-journeys.mjs --only home-page --only provider-verification --only live-browser
 ```
 
-**Evidence:** `evidence/home-page/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-The seeded sources lack measured coverage and freshness, so the Overview reports attention. That is not a provider failure.
+**Not checked:** An account with no data, and the setup guide.
