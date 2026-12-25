@@ -32,7 +32,7 @@ import { lastSuccessfulSync, sourceLastSyncAge } from "../../lib/schedule-words.
 import { type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
 import { joinHuman } from "../../lib/join-human.ts";
 import { needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
-import { HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeNotSyncedSinceLine, homeSourcesSummary, homeWaitingLongLine } from "./home-copy.ts";
+import { HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeOldestSyncLine, homeSourcesSummary, homeWaitingLongLine } from "./home-copy.ts";
 import { approvalNeedingSince, isRecentNeed, needingSince } from "./home-recent.ts";
 import { NO_DATA_SOURCES_YET } from "../source-empty-words.ts";
 
@@ -399,7 +399,7 @@ function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Dat
     needKind: kind,
     items: sorted.map((row) => sourceNeedRow(kind, row, now, person)),
     name: needGroupLine(kind, sources.length, groupKnownStopped(sources.map(({ source }) => source))),
-    syncNote: when ? homeNotSyncedSinceLine(when) : null,
+    syncNote: when ? homeOldestSyncLine(when) : null,
   }];
 }
 

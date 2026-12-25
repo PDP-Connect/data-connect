@@ -12,8 +12,9 @@ export const INVITED_ADD_SOURCE_INTRO = "DataConnect keeps a copy of your own da
 
 export const HOME_REVIEW = "Review";
 
-export function homeNotSyncedSinceLine(when: string): string {
-  return `Not synced since ${when}`;
+/** A group's one date. Its sources stopped at different times and some never synced, so it says whose date it is. */
+export function homeOldestSyncLine(when: string): string {
+  return `Oldest last sync: ${when}`;
 }
 
 export function homeMoreNeeds(count: number, language = "en-US"): string {

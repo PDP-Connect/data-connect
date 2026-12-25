@@ -200,7 +200,12 @@
   .explore-page .rr-x-facet-row .rr-x-source-disclosure {
     inline-size: var(--button-regular);
     padding-inline-end: 0;
-    text-align: end;
+  }
+
+  /* The icon is a block, and its drawing stops a quarter short of its own box. */
+  .explore-page .rr-x-source-disclosure__chevron {
+    display: block;
+    margin-inline: auto -0.25em;
   }
 
   .explore-page .rr-x-facet-row:has(.rr-x-source-disclosure) .rr-x-facet-not:not(.is-on) {

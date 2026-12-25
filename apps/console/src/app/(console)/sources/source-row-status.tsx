@@ -24,7 +24,7 @@ function splitStatusWhen(words: string): { head: string; when: string | null } {
 }
 
 /** Keep the row's reason when its last successful sync already has its own slot. */
-function withoutLastSync(words: string): string {
+export function withoutLastSync(words: string): string {
   const cadence = words.match(/^Last synced .+?\. ((?:DataConnect checks|It should sync) .+)$/);
   if (cadence) return cadence[1] ?? words;
   if (/^(?:Last synced|Synced|Imported) /u.test(words)) return "";

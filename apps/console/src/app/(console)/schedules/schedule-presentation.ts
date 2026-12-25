@@ -79,12 +79,12 @@ export function scheduledSources(summaries: readonly RefConnectorSummary[]): Ref
 }
 
 const dataSources = (count: number) => `${count} data ${countForm(count, { one: "source", other: "sources" })}`;
-/** How many sources run on their own: a paused one does not, whatever its schedule says. */
+/** How many sources have a schedule that is on. One that cannot sync still has it, so the line never says they sync. */
 export function syncingOnSchedule(summaries: readonly RefConnectorSummary[]): number {
   return summaries.filter((source) => source.source_kind !== "local_device" && source.status !== "paused" && source.status !== "revoked" && source.schedule?.enabled).length;
 }
 export function scheduleSummaryLine(total: number, scheduled: number, partial: boolean): string {
   // All of them on a schedule is one count, not the same count twice.
-  if (!partial && total > 0 && scheduled === total) return `${dataSources(total)}, ${countForm(total, { one: "syncing", other: "all syncing" })} on a schedule.`;
-  return `${dataSources(total)} · ${scheduled} syncing on a schedule${partial ? " on this page" : ""}.`;
+  if (!partial && total > 0 && scheduled === total) return `${dataSources(total)}, ${countForm(total, { one: "on", other: "all on" })} a schedule.`;
+  return `${dataSources(total)} · ${scheduled} on a schedule${partial ? " on this page" : ""}.`;
 }

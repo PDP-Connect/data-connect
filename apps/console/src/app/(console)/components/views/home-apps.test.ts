@@ -131,7 +131,7 @@ test("a grouped action row puts the oldest age below its source names", () => {
       href: `/sources/${name.toLowerCase()}`, iconId: name, id: name, kind: "source", name, syncNote: null,
     })),
     id: "group:install", kind: "group", needKind: "install",
-    name: "2 data sources need a repair.", syncNote: "Not synced since 100 days ago",
+    name: "2 data sources need a repair.", syncNote: "Oldest last sync: 100 days ago",
   }];
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
   const { document } = new JSDOM(html).window;
@@ -141,7 +141,7 @@ test("a grouped action row puts the oldest age below its source names", () => {
     ["Photos", "/sources/photos"],
   ]);
   assert.equal(names?.lastElementChild?.className, "rr-g-need-note");
-  assert.equal(names?.lastElementChild?.textContent, "Not synced since 100 days ago");
+  assert.equal(names?.lastElementChild?.textContent, "Oldest last sync: 100 days ago");
 });
 
 test("only the first row in Needs you has a filled button", () => {

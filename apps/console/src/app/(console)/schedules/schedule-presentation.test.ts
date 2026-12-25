@@ -15,7 +15,7 @@ test("an archived entry has no schedule: Schedules neither lists nor counts it",
   const archived = { ...other!, source_visibility: "archived" as const, status: "paused" as const };
   const listed = scheduledSources([live!, archived]);
   assert.deepEqual(listed.map((source) => source.connection_id), [live!.connection_id]);
-  assert.equal(scheduleSummaryLine(listed.length, 0, false), "1 data source · 0 syncing on a schedule.");
+  assert.equal(scheduleSummaryLine(listed.length, 0, false), "1 data source · 0 on a schedule.");
 });
 test("paused prints one sentence; local devices have no schedule choice", () => {
   const rows = buildSchedulePractice("mixed")!;
@@ -94,11 +94,11 @@ test("choice labels use dots, not nested brackets", () => {
 
 test("the summary line counts with the right plurals and says 'on a schedule'", async () => {
   const { scheduleSummaryLine } = await import("./schedule-presentation.ts");
-  assert.equal(scheduleSummaryLine(1, 1, false), "1 data source, syncing on a schedule.");
-  assert.equal(scheduleSummaryLine(34, 34, false), "34 data sources, all syncing on a schedule.");
-  assert.equal(scheduleSummaryLine(2, 2, true), "2 data sources · 2 syncing on a schedule on this page.");
-  assert.equal(scheduleSummaryLine(6, 2, false), "6 data sources · 2 syncing on a schedule.");
-  assert.equal(scheduleSummaryLine(3, 0, true), "3 data sources · 0 syncing on a schedule on this page.");
+  assert.equal(scheduleSummaryLine(1, 1, false), "1 data source, on a schedule.");
+  assert.equal(scheduleSummaryLine(34, 34, false), "34 data sources, all on a schedule.");
+  assert.equal(scheduleSummaryLine(2, 2, true), "2 data sources · 2 on a schedule on this page.");
+  assert.equal(scheduleSummaryLine(6, 2, false), "6 data sources · 2 on a schedule.");
+  assert.equal(scheduleSummaryLine(3, 0, true), "3 data sources · 0 on a schedule on this page.");
 });
 
 test("an overdue source waiting for browser sign-in does not promise a sync", () => {

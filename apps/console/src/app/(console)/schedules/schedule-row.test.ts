@@ -208,7 +208,7 @@ test("schedule rows use the shared source status and identify the same data sour
   const src = await readFile(ROW_FILE, "utf8");
   // DIRECTION.md, One status, from one place: never write a page-local classifier.
   // Keep the shared classifier and the person's language/zone for any date its words name.
-  assert.match(src, /sourceStatusWords\(confirmedOff \? \{ \.\.\.summary, schedule: null \} : summary, \{ \.\.\.dates, now: new Date\(\) \}\)/);
+  assert.match(src, /sourceAnswer\(confirmedOff \? \{ \.\.\.summary, schedule: null \} : summary, \{ \.\.\.dates, now: new Date\(\) \}\)/);
   assert.match(src, /data-source-id=\{summary\.connection_id\} data-status-row=\{sourceStatus\.row\}/);
   assert.match(src, /<SourceStatusText status=\{sourceStatus\} \/>/);
 });
@@ -478,4 +478,19 @@ test("a row says when its source last synced; a paused row and a never-synced on
   assert.match((await plainRow(makeSummary({ ...synced, schedule: makeSchedule() }))).body.textContent ?? "", /Last synced 3 days ago/);
   assert.doesNotMatch((await plainRow(makeSummary({ ...synced, status: "paused", schedule: makeSchedule() }))).body.textContent ?? "", /Last synced/);
   assert.doesNotMatch((await plainRow(makeSummary({ source_kind: "account", schedule: makeSchedule() }))).body.textContent ?? "", /Last synced/);
+});
+
+test("a source that cannot sync gives its reason above its last sync, and a device row keeps its own date", async () => {
+  const at = new Date(Date.now() - 3 * 86_400_000).toISOString();
+  const last_successful_run = { last_at: at } as never;
+  const broken = (await plainRow(makeSummary({
+    connector_implementation: { state: "not_published" } as never, last_successful_run, schedule: makeSchedule(), source_kind: "account" as never,
+  }))).body;
+  assert.match(broken.textContent ?? "", /can’t sync in this version of DataConnect yet\..*Last synced 3 days ago/);
+  assert.equal(broken.querySelector(".rr-g-need-note")?.textContent, "Last synced 3 days ago");
+  const device = (await plainRow(makeSummary({
+    local_device_progress: { last_heartbeat_at: at, last_heartbeat_status: "healthy", last_ingest_at: at, records_pending: 0, source_count: 1 } as never,
+    schedule: null, source_kind: "local_device" as never,
+  }))).body.textContent ?? "";
+  assert.match(device, /Syncs when .* sends records · Last synced 3 days ago/);
 });

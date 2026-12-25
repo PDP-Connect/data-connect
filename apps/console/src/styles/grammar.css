@@ -1467,13 +1467,16 @@ button.rr-g-chip:focus-visible {
   padding-top: calc(var(--gap-stack) - var(--gap-tight));
 }
 .rr-g-need-row > .rr-g-need-more { flex: 1 1 100%; }
-/* A row that holds a form (a security code) keeps the box's inset under its buttons, as above its first line. */
+/* A form (a security code) has its own full line under the name, and starts where the name starts. */
+.rr-g-need-row > .rr-g-need-action:has(form) { flex: 1 1 100%; padding-inline-start: calc(var(--row-mark) + var(--row-gap)); }
+/* A row that holds a form keeps the box's inset under its buttons, as above its first line. */
 .rr-g-need-row:has(> .rr-g-need-action form) { padding-bottom: var(--pad-block); }
 @media (max-width: 600px) {
   .rr-g-need-row { padding-bottom: var(--pad-block); }
   .rr-g-need-row[data-menu] { padding-right: 0; }
   .rr-g-need-row > :is(.rr-g-row, .rr-g-need-copy) { flex-basis: 100%; }
   .rr-g-need-row[data-menu] > .rr-g-row { padding-right: var(--need-row-menu-clearance); }
+  .rr-g-need-row > .rr-g-need-action:has(form) { padding-inline-start: 0; }
   .rr-g-need-row > .rr-g-need-action,
   .rr-g-need-row > .rr-g-need-action > button { width: 100%; max-width: none; min-height: var(--button-large); }
 }

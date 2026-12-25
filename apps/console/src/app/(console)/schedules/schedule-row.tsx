@@ -14,7 +14,7 @@ import { SourceStatusText } from "../components/source-status-text.tsx";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import type { RefConnectorSummary, RefSchedule } from "../lib/ref-client.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
-import { MANUAL_SCHEDULE_WORDS, sourceStatusWords } from "../lib/source-status-words.ts";
+import { MANUAL_SCHEDULE_WORDS, sourceAnswer } from "../lib/source-status-words.ts";
 import { activeScheduleRunId, scheduleEnabled, scheduleIntervalSeconds } from "../lib/schedule-evidence.ts";
 import { formatTotalRecordsLabel } from "../lib/total-records-label.ts";
 import { pausedScheduleReason, scheduleChoices, scheduleRefusalReason, scheduleSentence, scheduleStateSentence } from "./schedule-presentation.ts";
@@ -22,6 +22,7 @@ import { formatIntervalWords } from "./schedule-cadence-words.ts";
 import { deleteScheduleAction, pauseSyncingAction, resumeSyncingAction, upsertScheduleAction } from "./actions.ts";
 import { recordsKept } from "@pdpp/display/standing-words";
 import { lastSuccessfulSync, sourceLastSyncAge } from "../lib/schedule-words.ts";
+import { withoutLastSync } from "../sources/source-row-status.tsx";
 import { visibleTimeout } from "./visible-timeout.ts";
 import { SourceCadenceControl } from "../components/source-cadence-control.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
@@ -254,7 +255,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   // ineligible, so the scheduler skips it. Surface the reason instead of
   // implying the row is running.
   const ineligibilityReason = schedule?.ineligibility_reason ?? null;
-  const sourceStatus = sourceStatusWords(confirmedOff ? { ...summary, schedule: null } : summary, { ...dates, now: new Date() });
+  const sourceStatus = sourceAnswer(confirmedOff ? { ...summary, schedule: null } : summary, { ...dates, now: new Date() });
   const frequency = localDevice
     ? "On this device"
     : schedule
@@ -286,15 +287,20 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   const resumesBySigningIn = paused && sourceStatus.action?.kind === "repair_credential";
   // A paused source's menu shows the frequency it goes back to. A schedule that is off is the "Only when you choose" choice.
   const chosenSeconds = schedule && enabled === false ? null : intervalSeconds;
+  // A source that cannot sync or waits for the person keeps its schedule, so the row gives the reason Data sources gives.
+  const stopped = !paused && (sourceStatus.problem || sourceStatus.needsYou) ? withoutLastSync(sourceStatus.words) : "";
+  const lastSync = paused ? null : sourceLastSyncAge(
+    lastSuccessfulSync(summary) ?? (localDevice ? summary.local_device_progress?.last_ingest_at : null), observedAt, dates)?.text;
   const secondLine = () => {
     if (paused && !localDevice) return `Paused. It won’t sync until you resume it. ${recordsKept(dates.language)}`;
     const reason = pausedScheduleReason(summary, deviceName);
-    if (scheduleState) return [scheduleState, reason].filter(Boolean).join(". ");
+    if (scheduleState && !stopped) return [scheduleState, reason].filter(Boolean).join(". ");
     // The cadence menu is the statement of how often it syncs; the line under the name only adds what the menu cannot
     // say (a local device, a policy that stops it). "Only when you choose Sync now" is the menu's own words.
     if (!confirmedOff && (localDevice || schedule?.ineligibility_reason)) return scheduleSentence(summary, observedAt, deviceName);
     return undefined;
   };
+  const scheduleLine = [secondLine(), lastSync].filter(Boolean).join(" · ");
   if (presentation === "plain") return (
     <li className="rr-g-rowitem">
       <Row
@@ -322,7 +328,9 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
         label="schedule"
         mark={connectorIcon !== undefined ? <ConnectorMark connectorId={summary.connector_id} icon={connectorIcon} name={displayName} /> : undefined}
         name={<Link href={recordsHref}>{displayName}</Link>}
-        second={[secondLine(), paused ? null : sourceLastSyncAge(lastSuccessfulSync(summary), observedAt, dates)?.text].filter(Boolean).join(" · ") || undefined}
+        second={stopped
+          ? <>{stopped}{scheduleLine ? <span className="rr-g-need-note">{scheduleLine}</span> : null}</>
+          : scheduleLine || undefined}
       >
         {schedule?.enabled && !paused ? waitRecommendation : null}
         {shownToast ? <div className="rr-g-stack" role="status"><p>{shownToast.text ?? (shownToast.kind === "warning" ? "The schedule changed with a warning." : scheduleRefusalReason(summary, displayName, shownToast.turnsOn === true) ?? "This change could not be saved. Try again.")}</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(shownToast.message)}>Copy details for support</Button></div></div> : null}

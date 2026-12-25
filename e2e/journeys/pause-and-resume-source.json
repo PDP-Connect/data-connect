@@ -13,7 +13,7 @@
         "label": "How often Spotify syncs",
         "index": 0
       },
-      "readyText": "1 syncing on a schedule"
+      "readyText": "1 on a schedule"
     },
     {
       "id": "pause-source",
@@ -44,7 +44,7 @@
         "label": "How often Spotify syncs",
         "option": "Only when you choose Sync now"
       },
-      "readyText": "0 syncing on a schedule"
+      "readyText": "0 on a schedule"
     }
   ]
 }

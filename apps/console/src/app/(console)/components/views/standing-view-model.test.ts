@@ -1484,7 +1484,7 @@ test("Home groups multiple sources with the same action and keeps links to each 
     HREFS.source(sources[1]!.connection_id), HREFS.source(sources[0]!.connection_id),
   ]);
   assert.equal(data.needs[0]?.detail, "Old books and Ava’s messages");
-  assert.equal(data.needs[0]?.syncNote, "Not synced since Sep\u00a01");
+  assert.equal(data.needs[0]?.syncNote, "Oldest last sync: Sep\u00a01");
 });
 
 test("Home caps Sources at five and orders syncing, retrying and last synced", () => {
@@ -1620,7 +1620,7 @@ test("Home keeps device names and the oldest copy date while sync totals are ref
     const group = model(sources);
     assert.ok(group?.kind === "group");
     assert.deepEqual(group.items.map((item) => item.name), ["Travel laptop", "Office computer", "Home computer"]);
-    assert.equal(group.syncNote, "Not synced since Nov 9");
+    assert.equal(group.syncNote, "Oldest last sync: Nov 9");
     assert.equal(group.items[0]?.syncNote, "Last synced Nov 9");
   }
 });

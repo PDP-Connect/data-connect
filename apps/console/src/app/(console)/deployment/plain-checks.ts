@@ -202,7 +202,7 @@ export function plainServerChecks(
               ? "Search by meaning is getting ready. Search by words works."
               : warm?.status === "not_started"
                 ? "Search by meaning has not started yet. Search by words works."
-                : "Search by words works. DataConnect could not check whether it can also find related words.",
+                : "Search by words works. DataConnect could not check search by meaning.",
       ...(searchStatus === "warn" ? { action: "Restart DataConnect." } : {}),
     },
     {
