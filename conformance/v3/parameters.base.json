@@ -5,7 +5,7 @@
   "subject": {
     "id": "data-connect",
     "pins": {
-      "suite": "5db8a4f4c35a2210571ae79f611f0dfc11b599e9",
+      "suite": "1862acfcc8789d6d91f279916e927721e0624a64",
       "product": "3bd3df8b3a76b3e83fe26a4240b705918c3ff652"
     }
   },
@@ -123,7 +123,7 @@
     "connector_id": "{sourceAlias}",
     "connection_id": "{instance}"
   },
-  "approvalArtifactFormat": "reference-approval-review-v1",
+  "approvalArtifactFormat": "versioned-single-review-envelope-v1",
   "authorizationEntry": {
     "flow": "pushed-authorization-request",
     "pkce": true
@@ -146,6 +146,7 @@
   },
   "syncRetention": "unbounded",
   "refusalNotice": "[data-consent-refusal]",
+  "endingNotice": "[data-consent-refusal]",
   "refusalStatusAttribute": "data-http-status",
   "requesterWords": [
     "the app",
