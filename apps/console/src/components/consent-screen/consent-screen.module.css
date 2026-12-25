@@ -729,6 +729,7 @@
 .more { min-height: var(--scale-44); font-weight: 500; }
 .technical { padding-bottom: var(--scale-24); }
 .technical p { margin: 0 0 var(--scale-8); }
+.technical > p { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--scale-4); }
 .foot { background: var(--background); border-top: var(--scale-1) solid var(--border); padding-bottom: env(safe-area-inset-bottom); }
 .foot[data-bar="pinned"] { position: sticky; bottom: 0; z-index: var(--z-sticky); }
 .footInner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--scale-12); box-sizing: border-box; width: 100%; max-width: 704px; margin: 0 auto; padding: var(--scale-12) var(--picker-gutter) var(--scale-14); }
@@ -742,7 +743,7 @@
 .picker .keeps a { min-height: 0; }
 .keeps { display: none; font-size: var(--approval-meta-size); line-height: var(--approval-meta-leading); color: var(--muted-foreground); }
 .length { position: relative; display: inline-flex; min-height: var(--scale-44); align-items: center; }
-.lengthDrawn { display: inline-flex; align-items: center; gap: var(--scale-8); box-sizing: border-box; min-height: var(--scale-36); padding: 0 var(--scale-10) 0 var(--scale-12); border: var(--scale-1) solid var(--control-border); border-radius: var(--radius-control); font-weight: 500; white-space: nowrap; }
+.lengthDrawn { display: inline-flex; align-items: center; gap: var(--scale-8); box-sizing: border-box; min-height: var(--scale-44); padding: 0 var(--scale-10) 0 var(--scale-12); border: var(--scale-1) solid var(--control-border); border-radius: var(--radius-control); font-weight: 500; white-space: nowrap; }
 .length[data-bare] .lengthDrawn { min-width: var(--scale-44); justify-content: center; }
 .length > div { position: absolute; inset: 0; }
 .length > div > svg { display: none; }
@@ -752,6 +753,24 @@
 .picker.picker .actions[data-approval-actions] > *,
 .picker.picker .actions[data-approval-actions] > form > button { flex: 0 0 auto; width: auto; }
 .picker .actions :global(.pdpp-btn--lg) { min-height: var(--scale-44); padding-inline: 22px; }
+
+/* approval-page.css dresses the server-drawn pages and this one by the same data attributes. The picker differs in
+   these places, and names itself often enough to win there. */
+.picker.picker.picker .choose { display: block; }
+.picker.picker.picker .pickRow { align-items: center; gap: var(--scale-8); }
+.picker.picker.picker .open { padding: 0 0 0 var(--scale-12); }
+.picker.picker.picker .bulk { gap: var(--scale-16); }
+.picker.picker.picker .bulk > button { min-width: 0; font-size: var(--approval-meta-size); font-weight: 500; }
+.picker.picker.picker .facts > p { padding: 0; border: 0; font-size: var(--approval-meta-size); line-height: var(--approval-meta-leading); }
+.picker.picker.picker .more { min-width: 0; font-size: var(--approval-meta-size); font-weight: 500; }
+.picker.picker.picker .who > p { text-wrap: pretty; }
+/* A turned square reaches past its own box: keep it inside the row, and level with the words beside it. */
+.picker .chevron { margin-inline: 2px; }
+.picker .chevron[data-open="true"] { transform: translateY(-2px) rotate(45deg); }
+/* The page draws its own clear button. */
+.choose input[type="search"]::-webkit-search-cancel-button { display: none; }
+.choose .searchEmpty { padding-top: 0; }
+.keeps a { color: var(--primary); }
 
 /* Who is asking and what happens afterwards stay in view beside the list. */
 @media (min-width: 960px) {
@@ -764,9 +783,11 @@
   .footInner { max-width: 1040px; }
   /* Measured once the scripts run: the two left parts stack and stay, the lower one scrolling by itself if it
      is taller than the window leaves. The --stick-* lengths come from left-column.ts, which decides data-stick. */
-  .pickerGrid[data-stick] .who { grid-row: 2 / span 3; align-self: start; position: sticky; top: var(--stick-top); }
+  /* The last row takes what the left column has over the list, so Technical details stays right under the list. */
+  .pickerGrid[data-stick] { grid-template-rows: auto auto auto auto 1fr; }
+  .pickerGrid[data-stick] .who { grid-row: 2 / -1; align-self: start; position: sticky; top: var(--stick-top); }
   .pickerGrid[data-stick] .after {
-    grid-row: 2 / span 3;
+    grid-row: 2 / -1;
     align-self: start;
     position: sticky;
     margin-top: calc(var(--identity-height) + var(--stick-gap));

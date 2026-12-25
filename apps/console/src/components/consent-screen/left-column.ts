@@ -10,7 +10,7 @@ export const LEFT_COLUMN = {
   /** From the window's top to the first part. */
   top: 28,
   /** Between the two parts. */
-  gap: 16,
+  gap: 28,
   /** Under the lower part, above the foot. */
   below: 12,
   /** The least height the lower part is worth scrolling in. */
