@@ -32,7 +32,7 @@ const source = (id: string, name: string): Source => ({ id, name });
 export const LIFE_AREAS: readonly LifeArea[] = [
   {
     key: "talk",
-    line: "Every conversation, in every app you had it in.",
+    line: "Messages and email, from the apps you had them in.",
     sources: [
       source("imessage", "iMessage"),
       source("whatsapp", "WhatsApp"),
@@ -47,7 +47,7 @@ export const LIFE_AREAS: readonly LifeArea[] = [
   },
   {
     key: "body",
-    line: "Sleep, heart, runs and rides, from every wearable you have owned.",
+    line: "Sleep, heart, runs and rides, from your watch, ring or running app.",
     sources: [
       source("apple_health", "Apple Health"),
       source("oura", "Oura"),
@@ -80,7 +80,7 @@ export const LIFE_AREAS: readonly LifeArea[] = [
   },
   {
     key: "ai",
-    line: "Everything you ever worked out with one AI, readable by the next.",
+    line: "What you worked out with one AI, readable by the next.",
     sources: [
       source("chatgpt", "ChatGPT"),
       source("anthropic", "Claude"),
@@ -188,10 +188,10 @@ export const SAME_SERVICE: Readonly<Record<string, string>> = {
 
 /** Apps that accept a server the person adds themselves (MCP), by who uses them. Their marks are in client-marks.ts. */
 export const CLIENT_GROUPS: readonly { readonly title: string; readonly line: string; readonly apps: readonly string[] }[] = [
-  { apps: ["ChatGPT", "Claude", "Gemini", "Perplexity", "Mistral Vibe"], line: "The assistants most people already have open.", title: "Everyday assistants" },
+  { apps: ["ChatGPT", "Claude", "Gemini", "Perplexity", "Mistral Vibe"], line: "Assistants for everyday questions.", title: "Everyday assistants" },
   { apps: ["Claude Code", "Codex", "Cursor", "Gemini CLI", "Antigravity"], line: "Your history, in the terminal and the editor.", title: "Coding agents" },
-  { apps: ["Open WebUI", "LM Studio", "LibreChat", "AnythingLLM"], line: "Local models, with nothing leaving the house.", title: "Self-hosted AI" },
-  { apps: ["Proton Lumo", "Maple AI"], line: "Hosted assistants built so their makers cannot read your chats.", title: "Private by design" },
+  { apps: ["Open WebUI", "LM Studio", "LibreChat", "AnythingLLM"], line: "Apps that can run models on your own computer.", title: "Self-hosted AI" },
+  { apps: ["Proton Lumo", "Maple AI"], line: "Hosted assistants whose makers say they cannot read your chats.", title: "Private by design" },
 ];
 
 export interface Evidence {
@@ -279,6 +279,7 @@ export function openingMarks(usable: (id: string) => boolean): string[] {
 // person's records (moments.ts); these move to e2e/scenes/scenes/site-person.ts, with tests, before release.
 export const DESIGN_MOMENTS: readonly StageMoment[] = [
   {
+    ask: "What should I know before dinner tonight?",
     key: "friends",
     message: "Dinner with Maya at 7. She just signed up for her first marathon, you still owe her $24 for climbing, and you promised to watch Severance.",
     rows: [
@@ -288,8 +289,8 @@ export const DESIGN_MOMENTS: readonly StageMoment[] = [
     ],
     sources: [source("google_calendar", "Google Calendar"), source("whatsapp", "WhatsApp"), source("venmo", "Venmo"), source("netflix_export", "Netflix")],
     tab: "Friends",
-    // TRUTH GATE: a message the assistant starts needs one assistant tested end to end.
-    who: "Claude, an hour before dinner",
+    // Asked, not started by the assistant: that needs one assistant tested end to end first.
+    who: "Sam asked Claude",
   },
   {
     ask: "Why am I so tired lately?",

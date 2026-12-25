@@ -301,7 +301,7 @@ export default async function Page() {
             </li>
             <li className="site-area site-area--more">
               <h3 className="site-area__title">Yours next</h3>
-              <p className="site-area__line">Every data source is a small open source connector. If a service shows you your data, one can be written for it.</p>
+              <p className="site-area__line">Every data source is a small open source connector. If a service shows you your data, one can often be written for it.</p>
               <a className="site-more" href={CONNECTORS_REPO}>
                 Build a connector
               </a>
@@ -321,7 +321,7 @@ export default async function Page() {
             <h2 className="site-h2" id="app-title">
               One quiet place for all of it.
             </h2>
-            <p className="site-lede">Search everything you have ever done, see what changed today, and decide exactly who gets to read what.</p>
+            <p className="site-lede">Search your records, see what is new, and decide which app may read what.</p>
           </div>
           {/* Three pages of the app. Each caption is also the control that shows its page; no script. */}
           <div className="site-app">
