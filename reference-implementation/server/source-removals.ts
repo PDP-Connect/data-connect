@@ -15,13 +15,14 @@ import {
 	countThereBefore,
 	listRemovalAnswers,
 	listRemovalMoments,
+	listSyncTimes,
 	pruneSourceRemovals,
 	type RemovalMoment,
 	type RemovedRecord,
 	readRemovedRecords,
 	REMOVAL_WRITES,
 	saveRemovalAnswer,
-	syncStartedBefore,
+	type SyncTimes,
 } from "./stores/source-removal-store.ts";
 
 const DAY_MS = 86_400_000;
@@ -96,28 +97,62 @@ function windowOf(moments: readonly RemovalMoment[]): RemovalWindow {
 	};
 }
 
+/** Moments `start` up to `end`, not included, of a list's removals. */
+export interface NoticeSpan {
+	readonly end: number;
+	readonly removed: number;
+	readonly start: number;
+}
+
 /**
  * The spans of 7 days that could give a notice, most removals first. A span that lies inside another is left out: it
- * has fewer removals and no fewer records from before it.
+ * has fewer removals and no fewer records from before it. A source that removes steadily has as many spans as moments,
+ * so a span holds no copy of its moments.
  */
-export function noticeWindows(moments: readonly RemovalMoment[]): RemovalWindow[] {
-	const windows: RemovalWindow[] = [];
+export function noticeSpans(moments: readonly RemovalMoment[]): NoticeSpan[] {
+	const times = moments.map((moment) => Date.parse(moment.at));
+	const spans: NoticeSpan[] = [];
 	let end = 0;
 	let removed = 0;
 	let coveredTo = 0;
 	for (const [start, first] of moments.entries()) {
-		const limit = Date.parse(first.at) + NOTICE_WINDOW_MS;
-		while (end < moments.length && Date.parse((moments[end] as RemovalMoment).at) < limit) {
+		const limit = (times[start] as number) + NOTICE_WINDOW_MS;
+		while (end < moments.length && (times[end] as number) < limit) {
 			removed += (moments[end] as RemovalMoment).count;
 			end += 1;
 		}
 		if (end > coveredTo && removed > NOTICE_MINIMUM) {
-			windows.push(windowOf(moments.slice(start, end)));
+			spans.push({ end, removed, start });
 		}
 		coveredTo = Math.max(coveredTo, end);
 		removed -= first.count;
 	}
-	return windows.sort((a, b) => b.removed - a.removed || (a.from < b.from ? -1 : 1));
+	return spans.sort((a, b) => b.removed - a.removed || a.start - b.start);
+}
+
+/** When the sync that was going on at `at` began, no more than a day before; null when no sync is known. */
+export function syncStartAt(syncs: readonly SyncTimes[], at: string): string | null {
+	const since = earlier(at, DAY_MS);
+	let low = 0;
+	let high = syncs.length;
+	while (low < high) {
+		const middle = Math.floor((low + high) / 2);
+		if ((syncs[middle] as SyncTimes).startedAt > at) {
+			low = middle + 1;
+		} else {
+			high = middle;
+		}
+	}
+	for (let index = low; index < syncs.length; index += 1) {
+		const { completedAt, startedAt } = syncs[index] as SyncTimes;
+		if (startedAt < since) {
+			return null;
+		}
+		if (completedAt === null || completedAt >= at) {
+			return startedAt;
+		}
+	}
+	return null;
 }
 
 /** One entry for each UTC day, and never one across the owner's last "That's right". */
@@ -158,23 +193,30 @@ async function findNotice(
 	scope: PersonScope,
 	list: List,
 	moments: readonly RemovalMoment[],
+	syncs: readonly SyncTimes[],
 ): Promise<{ there: number; window: RemovalWindow } | null> {
+	const spans = noticeSpans(moments);
+	const most = spans[0]?.removed;
+	if (most === undefined) {
+		return null;
+	}
+	const startOf = (span: NoticeSpan) => (moments[span.start] as RemovalMoment).at;
+	// Records from before every span are there for each of them. In a large list they rule out most spans at once.
+	const always = await countThereBefore(scope, list, earlier((moments[0] as RemovalMoment).at, DAY_MS), most);
 	let ruledOutFrom: string | null = null;
-	for (const window of noticeWindows(moments)) {
-		// A sync can save new records before it removes the old ones, so "before" is before that sync began.
-		const syncStart = await syncStartedBefore(
-			scope,
-			list.connectorInstanceId,
-			window.from,
-			earlier(window.from, DAY_MS),
-		);
-		const before = syncStart ?? window.from;
-		if (ruledOutFrom !== null && before >= ruledOutFrom) {
-			continue; // Fewer removals than in a window already ruled out, and no fewer records from before.
+	for (const span of spans) {
+		if (always >= span.removed) {
+			return null; // The spans that follow have no more removals.
 		}
-		const there = await countThereBefore(scope, list, before, window.removed);
-		if (there < window.removed) {
-			return { there, window };
+		// A sync can save new records before it removes the old ones, so "before" is before that sync began.
+		const before = syncStartAt(syncs, startOf(span)) ?? startOf(span);
+		if (ruledOutFrom !== null && before >= ruledOutFrom) {
+			continue; // Fewer removals than in a span already ruled out, and no fewer records from before.
+		}
+		// biome-ignore lint/performance/noAwaitInLoops: most spans are ruled out by the one before, without a question.
+		const there = await countThereBefore(scope, list, before, span.removed);
+		if (there < span.removed) {
+			return { there, window: windowOf(moments.slice(span.start, span.end)) };
 		}
 		ruledOutFrom = before;
 	}
@@ -211,9 +253,10 @@ export async function readSourceRemovals(
 	now: string,
 ): Promise<SourceRemovals> {
 	const since = keptSince(now);
-	const [lists, answers] = await Promise.all([
+	const [lists, answers, syncs] = await Promise.all([
 		listRemovalMoments(scope, connectorInstanceId, since),
 		listRemovalAnswers(scope, connectorInstanceId),
+		listSyncTimes(scope, connectorInstanceId, earlier(since, DAY_MS)),
 	]);
 	const notices: RemovalNotice[] = [];
 	const removals: ListedRemoval[] = [];
@@ -226,6 +269,7 @@ export async function readSourceRemovals(
 			scope,
 			list,
 			moments.filter((moment) => moment.at > answeredAt),
+			syncs,
 		);
 		if (notice) {
 			notices.push({
@@ -293,9 +337,9 @@ export async function bringBackRemovals(
 	}
 }
 
-/** "That's right": what this list lost until now gives no notice any more. It stays listed and can be brought back. */
-export function confirmRemovals(scope: PersonScope, list: List, now: string): Promise<void> {
-	return saveRemovalAnswer(scope, list, now);
+/** "That's right": what this list lost up to `to`, included, gives no notice any more. It stays listed and can be brought back. */
+export function confirmRemovals(scope: PersonScope, list: List, to: string): Promise<void> {
+	return saveRemovalAnswer(scope, list, to);
 }
 
 /** Drop what is older than 30 days. The maintenance sweep calls it. */

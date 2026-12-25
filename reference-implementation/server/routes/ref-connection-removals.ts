@@ -5,7 +5,7 @@
 //
 //   GET  /_ref/connections/:connectorInstanceId/removals             the notices, and 30 days of removals
 //   POST /_ref/connections/:connectorInstanceId/removals/bring-back  body { list, from, to }, as the GET named them
-//   POST /_ref/connections/:connectorInstanceId/removals/confirm     body { list }: "That's right"
+//   POST /_ref/connections/:connectorInstanceId/removals/confirm     body { list, to }, as the GET named them: "That's right"
 //
 // The answers name lists, numbers and days, never a record or its content.
 
@@ -152,14 +152,17 @@ export function mountRefConnectionRemovals(app: AppLike, ctx: MountRefConnection
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const { scope, source } = await resolveSource(req, ["active", "paused"]);
-        const stream = listName((req.body ?? {}) as Record<string, unknown>);
-        if (stream === null) {
-          return ctx.pdppError(res, 400, "invalid_request", "Send the name of the list.", "list");
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const stream = listName(body);
+        const { to } = body;
+        if (stream === null || !isServerInstant(to)) {
+          return ctx.pdppError(res, 400, "invalid_request", "Send list and to as the removals request gave them.");
         }
-        const answeredAt = now();
-        await ctx.confirmRemovals(scope, { connectorInstanceId: source.connectorInstanceId, stream }, answeredAt);
+        // The owner answers what the page showed. What the source removed since then still gives a notice.
+        const answeredTo = to < now() ? to : now();
+        await ctx.confirmRemovals(scope, { connectorInstanceId: source.connectorInstanceId, stream }, answeredTo);
         return res.json({
-          answered_at: answeredAt,
+          answered_to: answeredTo,
           connection_id: source.connectorInstanceId,
           list: stream,
           object: "source_removals_confirmed",

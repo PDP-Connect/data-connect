@@ -21,8 +21,10 @@ import {
 	__setBringBackPhaseHookForTest,
 	bringBackRemovals,
 	type ListedRemoval,
+	noticeSpans,
 	pruneOldSourceRemovals,
 	type RemovalNotice,
+	syncStartAt,
 } from "../server/source-removals.ts";
 import {
 	BACKENDS,
@@ -110,7 +112,11 @@ async function request(harness: Harness, path = "", payload?: unknown): Promise<
 const bringBack = (harness: Harness, { from, list, to }: { from: string; list: string; to: string }) =>
 	request(harness, "/bring-back", { from, list, to }).then((answer) => answer.brought_back);
 
-const confirm = (harness: Harness) => request(harness, "/confirm", { list: STREAM });
+/** "That's right" to all that the page shows now, or to what it showed up to `to`. */
+const confirm = async (harness: Harness, to?: string) => {
+	const shown = (await request(harness)).removals.map((removal) => removal.to).sort();
+	return request(harness, "/confirm", { list: STREAM, to: to ?? shown.at(-1) });
+};
 
 /** The listed removals as ranges, for one press each. */
 async function bringBackListed(harness: Harness): Promise<number> {
@@ -173,6 +179,63 @@ function betweenReadAndSave(then: () => Promise<unknown>): void {
 		}
 	});
 }
+
+/** The spans of 7 days with more than 5 removals, found one start at a time; a span inside another is left out. */
+function spansByHand(moments: readonly { at: string; count: number }[]) {
+	const spans: Array<{ end: number; removed: number; start: number }> = [];
+	let covered = 0;
+	for (const [start, first] of moments.entries()) {
+		const limit = Date.parse(first.at) + 7 * DAY_MS;
+		const beyond = moments.findIndex((moment) => Date.parse(moment.at) >= limit);
+		const end = beyond === -1 ? moments.length : beyond;
+		const removed = moments.slice(start, end).reduce((sum, moment) => sum + moment.count, 0);
+		if (end > covered && removed > 5) {
+			spans.push({ end, removed, start });
+		}
+		covered = Math.max(covered, end);
+	}
+	return spans.sort((a, b) => b.removed - a.removed || a.start - b.start);
+}
+
+/** Made-up removals over 30 days, the same at every run. */
+function madeUpMoments(count: number, seed: number) {
+	let state = seed;
+	const next = () => {
+		state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+		return state / 2_147_483_648;
+	};
+	const first = Date.parse("2026-03-01T00:00:00.000Z");
+	const times = new Set(Array.from({ length: count }, () => first + Math.floor(next() * 30 * DAY_MS)));
+	return [...times].sort((a, b) => a - b).map((time) => ({ at: new Date(time).toISOString(), count: 1 + Math.floor(next() * 3) }));
+}
+
+test("the spans of 7 days are those that a search by hand finds", () => {
+	for (let seed = 1; seed <= 200; seed += 1) {
+		const moments = madeUpMoments(seed % 60, seed);
+		assert.deepEqual(noticeSpans(moments), spansByHand(moments), `seed ${seed}`);
+	}
+});
+
+test("a source that removes 50,000 records one by one gives spans without a copy of them", () => {
+	const moments = madeUpMoments(50_000, 7);
+	const spans = noticeSpans(moments);
+	assert.ok(spans.length > 1000, "steady removals give many spans");
+	assert.ok(spans.every((span) => Object.keys(span).length === 3 && moments.length >= span.end));
+});
+
+test("the sync that was going on is the latest one that had begun and had not ended", () => {
+	const syncs = [
+		{ completedAt: null, startedAt: "2026-03-05T12:00:00.000Z" },
+		{ completedAt: "2026-03-05T10:30:00.000Z", startedAt: "2026-03-05T10:00:00.000Z" },
+		{ completedAt: "2026-03-05T11:30:00.000Z", startedAt: "2026-03-05T09:00:00.000Z" },
+	];
+	assert.equal(syncStartAt(syncs, "2026-03-05T12:00:00.000Z"), "2026-03-05T12:00:00.000Z");
+	assert.equal(syncStartAt(syncs, "2026-03-05T10:15:00.000Z"), "2026-03-05T10:00:00.000Z");
+	assert.equal(syncStartAt(syncs, "2026-03-05T11:00:00.000Z"), "2026-03-05T09:00:00.000Z");
+	assert.equal(syncStartAt(syncs, "2026-03-05T11:45:00.000Z"), null);
+	assert.equal(syncStartAt(syncs, "2026-03-07T12:00:00.000Z"), null, "one that began more than a day before does not count");
+	assert.equal(syncStartAt([], "2026-03-05T11:00:00.000Z"), null);
+});
 
 const OWNER = personScopeFromCheckedSubject("owner_local", "owner_session");
 
@@ -384,6 +447,23 @@ for (const backend of BACKENDS) {
 		assert.equal(await bringBack(harness, oldest), 40, "the older ones are offered separately");
 	});
 
+	journey("8b. \"That's right\" answers only what the page showed", async (harness) => {
+		const shown = ids("a", 40);
+		const meanwhile = ids("b", 200);
+		await send(harness, [...shown, ...meanwhile], LONG_AGO);
+		await remove(harness, shown);
+		const [seen] = (await request(harness)).removals;
+		assert.ok(seen);
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		await remove(harness, meanwhile);
+		await confirm(harness, seen.to);
+		assert.equal((await request(harness)).notices[0]?.removed, 200, "what the page did not show still gives a notice");
+		await confirm(harness);
+		assert.deepEqual((await request(harness)).notices, []);
+		await confirm(harness, seen.to);
+		assert.deepEqual((await request(harness)).notices, [], "an older page does not take a later answer back");
+	});
+
 	journey("9. an erase leaves no key behind", async (harness) => {
 		const all = ids("a", 4);
 		const removedAgain = async () => {
@@ -439,8 +519,10 @@ for (const backend of BACKENDS) {
 				primary_key: string[];
 				schema: { properties: Record<string, unknown>; required: string[] };
 			}>;
+			source_declaration?: unknown;
 			version: string;
 		};
+		delete manifest.source_declaration; // The server writes it itself.
 		manifest.version = "99.0.0";
 		for (const stream of manifest.streams) {
 			stream.primary_key = ["id", "region"];

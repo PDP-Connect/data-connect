@@ -189,6 +189,7 @@ export async function listRemovalAnswers(
 	return new Map(found.map((row) => [row.stream, row.answered_at]));
 }
 
+/** Never replaces a later answer by an earlier one. */
 export async function saveRemovalAnswer(
 	scope: PersonScope,
 	{ connectorInstanceId, stream }: { connectorInstanceId: string; stream: string },
@@ -199,7 +200,8 @@ export async function saveRemovalAnswer(
      SELECT ci.connector_instance_id, CAST(? AS TEXT), CAST(? AS TEXT)
        FROM connector_instances ci
       WHERE ci.connector_instance_id = ? AND ci.owner_subject_id = ?
-     ON CONFLICT (connector_instance_id, stream) DO UPDATE SET answered_at = excluded.answered_at`;
+     ON CONFLICT (connector_instance_id, stream) DO UPDATE SET answered_at = excluded.answered_at
+       WHERE removal_answers.answered_at < excluded.answered_at`;
 	const params = [stream, answeredAt, connectorInstanceId, personId];
 	if (isPostgresStorageBackend()) {
 		await postgresQuery(numbered(sql), params);
@@ -259,23 +261,28 @@ export async function countNewByDay(
 	return new Map(found.map((row) => [row.day, Number(row.count)]));
 }
 
-/** When the sync that was going on at `at` began, no earlier than `since`; null when no sync is known. */
-export async function syncStartedBefore(
+/** A sync of one connection. `completedAt` is null while it goes on. */
+export interface SyncTimes {
+	readonly completedAt: string | null;
+	readonly startedAt: string;
+}
+
+/** The syncs of one connection that began since `since`, the latest first. */
+export async function listSyncTimes(
 	scope: PersonScope,
 	connectorInstanceId: string,
-	at: string,
 	since: string,
-): Promise<string | null> {
+): Promise<SyncTimes[]> {
 	const { personId } = requirePersonScope(scope);
-	const [row] = await rows<{ started_at: string | null }>(
-		`SELECT MAX(h.started_at) AS started_at
+	const found = await rows<{ completed_at: string | null; started_at: string }>(
+		`SELECT h.started_at, h.completed_at
        FROM run_history h
        JOIN connector_instances ci ON ci.connector_instance_id = h.connector_instance_id
-      WHERE h.connector_instance_id = ? AND ci.owner_subject_id = ? AND h.started_at <= ? AND h.started_at >= ?
-        AND (h.completed_at IS NULL OR h.completed_at >= ?)`,
-		[connectorInstanceId, personId, at, since, at],
+      WHERE h.connector_instance_id = ? AND ci.owner_subject_id = ? AND h.started_at >= ?
+      ORDER BY h.started_at DESC`,
+		[connectorInstanceId, personId, since],
 	);
-	return row?.started_at ?? null;
+	return found.map((row) => ({ completedAt: row.completed_at, startedAt: row.started_at }));
 }
 
 /** The removals of one list from `from` to `to`, both included, and after `after`. */
@@ -306,6 +313,7 @@ export async function readRemovedRecords(
 	const { personId } = requirePersonScope(scope);
 	const removedAt = last?.removedAt ?? "";
 	// A removal overwrites `records.emitted_at` on PostgreSQL. The version before it in the history has the source's time.
+	// Where PDPP_CHANGE_HISTORY_LIMIT has already dropped that version, the record comes back with the time of its removal.
 	const found = await rows<{
 		emitted_at: string;
 		previous_emitted_at: string | null;
