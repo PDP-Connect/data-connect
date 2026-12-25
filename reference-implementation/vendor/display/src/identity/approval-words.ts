@@ -885,6 +885,135 @@ export function approvalRetention(
   return `${app} ${promise}. DataConnect cannot enforce this promise.`;
 }
 
+/* ── The page where the person picks what an app may read ──
+ * The words below are drawn by the app's picker page only. The server-drawn pages keep the words above.
+ */
+
+/** The headline, in three parts so the page can set the app's name apart from the sentence around it. */
+export function approvalPickerHeadline(input: {
+  name?: string | null;
+  verifiedHost?: string | null;
+  setUpOnServer?: boolean;
+}): { before: string; name: string; after: string } {
+  const given = input.name?.trim();
+  const name = given && given !== unknownAppName ? approvalAppName(given, "") : "";
+  // A name the app gave about itself is a claim until DataConnect vouches for it.
+  if (!name) return { before: `${unknownAppName} wants to read your data`, name: "", after: "" };
+  return { before: approvalNameVouched(input) ? "" : "An app that calls itself ", name, after: " wants to read your data" };
+}
+
+export const approvalPickerWarning = {
+  named: "DataConnect can’t confirm that name. Allow this only if you started it yourself just now.",
+  unnamed: "DataConnect can’t confirm who is asking. Allow this only if you started it yourself just now.",
+};
+
+/** What the picker says under its headline: the checked address or the warning, then where the person goes. */
+export function approvalPickerIdentity({ name, clientId, verifiedHost, setUpOnServer, returnHost }: {
+  name?: string | null;
+  clientId?: string | null;
+  verifiedHost?: string | null;
+  setUpOnServer?: boolean;
+  returnHost?: string | null;
+}) {
+  const unnamed = !name?.trim() || name.trim() === unknownAppName;
+  const vouched = approvalNameVouched({ verifiedHost, setUpOnServer });
+  const place = !returnHost ? null : returnHost === "this computer" ? { thisComputer: true as const } : approvalPlace(returnHost);
+  const goesBack = !returnHost ? (vouched ? "" : noAppAddressSentence) : !place ? returnAddressUnreadable
+    : place.thisComputer ? "You come back to this computer." : `You go back to ${place.host}.`;
+  return {
+    checkedBy: setUpOnServer ? "Set up on this server." : verifiedHost ? `Verified at ${verifiedHost}.` : "",
+    warning: vouched ? "" : unnamed ? approvalPickerWarning.unnamed : approvalPickerWarning.named,
+    // A verified app that goes back to the address it proved has nothing more to say about it.
+    goesBack: verifiedHost && returnHost === verifiedHost ? "" : goesBack,
+    id: unnamed && clientId ? `Its ID is ${clientId}.` : "",
+  };
+}
+
+/** Why Allow is off while nothing is ticked. */
+export const approvalChooseSource = "Choose at least one data source.";
+/** "7 of 34 chosen", above the rows. */
+export function approvalChosenCount(chosen: number, offered: number, language = APPROVAL_LANGUAGE): string {
+  return `${formatCount(chosen, language)} of ${formatCount(offered, language)} chosen`;
+}
+export const approvalBulkLabels = {
+  all: "Select all",
+  none: "Clear",
+  allShown: "Select shown",
+  noneShown: "Clear shown",
+  showAll: "Show all",
+  removeLimits: "Remove all limits",
+} as const;
+/** The end of a row: "5 types", or "4 of 5 types" when some are left out. A narrow page shows the number alone. */
+export function approvalRowTypeCount(chosen: number, offered: number, language = APPROVAL_LANGUAGE): { count: string; noun: string } {
+  const some = chosen > 0 && chosen < offered;
+  return {
+    count: some ? `${formatCount(chosen, language)} of ${formatCount(offered, language)}` : formatCount(offered, language),
+    noun: offered === 1 ? "type" : "types",
+  };
+}
+export const approvalSomeLimited = "some limited";
+/** Under a type that only its own tick chooses. */
+export const approvalNotInSelectAll = "Not included in Select all";
+export const approvalLimitLabels = {
+  add: "Limit",
+  change: "Change limits",
+  remove: "Remove limits",
+} as const;
+
+/** In the foot, between the count of data sources and the date it ends. */
+export const approvalFootWords = {
+  until: "until",
+  untilEndOf: "until the end of",
+  utc: "UTC time",
+  keeps: "It can keep what it reads.",
+  keepsMore: "What that means",
+} as const;
+
+export const approvalMoreLabels = { more: "More about your data", less: "Less" } as const;
+
+/** Closes the list of data sources. */
+export const approvalRecordParts = "Each record also shows its ID, its type and its data source.";
+
+/**
+ * "After you allow" and "More about your data", as whole sentences with the Core §6:1284-1299 fact each one carries.
+ * `maxDuration` is the time limit the app stated (ISO 8601), or null when it stated none; a stated limit changes the
+ * first line and the last part.
+ */
+export function approvalPickerAfter(maxDuration?: string | null) {
+  const limit = maxDuration ? retentionLength(maxDuration) : "";
+  return {
+    lines: [
+      // §6:1288 (held data stays after access ends), §6:1290 (the stated ceiling, or that there is none).
+      limit
+        ? `It can keep what it reads, even after you remove its access. It says it keeps each record for at most ${limit}.`
+        : "It can keep what it reads, even after you remove its access. It gave no time limit.",
+      // §6:1288, 1291 (a deletion request can be made at any time).
+      "You can ask it to delete your data at any time.",
+      // §6:1284 (no independent recipients; processors only; a duty, not prevention).
+      "It must not pass your data on, except to services that work for it. This is a rule it agrees to; DataConnect can’t enforce it.",
+    ],
+    parts: [
+      {
+        heading: "If you ask it to delete your data",
+        // §6:1297 and §7 Erasure (scope and exceptions).
+        text: "That covers everything it received, what it made from it, and copies in backups or held by services that work for it. It may still keep copies the law requires, what an allowed AI model has already learned, data that no longer identifies you, and copies it got another way.",
+      },
+      {
+        heading: "When it finds out",
+        // §6:1292 (attempts and retries), §6:1293 (no maximum delay), §6:1294 (not while stopped), §6:1299 (in-app deletion).
+        text: "It asks this server at least once a day while it runs, and every hour after a failed try. While it isn’t running it doesn’t ask, and there is no limit on how long that can take. If it has its own delete button, that counts at once, but the data may take time to go.",
+      },
+      {
+        heading: "If this server is gone for good",
+        // §6:1295 (a lost server), §6:1298 (stated limits still bind; declining an app with none).
+        text: limit
+          ? `It may keep and use your data for what you allowed, but no longer than the ${limit} it stated for each record.`
+          : "It gave no time limit, so it may keep and use your data for what you allowed, with no end. You can say no to an app that gives no limit.",
+      },
+    ],
+  };
+}
+
 export function approvalTypeLabel(name: string, label?: string | null): string {
   // display.label names the type; the stream description is engineers'
   // documentation and never names or describes a type to a person.

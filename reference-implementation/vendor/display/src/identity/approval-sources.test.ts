@@ -13,6 +13,7 @@ import {
   approvalTypeCountWords,
   compareApprovalSources,
   groupApprovalSources,
+  approvalRowAccounts,
 } from "./approval-sources.ts";
 import { countOfWords } from "../text/plain-words.ts";
 
@@ -71,4 +72,23 @@ test("the part-of-whole count runs on its own, because the server-drawn page put
   assert.equal(ofWords(1, 1, approvalTypeCountWords.forms, "en-US", approvalTypeCountWords.tail), "1 of 1 type of data");
   assert.equal(ofWords(3, 34, approvalSourceMatchWords.forms, "en-US", approvalSourceMatchWords.tail), approvalSourceMatches(3, 34));
   assert.equal(approvalSourceMatches(1, 1), "1 of 1 data source matches");
+});
+
+test("two accounts of one service never read the same, and one account keeps its own words", () => {
+  const rows = [
+    { key: "a", service: "shop", account: "" },
+    { key: "b", service: "shop", account: "" },
+    { key: "c", service: "shop", account: "alex@example.com" },
+    { key: "d", service: "shop", account: "alex@example.com" },
+    { key: "e", service: "mail", account: "" },
+    { key: "f", service: "bank", account: "sam@example.com" },
+    { key: "g", service: "maps", account: "" },
+    { key: "h", service: "maps", account: "laptop" },
+  ];
+  assert.deepEqual(Object.fromEntries(approvalRowAccounts(rows)), {
+    a: "Account 1", b: "Account 2",
+    c: "alex@example.com · Account 1", d: "alex@example.com · Account 2",
+    e: "", f: "sam@example.com",
+    g: "Account", h: "laptop",
+  });
 });

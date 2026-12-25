@@ -107,6 +107,34 @@ export function approvalTypePreview(labels: readonly string[], language = "en-US
   return approvalTypePreviewParts(labels, language).join(" ");
 }
 
+/**
+ * The account each row shows. Two accounts of one service always read differently: an account that states no name of
+ * its own reads "Account", and labels that would still match are numbered. A service with one account keeps its label
+ * as it is, which may be none.
+ */
+export function approvalRowAccounts(rows: readonly { readonly key: string; readonly service: string; readonly account: string }[]): Map<string, string> {
+  const result = new Map(rows.map(row => [row.key, row.account.trim()]));
+  for (const group of groupApprovalSources(rows, row => row.service)) {
+    if (group.length < 2) continue;
+    const labels = group.map(row => result.get(row.key) || "Account");
+    const taken = new Set(labels);
+    group.forEach((row, index) => {
+      const label = labels[index]!;
+      if (labels.indexOf(label) === labels.lastIndexOf(label)) {
+        result.set(row.key, label);
+        return;
+      }
+      let number = 1;
+      let numbered = "";
+      do numbered = label === "Account" ? `Account ${number++}` : `${label} · Account ${number++}`;
+      while (taken.has(numbered));
+      taken.add(numbered);
+      result.set(row.key, numbered);
+    });
+  }
+  return result;
+}
+
 /** A chooser row uses its account label within a service group, where there is one. */
 export function approvalAccountRowName(serviceName: string, grouped: boolean, accountLabel?: string | null): string {
   return grouped ? accountLabel?.trim() || "Account" : serviceName;
