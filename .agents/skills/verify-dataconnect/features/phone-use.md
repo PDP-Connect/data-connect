@@ -17,24 +17,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** remote address must already work from the internet; local LAN/Tailscale private paths are not usable by ChatGPT. The server UI is English. Phone-specific supported route list is not declared; responsive behavior is component/page implementation, not a formal mobile feature matrix.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `phone-use`. **Combined isolated run:** `phone-use`: **pass**.
-
-**What it verifies:** The same responsive route is captured at 1440×1000 and 390×844.
-
-**Reaches:** The Sources page renders at 390×844 and keeps “Sources” visible.
-
-**Stops at:** This is a phone-sized browser viewport on loopback, not a physical phone or public server address.
-
-**Run one journey:**
+- [`phone-use`](../../../../e2e/journeys/phone-use.journey.ts): Get to my data sources on a phone
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: phone-use"
+node e2e/verify-journeys.mjs --only phone-use
 ```
 
-**Evidence:** `evidence/phone-use/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-The capture does not test mobile OS notifications, remote DNS, TLS, or network reachability from another device.
+**Not checked:** A real phone. The check uses a phone-sized window.

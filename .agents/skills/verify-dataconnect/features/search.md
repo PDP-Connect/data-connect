@@ -20,24 +20,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** Search and ID jump are separate pages but both sit under Explore navigation. Some Explore scopes are bounded and intentionally do not claim total recall. The selected connection chip can post-filter connector-type search hits because the backend search API does not yet narrow by connection ID; the code labels that behavior instead of claiming a connection-level server filter. **V** `apps/console/src/app/(console)/explore/page.tsx:18-32`.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `search`. **Combined isolated run:** `search`: **pass**.
-
-**What it verifies:** The capture reaches the search entry page at both viewports.
-
-**Reaches:** The `/search` route renders with “Jump to artifact”.
-
-**Stops at:** It does not submit a populated query or assert a search result.
-
-**Run one journey:**
+- [`search`](../../../../e2e/journeys/search.journey.ts): Search for a word in my data, or for one sync
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: search"
+node e2e/verify-journeys.mjs --only search
 ```
 
-**Evidence:** `evidence/search/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-The route screenshot does not prove search indexing or result accuracy.
+**Not checked:** Searches that find very much or nothing.

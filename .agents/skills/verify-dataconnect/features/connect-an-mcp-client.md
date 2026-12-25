@@ -21,24 +21,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** `/llms.txt` and public OAuth discovery can be copied, but external product instructions are not shown. The page does not say in a checklist that the configured public origin must be externally reachable. `CIMD` and `URL-shaped client_id` are protocol vocabulary. Stable identity is optional and not needed by default. The copy says some clients use device-code flow, but does not direct the person to the `/device` owner sign-in page; that page says `Approve and issue owner token`, which grants broader owner access than the grant-scoped `/mcp` flow. **V** `apps/console/src/app/(console)/connect/page.tsx:276-345,348-361`; device page `reference-implementation/server/routes/as-device-ui.ts:179-196`.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `connect-an-mcp-client`. **Combined isolated run:** `connect-an-mcp-client`: **pass**.
-
-**What it verifies:** The capture reaches the setup instructions and MCP connection page.
-
-**Reaches:** The `/connect` page renders with “Connect apps” at desktop and phone widths.
-
-**Stops at:** No outside assistant or MCP client is installed or authorized in the sandbox.
-
-**Run one journey:**
+- [`connect-an-mcp-client`](../../../../e2e/journeys/connect-an-mcp-client.journey.ts): Give an app the address, allow it, and see it read my data
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: connect-an-mcp-client"
+node e2e/verify-journeys.mjs --only connect-an-mcp-client
 ```
 
-**Evidence:** `evidence/connect-an-mcp-client/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-The journey verifies the server-side instructions. It does not verify a third-party client account or connection.
+**Not checked:** Real assistants. The made-up app follows the same address, sign-up, approval and read steps.

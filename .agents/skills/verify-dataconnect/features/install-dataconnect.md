@@ -81,15 +81,9 @@ pnpm run tauri:dev
 
 **What appears first:** for Docker/Fly/Railway first boot it is `/setup` after the startup page; for source/desktop it is the app console after sidecars start (details in Basecheck). **Rough edges:** the Docker README pins Core `0.7.62`, while `tauri.conf.json` in this branch says desktop `0.7.63`. The public README says current release artifacts may not be available. No exact OS warning copy is owned by the repository.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `no`; no feature journey is declared. **Result:** `not run`.
-
-**Reachability:** No install journey is declared. The web baseline is not an installer or first-boot test.
-
-**Stops at:** Release hosting, OS installers, container deployment, and first-boot setup are outside this browser-only stack.
-
-There is no honest feature-flow command for this precondition. The all-route baseline records only route presence when the path is listed; it does not turn a missing consent request, installer, or native desktop state into a feature pass.
+No journey checks this. **Not checked:** Installers and the first start.
 
 ## Gotchas
 

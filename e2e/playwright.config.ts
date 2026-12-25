@@ -5,6 +5,9 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
 	testDir: ".",
 	testMatch: "**/*.spec.ts",
+	// Journeys need the local registry; e2e/verify-journeys.mjs starts them with it. Loading them next to the
+	// other specs also breaks those: the made-up data code reaches console modules that only one loader can read.
+	testIgnore: process.env.E2E_WORLD_DIR ? [] : ["journeys.spec.ts"],
 	// A fresh dev console compiles owner routes on the first request.
 	timeout: 120_000,
 	fullyParallel: false,

@@ -21,24 +21,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** “Grant”, “package”, “child grant”, and lifecycle strings are protocol vocabulary. “Connected apps” is not a single all-purpose client list: grants and owner credentials live in separate sections with different access breadth. The grant list and package children show a source, but exact streams/fields/date bounds require opening `grant.issued` and reading raw JSON; package and grant pages do not show the grant’s expiry. Individual child grant revocation may exist at API level but the page deliberately exposes package cascade. **V** cited files.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `grants`. **Combined isolated run:** `grants`: **pass**.
-
-**What it verifies:** The capture proves that the grant list route loads on a fresh server.
-
-**Reaches:** The `/apps` page renders the “No grants yet” empty state.
-
-**Stops at:** No app grant or pending approval exists, so the journey cannot inspect scope, detail, or revoke access.
-
-**Run one journey:**
+- [`grants`](../../../../e2e/journeys/grants.journey.ts): See which apps can read my data, and stop one
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: grants"
+node e2e/verify-journeys.mjs --only grants
 ```
 
-**Evidence:** `evidence/grants/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-The empty state is not evidence of a grant approval or revoke action.
+**Not checked:** Requests that wait for an answer, and package pages.

@@ -18,24 +18,6 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** no combined DB + keys backup; moving without the key can leave encrypted vault unavailable. Recovery kit is only available on managed desktop host. Full deletion has no confirmation flow/documented single command for all deployment modes.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `settings`. **Combined isolated run:** `settings`: **pass**.
-
-**What it verifies:** The capture reaches the visible recovery-kit instructions in Settings.
-
-**Reaches:** Settings shows “Vault recovery code”, “Export recovery kit”, and the text that the code restores encryption keys only.
-
-**Stops at:** It does not export a recovery code, copy the host database/volume, restore a backup, move storage, or delete host data.
-
-**Run one journey:**
-
-```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: settings"
-```
-
-**Evidence:** `evidence/settings/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-A recovery kit is not a database backup. The harness does not manipulate host storage or export recovery secrets.
+No journey checks this. **Not checked:** Recovery codes, restoring, moving and deleting data.

@@ -22,24 +22,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** (1) no visible address bar/back control from Console; provider page must expose navigation; (2) stream header includes internal “browser step”/“secure browser” terms; (3) location indicator tells domain/path but not why it is safe; (4) closing during interaction abandons step and requires a second confirmation; (5) desktop-native and remote backend choice is not explained to the person.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `live-browser`. **Combined isolated run:** `live-browser`: **pass**.
-
-**What it verifies:** The journey opens the run’s `/stream` companion route using the seed run identifier.
-
-**Reaches:** The captured seeded run companion page displays “spotify is back on it”.
-
-**Stops at:** This is a completed-run page, not an active browser session. The Spotify fixture is not browser-bound, so its browser-session setup routes return 404.
-
-**Run one journey:**
+- [`live-browser`](../../../../e2e/journeys/live-browser.journey.ts): Type the security code a data source asks for, so its sync can finish
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: live-browser"
+node e2e/verify-journeys.mjs --only live-browser
 ```
 
-**Evidence:** `evidence/live-browser/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-Do not treat the completed interaction stream as proof that a live browser session can launch or collect.
+**Not checked:** A picture of a live browser window. The check answers a code request, which uses the same page.

@@ -18,24 +18,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** schedule is connector- or connection-scoped depending on server data; how often the local collector runs is outside this UI; no exact next-run countdown is guaranteed on every row.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `collection-schedules`. **Combined isolated run:** `collection-schedules`: **pass**.
-
-**What it verifies:** The capture reaches the schedule overview with a seeded source.
-
-**Reaches:** The signed-in `/schedules` page renders with its “Schedules” heading at both viewports.
-
-**Stops at:** It does not create, edit, pause, resume, or delete a schedule.
-
-**Run one journey:**
+- [`pause-and-resume-source`](../../../../e2e/journeys/pause-and-resume-source.journey.ts): Choose how often a data source syncs, pause it, and let it go on
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: collection-schedules"
+node e2e/verify-journeys.mjs --only pause-and-resume-source
 ```
 
-**Evidence:** `evidence/collection-schedules/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-A route capture does not prove schedule mutations or timer execution. DataConnect on the computer that holds the data decides how often it runs.
+**Not checked:** That a sync starts by itself when its time comes.

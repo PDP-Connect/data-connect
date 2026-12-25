@@ -18,24 +18,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** (1) required update path is under Add source; (2) uninstall uses native browser `confirm`, not an in-page explanation; (3) errors can be raw server text; (4) packs are not represented as a person-facing pack concept on these pages.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `add-data-source`. **Combined isolated run:** `add-data-source`: **fail**.
-
-**What it verifies:** The capture reaches the loading page before the catalog lookup fails.
-
-**Reaches:** The journey opens the Add source route but cannot load its package catalog.
-
-**Stops at:** It cannot inspect package rows or install, update, or remove an artifact because the GHCR catalog request is blocked.
-
-**Run one journey:**
+- [`add-data-source`](../../../../e2e/journeys/add-data-source.journey.ts): Add GitHub, see my records, and find it again later
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: add-data-source"
+node e2e/verify-journeys.mjs --only add-data-source
 ```
 
-**Evidence:** `evidence/add-data-source/<run-id>/` contains desktop and phone screenshots plus visible text. The failed Add source readiness assertion is also recorded in the Playwright trace.
-
-## Gotchas
-
-This result is a catalog failure, not a package-install test. The expected external registry is unavailable under `--net none`.
+**Not checked:** Updating and removing a package.

@@ -17,24 +17,13 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** some source detail, run, device and stream routes are reachable only through deep links/required-action events; stream health facts describe only what runtime reports; list has one entry per account while Overview aggregates connector types.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `stream-records`, `live-browser`, `sources-list-and-detail`. **Combined isolated run:** `stream-records`: **pass**, `live-browser`: **pass**, `sources-list-and-detail`: **pass**.
-
-**What it verifies:** Each route uses real identifiers from the seeded Spotify connection and run.
-
-**Reaches:** The journey opens a seeded Spotify stream, the run companion route, and the source detail page.
-
-**Stops at:** The routes do not demonstrate active browser assistance, stream health changes, or every relationship link.
-
-**Run one journey:**
+- [`sources-list-and-detail`](../../../../e2e/journeys/sources-list-and-detail.journey.ts): Go from my data sources to one record in one of them
+- [`live-browser`](../../../../e2e/journeys/live-browser.journey.ts): Type the security code a data source asks for, so its sync can finish
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: stream-records"
+node e2e/verify-journeys.mjs --only sources-list-and-detail --only live-browser
 ```
 
-**Evidence:** `evidence/stream-records/<run-id>/`, `evidence/live-browser/<run-id>/`, `evidence/sources-list-and-detail/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-A completed run’s stream page is not a live browser session.
+**Not checked:** Pages of a source that signs in through a browser window.

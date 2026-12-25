@@ -1,0 +1,25 @@
+Break: After you sign out, opening the app again lets anyone in.
+Journey: owner-login-lifecycle
+Claim: signed-out
+Rebuild: no
+
+diff --git a/reference-implementation/server/owner-auth.ts b/reference-implementation/server/owner-auth.ts
+index cbe508d67f..3fbeba2f25 100644
+--- a/reference-implementation/server/owner-auth.ts
++++ b/reference-implementation/server/owner-auth.ts
+@@ -1254,7 +1254,6 @@ async function handleOwnerLogout(req: AuthRequest, res: AuthResponse, context: O
+       return;
+     }
+   }
+-  await context.session.revokeSession(req);
+   if (endingSession) {
+     try {
+       await context.onSessionSignedOut(endingSession.sub, endingSession.idHash);
+@@ -1263,7 +1262,6 @@ async function handleOwnerLogout(req: AuthRequest, res: AuthResponse, context: O
+       console.warn("Could not revoke web push registrations during owner sign-out.");
+     }
+   }
+-  context.session.clearSession(res, req);
+   context.rotateCsrfCookie(req, res);
+   context.notifySessionLogout(req);
+   if (wantsHtml(req)) {

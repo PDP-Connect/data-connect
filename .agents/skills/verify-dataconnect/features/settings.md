@@ -21,24 +21,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 There is no separate Settings appearance/language/update page in this route. Theme control is in the console shell (see §20); app version is displayed in About, and no update action appears in this Settings inventory.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `settings`. **Combined isolated run:** `settings`: **pass**.
-
-**What it verifies:** The capture includes Developer mode, Remote access, Owner password, Owner sessions, desktop pairing, desktop settings, recovery code, and About.
-
-**Reaches:** The signed-in `/settings` route renders at desktop and phone widths with its Settings heading and sections.
-
-**Stops at:** It does not submit changes or verify native desktop settings.
-
-**Run one journey:**
+- [`settings`](../../../../e2e/journeys/settings.journey.ts): Set my name and see it stay
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: settings"
+node e2e/verify-journeys.mjs --only settings
 ```
 
-**Evidence:** `evidence/settings/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-The browser view shows desktop-only sections but cannot prove Tauri integration.
+**Not checked:** The other settings. Turning on other computers is in `device-exporters`.

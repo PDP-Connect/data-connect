@@ -20,24 +20,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** (1) “active” means source records available, but first sync outcomes can be empty/unverified; (2) browser run existence means an attempt, not successful login; (3) generic setup status shows raw fields such as state/run metadata; (4) time estimate is absent.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `first-collection`. **Combined isolated run:** `first-collection`: **pass**.
-
-**What it verifies:** The capture opens the result page for a connection created by the seed fixture after a successful real connector run.
-
-**Reaches:** The seeded Spotify setup-status page says “Connection active” and “Records are available for this account.”
-
-**Stops at:** It does not create a new provider connection or follow an actual sign-in, authorization, credential, or export flow.
-
-**Run one journey:**
+- [`add-data-source`](../../../../e2e/journeys/add-data-source.journey.ts): Add GitHub, see my records, and find it again later
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: first-collection"
+node e2e/verify-journeys.mjs --only add-data-source
 ```
 
-**Evidence:** `evidence/first-collection/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-The setup-result page is backed by seeded data. It does not prove a provider account was connected.
+**Not checked:** A first sync that finds nothing or fails.

@@ -19,24 +19,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** the app never shows a password; the server-hosted `/owner/login` says only “Owner password”. The standalone password window uses native system colors and styles, not the console design system. Lost password recovery for hosted server is an operator/environment action, not an on-screen flow.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `owner-login-lifecycle`. **Combined isolated run:** `owner-login-lifecycle`: **pass**.
-
-**What it verifies:** The isolated server signs out the browser session and returns the real server-rendered sign-in form.
-
-**Reaches:** The journey starts on the signed-in owner page, clicks “Sign out”, then shows the “Owner password” field and “Sign in to DataConnect” heading.
-
-**Stops at:** It does not create the first owner password, submit another password, test lockout, recover a password, or revoke other devices.
-
-**Run one journey:**
+- [`owner-login-lifecycle`](../../../../e2e/journeys/owner-login-lifecycle.journey.ts): Sign in, stay signed in, and sign out so nobody else gets in
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: owner-login-lifecycle"
+node e2e/verify-journeys.mjs --only owner-login-lifecycle
 ```
 
-**Evidence:** `evidence/owner-login-lifecycle/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-The doctor authenticates before each journey. This journey then signs out inside its disposable browser context; no real session is involved.
+**Not checked:** Setting the first password, changing it, and signing out other browsers.

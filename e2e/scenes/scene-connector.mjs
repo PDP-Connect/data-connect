@@ -128,6 +128,14 @@ export async function replayQueue(dir) {
       if (response.request_id !== message.request_id) {
         throw new Error(`Unexpected interaction response for ${response.request_id}`)
       }
+      // `accepts`: the one answer this made-up provider takes, by request id. Any other answer ends the run as a
+      // provider's refusal does, so a code that was lost or changed on the way cannot look like a finished sync.
+      const accepted = script.accepts?.[message.request_id]
+      if (accepted !== undefined && !Object.values(response.data ?? {}).includes(accepted)) {
+        emit({ error: { code: "login_failed", message: "The provider did not accept this code", retryable: false }, records_emitted: 0, status: "failed", type: "DONE" })
+        failed = true
+        break
+      }
     }
   }
   // The runtime requires a failed or cancelled DONE to end with a non-zero exit. Exit only after the pipe has

@@ -1,0 +1,18 @@
+Break: You type the security code, but it never reaches the data source.
+Journey: live-browser
+Claim: accepted
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/syncs/[runId]/actions.ts b/apps/console/src/app/(console)/syncs/[runId]/actions.ts
+index 559bce032d..6bbed8aba5 100644
+--- a/apps/console/src/app/(console)/syncs/[runId]/actions.ts
++++ b/apps/console/src/app/(console)/syncs/[runId]/actions.ts
+@@ -58,7 +58,7 @@ export async function submitRunInteractionAction(
+ 
+   try {
+     await submitRunInteraction(runId, {
+-      data: Object.keys(data).length > 0 ? data : undefined,
++      data: undefined,
+       interactionId,
+       status,
+     });

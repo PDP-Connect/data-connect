@@ -37,14 +37,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 - I did not execute API flows or verify server responses live. Error wording above is from branch code, not a live walk.
 - I did not reproduce the BASECHECK first-launch, sources setup, or connection-status flows; BASECHECK already inventories those. I only included cross-links where they explain how collected data is reached.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** no journey of its own. The `home-page` journey opens the same page on a seeded account.
+- [`phone-use`](../../../../e2e/journeys/phone-use.journey.ts): Get to my data sources on a phone
 
 ```sh
-pnpm --dir e2e run test:e2e capture.spec.ts -g "journey: home-page"
+node e2e/verify-journeys.mjs --only phone-use
 ```
 
-## Gotchas
-
-The route map is broader than this single navigation screenshot. Use the route baseline for page reachability.
+**Not checked:** Every link of the sidebar, and the jump palette. `capture.spec.ts` opens every page once.

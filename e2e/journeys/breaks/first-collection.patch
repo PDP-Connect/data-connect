@@ -1,0 +1,18 @@
+Break: Open records, after the first sync, opens a page with no records.
+Journey: add-data-source
+Claim: records
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/connect/status/[connectionId]/connect-status-links.ts b/apps/console/src/app/(console)/connect/status/[connectionId]/connect-status-links.ts
+index 98208c7abc..e23cc0b19e 100644
+--- a/apps/console/src/app/(console)/connect/status/[connectionId]/connect-status-links.ts
++++ b/apps/console/src/app/(console)/connect/status/[connectionId]/connect-status-links.ts
+@@ -61,7 +61,7 @@ export function sourceDetailHref(status: Pick<ConnectStatusLinkStatus, "connecti
+ }
+ 
+ export function sourceRecordsHref(status: Pick<ConnectStatusLinkStatus, "connection_id">): string {
+-  const params = new URLSearchParams({ connection: status.connection_id });
++  const params = new URLSearchParams({ connection: status.connection_id, q: status.connection_id });
+   return `/explore?${params.toString()}`;
+ }
+ 

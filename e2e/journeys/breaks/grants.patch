@@ -1,0 +1,16 @@
+Break: An app that can read your data is missing from Apps.
+Journey: grants
+Claim: listed
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/apps/load-apps.ts b/apps/console/src/app/(console)/apps/load-apps.ts
+index ad07361948..fa6b35090d 100644
+--- a/apps/console/src/app/(console)/apps/load-apps.ts
++++ b/apps/console/src/app/(console)/apps/load-apps.ts
+@@ -69,5 +69,5 @@ export async function loadApps(demo?: string, reads: LoadAppsReads = {}) {
+   for (const app of apps) {
+     app.sources = appSourceNames(app);
+   }
+-  return { apps: apps.map(app => applyAppReading({...app, offset}, lastReads, now)), approvals: approvals.data, clock, connectorDetailsUnavailable, now, sourceNames };
++  return { apps: apps.slice(1).map(app => applyAppReading({...app, offset}, lastReads, now)), approvals: approvals.data, clock, connectorDetailsUnavailable, now, sourceNames };
+ }

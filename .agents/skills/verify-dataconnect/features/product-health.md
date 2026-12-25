@@ -30,24 +30,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** Deployment is described as read-only diagnostics, not an overall “DataConnect health” screen. The server-unreachable page refers people to logs and restart with no embedded log viewer. Tray lifecycle and Deployment readiness are separate sources of product status.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `product-health`. **Combined isolated run:** `product-health`: **pass**.
-
-**What it verifies:** The capture reaches deployment readiness checks on the disposable server.
-
-**Reaches:** The `/deployment` page renders with its “Deployment” heading.
-
-**Stops at:** It does not stop host processes, fill disks, break the database, or verify external reachability.
-
-**Run one journey:**
+- [`product-health`](../../../../e2e/journeys/product-health.journey.ts): Find out why DataConnect does not work at another address
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: product-health"
+node e2e/verify-journeys.mjs --only product-health
 ```
 
-**Evidence:** `evidence/product-health/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-The harness cannot induce host-level failures without changing the isolated stack beyond this task.
+**Not checked:** A full disk, a broken database and a stopped server.

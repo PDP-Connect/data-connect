@@ -20,24 +20,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** (1) enrollment generates terminal commands and expects user to copy device secrets; (2) device—not server—owns schedule, so dashboard “Schedules” cannot configure it; (3) first heartbeat is needed before it appears; (4) several exporters require platform/OS permissions and CLI setup; (5) “local device exporter” is internal jargon; (6) local collector health can require troubleshooting on a different machine.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `device-exporters`. **Combined isolated run:** `device-exporters`: **pass**.
-
-**What it verifies:** The capture reaches the signed-in enrollment/list surface.
-
-**Reaches:** The `/device-exporters` page renders with “Local device exporters”.
-
-**Stops at:** No separate collector host, device key, or public callback is started in the sandbox.
-
-**Run one journey:**
+- [`device-exporters`](../../../../e2e/journeys/device-exporters.journey.ts): Copy data from the Codex on my computer
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: device-exporters"
+node e2e/verify-journeys.mjs --only device-exporters
 ```
 
-**Evidence:** `evidence/device-exporters/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-The page is available, but the collector must run on the machine that has the local data.
+**Not checked:** The program on the other computer. The check uses the code the way that program does.

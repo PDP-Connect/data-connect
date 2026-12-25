@@ -1,79 +1,74 @@
 ---
 name: verify-dataconnect
-description: Verify the DataConnect web console with its disposable reference server, browser journeys, screenshots, and visible-text evidence. Use when checking a console feature or capturing a newcomer walk.
+description: Check that DataConnect's web console still works for a person, by walking its journeys in a real browser against a disposable server. Use after changing the console or the reference server, when asked whether a feature works, or when adding a feature that a person uses.
 ---
 
 # Verify DataConnect
 
-This skill drives the HTTP console and reference server from a fresh harness data folder. It does not cover the Tauri desktop shell. The desktop shell can reach the real operating-system keyring; a display alone does not isolate that storage.
-
-## Launch
-
-Choose a disk-backed folder for scratch data, logs, and evidence. Set `VERIFY_DIR` to that folder before running commands. From the repository root, run every declared journey and the route baseline in one invocation. This launches one disposable stack, builds the console once, captures the journeys, saves evidence, and tears the stack down:
-
 ```sh
-VERIFY_DIR=/path/to/a/disk-backed/verify-run
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output"
+node e2e/verify-journeys.mjs
 ```
 
-The harness makes a production build of `apps/console`, starts a fresh reference server and console on random loopback ports, and makes a fresh SQLite database and random owner password. Do not set `E2E_BASE_URL`, `E2E_DATA_DIR`, `E2E_OWNER_PASSWORD`, `E2E_REMOTE_BASE_URL`, or `E2E_BUFFERING_BASE_URL`. The harness rejects them.
+It builds the console, then walks every journey in `e2e/journeys/`, each on its own new app with made-up data. A journey does what a person does: press, type, wait for the result, close the page and come back later. The whole run takes about 4 minutes on a GitHub machine, build included; one journey takes 11 to 25 seconds.
 
-The harness builds on every run. The latest combined run built the console in 38.01 seconds and ran 26 Playwright tests in about 2.9 minutes; 25 passed and the Add source journey failed when its offline GHCR catalog request stayed unavailable. The E2E README reports a 27–90 second build range. The console build writes `apps/console/.next`; only one harness run can use this checkout at a time.
+## Read the answer
 
-The specified `--scratch` directory is on disk under `$VERIFY_DIR`. `test-sandbox` sets `TEST_TMPDIR` to this path. The harness removes its owned `dataconnect-e2e-*` child when it exits. The empty parent directory may be reused. This keeps the harness's required network and PID isolation while avoiding its default private `/tmp` work directory.
+| Answer | Exit code | What to do |
+| --- | --- | --- |
+| works | 0 | Every claim of the journey held. |
+| broken | 1 | The named claim did not hold, on two new apps in a row. Look at the page it saw, then at your change. |
+| could not tell | 2 | The app did not start, the made-up data could not be put in, the walk ended early, or the journey was broken only once. Find out why and run it again. **Never report this as a pass.** |
 
-The app is usable when the log shows `Reference startup` and `Console startup`, and the doctor step signs in with the generated owner password and renders the live Sources page. `next start` prints a standalone-output warning in this checkout; it still served the production build in the proving run.
+The answer is the program's, from what the browser saw. Report it as printed. Do not turn "broken" into "works" because the page looks right to you, or because the failure looks unrelated: show the evidence and say what you think.
 
-## Doctor
+For every journey, `.verify-journeys/journeys/<id>/` holds `run.log`, the answer (`browser/<id>.answer.json`), and the page at every claim as a picture and as text (`browser/seen/<id>/`).
 
-The doctor check reads the disposable instance's ownership marker and process list, signs in to validate owner auth, and verifies that the live Sources page renders. It changes no feature data:
-
-```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs doctor.spec.ts --output "$VERIFY_DIR/playwright-output"
-```
-
-Every capture journey calls the same doctor before it seeds data or drives a feature. This harness is one-shot; a separate doctor invocation starts another fresh stack. The app has no build-SHA endpoint, so the build identity is the checkout passed to this harness command.
-
-## Drive
-
-The capture driver reads ordered JSON journeys from `e2e/journeys/`. A step opens a URL path or performs a role/name click, waits for visible text or a heading, then captures the page. Desktop-only and phone-only actions let a journey follow the responsive control that a person sees at that width. The all-journey command above omits `--grep`. For a focused run, select one journey by its test title:
+## Run less, or side by side
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: sources-list-and-detail"
+node e2e/verify-journeys.mjs --only grants --only search   # these journeys
+node e2e/verify-journeys.mjs --part 1/2                    # half of them; run 2/2 on another machine
+node e2e/verify-journeys.mjs --jobs 1                      # one app at a time (default 2)
 ```
 
-For fixture data, the capture logs in through the owner screen, requests a device code through the console, approves it in the browser, and passes the resulting short-lived owner token to `e2e/seed-fixture.mjs`. That helper uses the real seed connector and `runConnector` runtime against the same `PDPP_DB_PATH` as the harness server. It requires a successful run and at least one emitted record. It does not call the CLI `pdpp seed`; that command's automatic `/device/approve` call has no owner-session cookie or CSRF token, while the server requires both.
+The [feature map](features/README.md) says which journey checks which feature, and what no journey checks. If your change is in the last column, say that it was not checked.
 
-Use the page the way a person does. Open navigation links and click the visible list row. Do not call server actions directly, write rows into SQLite, or use test-only endpoints to create product state. Seed connector records are fictional fixture data; do not use a real company login.
-
-## Evidence
-
-Evidence is written to `$VERIFY_DIR/evidence`, beside the harness scratch, so cleanup cannot remove it. Journey evidence uses `evidence/<journey-id>/<timestamp>/`. Each route baseline uses `evidence/baseline-<local-date>/`.
-
-Each journey run gets its own timestamped directory.
-
-For each step, the driver saves a full-page desktop PNG, a full-page phone PNG, and the body text in DOM reading order for each viewport. `visible-text.txt` is updated after every captured step, so a failed assertion still leaves the screens and text that led to the failure. `capture.json` records the journey, run id, base origin, viewport sizes, and artifact names. The capture does not call a model. A later newcomer walk can give the PNGs and text to a model that has not seen DataConnect and ask what each screen means.
-
-A proof must show the action and its result. Check the visible state and relevant side effect: the capture journey asserts that Spotify appears in Sources, opens its detail surface at both desktop and phone widths, and the seeder confirms emitted fixture records before navigation. Screenshots alone do not prove the data was written.
-
-## Cleanup
-
-The harness owns and stops its reference, console, build, and Playwright process groups. It removes its fresh data folder on success, failure, timeout, SIGINT, and SIGTERM. `test-sandbox --pidns` reaps detached browser descendants. The `--output` option keeps Playwright failure traces in the disk-backed `verify-run` directory. Do not kill processes by name.
-
-Evidence survives cleanup under `$VERIFY_DIR/evidence`. To remove only the empty disk-backed sandbox parent after a run, use:
+## Prove the check
 
 ```sh
-rmdir "$VERIFY_DIR/sandbox-scratch"
+node e2e/verify-journeys.mjs --prove
 ```
 
-Keep the `evidence` directory. Do not run two harnesses in this checkout at once.
+It plants every break in `e2e/journeys/breaks/`, one at a time, in a private copy of the checkout, and requires that its journey answers "broken" at the claim the break is about. Each break in the console needs a new build, about 2.5 minutes and 9 GB of memory, so `--jobs 2` needs twice that memory. All 23 breaks take about 15 minutes in six parts on six machines (`--prove --part 1/6 --jobs 1`), and more than an hour on one. Run it for a journey you add or change (`--prove --only <id>`), and for all of them when you change `e2e/journeys/person.ts` or `e2e/journeys.spec.ts`.
 
-## Helpers
+A break that no longer applies, because the code it changes has moved, gives "could not tell". Plant the same fault in the new code. Do not delete the break.
 
-The executable doctor and capture commands are the `doctor.spec.ts` and `capture.spec.ts` invocations above. To run a different declared journey, set `--grep` to `journey: ` followed by the JSON journey's `id`. Journeys are ordered lists in `e2e/journeys/`; the feature map explains how to add them. The driver captures only. It does not ask a model to interpret the screens.
+## Add or change a journey
 
-For fixture data, the capture driver runs `node --import tsx e2e/seed-fixture.mjs spotify` (or `github` or `reddit`) with the fresh harness URLs, database path, and owner token in its child environment. Do not run that command by hand; those values exist only inside the isolated capture run.
+1. Write `e2e/journeys/<id>.journey.ts`. Copy a short one, such as `search.journey.ts`.
+2. Put in data whose names come from `word(…)`. They are new in every run, so an empty, stale or example page cannot pass.
+3. Each `claim` is one sentence that the person would say, and everything it takes to see it. Read back what the app says it did: after "Remove access", the app that lost access tries to read.
+4. Come back later (`me.comeBack()`) for anything the app should keep. A journey that never presses or never comes back answers "could not tell".
+5. Save a break as `e2e/journeys/breaks/<name>.patch`: the smallest change to the app that a person would notice. Its first lines say what breaks, which journey and claim must notice, and whether the console must be rebuilt.
+6. `node e2e/verify-journeys.mjs --prove --only <id>`: the untouched app works, and the break is noticed.
+7. Add it to the feature map.
 
-The connector catalog fetches its signed contents from `ghcr.io` on each request. Network isolation blocks that request, so `/sources/add` cannot show the live catalog in this harness. Demo routes for Home, Sources, source detail, Add source, Explore, and Grants need a non-production Next runtime: `/?demo=calm|alarm|decide`, `/sources?demo=mixed|healthy|attention`, `/sources/[connector]?demo=atlas`, `/sources/add?demo=atlas`, `/explore?demo=atlas`, and `/apps?demo=atlas`. Those page gates require `NODE_ENV !== "production"`, while the harness uses `next build` and `next start`. Syncs is an exception: `/syncs?demo=1` takes the demo branch without a `NODE_ENV` check, so it can be captured by this production harness if declared as a journey. The E2E README rejects `next dev` for its specs because its HMR websocket can reload the router during a relay test. The repo has no separate isolated capture command for the other demo routes today. Do not infer that their demo-only states were verified by a production screenshot. The feature map records these limits.
+Never widen a claim to make a run pass. If the words changed on purpose, change the words in the claim and prove the journey again.
 
-For a larger map of product flows, follow the conventions in `features/README.md`. Use `/maintain-verification-skill` when the map needs maintenance.
+## Pictures of every page
+
+`capture.spec.ts` opens every console route once and saves pictures and visible text for a reader. It does not say that anything works.
+
+```sh
+pnpm --dir e2e run test:e2e capture.spec.ts
+```
+
+`doctor.spec.ts` is the quickest check that the app starts and that the owner can sign in.
+
+## Limits
+
+- Linux with `bubblewrap` and a systemd user session. The harness (`e2e/harness.mjs`) refuses to run without isolation: the app reaches only itself, on a random port, with a new data folder and password. It rejects `E2E_BASE_URL`, `E2E_DATA_DIR` and `E2E_OWNER_PASSWORD`. Never point it at a real server.
+- Web console and reference server only. The desktop window, tray, keychain and installers are not covered.
+- Data source companies, the source registry and the browser vendor's push service are stand-ins. A company that changes its own site is not noticed here.
+- One run at a time in a checkout: runs share `apps/console/.next` and `.verify-journeys/`.
+- The harness stops what it started. Do not kill processes by name. `.verify-journeys/` is ignored by git and may be deleted.

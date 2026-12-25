@@ -23,16 +23,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** This `/consent?challenge=…` page is rendered by the console, not server HTML. The `/consent?request_uri=…` page is server-rendered and has different copy and controls. A server-rendered hosted-MCP source-picker helper remains for compatibility validation responses but current `/oauth/authorize` sends no-source requests here instead. The server has a one-time access mode but the current console page fixes access mode to ongoing and exposes no one-time choice. The page’s backend request/challenge errors can become generic Next not-found or thrown errors; it does not show a friendly expired-request panel. Expiry values are supplied by the server, even though this commit currently supplies 90 days, one year, and no end date. **V** cited files.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `no`; no feature journey is declared. **Result:** `not run`.
+- [`connect-an-mcp-client`](../../../../e2e/journeys/connect-an-mcp-client.journey.ts): Give an app the address, allow it, and see it read my data
 
-**Reachability:** No consent challenge was created. The baseline request to bare `/consent` returns a not-found page.
+```sh
+node e2e/verify-journeys.mjs --only connect-an-mcp-client
+```
 
-**Stops at:** A valid, pending `challenge` must come from an OAuth client request. Do not fabricate a challenge or grant.
-
-There is no honest feature-flow command for this precondition. The all-route baseline records only route presence when the path is listed; it does not turn a missing consent request, installer, or native desktop state into a feature pass.
-
-## Gotchas
-
-The console page requires a real pending challenge and an owner session. The baseline 404 is not a consent-flow pass.
+**Not checked:** Saying no, narrowing by stream or time, and a request that ran out.

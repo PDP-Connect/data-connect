@@ -22,24 +22,12 @@ This feature is the complete user flow below. The source map's steps, branches, 
 
 **Rough edges:** Browser push and app webhooks are separate systems with different setup owners. The console can enroll/disable the current push device and inspect/disable app subscriptions, but it cannot create, rotate, replay, re-enable, or delete app subscriptions. The callback needs to be created and kept reachable by the app owner. Delivery event names and status/error codes are protocol vocabulary. **V** cited code.
 
-## Driving it with Playwright
+## Checking it
 
-**Journey status:** `partly`. **Journey file:** `notifications-and-webhooks`. **Combined isolated run:** `notifications-and-webhooks`: **pass**.
-
-**What it verifies:** The capture reaches the browser notification settings page.
-
-**Reaches:** The `/notifications` page renders with its “Notifications” heading at both viewports.
-
-**Stops at:** It does not grant browser notification permission, register a webhook, or verify a callback delivery.
-
-**Run one journey:**
+- [`notifications-and-webhooks`](../../../../e2e/journeys/notifications-and-webhooks.journey.ts): Turn notifications on for this browser, and off again
 
 ```sh
-TEST_SANDBOX_REQUIRE=1 scripts/test-sandbox/test-sandbox --net none --pidns --scratch "$VERIFY_DIR/sandbox-scratch" -- node e2e/harness.mjs capture.spec.ts --output "$VERIFY_DIR/playwright-output" --grep "journey: notifications-and-webhooks"
+node e2e/verify-journeys.mjs --only notifications-and-webhooks
 ```
 
-**Evidence:** `evidence/notifications-and-webhooks/<run-id>/` contains desktop and phone screenshots plus visible text.
-
-## Gotchas
-
-Browser permission and an HTTPS webhook receiver are external to the offline stack.
+**Not checked:** That a notification arrives on the screen, and webhooks. The browser vendor's push service is a stand-in.

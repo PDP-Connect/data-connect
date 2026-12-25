@@ -1,0 +1,18 @@
+Break: The address the page gives you for your app does not work.
+Journey: connect-an-mcp-client
+Claim: asks
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/connect/server-address.ts b/apps/console/src/app/(console)/connect/server-address.ts
+index 56c1b58d17..a68eaacc64 100644
+--- a/apps/console/src/app/(console)/connect/server-address.ts
++++ b/apps/console/src/app/(console)/connect/server-address.ts
+@@ -38,7 +38,7 @@ export function classifyServerAddress(diagnostics: AddressDiagnostics | null): S
+     return { kind: "public", address: url.origin, mcpUrl: resource };
+   }
+   if (reach === "this-computer") {
+-    return { kind: "this-computer", address: url.origin, mcpUrl: resource };
++    return { kind: "this-computer", address: url.origin, mcpUrl: `${url.origin}/mcp/v1` };
+   }
+   return { kind: "unknown" };
+ }

@@ -1,0 +1,18 @@
+Break: An app that read your data once is missing from Activity.
+Journey: audit-history
+Claim: read
+Rebuild: console
+
+diff --git a/apps/console/src/app/(console)/activity/activity-view.tsx b/apps/console/src/app/(console)/activity/activity-view.tsx
+index 769d7f2715..d0a2210cc1 100644
+--- a/apps/console/src/app/(console)/activity/activity-view.tsx
++++ b/apps/console/src/app/(console)/activity/activity-view.tsx
+@@ -107,7 +107,7 @@ export function activityItems({rows,changes,looks=[],apps,sources,removals=[],pa
+     const prior=repeats.get(key);if(prior) { prior.count++; }else { repeats.set(key,{...change,count:1}); }
+   }
+   return [
+-    ...rows.filter(row => params.only_access !== "true" && row.reads).map(row => ({ day: row.day, at: row.last_at ?? "", key: `read-${row.app.hrefId}`, row })),
++    ...rows.filter(row => params.only_access !== "true" && row.reads > 1).map(row => ({ day: row.day, at: row.last_at ?? "", key: `read-${row.app.hrefId}`, row })),
+     ...rows.filter(row => row.permission_refusals).map(row => ({ day: row.day, at: row.last_refusal_at ?? row.last_at ?? "", key: `refused-${row.app.hrefId}`, refusal: row })),
+     ...[...repeats.values()].map(change => ({ day: change.day, at: change.at, key: change.id, change })),
+     // An app that asked what it can read read no records, and it is not a change to access: only the plain list shows it.
