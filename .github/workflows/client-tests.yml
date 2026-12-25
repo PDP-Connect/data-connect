@@ -220,7 +220,8 @@ jobs:
         run: |
           pnpm --dir e2e install --frozen-lockfile
           node --test e2e/harness.test.mjs e2e/harness-cleanup.test.mjs \
-            e2e/harness-teardown-deadline.test.mjs e2e/harness-teardown-timer.test.mjs
+            e2e/harness-teardown-deadline.test.mjs e2e/harness-teardown-timer.test.mjs \
+            e2e/harness-startup-failure.test.mjs
 
       - name: Test browser namespace isolation
         run: |
