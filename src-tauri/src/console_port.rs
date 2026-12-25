@@ -20,13 +20,13 @@
 //!
 //! ## The rules
 //!
-//! - An owner pin (`RemoteAccessConfig::console_port`) always wins, and a
-//!   taken pin fails the start (`allocate_loopback_port`). Unchanged here.
+//! - An owner pin (`RemoteAccessConfig::console_port`) always wins.
 //! - Otherwise the console asks for the persisted port. On first launch there
 //!   is none, so it asks for `DEFAULT_CONSOLE_PORT`, or for a fresh port if
 //!   that one is taken, and persists whatever it gets.
-//! - If the persisted port is taken, the console still starts, on another
-//!   port, but never silently: the caller logs a warning, shows an OS
+//! - If the pinned or persisted port is taken, the console still starts, on
+//!   another port, because Settings, where a pin is changed, is served by the
+//!   console itself. It is never silent: the caller logs a warning, shows an OS
 //!   notification, and the console receives the stable port in
 //!   `STABLE_PORT_ENV` so Settings can name both ports. The persisted value
 //!   is NOT overwritten, so the next launch returns to it once it is free.
@@ -99,8 +99,7 @@ pub(crate) struct ConsolePortPlan {
     /// (first launch) the port chosen now.
     pub(crate) stable: u16,
     /// The hint for `Supervisor::start_on_port`. `None` asks for a fresh
-    /// port. Ignored when a pin is set, because the pin travels as the
-    /// spec's `requested_port` and wins over any hint.
+    /// port.
     pub(crate) preferred: Option<u16>,
 }
 
@@ -120,13 +119,7 @@ pub(crate) fn plan_console_port(
     is_free: impl Fn(u16) -> bool,
     fresh: impl FnOnce() -> Option<u16>,
 ) -> ConsolePortPlan {
-    if let Some(pin) = pinned {
-        return ConsolePortPlan {
-            stable: pin,
-            preferred: None,
-        };
-    }
-    let stable = match persisted {
+    let stable = match pinned.or(persisted) {
         Some(port) => port,
         None if is_free(DEFAULT_CONSOLE_PORT) => DEFAULT_CONSOLE_PORT,
         // First launch with the default taken: pick the port now so the
@@ -185,14 +178,34 @@ mod tests {
     }
 
     #[test]
-    fn a_pin_wins_over_everything_and_leaves_the_hint_empty() {
+    fn a_pin_wins_over_everything() {
         let plan = plan_console_port(Some(4310), Some(7664), Some(40000), all_free, no_fresh);
         assert_eq!(
             plan,
             ConsolePortPlan {
                 stable: 4310,
-                preferred: None
+                preferred: Some(4310)
             }
+        );
+    }
+
+    #[test]
+    fn a_taken_pin_starts_on_another_port_and_stays_the_stable_one() {
+        use crate::commands::process_supervisor::{loopback_port_range_is_free, pick_loopback_port};
+
+        let other_program = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let pin = other_program.local_addr().unwrap().port();
+        let is_free = |port| loopback_port_range_is_free(port, false);
+
+        let plan = plan_console_port(Some(pin), Some(pin), None, is_free, no_fresh);
+        let actual = pick_loopback_port(false, None, plan.preferred).unwrap();
+
+        assert_eq!(plan.stable, pin, "Settings and the notification name the pinned port");
+        assert_ne!(actual, pin);
+        assert_eq!(
+            port_to_persist(Some(pin), Some(pin), actual),
+            None,
+            "the next launch asks for the pin again"
         );
     }
 

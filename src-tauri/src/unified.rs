@@ -21,7 +21,7 @@ use crate::owner_credential::{
 };
 use crate::remote_access::{
     load_remote_access_config, off_remote_access_config, save_remote_access_config,
-    CredentialReference, LanPauseReason, RemoteAccessConfig,
+    CredentialReference, RemoteAccessConfig,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -115,6 +115,8 @@ const OWNER_PASSWORD_SOURCE_DESKTOP_GENERATED: &str = "desktop_generated";
 const OWNER_CREDENTIAL_REVEAL_PROOF_ENV: &str = "PDPP_OWNER_CREDENTIAL_REVEAL_PROOF";
 const OWNER_CREDENTIAL_REVEAL_COOKIE: &str = "pdpp_owner_credential_reveal";
 const OWNER_SESSION_COOKIE: &str = "pdpp_owner_session";
+/// A server that ran this long before it stopped has all its restarts again.
+const RESTART_COUNT_RESET: Duration = Duration::from_secs(600);
 const UNIFIED_SHUTDOWN_BUDGET: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -360,27 +362,9 @@ struct ShutdownState {
     complete: bool,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-struct LanLaunchState {
-    bind_host: Option<String>,
-    pause_reason: Option<LanPauseReason>,
-}
-
-impl LanLaunchState {
-    fn from_config(config: &RemoteAccessConfig) -> Self {
-        Self {
-            bind_host: config.lan_bind_host().map(str::to_owned),
-            pause_reason: config.lan_pause_reason(),
-        }
-    }
-}
-
 struct UnifiedStack {
     ri: SupervisorHandle,
     console: SupervisorHandle,
-    // Actual LAN state chosen for the installed process specs, not a separate
-    // watcher sample that might predate a network change during restart.
-    lan_launch: LanLaunchState,
     // A supervised RI restart uses the same process spec and output directory.
     _startup_identity_dir: tempfile::TempDir,
     /// Unlike ngrok's `HeldNgrok` (held OUTSIDE `stack` in
@@ -399,6 +383,17 @@ struct UnifiedStack {
 }
 
 impl UnifiedStack {
+    /// Which failure to show when one of the servers has ended for good.
+    fn ended(&self) -> Option<StartupFailureKind> {
+        if self.ri.has_ended() {
+            Some(StartupFailureKind::Server)
+        } else if self.console.has_ended() {
+            Some(StartupFailureKind::Console)
+        } else {
+            None
+        }
+    }
+
     fn stop(&mut self) -> Result<(), String> {
         self.stop_until(std::time::Instant::now() + UNIFIED_SHUTDOWN_BUDGET)
     }
@@ -939,8 +934,19 @@ pub(crate) fn startup_show_logs(app: AppHandle) -> Result<(), String> {
 
 /// Show the appropriate recovery page or report the failure in the startup window.
 fn handle_bootstrap_failure(app: &AppHandle, context: &str, failure: BootstrapFailure) {
+    if let Some(kind) = record_bootstrap_failure(app, context, failure) {
+        show_startup_failure(app, kind);
+    }
+}
+
+/// Keep the failure for the tray and the next window. `None` while quitting.
+fn record_bootstrap_failure(
+    app: &AppHandle,
+    context: &str,
+    failure: BootstrapFailure,
+) -> Option<StartupFailureKind> {
     if shutdown_has_been_requested(app) {
-        return;
+        return None;
     }
     let (kind, status, message) = match failure {
         BootstrapFailure::Recovery { page, message } => {
@@ -957,7 +963,7 @@ fn handle_bootstrap_failure(app: &AppHandle, context: &str, failure: BootstrapFa
         *failure = Some(kind);
     }
     set_status(app, status);
-    show_startup_failure(app, kind);
+    Some(kind)
 }
 
 fn show_startup_failure(app: &AppHandle, kind: StartupFailureKind) {
@@ -969,25 +975,29 @@ fn show_startup_failure(app: &AppHandle, kind: StartupFailureKind) {
     }
 }
 
+/// Say that a tray action failed. It does not touch the status: the servers
+/// are as they were, and `UnifiedStatus::Error` would hide the working console.
+fn report_failed_tray_action(app: &AppHandle, action: &str, error: &dyn std::fmt::Display) {
+    log::error!("Tray action failed: could not {action}: {error}");
+    crate::attach_window::show_notification(app, "DataConnect", &format!("DataConnect couldn’t {action}."));
+}
+
 fn handle_tray_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
     match tray_action_for_menu_id(event.id().as_ref()) {
         TrayAction::OpenConsole => focus_or_bootstrap(app.clone()),
         TrayAction::OpenBrowser => match browser_console_url(app) {
             Ok(url) => {
                 if let Err(error) = open::that_detached(url) {
-                    log::error!("Failed to open console in the browser: {error}");
-                    set_status(app, UnifiedStatus::Error);
+                    report_failed_tray_action(app, "open DataConnect in your browser", &error);
                 }
             }
             Err(error) => {
-                log::error!("Failed to resolve console URL: {error}");
-                set_status(app, UnifiedStatus::Error);
+                report_failed_tray_action(app, "open DataConnect in your browser", &error);
             }
         },
         TrayAction::ShowLogs => {
             if let Err(error) = open_log_file(app) {
-                log::error!("Failed to open DataConnect logs: {error}");
-                set_status(app, UnifiedStatus::Error);
+                report_failed_tray_action(app, "show the log", &error);
             }
         }
         TrayAction::AttachServer => crate::attach_window::open_attach_window(
@@ -998,8 +1008,7 @@ fn handle_tray_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = crate::attach_window::detach_and_restart(&app).await {
-                    log::error!("Detach failed: {error}");
-                    set_status(&app, UnifiedStatus::Error);
+                    report_failed_tray_action(&app, "disconnect from the server", &error);
                 }
             });
         }
@@ -1205,6 +1214,7 @@ fn ri_process_spec(
         restart: RestartPolicy::Bounded {
             max: 3,
             backoff: Duration::from_millis(500),
+            reset_after: RESTART_COUNT_RESET,
         },
         process_group: true,
         stop: StopPolicy {
@@ -1434,16 +1444,9 @@ fn console_process_spec(
     remote_access: &RemoteAccessConfig,
     stable_port: u16,
 ) -> ProcessSpec {
-    // The console is the only process a LAN device ever connects to
-    // directly (AS/RS stay internal loopback-only, see `ri_process_spec`'s
-    // doc comment) -- so `my_devices_only` binding a LAN address means THIS
-    // listener, not the RS's `PDPP_BIND_HOST`, even though both end up
-    // carrying the same detected address via `remote_access.fields`. Every
-    // other posture keeps today's hardcoded loopback exactly as before.
-    let console_hostname = remote_access.lan_bind_host().unwrap_or("127.0.0.1");
     let mut env = env_map(vec![
         (OsString::from("NODE_ENV"), OsString::from("production")),
-        (OsString::from("HOSTNAME"), OsString::from(console_hostname)),
+        (OsString::from("HOSTNAME"), OsString::from("127.0.0.1")),
         (OsString::from("PORT"), OsString::from("{port}")),
         (OsString::from("PDPP_AS_URL"), OsString::from(ri_origin)),
         (OsString::from("PDPP_RS_URL"), OsString::from(rs_origin)),
@@ -1490,6 +1493,7 @@ fn console_process_spec(
         restart: RestartPolicy::Bounded {
             max: 3,
             backoff: Duration::from_millis(500),
+            reset_after: RESTART_COUNT_RESET,
         },
         process_group: true,
         stop: StopPolicy {
@@ -1497,11 +1501,10 @@ fn console_process_spec(
             escalate: Duration::from_secs(3),
             total: Duration::from_secs(8),
         },
-        // The console is the one surface a proxy or tunnel route points at
-        // (it fronts AS/RS internally) -- see RemoteAccessConfig::console_port's
-        // doc comment. RI keeps its dynamic AS/RS allocation; only this spec
-        // ever receives a pin.
-        requested_port: remote_access.console_port,
+        // The caller chooses the port, pinned or not (`crate::console_port`),
+        // and passes it to `start_on_port`. A pin set here would stop the
+        // start when another program holds it.
+        requested_port: None,
     }
 }
 
@@ -1528,6 +1531,7 @@ impl EventSink for UnifiedEventSink {
                 LifecycleState::Starting
                 | LifecycleState::Exited { .. }
                 | LifecycleState::Restarting
+                | LifecycleState::GaveUp
                 | LifecycleState::Stopped => {
                     ready.remove(&label);
                 }
@@ -1536,6 +1540,10 @@ impl EventSink for UnifiedEventSink {
         } else {
             false
         };
+        if lifecycle == LifecycleState::GaveUp {
+            tauri::async_runtime::spawn(report_ended_stack(self.app.clone()));
+            return;
+        }
         // Bootstrap owns the status through teardown, sign-in and window handoff.
         if startup_is_in_progress(&self.app) {
             return;
@@ -1556,6 +1564,39 @@ impl EventSink for UnifiedEventSink {
             _ => {}
         }
     }
+}
+
+/// A server ended and will not be started again. Put away what is left of the
+/// stack and open the startup window, whose "Try again" starts a new one.
+async fn report_ended_stack(app: AppHandle) {
+    let gate = app.state::<UnifiedRuntimeState>().stack_start_gate.clone();
+    with_stack_start_gate(gate, || async move {
+        // Whoever held the gate may already have replaced this stack, or
+        // failed and reported it.
+        let ended = app
+            .state::<UnifiedRuntimeState>()
+            .stack
+            .lock()
+            .ok()
+            .and_then(|stack| stack.as_ref().and_then(UnifiedStack::ended));
+        let Some(kind) = ended else {
+            return;
+        };
+        if let Some(console) = app.get_webview_window(CONSOLE_WINDOW_LABEL) {
+            let _ = console.hide();
+        }
+        let teardown_app = app.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            teardown_managed_on_error(&teardown_app, true, StopReason::BootstrapFailed)
+        })
+        .await;
+        handle_bootstrap_failure(
+            &app,
+            "Keeping DataConnect running",
+            BootstrapFailure::at(kind, "a server stopped and could not be started again".into()),
+        );
+    })
+    .await;
 }
 
 struct ManagedStackStart {
@@ -1698,12 +1739,8 @@ fn start_managed_stack(
         |port| loopback_port_range_is_free(port, false),
         || allocate_loopback_port(false, None).ok(),
     );
-    let console_port = pick_loopback_port(
-        false,
-        remote_access.console_port,
-        console_port_plan.preferred,
-    )
-    .map_err(|error| format!("Failed to choose the console port: {error}"))?;
+    let console_port = pick_loopback_port(false, None, console_port_plan.preferred)
+        .map_err(|error| format!("Failed to choose the console port: {error}"))?;
     add_console_origin_environment(&mut ri_env, console_port);
 
     let sink = UnifiedEventSink { app: app.clone() };
@@ -1876,7 +1913,6 @@ fn start_managed_stack(
             ri,
             console,
             _startup_identity_dir: startup_identity_dir,
-            lan_launch: LanLaunchState::from_config(remote_access),
             cloudflare_tunnel,
         },
         ngrok,
@@ -4186,6 +4222,10 @@ pub(crate) enum RestartNotice {
     SignInChanged,
     /// Any other change that the servers read only at start.
     Settings,
+    /// An automatic repeat of a `Settings` restart that failed. The first
+    /// failure already opened a window; a repeat opens none, so it never
+    /// takes the screen from someone who closed it.
+    Retry,
 }
 
 impl RestartNotice {
@@ -4193,7 +4233,7 @@ impl RestartNotice {
         match self {
             Self::SignInOn => "Turning on sign-in. A few seconds.",
             Self::SignInChanged => "Updating sign-in. A few seconds.",
-            Self::Settings => "Applying your change. A few seconds.",
+            Self::Settings | Self::Retry => "Applying your change. A few seconds.",
         }
     }
 }
@@ -4257,6 +4297,7 @@ where
     // opens and any hidden console stays hidden.
     let covered = cover_visible_console(app, notice);
     let startup_opened = !covered
+        && notice != RestartNotice::Retry
         && open_startup_window(app)
             .inspect_err(|error| log::warn!("Failed to open the restart window: {error}"))
             .is_ok();
@@ -4285,7 +4326,10 @@ where
                 let _ = console.hide();
             }
         }
-        handle_bootstrap_failure(app, "Restarting DataConnect", failure);
+        let failed = record_bootstrap_failure(app, "Restarting DataConnect", failure);
+        if let (Some(kind), true) = (failed, notice != RestartNotice::Retry) {
+            show_startup_failure(app, kind);
+        }
         message
     })
 }
@@ -4334,15 +4378,15 @@ const AUTOSTART_STATE_POLL_INTERVAL: Duration = Duration::from_secs(3);
 /// human-paced event where a few seconds of latency is unobservable.
 ///
 /// Spawned exactly once from `setup()`, before the first
-/// `bootstrap_and_open_console` call. `last_applied` seeds from the config
+/// `bootstrap_and_open_console` call. `observed` seeds from the config
 /// file's state at that moment -- the same read `bootstrap_and_open_console`
 /// is about to make to launch the stack for the first time -- so the first
 /// poll tick never fires spuriously. A restart this task itself triggers
-/// updates `last_applied` before handing control to
+/// updates `observed` before handing control to
 /// `restart_after_remote_access_config`, so that restart's own (unchanged)
 /// config read never re-triggers a loop; every subsequent Tauri-side restart
 /// (from `set_remote_access_config` / `configure_remote_access`, or a later
-/// external change) is likewise absorbed into `last_applied` as it happens,
+/// external change) is likewise absorbed into `observed` as it happens,
 /// since this is the only task that ever advances it.
 /// Decrypt a pending `ngrok_authtoken_sealed` (written by `owner-remote-access.ts`'s
 /// POST handler, see `RemoteAccessConfig::ngrok_authtoken_sealed`'s doc comment
@@ -4671,41 +4715,73 @@ fn restart_relevant_view(config: &RemoteAccessConfig) -> RemoteAccessConfig {
 fn remote_access_restart_needed(
     current: &RemoteAccessConfig,
     last_observed: &RemoteAccessConfig,
-    running_lan: Option<&LanLaunchState>,
 ) -> bool {
     restart_relevant_view(current) != restart_relevant_view(last_observed)
-        || running_lan.is_some_and(|running| {
-            running.bind_host.as_deref() != current.lan_bind_host()
-                || running.pause_reason != current.lan_pause_reason()
-        })
+}
+
+const FAILED_RESTART_FIRST_WAIT: Duration = Duration::from_secs(30);
+const FAILED_RESTART_MAX_WAIT: Duration = Duration::from_secs(600);
+
+/// The configuration the watcher last acted on.
+#[derive(Debug, Eq, PartialEq)]
+enum ObservedConfig {
+    Applied(RemoteAccessConfig),
+    /// The restart for `config` failed. The startup window offers "Try
+    /// again"; the watcher also tries on its own, for a computer nobody is
+    /// sitting at, after a wait that doubles up to `FAILED_RESTART_MAX_WAIT`.
+    Failed {
+        config: RemoteAccessConfig,
+        failed_at: std::time::Instant,
+        wait: Duration,
+    },
 }
 
 async fn apply_remote_access_observation<RestartFuture>(
     current: RemoteAccessConfig,
-    last_applied: &mut Option<RemoteAccessConfig>,
-    running_lan: Option<&LanLaunchState>,
-    restart: impl FnOnce() -> RestartFuture,
+    observed: &mut ObservedConfig,
+    now: std::time::Instant,
+    stack_is_ready: bool,
+    restart: impl FnOnce(RestartNotice) -> RestartFuture,
 ) -> Result<(), String>
 where
     RestartFuture: std::future::Future<Output = Result<(), String>>,
 {
-    let needs_restart = match last_applied.as_ref() {
-        Some(previous) => remote_access_restart_needed(&current, previous, running_lan),
-        None => true,
+    let (notice, next_wait) = match observed {
+        ObservedConfig::Failed { config, failed_at, wait }
+            if !remote_access_restart_needed(&current, config) =>
+        {
+            if stack_is_ready {
+                // "Try again" started it in the meantime.
+                *observed = ObservedConfig::Applied(current);
+                return Ok(());
+            }
+            if now.saturating_duration_since(*failed_at) < *wait {
+                return Ok(());
+            }
+            (RestartNotice::Retry, (*wait * 2).min(FAILED_RESTART_MAX_WAIT))
+        }
+        ObservedConfig::Applied(config) if !remote_access_restart_needed(&current, config) => {
+            *observed = ObservedConfig::Applied(current);
+            return Ok(());
+        }
+        _ => (RestartNotice::Settings, FAILED_RESTART_FIRST_WAIT),
     };
-    if needs_restart {
-        // A failed restart can leave no stack to compare on the next tick.
-        // Keep recovery pending until the replacement has actually started.
-        *last_applied = None;
-        restart().await?;
-    }
-    *last_applied = Some(current);
-    Ok(())
+    let started = std::time::Instant::now();
+    let result = restart(notice).await;
+    *observed = match result {
+        Ok(()) => ObservedConfig::Applied(current),
+        Err(_) => ObservedConfig::Failed {
+            config: current,
+            failed_at: now + started.elapsed(),
+            wait: next_wait,
+        },
+    };
+    result
 }
 
 pub(crate) fn spawn_remote_access_config_watcher(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        let mut last_applied = Some(load_remote_access_config(&app).unwrap_or_else(|error| {
+        let mut observed = ObservedConfig::Applied(load_remote_access_config(&app).unwrap_or_else(|error| {
             log::warn!("Remote-access config watcher could not seed its baseline: {error}");
             off_remote_access_config()
         }));
@@ -4771,14 +4847,16 @@ pub(crate) fn spawn_remote_access_config_watcher(app: AppHandle) {
             } else {
                 current
             };
-            let running_lan = app.state::<UnifiedRuntimeState>().stack.lock().ok()
-                .and_then(|stack| stack.as_ref().map(|stack| stack.lan_launch.clone()));
-            let restart = || {
-                log::info!("Remote-access settings or LAN state changed; restarting the managed stack");
-                restart_after_remote_access_config(app.clone(), None, RestartNotice::Settings)
+            let restart = |notice| {
+                log::info!("Remote-access settings changed; restarting the managed stack");
+                restart_after_remote_access_config(app.clone(), None, notice)
             };
             if let Err(error) = apply_remote_access_observation(
-                current, &mut last_applied, running_lan.as_ref(), restart,
+                current,
+                &mut observed,
+                std::time::Instant::now(),
+                unified_status(&app) == UnifiedStatus::Ready,
+                restart,
             ).await {
                 log::error!(
                     "Automatic restart after a remote-access config change failed: {error}"
@@ -6295,6 +6373,65 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "needs an isolated X display and session bus"]
+    fn a_server_that_cannot_be_restarted_opens_the_window_with_try_again() {
+        run_startup_window_test(|app| async move {
+            let directory = tempdir().unwrap();
+            let state = app.state::<UnifiedRuntimeState>();
+            set_status(&app, UnifiedStatus::Ready);
+
+            // As at a real start: the stack is registered under the gate.
+            let gate = state.stack_start_gate.clone().lock_owned().await;
+            let sink = UnifiedEventSink { app: app.clone() };
+            let login_log = directory.path().join("login.log");
+            let crash_marker = directory.path().join("crash.marker");
+            let stack = tokio::task::spawn_blocking(move || {
+                let ri_script = fake_ri_script(&login_log, Some(&crash_marker), None, None);
+                let console_script = fake_console_script();
+                fake_stack(
+                    ri_script.path(),
+                    console_script.path(),
+                    sink,
+                    RestartPolicy::Never,
+                    BTreeMap::new(),
+                )
+                .0
+            })
+            .await
+            .unwrap();
+            *state.stack.lock().unwrap() = Some(stack);
+            drop(gate);
+
+            tokio::time::timeout(Duration::from_secs(30), async {
+                while app.get_webview_window(STARTUP_WINDOW_LABEL).is_none() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("the window must open by itself");
+            assert!(state.stack.lock().unwrap().is_none(), "a new start needs an empty place");
+            // What `startup_retry` requires, and the page shows its button for.
+            assert_eq!(unified_status(&app), UnifiedStatus::Error);
+            assert_eq!(startup_failure(&app), Some(StartupFailureKind::Server));
+            assert!(startup_window_copy(UnifiedStatus::Error, startup_failure(&app)).failed);
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs an isolated X display and session bus"]
+    fn a_failed_tray_action_leaves_the_status_alone() {
+        run_startup_window_test(|app| async move {
+            set_status(&app, UnifiedStatus::Ready);
+            // No console address is known, so there is nothing to open.
+            assert!(browser_console_url(&app).is_err());
+            handle_tray_menu_event(&app, tauri::menu::MenuEvent { id: "open-browser".into() });
+            assert_eq!(unified_status(&app), UnifiedStatus::Ready);
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs an isolated X display and session bus"]
     fn retry_after_restart_failure_restores_the_existing_console() {
         run_startup_window_test(|app| async move {
             let server = FakeHttpServer::start(vec![
@@ -7343,7 +7480,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
     fn fake_stack(
         ri_script: &Path,
         console_script: &Path,
-        sink: RecordingSink,
+        sink: impl EventSink + Clone + 'static,
         ri_restart: RestartPolicy,
         ri_extra_env: BTreeMap<OsString, OsString>,
     ) -> (UnifiedStack, u16, u16) {
@@ -7382,6 +7519,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
                 RestartPolicy::Bounded {
                     max: 1,
                     backoff: Duration::from_millis(25),
+                    reset_after: RESTART_COUNT_RESET,
                 },
             ),
             sink,
@@ -7394,7 +7532,6 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
                 ri,
                 console,
                 _startup_identity_dir: tempfile::tempdir().expect("fake startup directory"),
-                lan_launch: LanLaunchState::default(),
                 cloudflare_tunnel: None,
             },
             ri_port,
@@ -8125,6 +8262,19 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
         }
     }
 
+    /// The event exists only on macOS, where these tests do not run.
+    #[test]
+    fn the_mac_dock_icon_brings_a_hidden_window_back() {
+        let source = include_str!("lib.rs");
+        let start = source
+            .find("tauri::RunEvent::Reopen {")
+            .expect("the app must answer a Dock click");
+        assert!(source[..start].trim_end().ends_with(r#"#[cfg(target_os = "macos")]"#));
+        let body_open = start + source[start..].find("=> {").unwrap() + 3;
+        let body = &source[body_open..matching_body_close(source, body_open).unwrap()];
+        assert!(contains_code(body, "unified::focus_or_bootstrap(app.clone())"));
+    }
+
     #[test]
     fn watcher_declaration_scan_requires_a_real_declaration() {
         let source = r##"
@@ -8233,146 +8383,100 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
     }
 
     #[test]
-    fn watcher_restarts_a_stale_lan_listener_even_when_its_prior_sample_was_paused() {
-        let paused = RemoteAccessConfig {
-            posture: crate::remote_access::RemoteAccessPosture::MyDevicesOnly,
-            ..off_remote_access_config()
-        };
-        let active = LanLaunchState {
-            bind_host: Some("192.168.20.4".into()),
-            pause_reason: None,
-        };
-        let idle = LanLaunchState::default();
-        assert!(remote_access_restart_needed(&paused, &paused, Some(&active)));
-        assert!(!remote_access_restart_needed(&paused, &paused, Some(&idle)));
-        assert!(!remote_access_restart_needed(&paused, &paused, None));
-        let off = off_remote_access_config();
-        assert!(remote_access_restart_needed(&off, &paused, Some(&idle)));
+    fn a_saved_home_network_choice_never_listens_beyond_this_computer() {
+        let saved: RemoteAccessConfig = serde_json::from_value(serde_json::json!({
+            "posture": "my_devices_only",
+            "fields": {
+                "PDPP_REFERENCE_ORIGIN": "http://192.168.20.4:4321",
+                "PDPP_TRUSTED_HOSTS": "192.168.20.4",
+                "PDPP_TRUSTED_PROXIES": "",
+                "PDPP_BIND_HOST": "192.168.20.4",
+            },
+            "console_port": 4321,
+            "my_devices_only": { "lan_host": "192.168.20.4" },
+        }))
+        .unwrap();
+        let config = crate::remote_access::resolve_stored_remote_access_config(saved).unwrap();
+
+        let mut ri_env = BTreeMap::new();
+        set_ri_remote_access_environment(&mut ri_env, &config);
+        let console = console_process_spec(
+            Path::new("/tmp/pdpp-node"),
+            Path::new("/tmp/console"),
+            "http://127.0.0.1:1",
+            "http://127.0.0.1:2",
+            "fixture-password",
+            OwnerPasswordSource::DesktopGenerated,
+            "fixture-reveal-proof",
+            Path::new("/tmp/unified"),
+            &config,
+            4321,
+        );
+
+        // The console's readiness check asks 127.0.0.1, so any other address
+        // is also a start that can never finish.
+        assert_eq!(console.env.vars.get(OsStr::new("HOSTNAME")), Some(&"127.0.0.1".into()));
+        assert_eq!(console.env.vars.get(OsStr::new("PDPP_BIND_HOST")), Some(&"127.0.0.1".into()));
+        assert_eq!(ri_env.get(OsStr::new("PDPP_BIND_HOST")), Some(&"127.0.0.1".into()));
+        assert_eq!(ri_env.get(OsStr::new(LAN_PAUSE_REASON_ENV)), Some(&"retired".into()));
     }
 
     #[tokio::test]
-    async fn watcher_restarts_running_paused_server_on_private_address() {
-        use crate::remote_access::{resolve_stored_remote_access_config, RemoteAccessPosture};
-
-        let saved = RemoteAccessConfig {
-            posture: RemoteAccessPosture::MyDevicesOnly,
+    async fn a_failed_settings_restart_is_tried_again_after_growing_waits() {
+        let mut observed = ObservedConfig::Applied(off_remote_access_config());
+        let changed = RemoteAccessConfig {
             console_port: Some(4321),
             ..off_remote_access_config()
         };
-        let detector = std::cell::Cell::new(None::<std::net::IpAddr>);
-        let sample = || resolve_stored_remote_access_config(saved.clone(), || detector.get()).unwrap();
-        let child_settings = |config: &RemoteAccessConfig| {
-            let mut ri_env = BTreeMap::from([(
-                OsString::from(LAN_PAUSE_REASON_ENV),
-                OsString::from("stale"),
-            )]);
-            set_ri_remote_access_environment(&mut ri_env, config);
-            let console = console_process_spec(
-                Path::new("/tmp/pdpp-node"),
-                Path::new("/tmp/console"),
-                "http://127.0.0.1:1",
-                "http://127.0.0.1:2",
-                "fixture-password",
-                OwnerPasswordSource::DesktopGenerated,
-                "fixture-reveal-proof",
-                Path::new("/tmp/unified"),
-                config,
-                4321,
-            );
-            (
-                ri_env.get(OsStr::new(LAN_PAUSE_REASON_ENV)).cloned(),
-                console.env.vars.get(OsStr::new("HOSTNAME")).cloned(),
-            )
-        };
-        let initial = sample();
-        let mut running = LanLaunchState::from_config(&initial);
-        assert_eq!(
-            child_settings(&initial),
-            (Some("no_network".into()), Some("127.0.0.1".into())),
-        );
-        let mut last_applied = Some(initial);
-
-        for (address, reason, bind) in [
-            ("203.0.113.4", Some("public_address"), "127.0.0.1"),
-            ("192.168.20.4", None, "192.168.20.4"),
-        ] {
-            detector.set(Some(address.parse().unwrap()));
-            let next = sample();
-            let prior_running = running.clone();
-            apply_remote_access_observation(
-                next.clone(), &mut last_applied, Some(&prior_running), || {
-                    assert_eq!(child_settings(&next), (reason.map(OsString::from), Some(bind.into())));
-                    running = LanLaunchState::from_config(&next);
-                    std::future::ready(Ok(()))
-                },
-            ).await.unwrap();
-            assert_eq!(running, LanLaunchState::from_config(&next), "watcher must restart");
-            assert_eq!(last_applied.as_ref(), Some(&next));
-            assert!(!remote_access_restart_needed(&next, last_applied.as_ref().unwrap(), Some(&running)));
+        let start = std::time::Instant::now();
+        let mut attempts = Vec::new();
+        // One hour of three-second ticks.
+        for tick in 0..1200 {
+            let now = start + REMOTE_ACCESS_CONFIG_POLL_INTERVAL * tick;
+            let _ = apply_remote_access_observation(changed.clone(), &mut observed, now, false, |notice| {
+                attempts.push(((now - start).as_secs(), notice));
+                std::future::ready(Err("still failing".to_string()))
+            })
+            .await;
         }
-        assert_eq!(running.bind_host.as_deref(), Some("192.168.20.4"));
-        assert_eq!(running.pause_reason, None);
+        assert_eq!(attempts[0], (0, RestartNotice::Settings));
+        assert!(attempts.len() > 2, "a passing cause must not leave DataConnect down: {attempts:?}");
+        assert!(attempts.len() < 12, "{} restarts in an hour", attempts.len());
+        assert!(
+            attempts[1..].iter().all(|(_, notice)| *notice == RestartNotice::Retry),
+            "a repeat must not open the window again: {attempts:?}"
+        );
+
+        // "Try again" worked in the meantime: the running stack is left alone.
+        apply_remote_access_observation(changed.clone(), &mut observed, start, true, |_| {
+            std::future::ready(Err("must not restart a stack that is ready".to_string()))
+        })
+        .await
+        .unwrap();
+        assert_eq!(observed, ObservedConfig::Applied(changed));
     }
 
     #[tokio::test]
-    async fn watcher_retries_failed_lan_recovery_on_a_steady_address() {
-        use crate::remote_access::{resolve_stored_remote_access_config, RemoteAccessPosture};
-
-        let saved = RemoteAccessConfig {
-            posture: RemoteAccessPosture::MyDevicesOnly,
+    async fn a_new_setting_after_a_failed_restart_is_applied_at_once() {
+        let now = std::time::Instant::now();
+        let mut observed = ObservedConfig::Applied(off_remote_access_config());
+        let with_port = |port| RemoteAccessConfig {
+            console_port: Some(port),
             ..off_remote_access_config()
         };
-        let paused = resolve_stored_remote_access_config(saved.clone(), || None).unwrap();
-        let address = "192.168.20.4".parse().unwrap();
-        let sample = || resolve_stored_remote_access_config(saved.clone(), || Some(address)).unwrap();
-        let current = sample();
-
-        // Exercise both a fresh address and a steady observation that disagrees
-        // with the still-running loopback listener.
-        for initial in [paused.clone(), current.clone()] {
-            let mut last_applied = Some(initial);
-            let mut running = Some(LanLaunchState::from_config(&paused));
-            let mut attempts = 0;
-            let previous = running.clone();
-            let failure = apply_remote_access_observation(
-                current.clone(),
-                &mut last_applied,
-                previous.as_ref(),
-                || {
-                    attempts += 1;
-                    // Like the real restart, teardown happens before startup.
-                    running = None;
-                    std::future::ready(Err("transient startup failure".to_string()))
-                },
-            )
-            .await;
-            assert_eq!(failure, Err("transient startup failure".to_string()));
-            assert!(running.is_none());
-
-            let next = sample();
-            assert_eq!(next, current, "the route did not change after the failure");
-            let previous = running.clone();
-            apply_remote_access_observation(next.clone(), &mut last_applied, previous.as_ref(), || {
-                attempts += 1;
-                running = Some(LanLaunchState::from_config(&next));
-                std::future::ready(Ok(()))
-            })
-            .await
-            .unwrap();
-            assert_eq!(attempts, 2, "the steady tick must retry");
-            assert_eq!(
-                running.as_ref().and_then(|state| state.bind_host.as_deref()),
-                Some("192.168.20.4"),
-            );
-            assert_eq!(running.as_ref().and_then(|state| state.pause_reason), None);
-            assert_eq!(last_applied.as_ref(), Some(&next));
-
-            apply_remote_access_observation(next, &mut last_applied, running.as_ref(), || {
-                std::future::ready(Err("steady stack should not restart again".to_string()))
-            })
-            .await
-            .unwrap();
-        }
+        let _ = apply_remote_access_observation(with_port(4321), &mut observed, now, false, |_| {
+            std::future::ready(Err("port trouble".to_string()))
+        })
+        .await;
+        let mut restarted = false;
+        apply_remote_access_observation(with_port(4322), &mut observed, now, false, |notice| {
+            restarted = notice == RestartNotice::Settings;
+            std::future::ready(Ok(()))
+        })
+        .await
+        .unwrap();
+        assert!(restarted);
+        assert_eq!(observed, ObservedConfig::Applied(with_port(4322)));
     }
 
     /// A reading that proved the origin reaches this console, taken at
@@ -8928,6 +9032,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
             restart: RestartPolicy::Bounded {
                 max: 2,
                 backoff: Duration::from_millis(20),
+                reset_after: RESTART_COUNT_RESET,
             },
             process_group: true,
             stop: StopPolicy {
@@ -9904,14 +10009,12 @@ setInterval(() => {}, 1000);
     }
 
     #[test]
-    fn a_pinned_console_port_reaches_the_console_process_spec() {
+    fn a_pinned_console_port_cannot_stop_the_console_from_starting() {
         let mut remote_access = off_remote_access_config();
         remote_access.console_port = Some(4310);
 
-        // The console is the one surface a "proxy you run" points at (it
-        // fronts AS/RS internally), so it is the only spec that ever
-        // receives a pin -- ri_process_spec's literal always sets
-        // `requested_port: None` (AS/RS keep dynamic allocation).
+        // A pin in the spec stops the start when another program holds the
+        // port, and Settings, where the pin is changed, is on the console.
         let console_spec = console_process_spec(
             &node_program(),
             Path::new("/tmp/console-root"),
@@ -9924,7 +10027,12 @@ setInterval(() => {}, 1000);
             &remote_access,
             4310,
         );
-        assert_eq!(console_spec.requested_port, Some(4310));
+        assert_eq!(console_spec.requested_port, None);
+        assert_eq!(
+            console_spec.env.vars.get(OsStr::new(crate::console_port::STABLE_PORT_ENV)),
+            Some(&"4310".into()),
+            "Settings still names the pinned port"
+        );
 
         let unpinned_console_spec = console_process_spec(
             &node_program(),
@@ -10351,6 +10459,7 @@ setInterval(() => {}, 1000);
             RestartPolicy::Bounded {
                 max: restart_max,
                 backoff: restart_backoff,
+                reset_after: RESTART_COUNT_RESET,
             },
             BTreeMap::new(),
         );

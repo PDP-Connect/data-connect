@@ -70,7 +70,7 @@ export type SourceHold =
 
 /** The wait after the first and after the second crash in a row. */
 export const CRASH_WAITS_MS = [5 * 60_000, 30 * 60_000] as const;
-/** The next crash in a row ends the tries: the desktop app starts its server again only three times. */
+/** The next crash in a row ends the tries: the desktop app starts its server again only three times in a short while. */
 export const CRASHES_BEFORE_PERSON = CRASH_WAITS_MS.length + 1;
 
 /** Refusals in a row before a saved key counts as refused: one may be chance. */

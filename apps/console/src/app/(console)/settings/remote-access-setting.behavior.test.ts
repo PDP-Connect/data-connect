@@ -675,6 +675,21 @@ test("a paused same-Wi-Fi setting says so and Turn off writes the revision-check
   });
 });
 
+test("a saved same-Wi-Fi setting that is no longer offered says so, and Turn off removes it", async () => {
+  let saved: Record<string, unknown> = { revision: "r1", mode: "lan", lanPaused: "retired", password: { known: true, value: true }, port: { known: true, value: null }, target: { known: true, value: "x" } };
+  const answer = (call: { body?: unknown }) => {
+    if (!call.body) return ok({ known: true, value: saved });
+    saved = { ...saved, mode: "off", lanPaused: undefined };
+    return ok(saved);
+  };
+  await withScreen({ "/state": stateOf(null), "/host-settings": answer }, async ({ press, text }) => {
+    assert.match(text(), /“Same Wi-Fi only” is no longer available/u);
+    assert.doesNotMatch(text(), /Paused|turns back on by itself/u);
+    await press("Turn off");
+    assert.doesNotMatch(text(), /Same Wi-Fi only/u);
+  });
+});
+
 test("the technical page saves a port after asking, and shows the remote access folder", async () => {
   const host = { known: true, value: { revision: "r1", mode: "lan", password: { known: true, value: true }, port: { known: true, value: 7662 }, target: { known: true, value: "10.0.0.2:7662" } } };
   await withScreen(
