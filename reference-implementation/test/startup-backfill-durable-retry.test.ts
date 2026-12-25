@@ -21,9 +21,9 @@ import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import {
   __setLexicalBackfillPhaseHookForTest,
-  __setLexicalPageRetryWaitForTest,
   lexicalIndexBackfillForManifest,
 } from "../server/search.ts";
+import { __setLexicalPageRetryWaitForTest } from "../server/search-priority.ts";
 import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconcile.ts";
 import { computeSemanticEntries, makeStubBackend } from "../server/search-semantic.ts";
 import { queueStartupSearchIndexRetry } from "../server/startup-search-index-retry.ts";

@@ -1643,7 +1643,12 @@ async function runRetrievalStartupBackfill({
   logger.info({ connectorCount: manifests.length }, "retrieval startup backfill started");
 
   try {
-    await upgradeLexicalWords({ generation, log: (msg) => logger.info(msg), signal });
+    await upgradeLexicalWords({
+      generation,
+      log: (msg) => logger.info(msg),
+      scope: STARTUP_REPAIR_SCOPE,
+      signal,
+    });
   } catch (err) {
     if (signal?.aborted) {
       logger.info({ reason: "shutdown" }, "retrieval startup backfill aborted between connectors");
@@ -2957,10 +2962,12 @@ function createRequestConnectorInstanceStore() {
   return isPostgresStorageBackend() ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
 }
 
-const DRAFT_HISTORY_SCOPE = systemScope("restore sources left in set-up with history");
+const STARTUP_REPAIR_SCOPE = systemScope(
+  "repair stored data at the start: sources left in set-up with history, and search words after an update"
+);
 
 function restoreDraftsWithHistory(options: Pick<DraftHistoryRepairInput, "connectorInstanceId" | "logger">) {
-  return repairDraftsWithHistory(DRAFT_HISTORY_SCOPE, {
+  return repairDraftsWithHistory(STARTUP_REPAIR_SCOPE, {
     ...options,
     promoteBinding: (binding, now) =>
       (typeof binding.kind === "string" ? SETUP_BINDING_PROMOTIONS[binding.kind]?.(binding, now) : undefined) ??

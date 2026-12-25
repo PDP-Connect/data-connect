@@ -19,7 +19,8 @@ import {
   __setConnectorInstanceWritePhaseHookForTest,
   ConnectorInstanceAdmissionError,
 } from "../../server/connector-instance-write-coordinator.ts";
-import { __setLexicalBackfillPhaseHookForTest, __setLexicalPageRetryWaitForTest, lexicalIndexBackfillForManifest } from "../../server/search.ts";
+import { __setLexicalBackfillPhaseHookForTest, lexicalIndexBackfillForManifest } from "../../server/search.ts";
+import { __setLexicalPageRetryWaitForTest } from "../../server/search-priority.ts";
 import { reconcileSearchIndexDirtyScope } from "../../server/search-index-reconcile.ts";
 import { listDirtySearchIndexScopes, markStartupSearchIndexFailure } from "../../server/stores/search-index-dirty-store.ts";
 import { currentStorageGeneration } from "../../server/storage-generation.ts";

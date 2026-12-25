@@ -11,6 +11,8 @@ import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQue
 import { __setLexicalWordsUpgradePhaseHookForTest, upgradeLexicalWords } from "../server/search-words-upgrade.ts";
 import { lexicalIndexFingerprint, postgresSearchDocument } from "../server/search-words.ts";
 import { reconcileSearchIndexDirtyScope } from "../server/search-index-reconcile.ts";
+import { systemScope } from "../server/person-scope.ts";
+import { __setLexicalPageRetryWaitForTest } from "../server/search-priority.ts";
 import { currentStorageGeneration } from "../server/storage-generation.ts";
 import { registerConnector } from "../server/auth.ts";
 import { CONNECTOR_ID, dirtyScope, ingestOne, INSTANCE_ID, manifest } from "./helpers/lexical-catch-up-cost.ts";
@@ -67,9 +69,12 @@ async function fingerprint(stream = "items"): Promise<string | undefined> {
 
 const upgrade = (signal: AbortSignal | null = null) => {
   const lines: string[] = [];
-  return upgradeLexicalWords({ generation: currentStorageGeneration(), log: (line) => lines.push(line), signal }).then(
-    () => lines
-  );
+  return upgradeLexicalWords({
+    generation: currentStorageGeneration(),
+    log: (line) => lines.push(line),
+    scope: systemScope("test"),
+    signal,
+  }).then(() => lines);
 };
 
 /** Runs `act` once, when the walk first reaches `phase` of a page behind the first one. */
@@ -233,6 +238,77 @@ words("a row that a sync holds is not waited for, and gets its words when the sy
     await upgrade();
   } finally {
     writer.release();
+  }
+  assert.deepEqual(await staleRows(), []);
+  assert.equal(await fingerprint(), NEW);
+});
+
+words("a row held through several tries keeps the stream marked as old until it has its words", async () => {
+  await seed(["k7"]);
+  await seedMeta("items", OLD, 1);
+  const writer = await getPostgresPool().connect();
+  const marks: (string | undefined)[] = [];
+  try {
+    await writer.query("BEGIN");
+    await writer.query("SELECT 1 FROM lexical_search_index WHERE record_key = 'k7' FOR UPDATE");
+    __setLexicalWordsUpgradePhaseHookForTest(async (phase) => {
+      if (phase === "page-written" && marks.length < 4) {
+        marks.push(await fingerprint());
+        if (marks.length === 4) {
+          await writer.query("ROLLBACK");
+        }
+      }
+    });
+    await upgrade();
+  } finally {
+    writer.release();
+  }
+  assert.deepEqual(marks, [OLD, OLD, OLD, OLD]);
+  assert.deepEqual(await staleRows(), []);
+  assert.equal(await fingerprint(), NEW);
+});
+
+words("rows that swap places between the read and the write never get each other's words", async () => {
+  await seed(keys(0, ROWS));
+  await seedMeta("items", OLD, 1);
+  await seed(keys(0, ROWS), "done");
+  await postgresQuery("UPDATE lexical_search_index SET document = to_tsvector('simple', record_key) WHERE stream = 'done'");
+  await seedMeta("done", NEW, 1);
+  const finished = async () =>
+    (
+      await postgresQuery<{ row: string }>(
+        "SELECT record_key || document::text AS row FROM lexical_search_index WHERE stream = 'done' ORDER BY record_key"
+      )
+    ).rows;
+  const before = await finished();
+  await postgresQuery("CREATE INDEX words_reverse ON lexical_search_index (reverse(record_key), stream)");
+  // One transaction wrote all rows, so their xmin is the same and only the key tells them apart.
+  await postgresQuery("UPDATE lexical_search_index SET value = value");
+  once("page-read", () => postgresQuery("CLUSTER lexical_search_index USING words_reverse"), 0);
+  await upgrade();
+  assert.deepEqual(await finished(), before);
+  assert.deepEqual(await staleRows(), []);
+});
+
+words("a lock that passes its limit costs one wait, not the whole walk", async () => {
+  await seed(keys(0, ROWS));
+  await seedMeta("items", OLD, 1);
+  await postgresQuery("CREATE SEQUENCE refusals");
+  await postgresQuery(`CREATE FUNCTION refuse() RETURNS trigger AS $$
+    BEGIN
+      IF nextval('refusals') <= 3 THEN
+        RAISE EXCEPTION 'canceling statement due to lock timeout' USING ERRCODE = '55P03';
+      END IF;
+      RETURN NULL;
+    END; $$ LANGUAGE plpgsql`);
+  await postgresQuery(
+    "CREATE TRIGGER refuse AFTER UPDATE ON lexical_search_index FOR EACH STATEMENT EXECUTE FUNCTION refuse()"
+  );
+  __setLexicalPageRetryWaitForTest(1);
+  try {
+    await upgrade();
+  } finally {
+    __setLexicalPageRetryWaitForTest(null);
   }
   assert.deepEqual(await staleRows(), []);
   assert.equal(await fingerprint(), NEW);
