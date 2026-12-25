@@ -16,7 +16,7 @@ export function currentSourceWords(row:RefConnectorSummary,source:HistorySource,
   const interruptedRunId = row.last_run?.terminal_reason === "orphaned_started_run" ? row.last_run.run_id : undefined;
   const currentKinds = Object.fromEntries(row.streams.filter(kind=>isOwnerRecordKind(kind,source.kinds)).map(kind => [kind, sourceKindLine(row, kind)] as const));
   const storedTotal = sourceRecordCount(row).count;
-  return {setupFailed,interruptedRunId,retryArmed:scheduleArmed(row,now),lastRunId:row.last_run?.run_id ?? null,savingResumeTries:row.saving_resume_tries ?? null,savingLimitMs:row.saving_stalled_after_ms ?? null,latestGapClasses:sourceGapClasses(row.last_run?.known_gaps,source.serviceName ?? source.name),currentKinds,storedTotal,currentAnswer:answer,currentProblem:answer.problem,
+  return {credentialKind:row.credential_kind ?? null,setupFailed,interruptedRunId,retryArmed:scheduleArmed(row,now),lastRunId:row.last_run?.run_id ?? null,savingResumeTries:row.saving_resume_tries ?? null,savingLimitMs:row.saving_stalled_after_ms ?? null,latestGapClasses:sourceGapClasses(row.last_run?.known_gaps,source.serviceName ?? source.name),currentKinds,storedTotal,currentAnswer:answer,currentProblem:answer.problem,
     currentState:`Now: ${answer.words.replace(FINAL_STOP,"")}.`};
 }
 export function applyCurrentSourceWords(rows:(RefConnectorSummary|RefConnectorIdentitySummary)[],sources:HistorySource[],offset?:number) {

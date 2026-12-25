@@ -15,7 +15,7 @@ import { createPeopleStore } from "../server/stores/people-store.ts";
 import {
   type CollectionReportEntry,
   type ConnectorRunSummary,
-  sourceWorkForUnknownFailure,
+  sourceWorkForFailure,
   getConnectorSummaryForRoute,
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
@@ -2846,7 +2846,7 @@ test("the limit in effect follows the storage hold limit when it is shorter than
 test("unknown failure source work follows scheduled checks", () => {
   const run = { status: "failed", failure_reason: "unclassified_failure" } as ConnectorRunSummary;
   const schedule = { enabled: true, effective_mode: "automatic", next_due_at: "2026-11-24T13:00:00Z" };
-  const decide = (streak: number, next: unknown) => sourceWorkForUnknownFailure({ run, streak, schedule: next, nowIso: "2026-11-24T12:00:00Z", fallback: "system_issue" });
+  const decide = (streak: number, next: unknown) => sourceWorkForFailure({ run, streak, schedule: next, nowIso: "2026-11-24T12:00:00Z", fallback: "system_issue" });
   assert.equal(decide(1, schedule), "system_issue");
   assert.equal(decide(3, schedule), "needs_owner");
   assert.equal(decide(1, schedule), "system_issue", "success resets the count");

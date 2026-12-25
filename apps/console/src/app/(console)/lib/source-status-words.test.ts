@@ -272,7 +272,7 @@ test("a paused archive sentence mentions sign-in only when repair is available",
     /^Paused\. Your records and sign-in are kept\./,
   );
   assert.match(
-    sourceStateSentence(archive, { now: NOW, name: "Example source", signInRepairAvailable: true, credentialKind: "api_key" }).text,
+    sourceStateSentence({ ...archive, credential_kind: "api_key" }, { now: NOW, name: "Example source", signInRepairAvailable: true }).text,
     /^Paused\. Your records are kept\. The saved key stays available\./,
   );
 });
@@ -679,14 +679,14 @@ test("a stale schedule cannot promise a retry after the schedule read failed", (
 
 test("a rejected saved key asks for the key, never for another sync", () => {
   const rejected = { code: "invalid_credentials", message: "Steam rejected the key", origin: null, retryable: false };
-  const result = sourceStatusWords(source({ connector_display_name: "Steam", source_binding_kind: "static_secret", owner_state: blockedByMaintainer, last_run: failedRun(rejected), rendered_verdict: verdict("Can’t collect", [maintainerAction]) }), { now: NOW });
-  assert.equal(result.words, "Steam no longer accepts the saved key.");
+  const result = sourceStatusWords(source({ connector_display_name: "Steam", source_binding_kind: "static_secret", credential_kind: "api_key", owner_state: blockedByMaintainer, last_run: failedRun(rejected), rendered_verdict: verdict("Can’t collect", [maintainerAction]) }), { now: NOW });
+  assert.equal(result.words, "Steam didn’t accept the key.");
   assert.deepEqual(result.action, { kind: "repair_sign_in", label: "Enter the key again", filled: true });
 });
 
 test("a rejected saved username and password agrees with first sync: sign in again, not the key", () => {
   const rejected = { code: "invalid_credentials", message: "Venmo rejected the password", origin: null, retryable: false };
-  const result = sourceStatusWords(source({ connector_display_name: "Venmo", source_binding_kind: "static_secret", owner_state: blockedByMaintainer, last_run: failedRun(rejected), rendered_verdict: verdict("Can’t collect", [maintainerAction]) }), { now: NOW, credentialKind: "username_password" });
+  const result = sourceStatusWords(source({ connector_display_name: "Venmo", source_binding_kind: "static_secret", credential_kind: "username_password", owner_state: blockedByMaintainer, last_run: failedRun(rejected), rendered_verdict: verdict("Can’t collect", [maintainerAction]) }), { now: NOW });
   assert.equal(result.words, "Venmo didn’t accept the sign-in.");
   assert.deepEqual(result.action, { kind: "repair_sign_in", label: "Sign in again", filled: true });
 });
@@ -1392,35 +1392,35 @@ test("a rejected credential before any completed run reads as wrong details; aft
   const expired = { code: "session_expired", message: "Jellyfin ended the session", origin: null, retryable: false };
   const neverCompleted = failedAfterSource(expired, {
     connector_display_name: "Jellyfin",
-    source_binding_kind: "static_secret",
+    source_binding_kind: "static_secret", credential_kind: "username_password",
     connection_health: health({ last_success_at: null }),
     last_successful_run: null,
     total_records: 0,
   });
-  const first = sourceStatusWords(neverCompleted, { now: NOW, credentialKind: "username_password" });
+  const first = sourceStatusWords(neverCompleted, { now: NOW });
   // A needs-reauth stop does not say the details were refused, only that the sign-in did not work.
   assert.equal(first.words, "Jellyfin couldn’t sign in with the username and password.");
   assert.deepEqual(first.action, { kind: "repair_sign_in", label: "Check and try again", filled: true });
   const refusedFirst = failedAfterSource(JELLYFIN_FAILURE, {
     connector_display_name: "Jellyfin",
-    source_binding_kind: "static_secret",
+    source_binding_kind: "static_secret", credential_kind: "username_password",
     connection_health: health({ last_success_at: null }),
     last_successful_run: null,
     total_records: 0,
   });
-  assert.equal(sourceStatusWords(refusedFirst, { now: NOW, credentialKind: "username_password" }).words, "Jellyfin didn’t accept the sign-in.");
+  assert.equal(sourceStatusWords(refusedFirst, { now: NOW }).words, "Jellyfin didn’t accept the sign-in.");
   // A source that offers a retry sends the same refused details again: before any completed run they come first.
   const refusedRetryable = { message: "jellyfin_auth_failed", retryable: true };
-  const retryableFirst = sourceStatusWords({ ...refusedFirst, last_run: failedRun(refusedRetryable) }, { now: NOW, credentialKind: "username_password" });
+  const retryableFirst = sourceStatusWords({ ...refusedFirst, last_run: failedRun(refusedRetryable) }, { now: NOW });
   assert.equal(retryableFirst.words, "Jellyfin didn’t accept the sign-in.");
   assert.deepEqual(retryableFirst.action, { kind: "repair_sign_in", label: "Check and try again", filled: true });
   assert.equal(retryableFirst.needsYou, true);
-  const retryableLater = sourceStatusWords(failedAfterSource(refusedRetryable, { connector_display_name: "Jellyfin", source_binding_kind: "static_secret" }), { now: NOW, credentialKind: "username_password" });
+  const retryableLater = sourceStatusWords(failedAfterSource(refusedRetryable, { connector_display_name: "Jellyfin", source_binding_kind: "static_secret", credential_kind: "username_password" }), { now: NOW });
   assert.equal(retryableLater.words, "Jellyfin didn’t accept the sign-in this time. If it happens again, check the sign-in details you saved.");
   assert.equal(retryableLater.action?.label, "Try again");
   // The same rejection after an earlier successful run keeps the sign-in-again words.
-  const workedBefore = failedAfterSource(expired, { connector_display_name: "Jellyfin", source_binding_kind: "static_secret" });
-  const later = sourceStatusWords(workedBefore, { now: NOW, credentialKind: "username_password" });
+  const workedBefore = failedAfterSource(expired, { connector_display_name: "Jellyfin", source_binding_kind: "static_secret", credential_kind: "username_password" });
+  const later = sourceStatusWords(workedBefore, { now: NOW });
   assert.equal(later.words, "Jellyfin asked for a new sign-in.");
   assert.deepEqual(later.action, { kind: "repair_sign_in", label: "Sign in again", filled: true });
 });
@@ -1429,12 +1429,12 @@ test("a first sync whose saved sign-in details were not found keeps its own word
   const missing = { code: "static_secret_credential_unavailable", message: "no saved secret", origin: null, retryable: false };
   const neverCompleted = failedAfterSource(missing, {
     connector_display_name: "Jellyfin",
-    source_binding_kind: "static_secret",
+    source_binding_kind: "static_secret", credential_kind: "username_password",
     connection_health: health({ last_success_at: null }),
     last_successful_run: null,
     total_records: 0,
   });
-  const row = sourceStatusWords(neverCompleted, { now: NOW, credentialKind: "username_password" });
+  const row = sourceStatusWords(neverCompleted, { now: NOW });
   assert.doesNotMatch(row.words, /didn’t accept|couldn’t sign in with/);
 });
 
@@ -1442,12 +1442,12 @@ test("a first sync that copied records before its sign-in ended is not worded as
   const expired = { code: "session_expired", message: "Jellyfin ended the session", origin: null, retryable: false };
   const copied = failedAfterSource(expired, {
     connector_display_name: "Jellyfin",
-    source_binding_kind: "static_secret",
+    source_binding_kind: "static_secret", credential_kind: "username_password",
     connection_health: health({ last_success_at: null }),
     last_successful_run: null,
     total_records: 12,
   });
-  assert.doesNotMatch(sourceStatusWords(copied, { now: NOW, credentialKind: "username_password" }).words, /couldn’t sign in with|didn’t accept the sign-in/);
+  assert.doesNotMatch(sourceStatusWords(copied, { now: NOW }).words, /couldn’t sign in with|didn’t accept the sign-in/);
 });
 
 test("a source that cannot tell a refused sign-in from a check to finish shows Sign in again, not a password claim", () => {
@@ -1479,6 +1479,40 @@ test("a connector’s declared recovery hint decides: refresh_credentials is a s
     assert.notEqual(step.action, "Sign in again");
   }
   assert.equal(resolveSyncCause({ reason: "connector_reported_failed", connector_error: { message: "x", recovery_hint: "not_retriable" } }, "Example").needsPerson, false);
+});
+
+test("a refresh claim retains explicit rejection-code wording, including a retryable rejection", () => {
+  for (const retryable of [false, true]) {
+    const error = { code: "credential_rejected", message: "Synthetic rejection", retryable };
+    const before = resolveSyncCause({ reason: "connector_reported_failed", connector_error: error }, "Example source");
+    const after = resolveSyncCause({ reason: "connector_reported_failed", connector_error: { ...error, recovery_hint: "refresh_credentials" } }, "Example source");
+    assert.deepEqual(after, before);
+  }
+});
+
+test("a previously synced saved key with only a refresh claim says the key was refused", () => {
+  const error = { code: null, message: "Synthetic replacement requested.", origin: null, retryable: false, recovery_hint: "refresh_credentials" as const };
+  const source = failedAfterSource(error, { connector_display_name: "Example source", source_binding_kind: "static_secret", credential_kind: "api_key" });
+  const row = sourceStatusWords(source, { now: NOW });
+  assert.equal(row.words, "Example source didn’t accept the key.");
+  assert.deepEqual(row.action, { kind: "repair_sign_in", label: "Enter the key again", filled: true });
+  assert.equal(row.needsYou, true);
+});
+
+test("a refresh claim after a refusal that may be a block names no key and no new sign-in", () => {
+  const error = { code: null, message: "HTTP 403", origin: null, retryable: false, recovery_hint: "refresh_credentials" as const };
+  const words = "Example source didn’t let DataConnect in. Signing in again may help.";
+  // A browser sign-in, a saved username and password, and a page that does not know what is saved.
+  for (const [binding, credential_kind] of [["account", undefined], ["static_secret", "username_password"], ["static_secret", undefined]] as const) {
+    const source = failedAfterSource(error, { connector_display_name: "Example source", source_binding_kind: binding, credential_kind });
+    const row = sourceStatusWords(source, { now: NOW });
+    assert.equal(row.words, words);
+    assert.equal(row.action?.label, "Sign in again");
+    assert.equal(row.needsYou, true);
+  }
+  // Before the first good sync, a browser sign-in still has no key to name.
+  const first = failedAfterSource(error, { connector_display_name: "Example source", source_binding_kind: "account", last_successful_run: null });
+  assert.equal(sourceStatusWords(first, { now: NOW }).words, words);
 });
 
 test("an explicit recovery hint that is not a sign-in beats text that names one", () => {

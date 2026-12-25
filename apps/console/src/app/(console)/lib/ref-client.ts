@@ -19,6 +19,7 @@ import { describeErrorText } from "./describe-error.ts";
 import { redirectToOwnerLogin } from "./login-redirect.ts";
 import { getAsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { isCredentialRefusal, refErrorCode } from "./static-secret-refusal.ts";
+import { type DisplayRecoveryHint, displayRecoveryHint } from "./sync-cause.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
 export { readEarlyFeatures, saveEarlyFeature } from "./app-config-client.ts";
 import { viewerOwnsRun } from "./viewer-owns-run.ts";
@@ -109,6 +110,7 @@ export interface RunStatusEnvelope {
   connector_instance_id: string | null;
   failure: {
     connector_error_message: string | null;
+    connector_error_recovery_hint?: DisplayRecoveryHint;
     message: string | null;
     origin: string | null;
     reason: string | null;
@@ -207,9 +209,11 @@ function normalizeRunFailure(value: unknown): RunStatusEnvelope["failure"] {
     return null;
   }
   const failure = value as Record<string, unknown>;
+  const displayHint = displayRecoveryHint(failure.connector_error_recovery_hint);
   return {
     connector_error_message:
       typeof failure.connector_error_message === "string" ? failure.connector_error_message : null,
+    ...(displayHint ? { connector_error_recovery_hint: displayHint } : {}),
     message: typeof failure.message === "string" ? failure.message : null,
     origin: typeof failure.origin === "string" ? failure.origin : null,
     reason: typeof failure.reason === "string" ? failure.reason : null,
@@ -887,6 +891,8 @@ export interface RefConnectorSummary {
   revoked_at?: string | null;
   schedule: RefSchedule | null;
   source_binding_kind?: string | null;
+  /** What the connection saved to sign in with ("api_key", "username_password"). Null or absent: nothing saved, or an older server. */
+  credential_kind?: string | null;
   /**
    * The connection's source kind and non-secret source-binding kind. Owner
    * surfaces route repair BINDING-FIRST: a browser-session binding

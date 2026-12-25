@@ -26,7 +26,7 @@ import { isPermanentTerminalRow, mergeReasonBuckets, type OpenGapStreamCounts, o
 import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
 import { historyImport, type HistoryImport, type HistoryImportRun } from "../lib/history-import.ts";
-import { recordCount, resolveSyncCause, SAVING_STOP_REASONS, savingStopStep } from "../lib/sync-cause.ts";
+import { type DisplayRecoveryHint, displayRecoveryHint, recordCount, resolveSyncCause, SAVING_STOP_REASONS, savingStopStep } from "../lib/sync-cause.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
@@ -148,6 +148,7 @@ import { DEFAULT_INGEST_MAX_BUSY_WAIT_MS } from "../runtime/ingest-retry.ts";
 import { connectorLifecycleDataDir, isConnectorLifecycleUninstalled } from "./connector-lifecycle-lock.ts";
 import {
   classifyConnectorIntentModality,
+  expectedStaticSecretCredentialKind,
   manualUploadSetupFromManifest,
   staticSecretCredentialCaptureFromManifest,
 } from "./connection-setup-plan.ts";
@@ -626,6 +627,7 @@ export interface ConnectorRunErrorSummary {
   readonly code: string | null;
   readonly message: string | null;
   readonly origin: "runtime" | null;
+  readonly recovery_hint?: DisplayRecoveryHint;
   readonly retryable: boolean | null;
 }
 
@@ -1175,6 +1177,8 @@ export interface ConnectorSummary {
   readonly revoked_at: string | null;
   readonly schedule: unknown;
   readonly source_binding_kind: string | null;
+  /** What the connection saved to sign in with, as its connector declares it ("api_key", "username_password"). Null when it saved nothing. */
+  readonly credential_kind: string | null;
   /**
    * The connection's source kind and non-secret source-binding kind. Owner
    * surfaces route repair BINDING-FIRST from this: a browser-session binding
@@ -1746,12 +1750,14 @@ function projectConnectorRunError(value: Record<string, unknown> | null | undefi
   if (!(causeChain.length || code || message || retryable !== null || origin)) {
     return null;
   }
+  const displayHint = origin === null ? displayRecoveryHint(value.recovery_hint) : undefined;
   return {
     ...(causeChain.length ? { cause_chain: causeChain } : {}),
     code,
     message,
     origin,
     retryable,
+    ...(displayHint ? { recovery_hint: displayHint } : {}),
   };
 }
 
@@ -7122,9 +7128,13 @@ interface ConnectorSummarySynthesisInput {
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
-export function sourceWorkForUnknownFailure(input: { run: ConnectorRunSummary | null; schedule: unknown; streak: number | null; nowIso: string; fallback: SourceWorkGroup }): SourceWorkGroup {
+export function sourceWorkForFailure(input: { run: ConnectorRunSummary | null; schedule: unknown; streak: number | null; nowIso: string; fallback: SourceWorkGroup }): SourceWorkGroup {
   const { run, fallback } = input;
-  if (!run || run.status !== "failed" || !["system_issue", "none", "not_measured"].includes(fallback) || resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "Source").known) return fallback;
+  if (!run || run.status !== "failed" || !["system_issue", "none", "not_measured"].includes(fallback)) return fallback;
+  // The cause that words the source's row also decides its group. Only pages read this value; no retry, schedule or alert does.
+  const cause = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "Source");
+  if (cause.needsPerson) return "needs_owner";
+  if (cause.known) return fallback;
   const schedule = input.schedule as { enabled?: boolean; effective_mode?: string; human_attention_needed?: boolean; ineligibility_reason?: string | null } | null;
   // "Scheduled" means the row is armed for automatic runs. Whether the next
   // check is due or overdue does not change that; the scheduler still retries.
@@ -7668,9 +7678,10 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     revoked_at: instance.revokedAt ?? null,
     schedule: localDeviceBacked ? null : schedule,
     source_binding_kind: connectionBindingKind(instance),
+    credential_kind: connectionBindingKind(instance) === "static_secret" ? expectedStaticSecretCredentialKind(instance.connectorId, manifest) : null,
     source_kind: instance.sourceKind,
     source_visibility: sourceVisibility,
-    source_work: sourceWorkForUnknownFailure({ run: authoritativeLastRun, schedule: localDeviceBacked ? null : schedule, streak: input.scheduledFailureStreak, nowIso, fallback: sourceWorkGroupFromOwnerState(ownerState.resolver) }),
+    source_work: sourceWorkForFailure({ run: authoritativeLastRun, schedule: localDeviceBacked ? null : schedule, streak: input.scheduledFailureStreak, nowIso, fallback: sourceWorkGroupFromOwnerState(ownerState.resolver) }),
     status: instance.status,
     stream_count: liveCounts?.length ?? (evidence ? evidence.stream_count : streamRecords.length),
     stream_records: streamRecords,
