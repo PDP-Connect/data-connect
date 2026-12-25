@@ -10,15 +10,20 @@ import {
 	CLIENT_A,
 	CLIENT_B,
 	CONNECTOR_ID,
+	type Fixture,
 	INTERNAL_A,
 	INTERNAL_B,
 	INTERNAL_C,
 	INTERNAL_FOREIGN,
+	INTERNAL_INACTIVE,
 	makeFixture,
 	OWNER_A,
 	OWNER_B,
+	OWNER_C,
 	OWNER_SUBJECT,
+	OWNER_TOKEN,
 	type Reply,
+	SOURCE_ID,
 } from "./helpers/pairwise-rs-read-fixture.ts";
 import { clientReadScope, projectClientStreamMetadata, projectClientStreamSummary } from "../server/pairwise-rs-list.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
@@ -134,8 +139,15 @@ test("an app naming one instance still sees the whole grant's instances in the a
 	}
 });
 
+/** Gives the owner's disconnected connection its handle, as a real owner token does: its saved records stay readable. */
+function nameDisconnected(fx: Fixture): void {
+	const token = fx.introspection.get(OWNER_TOKEN) as { pdpp_instance_bindings: Record<string, unknown>[] };
+	token.pdpp_instance_bindings.push({ instance_id: OWNER_C, rs_instance: INTERNAL_INACTIVE, source_id: SOURCE_ID });
+}
+
 test("the owner gets an array too: the owner's handles, as on records, exact times, and a failure time", async (t) => {
 	const fx = await makeFixture(t);
+	nameDisconnected(fx);
 	await addFixtureOwner();
 	await runEnded("run_a_old", INTERNAL_A, OLD_SUCCESS, "succeeded");
 	await runEnded("run_b_failed", INTERNAL_B, "2026-03-01T11:45:30.000Z", "failed");
@@ -146,7 +158,7 @@ test("the owner gets an array too: the owner's handles, as on records, exact tim
 			? reply.body
 			: rowsOf(reply).find((row) => row.name === "top_artists") as Record<string, unknown>;
 		const seen = byHandle(entriesOf(holder));
-		assert.deepEqual([...seen.keys()].sort(), [OWNER_A, OWNER_B], path);
+		assert.deepEqual([...seen.keys()].sort(), [OWNER_A, OWNER_B, OWNER_C], path);
 		assert.deepEqual(seen.get(OWNER_A), { instance_id: OWNER_A, last_failure_at: null, last_success_at: OLD_SUCCESS });
 		assert.deepEqual(seen.get(OWNER_B), {
 			instance_id: OWNER_B,
@@ -205,6 +217,7 @@ test("more than one page of successes in the open hour does not hide an older cl
 
 test("an owner list narrowed by a connection selector still lists every instance of the stream, collected or not", async (t) => {
 	const fx = await makeFixture(t);
+	nameDisconnected(fx);
 	await addFixtureOwner();
 	await runEnded("run_a_ok", INTERNAL_A, OLD_SUCCESS, "succeeded");
 	// INTERNAL_B has no run at all: an authorized instance with no evidence, and no row in the narrowed page.
@@ -212,7 +225,7 @@ test("an owner list narrowed by a connection selector still lists every instance
 	const rows = rowsOf(narrowed).filter((row) => row.name === "top_artists");
 	assert.equal(rows.length, 1, "the selector narrows the page to one instance");
 	const seen = byHandle(entriesOf(rows[0] as Record<string, unknown>));
-	assert.deepEqual([...seen.keys()].sort(), [OWNER_A, OWNER_B]);
+	assert.deepEqual([...seen.keys()].sort(), [OWNER_A, OWNER_B, OWNER_C]);
 	assert.deepEqual(seen.get(OWNER_B), { instance_id: OWNER_B, last_failure_at: null, last_success_at: null });
 	assert.equal(seen.get(OWNER_A)?.last_success_at, OLD_SUCCESS);
 });

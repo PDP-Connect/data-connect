@@ -19,7 +19,7 @@ const REFERENCE_IMPL_DIR = join(__dirname, "..");
 const NOW = "2026-05-18T12:00:00.000Z";
 
 interface ErrorBody {
-  error: { code: string; message?: string };
+  error: { code: string; message?: string; param?: string };
 }
 
 interface StateBody {
@@ -831,6 +831,17 @@ test("an owner's delete acts on the account its instance_id names, and on no oth
       const refused = await remove(`${record}${query}`);
       assert.deepEqual([refused.status, refused.body?.error.code], [status, code], query);
     }
+    assert.deepEqual([await read(personal), await read(work)], [200, 200]);
+
+    // A disconnected account counts: its records are still there, so a delete must still say which account it means.
+    await createSqliteConnectorInstanceStore().updateStatus("cin_spotify_work", {
+      revokedAt: NOW,
+      status: "revoked",
+      updatedAt: NOW,
+    });
+    const unnamed = await remove(`${record}?${connector}`);
+    assert.equal(unnamed.status, 400);
+    assert.partialDeepStrictEqual(unnamed.body?.error, { code: "invalid_request", param: "instance_id" });
     assert.deepEqual([await read(personal), await read(work)], [200, 200]);
 
     assert.equal((await remove(`${record}?${connector}&instance_id=${personal}`)).status, 204);

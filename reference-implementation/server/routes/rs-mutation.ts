@@ -87,10 +87,18 @@ import {
   RecordsIngestSystemicFailureError,
   type RejectionReceipt,
 } from "../../operations/rs-records-ingest/index.ts";
+import { listReadableConnections } from "../connection-identity.ts";
 import { canonicalConnectorKey } from "../connector-key.ts";
 import { HOSTED_INGEST_MAX_LINE_BYTES, HOSTED_INGEST_MAX_REQUEST_BYTES } from "../hosted-ingest-limits.ts";
-import { type PairwiseReadToken, pairwiseOwnerReadMap, parsePairwiseReadSelector } from "../pairwise-rs-identity.ts";
+import {
+  instanceIdRequired,
+  type PairwiseReadToken,
+  pairwiseOwnerReadMap,
+  parsePairwiseReadSelector,
+} from "../pairwise-rs-identity.ts";
+import { personScopeFromOwnerToken } from "../person-scope.ts";
 import { noteOwnerDelete, noteRecordsCleared } from "../records-renamed-notice.ts";
+import { READABLE_CONNECTION_STATUSES } from "../stores/connector-instance-store.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
@@ -970,7 +978,11 @@ interface OwnerDeleteTarget {
  * handle that rows carry, by the same rule as a single-record read; the source then follows from the account. The
  * stored-id alias `connector_instance_id` keeps working when neither is sent.
  */
-async function resolveOwnerDeleteTarget(ctx: MountRsMutationContext, req: RouteRequest): Promise<OwnerDeleteTarget> {
+async function resolveOwnerDeleteTarget(
+  ctx: MountRsMutationContext,
+  req: RouteRequest,
+  allowStatuses?: readonly string[]
+): Promise<OwnerDeleteTarget> {
   const { connector_instance_id: storedIdAlias, ...query } = req.query;
   const connectorId = canonicalizeConnectorId(ctx.resolveSingleConnectorIdQueryValue(query.connector_id));
   const connectorInstanceId = ctx.resolveSingleConnectorIdQueryValue(storedIdAlias);
@@ -983,11 +995,33 @@ async function resolveOwnerDeleteTarget(ctx: MountRsMutationContext, req: RouteR
     if (connectorInstanceId && connectorInstanceId !== internalId) {
       throw Object.assign(new Error("Instance selectors must name the same instance"), { code: "invalid_request" });
     }
-    const namespace = await ctx.resolveOwnerConnectorNamespace(req, connectorId, { connectorInstanceId: internalId });
+    const namespace = await ctx.resolveOwnerConnectorNamespace(req, connectorId, {
+      ...(allowStatuses ? { allowStatuses } : {}),
+      connectorInstanceId: internalId,
+    });
     return { connectorId: connectorId ?? namespace.connectorId, connectorInstanceId: internalId };
   } catch (err) {
     return { connectorId, connectorInstanceId: null, refusal: err as Error & { code?: string } };
   }
+}
+
+/**
+ * The account a single-record delete acts on. A saved record can be deleted wherever it can be read, so paused and
+ * disconnected accounts count: a request that names none is refused when there are two, whatever their state, and
+ * means the only one otherwise (Core, "Delete a record").
+ */
+async function resolveOwnerRecordDeleteTarget(
+  ctx: MountRsMutationContext,
+  req: RouteRequest
+): Promise<OwnerDeleteTarget> {
+  const target = await resolveOwnerDeleteTarget(ctx, req, READABLE_CONNECTION_STATUSES);
+  if (target.refusal || target.connectorInstanceId || !target.connectorId) {
+    return target;
+  }
+  const readable = await listReadableConnections(personScopeFromOwnerToken(req), target.connectorId);
+  return readable.length > 1
+    ? { ...target, refusal: instanceIdRequired() }
+    : { ...target, connectorInstanceId: readable[0]?.connectorInstanceId ?? null };
 }
 
 // DELETE /v1/streams/:stream/records (polyfill mode only)
@@ -1110,7 +1144,7 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
     ctx.requireOwner,
     ctx.rejectUnsupportedCoreVersion,
     async (req: RouteRequest, res: RouteResponse) => {
-      const { connectorId, connectorInstanceId, refusal } = await resolveOwnerDeleteTarget(ctx, req);
+      const { connectorId, connectorInstanceId, refusal } = await resolveOwnerRecordDeleteTarget(ctx, req);
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       const requestedRecordId = req.params.id ?? "";
       const mutationContext = ctx.buildMutationContext(req, res, {
@@ -1132,6 +1166,7 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
             const namespace =
               storageNamespace ??
               (await ctx.resolveOwnerConnectorNamespace(req, cid, {
+                allowStatuses: READABLE_CONNECTION_STATUSES,
                 connectorInstanceId,
               }));
             // ctx.deleteRecord is untyped (.js host): SQLite returns the deleted
@@ -1149,6 +1184,7 @@ export function mountRsRecordsDelete(app: AppLike, ctx: MountRsMutationContext):
             const visible = Boolean((manifest.streams || []).find((stream) => stream.name === streamName));
             if (visible) {
               storageNamespace = await ctx.resolveOwnerConnectorNamespace(req, cid, {
+                allowStatuses: READABLE_CONNECTION_STATUSES,
                 connectorInstanceId,
               });
             }

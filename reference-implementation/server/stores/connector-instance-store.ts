@@ -13,7 +13,7 @@ import {
 import { assertRemoteControlSupported } from "../connector-instance-placement.ts";
 
 // Type definitions
-interface ConnectorInstance {
+export interface ConnectorInstance {
   // Present only on rows returned by `listOwnerVisibleIdentityPage` (Explore's
   // facet listing), which preloads the owner's `connector_instance_groups` map
   // and resolves each row through `resolveCanonicalConnectorInstanceId`.
@@ -479,6 +479,14 @@ export const RETIRED_SETUP_SHELL_BINDING_KINDS = new Set([
   "static_secret_draft",
   "manual_upload_draft",
 ]);
+
+/**
+ * The statuses whose saved records can be read. Pausing or disconnecting a
+ * source stops new syncs and nothing else: the records already saved stay
+ * readable by the owner, and by every app whose access still stands, through
+ * list, search, open and changes alike. A draft has no records yet.
+ */
+export const READABLE_CONNECTION_STATUSES: readonly string[] = ["active", "paused", "revoked"];
 
 /**
  * True when `instance` is owner-visible under the SAME rule the identity-page
@@ -1040,7 +1048,7 @@ function resolveByExplicitInstanceId(
     ownerSubjectId: string;
     connectorId: string | null;
     connectorInstanceId: string;
-    allowStatuses: string[];
+    allowStatuses: readonly string[];
     allowDefaultAccount: boolean;
   }
 ): ConnectorInstanceNamespace | typeof FALL_THROUGH_TO_CONNECTOR_ID {
@@ -1171,9 +1179,9 @@ export async function resolveOwnerConnectorInstanceNamespace({
   // Statuses admissible when an instance is addressed explicitly by
   // connector_instance_id. Defaults to active-only. ONLY the owner-session
   // capture path and the owner-authenticated first-ingest path pass
-  // `['active', 'draft']` to reach a static-secret draft. No grant-scoped,
-  // client, MCP, or owner-agent READ path passes a non-default value, so a
-  // draft is never resolvable as a read target. See
+  // `['active', 'draft']` to reach a static-secret draft. Owner reads pass
+  // READABLE_CONNECTION_STATUSES, which has no draft, so a draft is never
+  // resolvable as a read target. See
   // add-static-secret-owner-session-connect-path design Decision 3.
   allowStatuses = ["active"],
   displayName = null,
@@ -1184,7 +1192,7 @@ export async function resolveOwnerConnectorInstanceNamespace({
   connectorInstanceId?: string | null;
   connectorInstanceStore: ConnectorInstanceStoreLike;
   allowDefaultAccount?: boolean;
-  allowStatuses?: string[];
+  allowStatuses?: readonly string[];
   displayName?: string | null;
   now?: string;
 }): Promise<ConnectorInstanceNamespace> {

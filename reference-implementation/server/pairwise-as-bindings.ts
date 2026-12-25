@@ -15,6 +15,7 @@ import {
   type PairwiseInstanceBinding,
   projectPairwiseGrant,
 } from "./pairwise-identity.ts";
+import { READABLE_CONNECTION_STATUSES } from "./stores/connector-instance-store.ts";
 
 /**
  * The AS owns the fact "which stored instance does this per-app handle name".
@@ -350,7 +351,7 @@ export function createPairwiseBindingProducer(
     const bindings: PairwiseInstanceBinding[] = [];
     const missingSources = new Set<string>();
     for (const instance of await sources.listOwnerInstances(info)) {
-      if (instance.status !== "active" || instance.revokedAt !== null) {
+      if (!READABLE_CONNECTION_STATUSES.includes(instance.status)) {
         continue;
       }
       let stage: PairwiseAttachFailure["stage"] = "owner_source";

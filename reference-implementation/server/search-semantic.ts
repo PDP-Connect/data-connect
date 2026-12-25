@@ -61,7 +61,7 @@ import {
 } from "../operations/rs-search-semantic/index.ts";
 import { resolveClientBindingConnectorId } from "../operations/search-binding-connector-id.ts";
 import {
-  listActiveOwnerBindingsForConnectors,
+  listReadableOwnerBindingsForConnectors,
   resolveCanonicalConnectorInstanceIdsForBindings,
   resolveDisplayNamesForBindings,
   resolveFanInBindings,
@@ -5334,7 +5334,7 @@ export async function runSemanticSearch({
       hydrateSemanticSearchResult({ hit: hit as SearchSemanticSnapshotResult & { topField: string } }),
     listOwnerVisibleBindings: async () => {
       const connectorIds = await resolveOwnerVisibleConnectorIds();
-      const bindings = await listActiveOwnerBindingsForConnectors({
+      const bindings = await listReadableOwnerBindingsForConnectors({
         connectorIds,
         ownerSubjectId,
       });

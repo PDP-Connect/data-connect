@@ -763,6 +763,7 @@ import {
   foreignConnectionAsUnknown,
   isExpectedMissingConnectorInstance,
   makeConnectorInstanceSourceBindingKey,
+  READABLE_CONNECTION_STATUSES,
   resolveOwnerConnectorInstanceNamespace,
 } from "./stores/connector-instance-store.ts";
 import { createConsentStore } from "./stores/consent-store.ts";
@@ -2610,7 +2611,7 @@ async function rejectMutation(res: ResLike, req: ReqLike, context: MutationConte
     },
   });
   const answer = answerOf(res, err);
-  return pdppError(res, answer.status, answer.code, answer.message);
+  return pdppError(res, answer.status, answer.code, answer.message, err.param ?? null);
 }
 
 // ─── Auth middleware ─────────────────────────────────────────────────────────
@@ -3617,7 +3618,7 @@ async function resolveOwnerConnectorNamespace(
     connectorInstanceId?: string | null;
     ownerSubjectId?: string | null;
     allowDefaultAccount?: boolean;
-    allowStatuses?: string[];
+    allowStatuses?: readonly string[];
     displayName?: string | null;
     now?: string;
   } = {}
@@ -3787,6 +3788,7 @@ async function resolveOwnerReadScope(req: ReqLike, opts: ServerOpts = {}) {
     const store = createRequestConnectorInstanceStore();
     const namespace = await resolveOwnerConnectorInstanceNamespace({
       allowDefaultAccount: false,
+      allowStatuses: READABLE_CONNECTION_STATUSES,
       connectorId: connectorKey,
       connectorInstanceId: requestedConnection.connectionId,
       connectorInstanceStore: { ...store, get: (id) => store.getForOwner(id, ownerSubjectId) },
@@ -4164,6 +4166,7 @@ async function resolveOwnerManifestFromScope(ownerScope: Record<string, unknown>
     try {
       const namespace = await resolveOwnerConnectorInstanceNamespace({
         allowDefaultAccount: false,
+        allowStatuses: READABLE_CONNECTION_STATUSES,
         connectorId: storageBinding.connector_id,
         connectorInstanceId: storageBinding.connector_instance_id ?? null,
         connectorInstanceStore: createRequestConnectorInstanceStore(),
@@ -8666,11 +8669,10 @@ function buildRsApp(opts: ServerOpts = {}) {
         const instance = await store.get(binding.rs_instance);
         if (
           !instance ||
-          instance.status !== "active" ||
-          instance.revokedAt !== null ||
+          !READABLE_CONNECTION_STATUSES.includes(instance.status) ||
           instance.ownerSubjectId !== person.personId
         ) {
-          throw Object.assign(new Error("Authenticated instance binding is outside the active owner scope"), {
+          throw Object.assign(new Error("Authenticated instance binding is outside the owner's readable scope"), {
             code: "grant_invalid",
           });
         }
