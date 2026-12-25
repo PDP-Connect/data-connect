@@ -349,6 +349,24 @@ const POSTGRES_CASES: Array<[string, Case]> = [
     },
   ],
   [
+    "dated: a page token from before the repair works until its record is repaired, then asks to start again",
+    async (store) => {
+      const read = await seedConnection(store, DATED, OFFSET_ROWS);
+      const mine = `record_key LIKE 'o%' AND connector_instance_id = 'cin_null_cursor_pagination_${caseCounter}'`;
+      await postgresQuery(`UPDATE records SET cursor_value = record_json ->> 'updated_at' WHERE ${mine}`);
+      for (const order of ["asc", "desc"] as const) {
+        assertExactlyOnce(await pageIds(read, order, 1), [...OFFSET_ASC, "o6"], `${order} before the repair`);
+      }
+      const first = await read({ limit: 1, order: "asc" });
+      assert.equal(first.data[0]?.id, "o3", "the older order is by text");
+      const next = { cursor: first.next_cursor, limit: 100, order: "asc" };
+      assert.equal((await read(next)).data.length, 5);
+      await postgresQuery(`UPDATE records SET cursor_value = ${utcSpellingSql("(record_json ->> 'updated_at')")} WHERE ${mine}`);
+      await assert.rejects(read(next), { code: "invalid_cursor", message: /Start again/ });
+      await assertOffsetOrder(read);
+    },
+  ],
+  [
     "dated: a refresh of the connector's description keeps the time order",
     async (store) => {
       const read = await seedConnection(store, DATED, OFFSET_ROWS);

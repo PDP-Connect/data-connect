@@ -2811,7 +2811,7 @@ async function queryPostgresRecordPage({
     return { rows };
   }
 
-  function readOrdered(
+  async function readOrdered(
     client: PgClient,
     position: OrderPosition | null,
     rowLimit: number,
@@ -2822,6 +2822,9 @@ async function queryPostgresRecordPage({
     let where = countWhere + (browseWhere ? ` AND ${browseWhere}` : "");
     let keySql = primarySql;
     let orderBy = keyOrder ? `${primarySql} ${dir}` : `${cursorSql} ${dir}, ${primarySql} ${dir}`;
+    // A position with a UTC offset is the spelling that older versions stored. It is a place in the order only while
+    // its row still has that spelling, so this read starts at the row itself and checks it.
+    const startsAtRow = group === "dated" && !placementMode && hasOlderSpelling(position?.cursor_value);
     if (group === undefined) {
       if (position) where += seekAfter(position, params);
     } else {
@@ -2830,7 +2833,7 @@ async function queryPostgresRecordPage({
       where += ` AND ${cursorSql} IS ${dated ? "NOT " : ""}NULL`;
       if (dated && position?.cursor_value != null) {
         params.push(position.cursor_value, position.primary_key_text);
-        where += ` AND (${cursorSql}, ${groupKeySql}) ${cmp} ($${params.length - 1}, $${params.length})`;
+        where += ` AND (${cursorSql}, ${groupKeySql}) ${cmp}${startsAtRow ? "=" : ""} ($${params.length - 1}, $${params.length})`;
       } else if (!dated && position && position.cursor_value == null) {
         where += ` AND ${groupKeySql} ${cmp} $${params.push(position.primary_key_text)}`;
       }
@@ -2838,8 +2841,8 @@ async function queryPostgresRecordPage({
       // though it is NULL on every one of them. The undated rows of a placement have an index of their own on the key.
       orderBy = `${dated || !placementMode ? `${cursorSql} ${dir}, ` : ""}${groupKeySql} ${dir}`;
     }
-    params.push(rowLimit);
-    return client.query(
+    params.push(startsAtRow ? rowLimit + 1 : rowLimit);
+    const { rows } = await client.query(
       `SELECT record_key, record_json, emitted_at,
               ${clientFilter ? "record_json::text AS record_json_text," : ""}
               ${cursorSql} AS cursor_value,
@@ -2850,6 +2853,15 @@ async function queryPostgresRecordPage({
        LIMIT $${params.length}`,
       params
     );
+    if (startsAtRow) {
+      const row = rows.shift();
+      if (row?.cursor_value !== position?.cursor_value || row?.primary_key_text !== position?.primary_key_text) {
+        const err: PgQueryError = new Error("The order of these records changed since this cursor was made. Start again without a cursor");
+        err.code = "invalid_cursor";
+        throw err;
+      }
+    }
+    return { rows };
   }
   // A client filter is tested on the row the page serves. The scan stops once
   // it holds `limit + 1` matches or reaches the end of the stream, so a sparse
@@ -3427,6 +3439,11 @@ export async function postgresRankFanInKeys(
     ranks[Number(row.__rn)] = { key: Number(row.__key), value: Number(row.__value) };
   }
   return ranks;
+}
+
+/** True for a sort value that this version stores in UTC, but that an older version stored with its offset. */
+function hasOlderSpelling(sortValue: unknown): boolean {
+  return typeof sortValue === "string" && utcSpelling(sortValue) !== sortValue;
 }
 
 /** A row's place in the list order: its sort value and primary key text. */
