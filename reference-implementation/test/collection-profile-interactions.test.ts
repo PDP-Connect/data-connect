@@ -547,6 +547,8 @@ rl.on('line', (line) => {
       assert.equal(assistanceResolved.data.assistance_request_id, "asst_1");
       assert.equal(assistanceResolved.data.status, "resolved");
       assert.equal(assistanceResolved.data.message, "Approval accepted at [REDACTED_URL]");
+      const finished = (runTimeline.data || []).find((event) => event.event_type === "run.completed");
+      assert.deepEqual([finished?.data.asked_person, finished?.data.asked_unanswered], [true, undefined]);
       assert.ok(!(runTimeline.data || []).some((event) => event.event_type === "run.interaction_required"));
       assert.ok(!(runTimeline.data || []).some((event) => event.event_type === "run.interaction_completed"));
       const serializedTimeline = JSON.stringify(runTimeline.data || []);
@@ -646,6 +648,7 @@ process.on('exit', () => clearInterval(keepalive));
       assert.ok(failed, "expected run.failed event");
       assert.equal(failed.data.reason, "assistance_timed_out");
       assert.equal(failed.data.failure_origin, "runtime");
+      assert.equal(failed.data.asked_unanswered, true, "the source must wait for the person, not ask again by itself");
     } finally {
       rmSync(tmpDir, { force: true, recursive: true });
       await closeServer(server);

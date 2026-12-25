@@ -168,6 +168,8 @@ const FACTS_JSON_KEYS = [
   // What a succeeded run left of a long history (lib/history-import.ts).
   "history_continuation",
   "asked_person",
+  // The run's newest request to a person got no answer (lib/source-hold.ts).
+  "asked_unanswered",
   "recovery_only",
   "collection_rate",
 ] as const;

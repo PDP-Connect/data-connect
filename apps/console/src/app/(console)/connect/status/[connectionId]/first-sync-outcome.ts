@@ -35,7 +35,7 @@ interface MissingKind {
   readonly message: string;
 }
 
-type RetrySchedule = Pick<RefSchedule, "human_attention_needed" | "ineligibility_reason" | "next_due_at">;
+type RetrySchedule = Pick<RefSchedule, "hold" | "human_attention_needed" | "ineligibility_reason" | "next_due_at">;
 type FirstSyncSchedule = ScheduleFacts & Partial<RetrySchedule>;
 
 export interface FirstSyncFacts {

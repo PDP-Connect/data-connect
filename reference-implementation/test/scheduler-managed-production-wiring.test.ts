@@ -72,9 +72,7 @@ async function runScenario(t: import("node:test").TestContext, { ending, how }: 
       awaitRun: () => Promise.resolve("succeeded"),
       browserSurfaceLeaseManager: { isManagedConnector: () => true },
       getActiveRun: () => null,
-      isNeedsHuman: () => false,
       issueRuntimeOwnerToken: () => Promise.resolve("owner-token"),
-      markNeedsHuman: noop,
       runNow: async () => {
         runNowEntered.resolve();
         await runNowGate.promise;

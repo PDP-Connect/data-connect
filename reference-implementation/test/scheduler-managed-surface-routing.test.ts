@@ -49,6 +49,7 @@ import { createScheduler } from "../runtime/scheduler.ts";
 import type { RunManagedConnectorViaController, RunRecord } from "../runtime/scheduler-domain-types.ts";
 import type { PendingPressureGap } from "../runtime/scheduler-source-pressure-cooldown.ts";
 import { createRunManagedConnectorViaController } from "../server/scheduler-manager-factory.ts";
+import { holdOfRecords } from "./helpers/hold-of-records.ts";
 
 type ManagedRunOpts = Parameters<RunManagedConnectorViaController>[1];
 
@@ -140,9 +141,7 @@ test("managed controller adapter forwards the per-run owner subject", async () =
     awaitRun: async () => "succeeded",
     browserSurfaceLeaseManager: { isManagedConnector: (connectorId) => connectorId === "chatgpt" },
     getActiveRun: () => null,
-    isNeedsHuman: () => false,
     issueRuntimeOwnerToken: async () => "owner-token",
-    markNeedsHuman: () => undefined,
     runNow: (connectorId, options) => {
       calls.push({ connectorId, ownerSubjectId: options.ownerSubjectId });
       return Promise.resolve({
@@ -753,7 +752,6 @@ test("T2d: a connector-claimed session_required failure is NOT retried and does 
   try {
     const connectorPath = writeDummyConnector(tmpDir);
     const connectorInstanceId = "cin_chatgpt_personal";
-    const needsHuman = new Set();
     const completedRuns: RunRecord[] = [];
     const controllerCalls: number[] = [];
     const sessionGap = {
@@ -779,8 +777,7 @@ test("T2d: a connector-claimed session_required failure is NOT retried and does 
           ownerToken: "owner-token",
         },
       ],
-      isNeedsHuman: (_connectorId, instanceId) => needsHuman.has(instanceId),
-      markNeedsHuman: (_connectorId, instanceId) => needsHuman.add(instanceId),
+      getSourceHold: async () => holdOfRecords(completedRuns),
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
       onRunComplete: (record) => completedRuns.push(record),
       rsUrl: "http://localhost.invalid",
@@ -809,7 +806,7 @@ test("T2d: a connector-claimed session_required failure is NOT retried and does 
       assert.equal(authRecord.status, "failed");
       assert.equal(authRecord.attempt, 1, "terminal record should be the first and only attempt");
       assert.equal(
-        needsHuman.has(connectorInstanceId),
+        holdOfRecords(completedRuns).start === "person",
         false,
         "a connector-claimed session_required text must not authorize owner repair"
       );
@@ -832,7 +829,6 @@ test("T2f: a runtime-recorded cancelled credential interaction stops after one a
   try {
     const connectorPath = writeDummyConnector(tmpDir);
     const connectorInstanceId = "cin_chatgpt_runtime_auth";
-    const needsHuman = new Set();
     const completedRuns: RunRecord[] = [];
     const controllerCalls: number[] = [];
     const runtimeAuthGap = {
@@ -857,8 +853,7 @@ test("T2f: a runtime-recorded cancelled credential interaction stops after one a
           ownerToken: "owner-token",
         },
       ],
-      isNeedsHuman: (_connectorId, instanceId) => needsHuman.has(instanceId),
-      markNeedsHuman: (_connectorId, instanceId) => needsHuman.add(instanceId),
+      getSourceHold: async () => holdOfRecords(completedRuns),
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
       onRunComplete: (record) => completedRuns.push(record),
       rsUrl: "http://localhost.invalid",
@@ -885,7 +880,7 @@ test("T2f: a runtime-recorded cancelled credential interaction stops after one a
       assert.ok(record, "a completed run record was captured");
       assert.equal(record.status, "failed");
       assert.equal(record.attempt, 1, "terminal record should be the first and only attempt");
-      assert.equal(needsHuman.has(connectorInstanceId), true, "runtime-authorized owner repair must be flagged");
+      assert.equal(holdOfRecords(completedRuns).start === "person", true, "runtime-authorized owner repair must be flagged");
     } finally {
       scheduler.stop();
     }
@@ -1051,10 +1046,11 @@ test("T3: waiting_for_browser_surface status maps to skipped RunRecord (not fail
   }
 });
 
-test("T3c: run_already_active controller contention maps to skipped RunRecord", async () => {
+test("T3c: run_already_active controller contention starts nothing and leaves no RunRecord", async () => {
   const tmpDir = mkdtempSync(join(tmpdir(), "sched-managed-"));
   try {
     const connectorPath = writeDummyConnector(tmpDir);
+    let attempts = 0;
     const completedRuns: RunRecord[] = [];
 
     const scheduler = createScheduler({
@@ -1074,6 +1070,7 @@ test("T3c: run_already_active controller contention maps to skipped RunRecord", 
       onRunComplete: (record) => completedRuns.push(record),
       rsUrl: "http://localhost.invalid",
       runManagedConnectorViaController: () => {
+        attempts += 1;
         const err: Error & { code?: string } = new Error("Connector already has an active run: run_existing");
         err.code = "run_already_active";
         throw err;
@@ -1082,20 +1079,11 @@ test("T3c: run_already_active controller contention maps to skipped RunRecord", 
 
     try {
       scheduler.start();
-      await waitFor(() => completedRuns.length >= 1, 5000);
+      await waitFor(() => attempts >= 3, 5000);
       scheduler.stop();
 
-      const [record] = completedRuns;
-      assert.ok(record, "a completed run record was captured");
-      assert.equal(record.status, "skipped", "run_already_active must produce a skipped RunRecord");
-      assert.ok(
-        typeof record.error === "string" && record.error.includes("browser_surface_unavailable"),
-        `error should include browser_surface_unavailable, got: ${record.error}`
-      );
-      assert.ok(
-        record.error.includes("run_already_active"),
-        `defer reason should preserve run_already_active, got: ${record.error}`
-      );
+      assert.deepEqual(completedRuns, []);
+      assert.deepEqual(scheduler.getHistory(), []);
     } finally {
       scheduler.stop();
     }
@@ -1113,7 +1101,6 @@ for (const details of [false, true]) {
       const connectorPath = writeDummyConnector(tmpDir);
       const completedRuns: RunRecord[] = [];
       let controllerCalls = 0;
-      let humanCalls = 0;
       const persistedLastRuns: string[] = [];
       const schedulerStore = {
         ...anchorStore("chatgpt", 0),
@@ -1138,9 +1125,6 @@ for (const details of [false, true]) {
           },
         ],
         onInteraction: async () => ({ accepted: true, status: "cancelled" }),
-        markNeedsHuman: () => {
-          humanCalls += 1;
-        },
         onRunComplete: (record) => completedRuns.push(record),
         rsUrl: "http://localhost.invalid",
         runManagedConnectorViaController: () => {
@@ -1181,7 +1165,7 @@ for (const details of [false, true]) {
             : "browser_surface_failed: surface_failed"
         );
         assert.equal(controllerCalls, 1, "surface failures must not retry");
-        assert.equal(humanCalls, 0, "surface failures must not mark authentication repair");
+        assert.notEqual(holdOfRecords(completedRuns).start, "person", "surface failures must not ask for a new sign-in");
         assert.deepEqual(persistedLastRuns, ["chatgpt"], "a failed start counts as an attempt, so the next tick waits the interval");
       } finally {
         scheduler.stop();
@@ -1647,12 +1631,11 @@ test("T7: a managed run that DISPATCHES but FAILS records a failed RunRecord (no
   }
 });
 
-test("T7b: auth-required managed scheduled failure marks needs-human and suppresses the next tick", async () => {
+test("T7b: auth-required managed scheduled failure makes the source wait for the person and suppresses the next tick", async () => {
   const tmpDir = mkdtempSync(join(tmpdir(), "sched-managed-"));
   try {
     const connectorPath = writeDummyConnector(tmpDir);
     const connectorInstanceId = "cin_chatgpt_personal";
-    const needsHuman = new Set();
     const completedRuns: RunRecord[] = [];
     const controllerCalls: number[] = [];
     const authGap = {
@@ -1678,8 +1661,7 @@ test("T7b: auth-required managed scheduled failure marks needs-human and suppres
           ownerToken: "owner-token",
         },
       ],
-      isNeedsHuman: (_connectorId, instanceId) => needsHuman.has(instanceId),
-      markNeedsHuman: (_connectorId, instanceId) => needsHuman.add(instanceId),
+      getSourceHold: async () => holdOfRecords(completedRuns),
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
       onRunComplete: (record) => completedRuns.push(record),
       rsUrl: "http://localhost.invalid",
@@ -1706,10 +1688,10 @@ test("T7b: auth-required managed scheduled failure marks needs-human and suppres
       assert.ok(secondRun, "the second completed run record was captured");
       assert.equal(firstRun.status, "failed");
       assert.deepEqual(firstRun.knownGaps, [authGap], "terminal auth gap should be preserved");
-      assert.equal(needsHuman.has(connectorInstanceId), true, "existing needs-human gate should be marked");
+      assert.equal(holdOfRecords(completedRuns).start === "person", true, "the source should wait for the person");
       assert.equal(secondRun.status, "skipped");
       assert.match(secondRun.error || "", NEEDS_HUMAN_ATTENTION);
-      // Same-connection repair (4.8): the failure, the needs-human gate, and the
+      // Same-connection repair (4.8): the failure, the wait for the person, and the
       // suppressed follow-up tick all key on the SAME connector_instance_id — no
       // duplicate connection is created to carry the repair.
       const instanceIds = new Set(completedRuns.map((r) => r.connectorInstanceId || r.connectorId));

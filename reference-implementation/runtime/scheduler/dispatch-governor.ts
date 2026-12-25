@@ -26,6 +26,7 @@
  */
 
 import { type HistoryImport, historyPauseMs } from "../../lib/history-import.ts";
+import { RESTART_TERMINAL_REASONS } from "../../lib/restart-reasons.ts";
 import { savingStopStep } from "../../lib/sync-cause.ts";
 import { QUEUED_BEFORE_UPGRADE_REASON } from "../../server/schedule-generation.ts";
 import { filterFreshPressureRows, resolveRecoveryFirstMode } from "../recovery-decision.ts";
@@ -122,24 +123,6 @@ function normalizeSchedulerEpochMs(epochMs: number | undefined): number {
 }
 
 /**
- * Terminal reasons that mean "the SERVER stopped this run", not "this run ran".
- *
- * Both are written by restart reconciliation, and they are NOT interchangeable
- * in the database, which is why this keys on the terminal reason rather than
- * the status: `controller_terminated_before_run_finished` is stored with
- * `status = 'abandoned'`, while `controller_restarted` is stored with
- * `status = 'failed'` (verified against production `run_history`: 28 rows and
- * 17 rows respectively). A status-only test would silently miss the second.
- */
-const CONTROLLER_RESTART_TERMINAL_REASONS: ReadonlySet<string> = new Set([
-  // A run that was still waiting for a browser when the app was upgraded: the
-  // server dropped it, so it must not delay the schedule's next sync either.
-  QUEUED_BEFORE_UPGRADE_REASON,
-  "controller_restarted",
-  "controller_terminated_before_run_finished",
-]);
-
-/**
  * A run that a server restart ended, rather than one that actually ran.
  *
  * Such a run observed nothing: the process died holding it. It is not evidence
@@ -148,7 +131,9 @@ const CONTROLLER_RESTART_TERMINAL_REASONS: ReadonlySet<string> = new Set([
  */
 function isControllerRestartRun(record: RunRecord): boolean {
   const reason = record.terminalReason ?? record.failureReason ?? "";
-  return CONTROLLER_RESTART_TERMINAL_REASONS.has(reason);
+  // A run that was still waiting for a browser when the app was upgraded: the
+  // server dropped it, so it must not delay the schedule's next sync either.
+  return RESTART_TERMINAL_REASONS.has(reason) || reason === QUEUED_BEFORE_UPGRADE_REASON;
 }
 
 /**
@@ -186,7 +171,7 @@ function newestHistoryEpochMs(history: readonly RunRecord[]): number {
   return newest;
 }
 
-function resolveLastRunEpochMs(lastRunTimeMs: number | undefined, history: readonly RunRecord[]): number {
+export function resolveLastRunEpochMs(lastRunTimeMs: number | undefined, history: readonly RunRecord[]): number {
   const fromMap = normalizeSchedulerEpochMs(lastRunTimeMs);
   if (fromMap > 0) {
     return fromMap;
@@ -194,8 +179,10 @@ function resolveLastRunEpochMs(lastRunTimeMs: number | undefined, history: reado
   return newestHistoryEpochMs(history);
 }
 
-function resolveScheduleAnchor(lastRun: number, lastSuccessAtMs: number | null, now: number): number {
-  return lastSuccessAtMs !== null && lastSuccessAtMs <= now ? Math.max(lastRun, lastSuccessAtMs) : lastRun;
+export function resolveScheduleAnchor(lastRun: number, lastSuccessAtMs: number | null, now: number): number {
+  // A time in the future means the clock was set back since. Waiting for it to catch up would never make the source due.
+  const past = (at: number) => (at <= now ? at : 0);
+  return Math.max(past(lastRun), past(lastSuccessAtMs ?? 0));
 }
 
 function nowIso(): string {
@@ -1124,14 +1111,13 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     // A long history is read in parts. While the newest run says more is waiting, start the next part after the
     // source's own minimum interval instead of the schedule's next check. A failed or stopped run ends this (the
     // schedule and its back-off take over), and a source-pressure cooldown holds it like any other forward run. A
-    // source that slowed the last part down, asked a person for something in it, or whose last runs were cut short waits
-    // for the schedule's check as well.
+    // source that slowed the last part down or asked a person for something in it waits for the schedule's check as well.
     if (!(eligible || cooldownDefers)) {
       const history = await probeHistoryImport(key, schedule);
       const pauseMs = historyPauseMs(refreshPolicyOf(schedule.manifest));
       const goesOn =
         history?.state === "continuing" &&
-        !(history.running || history.askedPerson || history.slowedDown || history.cutShortAgain);
+        !(history.running || history.askedPerson || history.slowedDown);
       if (goesOn && now - Math.max(history.endedAt, scheduleAnchor) >= pauseMs) {
         eligible = true;
         // Details an earlier part left waiting take every second run, so neither they nor the history starve.

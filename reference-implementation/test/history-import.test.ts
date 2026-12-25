@@ -10,7 +10,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-	cutShortAgain,
 	HISTORY_DEFAULT_PAUSE_MS,
 	HISTORY_IMPORT_ROWS,
 	HISTORY_NOTHING_NEW_RUNS,
@@ -111,25 +110,6 @@ test("a run DataConnect cut short by closing is no sign of too little progress, 
 		state(run(cut), complete),
 		null,
 		"nothing was waiting before it",
-	);
-});
-
-test("two runs cut short since the last good part hold the next one back, whatever ran in between", () => {
-	const died = run({ continuation: null, status: "abandoned" });
-	const failed = run({ continuation: null, status: "failed" });
-	const cancelled = run({ continuation: null, status: "cancelled" });
-	assert.equal(cutShortAgain([run(cut), run()]), false, "one is chance");
-	assert.equal(cutShortAgain([run(cut), died, run()]), true);
-	for (const between of [failed, cancelled, details]) {
-		assert.equal(cutShortAgain([run(cut), between, died, run()]), true);
-	}
-	assert.equal(cutShortAgain([run(), run(cut), died, run()]), false);
-	assert.equal(cutShortAgain([run(cut), run(), died, run()]), false);
-	const found = historyImport([run(cut), died, run()]);
-	assert.deepEqual(
-		[found?.cutShortAgain, found?.state],
-		[true, "continuing"],
-		"the import is still under way",
 	);
 });
 
@@ -372,16 +352,11 @@ test("a part that was told to slow down is followed at the next scheduled check,
 	assert.equal((await dispatch(DAY, {}, [slowed])).eligible, true);
 });
 
-test("after two runs cut short the next part waits for the schedule's check, which goes on as ever", async () => {
+test("runs a close cut short never hold the next part back", async () => {
 	const completedAt = new Date(NOW - 2 * MINIMUM).toISOString();
-	const down = run({ ...cut, completedAt });
-	const good = run({ completedAt });
-	const eligible = async (ago: number, ...runs: HistoryImportRun[]) =>
-		(await dispatch(ago, {}, runs)).eligible;
-	assert.equal(await eligible(2 * MINIMUM, down, good), true);
-	assert.equal(await eligible(2 * MINIMUM, down, down, good), false);
-	assert.equal(await eligible(2 * MINIMUM, good, down, down, good), true);
-	assert.equal(await eligible(DAY, down, down, good), true);
+	const closed = run({ ...cut, completedAt });
+	const runs = [closed, closed, closed, run({ completedAt })];
+	assert.equal((await dispatch(2 * MINIMUM, {}, runs)).eligible, true);
 });
 
 test("a slowed-down source is known by the ending of the reason, whatever a connector puts in front", () => {

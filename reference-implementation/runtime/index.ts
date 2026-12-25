@@ -3677,6 +3677,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   let assistanceCounter = 0;
   const openStructuredAssistance = new Map<string, OpenAssistance>();
   const assistanceTimeoutHandles = new Map<string, NodeJS.Timeout>();
+  // The newest structured request for a person ended with no answer. An INTERACTION leaves a known gap instead.
+  let askedUnanswered = false;
   const nextAssistanceRequestId = () => {
     assistanceCounter += 1;
     return `asst_${Date.now()}_${assistanceCounter}`;
@@ -3720,6 +3722,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     }
     openStructuredAssistance.delete(assistanceRequestId);
     clearAssistanceTimeout(assistanceRequestId);
+    if (activeAssistance.owner_action !== "none") {
+      askedUnanswered = !(status === "success" || status === "resolved");
+    }
     // Mirror the in-memory close into the durable attention store so the
     // dashboard projection stops driving `needs_attention` for this
     // prompt. Failure is logged inside the writer; the run terminal path
@@ -3802,6 +3807,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       ...(typeof savingResumeTry === "number" && savingResumeTry > 0 ? { saving_resume_try: savingResumeTry } : {}),
       bindings: availableBindings,
       boot_epoch: _bootEpoch.boot_epoch,
+      // This version writes `controller.closing` when it closes, so a run left without an end and without that mark
+      // was ended by a crash (lib/controller-boot.ts). Beside `boot_epoch`: both say which process ran it.
+      closes_are_recorded: true,
       controller_id: _bootEpoch.controller_id,
       scope: startScope,
       scope_streams: startScope.streams.map((stream) => stream.name),
@@ -4266,6 +4274,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       state_streams_staged: stateStreamsStaged,
       ...(historyContinuation ? { history_continuation: historyContinuation } : {}),
       ...(askedPerson ? { asked_person: true } : {}),
+      ...(askedUnanswered ? { asked_unanswered: true } : {}),
       ...(collectionFacts ? { collection_facts: collectionFacts } : {}),
       ...(recoveryGapClosureFacts ? { recovery_gap_closure_facts: recoveryGapClosureFacts } : {}),
       // Final adaptive rate controller state: the last `collection_rate` progress

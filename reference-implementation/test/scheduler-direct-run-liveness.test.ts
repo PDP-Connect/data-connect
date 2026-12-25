@@ -294,13 +294,14 @@ test("direct scheduled run cancellation registers by run id and terminals as can
   assert.ok(!types.includes("run.failed"));
 });
 
-test("direct scheduled run skips without spawning a child when durable active-run row already exists", async (t) => {
+test("direct scheduled run starts nothing and records nothing when durable active-run row already exists", async (t) => {
   const dbPath = join(mkdtempSync(join(tmpdir(), "pdpp-scheduler-conflict-db-")), "pdpp.sqlite");
   const connector = writePausedConnector();
   await initFixtureDb(dbPath);
   const schedulerStore = createSqliteSchedulerStore();
   await seedEnabledSchedule(schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
   let scheduler: Scheduler | null = null;
+  let settledTicks = 0;
 
   await schedulerStore.upsertActiveRun({
     connector_id: CONNECTOR_ID,
@@ -337,6 +338,9 @@ test("direct scheduled run skips without spawning a child when durable active-ru
       },
     ],
     getState: async () => null,
+    onDispatchSettled: () => {
+      settledTicks += 1;
+    },
     onInteraction: () => ({ status: "cancelled", type: "INTERACTION_RESPONSE" }),
     schedulerStore,
     // biome-ignore lint/suspicious/noEmptyBlockStatements: localized test assertion preserves its explicit contract.
@@ -345,21 +349,14 @@ test("direct scheduled run skips without spawning a child when durable active-ru
 
   scheduler.start();
 
-  // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
-  const conflictRecord = await eventually(async () => {
-    const history = scheduler.getHistory();
-    const record = history.find((candidate) => candidate.error?.includes("run_already_active"));
-    assert.ok(record, "scheduler should record a neutral run_already_active skip");
-    return record;
-  }, "scheduler should have recorded the active-run skip");
+  await eventually(() => assert.equal(settledTicks, 1), "the scheduler did not finish its first look");
 
   assert.equal(
     existsSync(connector.readyPath),
     false,
     "connector child must not start when durable active-run row already exists"
   );
-  assert.equal(conflictRecord?.status, "skipped");
-  assert.equal(conflictRecord?.connectorInstanceId, CONNECTOR_INSTANCE_ID);
+  assert.deepEqual(scheduler.getHistory(), [], "a source that is syncing already is no event of its schedule");
 
   const rows = await schedulerStore.listActiveRuns();
   assert.equal(rows.length, 1, "durable incumbent row must remain intact");

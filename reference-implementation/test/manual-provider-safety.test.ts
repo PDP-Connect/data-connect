@@ -536,24 +536,6 @@ test("ordinary manual run is allowed after provider-pressure cooldown has elapse
   );
 });
 
-test("cooling-off disposition does not set needs_attention flag", async () => {
-  await withPreGateController(
-    () => fakeDetailGapStore([pressureGap({ attempt_count: 2 })]),
-    async (controller) => {
-      try {
-        await runFixture(controller);
-      } catch {
-        /* expected */
-      }
-      assert.equal(
-        controller.isNeedsHuman(TEST_CONNECTOR_ID),
-        false,
-        "provider-pressure cooldown must not set needs_attention"
-      );
-    }
-  );
-});
-
 test("provider_pressure_cooldown error code maps to HTTP 425 in ref-error-status", async () => {
   const { codeToStatus } = await import("../server/routes/ref-error-status.ts");
   assert.equal(codeToStatus.provider_pressure_cooldown, 425, "must map to HTTP 425 Too Early");

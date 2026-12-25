@@ -39,7 +39,12 @@ import {
   type OwnerSourcesDomEvidence,
   type StreamHealthAuthorityResult,
 } from "../scripts/stream-health-audit/authority.ts";
-import { emitControllerBootedAndStashEpoch, reconcileOrphanedRunsAtBoot } from "../lib/controller-boot.ts";
+import {
+  emitControllerBootedAndStashEpoch,
+  type ReconcileResult,
+  reconcileOrphanedRunsAtBoot,
+  recordControllerClosing,
+} from "../lib/controller-boot.ts";
 import { exec, getOne, referenceQueries, transaction } from "../lib/db.ts";
 import { historyImport } from "../lib/history-import.ts";
 import { checkOrphanedRecords } from "../lib/orphaned-record-check.ts";
@@ -136,6 +141,7 @@ import { createInstanceIdentityProvider } from "./instance-identity.ts";
 import { ACCEPT_NEW_IDENTITY_ENV, enforceInstanceIdentityPin } from "./instance-identity-pin.ts";
 import { createRecoveryKeyStore } from "./recovery-key-store.ts";
 import {
+  createAssistanceDelivery,
   createEscalationDelivery,
   probeNonPressureRecoverableCount,
   probeSourcePressureGaps,
@@ -811,6 +817,7 @@ import {
   createResumableRunHistoryBackfillStage,
   runStartupRunHistoryBackfillToCompletion,
 } from "./stores/run-history-backfill-stage.ts";
+import { createSourceHolds } from "./source-holds.ts";
 import { getDefaultSchedulerStore, invalidateAdmittedWorkAtBoot, type SchedulerStore } from "./stores/scheduler-store.ts";
 import {
   connectorHasRetainedSemanticState,
@@ -10165,6 +10172,7 @@ async function startServerOwned(
       };
     },
     ownerSubjectId: ownerAuthSubjectId,
+    readSourceHolds: createSourceHolds(getDefaultSchedulerStore()).read,
     ...(connectorInstallService.isConnectorRestorePending
       ? { isConnectorRestorePending: connectorInstallService.isConnectorRestorePending }
       : {}),
@@ -10405,6 +10413,7 @@ async function startServerOwned(
     refresh: () => Promise<void>;
     start: () => Promise<void>;
     stop: () => void;
+    tellAboutCrashes: (crashed: ReconcileResult["crashed"]) => Promise<void>;
   } | null = null;
 
   // Client event subscriptions: install the post-commit hook from
@@ -11041,6 +11050,10 @@ async function startServerOwned(
   owner.own("scheduler", () => startingScheduler.stop());
   await startingScheduler.start();
   owner.checkpoint("scheduler start");
+  // Not awaited: a slow push must not hold the start.
+  startingScheduler.tellAboutCrashes(reconciled.crashed).catch((err: unknown) => {
+    logger.warn({ err }, "could not tell the person about a source that crashed the server");
+  });
   const startupBackfillAbortController = new AbortController();
   const startupBackfillGeneration = currentStorageGeneration();
   const startupBackfillDone = manifestReconciliationDone
@@ -11753,6 +11766,22 @@ export function createReferenceSchedulerManager({
   type ScheduledRun = import("../runtime/scheduler-domain-types.ts").RunCancellationRegistration;
   const directRunCancellations = new Map<string, ScheduledRun>();
 
+  const sourceHolds = createSourceHolds(schedulerStore);
+  const delivery = {
+    logger,
+    ownerSubjectId,
+    resolveRecipients: (connectorId: string, connectorInstanceId: string | null) =>
+      resolvePushRecipients({
+        connectorId,
+        instanceId: connectorInstanceId,
+        log: logger,
+        store: createRequestConnectorInstanceStore(),
+      }),
+    webPushConfig,
+    webPushSubscriptionStore,
+  };
+  const deliverEscalation = createEscalationDelivery({ controller, ...delivery });
+
   let scheduler: import("../runtime/scheduler.ts").Scheduler | null = null;
   let stopped = false;
   let refreshChain = Promise.resolve();
@@ -12153,11 +12182,9 @@ export function createReferenceSchedulerManager({
       },
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
       hasUnresolvedAttention: async (connectorId, connectorInstanceId) => {
-        // Durable attention projection. The in-memory `isNeedsHuman` flag
-        // is process-local; this probe consults the structured
-        // attention_request store so a scheduled tick after process
-        // restart still recognizes unresolved owner action and does not
-        // launch a doomed run. The projection is read-bounded
+        // Durable attention projection: this probe consults the structured
+        // attention_request store, so a scheduled tick recognizes unresolved
+        // owner action and does not launch a doomed run. The projection is read-bounded
         // (`listOpenAttentionForConnection` clamps `limit` to 50) and
         // returns the most-recently-updated open record first.
         const projection = await getConnectorAttentionProjection(connectorId, {
@@ -12202,40 +12229,26 @@ export function createReferenceSchedulerManager({
       // controller.runNow uses to decide whether to acquire a managed surface.
       isManagedConnector: (connectorId) =>
         Boolean(controller?.browserSurfaceLeaseManager?.isManagedConnector?.(connectorId)),
-      isNeedsHuman: (connectorId, connectorInstanceId) =>
-        (connectorInstanceId === null || connectorInstanceId === undefined
-          ? controller.isNeedsHuman(connectorId)
-          : controller.isNeedsHuman(connectorId, { connectorInstanceId })) ||
-        Boolean(
-          connectorInstanceId === null || connectorInstanceId === undefined
-            ? controller.getActiveRun(connectorId)
-            : controller.getActiveRun(connectorId, { connectorInstanceId })
-        ),
-      markNeedsHuman: (connectorId, connectorInstanceId) =>
-        connectorInstanceId === null || connectorInstanceId === undefined
-          ? controller.markNeedsHuman(connectorId)
-          : controller.markNeedsHuman(connectorId, { connectorInstanceId }),
+      // Whether the source may start by itself: read before every automatic start and once after it, from the same rows
+      // as the page.
+      getSourceHold: async (connectorId, connectorInstanceId) =>
+        (await sourceHolds.read([{ connectorId, connectorInstanceId }])).get(connectorInstanceId) ?? {
+          marked: false,
+          start: "now",
+        },
+      hasMarkedRunInProgress: sourceHolds.markedRunInProgress,
+      isRunActive: (connectorId, connectorInstanceId) =>
+        Boolean(controller.getActiveRun(connectorId, { connectorInstanceId })),
       // §10-F: push escalation on transition into human-required state.
-      // Fires ONCE per streak/flag (dedup lives in the scheduler runtime maps
-      // announcedBlockedClass + notifiedNeedsHumanSkips). Errors are swallowed
+      // Fires ONCE per failure streak (dedup lives in the scheduler's
+      // announcedBlockedClass) and once when a run ends and leaves its source
+      // waiting for a person. Errors are swallowed
       // so a push delivery failure never crashes the scheduler loop. The shared
       // consumer re-checks `shouldDeliver` after its verdict projection, so an
       // escalation from a stopped scheduler or a disabled schedule sends no push.
       // Recipients are the people who hold the connection, not the install owner.
-      onHumanRequiredStateEscalation: createEscalationDelivery({
-        controller,
-        logger,
-        ownerSubjectId,
-        resolveRecipients: (connectorId, connectorInstanceId) =>
-          resolvePushRecipients({
-            connectorId,
-            instanceId: connectorInstanceId,
-            log: logger,
-            store: createRequestConnectorInstanceStore(),
-          }),
-        webPushConfig,
-        webPushSubscriptionStore,
-      }),
+      onAssistance: createAssistanceDelivery(delivery),
+      onHumanRequiredStateEscalation: deliverEscalation,
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
       onInteraction: async (...args: unknown[]) => {
         const interaction = args[0] as Record<string, unknown>;
@@ -12287,8 +12300,8 @@ export function createReferenceSchedulerManager({
                   reason: reason || null,
                 });
               } : null,
-              // Scheduled interactions are immediately marked needs-human and
-              // cancelled so the scheduler does not wait unattended. Notify the
+              // Scheduled interactions are cancelled at once, so the scheduler
+              // does not wait unattended. Notify the
               // owner, but route to the durable run context rather than a
               // transient stream that may already be closed.
               routeTo: instanceOwner ? "run" : "connector",
@@ -12375,7 +12388,34 @@ export function createReferenceSchedulerManager({
     });
   }
 
-  return { cancelRun, cancelRunsForPerson, refresh, start: refresh, stop };
+  /**
+   * Tells the person about each source that this start found waiting for them, because its sync crashed the last server
+   * too. Only the start that recorded the crash passes it here, so a later restart tells nobody again.
+   */
+  async function tellAboutCrashes(crashed: ReconcileResult["crashed"]): Promise<void> {
+    const runOf = new Map(crashed.map((run) => [run.connectorInstanceId, run.runId]));
+    const enabled = async () => (await schedulerStore.listSchedules()).filter((schedule) => schedule.enabled);
+    const sources = (await enabled())
+      .filter((schedule) => runOf.has(schedule.connector_instance_id))
+      .map((schedule) => ({ connectorId: schedule.connector_id, connectorInstanceId: schedule.connector_instance_id }));
+    const holds = await sourceHolds.read(sources);
+    await Promise.all(
+      sources.map(async ({ connectorId, connectorInstanceId }) => {
+        const hold = holds.get(connectorInstanceId);
+        if (hold?.start === "person" && hold.reason === "crashed" && hold.runId === runOf.get(connectorInstanceId)) {
+          await deliverEscalation({
+            connectorId,
+            connectorInstanceId,
+            reason: "needs_attention",
+            shouldDeliver: async () =>
+              (await enabled()).some((schedule) => schedule.connector_instance_id === connectorInstanceId),
+          });
+        }
+      })
+    );
+  }
+
+  return { cancelRun, cancelRunsForPerson, refresh, start: refresh, stop, tellAboutCrashes };
 }
 
 export interface ShutdownStorageCloseDependencies {
@@ -12665,6 +12705,9 @@ if (isMainModule(import.meta.url, process.argv[1])) {
     }
     shuttingDown = true;
     cliLogger.info({ signal }, "shutdown signal received");
+    // First, before anything that can hang: without this mark the next start counts a crash against every source that
+    // is syncing now.
+    await recordControllerClosing();
     // Close HTTP servers FIRST so in-flight handlers can finish their
     // SQLite writes (commit or rollback) before we release the DB
     // handle. Closing the DB underneath active handlers can leave a

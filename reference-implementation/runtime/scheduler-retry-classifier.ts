@@ -160,6 +160,5 @@ export {
   isRunTokenRefused,
   NON_RETRYABLE_FAILURE_REASONS,
   NON_RETRYABLE_TERMINAL_REASONS,
-  runRequiresOwnerAuthRepair,
   shouldRetryRunFailure,
 };
