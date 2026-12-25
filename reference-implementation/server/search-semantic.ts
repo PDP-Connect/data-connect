@@ -3376,6 +3376,22 @@ async function beginSemanticPass(
   return { ...scope, run: { identity, pass: { ...begin, checkedRevision } } };
 }
 
+/**
+ * What a cleanup saves with each removal: a stream that must have no entries
+ * keeps no position to go on from. The row says "a full pass did not end", so
+ * when the cleanup stops partway and the earlier description returns, the next
+ * pass reads all records. The end of the cleanup deletes it.
+ */
+function unfinishedCleanupRow(scope: SemanticRepairScope): ReturnType<typeof semanticPassRow> {
+  const identity = {
+    dimensions: scope.frozenBackend.dimensions(),
+    distanceMetric: scope.frozenBackend.distanceMetric(),
+    fieldsFingerprint: fingerprintSearchFields(scope.declaredFields),
+    modelId: scope.frozenBackendIdentity,
+  };
+  return semanticPassRow(scope, identity, { checkedRevision: -1, cursorKey: null, full: true, version: 0 });
+}
+
 /** End a full pass: its position moves to the finished mark, in one step. */
 async function finishSemanticPass(scope: SemanticRunScope): Promise<void> {
   const { connectorId, connectorInstanceId, run, stream } = scope;
@@ -3858,6 +3874,7 @@ async function prunePhysicalVecInventory(scope: SemanticRepairScope): Promise<vo
           assertConnectorManifestStreamSubsetSync(scope.connectorId, scope.manifest);
         }
         assertSemanticRepairBackend(scope);
+        let removed = false;
         for (const observed of page) {
           const decoded = decodeCanonicalSemanticScopeKey(observed.scope_key);
           if (!decoded || decoded[0] !== scope.stream) continue;
@@ -3885,6 +3902,7 @@ async function prunePhysicalVecInventory(scope: SemanticRepairScope): Promise<vo
             ]
           );
           if (deleted.changes !== 1) continue;
+          removed = true;
           if (current.sidecar_exists !== 0) {
             execDynamicSqlAcknowledged(
               `DELETE FROM semantic_search_rowid
@@ -3907,6 +3925,7 @@ async function prunePhysicalVecInventory(scope: SemanticRepairScope): Promise<vo
             ]);
           }
         }
+        if (removed && !scope.run) upsertSqliteSemanticProgress(unfinishedCleanupRow(scope));
         assertSemanticRepairBackend(scope);
       });
     }, undefined, { purpose: "other" });
@@ -3968,7 +3987,8 @@ function decodeSemanticEntryKey(cursorKey: string | null): SemanticEntryKey | nu
  *
  * A pass with a position goes on after the last entry it looked at, and saves
  * that place with each page. An entry behind it can only become obsolete by a
- * change of its record, which has a higher version than the position.
+ * change of its record, which has a higher version than the position. A cleanup
+ * without a position ends every saved one (unfinishedCleanupRow).
  */
 async function pruneSemanticIndexCandidates(scope: SemanticRepairScope): Promise<void> {
   const { connectorInstanceId, run, stream } = scope;
@@ -4015,12 +4035,14 @@ async function pruneSemanticIndexCandidates(scope: SemanticRepairScope): Promise
             );
           }
           if (run && pass) await saveSemanticPassWithClient(client, scope, run.identity, pass);
+          else await postgresUpsertSemanticProgress(client, unfinishedCleanupRow(scope));
         },
         sqlite: () => {
           if (observed.size > 0) {
             for (const c of obsolete(sqliteSemanticCandidatesPage(scope, from))) deleteSqliteSemanticEntry(scope, c);
           }
           if (run && pass) saveSemanticPassSync(scope, run.identity, pass);
+          else upsertSqliteSemanticProgress(unfinishedCleanupRow(scope));
         },
       },
       { whileManifestHeld: observed.size > 0 }

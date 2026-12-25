@@ -16,6 +16,10 @@
  *   the records, and then removes entries that no record stands behind;
  *   `cursor_key` is the last entry that this second step looked at.
  *
+ * The cleanup of a stream that must have no entries has no position. It puts a
+ * progress row in place with its first removal, so that no finished mark stands
+ * beside entries that it removed.
+ *
  * A pass changes entries only in a transaction that also finds its own position
  * still in the row (`isStillSaved`). A reset deletes the row, a new description
  * or another pass replaces it, and entries changed by something else clear the
