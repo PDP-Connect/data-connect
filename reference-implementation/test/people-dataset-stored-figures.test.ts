@@ -31,6 +31,7 @@ import {
   type WorkBudget,
   workBudget,
 } from "../server/retained-size-read-model.ts";
+import { inBatches } from "./helpers/in-batches.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
 
 const OWNER = "person_stored_figures";
@@ -561,10 +562,12 @@ eachBackend("the stream list of a large connection comes from the indexes, never
   await addConnection("cin_big");
   const rowsPerTable = 30_000;
   if (isPostgresStorageBackend()) {
-    await exec(
-      `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
-       SELECT ?, 'cin_big', 's' || (g % 3), 'k' || g, '{}'::jsonb, '2026-01-01', 'k' || g FROM generate_series(1, ${rowsPerTable}) g`,
-      [CONNECTOR]
+    await inBatches(rowsPerTable, (first, last) =>
+      exec(
+        `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, primary_key_text)
+         SELECT ?, 'cin_big', 's' || (g % 3), 'k' || g, '{}'::jsonb, '2026-01-01', 'k' || g FROM generate_series(${first}, ${last}) g`,
+        [CONNECTOR]
+      )
     );
     await exec(
       `INSERT INTO record_changes(connector_id, connector_instance_id, stream, record_key, version, emitted_at)

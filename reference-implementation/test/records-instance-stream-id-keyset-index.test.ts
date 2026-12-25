@@ -63,6 +63,7 @@ import {
 } from "../server/postgres-storage.ts";
 import { postgresLexicalRecordsPageNonDeleted, postgresSemanticRecordsPage } from "../server/postgres-search.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { inBatches } from "./helpers/in-batches.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
@@ -138,17 +139,21 @@ async function seedInterleavedRecords(fillerRows: number, targetRows: number): P
   );
 
   // Filler first, so it occupies the LOW id range -- the whole point.
-  await postgresQuery(
-    `INSERT INTO records(connector_id, stream, record_key, record_json, emitted_at, version, deleted, primary_key_text, connector_instance_id)
-     SELECT $1, 'messages', 'f' || g, '{}'::jsonb, $2, 1, false, 'f' || g, $3
-       FROM generate_series(1, $4::int) g`,
-    [CONNECTOR_ID, NOW, FILLER_ID, fillerRows]
+  await inBatches(fillerRows, (first, last) =>
+    postgresQuery(
+      `INSERT INTO records(connector_id, stream, record_key, record_json, emitted_at, version, deleted, primary_key_text, connector_instance_id)
+       SELECT $1, 'messages', 'f' || g, '{}'::jsonb, $2, 1, false, 'f' || g, $3
+         FROM generate_series($4::int, $5::int) g`,
+      [CONNECTOR_ID, NOW, FILLER_ID, first, last]
+    )
   );
-  await postgresQuery(
-    `INSERT INTO records(connector_id, stream, record_key, record_json, emitted_at, version, deleted, primary_key_text, connector_instance_id)
-     SELECT $1, 'messages', 't' || g, '{}'::jsonb, $2, 1, false, 't' || g, $3
-       FROM generate_series(1, $4::int) g`,
-    [CONNECTOR_ID, NOW, TARGET_ID, targetRows]
+  await inBatches(targetRows, (first, last) =>
+    postgresQuery(
+      `INSERT INTO records(connector_id, stream, record_key, record_json, emitted_at, version, deleted, primary_key_text, connector_instance_id)
+       SELECT $1, 'messages', 't' || g, '{}'::jsonb, $2, 1, false, 't' || g, $3
+         FROM generate_series($4::int, $5::int) g`,
+      [CONNECTOR_ID, NOW, TARGET_ID, first, last]
+    )
   );
   await postgresQuery("ANALYZE records", []);
 }
