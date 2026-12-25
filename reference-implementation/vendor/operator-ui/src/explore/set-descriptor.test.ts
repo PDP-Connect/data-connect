@@ -404,7 +404,7 @@ test("T2 legalSortOptions: filtered_exact → time axis {newest, oldest}", () =>
   assert.deepEqual(sort.axis === "time" ? sort.options : null, ["newest", "oldest"]);
 });
 
-test("T3 legalSortOptions: keyword_pageable → rank axis {relevance, recent}", () => {
+test("T3 legalSortOptions: keyword_pageable → axis 'none' (the server has one order for a search)", () => {
   const descriptor: KeywordPageableDescriptor = {
     completeness: "pageable",
     cursor: "c1",
@@ -412,12 +412,10 @@ test("T3 legalSortOptions: keyword_pageable → rank axis {relevance, recent}", 
     kind: "keyword_pageable",
     ordering: "relevance",
   };
-  const sort = legalSortOptions(descriptor);
-  assert.equal(sort.axis, "rank");
-  assert.deepEqual(sort.axis === "rank" ? sort.options : null, ["relevance", "recent"]);
+  assert.deepEqual(legalSortOptions(descriptor), { axis: "none" });
 });
 
-test("T4 legalSortOptions: relevance_bounded → axis 'none' (escape only, no in-set sort)", () => {
+test("T4 legalSortOptions: relevance_bounded → axis 'none' (no in-set sort)", () => {
   const descriptor: RelevanceBoundedDescriptor = {
     completeness: "bounded_sample",
     cursor: null,

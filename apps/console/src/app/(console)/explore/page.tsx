@@ -25,11 +25,8 @@
  *     back to the visible-set deduction only when exactly one connection of
  *     that connector type is visible ("deduction, not guessing"). Otherwise
  *     the row is connector-scoped and the UI says so.
- *   - Selected-connection chips also fall back to a connector-type post-
- *     filter in search mode because the public surface does not yet narrow
- *     storage fan-in by `connection_id` (canonical read contract, task 3.3
- *     follow-up). The chip label and the spec both call this out instead of
- *     pretending to filter by connection.
+ *   - A search is narrowed to the chosen connections and streams on the
+ *     server, before it ranks (reference-implementation/server/owner-search-scope.ts).
  *
  * Data assembly (feed loading, peek building, timestamp metadata) lives in
  * explore-data-assembler.ts so the inline loaders are not duplicated if a
@@ -158,7 +155,6 @@ export default async function RecordsExplorerPage({
     // reaches the true earliest record, not a client reverse of the loaded window.
     order?: string;
     // P2: search sort toggle ("relevance"|"recent") and single-page search cursor.
-    search_sort?: string;
     cursor?: string;
     // Recent merged-timeline lens: accumulating cursor TRAIL (`cursors=c1,c2,…`).
     // "Load more" appends the next_cursor so prior pages stay visible (the recent

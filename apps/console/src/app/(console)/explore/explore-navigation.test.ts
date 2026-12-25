@@ -5,7 +5,7 @@
  * Explore navigation href rules — the ANCHOR-LEAK fix (review HOLD follow-up).
  *
  * docs/research/explore-loadmore-snapshot-pin-fix-2026-06-20.md (Anchor leak fix):
- * a feed-defining navigation (query / search_sort / connection / stream / since /
+ * a feed-defining navigation (query / connection / stream / since /
  * until) MUST drop BOTH the cursor trail AND the snapshot `anchor`. Before this fix,
  * `buildNavigateHref` only dropped the anchor on `clearCursor`, so changing the
  * connection/stream/range/query FORWARDED a stale anchor into the next Load-more
@@ -43,7 +43,6 @@ function accumulatingState(overrides: Partial<NavigateState> = {}): NavigateStat
     excludeStreams: [],
     order: "newest",
     query: "",
-    searchSort: "relevance",
     since: "",
     snapshotAnchor: "2026-06-20T00:00:00Z",
     streams: ["orders"],
@@ -63,7 +62,6 @@ function paramsOf(href: string): URLSearchParams {
 test("isFeedDefiningNavigation: feed-defining opts are classified as such", () => {
   const feedDefining: NavigateOpts[] = [
     { query: "coffee" },
-    { searchSort: "recent" },
     { connectionIds: ["cin_ynab"] },
     { streams: ["transactions"] },
     { since: "2026-01-01T00:00:00Z" },
@@ -96,7 +94,6 @@ test("feed-defining nav DROPS both anchor and cursors (the anchor-leak fix)", ()
   const state = accumulatingState();
   const cases: Array<{ label: string; opts: NavigateOpts }> = [
     { label: "query change", opts: { query: "refund" } },
-    { label: "search_sort change", opts: { searchSort: "recent" } },
     { label: "connection toggle", opts: { connectionIds: ["cin_ynab"] } },
     { label: "stream toggle", opts: { streams: ["transactions"] } },
     { label: "since range change", opts: { since: "2026-01-01T00:00:00Z" } },

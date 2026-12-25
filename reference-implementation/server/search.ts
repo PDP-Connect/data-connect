@@ -57,6 +57,7 @@ import {
   resolveDisplayNamesForBindings,
   resolveFanInBindings,
 } from "./connection-identity.ts";
+import { bindingsInSearchScope, type OwnerSearchScope } from "./owner-search-scope.ts";
 import { withConnectorInstanceWrite } from "./connector-instance-write-coordinator.ts";
 import {
   assertConnectorManifestStreamAbsentSync,
@@ -275,6 +276,8 @@ interface SearchTokenInfo {
 interface SearchRunOptions {
   buildOwnerReadGrantForManifest: (manifest: LexicalManifest) => LexicalGrant;
   getOwnerSubjectId: () => string | null;
+  /** Set when the owner searches a part of their data; see owner-search-scope.ts. */
+  searchScope?: OwnerSearchScope | undefined;
   resolveGrantManifest: (
     actor: SearchTokenInfo
   ) =>
@@ -2372,6 +2375,7 @@ function createLexicalSearchNativeDependencies({
   resolveOwnerScopeForConnector,
   resolveOwnerManifestFromScope,
   buildOwnerReadGrantForManifest,
+  searchScope,
   resolveGrantManifest,
 }: SearchRunOptions & {
   advertisement: SearchLexicalAdvertisement | null;
@@ -2421,10 +2425,18 @@ function createLexicalSearchNativeDependencies({
     getAdvertisement: () => advertisement,
     listOwnerVisibleBindings: async () => {
       const connectorIds = await resolveOwnerVisibleConnectorIds();
-      return await listReadableOwnerBindingsForConnectors({
+      const bindings = await listReadableOwnerBindingsForConnectors({
         connectorIds,
         ownerSubjectId,
       });
+      if (!searchScope) {
+        return bindings;
+      }
+      const accountIds = await resolveCanonicalConnectorInstanceIdsForBindings({
+        connectorInstanceIds: bindings.map((binding) => binding.connectorInstanceId),
+        ownerSubjectId,
+      });
+      return bindingsInSearchScope(searchScope, bindings, accountIds);
     },
     listOwnerVisibleConnectorIds: () => resolveOwnerVisibleConnectorIds(),
     loadSnapshot: (snapshotId, query, authority) => loadSnapshot(snapshotId, query, authority),
@@ -2561,6 +2573,7 @@ export async function runLexicalSearch({
   resolveOwnerScopeForConnector,
   resolveOwnerManifestFromScope,
   buildOwnerReadGrantForManifest,
+  searchScope,
   resolveGrantManifest,
   getOwnerSubjectId,
 }: SearchRunArgs): Promise<{ disclosureData: unknown; envelope: Record<string, unknown> }> {
@@ -2574,6 +2587,7 @@ export async function runLexicalSearch({
   const dependencies = createLexicalSearchNativeDependencies({
     advertisement,
     buildOwnerReadGrantForManifest,
+    searchScope,
     ownerSubjectId: ownerSubjectId ?? OWNER_AUTH_DEFAULT_SUBJECT_ID,
     resolveGrantManifest,
     resolveOwnerManifestFromScope,

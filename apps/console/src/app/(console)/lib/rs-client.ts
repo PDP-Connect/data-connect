@@ -615,6 +615,14 @@ export interface SearchResultHit {
   stream: string;
 }
 
+/** The part of the data a search looks at; an empty list of data sources or kinds means all of them. */
+export interface SearchScope {
+  readonly connections: readonly string[];
+  readonly excludeConnections: readonly string[];
+  readonly excludeStreams: readonly string[];
+  readonly streams: readonly string[];
+}
+
 export interface SearchResultPage {
   data: SearchResultHit[];
   has_more: boolean;
@@ -629,6 +637,13 @@ export interface SearchResultPage {
   warnings: CanonicalReadWarning[];
 }
 
+/** The console's own header for a search in a part of the data; the server narrows the search before it ranks. */
+function searchScopeHeader(scope: SearchScope | undefined): Record<string, string> {
+  return scope && Object.values(scope).some((ids) => ids.length > 0)
+    ? { "x-dc-search-scope": encodeURIComponent(JSON.stringify(scope)) }
+    : {};
+}
+
 /**
  * Call the public lexical retrieval extension at GET /v1/search with the
  * dashboard's owner-bound bearer token. Owner-mode search fans out across
@@ -640,7 +655,7 @@ export interface SearchResultPage {
  */
 export async function searchRecordsLexical(
   query: string,
-  opts: { streams?: string[]; limit?: number; cursor?: string; order?: "relevance" | "recent" } = {}
+  opts: { streams?: string[]; limit?: number; cursor?: string; scope?: SearchScope } = {}
 ): Promise<SearchResultPage> {
   await verifyDashboardSession();
   const token = await getOwnerToken();
@@ -652,11 +667,6 @@ export async function searchRecordsLexical(
   if (typeof opts.cursor === "string" && opts.cursor) {
     url.searchParams.set("cursor", opts.cursor);
   }
-  // order=recent produces genuine emitted_at DESC ordering within the lexical
-  // candidate window. Default (omit or "relevance") keeps BM25 score order.
-  if (opts.order === "recent") {
-    url.searchParams.set("order", "recent");
-  }
   // Repeated `streams=` entries — server normalizes to an array.
   for (const s of opts.streams ?? []) {
     if (typeof s === "string" && s.length > 0) {
@@ -667,7 +677,7 @@ export async function searchRecordsLexical(
   try {
     res = await referenceFetch(url.toString(), {
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, ...searchScopeHeader(opts.scope) },
     });
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to
@@ -802,7 +812,7 @@ export async function isHybridRetrievalAdvertised(): Promise<boolean> {
  */
 export async function searchRecordsHybrid(
   query: string,
-  opts: { streams?: string[]; limit?: number } = {}
+  opts: { streams?: string[]; limit?: number; scope?: SearchScope } = {}
 ): Promise<SearchResultPage> {
   await verifyDashboardSession();
   const token = await getOwnerToken();
@@ -820,7 +830,7 @@ export async function searchRecordsHybrid(
   try {
     res = await referenceFetch(url.toString(), {
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, ...searchScopeHeader(opts.scope) },
     });
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to

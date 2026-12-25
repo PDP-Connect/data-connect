@@ -210,6 +210,14 @@ export interface SearchRecallMeta {
   ranking_scope: SearchRankingScope;
 }
 
+/** The part of the data a search looks at; an empty list of data sources or kinds means all of them. */
+export interface SearchScope {
+  readonly connections: readonly string[];
+  readonly excludeConnections: readonly string[];
+  readonly excludeStreams: readonly string[];
+  readonly streams: readonly string[];
+}
+
 export interface SearchResultPage {
   /** Caller-visible match count; interpret via `count_accuracy`, never alone. */
   count?: number | null;
