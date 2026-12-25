@@ -42,6 +42,7 @@ import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { resolveRunConnectorOptions } from "../server/connector-run-config.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../server/hosted-ingest-limits.ts";
 import { readStoredCollectionScope } from "../server/local-collection-scope.ts";
+import { subMillisecondDigits } from "../server/record-filters.ts";
 import { encodeKey } from "../server/records.ts";
 import { getDefaultCheckpointWithholdStore } from "../server/stores/checkpoint-withhold-store.ts";
 import { getDefaultConnectorObservationStore } from "../server/stores/connector-observation-store.ts";
@@ -1883,11 +1884,17 @@ function passesTimeRange(
   // An unparseable bound is never "no bound": fail closed, as record-filters.ts does.
   const sinceMs = timeRange.since ? new Date(timeRange.since).getTime() : null;
   const untilMs = timeRange.until ? new Date(timeRange.until).getTime() : null;
-  if ((sinceMs !== null && (Number.isNaN(sinceMs) || timestamp < sinceMs)) ||
-      (untilMs !== null && (Number.isNaN(untilMs) || timestamp >= untilMs))) {
+  if (Number.isNaN(sinceMs) || Number.isNaN(untilMs)) {
     return false;
   }
-  return true;
+  // A Date holds whole milliseconds; the digits below them decide between two equal ones.
+  const digits = subMillisecondDigits(value);
+  const isBefore = (boundMs: number, bound: unknown) =>
+    timestamp < boundMs || (timestamp === boundMs && digits < subMillisecondDigits(bound));
+  return !(
+    (sinceMs !== null && isBefore(sinceMs, timeRange.since)) ||
+    (untilMs !== null && !isBefore(untilMs, timeRange.until))
+  );
 }
 
 // Test seams for the runtime reader's time-range gate, mirroring __buildPostgresGrantVisibilityForTest.

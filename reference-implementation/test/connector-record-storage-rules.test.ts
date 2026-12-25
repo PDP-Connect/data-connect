@@ -104,3 +104,39 @@ test("two ids cut inside different emoji are refused and never overwrite each ot
     assert.equal(run.records_permanently_rejected, 2);
     assert.deepEqual((await served("items")).map((r) => r.id), ["whole \u{1F600}"]);
   }));
+
+// Collection Profile 0.2.0, 5.1: `since` is inclusive, `until` is exclusive, and bounds compare "as exact instants".
+test("a run's time range is exact below a millisecond", () => {
+  const items = stream("items", {
+    consent_time_field: "t",
+    schema: {
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "string" }, t: { type: "string", format: "date-time" } },
+    },
+  });
+  const at = (id: string, t: string) => record("items", id, { data: { id, t } });
+  return withSource([items], async ({ sync, served }) => {
+    await sync(
+      [
+        at("on-the-start", "2026-01-10T00:00:00.0005Z"),
+        at("before-the-end", "2026-01-20T00:00:00.000Z"),
+        at("before-the-end-by-little", "2026-01-20T00:00:00.00049Z"),
+        done(3),
+      ],
+      {
+        persistState: false,
+        scope: {
+          streams: [
+            { name: "items", time_range: { since: "2026-01-10T00:00:00.0005Z", until: "2026-01-20T00:00:00.0005Z" } },
+          ],
+        },
+      }
+    );
+    assert.deepEqual((await served("items")).map((r) => r.id).sort(), [
+      "before-the-end",
+      "before-the-end-by-little",
+      "on-the-start",
+    ]);
+  });
+});
