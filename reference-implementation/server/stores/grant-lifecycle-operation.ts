@@ -342,7 +342,7 @@ function* assess(
       }
       row = (yield* read(grantId)) as GrantRow;
     }
-    // An equal retained report gets the same assessment and does not record another delivery.
+    // A retained report equal to the latest one gets the same assessment and does not record another delivery.
     const answer = answerFrom(grantId, row, replayedAt ?? now);
     // One transaction answers the whole request, so nothing is recorded as returned when any part cannot be answered.
     if (!answer) throw new LifecycleHistoryUnavailable();
