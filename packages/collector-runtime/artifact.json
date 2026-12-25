@@ -1,13 +1,13 @@
 {
   "artifact_filename": "pdpp-collector-runtime-0.0.1.tgz",
-  "artifact_sha1": "7b2ed30efe2357d455d08216f095a82b1cf0bb05",
-  "artifact_sha256": "a3c36094288024f75d6d4947f82acf6ad116ee8d6d8a3f91985d34f2a426defe",
-  "artifact_sha512": "2a819457b4db517e54c241c6dc355de301ef34728f1f7d4b8aa637290569c7096476a77beb5e182401c9b2ceb89e8a0d08056d9974a469b3632b41134dfe34c4",
+  "artifact_sha1": "dc07ba923e4a84055b65c669bf200c300685f845",
+  "artifact_sha256": "ea989601121cd8f2d2721fc4333e95f0d772a9ee2402f3ba9943fea703d4eeec",
+  "artifact_sha512": "ddab6615cdc5097375144a44c87e5fb8c61ef7a2c9bb9500c6054fa6664b77eff9afa3f131dd36567e07bcbe225152b678c9bcb6343b8e490e65286c8e643388",
   "connector_protocol_declarations_sha256": "4f095e798a3b75b0af6c4f638270e5ed2cf31350840d45bae55a0bf3456cacc6",
   "connector_protocol_source_inputs_sha256": "5dab12a11c9fc5b5d4b82d4498f4ed0b48182923237e09b1da8fb133b536193e",
-  "declarations_sha256": "bd3c5ac40924cd77a6a99a5c04059face7d0b049db28f722d163b119514811ad",
+  "declarations_sha256": "b088b1f62c2d41f92b1b3d87ef2ad0948d0522cab05d2dc89fb5806ac61bc46f",
   "metadata_version": 1,
   "package_name": "@pdpp/collector-runtime",
   "package_version": "0.0.1",
-  "source_inputs_sha256": "6e0d2068171861a821d2f57caaf8262aa68d3b8a431adaf3af386bb6569ee9ee"
+  "source_inputs_sha256": "d88d431d28b42a4fc8a4df79ceca70c784b2482b2d89b773578ea9ac9472b0d7"
 }
