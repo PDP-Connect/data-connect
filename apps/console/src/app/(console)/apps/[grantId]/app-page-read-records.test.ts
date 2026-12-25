@@ -9,6 +9,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { approvalEnd } from "@pdpp/display";
 import { buildAppPractice } from "../app-practice.ts";
+import { projectAppConnections } from "../app-presentation.ts";
 
 const require = createRequire(import.meta.url);
 require.cache[require.resolve("server-only")] = { exports: {} } as NodeModule;
@@ -292,4 +293,43 @@ test("the app’s page says when access ends with its time, in the reader’s zo
   } finally {
     mock.timers.reset();
   }
+});
+
+test("an ended earlier approval reads as ended beside the active one, with no removal offered for it", async () => {
+  const base = buildAppPractice("several").apps.find((item) => item.state === "reading");
+  assert.ok(base);
+  const [activeClientId] = base.clientIds;
+  assert.ok(activeClientId);
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  const identity = "ended-approval-wording";
+  const active = {
+    ...base,
+    presentationIdentity: identity,
+    connections: [{
+      clientId: activeClientId, grantIds: ["grant-active"], inForce: true,
+      lastRead: null, since: "2026-12-01T12:00:00Z", sources: [], sourceKeys: [],
+    }],
+  };
+  const ended = {
+    ...base,
+    hrefId: "earlier-ended",
+    clientIds: ["old-client"],
+    presentationIdentity: identity,
+    state: "stopped" as const,
+    stoppedAt: "2026-11-25T12:00:00Z",
+    stoppedReason: "expired" as const,
+    lastRead: "2026-11-20T12:00:00Z",
+    connections: [{
+      clientId: "old-client", grantIds: [], inForce: false,
+      lastRead: "2026-11-20T12:00:00Z", since: "2026-11-12T12:00:00Z", sources: [], sourceKeys: [],
+    }],
+  };
+  const connectionRows = projectAppConnections(active, [active, ended], { zone: 0, language: "en-US", now });
+  const endedRow = connectionRows.find((row) => row.clientId === "old-client");
+  assert.ok(endedRow?.earlier);
+  assert.equal(endedRow.activeGrantIds, null, "an ended approval has no access left to remove");
+  const html = await renderApp({ app: active, connectionRows, recent: { language: "en-US", offset: 0, now, rows: [], sources: [] } });
+  assert.match(html, /Can read your data/, "the active approval still reads as active");
+  assert.match(html, /Connected earlier, on Nov\s12 · last used Nov\s20 · no longer has access/);
+  assert.doesNotMatch(html, /Remove connection/, "no removal is offered for access the ended approval no longer has");
 });
