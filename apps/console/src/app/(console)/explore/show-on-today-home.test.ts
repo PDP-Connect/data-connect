@@ -52,7 +52,7 @@ async function renderToday(choices: TodayKindChoices, entries: never[]) {
   return html;
 }
 
-const UNAVAILABLE_LINE = "Couldn’t load your choices for Home.";
+const UNAVAILABLE_LINE = "New records are hidden because your choices for Home couldn’t load.";
 const hiddenEntry = { connectionId: "one", connectorId: "mail", stream: "messages", displayAt: "2026-11-28T12:00:00Z", object: "timeline_record", recordId: "hidden-mail", preview: { title: "Hidden mail kind" }, source: "mail" } as never;
 const shownEntry = { connectionId: "two", connectorId: "bank", stream: "transactions", displayAt: "2026-11-28T11:00:00Z", object: "timeline_record", recordId: "shown-bank", preview: { title: "Shown bank kind" }, source: "bank" } as never;
 

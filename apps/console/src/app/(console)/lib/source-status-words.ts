@@ -72,8 +72,17 @@ export interface SourceStatusWords {
    * server would admit one: the stop's preferred recovery action (or the lack of one) is a suggestion, not a refusal.
    */
   genericStart?: true;
+  /**
+   * The words name a problem and no step of their own: the source's own page leads to the last sync, which explains it
+   * (or offers Sync now where there is no sync to show).
+   */
+  seeLastSync?: true;
 }
 
+const SOME_OPTIONAL_MISSING = "Some optional data is missing";
+const SOME_NOT_SAVED = "Some records couldn’t be saved yet";
+const SOME_NOT_COPIED = "Some records weren’t copied";
+const STATE_UNKNOWN = "DataConnect can’t tell how this data source is doing";
 const FINAL_STOP = /\.$/;
 const POSSESSIVE_LABEL_PREFIX = /^your\s+/i;
 /** The one name for a data source with no timer: a schedule that is off, or none at all. */
@@ -567,9 +576,11 @@ function fallbackPillRow(source: RefConnectorSummary, options: SourceStatusOptio
   if (!code) return null;
   const when = formatWhen(lastSuccessfulSync(source), options);
   const withWhen = (prefix: string) => when ? `${prefix} · last synced ${when}` : prefix;
-  if (code === "missing_optional_data") return { row: 14, words: withWhen("Some optional data is missing"), tone: "plain", action: null , sentence: { text: `${(withWhen("Some optional data is missing")) .replace(FINAL_STOP, "")}.`, slot: null }, problem: true };
-  if (code === "records_stuck") return { row: 15, words: withWhen("Some records are stuck"), tone: "plain", action: null , sentence: { text: `${(withWhen("Some records are stuck")) .replace(FINAL_STOP, "")}.`, slot: null }, problem: true };
-  if (code === "missing_data" || code === "cannot_collect") return { row: 16, words: withWhen("Trouble syncing"), tone: "plain", action: null , sentence: { text: withWhen("Trouble syncing"), slot: null }, problem: true };
+  const partly = (row: 14 | 15 | 16, words: string): MatchedStatus => ({ row, words: withWhen(words), tone: "plain", action: null, seeLastSync: true, sentence: { text: `${withWhen(words)}.`, slot: null }, problem: true });
+  if (code === "missing_optional_data") return partly(14, SOME_OPTIONAL_MISSING);
+  if (code === "records_stuck") return partly(15, SOME_NOT_SAVED);
+  if (code === "missing_data") return partly(16, SOME_NOT_COPIED);
+  if (code === "cannot_collect") return partly(16, `DataConnect can’t copy from ${name} right now`);
   if (code === "import_complete") return { row: 18, words: when ? `Imported ${when}` : "Imported", tone: "plain", action: null , sentence: { text: `${when ? `Imported ${when}` : "Imported"}. This was a one-time import; it does not sync on its own.`, slot: null }, problem: false };
   if (code === "needs_refresh") return refreshRow(source, name, when, options);
   if (code === "not_measured") {
@@ -579,7 +590,13 @@ function fallbackPillRow(source: RefConnectorSummary, options: SourceStatusOptio
   if (code === "healthy" || code === "collected_unverified") {
     return { row: 20, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: source.local_device_progress?.records_pending === 0 && source.owner_state?.resolver === "needs_owner" ? "No records are waiting to be sent." : `Synced${when ? ` ${when}` : ""}.${source.connection_health.lateness?.state === "late" || source.connection_health.lateness?.state === "overdue" ? " The next sync is late." : ""}`, slot: null }, problem: false };
   }
-  return { row: 23, words: "Status not available", tone: "faint", action: null , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${("Status not available") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
+  return unknownState(source);
+}
+
+/** Said when nothing the server sends tells how the source is doing. */
+function unknownState(source: RefConnectorSummary): MatchedStatus {
+  const nothingImported = source.source_kind === "manual" && !lastSuccessfulSync(source);
+  return { row: 23, words: STATE_UNKNOWN, tone: "faint", action: null, seeLastSync: true, sentence: { text: nothingImported ? "Nothing imported yet. Add an export to copy your records." : `${STATE_UNKNOWN}.`, slot: null }, problem: false };
 }
 
 /**
@@ -1063,11 +1080,11 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     let base = unknownSyncStop();
     const unexplained = code !== "missing_optional_data" && code !== "records_stuck";
     if (code === "missing_optional_data") {
-      base = "Some optional data is missing";
+      base = SOME_OPTIONAL_MISSING;
     } else if (code === "records_stuck") {
-      base = "Some records are stuck";
+      base = SOME_NOT_SAVED;
     }
-    const degraded = { row: code === "missing_optional_data" ? 14 : code === "records_stuck" ? 15 : 16, words: unexplained ? base : withWhen(base), tone: "plain", action: unexplained && !source.rendered_verdict?.required_actions.some(item => item.audience !== "owner") && canStartSync(source) ? action("sync_now", "Try again", true) : null , sentence: { text: unexplained ? base : `${base}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: true } as const;
+    const degraded = { row: code === "missing_optional_data" ? 14 : code === "records_stuck" ? 15 : 16, words: unexplained ? base : withWhen(base), tone: "plain", action: unexplained && !source.rendered_verdict?.required_actions.some(item => item.audience !== "owner") && canStartSync(source) ? action("sync_now", "Try again", true) : null , sentence: { text: unexplained ? base : `${base}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: true, ...(unexplained ? {} : { seeLastSync: true as const }) } as const;
     return unexplained ? saysSyncStopped({ ...degraded }, "unexplained") : { ...degraded };
   }
   if (resolver === "refresh_due") {
@@ -1107,9 +1124,9 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     return fallback;
   }
   if (!source.owner_state && (source.status || source.source_visibility)) {
-    return { row: 23, words: "Status not available", tone: "faint", action: null , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${("Status not available") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
+    return unknownState(source);
   }
-  return { row: 24, words: "Status not available", tone: "faint", action: null , sentence: { text: "Status not available.", slot: null }, problem: false };
+  return { row: 24, words: STATE_UNKNOWN, tone: "faint", action: null, seeLastSync: true, sentence: { text: `${STATE_UNKNOWN}.`, slot: null }, problem: false };
 }
 
 /** Shared by Home’s count and rows, Data sources, and the source’s own page. */

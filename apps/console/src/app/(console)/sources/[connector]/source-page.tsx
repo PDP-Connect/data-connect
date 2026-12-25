@@ -1003,7 +1003,7 @@ export function ConnectorPageView({
             <ConnectionDeviceRecoverySteps language={language} connectionHealth={connectionHealth} localDeviceProgress={overview.localDeviceProgress ?? null} renderedVerdict={connectionRenderedVerdict} sourceInstances={sourceInstances} connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} providerOrigin={model.providerOrigin} />
           </DeviceSteps> : null : running && !(sourceStatus.row === 8 && pageStatusAction?.kind === "server_cta") ? null : renderConnectorHeaderAction({
             browserSessionRepairHref,
-            canStartSync: !archived && sourceCanStartSync(source) && !(sourceStatus.row === 16 && sourceStatus.action === null && sourceStatus.genericStart !== true),
+            canStartSync: !archived && sourceCanStartSync(source) && !(sourceStatus.row === 16 && sourceStatus.action === null && sourceStatus.genericStart !== true && sourceStatus.seeLastSync !== true),
             connectionId: connectorInstanceId,
             connectorId,
             credentialUpdateHref,
@@ -1024,6 +1024,9 @@ export function ConnectorPageView({
     <PendingRunCode connectionId={connectorInstanceId ?? connectionId} fallback={fallbackHeaderAction} runId={codeRunId} />
   </Suspense> : fallbackHeaderAction;
 
+  // Words that name a problem and no step lead to the sync that explains it.
+  const lastSyncHref = sourceStatus.seeLastSync && !archived && lastRun?.run_id ? `/sync-history/${encodeURIComponent(lastRun.run_id)}` : null;
+
   // A device membership list does not prove how many accounts exist. Keep the saved account under the service title.
   const header = archived
     ? { account: sourceAccountLabels([source]).get(source.connection_id) || null, title: serviceName }
@@ -1043,7 +1046,7 @@ export function ConnectorPageView({
                 {sourceStatus.row === 8 && running ? <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} /> : null}
               </>
             ) : <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />}
-            {headerAction || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{headerAction}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
+            {headerAction || lastSyncHref || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{lastSyncHref ? <Link className={buttonClass({ tone: "outlined" })} href={lastSyncHref}>See the last sync</Link> : null}{headerAction}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
           </>
         }
         technicalFold={gapDetails.length > 0 ? <ul data-testid="gap-details">{gapDetails.map((sentence) => <li key={sentence}>{sentence}</li>)}</ul> : undefined}

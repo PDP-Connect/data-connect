@@ -754,8 +754,8 @@ test("a source the server refuses a manual start offers no Sync now, and offers 
   assert.ok(admitted.manualStarts.length > 0, "an admitted start is offered");
 });
 
-// A paused schedule: Resume (re-attach) is the schedule's own control and stays; a run-now is a separate decision of the newest stop.
-test("a paused schedule keeps Resume, and a run-now beside it follows the server’s answer, whatever the newest stop suggests", async () => {
+// A schedule that is off is the person's own frequency choice: the page offers no Resume, and a run-now follows the server.
+test("a schedule that is off offers no Resume, and its one run-now follows the server’s answer, whatever the newest stop suggests", async () => {
   const paused = (connector_error: unknown, manual_start?: RefConnectorSummary["manual_start"]) => {
     const base = agreementPractice("schedule-off-failure")!;
     const last_run = { ...base.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error } as never;
@@ -763,15 +763,15 @@ test("a paused schedule keeps Resume, and a run-now beside it follows the server
     return { ...base, overview: { ...base.overview, localDeviceProgress: null }, source: { ...base.source, last_run, manual_start } } as typeof base;
   };
   const ordinary = await renderModelPage(paused({ code: "some_new_source_code", retryable: false }));
-  assert.ok(ordinary.resumes > 0, "Resume is offered");
-  assert.ok(ordinary.manualStarts.length > 0, "an ordinary stop keeps the run-now beside Resume");
+  assert.equal(ordinary.resumes, 0, "nothing is paused");
+  assert.equal(ordinary.manualStarts.length, 1, "an ordinary stop keeps one run-now");
   for (const recovery_hint of [{ action: "not_retriable" }, { action: "retry_by_runtime" }]) {
     const error = { code: "some_new_source_code", retryable: false, recovery_hint };
     const page = await renderModelPage(paused(error));
-    assert.ok(page.resumes > 0, `${recovery_hint.action}: Resume stays`);
+    assert.equal(page.resumes, 0, recovery_hint.action);
     assert.ok(page.manualStarts.length > 0, `${recovery_hint.action}: the stop’s hint does not remove the run-now`);
     const refused = await renderModelPage(paused(error, { admitted: false, reason: "run_already_active", until: null }));
-    assert.ok(refused.resumes > 0, `${recovery_hint.action}: Resume stays when the server refuses a start`);
+    assert.equal(refused.resumes, 0, recovery_hint.action);
     assert.deepEqual(refused.manualStarts, [], `${recovery_hint.action}: the server refused, so no run-now`);
   }
 });
@@ -2022,4 +2022,26 @@ test("a source whose first sync never finished can only be deleted", async () =>
   const removal = (await renderDemo("status-9")).window.document.querySelector("#danger-zone")?.textContent ?? "";
   assert.match(removal, /Delete it.*off your list\. There is nothing to erase\./);
   assert.doesNotMatch(removal, /You choose whether to keep/);
+});
+
+test("a problem with no step of its own leads to the last sync, or starts one where there is none to show", async () => {
+  const base = buildRecoveryDemoModel(16, false);
+  const page = (last_run: RefConnectorSummary["last_run"]) => renderModelPage({
+    ...base,
+    connectionPrimaryAction: null,
+    overview: { ...base.overview, localDeviceProgress: null },
+    source: {
+      ...base.source, source_kind: "account", last_run, local_device_progress: null, manual_start: { admitted: true },
+      owner_state: undefined, rendered_verdict: { ...base.source.rendered_verdict!, required_actions: [], pill: { label: "Missing data", tone: "amber", code: "missing_data" } },
+    } as RefConnectorSummary,
+  });
+  const link = (document: Document) => [...document.querySelectorAll("a")].find((node) => node.textContent === "See the last sync");
+
+  const withRun = await page({ ...base.source.last_run!, run_id: "run one", status: "succeeded", known_gaps: [] });
+  assert.match(withRun.text, /Some records weren’t copied/);
+  assert.equal(link(withRun.document)?.getAttribute("href"), "/sync-history/run%20one");
+
+  const without = await page(null);
+  assert.equal(link(without.document), undefined);
+  assert.deepEqual(without.manualStarts, ["Sync now"]);
 });

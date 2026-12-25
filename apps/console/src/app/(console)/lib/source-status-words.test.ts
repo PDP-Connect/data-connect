@@ -121,10 +121,10 @@ function source(rawOverrides: Partial<RefConnectorSummary> = {}): RefConnectorSu
 
 const healthyState = { evidence_as_of: SUCCESS, owner_of_state: "system" as const, posture: "observed" as const, resolver: "healthy" as const };
 
-function assertRow(row: SourceStatusRow, words: string, tone: "plain" | "attention" | "accent" | "faint", expectedAction: ReturnType<typeof sourceStatusWords>["action"] = null) {
+function assertRow(row: SourceStatusRow, words: string, tone: "plain" | "attention" | "accent" | "faint", expectedAction: ReturnType<typeof sourceStatusWords>["action"] = null, seeLastSync = false) {
   // DIRECTION.md, "One status table": row 2 is not a needs-you row.
   const needsYou = row !== 2 && expectedAction?.filled === true;
-  assert.deepEqual(sourceStatusWords(fixture(row), { now: NOW }), { row, words, tone, action: expectedAction, needsYou });
+  assert.deepEqual(sourceStatusWords(fixture(row), { now: NOW }), { row, words, tone, action: expectedAction, needsYou, ...(seeLastSync ? { seeLastSync: true } : {}) });
 }
 
 function fixture(row: SourceStatusRow): RefConnectorSummary {
@@ -291,8 +291,8 @@ test("row 12 words an automatic retry; the row adds no button, and the server’
   assert.deepEqual(answer, { row: 12, words: "Trying again on its own · last synced 2 hours ago", tone: "plain", action: null, needsYou: false });
 });
 test("row 13 words a stop DataConnect could not name, with the step", () => assertRow(13, "The last sync stopped. DataConnect couldn’t tell why.", "plain", { kind: "sync_now", label: "Try again", filled: true }));
-test("row 14 words missing optional data", () => assertRow(14, "Some optional data is missing · last synced 2 hours ago", "plain"));
-test("row 15 words stuck records", () => assertRow(15, "Some records are stuck · last synced 2 hours ago", "plain"));
+test("row 14 words missing optional data", () => assertRow(14, "Some optional data is missing · last synced 2 hours ago", "plain", null, true));
+test("row 15 words stuck records", () => assertRow(15, "Some records couldn’t be saved yet · last synced 2 hours ago", "plain", null, true));
 test("row 16 words another degraded result", () => assertRow(16, "The last sync stopped. DataConnect couldn’t tell why.", "plain", { kind: "sync_now", label: "Try again", filled: true }));
 test("row 17 words an old copy of a source that is checked only on request", () => assertRow(17, "Last synced 2 hours ago. DataConnect checks Example source only when you ask.", "plain", { kind: "sync_now", label: "Sync now", filled: false }));
 test("row 17 says a refresh is due only when a schedule is on", () => {
@@ -355,7 +355,7 @@ test("last-sync time uses the reader’s language and calendar day", () => {
 });
 
 test("row 23 uses the pill when the owner state is missing", () => assertRow(23, "Synced 2 hours ago", "plain"));
-test("row 24 is used when lifecycle and pill evidence are absent", () => assertRow(24, "Status not available", "faint"));
+test("row 24 is used when lifecycle and pill evidence are absent", () => assertRow(24, "DataConnect can’t tell how this data source is doing", "faint", null, true));
 
 test("row 8 chooses words from each owner action surface and preserves its CTA", () => {
   const cases = [
@@ -2309,5 +2309,18 @@ test("a stop only an update fixes offers Update only when the page says the pers
       assert.equal(answer.needsYou, false, hint);
       assert.equal(answer.sentence.text, `${head} ${ASK_TO_UPDATE}`, hint);
     }
+  }
+});
+
+test("each problem with no step of its own says what happened and asks for the last sync to be shown", () => {
+  const cases: Array<[Parameters<typeof verdict>[0], string]> = [
+    ["Missing data", "Some records weren’t copied"],
+    ["Can’t collect", "DataConnect can’t copy from Northwind right now"],
+    ["Some records stuck", "Some records couldn’t be saved yet"],
+  ];
+  for (const [label, words] of cases) {
+    const value = source({ owner_state: null as never, rendered_verdict: verdict(label), connection_health: health({ last_success_at: null }), last_successful_run: null, last_run: null });
+    const answer = sourceStatusWords(value, { now: NOW, serviceName: "Northwind" });
+    assert.deepEqual([answer.words, answer.seeLastSync, answer.needsYou], [words, true, false], label);
   }
 });

@@ -64,7 +64,7 @@ test("skipping setup with no sources keeps the add-source action and hides the r
     assert.equal(document.querySelector("h1")?.textContent, "Home");
     assert.equal(document.querySelector('a[href="/sources/add"]')?.textContent, "Add a data source");
     assert.ok(![...document.querySelectorAll("h2")].some(heading => heading.textContent === "New in your data"));
-    assert.equal(document.body.textContent?.includes("Couldn’t load your choices for Home."), todayChoicesUnavailable);
+    assert.equal(document.body.textContent?.includes("New records are hidden because your choices for Home couldn’t load."), todayChoicesUnavailable);
   }
 });
 
