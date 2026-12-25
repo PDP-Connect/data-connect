@@ -67,7 +67,7 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
   const computedAt = dataset?.projection?.computed_at ?? dataset?.computed_at;
   const activeSummary = dataset?.projection?.rebuild_status === "running" || dataset?.projection?.state === "rebuilding" || dataset?.projection?.state === "refreshing";
   const storageWords = storage === null ? "Couldn’t read the storage size." : spaceUsedWords(storage.serverStorageBytes ?? null, storage.serverMeasuredAt);
-  const running = <RowGroup label="What is running"><Row name="DataConnect" second={identity.version} /><Row name={identity.protocolName} second="Protocol" /></RowGroup>;
+  const running = <RowGroup label="What is running"><Row name={`DataConnect ${identity.version}`} /></RowGroup>;
   const restart = desktopRestartOffer();
   const history = report?.history_upgrade;
   const measurements = (
@@ -83,10 +83,10 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
     return (
       <RecordroomShellWithPalette>
         <CheckPage title="Troubleshooting" trail={settingsTrail("Troubleshooting")}>
-          {running}
+          <p>The checks couldn’t load. <a href="/settings/troubleshooting">Check again</a>.</p>
           <RowGroup label="Remote access"><RemoteAccessSetting appVersion={identity.version} restart={restart} technical /></RowGroup>
           {measurements}
-          <p>The checks couldn’t load. <a href="/settings/troubleshooting">Check again</a>.</p>
+          {running}
           <SupportCopy kind="load_failed" />
         </CheckPage>
       </RecordroomShellWithPalette>
@@ -108,9 +108,9 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
         ) : null}
         {params.notice === "dataset_summary_rebuilt" ? <p role="status">The stored data list was rebuilt.</p> : null}
         {params.error ? <SupportCopy kind="load_failed" /> : null}
-        {running}
         <TroubleshootingChecks appVersion={identity.version} desktop={process.env.PDPP_MANAGED_DESKTOP_HOST === "1"} inputs={extractReadinessInputs(report)} restart={restart}>
           {measurements}
+          {running}
           {/* The error's support button replaces the general one. */}
           {params.error ? null : <SupportCopy kind="technical_details" />}
         </TroubleshootingChecks>

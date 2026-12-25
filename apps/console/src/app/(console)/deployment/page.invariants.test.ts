@@ -59,3 +59,13 @@ test("the Details fold opens when the rebuild action returns, so its result is s
   const src = await readFile(`${HERE}../server-checks/technical/page.tsx`, "utf8");
   assert.match(src, /open=\{\s*Boolean\(params\.error\) \|\| params\.notice === "dataset_summary_rebuilt"\s*\}/);
 });
+
+test("Troubleshooting draws the result of the checks first and names what is running last", async () => {
+  const checks = await readFile(CHECKS_FILE, "utf8");
+  const order = ["<ServerChecks ", '<RowGroup label="Remote access">', "{children}"].map((part) => checks.indexOf(part));
+  assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1]!)), "checks, Remote access, then the rest");
+  const page = await readFile(PAGE_FILE, "utf8");
+  assert.match(page, /\{measurements\}\s*\{running\}\s*\{\/\* The error/);
+  assert.doesNotMatch(page, /protocolName/);
+  assert.match(await readFile(`${HERE}../server-checks/technical/page.tsx`, "utf8"), /getProductIdentity\(\)\.protocolName\} second="Protocol"/);
+});

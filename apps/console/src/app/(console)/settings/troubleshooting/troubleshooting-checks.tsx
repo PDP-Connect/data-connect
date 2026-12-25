@@ -20,11 +20,12 @@ export function TroubleshootingChecks({ appVersion, children, desktop, inputs, r
   const [remoteAccessCheck, setRemoteAccessCheck] = useState<RemoteAccessCheckStatus>();
   return (
     <>
+      {/* The result comes first. Remote access reports its own check up to it, so it can sit below. */}
+      <ServerChecks desktop={desktop} inputs={inputs} remoteAccessCheck={remoteAccessCheck} />
       <RowGroup label="Remote access">
         <RemoteAccessSetting appVersion={appVersion} onCheckStatus={setRemoteAccessCheck} restart={restart} technical />
       </RowGroup>
       {children}
-      <ServerChecks desktop={desktop} inputs={inputs} remoteAccessCheck={remoteAccessCheck} />
     </>
   );
 }
