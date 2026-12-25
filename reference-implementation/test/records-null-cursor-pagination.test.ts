@@ -416,6 +416,53 @@ const POSTGRES_CASES: Array<[string, Case]> = [
     },
   ],
   [
+    "dated: a connection too large to search in time is repaired too, and does not stop the ones after it",
+    async (store) => {
+      const reads = [await seedConnection(store, DATED, OFFSET_ROWS), await seedConnection(store, DATED, OFFSET_ROWS)];
+      const [large, after] = [`cin_null_cursor_pagination_${caseCounter - 1}`, `cin_null_cursor_pagination_${caseCounter}`];
+      await postgresQuery(
+        "UPDATE records SET cursor_value = record_json ->> 'updated_at' WHERE connector_instance_id IN ($1, $2)",
+        [large, after]
+      );
+      await postgresQuery("DELETE FROM record_derived_repair_pending");
+      // Search again from just before the large one.
+      await postgresQuery(
+        `UPDATE storage_migration_ledger SET status = 'running', cursor =
+           (SELECT max(connector_instance_id) FROM connector_instances WHERE connector_instance_id < $1)
+          WHERE migration_id = 'record_sort_values_in_utc_v1'`,
+        [large]
+      );
+      const system = systemScope("test large connection");
+      const configured = process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS;
+      process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS = "1500";
+      const holder = await getPostgresPool().connect();
+      try {
+        // While this lock is held, a read of `records` lasts longer than the limit, as it does on a very large one.
+        await holder.query("BEGIN");
+        await holder.query("LOCK TABLE records IN ACCESS EXCLUSIVE MODE");
+        await queueOffsetSortValueRepairs(system, { maxDurationMs: 1 });
+      } finally {
+        await holder.query("ROLLBACK");
+        holder.release();
+        if (configured === undefined) {
+          delete process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS;
+        } else {
+          process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS = configured;
+        }
+      }
+      const queued = await postgresQuery<{ stream: string }>(
+        "SELECT stream FROM record_derived_repair_pending WHERE connector_instance_id = $1 ORDER BY stream",
+        [large]
+      );
+      assert.deepEqual(queued.rows.map((row) => row.stream), [DATED, RANKED].sort());
+      await queueOffsetSortValueRepairs(system);
+      assert.equal((await runRecordDerivedRepairRound(system)).failed, 0);
+      for (const read of reads) {
+        await assertOffsetOrder(read);
+      }
+    },
+  ],
+  [
     "the UTC spelling is the same in a statement as in an ingest",
     async () => {
       const values = [

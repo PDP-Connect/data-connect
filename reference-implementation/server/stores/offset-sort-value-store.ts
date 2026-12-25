@@ -11,7 +11,11 @@ import {
   OFFSET_SORT_VALUES_MIGRATION_ID,
   readPostgresMigrationLedgerRow,
 } from "../postgres-migration-ledger.ts";
-import { postgresBulkStatementTimeoutMs, withPostgresBulkTransaction } from "../postgres-storage.ts";
+import {
+  asPostgresStatementTimeoutError,
+  postgresBulkStatementTimeoutMs,
+  withPostgresBulkTransaction,
+} from "../postgres-storage.ts";
 import { WITH_OFFSET_SQL_PATTERN } from "../sort-instant.ts";
 import { markRecordDerivedRepairPendingPostgres } from "./record-derived-repair-store.ts";
 
@@ -39,11 +43,23 @@ export function queueNextOffsetSortValueRepairs(system: SystemScope): Promise<bo
       await completePostgresMigration(client, id, { nowIso });
       return false;
     }
-    const { rows } = await client.query<{ stream: string }>(
+    await client.query("SAVEPOINT search");
+    const search = client.query<{ stream: string }>(
       `SELECT DISTINCT stream FROM records
         WHERE connector_instance_id = $1 AND deleted = FALSE AND cursor_value ~ '${WITH_OFFSET_SQL_PATTERN}'`,
       [connection.connector_instance_id]
     );
+    const { rows } = await search.catch(async (error: unknown) => {
+      if (!asPostgresStatementTimeoutError(error)) throw error;
+      // Too many records to search within the limit. Queue every stream that has a sort field: the repair works in
+      // pages and changes only what is wrong. The connections after this one are searched as usual.
+      await client.query("ROLLBACK TO SAVEPOINT search");
+      return client.query<{ stream: string }>(
+        `SELECT stream ->> 'name' AS stream FROM connectors, jsonb_array_elements(manifest -> 'streams') AS stream
+          WHERE connector_id = $1 AND stream ->> 'name' <> '' AND stream ->> 'cursor_field' <> ''`,
+        [connection.connector_id]
+      );
+    });
     for (const { stream } of rows) {
       const scope = {
         connectorId: connection.connector_id,
