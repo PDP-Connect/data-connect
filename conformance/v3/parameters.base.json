@@ -157,7 +157,7 @@
       "The end date will be shown when you review this request."
     ]
   },
-  "clientDutyWords": ["these are duties"],
+  "clientDutyWords": ["apps that follow the pdpp rules must do this"],
   "retentionWords": {
     "delete": ["promises to delete its copy after"],
     "anonymize": ["promises to anonymize its copy after"]
