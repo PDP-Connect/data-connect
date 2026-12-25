@@ -162,11 +162,11 @@ export const FILE_KINDS: readonly Kind[] = [...SERVICE_KINDS.values()];
 
 /** The kinds of data the sentence above the wall can name, one at a time: only those of a service a person signs in to (sentences.ts). */
 export const WALL_KINDS: readonly Kind[] = [
-  { services: ["gmail"], words: "email" },
-  { services: ["groupme", "whatsapp", "imessage", "signal", "slack", "discord_browser", "google_messages"], words: "message" },
-  { services: ["amazon", "doordash", "uber", "wholefoods", "heb", "shopify"], words: "order" },
-  { services: ["steam"], words: "game" },
-  { services: ["chatgpt", "anthropic", "perplexity", "character_ai"], words: "chat" },
+  { services: ["gmail"], words: "emails" },
+  { services: ["groupme", "whatsapp", "imessage", "signal", "slack", "discord_browser", "google_messages"], words: "messages" },
+  { services: ["amazon", "doordash", "uber", "wholefoods", "heb", "shopify"], words: "orders" },
+  { services: ["steam"], words: "games" },
+  { services: ["chatgpt", "anthropic", "perplexity", "character_ai"], words: "chats" },
 ];
 
 /** The services drawn as the letter tile whatever mark the app has for their connectors (`letterTile` on their entries above). */

@@ -212,7 +212,8 @@ We have not yet tested the full setup with ChatGPT.
 1. On Home, choose **Add a data source** and follow its steps to bring in your data.
 2. Go to **Apps > Connect an app** and choose your assistant. Follow the steps
    to get an address it can reach. ChatGPT and Claude on the web need a public
-   HTTPS address.
+   HTTPS address. On your own server, you set up that address yourself and start the
+   container again with new settings: [the steps](deploy/docker/README.md#use-a-tunnel-for-remote-mcp-access).
 3. Copy **Server address** into the assistant's custom connection settings.
    When it asks for access, choose what it may read and approve the request.
 4. In a chat, select DataConnect and ask a question about the records you shared.

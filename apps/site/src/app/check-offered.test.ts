@@ -29,3 +29,7 @@ test("a service too many, one too few, and a wrong or missing number are each sa
   assert.deepEqual(offeredProblems(page(["amazon"], 9), state(["amazon"])), ["the page says 9 and 9; the app offers 1"]);
   assert.deepEqual(offeredProblems(chip("amazon", "offered"), state(["amazon"])), ["the page says no number; the app offers 1"]);
 });
+
+test("a published catalog that offers nothing fails, also when the page agrees with it", () => {
+  assert.deepEqual(offeredProblems(page([]), state([])), ["the published catalog offers no service"]);
+});

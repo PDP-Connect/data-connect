@@ -35,6 +35,7 @@ import { ThemeToggle } from "../theme-toggle.tsx";
 const REPO = "https://github.com/PDP-Connect/data-connect";
 const CONNECTORS_REPO = "https://github.com/PDP-Connect/data-connectors";
 const SELF_HOST_GUIDE = `${REPO}/blob/main/deploy/docker/README.md`;
+const TUNNEL_GUIDE = `${SELF_HOST_GUIDE}#use-a-tunnel-for-remote-mcp-access`;
 const CONFORMANCE = `${REPO}/tree/main/docs/pdpp-core-evidence`;
 
 /** The pages of the app the site shows, from the practice scene for Sam (apps/site/notes/shots.md). */
@@ -448,8 +449,13 @@ export default async function Page() {
                 </span>
                 <h3 className="site-step__title">Add it to your AI</h3>
                 <p className="site-step__body">
-                  DataConnect gets an address through Tailscale, ngrok or your own domain. Paste it into your assistant, approve what it may read, and ask anything
-                  about your life. That service carries the requests, and some services can read them. The app tells you which.
+                  The desktop app gets an address through Tailscale, ngrok or your own domain. Paste it into your assistant, approve what it may read, and ask anything
+                  about your life. That service carries the requests, and some services can read them. The app tells you which. On your own server, you set up the address yourself and
+                  start the container again with new settings:{" "}
+                  <a className="site-inline" href={TUNNEL_GUIDE}>
+                    see the steps
+                  </a>
+                  .
                 </p>
               </li>
             </ol>
@@ -555,7 +561,7 @@ export default async function Page() {
                   Choose the data source, the kind of data and the dates. What you leave unticked stays private. What you share, the app handles under its own
                   privacy terms.
                 </Fact>
-                <Fact title="Nothing is hidden">Every read is listed. Removing an app stops later reads; it cannot take back what the app already read.</Fact>
+                <Fact title="You can look back">Activity shows when an app read your records. Removing an app stops later reads; it cannot take back what the app already read.</Fact>
                 <Fact title="Open, all the way down">
                   Apache-2.0 code on GitHub, built on PDPP, an open standard for personal data.{" "}
                   <a className="site-inline" href={CONFORMANCE}>

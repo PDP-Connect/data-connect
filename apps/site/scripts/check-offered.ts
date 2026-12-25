@@ -3,7 +3,7 @@
 
 // Runs last in the build (package.json "build"). The page may offer only what the app offers, so the services the built page shows as offered, and every
 // number it gives of them, must be those of the catalog published now, read by the app's own rule (wallState). When they differ the build fails:
-// refresh the catalog and build again. When the published catalog cannot be read nothing is known, and the build fails too. A preview build shows
+// refresh the catalog and build again. A published catalog that offers nothing fails too. When the published catalog cannot be read nothing is known, and the build fails too. A preview build shows
 // another catalog on purpose and is not checked; the Worker serves it only under a gate that says so.
 
 import { readFileSync } from "node:fs";
@@ -23,6 +23,8 @@ export function offeredProblems(html: string, state: WallState): string[] {
   const over = shown.filter((key) => !offered.includes(key));
   const missing = offered.filter((key) => !shown.includes(key));
   return [
+    // The app always offers some. None means the catalog was published or read wrongly, and the page would say so to everyone.
+    ...(offered.length === 0 ? ["the published catalog offers no service"] : []),
     ...(over.length > 0 ? [`the page offers what the app does not: ${over.join(", ")}`] : []),
     ...(missing.length > 0 ? [`the page does not offer what the app does: ${missing.join(", ")}`] : []),
     ...(numbers.length > 0 && numbers.every((number) => number === offered.length) ? [] : [`the page says ${numbers.join(" and ") || "no number"}; the app offers ${offered.length}`]),
@@ -36,7 +38,7 @@ async function check(): Promise<void> {
   }
   const state = wallState(await fetchPublishedCatalog(fetch), LIFE_AREAS, SAME_SERVICE);
   const problems = offeredProblems(readFileSync(new URL("../out/index.html", import.meta.url), "utf8"), state);
-  if (problems.length > 0) throw new Error(`${problems.join("; ")}. Run "pnpm --dir apps/site run catalog:refresh" and build again.`);
+  if (problems.length > 0) throw new Error(`${problems.join("; ")}. If the published catalog is right, run "pnpm --dir apps/site run catalog:refresh" and build again.`);
   console.log(`offered services: the ${state.counts.offered} the app offers`);
 }
 

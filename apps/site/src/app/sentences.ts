@@ -26,7 +26,7 @@ const opening = (kinds: readonly Kind[]): string =>
 export const UPDATES = "Some services update on a schedule. Others update when you choose Sync now.";
 
 const wall = (kinds: readonly Kind[]): string =>
-  `Sign in to a service and DataConnect keeps your own copy of what is yours${kinds.length > 0 ? `: every ${wordsOf(kinds)}` : ""}. ${UPDATES}`;
+  `Sign in to a service and DataConnect keeps your own copy of what is yours${kinds.length > 0 ? `, such as ${wordsOf(kinds)}` : ""}. ${UPDATES}`;
 
 /** The services that work from a file, said after the wall's sentence; nothing when there are none. */
 const files = (kinds: readonly Kind[]): string => (kinds.length > 0 ? `${wordsOf(kinds)} ${kinds.length === 1 ? "works" : "work"} from a file you export.` : "");

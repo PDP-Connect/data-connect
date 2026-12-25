@@ -164,7 +164,7 @@ test("with no card the opening draws no stage and keeps Star on GitHub among the
 test("every kind a sentence can name is held by services that have a place on the wall, and the page writes each sentence from its own list", () => {
   for (const kind of [...OPENING_KINDS, ...WALL_KINDS]) assert.deepEqual(kind.services.filter((id) => !shown.includes(id)), [], `"${kind.words}" names a service the wall does not have`);
   assert.deepEqual(OPENING_KINDS.map((kind) => kind.words), ["ChatGPT", "Amazon", "WhatsApp", "Reddit", "Uber"]);
-  assert.deepEqual(WALL_KINDS.map((kind) => kind.words), ["email", "message", "order", "game", "chat"]);
+  assert.deepEqual(WALL_KINDS.map((kind) => kind.words), ["emails", "messages", "orders", "games", "chats"]);
   const page = readFileSync(join(HERE, "(site)", "page.tsx"), "utf8") + readFileSync(join(HERE, "count-lines.tsx"), "utf8");
   for (const which of ["opening", "wall", "files"]) assert.ok(page.includes(`<KindsSentence kinds={builtKinds("${which}")} which="${which}" />`), which);
 });
