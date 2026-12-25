@@ -12,6 +12,7 @@ import { NEW_ACCESS_ARRIVED } from "./app-action-words.ts";
 import type { AccessEndingGrant, EndAccessInput, EndAccessResult, EndingDisposition } from "../lib/ref-client.ts";
 import { approvedDays } from "./app-access-words.ts";
 import { EndingChoice, type EndingLines } from "./ending-choice.tsx";
+import "./removal-question.css";
 import { joinEndingTerms, type NamedTerms } from "./ending-disposition.ts";
 
 type ReturnFocus = () => HTMLElement | null | undefined;
@@ -190,7 +191,7 @@ export function InlineQuestion({ title, onCancel, returnFocus, children }: {
 }) {
   const { sentenceRef, cancel, onKeyDown } = useInlineRemovalFocus(onCancel, NEVER_SUBMITTING, returnFocus);
   return (
-    <div aria-label={title} className="rr-g-stack" onKeyDown={onKeyDown} role="alertdialog">
+    <div aria-label={title} className="rr-g-stack rr-a-question" onKeyDown={onKeyDown} role="alertdialog">
       <p ref={sentenceRef} tabIndex={-1}><strong>{title}</strong></p>
       {children(cancel)}
     </div>
@@ -408,7 +409,7 @@ export function ReviewAppRemoval({
     );
   });
   return (
-    <div aria-labelledby={id} className="rr-g-stack" onKeyDown={onKeyDown} role="alertdialog">
+    <div aria-labelledby={id} className="rr-g-stack rr-a-question" onKeyDown={onKeyDown} role="alertdialog">
       <p id={id} ref={sentenceRef} tabIndex={-1}><strong>{sentence}</strong></p>
       {notice ? <p role="alert">{notice}</p> : null}
       {loadFailed ? <><p role="alert">{REVIEW_FAILED}</p><Button type="button" tone="outlined" onClick={() => readAgain(null)}>Try again</Button></> : null}

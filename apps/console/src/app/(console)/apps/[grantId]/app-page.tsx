@@ -36,6 +36,10 @@ import "../../sources/sources-view.css";
 
 /** A row that joins many connections lists this many before "Show all". */
 export const CONNECTIONS_SHOWN = 3;
+/** Data sources shown under "What it can read" before the rest are folded away. */
+export const SOURCES_SHOWN = 8;
+/** From this many, the group's label says how many there are. */
+const SOURCES_COUNTED_FROM = 6;
 
 export const LAST_SOURCE_REMOVED = "The data sources this app could read were removed.";
 
@@ -75,6 +79,7 @@ export function AppPage({
     keeps === null ? undefined : { reads: null, ...(approvalOnly ? { readsAgainThrough: fullAccess ? "its full access" : "any full access it has" } : { leftOutBy: "its other access" }) };
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
   const offset = recent?.offset ?? app.offset ?? -new Date().getTimezoneOffset();
   const zone = recent?.timeZone ?? offset;
@@ -264,6 +269,10 @@ export function AppPage({
         {!approvalOnly && readsElsewhere ? ` ${keepsOtherAccess}` : ""}
       </span>
     );
+  // When the app last read stands right under the title and leads to what it did.
+  const lastReadWords = app.state === "waiting" ? null : app.lastRead ? (
+    <> <Link href={`/activity?app=${encodeURIComponent(app.hrefId)}${demo ? "&demo=app" : ""}`}>Last read {relativeWhen(app.lastRead)}.</Link></>
+  ) : recent && !hasRecentReading ? <> <span>{recentReadingEmptyLine(app)}</span></> : null;
   const connections = reading ? appActiveConnections(app).filter((connection) => !removal.removed.includes(`connection:${connection.clientId}`)) : [];
   // A row that joins several registrations lists them, and removes them one by one or all at once.
   const joined = connections.length > 1;
@@ -345,7 +354,7 @@ export function AppPage({
     `Allowed ${approvedAt(at, approvals.map((approval) => approval.at))}, ${countWords(count, { one: "data source", other: "data sources" }, language)}`;
   return (
     <ThingPage
-      state={<>{state}{identity ? <span className="rr-g-second">{identity}</span> : null}{reading && app.sharesName ? <StateMark tone="attention">{appNameSharedLine(app.name)}</StateMark> : null}{unrecognized ? (
+      state={<>{state}{lastReadWords}{identity ? <span className="rr-g-second">{identity}</span> : null}{reading && app.sharesName ? <StateMark tone="attention">{appNameSharedLine(app.name)}</StateMark> : null}{unrecognized ? (
         <>
           {removal.question === "all" ? null : (
             <>
@@ -377,8 +386,12 @@ export function AppPage({
       )}
       {fullAccess}
       {app.state === "waiting" ? null : (
-        <RowGroup label={approvalOnly ? "Data covered by the approval" : reading ? "What it can read" : "What it could read"}>
-          {visibleRows.map((source) => {
+        <RowGroup label={`${approvalOnly ? "Data covered by the approval" : reading ? "What it can read" : "What it could read"}${visibleRows.length >= SOURCES_COUNTED_FROM ? ` · ${formatCount(visibleRows.length, language)}` : ""}`}>
+          {visibleRows.filter((source, index) => {
+            const key = JSON.stringify(source.source);
+            // A row with a question or a failure open is never folded away.
+            return sourcesOpen || index < SOURCES_SHOWN || removal.question === key || removal.error?.source === key;
+          }).map((source) => {
             const key = JSON.stringify(source.source);
             const connectionId = source.source.connection_id;
             const retired = recent?.sources.find((candidate) => candidate.id === connectionId)?.setupFailed === true;
@@ -426,7 +439,13 @@ export function AppPage({
               </Row>
             );
           })}
-          {recent && !hasRecentReading ? <p className="rr-g-second">{recentReadingEmptyLine(app)}</p> : null}
+          {visibleRows.length > SOURCES_SHOWN ? (
+            <Row
+              expanded={sourcesOpen}
+              name={sourcesOpen ? "Show fewer" : `Show all ${formatCount(visibleRows.length, language)}`}
+              onClick={() => setSourcesOpen(!sourcesOpen)}
+            />
+          ) : null}
         </RowGroup>
       )}
       {approvalsAreConnections ? (

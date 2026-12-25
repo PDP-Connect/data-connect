@@ -18,6 +18,7 @@ export function AppAccessList({
   stopped = false,
   query = "",
   presentation,
+  listed = apps,
 }: {
   apps: readonly AppAccess[];
   clock?: PersonClock | null;
@@ -27,6 +28,8 @@ export function AppAccessList({
   stopped?: boolean;
   query?: string;
   presentation?: ReadonlyMap<string, AppPresentationRow> | undefined;
+  /** Every app the page lists, when this is one part of it: names are compared across all of them. */
+  listed?: readonly AppAccess[];
 }) {
   const { zone } = usePersonDate();
   const filtered = apps.filter((app) => {
@@ -35,5 +38,5 @@ export function AppAccessList({
     return (group?.searchText || `${app.name} ${app.place}`).toLowerCase().includes(query.toLowerCase());
   });
   const visible = stopped ? filtered.slice(0, MAX_STOPPED_SHOWN) : filtered;
-  return <RowList rows={visible.map((app) => appRowData(app, { clock, demo, language, now, stopped, presentation: presentation?.get(app.hrefId), zone }))} />;
+  return <RowList rows={visible.map((app) => appRowData(app, { clock, demo, language, now, stopped, presentation: presentation?.get(app.hrefId), zone, namesakes: listed.filter((other) => other.name === app.name) }))} />;
 }

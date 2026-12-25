@@ -21,6 +21,7 @@ for (const name of [
 const React = await import("react");
 Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true });
 // biome-ignore lint/correctness/noUndeclaredDependencies: The workspace root supplies the same React test tools used by the existing consent runtime tests.
+const { buildAppPractice } = await import("./app-practice.ts");
 const { render, fireEvent, cleanup, waitFor, screen, within } = await import("@testing-library/react");
 mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() { return 0; } }), usePathname: () => "/apps" } });
 let calls: { client_ids: string[]; shown_grant_ids: readonly string[]; pdpp_disposition: string }[] = [];
@@ -333,7 +334,7 @@ test("Codex loopback sign-ins stay unconfirmed, apart from other paths and verif
   const { appRowData } = await import("./app-rows.tsx");
   const row = appRowData(local, { now: Date.parse(now), zone: 0 });
   assert.equal(row.title, "Codex");
-  assert.equal(row.second, "8 connections · Returns to this computer");
+  assert.equal(row.second, "8 connections · read yesterday · Codex");
   render(React.createElement(AppPage, { app: local }));
   assert.ok(screen.getByText("Approvals"));
   assert.match(document.body.textContent ?? "", /last used/);
@@ -1107,4 +1108,30 @@ test("condition 7: a server ending without an answer keeps its reason after the 
   render(React.createElement(AppPage, { app: oneApp, endings: [server, own] }));
   assert.ok(within(screen.getByRole("heading", { name: "Data from earlier access" }).closest("section")!).getByText(/^This server ended this access/));
   assert.equal(reasons(), 1);
+});
+
+test("a folded data source with its removal question open stays on the page, in its own block", async () => {
+  const base = buildAppPractice("several").apps.find((app) => app.state === "reading")!;
+  const row = base.sourceAccess[0]!;
+  const app = { ...base, sourceAccess: Array.from({ length: 10 }, (_, index) => ({
+    ...structuredClone(row), name: `Data source ${index + 1}`, source: { ...row.source, connection_id: `many-${index}` },
+  })) };
+  render(React.createElement(AppPage, { app }));
+  fireEvent.click(screen.getByRole("button", { name: "Show all 10" }));
+  fireEvent.click(screen.getByRole("button", { name: "More actions for Data source 10" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove access to Data source 10" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+  const question = screen.getByRole("alertdialog");
+  assert.match(question.getAttribute("class") ?? "", /\brr-a-question\b/);
+  assert.equal(document.querySelectorAll('[data-row="source"]').length, 9);
+});
+
+test("apps with one name are told apart by the day they were allowed", async () => {
+  const { appRowData } = await import("./app-rows.tsx");
+  const base = buildAppPractice("several").apps.find((app) => app.state === "reading")!;
+  const first = { ...base, hrefId: "a", name: "Twin", since: "2026-12-09T10:00:00Z" };
+  const second = { ...base, hrefId: "b", name: "Twin", since: "2026-12-11T10:00:00Z" };
+  const line = (namesakes: typeof base[]) => appRowData(first, { now: Date.parse("2026-12-20T00:00:00Z"), zone: 0, namesakes }).second as string;
+  assert.match(String(line([first, second])), /allowed Dec\s9$/);
+  assert.doesNotMatch(String(line([first])), /allowed/);
 });

@@ -3,13 +3,13 @@
 import type { ReactNode } from "react";
 import { compareNames, countWords, joinList } from "@pdpp/display/plain-words";
 import type { PersonZone } from "@pdpp/display/date-words";
-import type { PersonClock } from "../history/day-cut.ts";
+import { type PersonClock, personDate, personTime } from "../history/day-cut.ts";
 import type { ListRowData } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { newestFirst } from "../lib/newest-read.ts";
 import { type AppAccess, formatAppLastRead } from "./app-access.ts";
 import { appNameSharedLine } from "@pdpp/display";
-import { afterDot, appAccessNextEnd, appIdentityLine, appLookedPhrase, RETURNS_TO_THIS_COMPUTER } from "./app-access-words.ts";
+import { afterDot, appAccessNextEnd, appIdentityLine, appLookedPhrase, approvedOn } from "./app-access-words.ts";
 import type { AppPresentationRow } from "./app-presentation.ts";
 import { appSourceCount } from "./unused-apps.ts";
 
@@ -56,23 +56,27 @@ export function appSecondLine(
 /** Every row of the list says when the app last read (or that it never did) and what it can read, and ends in a chevron. */
 export function appRowData(
   app: AppAccess,
-  options: { clock?: PersonClock | null; demo?: string | undefined; language?: string; now: number; stopped?: boolean; presentation?: AppPresentationRow | undefined; zone: PersonZone }
+  options: { clock?: PersonClock | null; demo?: string | undefined; language?: string; now: number; stopped?: boolean; presentation?: AppPresentationRow | undefined; zone: PersonZone; namesakes?: readonly Pick<AppAccess, "since">[] }
 ): ListRowData {
-  const { clock, demo, language = "en-US", now, stopped = false, presentation, zone } = options;
+  const { clock, demo, language = "en-US", now, stopped = false, presentation, zone, namesakes = [] } = options;
   const person = { language, zone };
   const href = `/apps/${encodeURIComponent(app.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
-  if (!app.verifiedHost && app.place === "this computer" && app.state === "reading" && !stopped) {
-    const detail = [appIdentityLine(app), RETURNS_TO_THIS_COMPUTER].filter(Boolean).join(" · ");
-    return { id: app.hrefId, title: app.name, second: appSecondLine(app, detail), href, label: "app" };
-  }
   const grouped = presentation && presentation.earlier.length > 0 ? presentation : null;
   const sources = grouped?.sources;
   const identity = appIdentityLine(app);
+  // Two rows with one name are told apart by the day each was approved.
+  const allowed = namesakes.length > 1 && app.since
+    ? `allowed ${approvedOn(app.since, namesakes.flatMap((other) => other.since ? [other.since] : []), {
+        date: (at) => personDate(at, zone, language, now),
+        time: (at) => personTime(at, zone, language),
+      })}`
+    : "";
   const detail = [
     identity,
     appLastReadPhrase(grouped ?? app, now, person, !identity),
     sources ? (sources.length > 2 ? countWords(sources.length, { one: "data source", other: "data sources" }, language) : joinList(sources, language) || "No data sources") : readsPhrase(app, language),
     grouped ? "" : appAccessNextEnd(app, clock, now, language),
+    allowed,
   ].filter(Boolean).join(" · ");
   const second = stopped
     ? `Ended${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now, person)}` : ""}`

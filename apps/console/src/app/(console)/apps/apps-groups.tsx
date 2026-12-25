@@ -193,7 +193,7 @@ export function AppsGroups({
             <RowGroup
               label={`Can read your data${activeView.length > 5 ? ` · ${formatCount(activeView.length, language)}` : ""}`}
             >
-              <AppAccessList apps={recent} presentation={displayById} clock={clock} demo={demo} language={language} now={now} query={query} />
+              <AppAccessList apps={recent} listed={activeView} presentation={displayById} clock={clock} demo={demo} language={language} now={now} query={query} />
             </RowGroup>
           ) : null}
           {unused.length ? (
@@ -240,7 +240,7 @@ export function AppsGroups({
                       returnFocus={() => removeButton.current}
                     />
                   ) : null}
-                  {choosing ? visibleUnused.map(app=><Row control={<input aria-label={`Remove access for ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>{const {checked}=event.target;select(previous=>checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId));}} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={appLabel(app)} />) : <AppAccessList apps={displayedUnused} presentation={displayById} clock={clock} demo={demo} language={language} now={now} query={query} />}
+                  {choosing ? visibleUnused.map(app=><Row control={<input aria-label={`Remove access for ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>{const {checked}=event.target;select(previous=>checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId));}} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={appLabel(app)} />) : <AppAccessList apps={displayedUnused} listed={activeView} presentation={displayById} clock={clock} demo={demo} language={language} now={now} query={query} />}
                 </RowGroup>
               ) : null}
             </>
