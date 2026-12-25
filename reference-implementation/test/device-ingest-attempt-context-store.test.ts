@@ -101,7 +101,10 @@ async function proveAttemptFences({ store, replaceManifest, advancePrefix }: Pro
     ...first,
     manifestFingerprint: fingerprintDeviceAttemptManifest(NEW_MANIFEST),
   };
-  await store.refreshProcessingAttemptContext(rebuilt);
+  await store.refreshProcessingAttemptContext({ ...rebuilt, submittedCount: 2 });
+  const restarted = mustExist(await store.getBatchOutcome(first.deviceId, first.batchId), "restarted outcome exists");
+  assert.equal(restarted.durablePrefixCount, 0, "another manifest can accept other records, so the prefix restarts");
+  await advancePrefix(rebuilt);
   const accepted = mustExist(
     await store.completeProcessingBatch({
       ...rebuilt,
@@ -135,7 +138,9 @@ async function proveAttemptFences({ store, replaceManifest, advancePrefix }: Pro
     ...semantic,
     semanticCapabilityIdentity: "model=attempt-b;dimensions=3;metric=cosine",
   };
-  await store.refreshProcessingAttemptContext(semanticRebuilt);
+  await store.refreshProcessingAttemptContext({ ...semanticRebuilt, submittedCount: 1 });
+  const kept = mustExist(await store.getBatchOutcome(semantic.deviceId, semantic.batchId), "kept outcome exists");
+  assert.equal(kept.durablePrefixCount, 1, "another search model changes no record, so the prefix stays");
   const semanticAccepted = mustExist(
     await store.completeProcessingBatch({
       ...semanticRebuilt,

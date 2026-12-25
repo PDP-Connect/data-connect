@@ -63,6 +63,7 @@ import {
   assertConnectorManifestStreamAbsentWithClient,
   assertConnectorManifestStreamSubsetSync,
   assertConnectorManifestStreamSubsetWithClient,
+  assertPublicationManifestsWithClient,
 } from "./connector-manifest-write-fence.ts";
 import { assertOwnerSearchFilterAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
@@ -70,11 +71,12 @@ import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import {
   ftsUserTextQuery,
   lexicalIndexFingerprint,
-  POSTGRES_WORDS_SUFFIX,
+  onlyWordsAreOld,
   withPostgresSearchDocuments,
 } from "./search-words.ts";
-import { LexicalWordsUpgradeRunningError, lexicalWordsUpgradeRunning } from "./search-words-upgrade.ts";
+import { LexicalWordsUpgradePendingError, oldWordsPassesHeld } from "./search-words-upgrade.ts";
 import {
+  lexicalTextEntries,
   postgresLexicalCandidateLimit,
   postgresLexicalIndexCountByStream,
   postgresLexicalIndexDelete,
@@ -789,13 +791,16 @@ export async function computeLexicalFields({
   stream,
   data,
   declaredFields,
+  storedManifest,
 }: {
   connectorId: string;
   stream: string;
   data?: JsonObject | null;
   declaredFields?: string[];
+  /** The stored manifest, when the caller has read it for several records. The publish checks that it still holds. */
+  storedManifest?: LexicalManifest | null;
 }): Promise<ComputedLexicalFields | null> {
-  const manifest = await getConnectorManifest(connectorId);
+  const manifest = storedManifest === undefined ? await getConnectorManifest(connectorId) : storedManifest;
   const manifestStream = manifest?.streams.find((candidate) => candidate.name === stream) as
     | LexicalManifestStream
     | undefined;
@@ -859,6 +864,56 @@ export async function applyLexicalFieldsWithClient(
     connectorId,
     connectorInstanceId,
     fieldsFingerprint: lexicalIndexFingerprint(computed.declared),
+    stream,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+export interface LexicalGroupRecord {
+  computed: ComputedLexicalFields;
+  entries: { document: string; field: string; recordKey: string; text: string; version: number }[];
+  recordKey: string;
+  version: number;
+}
+
+/** The index rows of several records' computed fields, with the words of each text. Writes nothing. */
+export async function lexicalGroupEntries(
+  records: readonly { computed: ComputedLexicalFields; recordKey: string; version: number }[]
+): Promise<LexicalGroupRecord[]> {
+  const entries = await withPostgresSearchDocuments(
+    records.flatMap(({ computed, recordKey, version }) =>
+      lexicalTextEntries(computed.fields).map(({ field, value }) => ({ field, recordKey, text: value, version }))
+    )
+  );
+  const byKey = new Map<string, LexicalGroupRecord["entries"]>(records.map((record) => [record.recordKey, []]));
+  for (const entry of entries) {
+    byKey.get(entry.recordKey)?.push(entry);
+  }
+  return records.map((record) => ({ ...record, entries: byKey.get(record.recordKey) ?? [] }));
+}
+
+/** `applyLexicalFieldsWithClient` for several current records of one stream, in a fixed number of statements. */
+export async function applyLexicalFieldsGroupWithClient(
+  client: PostgresTransactionClient,
+  {
+    connectorId,
+    connectorInstanceId,
+    records,
+    stream,
+  }: { connectorId: string; connectorInstanceId: string; records: readonly LexicalGroupRecord[]; stream: string }
+): Promise<void> {
+  const first = records[0];
+  if (!first) {
+    return;
+  }
+  await assertPublicationManifestsWithClient(client, connectorId, records);
+  const entries = records.flatMap((record) => record.entries);
+  await postgresLexicalIndexInsertManyWithClient(client, { connectorId, connectorInstanceId, entries, stream });
+  await postgresLexicalIndexPrunePageWithClient(client, { connectorInstanceId, entries, pageRecords: records, stream });
+  await postgresLexicalMetaUpsertFingerprintWithClient(client, {
+    connectorId,
+    connectorInstanceId,
+    fieldsFingerprint: lexicalIndexFingerprint(first.computed.declared),
     stream,
     updatedAt: new Date().toISOString(),
   });
@@ -1988,13 +2043,19 @@ async function backfillLexicalStream({
   const fingerprintRow = await lexicalMetaGetFingerprint({ connectorInstanceId, stream });
   const persistedFingerprint = fingerprintRow?.fields_fingerprint ?? null;
   const fingerprintChanged = persistedFingerprint !== newFingerprint;
-  if (verifyContent && lexicalWordsUpgradeRunning() && newFingerprint === `${persistedFingerprint}${POSTGRES_WORDS_SUFFIX}`) {
-    throw new LexicalWordsUpgradeRunningError(stream);
-  }
   const savedPosition =
     fingerprintRow?.indexed_through_version === null || fingerprintRow?.indexed_through_version === undefined
       ? null
       : Number(fingerprintRow.indexed_through_version);
+  // A stream without a position was never complete, so the walk leaves it to its own pass.
+  if (savedPosition !== null && oldWordsPassesHeld() && onlyWordsAreOld(persistedFingerprint, newFingerprint)) {
+    if (verifyContent) {
+      // From the queue: the error keeps the ticket for a later round.
+      throw new LexicalWordsUpgradePendingError(stream);
+    }
+    // From a registration: the start-up pass after the walk catches this stream up, or rebuilds it if the walk failed.
+    return progressJob;
+  }
 
   // Catching up reads only what changed after the saved position. A full pass
   // (from the first record) is needed only when no position was saved yet

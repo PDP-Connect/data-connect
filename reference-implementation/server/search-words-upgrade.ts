@@ -35,7 +35,7 @@ const BLOCKS_PER_PAGE = 64;
 const HELD_ROW_WAIT_MS = 200;
 const BLOCKS_PER_LOG_LINE = 100_000;
 
-let running = false;
+let holds = 0;
 
 type PhaseHook = ((phase: "page-read" | "page-written", from: number) => Promise<void>) | null;
 let phaseHook: PhaseHook = null;
@@ -45,15 +45,31 @@ export function __setLexicalWordsUpgradePhaseHookForTest(hook: PhaseHook): void 
   phaseHook = hook;
 }
 
-/** True while the walk runs: a stream that waits only for its new words needs no pass of its own. */
-export function lexicalWordsUpgradeRunning(): boolean {
-  return running;
+/**
+ * Holds back the passes of single streams that wait only for their new words, until the returned function is called.
+ * The server takes this before anything can start such a pass, not when the walk begins: a pass that is already
+ * running shares the disk and the turns with the walk for hours.
+ */
+export function holdOldWordsPasses(): () => void {
+  holds += 1;
+  let held = true;
+  return () => {
+    if (held) {
+      held = false;
+      holds -= 1;
+    }
+  };
 }
 
-/** The scope's own work was not started, because the running walk is about to do it. */
-export class LexicalWordsUpgradeRunningError extends Error {
+/** True from the start of the server until the walk has ended, well or not. */
+export function oldWordsPassesHeld(): boolean {
+  return holds > 0;
+}
+
+/** The scope's own work was not started, because the walk over all streams is about to do it. */
+export class LexicalWordsUpgradePendingError extends Error {
   constructor(stream: string) {
-    super(`the words of stream '${stream}' are being replaced with those of all streams`);
+    super(`the words of stream '${stream}' are replaced together with those of all streams`);
   }
 }
 
@@ -118,7 +134,7 @@ export async function upgradeLexicalWords({
   if (streams.length === 0) {
     return;
   }
-  running = true;
+  const release = holdOldWordsPasses();
   try {
     await wordPages.run({ stream: "*", target: POSTGRES_WORDS_SUFFIX }, signal, async (pages) => {
       let extent = await readWordTableExtent();
@@ -143,6 +159,6 @@ export async function upgradeLexicalWords({
       log(`[PDPP] Lexical index: old words replaced in ${streams.length} streams`);
     });
   } finally {
-    running = false;
+    release();
   }
 }

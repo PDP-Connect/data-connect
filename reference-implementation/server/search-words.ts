@@ -31,6 +31,11 @@ export function lexicalIndexFingerprint(declaredFields: readonly string[]): stri
   return isPostgresStorageBackend() ? `${fields}${POSTGRES_WORDS_SUFFIX}` : fields;
 }
 
+/** True when the saved index has the declared fields and only its words come from the splitter before this one. */
+export function onlyWordsAreOld(savedFingerprint: string | null | undefined, newFingerprint: string): boolean {
+  return typeof savedFingerprint === "string" && newFingerprint === `${savedFingerprint}${POSTGRES_WORDS_SUFFIX}`;
+}
+
 /**
  * Markers among the words of a document. No word contains "#".
  * `UNPLACED`: some word positions are missing, so PostgreSQL cannot decide a phrase here.

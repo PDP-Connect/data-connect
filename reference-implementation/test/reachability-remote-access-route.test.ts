@@ -5,8 +5,7 @@
 // sets: the gates in front of it, what a restart brings back, which addresses other programs are given, and
 // the one stay-on status every page reads.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import test from "node:test";
@@ -16,25 +15,27 @@ import type { HostSettings } from "../server/reachability/host-settings.ts";
 import { RemoteAccessRoute, type RouteGate } from "../server/reachability/remote-access-route.ts";
 import { stayOnStatus } from "../server/reachability/stay-on.ts";
 import { mountOwnerReachability } from "../server/routes/owner-reachability.ts";
+import { folderInUse } from "./helpers/folder-in-use.ts";
 import { onAt, scriptedRouteLibrary, snapshotOf, wayOf } from "./helpers/scripted-route-library.ts";
 
 const WAY = "fixture-way:session";
 
-function wayFile(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "remote-access-route-"));
-  t.after(() => rmSync(root, { force: true, recursive: true }));
-  return join(root, "reachability", "remote-access-way.json");
-}
-
 function routeOver(t: TestContext, script: Parameters<typeof scriptedRouteLibrary>[0] = {}, gate: Partial<RouteGate> = {}) {
   const scripted = scriptedRouteLibrary(script);
-  const file = wayFile(t);
+  const folder = folderInUse(t, "remote-access-route-");
+  const file = join(folder.root, "reachability", "remote-access-way.json");
   const options = {
     gate: { currentTarget: async () => "127.0.0.1:8765", prepare: async () => undefined, ...gate },
     owner: "fixture-owner",
     wayFile: file,
   };
-  return { ...scripted, file, options, route: new RemoteAccessRoute(scripted.library, options) };
+  /** One server process's route over this folder. A route saves a new address in the background, so it ends first. */
+  const open = (...args: ConstructorParameters<typeof RemoteAccessRoute>) => {
+    const route = new RemoteAccessRoute(...args);
+    folder.closeFirst(() => route.release(0));
+    return route;
+  };
+  return { ...scripted, file, open, options, route: open(scripted.library, options) };
 }
 
 const refused = () => {
@@ -116,7 +117,7 @@ test("a restart brings back only what the owner left on, through the way they ch
   await leftOn.route.start({ need: "internet", way: WAY });
   leftOn.last()!.set(onAt("https://first.example"));
   await leftOn.route.release(3000);
-  const again = new RemoteAccessRoute(leftOn.library, leftOn.options);
+  const again = leftOn.open(leftOn.library, leftOn.options);
   assert.equal(again.stayOn().state, "checking", "before the library answers, the owner reads that what was left on is being checked");
   await again.boot();
   assert.equal(leftOn.last()!.request.way, WAY);
@@ -169,7 +170,7 @@ function leftOnWith(t: TestContext, target: () => Promise<string>, attempts = 5)
   mkdirSync(join(world.file, ".."), { recursive: true });
   writeFileSync(world.file, JSON.stringify({ address: "https://first.example", need: "internet", way: WAY }));
   const options = { ...world.options, targetWait: { attempts, pauseMs: 2 } };
-  return { ...world, options, route: new RemoteAccessRoute(world.library, options) };
+  return { ...world, options, route: world.open(world.library, options) };
 }
 
 const notYet = () => {
@@ -209,7 +210,7 @@ test("a restart whose window never answers keeps the owner's way, says since whe
 
   // The next start, with the window answering, brings it back through the same way.
   answers = true;
-  const again = new RemoteAccessRoute(world.library, world.options);
+  const again = world.open(world.library, world.options);
   await again.boot();
   assert.equal(world.routes.length, 1);
   assert.equal(world.last()!.request.way, WAY);
@@ -393,7 +394,7 @@ test("a read error leaves the saved choice alone and reports it as unreadable", 
   const world = routeOver(t, { settle: async () => snapshotOf({ exposure: "unknown", intent: "on" }) });
   // A directory at the fixture path gives a read error even when the runner can read all regular files.
   mkdirSync(world.file, { recursive: true });
-  const reread = new RemoteAccessRoute(world.library, world.options);
+  const reread = world.open(world.library, world.options);
   await assert.rejects(reread.boot(), { code: "saved_choice_unreadable" });
   assert.equal(existsSync(world.file), true);
   assert.equal(world.routes.length, 0);
@@ -739,7 +740,7 @@ test("a saved choice that cannot be read starts nothing, and is never read as so
   const world = routeOver(t, { settle: async () => snapshotOf({ exposure: "unknown", intent: "on" }) });
   mkdirSync(join(world.file, ".."), { recursive: true });
   writeFileSync(world.file, "{ not json");
-  const reread = new RemoteAccessRoute(world.library, world.options);
+  const reread = world.open(world.library, world.options);
   await reread.boot();
   assert.equal(world.routes.length, 0, "no way is guessed, and nothing starts");
   assert.equal((world.calls.at(-1)![1] as { intent?: string }).intent, "off", "the route left on is turned off");
@@ -773,7 +774,7 @@ test("the address of the owner's own way answers the challenge from the moment t
   assert.deepEqual(world.route.publishedOrigins(), ["https://app.owner.example"]);
   await world.route.release(0);
   // After a restart, the saved address is the owner's again before its first check.
-  const again = new RemoteAccessRoute(
+  const again = world.open(
     scriptedRouteLibrary({ settle: async () => snapshotOf({ exposure: "unknown", intent: "on" }) }).library,
     world.options
   );

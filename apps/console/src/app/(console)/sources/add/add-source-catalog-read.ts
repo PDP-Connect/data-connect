@@ -81,7 +81,7 @@ export function startAddSourceCatalogReads(options: AddSourceCatalogOptions) {
   });
   const complete = Promise.all([facts, observedStatus]).then(async ([read, entries]): Promise<AddSourceStatusRead> => {
     if (!read.installSnapshot || entries === null) return { kind: "unavailable" };
-    // This is the original parallel status read, not a later requery against an older catalog.
+    // Status is read alongside the catalog and refreshed once if it answered first.
     const snapshot = { ...read.installSnapshot, status: entries };
     delete snapshot.statusUnavailable;
     return { kind: "ready", read: await presentAddSourceCatalog(read, options, snapshot) };

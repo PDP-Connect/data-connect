@@ -51,7 +51,8 @@ test("aggregate uses the same setup-aware partition as the reference runner", ()
     "d",
     "e",
   ];
-  const timings = Object.fromEntries(files.map((file) => [file, 1]));
+  // Heavier than any shard's set-up time, so that every shard is given a file.
+  const timings = Object.fromEntries(files.map((file) => [file, 300]));
   const setup = shardSetupForProfile("memory-default", 5);
   const setupReceipts: ShardReceipt[] = Array.from({ length: 5 }, (_, index) => ({
     index,
@@ -69,7 +70,7 @@ test("the CLI verifies real memory and PostgreSQL profiles and rejects swapped P
   const verifier = fileURLToPath(new URL("./verify-test-shards.ts", import.meta.url));
   const suite = await discoverTestFiles(riRoot, join(riRoot, "test"));
 
-  for (const [profile, count] of [["memory-default", 5], ["postgres", 6]] as const) {
+  for (const [profile, count] of [["memory-default", 5], ["postgres", 8]] as const) {
     await t.test(profile, async (t) => {
       const dir = await mkdtemp(join(tmpdir(), "verify-ri-shards-"));
       t.after(() => rm(dir, { force: true, recursive: true }));

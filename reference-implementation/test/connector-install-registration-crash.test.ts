@@ -27,6 +27,7 @@
 
 import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,8 +46,10 @@ import {
   createConnectorInstallStore,
 } from "../server/connector-install/index.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
+import { withConnectorLifecycleLock } from "../server/connector-lifecycle-lock.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
+import { isPublicReferenceConnector } from "../server/ref-control.ts";
 import { listPendingRecordDerivedRepairs, runRecordDerivedRepairRound } from "../server/record-derived-repair.ts";
 import {
   GMAIL_INSTALL_DIGEST,
@@ -189,12 +192,12 @@ function sortKeys(value: unknown): unknown {
 }
 
 /** The real startup path: reconcile the registry against verified installs. */
-async function startupReconcile(dir: string): Promise<Awaited<ReturnType<typeof reconcilePolyfillManifests>>> {
+async function startupReconcile(dir: string, installStore = createConnectorInstallStore()): Promise<Awaited<ReturnType<typeof reconcilePolyfillManifests>>> {
   const emptyFixtures = join(dir, "no-reference-fixtures");
   mkdirSync(emptyFixtures, { recursive: true });
   return await reconcilePolyfillManifests({
     enabled: true,
-    installStore: createConnectorInstallStore(),
+    installStore,
     log: () => undefined,
     referenceFixturesDir: emptyFixtures,
   });
@@ -465,6 +468,94 @@ test("killed between the pointer write and the registry commit: startup reconcil
     const summary = await startupReconcile(dir);
     assert.equal(summary.registered, 1, "the missing manifest of a listed install is registered");
     assert.equal((await agreement()).agree, true);
+  });
+});
+
+test("killed before registration: a verified unlisted install is restored without making it public", async () => {
+  await withSandbox(async ({ dataDir, dbPath, dir }) => {
+    await killChildAt(CHILD, "connector-install:after-activate", {
+      args: [dbPath, dataDir, "install-unlisted"],
+      env: { PDPP_DATA_DIR: dataDir },
+    });
+    await initDb(dbPath);
+    assert.equal((await activeRecord())?.digest, GMAIL_INSTALL_DIGEST);
+    assert.equal(await getConnectorManifest("gmail"), null);
+
+    const summary = await startupReconcile(dir);
+    assert.equal(summary.registered, 1);
+    assert.equal((await agreement()).agree, true);
+    const registered = await getConnectorManifest("gmail");
+    assert.ok(registered);
+    assert.equal(isPublicReferenceConnector({ connector_id: "gmail", manifest: JSON.stringify(registered) }, registered as Parameters<typeof isPublicReferenceConnector>[1]), false);
+    assert.equal((await startupReconcile(dir)).unchanged, 1);
+  });
+});
+
+test("an install that is removed while the start looks at it is not registered again", async () => {
+  await withSandbox(async ({ dataDir, dbPath, dir }) => {
+    await killChildAt(CHILD, "connector-install:after-activate", {
+      args: [dbPath, dataDir, "install-unlisted"],
+      env: { PDPP_DATA_DIR: dataDir },
+    });
+    await initDb(dbPath);
+    const store = createConnectorInstallStore();
+    let reads = 0;
+    const summary = await startupReconcile(dir, {
+      ...store,
+      getActive: (id) => {
+        reads += 1;
+        return reads === 1 ? store.getActive(id) : Promise.resolve(null);
+      },
+    });
+    assert.ok(reads > 1, "the start looks again before it registers");
+    assert.equal(summary.registered, 0);
+    assert.equal(await getConnectorManifest("gmail"), null);
+  });
+});
+
+test("an install whose lifecycle lock is never released does not stop the start; the next start finishes it", async (t) => {
+  await withSandbox(async ({ dataDir, dbPath, dir }) => {
+    await killChildAt(CHILD, "connector-install:after-activate", {
+      args: [dbPath, dataDir, "install-unlisted"],
+      env: { PDPP_DATA_DIR: dataDir },
+    });
+    await initDb(dbPath);
+    const outsideLock = AsyncLocalStorage.snapshot();
+    const limits: number[] = [];
+    t.mock.method(AbortSignal, "timeout", (ms: number) => {
+      limits.push(ms);
+      const wait = new AbortController();
+      setImmediate(() => wait.abort(new Error("lock wait ended")));
+      return wait.signal;
+    });
+    await withConnectorLifecycleLock(dataDir, "gmail", async () => {
+      // A start is not part of the operation that holds the lock.
+      const summary = await outsideLock(() => startupReconcile(dir));
+      assert.equal(summary.errors, 1);
+      assert.equal(summary.registered, 0);
+    });
+    assert.deepEqual(limits, [30_000]);
+    assert.equal((await startupReconcile(dir)).registered, 1);
+  });
+});
+
+test("an unlisted shipped profile without an active install remains unregistered", async () => {
+  await withSandbox(async ({ dbPath, dir }) => {
+    await initDb(dbPath);
+    const manifestsDir = join(dir, "shipped");
+    mkdirSync(manifestsDir);
+    writeFileSync(join(manifestsDir, "gmail.json"), JSON.stringify({
+      ...installedGmail,
+      capabilities: {
+        ...((installedGmail as Record<string, unknown>).capabilities as Record<string, unknown>),
+        public_listing: { tier: "development" },
+      },
+    }));
+    assert.equal(await activeRecord(), null);
+    const summary = await reconcilePolyfillManifests({ enabled: true, manifestsDir, log: () => undefined });
+    assert.equal(summary.registered, 0);
+    assert.equal(summary.skipped, 1);
+    assert.equal(await getConnectorManifest("gmail"), null);
   });
 });
 

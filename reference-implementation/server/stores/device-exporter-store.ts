@@ -564,6 +564,7 @@ export function advanceSqliteDeviceIngestPrefix(record: Row, inputIndex: number)
   const result = exec(referenceQueries.deviceExportersAdvanceProcessingPrefix, [
     ...reservationIdentityBinds(record),
     inputIndex,
+    record.manifestFingerprint,
   ]);
   if (result.changes !== 1) {
     const err = new Error("device ingest reservation prefix is no longer current");
@@ -580,16 +581,20 @@ interface PostgresTransactionClient {
 export async function advancePostgresDeviceIngestPrefix(
   client: PostgresTransactionClient,
   record: Row,
-  inputIndex: number
+  inputIndex: number,
+  count = 1
 ) {
+  // An attempt under another manifest counts other records, so it may not move the prefix. Another server process can
+  // have restarted the batch while this one was saving.
   const result = await client.query(
     `UPDATE device_ingest_batch_outcomes
-        SET durable_prefix_count = durable_prefix_count + 1
+        SET durable_prefix_count = durable_prefix_count + $9
       WHERE device_id = $1 AND batch_id = $2 AND body_hash = $3
         AND source_instance_id = $4 AND connector_instance_id = $5
         AND connector_id = $6 AND batch_seq = $7
-        AND status = 'processing' AND durable_prefix_count = $8`,
-    [...reservationIdentityBinds(record), inputIndex]
+        AND status = 'processing' AND durable_prefix_count = $8
+        AND manifest_fingerprint = $10`,
+    [...reservationIdentityBinds(record), inputIndex, count, record.manifestFingerprint]
   );
   if (result.rowCount !== 1) {
     const err = new Error("device ingest reservation prefix is no longer current");
@@ -856,6 +861,10 @@ export function createSqliteDeviceExporterStore() {
 
     refreshProcessingAttemptContext(record: Row) {
       const result = exec(referenceQueries.deviceExportersRefreshProcessingAttemptContext, [
+        record.recordCount,
+        record.manifestFingerprint,
+        record.submittedCount,
+        record.recordCount,
         record.manifestFingerprint,
         record.semanticCapabilityIdentity,
         ...reservationIdentityBinds(record),
@@ -1000,7 +1009,12 @@ export function createPostgresDeviceExporterStore() {
   return {
     completeProcessingBatch(record: Row) {
       return withPostgresTransaction(async (client: PostgresTransactionClient) => {
-        // The acceptance takes its collection revision first. That locks the
+        // The connector's row first: a change of its definition holds that row
+        // and then locks the rows of its connections.
+        const manifest = await client.query("SELECT manifest FROM connectors WHERE connector_id = $1 FOR SHARE", [
+          record.connectorId,
+        ]);
+        // Then the collection revision. That locks the
         // connection row before the reservation row, the order every device
         // record transaction already uses.
         await requirePostgresCollectionRevisionInTransaction(
@@ -1018,9 +1032,6 @@ export function createPostgresDeviceExporterStore() {
         if (reservation.rowCount !== 1) {
           throw retryableReservationError();
         }
-        const manifest = await client.query("SELECT manifest FROM connectors WHERE connector_id = $1 FOR SHARE", [
-          record.connectorId,
-        ]);
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         const rawManifest = manifest.rows?.[0]?.manifest;
         const currentManifestFingerprint = isNullish(rawManifest)
@@ -1492,13 +1503,25 @@ export function createPostgresDeviceExporterStore() {
     },
 
     async refreshProcessingAttemptContext(record: Row) {
+      // The saved prefix counts from 0 when the list of usable records can be another one. It is the same list when its
+      // length is and either the manifest is too, or every submitted record was and is usable.
       const result = await postgresQuery(
         `UPDATE device_ingest_batch_outcomes
-            SET manifest_fingerprint = $1, semantic_capability_identity = $2
+            SET durable_prefix_count = CASE
+                  WHEN record_count = $10 AND (manifest_fingerprint = $1 OR record_count = $11) THEN durable_prefix_count
+                  ELSE 0
+                END,
+                record_count = $10, manifest_fingerprint = $1, semantic_capability_identity = $2
           WHERE device_id = $3 AND batch_id = $4 AND body_hash = $5
             AND source_instance_id = $6 AND connector_instance_id = $7
             AND connector_id = $8 AND batch_seq = $9 AND status = 'processing'`,
-        [record.manifestFingerprint, record.semanticCapabilityIdentity, ...reservationIdentityBinds(record)]
+        [
+          record.manifestFingerprint,
+          record.semanticCapabilityIdentity,
+          ...reservationIdentityBinds(record),
+          record.recordCount,
+          record.submittedCount,
+        ]
       );
       if (result.rowCount !== 1) {
         throw retryableReservationError("device ingest reservation context is no longer current");

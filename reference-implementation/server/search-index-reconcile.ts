@@ -44,7 +44,7 @@ import {
   SemanticWorkAdmissionError,
   semanticIndexBackfillForManifest,
 } from "./search-semantic.ts";
-import { LexicalWordsUpgradeRunningError } from "./search-words-upgrade.ts";
+import { LexicalWordsUpgradePendingError } from "./search-words-upgrade.ts";
 import { currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 import {
   clearSearchIndexDirty,
@@ -376,6 +376,33 @@ export async function reconcileConnectorSearchIndexScopes(
 }
 
 /**
+ * Index the words of what one connection saved after the saved position of each dirty stream. It leaves the mark: the
+ * meanings are still owed, and a full reconcile proves both. That reconcile takes a stream's words and then its
+ * meanings, which can take hours with a slow model, and nothing else looks at the stream's newer words meanwhile.
+ */
+export async function catchUpConnectionSearchWords(connectorInstanceId: string, generation: number): Promise<void> {
+  for (const { connectorId, stream } of await listDirtySearchIndexScopes(10_000, { connectorInstanceId })) {
+    assertStorageGenerationCurrent(generation);
+    // biome-ignore lint/performance/noAwaitInLoops: one stream at a time, as in a reconcile round.
+    const manifest = await getRegisteredManifestById(connectorId);
+    const streams = Array.isArray(manifest?.streams) ? (manifest.streams as Record<string, unknown>[]) : [];
+    const targetStream = streams.find((candidate) => candidate?.name === stream);
+    if (targetStream) {
+      await lexicalIndexBackfillForManifest({
+        generation,
+        manifest: {
+          ...manifest,
+          connector_id: connectorId,
+          storage_binding: { connector_instance_id: connectorInstanceId },
+          streams: [targetStream],
+        },
+        orphanStreamCleanup: false,
+      } as unknown as LexicalBackfillOptions);
+    }
+  }
+}
+
+/**
  * The work did not get its turn: the error is no evidence of a fault in the index. It does not say
  * that nothing was written before; a pass can lose its turn between two pages.
  */
@@ -385,7 +412,7 @@ export function neverRanThisScopesWork(err: unknown): boolean {
     err instanceof ConnectorInstanceStalledError ||
     // Refused before any embedding started: the shared embedding slot was full.
     err instanceof SemanticWorkAdmissionError ||
-    err instanceof LexicalWordsUpgradeRunningError ||
+    err instanceof LexicalWordsUpgradePendingError ||
     (err instanceof LocalTransformerExecutorError &&
       (err.code === "transformer_session_restarted" || err.code === "transformer_work_busy"))
   );

@@ -38,8 +38,10 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import {
+  type ConnectorInstallRecord,
   type ConnectorInstallStore,
   createConnectorInstallStore,
+  inspectActiveConnector,
   listVerifiedActiveConnectors,
 } from "./connector-install/index.ts";
 
@@ -51,7 +53,8 @@ const JSON_EXTENSION_RE = /\.json$/;
 import { getConnectorManifest, listInstalledConnectorKeys, normalizeConnectorManifestForStorage, registerConnector, retainedStorageContext } from "./auth.ts";
 import { markShippedConnectorDefinitionIfEqual } from "./connector-definition-store.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
-import { deviceProfileToStore } from "./connector-install/manifest-registration.ts";
+import { connectorLifecycleDataDir, withConnectorLifecycleLock } from "./connector-lifecycle-lock.ts";
+import { deviceProfileToStore, installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
 import { deviceProfileOverStored, listLocalCollectorProfileKeys, pinnedLocalCollectorManifest, readPinnedLocalCollectorManifest, storedDeviceOnlyProfileKeys, storedProfileIsLater } from "./local-collector-profiles.ts";
 // records.js is also still JavaScript. The invalidation helper is
 // scoped to the reconciliation flip path; see the design notes under
@@ -391,6 +394,8 @@ interface ShippedManifestSource {
   /** A device-only pin can repair an existing row, never create a missing one. */
   readonly existingOnly?: boolean;
   readonly preserveRecords?: boolean;
+  /** Finishes an install that stopped before its registration; false when that install is no longer the active one. */
+  readonly finishInstall?: () => Promise<boolean>;
   readonly load: () => Promise<PolyfillManifest | null>;
 }
 
@@ -603,6 +608,16 @@ async function reconcileEntry(source: ShippedManifestSource, ctx: EntryContext):
   }
   if (!persisted) {
     if (source.existingOnly) return { skipped: 1 };
+    if (source.finishInstall) {
+      try {
+        if (!(await source.finishInstall())) return { skipped: 1 };
+        ctx.log(`[manifest-reconcile] registered active install ${connectorId} from ${entryName}`);
+        return { registered: 1 };
+      } catch (error) {
+        ctx.log(`[manifest-reconcile] active install registration failed for ${connectorId}: ${errorMessage(error)}`);
+        return { errors: 1 };
+      }
+    }
     // Connector not yet registered. Reconciliation is primarily about
     // repairing existing DB rows, but the operator catalog must also be
     // honest about which first-party manifests claim to be listable.
@@ -726,6 +741,27 @@ async function deviceManifestSources(log: ReconcileLog): Promise<{ entries: Ship
   return { entries: deviceProfileSources(await storedDeviceProfileKeys(localProfileKeys(log), new Set(), log), log) };
 }
 
+/** A holder that never lets go must not stop the start for the connectors after this one; the next start tries again. */
+const FINISH_INSTALL_LOCK_WAIT_MS = 30_000;
+
+/**
+ * An interrupted install already activated verified bytes. Complete the same registration as the install path, without
+ * changing its public listing. This runs after the server listens, so it holds the connector's lifecycle lock and looks
+ * again: an uninstall or update that came first wins.
+ */
+function finishInterruptedInstall(store: ConnectorInstallStore, record: ConnectorInstallRecord): Promise<boolean> {
+  return withConnectorLifecycleLock(connectorLifecycleDataDir(), record.connectorId, async () => {
+    const now = await inspectActiveConnector(store, record.connectorId);
+    if (now.status !== "active" || now.record.digest !== record.digest) return false;
+    await installedConnectorManifestRegistration.registerManifest(
+      now.record.manifest,
+      { sourceDeclarationVerified: now.record.sourceDeclarationSha256 !== undefined },
+      { skipIfAlreadyRegistered: true }
+    );
+    return true;
+  }, { signal: AbortSignal.timeout(FINISH_INSTALL_LOCK_WAIT_MS) });
+}
+
 async function installedManifestSources(
   store: ConnectorInstallStore,
   log: ReconcileLog
@@ -747,6 +783,7 @@ async function installedManifestSources(
   const verified = listed.verified.map((record) => ({
     entryName: `${record.connectorId}@${record.digest}`,
     preserveRecords: local.has(keyOf(record.connectorId)),
+    finishInstall: () => finishInterruptedInstall(store, record),
     load: () => Promise.resolve(record.manifest as PolyfillManifest),
   }));
   const invalid = listed.invalid.flatMap(({ connectorId, reason }) => {

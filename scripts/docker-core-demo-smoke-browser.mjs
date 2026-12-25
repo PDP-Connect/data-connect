@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { createHash, createPrivateKey, randomBytes, sign } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { startAddSourceTrace } from "./docker-core-add-source-trace.mjs";
 import { chromium } from "patchright";
 import { createConnectorInstallStore, inspectActiveConnector } from "../reference-implementation/server/connector-install/index.ts";
@@ -13,9 +13,9 @@ import { createSqliteConnectorInstanceStore } from "../reference-implementation/
 const origin = requiredEnv("PDPP_CORE_SMOKE_ORIGIN");
 const setupToken = requiredEnv("PDPP_CORE_SMOKE_SETUP_TOKEN");
 const ownerPassword = requiredEnv("PDPP_CORE_SMOKE_OWNER_PASSWORD");
-// Served from this checkout by the smoke's TLS ingress (see docker-core-demo-smoke.sh).
+// Served by the smoke's TLS ingress with the public half of this run's key (see docker-core-demo-smoke.sh).
 const clientId = "https://cimd.pdpp-smoke.test/docker-core-smoke-cimd.json";
-const privateKeyPath = "/app/scripts/fixtures/docker-core-smoke-private-key.pem";
+const clientPrivateKey = requiredEnv("PDPP_CORE_SMOKE_CLIENT_PRIVATE_KEY");
 
 function requiredEnv(name) {
   const value = process.env[name];
@@ -292,7 +292,7 @@ try {
   assert.ok(code, "consent callback must carry an authorization code");
 
   const tokenEndpoint = `${origin}/oauth/token`;
-  const privateKey = createPrivateKey(await readFile(privateKeyPath));
+  const privateKey = createPrivateKey(clientPrivateKey);
   const tokenResponse = await fetch(tokenEndpoint, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },

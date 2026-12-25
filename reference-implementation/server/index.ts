@@ -431,11 +431,12 @@ import {
   getRecordAcrossBindings,
   getRecordFieldWindowAcrossBindings,
   getSyncState,
+  ingestDeviceRecords,
   ingestRecord,
   ingestRecords,
   listAllStreams,
   listStreamsAcrossBindings,
-  maintainRecordIndexes,
+  maintainDeviceRecordIndexes,
   prepareDeviceFinalRecords,
   putSyncState,
   queryRecordsAcrossBindings,
@@ -701,7 +702,7 @@ import {
 } from "./search.ts";
 import { runHybridSearch } from "./search-hybrid.ts";
 import { neverRanThisScopesWork, triggerSearchIndexDirtySelfHeal } from "./search-index-reconcile.ts";
-import { upgradeLexicalWords } from "./search-words-upgrade.ts";
+import { holdOldWordsPasses, upgradeLexicalWords } from "./search-words-upgrade.ts";
 import {
   computeIndexState as computeSemanticIndexState,
   computeSearchIndexHealth,
@@ -1628,11 +1629,13 @@ async function runRetrievalStartupBackfill({
   generation = currentStorageGeneration(),
   manifests,
   logger,
+  releaseOldWordsPasses,
   signal = null,
 }: {
   generation?: number;
   manifests: ConnectorManifest[];
   logger: LoggerLike;
+  releaseOldWordsPasses: () => void;
   signal?: AbortSignal | null;
 }) {
   if (manifests.length === 0) {
@@ -1656,6 +1659,8 @@ async function runRetrievalStartupBackfill({
     }
     // Each stream below still sees its old words and replaces them itself, more slowly.
     logger.warn({ err }, "retrieval startup backfill could not replace the old words of all streams together");
+  } finally {
+    releaseOldWordsPasses();
   }
 
   // A failed queue write (for example a transient read or write fault while
@@ -1767,11 +1772,13 @@ function scheduleRetrievalStartupBackfill({
   generation = currentStorageGeneration(),
   manifests,
   logger,
+  releaseOldWordsPasses,
   signal = null,
 }: {
   generation?: number;
   manifests: ConnectorManifest[];
   logger: LoggerLike;
+  releaseOldWordsPasses: () => void;
   signal?: AbortSignal | null;
 }) {
   if (manifests.length === 0) {
@@ -1781,7 +1788,7 @@ function scheduleRetrievalStartupBackfill({
   logger.info({ connectorCount: manifests.length }, "retrieval startup backfill scheduled after AS/RS listen");
 
   return new Promise((resolve) => setImmediate(resolve))
-    .then(() => runRetrievalStartupBackfill({ generation, logger, manifests, signal }))
+    .then(() => runRetrievalStartupBackfill({ generation, logger, manifests, releaseOldWordsPasses, signal }))
     .catch((err) => {
       // Abort-driven exits travel through this catch when the loop
       // re-throws an AbortError-like value before reaching the inner
@@ -7675,9 +7682,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
     getSyncState,
     handleError,
     hashDeviceSecret,
-    ingestRecord,
+    ingestDeviceRecords,
+    insertOrReplayRecordRejection: insertOrReplayHostedRecordRejection,
     isDeviceSemanticAttemptSupported: supportsDeviceSemanticAttemptDeadline,
-      maintainRecordIndexes,
+    maintainDeviceRecordIndexes,
     makeConnectorInstanceSourceBindingKey,
     pdppError,
     prepareDeviceFinalRecords,
@@ -9751,6 +9759,9 @@ async function startServerOwned(
     log: (msg: string) => logger.info(msg),
   });
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.storageOpenAndBootstrap);
+  // Before the connectors are registered and the maintenance sweep runs: both can start a pass over a whole stream.
+  const releaseOldWordsPasses = holdOldWordsPasses();
+  owner.own("search passes that wait for new words", releaseOldWordsPasses);
   // Building an index indexes every person's rows, so it is install-wide work, named as such.
   const relationKeyIndexScope = systemScope("build the declared relationship-key indexes over every person's records");
   if (storageBackend.backend !== "postgres" && opts.relationKeyIndexMaintenance !== false) {
@@ -10448,60 +10459,82 @@ async function startServerOwned(
   // enqueues envelopes after a record_changes row has committed; the
   // worker handles signing, HTTP delivery, and retry.
   const clientEventEnqueueTasks = new Set<Promise<void>>();
-  async function enqueueClientEvents(change: ClientEventChange): Promise<void> {
+  /**
+   * Queues the notices of one save: one change, or a group of one connection. The subscriptions are read once for the
+   * save and the notices are queued one after another, so a long sync takes one database connection for them, not all.
+   */
+  async function enqueueClientEvents(changes: readonly ClientEventChange[]): Promise<void> {
+    const warn = (hookErr: unknown) =>
+      logger.warn?.(
+        { err: hookErr instanceof Error ? hookErr.message : String(hookErr) },
+        "client-event-subscriptions: enqueue hook failed"
+      );
+    const connectorInstanceId = changes[0]?.connectorInstanceId;
+    if (!connectorInstanceId) {
+      return;
+    }
     try {
-      const subs = await listActiveSubscriptions();
-      if (subs.length === 0) {
+      const activeSubs = (await listActiveSubscriptions()).filter((row) => row.status === "active");
+      if (activeSubs.length === 0) {
         return;
       }
       const store = getDefaultClientEventSubscriptionStore();
-      const activeSubs = subs.filter((row) => row.status === "active");
       const changedInstanceOwner = activeSubs.some((row) => row.authority_kind === "trusted_owner_agent")
-        ? ((await createRequestConnectorInstanceStore().get(change.connectorInstanceId))?.ownerSubjectId ?? null)
+        ? ((await createRequestConnectorInstanceStore().get(connectorInstanceId))?.ownerSubjectId ?? null)
         : null;
-      const events = deriveClientEventsFromRecordChange(
-        {
-          connectionId: change.connectionId ?? null,
-          connectorId: change.connectorId,
-          connectorInstanceId: change.connectorInstanceId,
-          data: change.data,
-          emittedAt: change.emittedAt,
-          ownerSubjectId: changedInstanceOwner,
-          previousData: change.previousData,
-          recordKey: change.recordKey,
-          stream: change.stream,
-          version: Number(change.version) || 0,
-        },
-        activeSubs.map((row) => ({
-          authorityKind: row.authority_kind,
-          clientId: row.client_id,
-          grantId: row.grant_id,
-          scope: JSON.parse(row.scope_json),
-          status: "active",
-          subjectId: row.subject_id,
-          subscriptionId: row.subscription_id,
-        })),
-        (sub, { connectorInstanceId, stream }, version) =>
-          sealClientEventToken(
-            instanceIdentity().clientEventTokenKey(),
-            { connectorInstanceId, grantId: sub.grantId, stream, subjectId: sub.subjectId ?? null },
-            version
-          )
-      );
-      const now = new Date().toISOString();
-      for (const ev of events) {
-        const eventId = `evt_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
-        // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-        await store.enqueueEvent({
-          enqueuedAt: now,
-          eventId,
-          eventType: ev.type,
-          nextAttemptAt: now,
-          payloadJson: buildEventPayload(eventId, ev),
-          subscriptionId: ev.subscriptionId,
-        });
+      const subscriptions = activeSubs.map((row) => ({
+        authorityKind: row.authority_kind,
+        clientId: row.client_id,
+        grantId: row.grant_id,
+        scope: JSON.parse(row.scope_json),
+        status: "active" as const,
+        subjectId: row.subject_id,
+        subscriptionId: row.subscription_id,
+      }));
+      let enqueued = false;
+      for (const change of changes) {
+        try {
+          const events = deriveClientEventsFromRecordChange(
+            {
+              connectionId: change.connectionId ?? null,
+              connectorId: change.connectorId,
+              connectorInstanceId: change.connectorInstanceId,
+              data: change.data,
+              emittedAt: change.emittedAt,
+              ownerSubjectId: changedInstanceOwner,
+              previousData: change.previousData,
+              recordKey: change.recordKey,
+              stream: change.stream,
+              version: Number(change.version) || 0,
+            },
+            subscriptions,
+            (sub, { connectorInstanceId: instanceId, stream }, version) =>
+              sealClientEventToken(
+                instanceIdentity().clientEventTokenKey(),
+                { connectorInstanceId: instanceId, grantId: sub.grantId, stream, subjectId: sub.subjectId ?? null },
+                version
+              )
+          );
+          const now = new Date().toISOString();
+          for (const ev of events) {
+            const eventId = `evt_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+            // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
+            await store.enqueueEvent({
+              enqueuedAt: now,
+              eventId,
+              eventType: ev.type,
+              nextAttemptAt: now,
+              payloadJson: buildEventPayload(eventId, ev),
+              subscriptionId: ev.subscriptionId,
+            });
+            enqueued = true;
+          }
+        } catch (hookErr) {
+          // One change that cannot be announced does not silence the others.
+          warn(hookErr);
+        }
       }
-      if (events.length > 0) {
+      if (enqueued) {
         getDefaultDeliveryWorker()
           .tick()
           .catch(() => {
@@ -10509,15 +10542,12 @@ async function startServerOwned(
           });
       }
     } catch (hookErr) {
-      logger.warn?.(
-        { err: hookErr instanceof Error ? hookErr.message : String(hookErr) },
-        "client-event-subscriptions: enqueue hook failed"
-      );
+      warn(hookErr);
     }
   }
   setClientEventEnqueueHook(
-    (change: ClientEventChange) => {
-      const task = enqueueClientEvents(change);
+    (changes: readonly ClientEventChange[]) => {
+      const task = enqueueClientEvents(changes);
       clientEventEnqueueTasks.add(task);
       // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
       void task.finally(() => clientEventEnqueueTasks.delete(task));
@@ -11078,6 +11108,7 @@ async function startServerOwned(
         generation: startupBackfillGeneration,
         logger,
         manifests,
+        releaseOldWordsPasses,
         signal: startupBackfillAbortController.signal,
       })
     )
@@ -11086,7 +11117,9 @@ async function startServerOwned(
       // listener into a supervisor restart. The next periodic maintenance
       // pass can retry the same work.
       logger.warn({ err }, "startup retrieval maintenance could not be scheduled");
-    });
+    })
+    // Also when there was nothing to schedule: held passes must not wait for a walk that never comes.
+    .finally(releaseOldWordsPasses);
   // Bounded, multi-round startup observation: best-effort acceleration,
   // never the correctness authority (design.md "Startup is acceleration,
   // not authority"). Off the request path, after listen, runs the SAME

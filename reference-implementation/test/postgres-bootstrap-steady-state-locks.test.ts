@@ -56,6 +56,10 @@ class FakeBootClient {
     if (statement.includes("AS current")) {
       return { rows: [{ current: this.catalogCurrent }], rowCount: 1 };
     }
+    if (statement.includes("to_regclass($1)") && statement.includes("pg_namespace")) {
+      // Every table the boot helpers touch exists in public in this fixture.
+      return { rows: [{ name: params?.[0], oid: "1", schema: "public" }], rowCount: 1 };
+    }
     if (statement.includes("toast_reloptions")) {
       const tables = (params?.[0] as string[]) ?? [];
       const rows = tables.map((table_name) => ({

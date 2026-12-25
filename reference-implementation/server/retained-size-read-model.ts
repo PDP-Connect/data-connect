@@ -407,21 +407,27 @@ function createRetainedSizePostgresStore() {
       return result.rows;
     },
     async markConnectionRowsDirty({ connectorInstanceId }: { connectorInstanceId: string }) {
-      await postgresQuery("UPDATE retained_size_stream SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = $1", [
-        connectorInstanceId,
-      ]);
-      await postgresQuery("UPDATE retained_size_connection SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = $1", [
-        connectorInstanceId,
-      ]);
+      await withPostgresTransaction(async (client: PoolClient) => {
+        await lockConnectionRowPostgres(client, connectorInstanceId);
+        await client.query("UPDATE retained_size_stream SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = $1", [
+          connectorInstanceId,
+        ]);
+        await client.query("UPDATE retained_size_connection SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = $1", [
+          connectorInstanceId,
+        ]);
+      });
     },
     async markStreamRowsDirty({ connectorInstanceId, stream }: { connectorInstanceId: string; stream: string }) {
-      await postgresQuery(
-        "UPDATE retained_size_stream SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = $1 AND stream = $2",
-        [connectorInstanceId, stream]
-      );
-      await postgresQuery("UPDATE retained_size_connection SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = $1", [
-        connectorInstanceId,
-      ]);
+      await withPostgresTransaction(async (client: PoolClient) => {
+        await lockConnectionRowPostgres(client, connectorInstanceId);
+        await client.query(
+          "UPDATE retained_size_stream SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = $1 AND stream = $2",
+          [connectorInstanceId, stream]
+        );
+        await client.query("UPDATE retained_size_connection SET dirty = 1, generation = generation + 1 WHERE connector_instance_id = $1", [
+          connectorInstanceId,
+        ]);
+      });
     },
   };
 }
@@ -1127,9 +1133,24 @@ function applyRecordRejectionDeltaSqlite(delta: RetainedSizeDelta): void {
   })();
 }
 
+const LOCK_CONNECTION_ROW_SQL =
+  "SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 FOR NO KEY UPDATE";
+
+/**
+ * Take the connection's own row before any size row of it. A save holds that row from its first statement and then
+ * writes the size rows; a size row's trigger (`source_revision`) wants the connection's row. A writer that starts
+ * with a size row can therefore wait for a save that waits for it, and PostgreSQL ends one of the two. With this
+ * row first, all writers of one connection's rows queue at the same place. No row to lock is fine: then the trigger
+ * has none to touch either.
+ */
+export async function lockConnectionRowPostgres(client: Pick<PoolClient, "query">, connectorInstanceId: unknown): Promise<void> {
+  await client.query(LOCK_CONNECTION_ROW_SQL, [connectorInstanceId]);
+}
+
 async function applyRecordRejectionDeltaPostgres(delta: RetainedSizeDelta): Promise<void> {
   const computedAt = nowIso();
   await withPostgresTransaction(async (client: PoolClient) => {
+    await lockConnectionRowPostgres(client, delta.connectorInstanceId);
     await upsertStreamRowPostgres(client, delta, computedAt);
     await upsertConnectionRowPostgres(client, delta, computedAt);
     await markTopRowsDirtyPostgres(client, "record rejection delta changed retained-size ordering", computedAt);
@@ -1149,6 +1170,7 @@ function applyRecordDeltaSqlite(delta: RetainedSizeDelta): void {
 async function applyRecordDeltaPostgres(delta: RetainedSizeDelta): Promise<void> {
   const computedAt = nowIso();
   await withPostgresTransaction(async (client: PoolClient) => {
+    await lockConnectionRowPostgres(client, delta.connectorInstanceId);
     await upsertStreamRowPostgres(client, delta, computedAt);
     await upsertConnectionRowPostgres(client, delta, computedAt);
     await markTopRowsDirtyPostgres(client, "record delta changed retained-size ordering", computedAt);
@@ -1168,6 +1190,7 @@ function applyBlobDeltaSqlite(delta: RetainedSizeDelta): void {
 async function applyBlobDeltaPostgres(delta: RetainedSizeDelta): Promise<void> {
   const computedAt = nowIso();
   await withPostgresTransaction(async (client: PoolClient) => {
+    await lockConnectionRowPostgres(client, delta.connectorInstanceId);
     await upsertStreamRowPostgres(client, delta, computedAt);
     await upsertConnectionRowPostgres(client, delta, computedAt);
     await markTopRowsDirtyPostgres(client, "blob delta changed retained-size ordering", computedAt);
@@ -1522,6 +1545,13 @@ async function rebuildPostgres(subjectId?: string): Promise<void> {
     // A concurrent change that prevents a consistent replacement aborts the rebuild instead of publishing a mixed snapshot.
     await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     await client.query(BUMP_EPOCH_SQL);
+    // Every connection's row first, in one order (see `lockConnectionRowPostgres`).
+    await client.query(
+      `SELECT 1 FROM connector_instances
+        WHERE (CAST($1 AS TEXT) IS NULL OR owner_subject_id = $1)
+        ORDER BY connector_instance_id FOR NO KEY UPDATE`,
+      [subjectId ?? null]
+    );
     const computedAt = nowIso();
     const ownerFilter = subjectId === undefined ? "" : ` WHERE connector_instance_id IN (${ownerConnectionsSql("$1")})`;
     const parameters = subjectId === undefined ? [] : [subjectId];
@@ -2338,7 +2368,14 @@ const REFRESH_PHASE_GRACE_MS = 5000;
 interface RefreshSql {
   /** `withinMs`, when given, caps this one statement: it is cancelled when that time is spent, if that is sooner than the configured limit. SQLite ignores it. */
   all<T extends QueryResultRow = RetainedSizeRow>(sql: string, params?: readonly unknown[], withinMs?: number): Promise<T[]>;
-  run(sql: string, params?: readonly unknown[], withinMs?: number): Promise<number>;
+  /** `connection`: the connection whose size rows the statement changes; its own row is locked first (see `lockConnectionRowPostgres`). */
+  run(sql: string, params?: readonly unknown[], withinMs?: number, connection?: ConnectionLock): Promise<number>;
+}
+
+interface ConnectionLock {
+  id: unknown;
+  /** Give up at once (SQLSTATE 55P03) instead of waiting for a save that holds the row. */
+  noWait?: boolean;
 }
 
 function refreshSql(options: ReconcileOptions): RefreshSql {
@@ -2348,7 +2385,7 @@ function refreshSql(options: ReconcileOptions): RefreshSql {
   const configuredMs = Math.max(1, Math.trunc(options.readTimeoutMs ?? REFRESH_STATEMENT_TIMEOUT_MS));
   // The server cancels a slow statement at its limit; every other phase (getting a connection, BEGIN, COMMIT)
   // has its own client-side bound a little above it, so no phase can leave the run, and the person's job, hanging.
-  const timed = (sql: string, params: readonly unknown[], withinMs: number | undefined) => {
+  const timed = (sql: string, params: readonly unknown[], withinMs: number | undefined, connection?: ConnectionLock) => {
     const timeoutMs = Math.max(1, Math.trunc(Math.min(configuredMs, withinMs ?? Number.POSITIVE_INFINITY)));
     const pool = getPostgresPool();
     // The run's own deadline is the helper's to enforce only when the configured limit leaves room for it (see
@@ -2358,6 +2395,10 @@ function refreshSql(options: ReconcileOptions): RefreshSql {
     const withDeadline = withinMs !== undefined && configuredMs >= deadlineBackstopMinMs(timeoutMs) && withinMs < configuredMs;
     return boundedPostgresStatement(pool, forPostgres(sql), params, {
       ...(withDeadline ? { deadline: { afterMs: timeoutMs, cancel: cancelOnNewConnection(pool) } } : {}),
+      lockFirst: connection && {
+        text: connection.noWait ? `${LOCK_CONNECTION_ROW_SQL} NOWAIT` : LOCK_CONNECTION_ROW_SQL,
+        values: [connection.id],
+      },
       phaseTimeoutMs: timeoutMs + REFRESH_PHASE_GRACE_MS,
       statementTimeoutMs: withDeadline ? configuredMs : timeoutMs,
     });
@@ -2365,7 +2406,7 @@ function refreshSql(options: ReconcileOptions): RefreshSql {
   return {
     all: async <T extends QueryResultRow>(sql: string, params: readonly unknown[] = [], withinMs?: number) =>
       (await timed(sql, params, withinMs)).rows as T[],
-    run: async (sql, params = [], withinMs) => (await timed(sql, params, withinMs)).rowCount ?? 0,
+    run: async (sql, params = [], withinMs, connection) => (await timed(sql, params, withinMs, connection)).rowCount ?? 0,
   };
 }
 
@@ -2494,6 +2535,11 @@ export class SeedDeferrals {
 
 const seedDeferrals = new SeedDeferrals();
 
+/** A row this statement would not wait for is held by another transaction. */
+function isLockNotAvailable(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "55P03";
+}
+
 /** The server cancelled the statement (SQLSTATE 57014), for whatever reason. A phase limit is a different error. */
 function isStatementCancel(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "57014";
@@ -2576,6 +2622,12 @@ async function healCleanZeroStreams(owner: string | null, db: RefreshSql, within
     `EXISTS (SELECT 1 FROM records live
               WHERE live.connector_instance_id = ${alias}.connector_instance_id AND live.stream = ${alias}.stream
                 AND live.deleted = ${isPostgresStorageBackend() ? "FALSE" : "0"})`;
+  const wrongStream = `dirty = 0 AND record_count = 0
+        AND EXISTS (SELECT 1 FROM record_live_count_seeds seed
+                     WHERE seed.connector_instance_id = retained_size_stream.connector_instance_id
+                       AND seed.seeded_at IS NOT NULL)
+        AND ${seededLiveCount("retained_size_stream")} > 0
+        AND ${liveRecordExists("retained_size_stream")}`;
   const wrong = `EXISTS (
       SELECT 1 FROM retained_size_stream wrong
        WHERE wrong.connector_instance_id = retained_size_connection.connector_instance_id
@@ -2584,28 +2636,49 @@ async function healCleanZeroStreams(owner: string | null, db: RefreshSql, within
                       WHERE seed.connector_instance_id = wrong.connector_instance_id AND seed.seeded_at IS NOT NULL)
          AND ${seededLiveCount("wrong")} > 0
          AND ${liveRecordExists("wrong")})`;
-  // Connection first: the stream update below clears the predicate this one matches on. Both bump generation, as
-  // every other dirty mark does, so a reconcile publishing this connection between the two updates misses its
-  // generation guard and retries instead of storing totals summed from the still-wrong stream.
-  await db.run(
-    `UPDATE retained_size_connection SET dirty = 1, generation = generation + 1
+  const connections = await db.all<{ connector_instance_id: string }>(
+    `SELECT connector_instance_id FROM retained_size_connection
       WHERE dirty = 0 AND ${wrong}
         AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
     [owner, owner],
     withinMs
   );
-  await db.run(
-    `UPDATE retained_size_stream SET dirty = 1, generation = generation + 1
-      WHERE dirty = 0 AND record_count = 0
-        AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))
-        AND EXISTS (SELECT 1 FROM record_live_count_seeds seed
-                     WHERE seed.connector_instance_id = retained_size_stream.connector_instance_id
-                       AND seed.seeded_at IS NOT NULL)
-        AND ${seededLiveCount("retained_size_stream")} > 0
-        AND ${liveRecordExists("retained_size_stream")}`,
+  // A clean wrong stream under a connection that is already dirty is healed too.
+  const streams = await db.all<{ connector_instance_id: string }>(
+    `SELECT DISTINCT connector_instance_id FROM retained_size_stream
+      WHERE ${wrongStream}
+        AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
     [owner, owner],
     withinMs
   );
+  for (const id of new Set([...connections, ...streams].map((row) => row.connector_instance_id))) {
+    // biome-ignore lint/performance/noAwaitInLoops: one connection at a time.
+    await healConnection(id).catch((error: unknown) => {
+      // The connection is being saved to right now: the next run heals it.
+      if (!isLockNotAvailable(error)) throw error;
+    });
+  }
+
+  // Connection first: the stream update below clears the predicate this one matches on. Both bump generation, as
+  // every other dirty mark does, so a reconcile publishing this connection between the two updates misses its
+  // generation guard and retries instead of storing totals summed from the still-wrong stream.
+  async function healConnection(id: string): Promise<void> {
+    const connection = { id, noWait: true };
+    await db.run(
+      `UPDATE retained_size_connection SET dirty = 1, generation = generation + 1
+        WHERE connector_instance_id = ? AND dirty = 0 AND ${wrong}`,
+      [id],
+      withinMs,
+      connection
+    );
+    await db.run(
+      `UPDATE retained_size_stream SET dirty = 1, generation = generation + 1
+        WHERE connector_instance_id = ? AND ${wrongStream}`,
+      [id],
+      withinMs,
+      connection
+    );
+  }
 }
 
 async function reconcileStored(scope: StorageScope, options: ReconcileOptions, db: RefreshSql): Promise<ReconcileResult> {
@@ -2709,6 +2782,7 @@ async function measureEmptyConnections(owner: string | null, db: RefreshSql): Pr
        FROM connector_instances ci
       WHERE ${EMPTY_UNMEASURED_CONNECTION_SQL}
         AND (CAST(? AS TEXT) IS NULL OR ci.owner_subject_id = ?)
+      ORDER BY ci.connector_instance_id${isPostgresStorageBackend() ? " FOR NO KEY UPDATE OF ci" : ""}
      ON CONFLICT(connector_instance_id) DO NOTHING`,
     [at, at, owner, owner]
   );
@@ -2881,7 +2955,9 @@ async function refreshStoredStream(
       WHERE connector_instance_id = ? AND stream = ? AND generation = ?
         AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))
         AND ${EPOCH_IS_SQL}`,
-    [...values, nowIso(), ...key, generation, owner, owner, epoch]
+    [...values, nowIso(), ...key, generation, owner, owner, epoch],
+    undefined,
+    { id: row.connector_instance_id }
   );
   if (published > 0 && boundsProveWrongZero && Number(current.dirty) === 0) {
     // The connection's sums were published from the wrong zero and nothing else queues them again.
@@ -2889,7 +2965,9 @@ async function refreshStoredStream(
       `UPDATE retained_size_connection SET dirty = 1, generation = generation + 1
         WHERE connector_instance_id = ?
           AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
-      [row.connector_instance_id, owner, owner]
+      [row.connector_instance_id, owner, owner],
+      undefined,
+      { id: row.connector_instance_id }
     );
   }
   return published > 0 ? "published" : "lost";
@@ -2970,7 +3048,9 @@ async function refreshStoredConnection(
       owner,
       owner,
       epoch,
-    ]
+    ],
+    undefined,
+    { id }
   );
   return published > 0 ? "published" : "lost";
 }
@@ -3090,6 +3170,8 @@ async function seedColdConnections(
   const { personId } = requirePersonScope(scope);
   // The time this run's seeding may still use: its own share, and never more than the whole run has left.
   const left = () => Math.min(seedUntil - Date.now(), options.budget?.remainingMs() ?? Number.POSITIVE_INFINITY);
+  // The insert locks the connection's row as it reads it, before it writes the size row (see `lockConnectionRowPostgres`).
+  const connectionRowFirst = isPostgresStorageBackend() ? " FOR NO KEY UPDATE" : "";
   let failure: unknown;
   let complete = true;
   const stops: SeedStop[] = [];
@@ -3129,7 +3211,7 @@ async function seedColdConnections(
           await db.run(
             `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty)
              SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), 1
-              WHERE CAST(? AS TEXT) IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
+               FROM connector_instances WHERE connector_instance_id = ? AND owner_subject_id = ?${connectionRowFirst}
              ON CONFLICT (connector_instance_id, stream) DO NOTHING`,
             [id, connectorId, stream, id, personId],
             left()
@@ -3160,7 +3242,7 @@ async function seedColdConnections(
       await db.run(
         `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, initialised)
          SELECT CAST(? AS TEXT), CAST(? AS TEXT), 1, 1
-          WHERE CAST(? AS TEXT) IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?)
+           FROM connector_instances WHERE connector_instance_id = ? AND owner_subject_id = ?${connectionRowFirst}
          ON CONFLICT (connector_instance_id) DO UPDATE SET
            dirty = 1, initialised = 1, generation = retained_size_connection.generation + 1`,
         [id, connectorId, id, personId],
