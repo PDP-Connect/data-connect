@@ -9,8 +9,10 @@
  * - Synthesizes primary_key_text and cursor_value columns at migration time
  * - These columns are Postgres-only and must be computed from the manifest + record data
  *
- * Pure ESM, zero dependencies.
+ * Pure ESM, no package dependencies.
  */
+
+import { utcSpelling } from "../../server/sort-instant.ts";
 
 interface Database {
   prepare: (sql: string) => { all: () => unknown[] };
@@ -231,6 +233,6 @@ export function deriveCursorValue(
     return null;
   }
 
-  // Convert to string
-  return String(value);
+  // Convert to string, as an ingest into Postgres does
+  return utcSpelling(String(value));
 }

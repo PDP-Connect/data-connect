@@ -3410,17 +3410,21 @@ function zonedOffsetSuffix(epochMs: number, timeZone: string, parts = zonedParts
   return `${sign}${pad2(Math.floor(abs / 60))}:${pad2(abs % 60)}`;
 }
 
+const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
 /**
  * Calendar-truncate the instant `value` to the start of its `granularity`
- * bucket in `timeZone`, returning a stable ISO key string. Returns `null`
+ * bucket in `requestedZone`, returning a stable ISO key string. Returns `null`
  * when the value is null or unparseable so the caller can route it to the
- * single null bucket.
+ * single null bucket. A plain date is a calendar day, not an instant, so no
+ * zone moves it: it is read in UTC, the zone it is parsed in.
  */
-export function bucketStartForGranularity(value: unknown, granularity: string, timeZone: string): string | null {
+export function bucketStartForGranularity(value: unknown, granularity: string, requestedZone: string): string | null {
   const epochMs = parseDateValue(value);
   if (epochMs === null) {
     return null;
   }
+  const timeZone = CALENDAR_DAY.test(String(value).trim()) ? "UTC" : requestedZone;
   const local = zonedParts(epochMs, timeZone);
   const { year, month, day, hour, minute, second } = local;
   const offsetSuffix = () => zonedOffsetSuffix(epochMs, timeZone, local);
@@ -5785,9 +5789,45 @@ export function listRowsForAggregation(connectorInstanceId: string, stream: stri
   return backend.listRowsForAggregation({ connectorInstanceId, stream });
 }
 
+/** Given when the caller merges several connections: the part keeps every group and leaves the currency check to the caller. */
+interface AggregatePart {
+  currencies: Set<string>;
+}
+
+/** The field with each record's currency, or null when the amounts have none or all have the same declared one. */
+function currencyFieldOf(fieldSchema: JsonSchema | null): string | null {
+  const money = (fieldSchema?.x_pdpp_money ?? {}) as { currency?: unknown; currency_field?: unknown };
+  const currency = fieldSchema?.x_pdpp_currency ?? money.currency;
+  const currencyField = fieldSchema?.x_pdpp_currency_field ?? money.currency_field;
+  return typeof currency !== "string" && typeof currencyField === "string" ? currencyField : null;
+}
+
+/** 100 dollars and 100 yen have no sum, and neither is the larger: refuse one answer over amounts in several currencies. */
+function rejectMixedCurrencies(
+  currencies: ReadonlySet<string>,
+  metric: string,
+  fieldSchema: JsonSchema | null,
+  streamGrant: StreamGrant | undefined
+): void {
+  if (currencies.size < 2) {
+    return;
+  }
+  const currencyField = currencyFieldOf(fieldSchema);
+  // The codes are values of the currency field: name them only to a reader who may read that field.
+  if (!currencyField || (streamGrant?.fields && !streamGrant.fields.includes(currencyField))) {
+    throw invalidQueryError(`${metric} is not available: the matching records are in more than one currency`);
+  }
+  const codes = [...currencies].sort();
+  throw invalidQueryError(
+    `${metric} is not available: the matching records are in more than one currency (${codes.join(", ")}). ` +
+      `Ask for one currency at a time with a filter on '${currencyField}'`
+  );
+}
+
 interface LocalAggregateAccumulator {
   bestComparable: number | string | null;
   bestValue: unknown;
+  currencies: Set<string>;
   distinctValues: Set<string>;
   groups: Map<string, AggregateGroup>;
   sum: number;
@@ -5840,6 +5880,11 @@ function accumulateAggregateRow(
     return;
   }
   const comparable = coerceComparableValue(value, fieldSchema);
+  const currencyField = comparable === null ? null : currencyFieldOf(fieldSchema);
+  const currency = currencyField ? rawData[currencyField] : null;
+  if (typeof currency === "string" && currency.trim()) {
+    acc.currencies.add(currency.trim().toUpperCase());
+  }
   if (request.metric === "sum") {
     if (typeof comparable === "number" && Number.isFinite(comparable)) {
       acc.sum += comparable;
@@ -5860,7 +5905,8 @@ function accumulateAggregateRow(
 function applyAggregateGrouping(
   response: AggregateResponse,
   request: ReturnType<typeof normalizeAggregateRequest>,
-  acc: LocalAggregateAccumulator
+  acc: LocalAggregateAccumulator,
+  part: AggregatePart | null
 ): boolean {
   const isScalarGroup = Boolean(request.groupBy);
   const groups = isScalarGroup ? acc.groups : acc.timeBuckets;
@@ -5871,8 +5917,13 @@ function applyAggregateGrouping(
     return false;
   }
   const sorted = [...groups.values()].sort((left, right) => compareMergedBuckets(left, right, isScalarGroup));
-  response.groups = sorted.slice(0, request.limit);
   response.limit = request.limit;
+  if (part) {
+    // A group outside this connection's top can be in the top of all connections together.
+    response.groups = sorted;
+    return true;
+  }
+  response.groups = sorted.slice(0, request.limit);
   response.other_count = sorted.slice(request.limit).reduce((total, group) => total + group.count, 0);
   return true;
 }
@@ -5903,7 +5954,8 @@ export async function aggregateRecords(
   stream: string,
   grant: ReadGrant,
   requestParams: RequestParams = {},
-  manifest: ReadManifest | null = null
+  manifest: ReadManifest | null = null,
+  part: AggregatePart | null = null
 ) {
   assertManifestReadAuthority(manifest?.streams ? { streams: manifest.streams } : null, stream, { actor: "internal" });
   const connectorId = connectorIdForStorageTarget(storageTarget);
@@ -5930,6 +5982,7 @@ export async function aggregateRecords(
   const acc: LocalAggregateAccumulator = {
     bestComparable: null,
     bestValue: null,
+    currencies: part?.currencies ?? new Set<string>(),
     distinctValues: new Set<string>(),
     groups: new Map<string, AggregateGroup>(),
     sum: 0,
@@ -5952,6 +6005,9 @@ export async function aggregateRecords(
 
     accumulateAggregateRow(acc, rawData, aggregateRequest, aggregateFieldSchema);
   }
+  if (!part) {
+    rejectMixedCurrencies(acc.currencies, aggregateRequest.metric, aggregateFieldSchema, streamGrant);
+  }
 
   const response: AggregateResponse = {
     // The in-process floor is exact; only a future accelerated estimator
@@ -5970,7 +6026,7 @@ export async function aggregateRecords(
     time_zone: aggregateRequest.timeZone,
   };
 
-  if (!applyAggregateGrouping(response, aggregateRequest, acc)) {
+  if (!applyAggregateGrouping(response, aggregateRequest, acc, part)) {
     response.value = aggregateScalarValue(aggregateRequest, acc);
   }
 
@@ -8685,15 +8741,18 @@ export async function aggregateRecordsAcrossBindings(
     isTimeBucket,
     metric: String(metric),
   };
+  const part: AggregatePart = { currencies: new Set<string>() };
   const results = await mapWithConcurrency(
     bindings,
     fanInReadConcurrency(opts),
     (binding) => {
       const target = buildBindingStorageTarget(binding.connectorId, binding.connectorInstanceId);
-      return aggregateRecords(target, stream, grant, perBindingParams, manifest);
+      return aggregateRecords(target, stream, grant, perBindingParams, manifest, part);
     },
     fanInMapOptions(opts)
   );
+  const streamGrant = grant.streams.find((entry) => entry.name === stream);
+  rejectMixedCurrencies(part.currencies, foldContext.metric, aggregateFieldSchema, streamGrant);
 
   for (const result of results) {
     foldBindingAggregate(acc, result, foldContext);
@@ -8738,14 +8797,11 @@ function buildAggregateResponse(
     time_zone: responseShape.time_zone,
   };
   if (isScalarGroup || isTimeBucket) {
-    const groupedResponse: AggregateResponse = {
-      ...response,
-      groups: [...mergedBuckets.values()]
-        .sort((left, right) => compareMergedBuckets(left, right, isScalarGroup))
-        .slice(0, mergedLimit ?? undefined),
-    };
+    const sorted = [...mergedBuckets.values()].sort((left, right) => compareMergedBuckets(left, right, isScalarGroup));
+    const groupedResponse: AggregateResponse = { ...response, groups: sorted.slice(0, mergedLimit ?? undefined) };
     if (mergedLimit !== null) {
       groupedResponse.limit = mergedLimit;
+      groupedResponse.other_count = sorted.slice(mergedLimit).reduce((total, group) => total + group.count, 0);
     }
     if (meta && Object.keys(meta).length) {
       groupedResponse.meta = meta;

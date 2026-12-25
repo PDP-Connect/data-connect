@@ -37,9 +37,10 @@
  * `pg_advisory_lock` taken by `bootstrapPostgresSchema` before any migration
  * runs is the sole mechanism that serializes concurrent boots; it is held for
  * the whole bootstrap and is released automatically if the holding
- * connection dies, so it needs no expiry of its own. The one migration that
- * runs after start (`HISTORY_TOKEN_NAMES_MIGRATION_ID`) holds a session
- * advisory lock of its own in the same way. A future caller must not
+ * connection dies, so it needs no expiry of its own. Of the two migrations
+ * that run after start, `HISTORY_TOKEN_NAMES_MIGRATION_ID` holds a session
+ * advisory lock of its own in the same way, and
+ * `OFFSET_SORT_VALUES_MIGRATION_ID` holds its ledger row's lock for each step. A future caller must not
  * add a second gate that checks `lease_expires_at` against `now()` — that
  * would be a redundant fence that could disagree with the advisory lock and
  * silently reintroduce a second, weaker concurrency authority.
@@ -81,6 +82,13 @@ export const RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID = "run_history_devic
  * Both backends ledger it under this id.
  */
 export const HISTORY_TOKEN_NAMES_MIGRATION_ID = "history_access_token_names_v1";
+
+/**
+ * Stable id for queueing the streams whose stored sort values still carry a
+ * UTC offset (`stores/offset-sort-value-store.ts`). Runs after the server answers; its
+ * `cursor` is the last connection looked at. PostgreSQL only.
+ */
+export const OFFSET_SORT_VALUES_MIGRATION_ID = "record_sort_values_in_utc_v1";
 
 export type PostgresMigrationStatus = "blocked" | "complete" | "pending" | "running";
 
