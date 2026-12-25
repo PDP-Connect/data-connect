@@ -544,6 +544,19 @@
 :is(.rr-g-stack, .rr-g-form) > .pdpp-btn {
   justify-self: start;
 }
+/* "Connect an app" on a data source's page: its own width on a wide screen, the row's on a phone. */
+.pdpp-btn.rr-g-connect-app {
+  justify-self: start;
+  align-self: flex-start;
+  width: fit-content;
+}
+@media (max-width: 600px) {
+  .pdpp-btn.rr-g-connect-app {
+    justify-self: stretch;
+    align-self: stretch;
+    width: 100%;
+  }
+}
 .rr-g-second {
   margin: 0;
   font-size: var(--text-second);

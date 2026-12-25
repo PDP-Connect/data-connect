@@ -1024,6 +1024,9 @@ export function ConnectorPageView({
     <PendingRunCode connectionId={connectorInstanceId ?? connectionId} fallback={fallbackHeaderAction} runId={codeRunId} />
   </Suspense> : fallbackHeaderAction;
 
+  // A source that is fine says so first; what is early about it can wait a line.
+  const healthy = !installedFilesInvalid && HEALTHY_ROWS.has(sourceStatus.row);
+
   // Words that name a problem and no step lead to the sync that explains it.
   const lastSyncHref = sourceStatus.seeLastSync && !archived && lastRun?.run_id ? `/sync-history/${encodeURIComponent(lastRun.run_id)}` : null;
 
@@ -1035,7 +1038,7 @@ export function ConnectorPageView({
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}
         sourceHeading={{ under: header.account }}
-        intro={installedFilesInvalid ? undefined : earlyNotice}
+        intro={installedFilesInvalid || healthy ? undefined : earlyNotice}
         mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} tileSize="subject" />}
         state={
           <>
@@ -1046,6 +1049,7 @@ export function ConnectorPageView({
                 {sourceStatus.row === 8 && running ? <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} /> : null}
               </>
             ) : <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />}
+            {healthy && earlyNotice ? <p className="rr-g-page__intro">{earlyNotice}</p> : null}
             {headerAction || lastSyncHref || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{lastSyncHref ? <Link className={buttonClass({ tone: "outlined" })} href={lastSyncHref}>See the last sync</Link> : null}{headerAction}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
           </>
         }
@@ -1166,6 +1170,9 @@ export function ConnectorPageView({
     </RecordroomShellWithPalette>
   );
 }
+
+/** The status rows that report nothing wrong: synced, imported, up to date. */
+const HEALTHY_ROWS: ReadonlySet<number> = new Set([13, 18, 19, 20, 21]);
 
 function SourceManage({ neverConnected, children }: { neverConnected: boolean; children: ReactNode }) {
   return neverConnected ? children : <RowGroup label="Manage">{children}</RowGroup>;

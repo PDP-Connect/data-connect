@@ -2045,3 +2045,16 @@ test("a problem with no step of its own leads to the last sync, or starts one wh
   assert.equal(link(without.document), undefined);
   assert.deepEqual(without.manualStarts, ["Sync now"]);
 });
+
+test("a source that is fine says so before it says it is an early data source", async () => {
+  const base = buildRecoveryDemoModel(16, false);
+  const early = { ...base, manifest: { ...base.manifest, capabilities: { ...base.manifest.capabilities, public_listing: { tier: "preview" as const } } } } as typeof base;
+  const healthy = { ...early, connectionPrimaryAction: null, source: { ...early.source, owner_state: { evidence_as_of: null, owner_of_state: "owner", posture: "observed", resolver: "healthy" }, last_run: null, manual_start: { admitted: true }, rendered_verdict: { ...early.source.rendered_verdict!, required_actions: [], pill: { label: "Healthy", tone: "green", code: "healthy" } } } } as typeof base;
+  for (const [model, statusFirst] of [[healthy, true], [early, false]] as const) {
+    const { document } = await renderModelPage(model);
+    const status = document.querySelector('[data-testid="source-state-sentence"]')!;
+    const notice = [...document.querySelectorAll("p")].find((node) => /is an early data source/.test(node.textContent ?? ""));
+    assert.ok(notice, "the notice is shown");
+    assert.equal(Boolean(status.compareDocumentPosition(notice) & 4), statusFirst);
+  }
+});
