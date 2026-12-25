@@ -14,6 +14,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, sep } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -613,7 +614,11 @@ describe("reference stack staging contract", () => {
     expect(existsSync(muslPackage)).toBe(false)
   })
 
-  it("keeps only the current platform and architecture ONNX runtime files", () => {
+  it.each([
+    ["linux", "x64"],
+    ["darwin", "arm64"],
+    ["win32", "x64"],
+  ])("keeps only the ONNX runtime files of %s %s", (platform, arch) => {
     const root = fixtureRoot()
     const napiRoot = join(
       root,
@@ -627,19 +632,36 @@ describe("reference stack staging contract", () => {
       "linux/arm64/onnxruntime_binding.node",
       "darwin/arm64/onnxruntime_binding.node",
       "win32/x64/onnxruntime_binding.node",
+      "win32/arm64/onnxruntime_binding.node",
     ]) {
       const file = join(napiRoot, relativePath)
       mkdirSync(dirname(file), { recursive: true })
       writeFileSync(file, "fixture addon\n")
     }
 
-    pruneForeignPlatformPrebuilds(root, { platform: "linux", arch: "x64" })
+    pruneForeignPlatformPrebuilds(root, { platform, arch })
 
-    expect(readdirSync(join(napiRoot, "linux", "x64"))).toEqual([
+    expect(readdirSync(napiRoot)).toEqual([platform])
+    expect(readdirSync(join(napiRoot, platform))).toEqual([arch])
+    expect(readdirSync(join(napiRoot, platform, arch))).toEqual([
       "onnxruntime_binding.node",
     ])
-    expect(readdirSync(napiRoot)).toEqual(["linux"])
-    expect(readdirSync(join(napiRoot, "linux"))).toEqual(["x64"])
+  })
+
+  it("leaves out the browser build of the ONNX runtime, which the Node build of transformers never loads", () => {
+    const root = fixtureRoot()
+    const web = join(root, "node_modules", "onnxruntime-web", "dist")
+    mkdirSync(web, { recursive: true })
+    writeFileSync(join(web, "ort.min.js"), "fixture\n")
+
+    pruneForeignPlatformPrebuilds(root, { platform: "darwin", arch: "arm64" })
+
+    expect(existsSync(join(root, "node_modules", "onnxruntime-web"))).toBe(false)
+    // If a later version of transformers loads it in Node, this package must stay.
+    const require = createRequire(new URL("../reference-implementation/package.json", import.meta.url))
+    const dist = dirname(require.resolve("@huggingface/transformers"))
+    const loads = (file) => /(?:from|require\(|import\()\s*["']onnxruntime-web/u.test(readFileSync(join(dist, file), "utf8"))
+    expect(["transformers.node.cjs", "transformers.node.mjs", "transformers.web.js"].filter(loads)).toEqual(["transformers.web.js"])
   })
 
   it("does nothing when neither package ships a prebuilds directory", () => {
