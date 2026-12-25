@@ -1651,9 +1651,24 @@ test("newest records keeps a source’s undated records when the timed kinds hol
   assert.deepEqual(selectNewestRecords([], declarations, 12), []);
 });
 
-test("Browse records is available only when the source has records", async () => {
-  assert.doesNotMatch(visibleOutsideDetails(await renderDemo("status-22")), /Browse records/);
-  assert.match(visibleOutsideDetails(await renderDemo("status-20")), /Browse records/);
+test("the link to browse records is offered only when the source has records", async () => {
+  const browse = async (demo: string) => (await renderDemo(demo)).window.document.querySelectorAll('a[href^="/explore?connection="]:not([href*="stream="])').length;
+  assert.equal(await browse("status-22"), 0);
+  assert.equal(await browse("status-20"), 1);
+});
+
+// Both target pages take the source from the address and show it as a filter the person can remove.
+test("the links from a source to its records and its syncs keep the source, idle and while it syncs", async () => {
+  for (const { model, syncs } of [
+    { model: { ...buildRecoveryDemoModel(16), connectionId: "route/id", connectorInstanceId: "instance id" }, syncs: "/sync-history?connection_id=instance%20id" },
+    { model: { ...buildRecoveryDemoModel(11), connectionId: "route/id", connectorInstanceId: null }, syncs: "/sync-history?connection_id=route%2Fid" },
+  ]) {
+    const { document } = await renderModelPage(model);
+    const links = [...document.querySelectorAll("a")];
+    assert.deepEqual(links.filter((link) => /^All syncs of /.test(link.textContent ?? "")).map((link) => link.getAttribute("href")), [syncs]);
+    assert.deepEqual(links.filter((link) => /^Browse .+ records$/.test(link.textContent ?? "")).map((link) => link.getAttribute("href")), ["/explore?connection=route%2Fid"]);
+    assert.equal(links.some((link) => ["/sync-history", "/explore"].includes(link.getAttribute("href") ?? "")), false);
+  }
 });
 
 test("kept older kinds are disclosed only in the source’s technical details", async () => {
@@ -1903,14 +1918,14 @@ test("the source page says No records yet only when every count on the page is a
 });
 
 // Row 36: one place to open the history of syncs, whether or not a sync is running.
-test("Sync history appears once on the source page, running or not", async (t) => {
+test("the link to all syncs appears once on the source page, running or not", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   for (const demo of ["status-11", "status-17", "status-16"]) {
     const text = (await renderDemo(demo)).window.document.body.textContent ?? "";
-    assert.ok((text.match(/Sync history/g) ?? []).length <= 1, `${demo}: Sync history is said at most once`);
+    assert.ok((text.match(/All syncs of/g) ?? []).length <= 1, `${demo}: the link is there at most once`);
   }
-  assert.equal(((await renderDemo("status-11")).window.document.body.textContent?.match(/Sync history/g) ?? []).length, 1, "a running sync still lists the history");
-  assert.equal(((await renderDemo("status-16")).window.document.body.textContent?.match(/Sync history/g) ?? []).length, 1, "a source with past syncs offers the history once");
+  assert.equal(((await renderDemo("status-11")).window.document.body.textContent?.match(/All syncs of/g) ?? []).length, 1, "a running sync still lists the history");
+  assert.equal(((await renderDemo("status-16")).window.document.body.textContent?.match(/All syncs of/g) ?? []).length, 1, "a source with past syncs offers the history once");
 });
 
 test("the remove panel carries the source name and replaces its action row", async () => {
