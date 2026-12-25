@@ -41,7 +41,8 @@ install needs no step:
 | `claude-code` | `CLAUDE_CODE_HOME`, `CLAUDE_CODE_PROJECTS_DIR` |
 | `codex` | `CODEX_HOME` |
 
-Your own policy replaces that one whole. If you set one and use these connectors
+It stands in `PDPP_CONNECTOR_ENVIRONMENT_POLICY_DEFAULT`, which the server reads
+while `PDPP_CONNECTOR_ENVIRONMENT_POLICY` is blank. Your own policy replaces it whole. If you set one and use these connectors
 in Docker, add a binding for each variable in the table. Do the same if you run
 the server without Docker and set one of these variables, or `CODEX_SESSIONS_DIR`
 or `CODEX_STATE_DB`, yourself.

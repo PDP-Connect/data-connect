@@ -101,6 +101,7 @@ import {
 import { REFERENCE_COLLECTION_PROFILE_SUPPORT } from "../runtime/collection-profile-support.ts";
 import {
   type ConnectorEnvironmentPolicy,
+  connectorEnvironmentPolicyFromEnv,
   parseConnectorEnvironmentPolicy,
 } from "../runtime/connector-child-environment.ts";
 import {
@@ -3368,6 +3369,8 @@ function providerIdentityGroupDescriptorFromManifests(
 ): ProviderIdentityGroupDescriptor {
   const fieldsByLogicalKey = new Map<string, ProviderIdentityGroupDescriptor["fields"][number]>();
   let providerIdentityLabel: string | null = null;
+  // What a reader sees: two names that differ only in capitals, spaces or invisible characters look the same.
+  const seen = (name: string) => name.normalize("NFKC").toLowerCase().replace(/[\s\p{Default_Ignorable_Code_Point}\p{C}]/gu, "");
   const names = manifests.map((manifest) => {
     const { display_name: displayName } = manifest as { display_name?: unknown };
     const key = canonicalConnectorKeyFromManifest(manifest) ?? "";
@@ -3389,9 +3392,9 @@ function providerIdentityGroupDescriptorFromManifests(
     }
   }
   return {
-    // A connector chooses its own name, so two that share one are told apart by their keys.
+    // A connector chooses its own name, so two that look the same are told apart by their keys.
     connectors: names
-      .map(({ key, name }) => (names.filter((other) => other.name === name).length > 1 ? `${name} (${key})` : name))
+      .map(({ key, name }) => (names.filter((other) => seen(other.name) === seen(name)).length > 1 ? `${name} (${key})` : name))
       .sort(),
     fields: Array.from(fieldsByLogicalKey.values()),
     identityGroup,
@@ -4126,10 +4129,7 @@ export function resolveConnectorEnvironmentPolicy(
   if (process.env.NODE_TEST_CONTEXT && process.env.PDPP_CONNECTOR_ENVIRONMENT_POLICY === undefined) {
     return parseConnectorEnvironmentPolicy(undefined);
   }
-  return parseConnectorEnvironmentPolicy(
-    process.env.PDPP_CONNECTOR_ENVIRONMENT_POLICY,
-    "PDPP_CONNECTOR_ENVIRONMENT_POLICY"
-  );
+  return connectorEnvironmentPolicyFromEnv(process.env);
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.

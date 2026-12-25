@@ -39,7 +39,7 @@ const GROUP = "acme-shared-app";
 const NAMES = ["ACME_CLIENT_ID", "ACME_CLIENT_SECRET", "ACME_REFRESH_TOKEN", "ACME_ACCESS_TOKEN"];
 const DETAILS = { client_id: "saved-id", client_secret: "saved-secret" };
 
-function manifest(changes: { fields?: string[]; key?: string; tokenUrl?: string; version?: string } = {}): Record<string, unknown> {
+function manifest(changes: { fields?: string[]; key?: string; name?: string; tokenUrl?: string; version?: string } = {}): Record<string, unknown> {
   const key = changes.key ?? KEY;
   return withFixtureSourceDeclaration(
     {
@@ -62,7 +62,7 @@ function manifest(changes: { fields?: string[]; key?: string; tokenUrl?: string;
       },
       connector_id: key,
       connector_key: key,
-      display_name: "Acme",
+      display_name: changes.name ?? "Acme",
       manifest_uri: `https://sources.example/${key}`,
       protocol_version: "0.1.0",
       runtime_requirements: { bindings: { network: { required: true } } },
@@ -249,7 +249,8 @@ test("a new version that signs in at another address does not get the saved app 
 
 test("another connector that shares the app gets its details only once the owner has signed in with that source", async () => {
   await withConnectedSource(manifest(), async (source) => {
-    const other = manifest({ key: "acme-other" });
+    // Looks the same on the page: other capitals, one more space and a character that nobody sees.
+    const other = manifest({ key: "acme-other", name: "ac \u200bME" });
     await reinstallReleasesForServer([manifest(), other]);
     const registered = await fetch(`${source.asUrl}/connectors`, {
       body: JSON.stringify(other),
@@ -260,7 +261,7 @@ test("another connector that shares the app gets its details only once the owner
     const shown = (await (await fetch(`${source.asUrl}/_ref/provider-app-config?identity_group=${GROUP}`)).json()) as {
       connectors: string[];
     };
-    assert.deepEqual(shown.connectors, ["Acme (acme-other)", "Acme (acme-renewal)"], "the owner sees who uses the app");
+    assert.deepEqual(shown.connectors, ["Acme (acme-renewal)", "ac \u200bME (acme-other)"], "the owner sees who uses the app");
 
     // Installed, and with a connection that nobody signed in with: the program gets nothing.
     const at = new Date().toISOString();

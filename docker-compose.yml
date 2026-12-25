@@ -51,15 +51,18 @@ services:
       RS_PORT: "7663"
       PDPP_REFERENCE_MODE: composed
       PDPP_REFERENCE_ORIGIN: ${PDPP_REFERENCE_ORIGIN:-http://localhost:3002}
-      # Which connector may read which variable below. An owner's own policy
-      # replaces this one whole: see docs/operator/connector-environment-policy.md.
-      PDPP_CONNECTOR_ENVIRONMENT_POLICY: >-
-        ${PDPP_CONNECTOR_ENVIRONMENT_POLICY:-{"bindings": [
+      PDPP_CONNECTOR_ENVIRONMENT_POLICY: ${PDPP_CONNECTOR_ENVIRONMENT_POLICY:-}
+      # Which connector may read which variable below, while the policy above is
+      # blank. An owner's own policy replaces this one whole: see
+      # docs/operator/connector-environment-policy.md. It is plain text, because
+      # older Docker Compose releases (2.23) cannot read braces in a variable's default.
+      PDPP_CONNECTOR_ENVIRONMENT_POLICY_DEFAULT: >-
+        {"bindings": [
         {"connector_id": "slack", "logical_key": "SLACKDUMP_BIN", "source": {"kind": "process_env", "key": "SLACKDUMP_BIN"}, "target_key": "SLACKDUMP_BIN"},
         {"connector_id": "claude-code", "logical_key": "CLAUDE_CODE_HOME", "source": {"kind": "process_env", "key": "CLAUDE_CODE_HOME"}, "target_key": "CLAUDE_CODE_HOME"},
         {"connector_id": "claude-code", "logical_key": "CLAUDE_CODE_PROJECTS_DIR", "source": {"kind": "process_env", "key": "CLAUDE_CODE_PROJECTS_DIR"}, "target_key": "CLAUDE_CODE_PROJECTS_DIR"},
         {"connector_id": "codex", "logical_key": "CODEX_HOME", "source": {"kind": "process_env", "key": "CODEX_HOME"}, "target_key": "CODEX_HOME"}
-        ]}}
+        ]}
       PDPP_TRUSTED_HOSTS: ${PDPP_TRUSTED_HOSTS:-}
       AS_PUBLIC_URL: ${AS_PUBLIC_URL:-}
       RS_PUBLIC_URL: ${RS_PUBLIC_URL:-}

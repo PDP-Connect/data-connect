@@ -300,6 +300,16 @@ export function parseConnectorEnvironmentPolicy(
   };
 }
 
+/**
+ * The operator's policy, or, while that is blank, the one the installation came with (docker-compose.yml). The
+ * operator's own replaces the other whole.
+ */
+export function connectorEnvironmentPolicyFromEnv(env: NodeJS.ProcessEnv): ConnectorEnvironmentPolicy {
+  const own = "PDPP_CONNECTOR_ENVIRONMENT_POLICY";
+  const name = env[own]?.trim() ? own : `${own}_DEFAULT`;
+  return parseConnectorEnvironmentPolicy(env[name], name);
+}
+
 function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
