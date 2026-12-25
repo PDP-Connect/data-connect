@@ -11,6 +11,7 @@ import { listConnectorManifests, listOwnerConnectorTemplates } from "../../../li
 import { loadServiceContext } from "../../../sources/add/service-context.ts";
 import { finishHeldSignIn } from "./finish-held-sign-in.ts";
 import { supportsProviderAuth } from "./provider-auth-support.ts";
+import { ClaimFromApp } from "./claim/claim-from-app.tsx";
 import { RefreshOnReturn } from "./return-refresh.tsx";
 
 import { flowPreview, flowPreviewState } from "../../flow-preview.ts";
@@ -62,6 +63,7 @@ export default async function ProviderAuthPage({
   return (
     <RecordroomShellWithPalette>
       <RefreshOnReturn />
+      <ClaimFromApp connectorId={connectorId} />
       <ProviderAuthBody connectorId={connectorId} connectorIcon={connectorIcon} displayName={displayName} error={query.error} accounts={context.accounts} definition={context.definition} tier={context.tier} kinds={findManifestForConnectorId(manifests, connectorId)?.streams?.map((stream) => stream.name) ?? []} />
     </RecordroomShellWithPalette>
   );

@@ -17,13 +17,15 @@ export type HeldSignInOutcome =
 export async function finishHeldSignIn(
   connectorId: string,
   deps: {
-    claim: (connectorId: string) => Promise<ProviderAuthClaimResponse>;
+    claim: (connectorId: string, secret?: string) => Promise<ProviderAuthClaimResponse>;
     /** Lets a sign-in redirect and the like out as what they are, not as a failed claim. */
     rethrowControlFlow: (err: unknown) => void;
-  }
+  },
+  /** The one-time secret the desktop app was handed by its deep link; a return held for the app needs it. */
+  secret?: string
 ): Promise<HeldSignInOutcome> {
   try {
-    const answer = await deps.claim(connectorId);
+    const answer = await deps.claim(connectorId, secret);
     if (answer.claimed === false) {
       return answer.blocked && answer.message
         ? { kind: "failed", message: answer.message }
