@@ -1,0 +1,798 @@
+{
+  "version": 1,
+  "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
+  "statements": {
+    "4.11-7": {
+      "requirementIds": [
+        "4.11-7"
+      ],
+      "statement": "DataConnect keeps no separate list of these records. It works them out from the change history of the linked records. When a sync session opens, the server notes the newest version of each stream that links can point into (reference-implementation/server/records.ts:8195-8207). The next session finds every linked record that became readable or unreadable since that version, also one deleted and restored in between (reference-implementation/server/change-links.ts:150-168), and returns each record that exists, that the app may read and that links to it in a field the app may read. When that history has been removed, or more than 50,000 linked records changed, or more than 50,000 records link to them, the answer is 410 `cursor_expired` (reference-implementation/server/records.ts:8259; reference-implementation/server/change-links.ts:127-149). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "4.11-7",
+          "line": 601,
+          "text": "The RS MUST record each referring record that the session serves with a reference redacted for this reason."
+        }
+      ]
+    },
+    "5.10-7": {
+      "requirementIds": [
+        "5.10-7"
+      ],
+      "statement": "The approval page is built as text on the server, and values from a declaration are put into it through one escape function that replaces `&`, `<`, `>` and both quote characters (reference-implementation/server/hosted-ui.ts:102-110). The console shows them as React text, never as raw HTML. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "5.10-7",
+          "line": 946,
+          "text": "An authorization server MUST render declaration display values safely for the output context, by context-appropriate escaping, by sanitization, or by any construction that guarantees the value cannot be interpreted as markup, script, or a control sequence in that context."
+        }
+      ]
+    },
+    "5.3-7": {
+      "requirementIds": [
+        "5.3-7"
+      ],
+      "statement": "A time_range on a stream without a consent_time_field fails with 'does not support time_range' (reference-implementation/server/core-source-authorization.ts:307-316). Field selection on a stream whose selection does not support fields fails, while fields ['*'] resolves to all declared properties without that check (reference-implementation/server/core-source-authorization.ts:225-237). Resource selection on a stream whose selection does not support resources likewise fails (reference-implementation/server/core-source-authorization.ts:249-257). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "5.3-7",
+          "line": 792,
+          "text": "The AS MUST reject grants that request `time_range` on a stream without a `consent_time_field`, or that request an unsupported selection parameter."
+        }
+      ]
+    },
+    "5.6-8": {
+      "requirementIds": [
+        "5.6-8"
+      ],
+      "statement": "The date-limit wording shows only the exact bounds and what they are counted by, with no relative history label such as 'last 90 days' (reference-implementation/vendor/display/src/identity/approval-words.ts:971-983). The '90 days' label in the same module is an access-duration choice, not a label for a stream's history bounds (reference-implementation/vendor/display/src/identity/approval-words.ts:501-507). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "5.6-8",
+          "line": 881,
+          "text": "The AS MAY show a relative label, such as \"last 90 days\", only if the AS has verified that the label is true for that stream's exact bounds."
+        }
+      ]
+    },
+    "6.11-14": {
+      "requirementIds": [
+        "6.11-14"
+      ],
+      "statement": "When a selection names a time_range, resolution rejects the request if the stream declares no consent_time_field (reference-implementation/server/core-source-authorization.ts:307-317). A wildcard time_range is expanded onto every declared stream and validated per stream, so one stream without that field rejects the whole request rather than being silently broadened (reference-implementation/server/core-source-authorization.ts:427-454). The rejection carries code source.authorization_details_invalid (reference-implementation/server/core-source-authorization.ts:110-149), which the PAR route maps to invalid_authorization_details (reference-implementation/server/routes/as-par.ts:115-118). The test 'wildcard time_range rejects, naming a stream without consent_time_field' checks this rejection (reference-implementation/test/core-wildcard-selection-constraints.test.ts:165-185). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "6.11-14",
+          "line": 1200,
+          "text": "The authorization server MUST reject selection requests that specify `time_range` on a stream without that field."
+        }
+      ]
+    },
+    "6.11-17": {
+      "requirementIds": [
+        "6.11-17"
+      ],
+      "statement": "A time range with neither start nor end is refused: the request schema asks for `since`, `until` or both. A bound of the wrong type, or a start that is not before the end, is refused as well (reference-implementation/server/core-source-authorization.ts:276-306, reference-implementation/server/core-source-authorization.ts:307-322). The test 'a time_range with no bound is refused, one bound is enough' checks it (reference-implementation/test/core-time-range-date-field.test.ts:141). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "6.11-17",
+          "line": 1202,
+          "text": "The AS MUST reject a `time_range` with no bound, a bound of the wrong type, a bound that is not valid under [Time constraint semantics](#time-constraint-semantics), or a `since` that is not before `until`."
+        }
+      ]
+    },
+    "6.11-6": {
+      "requirementIds": [
+        "6.11-6"
+      ],
+      "statement": "Before the final review the server takes the fields that the retained declaration requires and freezes them with the stream (reference-implementation/server/core-source-authorization.ts:782-803; reference-implementation/server/auth.ts:5415-5429). They are part of the stream's fields; a stream whose fields miss one is refused. The technical details list them as \"Always included fields\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2551). The same function writes them into the grant. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "6.11-6",
+          "line": 1192,
+          "text": "The AS MUST resolve each retained stream's schema-required field set from the retained declaration snapshot before final owner review."
+        }
+      ]
+    },
+    "6.12-23": {
+      "requirementIds": [
+        "6.12-23"
+      ],
+      "statement": "For a pushed request in the standard form the server checks the app's own authentication and registration, keeps the request, and answers with only `request_uri` and `expires_in` (reference-implementation/server/routes/as-par.ts:127-188). The endpoint also takes an older form of its own, whose answer adds the address of the review page (reference-implementation/operations/as-par-create/index.ts:64-68). Neither form approves anything: every step of the review runs behind the owner's own sign-in check, whatever the app proved about itself (reference-implementation/server/routes/as-consent.ts:904). A request that the server cannot meet for a reason only the owner may know gets the same kind of answer (reference-implementation/server/auth.ts:8835-8837). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "6.12-23",
+          "line": 1232,
+          "text": "Client authentication at a pushed authorization endpoint MUST NOT substitute for owner authentication."
+        }
+      ]
+    },
+    "6.12-32": {
+      "requirementIds": [
+        "6.12-32"
+      ],
+      "statement": "The accounts that fit a request are looked up only with the ID of the person who reviews it: for one source during the review (reference-implementation/server/auth.ts:10891-10901), for several sources for each one (reference-implementation/server/auth.ts:10103-10110). A request that cannot be met for a reason only the owner may know is shown to the owner as such (reference-implementation/server/routes/as-consent.ts:985-1001). When the owner then declines a request for data that came through the app's sign-in link, the app gets `access_denied` and \"The owner denied the request\", with its own `state` value if it sent one, but no account and no reason (reference-implementation/server/routes/as-consent.ts:1387). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "6.12-32",
+          "line": 1238,
+          "text": "The AS MUST apply this boundary before it resolves owner-specific source or instance eligibility for final owner review (Section 7)."
+        }
+      ]
+    },
+    "6.R1202-1": {
+      "requirementIds": [
+        "6.R1202-1"
+      ],
+      "statement": "Each bound is held to the format declared for the stream's consent_time_field, and a missing or non-date/date-time field format fails closed (reference-implementation/server/core-source-authorization.ts:276-304). A date field accepts only a full-date and a date-time field only an RFC 3339 date-time with a zone, each naming a real calendar day (reference-implementation/server/record-filters.ts:330-345). Accepted bounds are stored exactly as sent, with no conversion or rounding of the wire spelling (reference-implementation/server/core-source-authorization.ts:322-328). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "6.R1202-1",
+          "line": 1202,
+          "text": "Time range bounds: Each bound MUST have the type of the stream's `consent_time_field`: a `full-date` for a `date` field, and a `date-time` for a `date-time` field."
+        }
+      ]
+    },
+    "7-1398-5": {
+      "requirementIds": [
+        "7-1398-5"
+      ],
+      "statement": "An instance handle is an HMAC over the kind, issuer, client sector, subject id, and stored instance id, with no source or stream in the input, so one instance keeps one handle in every stream of its source and different stored instances get different handles across sources (reference-implementation/server/pairwise-identity.ts:706-735). The sector defaults to the individual client, as oauth-client:<clientId>, and is shared only for a verified OIDC sector host (reference-implementation/server/pairwise-as-context.ts:296-306). Lookup and storage are keyed by issuer, sector, kind, subject, and internal instance id in both PostgreSQL and SQLite, so the same scoped handle is returned rather than a new one minted (reference-implementation/server/pairwise-identity.ts:849-873) (reference-implementation/server/pairwise-identity.ts:933-948). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "7-1398-5",
+          "line": 1398,
+          "text": "A handle is scoped to issuer, subject, and client, is unique across sources, names the same instance in every stream of its source, and is pairwise (see [Pairwise identifiers](#pairwise-identifiers))."
+        }
+      ]
+    },
+    "7.2-14": {
+      "requirementIds": [
+        "7.2-14"
+      ],
+      "statement": "The approval record is saved with its revision and digest (reference-implementation/server/auth.ts:5672-5706). The evidence kept after approval repeats the commitments word for word, with the name the app gave or, without a name, its ID (reference-implementation/server/grant-consent-evidence.ts:60-69). It also keeps each shown text with its ID, language and exact words (reference-implementation/server/grant-consent-evidence.ts:95). When the app made no commitments, there are none to keep. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "7.2-14",
+          "line": 1411,
+          "text": "Retained consent evidence MUST preserve these bindings."
+        }
+      ]
+    },
+    "7.23-15": {
+      "requirementIds": [
+        "7.23-15"
+      ],
+      "statement": "DataConnect declares that its mechanism detects no restore path (reference-implementation/server/access-history-durability.ts:9). It keeps no loss-detection evidence, so there is none to advance before it acknowledges an ending. The ending itself is saved in the server's database before the answer is sent. After a restore of an older backup the server does not notice the loss, and its durability text tells the owner so. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "7.23-15",
+          "line": 1823,
+          "text": "Before acknowledging a terminal event, the AS MUST durably advance whatever evidence its mechanism uses."
+        }
+      ]
+    },
+    "8.14-3": {
+      "requirementIds": [
+        "8.14-3"
+      ],
+      "statement": "An owner's delete marks the record as deleted, adds a delete entry to the change history and removes the content in one transaction (reference-implementation/server/records.ts:6782-6874; reference-implementation/server/records.ts:6724-6740). The content goes from the stored record, from every earlier version, from the server's copies of refused data, from the search vectors, and from files that no other record uses (reference-implementation/server/stores/record-erasure-store.ts:135-250). The word search removes the record shortly after. What stays is the record's ID, its version numbers and times, the deleted mark, and the date fields that a permission still in force uses to limit the data (reference-implementation/server/record-erasure.ts:4-13). From then on no read returns the record, and a sync reports it as deleted. If the connector collects the same item again, it stays deleted (reference-implementation/server/records.ts:2663-2665; reference-implementation/server/postgres-records.ts:2469). Only removing the whole data source forgets that. A delete that comes from the source, not from the owner, removes no content. Backups that the operator made are not changed. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "8.14-3",
+          "line": 2345,
+          "text": "Permanently removes a record from the stream."
+        }
+      ]
+    },
+    "8.17-9": {
+      "requirementIds": [
+        "8.17-9"
+      ],
+      "statement": "A request without `PDPP-Version`, or with exactly 0.1, is answered under 0.1. Any other value selects nothing (reference-implementation/server/index.ts:2885-2909). Once the token has been checked, the request is refused with 400: `unsupported_version` for another valid name and `invalid_request` for a value that is not one name (reference-implementation/server/index.ts:2913-2919). The server does not try the request again under another version. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "8.17-9",
+          "line": 2482,
+          "text": "It MUST NOT substitute another identifier or retry the operation internally under another contract."
+        }
+      ]
+    },
+    "8.3-11": {
+      "requirementIds": [
+        "8.3-11"
+      ],
+      "statement": "At issuance the AS freezes each stream's schema-required set from the retained declaration into the issued stream grant, including an empty set (reference-implementation/server/core-source-authorization.ts:776-802). Introspection returns that grant's streams inside authorization_details (reference-implementation/server/source-introspection-context.ts:226-250), and the resource side rebuilds its grant from that detail's streams (reference-implementation/server/source-introspection-context.ts:105-124). Client projection adds only the grant's frozen required_fields and never derives them from the current declaration (reference-implementation/operations/read-projection.ts:17-42). The test 'introspection hands the resource server the same required_fields the client was issued' checks the introspection value (reference-implementation/test/grant-required-fields.test.ts:46-60). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "8.3-11",
+          "line": 2008,
+          "text": "A co-located RS MUST obtain the same set through its local equivalent."
+        }
+      ]
+    },
+    "AS-11a": {
+      "requirementIds": [
+        "AS-11a"
+      ],
+      "statement": "Stream, field and view names, and the form of record IDs, are checked against the retained declaration before a grant is made (reference-implementation/server/core-source-authorization.ts:207-236; reference-implementation/server/core-source-authorization.ts:245-267; reference-implementation/server/core-source-authorization.ts:414). A selection that fails gives no grant. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "AS-11a",
+          "line": 2524,
+          "text": "Validates stream/field/view/resource-id shape at grant issuance."
+        }
+      ]
+    },
+    "AS-11c": {
+      "requirementIds": [
+        "AS-11c"
+      ],
+      "statement": "For a stream with a compound key, each entry of `resources` must be the exact minified JSON array of non-empty strings with the declared number of parts (reference-implementation/server/record-key.ts:9-21). For a simple key the entry is taken as it is. No entry is percent-decoded (reference-implementation/server/core-source-authorization.ts:245-267). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "AS-11c",
+          "line": 2524,
+          "text": "Rejects `resources` entries that are not canonical under Section 4 and does not percent-decode JSON `resources` values."
+        }
+      ]
+    },
+    "AS-27b": {
+      "requirementIds": [
+        "AS-27b"
+      ],
+      "statement": "The schema requires `time_range` to carry `since`, `until`, or both, each a date or date-time (reference-implementation/openapi/reference-full.openapi.json:2266-2313). Resolution holds each bound to the consent field's format, refuses an unreal value of that type, and never converts it (reference-implementation/server/core-source-authorization.ts:276-305). A `since` not before `until` is refused in validation and resolution (reference-implementation/server/core-source-authorization.ts:307-328). These failures carry `source.authorization_details_invalid`, returned as `invalid_authorization_details` (reference-implementation/server/routes/as-par.ts:116-118). The test `a bound that is not a real full-date, or not a zoned date-time, is refused when the grant is made` checks invalid bounds (reference-implementation/test/core-time-range-date-field.test.ts:150-175). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "AS-27b",
+          "line": 2543,
+          "text": "Rejects a `time_range` with no bound, a bound whose type does not match the field's format, an invalid bound, or a `since` not before `until`; the OAuth/RAR binding returns `invalid_authorization_details`."
+        }
+      ]
+    },
+    "AS-29a": {
+      "requirementIds": [
+        "AS-29a"
+      ],
+      "statement": "The server gives each app its own sector, made from its client ID, and records no other kind for an app (reference-implementation/server/pairwise-as-context.ts:212-223). A handle is an HMAC-SHA256 value over the server's address, the sector and the internal ID, so the same person or account has a different handle for each app (reference-implementation/server/pairwise-identity.ts:706-735). The grant that an app sees has these handles as `subject.id`, `grantors[].id` and instance IDs (reference-implementation/server/pairwise-identity.ts:1181-1226). DataConnect issues no ID Token. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "AS-29a",
+          "line": 2545,
+          "text": "Gives each client pairwise identifiers: `subject.id`, `grantors[].id`, instance handles, and any ID Token `sub` differ between clients for the same subject, grantor, or instance."
+        }
+      ]
+    },
+    "AS-2c": {
+      "requirementIds": [
+        "AS-2c"
+      ],
+      "statement": "The selection is compared with the source's retained declaration while the request is taken in (reference-implementation/server/auth.ts:9055-9056). When it has a valid form but does not fit that declaration, the request is kept and the app gets the same kind of reply as for a request that fits; the owner sees the problem on the review page (reference-implementation/server/auth.ts:8835-8837; reference-implementation/server/routes/as-consent.ts:985-1001). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "AS-2c",
+          "line": 2515,
+          "text": "Treats an otherwise valid selection that is infeasible under privately accepted capabilities as owner-dependent eligibility, only within authenticated review."
+        }
+      ]
+    },
+    "AS-30e": {
+      "requirementIds": [
+        "AS-30e"
+      ],
+      "statement": "A `minimum` that is empty, has other members, names a field twice or with a wildcard, or has a date range without a valid start before a valid end is refused (reference-implementation/server/core-source-authorization.ts:331-355). The app gets `invalid_authorization_details` (reference-implementation/server/routes/as-authorize.ts:200-202). When the owner approves and a minimum is not met, an optional stream is left out; for a required stream, or when no stream is left, the app gets `access_denied` (reference-implementation/server/auth.ts:3161-3185). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "AS-30e",
+          "line": 2546,
+          "text": "Reports an unmet minimum on a required stream as `access_denied` and a malformed `minimum` as `invalid_authorization_details`."
+        }
+      ]
+    },
+    "RS-2a": {
+      "requirementIds": [
+        "RS-2a"
+      ],
+      "statement": "Each app read uses only the grant's own entry for the stream. A stream outside the grant is refused; the instances, records, dates and sort field come from that entry (reference-implementation/server/records.ts:9427-9445); fields outside it are refused (reference-implementation/server/routes/rs-read.ts:245-254); records and dates are applied to the records before they are returned (reference-implementation/server/record-filters.ts:669). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "RS-2a",
+          "line": 2580,
+          "text": "Enforces grant constraints on every client request: stream membership, explicit instance handles, frozen `time_constraint`, `fields` allowlist, `required_fields`, frozen `sort_field`, and `resources` filter."
+        }
+      ]
+    },
+    "S10-revocation-17": {
+      "requirementIds": [
+        "S10-revocation-17"
+      ],
+      "statement": "A keep or delete answer is passed to the same operation that ends the grant (reference-implementation/server/routes/as-grant-revoke.ts:211-213; reference-implementation/operations/as-grant-revoke/index.ts:59-69) and is saved in the same transaction, not after it (reference-implementation/server/auth.ts:17022-17043). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "S10-revocation-17",
+          "line": 2783,
+          "text": "The AS MUST record a conveyed disposition before, or atomically with, the refresh-family revocation that carries it."
+        }
+      ]
+    },
+    "S10-token-security-5": {
+      "requirementIds": [
+        "S10-token-security-5"
+      ],
+      "statement": "The age of a token check is counted from the moment the question was sent. An answer that arrives after its lifetime has ended is not used: the server asks once more, and if that answer is also too late the token counts as inactive (reference-implementation/server/request-introspection-scope.ts:76-90). An answer is shared only between the steps of one assistant request. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "S10-token-security-5",
+          "line": 2732,
+          "text": "The RS MUST NOT use a result after that lifetime ends, cached or not."
+        }
+      ]
+    },
+    "5.6-11#cac01fb86d4d5538616e029904635e01633cabf81cc14594b767ed6d6c933f37": {
+      "requirementIds": [
+        "5.6-11"
+      ],
+      "statement": "The same final-review date line names a fixed start, “From <date> (included) onward, with new records as they arrive.”, and contains no rolling or relative-window label (reference-implementation/vendor/display/src/identity/approval-words.ts:965-983). That wording is what the single-source reviewed page renders in its read section (reference-implementation/server/routes/as-consent-ui-helpers.ts:3558-3566). The several-source reviewed page renders the same shared type rows per source (reference-implementation/server/routes/as-consent-ui-helpers.ts:3205-3218). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "5.6-11",
+          "line": 883,
+          "text": "It MUST NOT be described as a rolling window."
+        }
+      ],
+      "readings": [
+        "cac01fb86d4d5538616e029904635e01633cabf81cc14594b767ed6d6c933f37"
+      ],
+      "text": "From Apr 1, 2026 (included) onward, with new records as they arrive. Counted by Statement day: The statement's posted day. Records without a date are not included. Some of these records can contain data from outside these dates. The app can see when a record leaves these dates because its own date changed."
+    },
+    "6.16-17#a53e42fa2dbcc5f555c44309c5f5381b651c8b25a0e1eccb95d48665e390bbf3": {
+      "requirementIds": [
+        "6.16-17"
+      ],
+      "statement": "Final review calls it an agreed duty, not prevention: “This is a rule it agrees to; DataConnect cannot prevent it.” (reference-implementation/vendor/display/src/identity/approval-words.ts:741-742). It renders outside the fold on narrowable and reviewed single-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784; reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) and selectable and reviewed several-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357; reference-implementation/server/routes/as-consent-ui-helpers.ts:3217), via summary.slice(1) (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "6.16-17",
+          "line": 1284,
+          "text": "The AS MUST NOT describe this client duty as technical prevention of onward disclosure."
+        }
+      ],
+      "readings": [
+        "a53e42fa2dbcc5f555c44309c5f5381b651c8b25a0e1eccb95d48665e390bbf3"
+      ],
+      "text": "Removing access stops new reads.\nDataConnect cannot enforce this promise.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely."
+    },
+    "6.R1069-2#28767274d1703d3e604a2072f8a9bda874212531f5bab842f4a4263ffe779dd2": {
+      "requirementIds": [
+        "6.R1069-2"
+      ],
+      "statement": "Purpose code and description, preset, minimum and retention have their own heading, \"The app declares\" (reference-implementation/server/routes/as-consent-ui-helpers.ts:2601-2626). The app's free-text commitments stand in a separate block, \"What this app says it will do\", under \"The app says\", which ends \"These are the app's own claims, not enforced by your server.\" What the server enforces is under \"Your server enforces\". The review of one source and of several use the same blocks. The test 'the technical details of a final approval keep the app's own words apart from what the server enforces' checks it (reference-implementation/test/approval-review-artifact-rendering.test.ts:1431). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "6.R1069-2",
+          "line": 1069,
+          "text": "It MUST NOT flatten these categories into a single undifferentiated consent surface."
+        }
+      ],
+      "readings": [
+        "28767274d1703d3e604a2072f8a9bda874212531f5bab842f4a4263ffe779dd2"
+      ],
+      "text": "data: What it can read Allow all of this, or don’t allow it. C Conformance selection fixture · firstConformance selection fixture fixture_items Fields: Title, Id. Each record also shows its ID, its type and which data source it came from, even when you hide fields."
+    },
+    "6.R1286-1#29d47dd7ef4f07dd7a7f81cde42d61df157ab2ef3f8949c718529cacc0102600": {
+      "requirementIds": [
+        "6.R1286-1"
+      ],
+      "statement": "Final review states “This app may keep what it has already read.” plus retention/no-limit wording (reference-implementation/vendor/display/src/identity/approval-words.ts:720-721; reference-implementation/vendor/display/src/identity/approval-words.ts:905-913). Its collapsed fold “What happens to data it has read” lists post-access use, deletion/delivery limits, outage, erasure scope/exceptions, stated limits and app-side deletion (reference-implementation/vendor/display/src/identity/approval-words.ts:746-760; reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). It appears on narrowable/reviewed single-source and selectable/reviewed several-source pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784; reference-implementation/server/routes/as-consent-ui-helpers.ts:3565; reference-implementation/server/routes/as-consent-ui-helpers.ts:3357; reference-implementation/server/routes/as-consent-ui-helpers.ts:3217). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "6.R1286-1",
+          "line": 1286,
+          "text": "Final owner review MUST also show what happens to held data after the grant ends, as [Held data after a grant ends](#held-data) defines:"
+        }
+      ],
+      "readings": [
+        "29d47dd7ef4f07dd7a7f81cde42d61df157ab2ef3f8949c718529cacc0102600"
+      ],
+      "text": "These are the parts of the page that the kit names. The page can have other parts.\n\nReview 1 of 2:\nThis app promises to delete its copy after 30 days.\nThis app may keep using data it received for the approved purpose after access ends.\nYou can ask it to delete that data at any time.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nDataConnect cannot enforce this promise.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion.\n\nReview 2 of 2:\nThis app states no limit for keeping your data.\nIt may keep the data until it receives a deletion request.\nThis app may keep using data it received for the approved purpose after access ends.\nYou can ask it to delete that data at any time.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion."
+    },
+    "6.R1288-1#27c4dd803540c4b1651cd270893b9605adc79d0fe790e7985bc7b9bb9774d22e": {
+      "requirementIds": [
+        "6.R1288-1"
+      ],
+      "statement": "The final review says, in its held-data details, \"<app> may keep using data it received for the approved purpose after access ends. You can ask it to delete that data at any time.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:745-746). The wording is for ordinary grants, which this server issues without processing permission (reference-implementation/vendor/display/src/identity/approval-words.ts:735-736). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "6.R1288-1",
+          "line": 1288,
+          "text": "for a grant without a processing permission, that the client may keep using the data it received for the approved purpose, unless the owner asks for deletion;"
+        }
+      ],
+      "readings": [
+        "27c4dd803540c4b1651cd270893b9605adc79d0fe790e7985bc7b9bb9774d22e"
+      ],
+      "text": "These are the parts of the page that the kit names. The page can have other parts.\n\nReview 1 of 2:\nThis app may keep using data it received for the approved purpose after access ends.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nThis app promises to delete its copy after 30 days.\nDataConnect cannot enforce this promise.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nYou can ask it to delete that data at any time.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion.\n\nReview 2 of 2:\nThis app may keep using data it received for the approved purpose after access ends.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nThis app states no limit for keeping your data.\nIt may keep the data until it receives a deletion request.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nYou can ask it to delete that data at any time.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion."
+    },
+    "6.R1291-1#867987e0ad4ce19b5300f4f077f7eae79eb2d43afc62b034ca95d0400dcf7375": {
+      "requirementIds": [
+        "6.R1291-1"
+      ],
+      "statement": "The final review held-data details say \"<app> may keep using data it received for the approved purpose after access ends. You can ask it to delete that data at any time.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:745-746). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "6.R1291-1",
+          "line": 1291,
+          "text": "that the owner can ask for deletion at any time while the client may hold the data;"
+        }
+      ],
+      "readings": [
+        "867987e0ad4ce19b5300f4f077f7eae79eb2d43afc62b034ca95d0400dcf7375"
+      ],
+      "text": "These are the parts of the page that the kit names. The page can have other parts.\n\nReview 1 of 2:\nYou can ask it to delete that data at any time.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nThis app promises to delete its copy after 30 days.\nDataConnect cannot enforce this promise.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nThis app may keep using data it received for the approved purpose after access ends.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion.\n\nReview 2 of 2:\nYou can ask it to delete that data at any time.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nThis app states no limit for keeping your data.\nIt may keep the data until it receives a deletion request.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nThis app may keep using data it received for the approved purpose after access ends.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion."
+    },
+    "6.R1292-1#34c2ead2a0bfa08d74e935d65f02c6c6ce3634f8f503e6b54e571112916cff8b": {
+      "requirementIds": [
+        "6.R1292-1"
+      ],
+      "statement": "The final review held-data details say \"<app> learns of a deletion request made here only when it next gets an answer from this server. While running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:747-748). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "6.R1292-1",
+          "line": 1292,
+          "text": "that the client learns of a deletion request made at the AS only when it next obtains an answer from the AS. The client attempts one at least once a day while it runs, retrying hourly after a failed attempt and at least daily during a long outage ([Positive assessment and reconciliation](#reconciliation));"
+        }
+      ],
+      "readings": [
+        "34c2ead2a0bfa08d74e935d65f02c6c6ce3634f8f503e6b54e571112916cff8b"
+      ],
+      "text": "These are the parts of the page that the kit names. The page can have other parts.\n\nReview 1 of 2:\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nThis app promises to delete its copy after 30 days.\nDataConnect cannot enforce this promise.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nThis app may keep using data it received for the approved purpose after access ends.\nYou can ask it to delete that data at any time.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion.\n\nReview 2 of 2:\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nThis app states no limit for keeping your data.\nIt may keep the data until it receives a deletion request.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nThis app may keep using data it received for the approved purpose after access ends.\nYou can ask it to delete that data at any time.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion."
+    },
+    "6.R1293-1#fa3f2cbf000ce7bc4b7cb6ea2d3e1dcf3f7c612f2b202b32d657e6d17e5b895d": {
+      "requirementIds": [
+        "6.R1293-1"
+      ],
+      "statement": "The final review held-data details say \"<app> may fail to get an answer when it checks. There is no maximum delay before it learns of your request.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:749-750). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "6.R1293-1",
+          "line": 1293,
+          "text": "that an attempt is not an answer, and that there is no maximum delivery delay;"
+        }
+      ],
+      "readings": [
+        "fa3f2cbf000ce7bc4b7cb6ea2d3e1dcf3f7c612f2b202b32d657e6d17e5b895d"
+      ],
+      "text": "These are the parts of the page that the kit names. The page can have other parts.\n\nReview 1 of 2:\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nThis app promises to delete its copy after 30 days.\nDataConnect cannot enforce this promise.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nThis app may keep using data it received for the approved purpose after access ends.\nYou can ask it to delete that data at any time.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion.\n\nReview 2 of 2:\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nThis app states no limit for keeping your data.\nIt may keep the data until it receives a deletion request.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nThis app may keep using data it received for the approved purpose after access ends.\nYou can ask it to delete that data at any time.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion."
+    },
+    "6.R1294-1#2e5c102ee7e4ee90476141a007ca23d7136902ff355e1e4abda90e33dd79f011": {
+      "requirementIds": [
+        "6.R1294-1"
+      ],
+      "statement": "The final review held-data details say \"<app> does not check while it is not running. It learns of your request only when it next runs and gets an answer.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:751-752). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "6.R1294-1",
+          "line": 1294,
+          "text": "that a client that is not running does not check, and learns of a deletion request only when it next runs and checks;"
+        }
+      ],
+      "readings": [
+        "2e5c102ee7e4ee90476141a007ca23d7136902ff355e1e4abda90e33dd79f011"
+      ],
+      "text": "These are the parts of the page that the kit names. The page can have other parts.\n\nReview 1 of 2:\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nThis app promises to delete its copy after 30 days.\nDataConnect cannot enforce this promise.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nThis app may keep using data it received for the approved purpose after access ends.\nYou can ask it to delete that data at any time.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion.\n\nReview 2 of 2:\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nThis app states no limit for keeping your data.\nIt may keep the data until it receives a deletion request.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nThis app may keep using data it received for the approved purpose after access ends.\nYou can ask it to delete that data at any time.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion."
+    },
+    "6.R1297-1#5ee8a8d9f0a304222b20142fc51d54daaf2fd4adc05cf84ce49ae516543345bb": {
+      "requirementIds": [
+        "6.R1297-1"
+      ],
+      "statement": "The final review held-data details say \"Deleting data from <app> covers everything it received, what it derives from it, processors’ copies and backups. Exceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:755-756). The held-data details render on the final review for reviewed and narrowing single requests and for reviewed and unreviewed several-source requests (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783-3784), through the disclosure renderer (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "6.R1297-1",
+          "line": 1297,
+          "text": "that a deletion covers all data the client received under the grant, its derivatives, and copies held by processors and in backups, subject to the exclusions and legal-retention exception in [Erasure](#erasure);"
+        }
+      ],
+      "readings": [
+        "5ee8a8d9f0a304222b20142fc51d54daaf2fd4adc05cf84ce49ae516543345bb"
+      ],
+      "text": "These are the parts of the page that the kit names. The page can have other parts.\n\nReview 1 of 2:\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nThis app promises to delete its copy after 30 days.\nDataConnect cannot enforce this promise.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nThis app may keep using data it received for the approved purpose after access ends.\nYou can ask it to delete that data at any time.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion.\n\nReview 2 of 2:\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nThis app states no limit for keeping your data.\nIt may keep the data until it receives a deletion request.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nThis app may keep using data it received for the approved purpose after access ends.\nYou can ask it to delete that data at any time.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion."
+    },
+    "6.R1298-1#d5b46dcec956e25a3cd4dd20133c73fbf652e4a758181c6c790d4b2e5d98970d": {
+      "requirementIds": [
+        "6.R1298-1"
+      ],
+      "statement": "The final review held-data details say \"<app> must still follow any stated time limit for keeping data. You can decline access if no limit is stated.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:757-758). The stated limit or its absence is itself shown on single-source final reviews (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783) and per source on several-source final reviews (reference-implementation/server/routes/as-consent-ui-helpers.ts:3113-3124) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357), with the no-limit wording at (reference-implementation/vendor/display/src/identity/approval-words.ts:905-907). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "6.R1298-1",
+          "line": 1298,
+          "text": "that the client's stated retention limit, if any, bounds this, and that the owner can decline a grant that states none;"
+        }
+      ],
+      "readings": [
+        "d5b46dcec956e25a3cd4dd20133c73fbf652e4a758181c6c790d4b2e5d98970d"
+      ],
+      "text": "These are the parts of the page that the kit names. The page can have other parts.\n\nReview 1 of 2:\nThis app promises to delete its copy after 30 days.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nDataConnect cannot enforce this promise.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nThis app may keep using data it received for the approved purpose after access ends.\nYou can ask it to delete that data at any time.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion.\n\nReview 2 of 2:\nThis app states no limit for keeping your data.\nIt may keep the data until it receives a deletion request.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nThis app may keep using data it received for the approved purpose after access ends.\nYou can ask it to delete that data at any time.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion."
+    },
+    "6.R1299-1#c9e145eb33e571dfa150e4d8eb988e6836fb153335a99a192a52da28d9e5f15e": {
+      "requirementIds": [
+        "6.R1299-1"
+      ],
+      "statement": "The final review shows, in its held-data details, the exact wording “If <app> offers deletion, choosing it there binds it at once as an instruction. This is not instant physical deletion.”, with the app name substituted (reference-implementation/vendor/display/src/identity/approval-words.ts:759-760). That disclosure is rendered on the reviewed single-source page and on the narrowable single-source page (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783). It is likewise rendered on the reviewed several-source page and on the narrowable several-source page (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "6.R1299-1",
+          "line": 1299,
+          "text": "that, if the client offers deletion, choosing it inside the client binds the client at once as an instruction, but is not instant physical deletion."
+        }
+      ],
+      "readings": [
+        "c9e145eb33e571dfa150e4d8eb988e6836fb153335a99a192a52da28d9e5f15e"
+      ],
+      "text": "These are the parts of the page that the kit names. The page can have other parts.\n\nReview 1 of 2:\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nThis app promises to delete its copy after 30 days.\nDataConnect cannot enforce this promise.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nThis app may keep using data it received for the approved purpose after access ends.\nYou can ask it to delete that data at any time.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\n\nReview 2 of 2:\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nThis app states no limit for keeping your data.\nIt may keep the data until it receives a deletion request.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nThis app may keep using data it received for the approved purpose after access ends.\nYou can ask it to delete that data at any time.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated."
+    },
+    "7.12-2#49ff675ccb93ff7cb282a91f9870c3e2a5da2406f65b8020f50bbf6f2799ee2e": {
+      "requirementIds": [
+        "7.12-2"
+      ],
+      "statement": "The per-grant ending review attaches the delete statements to that grant's delete option (reference-implementation/operations/as-owner-endings/index.ts:164-172). The owner is told \"Your request covers all data [app] received under this access, what it derives from that data, and the copies its processors and backups hold\" and \"Some copies may remain: legally required copies, only for that obligation; parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and copies [app] acquired independently, under another permission that still allows them\" (reference-implementation/vendor/display/src/identity/approval-words.ts:828-839). It also says the app \"must stop using the data as soon as it can and delete it within 30 days\" once it receives the request (reference-implementation/vendor/display/src/identity/approval-words.ts:888-893). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "7.12-2",
+          "line": 1530,
+          "text": "On that surface the AS MUST state that `delete` makes the client delete its copy from the old grant, subject to the exclusions in [Erasure](#erasure)."
+        }
+      ],
+      "readings": [
+        "49ff675ccb93ff7cb282a91f9870c3e2a5da2406f65b8020f50bbf6f2799ee2e"
+      ],
+      "text": "Your request covers all data Conformance suite client received under this access, what it derives from that data, and the copies its processors and backups hold.\nSome copies may remain: legally required copies, only for that obligation; parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and copies Conformance suite client acquired independently, under another permission that still allows them.\nConformance suite client learns of this request only when it gets an answer from this server. While it runs, it tries at least once a day, but a try is not a received request.\nConformance suite client does not check while it is not running. There is no maximum delay before it learns of this request.\nOnce it receives this request, Conformance suite client must stop using the data as soon as it can and delete it within 30 days, or sooner if its retention limit ends first.\nIf this server never answers again, Conformance suite client may keep and use the data for the approved purpose with no time limit, because it stated none.\nApps that follow the PDPP rules must do this. It is not proof that the data is gone."
+    },
+    "7.15-12#096f4915b69ecfb4e45f36fcd9b870319bdd5c44ef495b7f501876f73420997e,1832f8069528f627da485098afa4c299bfaa27f25aca47e74c03206d681d2433": {
+      "requirementIds": [
+        "7.15-12"
+      ],
+      "statement": "The delete choice says what the request covers and which copies may remain; that the app learns of it only when it gets an answer from this server; that it tries at least once a day while it runs, that a try is not a received request, and that there is no maximum delay (reference-implementation/vendor/display/src/identity/approval-words.ts:828-840). It also says that the app must stop using the data as soon as it can after it receives the request and delete it within 30 days, or sooner if its retention limit ends first; that apps that follow the PDPP rules must do this, and that it is not proof that the data is gone; and what the app may do if this server never answers again (reference-implementation/vendor/display/src/identity/approval-words.ts:866-895). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "7.15-12",
+          "line": 1576,
+          "text": "For `delete`, it MUST show the statements that [Erasure](#erasure) requires."
+        }
+      ],
+      "readings": [
+        "096f4915b69ecfb4e45f36fcd9b870319bdd5c44ef495b7f501876f73420997e",
+        "1832f8069528f627da485098afa4c299bfaa27f25aca47e74c03206d681d2433"
+      ],
+      "text": "Your request covers all data Conformance suite client received under this access, what it derives from that data, and the copies its processors and backups hold.\nSome copies may remain: legally required copies, only for that obligation; parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and copies Conformance suite client acquired independently, under another permission that still allows them.\nConformance suite client learns of this request only when it gets an answer from this server. While it runs, it tries at least once a day, but a try is not a received request.\nConformance suite client does not check while it is not running. There is no maximum delay before it learns of this request.\nOnce it receives this request, Conformance suite client must stop using the data as soon as it can and delete it within 30 days, or sooner if its retention limit ends first.\nIf this server never answers again, Conformance suite client may keep and use the data for the approved purpose until its retention limit: 17 days after it first received each record.\nApps that follow the PDPP rules must do this. It is not proof that the data is gone.\n\nYour request covers all data Conformance suite client received under this access, what it derives from that data, and the copies its processors and backups hold.\nSome copies may remain: legally required copies, only for that obligation; parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and copies Conformance suite client acquired independently, under another permission that still allows them.\nConformance suite client learns of this request only when it gets an answer from this server. While it runs, it tries at least once a day, but a try is not a received request.\nConformance suite client does not check while it is not running. There is no maximum delay before it learns of this request.\nOnce it receives this request, Conformance suite client must stop using the data as soon as it can and delete it within 30 days, or sooner if its retention limit ends first.\nIf this server never answers again, Conformance suite client may keep and use the data for the approved purpose with no time limit, because it stated none.\nApps that follow the PDPP rules must do this. It is not proof that the data is gone."
+    },
+    "7.22-7#3eea9e4a4edd7d44015ca67cbe637876be32044417c6e213516f19ba3b2c7047": {
+      "requirementIds": [
+        "7.22-7"
+      ],
+      "statement": "The recovery review states exactly: \"This lets the app look up whether the permissions below have ended, report that it erased the data, and send in an erasure request for them. It gives no read or processing authority: the app can't see or use any of your data through it.\" (reference-implementation/server/stores/lifecycle-recovery-review.ts:57-58). That statement is rendered on the recovery disclosure surface above the listed grants (reference-implementation/server/stores/lifecycle-recovery-review.ts:89-94) and is also carried as the statement field in the JSON form of the same review (reference-implementation/server/stores/lifecycle-recovery-review.ts:61-76). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "7.22-7",
+          "line": 1806,
+          "text": "It MUST state that recovery permits lifecycle queries, erasure reports, and client-conveyed erasure requests for those grants, but gives no read or processing authority."
+        }
+      ],
+      "readings": [
+        "3eea9e4a4edd7d44015ca67cbe637876be32044417c6e213516f19ba3b2c7047"
+      ],
+      "text": "This lets the app look up whether the permissions below have ended, report that it erased the data, and send in an erasure request for them. It gives no read or processing authority: the app can't see or use any of your data through it."
+    },
+    "AS-45#29d47dd7ef4f07dd7a7f81cde42d61df157ab2ef3f8949c718529cacc0102600": {
+      "requirementIds": [
+        "AS-45"
+      ],
+      "statement": "Final review shows, in exact words, \"Removing access stops new reads.\" and that the app \"may keep what it has already read\" (reference-implementation/vendor/display/src/identity/approval-words.ts:720-722), plus \"may keep using data it received for the approved purpose after access ends. You can ask it to delete that data at any time.\" with deletion-delivery limits and exceptions (reference-implementation/vendor/display/src/identity/approval-words.ts:735-763). This held-data disclosure is rendered on the reviewed single final page and the non-reviewed single page (reference-implementation/server/routes/as-consent-ui-helpers.ts:3565) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3783) and on reviewed and non-reviewed batch pages (reference-implementation/server/routes/as-consent-ui-helpers.ts:3217) (reference-implementation/server/routes/as-consent-ui-helpers.ts:3357), through renderFinalHeldDataDisclosure (reference-implementation/server/routes/as-consent-ui-helpers.ts:4032-4037). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "AS-45",
+          "line": 2561,
+          "text": "Shows in final owner review what happens to held data after the grant ends, as [Recipient commitments and approval](#recipient-commitments) defines."
+        }
+      ],
+      "readings": [
+        "29d47dd7ef4f07dd7a7f81cde42d61df157ab2ef3f8949c718529cacc0102600"
+      ],
+      "text": "These are the parts of the page that the kit names. The page can have other parts.\n\nReview 1 of 2:\nThis app promises to delete its copy after 30 days.\nThis app may keep using data it received for the approved purpose after access ends.\nYou can ask it to delete that data at any time.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nDataConnect cannot enforce this promise.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion.\n\nReview 2 of 2:\nThis app states no limit for keeping your data.\nIt may keep the data until it receives a deletion request.\nThis app may keep using data it received for the approved purpose after access ends.\nYou can ask it to delete that data at any time.\nThis app learns of a deletion request made here only when it next gets an answer from this server.\nWhile running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.\nThis app may fail to get an answer when it checks.\nThere is no maximum delay before it learns of your request.\nThis app does not check while it is not running.\nIt learns of your request only when it next runs and gets an answer.\nIf this server stops answering for good and no time limit was stated, this app may keep and use the data for the approved purpose indefinitely.\nDeleting data from this app covers everything it received, what it derives from it, processors’ copies and backups.\nExceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.\nThis app must still follow any stated time limit for keeping data.\nYou can decline access if no limit is stated.\nThe rest of what this review shows about held data and recipients:\nRemoving access stops new reads.\nThis app may keep what it has already read.\nThis app is not allowed to pass your data to anyone else, apart from services working on its behalf.\nThis is a rule it agrees to; DataConnect cannot prevent it.\nIf this app offers deletion, choosing it there binds it at once as an instruction.\nThis is not instant physical deletion."
+    },
+    "AS-56c#070e655106519ed7530b665b349e1b2bac73253bc50ebed2811865e7636510e6": {
+      "requirementIds": [
+        "AS-56c"
+      ],
+      "statement": "The final review does not claim technical prevention: it says \"This is a rule it agrees to; DataConnect cannot prevent it.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:740-743). Ordinary grants are issued without processing permission, and any non-empty or non-array processing_permissions value is rejected outright with no substitution or fallback to ordinary access, while an empty set is treated as ordinary access (reference-implementation/server/core-source-authorization.ts:498-505). The test \"processing permissions fail closed before consent, while an empty set permits ordinary access\" in test/security-consent-risk-disclosure.test.ts checks this rejection. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code. One AI model also read the exact words that the test run captured, named here by digest, and they do what this rule asks.",
+      "evidence": "The cited lines were read at the product commit this kit names.",
+      "coreLines": [
+        {
+          "id": "AS-56c",
+          "line": 2572,
+          "text": "Does not claim that this duty technically prevents onward disclosure."
+        }
+      ],
+      "readings": [
+        "070e655106519ed7530b665b349e1b2bac73253bc50ebed2811865e7636510e6"
+      ],
+      "text": "This app is not allowed to pass your data to anyone else, apart from services working on its behalf."
+    }
+  },
+  "declarations": {
+    "blob-range": {
+      "feature": "blob-range",
+      "whatItIs": "A file can be downloaded in parts.",
+      "answer": "DataConnect does not offer blob-range on this deployment",
+      "evidence": "`reference-implementation/server/routes/rs-read.ts:4122-4242` always sends the whole file. The server reads no `Range` header and sends no `Accept-Ranges`. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "core": "2370 applies \"if range requests are supported\".",
+      "testIds": [
+        "family:8.L2370a/captured-blob-range-advertisement"
+      ]
+    },
+    "evidence-profiles": {
+      "feature": "evidence-profiles",
+      "whatItIs": "Records can carry checkable evidence of where they came from.",
+      "answer": "DataConnect does not offer evidence-profiles on this deployment",
+      "evidence": "`reference-implementation/operations/rs-protected-resource-metadata/index.ts:188-267` builds the whole list of capabilities the resource server advertises; none is an evidence profile. No server code composes, checks or delivers a record evidence item. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "core": "443-466: evidence is an optional binding; its rules bind a server that offers a profile.",
+      "testIds": [
+        "family:4.7-29b/profile-evidence-items-have-no-verification-marker",
+        "family:4.7-8a/pinned-profile-evidence-conditions",
+        "legacy:4.7-3/proof-covers-refs",
+        "legacy:RS-28/evidence-disclosure-is-stable-across-hidden-only-change"
+      ]
+    },
+    "history-compaction": {
+      "feature": "history-compaction",
+      "whatItIs": "The server can shorten its record of finished grant history.",
+      "answer": "DataConnect does not offer history-compaction on this deployment",
+      "evidence": "The grant history is held in `reference-implementation/server/stores/grant-lifecycle-operation.ts` and `reference-implementation/server/stores/grant-lifecycle-storage.ts`; neither removes or shortens the record of a finished grant. `reference-implementation/server/people-purge.ts:127` removes a person's grants only when that person is removed from the server; it is not a compaction. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "core": "1829 permits compaction of resolved history. It is an option of the server.",
+      "testIds": [
+        "family:7.23-36b/token-history-compaction",
+        "legacy:AS-44/terminal-record-omits-deleted-source-value"
+      ]
+    },
+    "identifier-election": {
+      "feature": "identifier-election",
+      "whatItIs": "The person can choose to give an app a stable, shared identifier for them instead of a per-app one.",
+      "answer": "DataConnect does not offer identifier-election on this deployment",
+      "evidence": "`reference-implementation/server/pairwise-identity.ts` and `reference-implementation/server/pairwise-as-bindings.ts:86` give every app its own identifiers for the person and the connections. The approval page has no choice that sends another identifier. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "core": "1433 permits a shared identifier only when the owner chooses it for that client. The per-app rule of 1429 is measured separately.",
+      "testIds": [
+        "family:7.4-4/authorization-family-chosen-identifier-binding",
+        "family:7.4-5/authorization-family-stable-identifier-election",
+        "legacy:7.4-4/chosen-identifier-and-receiving-client-bound-in-artifact-and-retained-evidence",
+        "legacy:7.4-5/later-grant-keeps-the-subject-identifier-after-the-election-changes"
+      ]
+    },
+    "introspection-cache": {
+      "feature": "introspection-cache",
+      "whatItIs": "The data server keeps the answer of a token check and uses it for later requests.",
+      "answer": "DataConnect does not offer introspection-cache on this deployment",
+      "evidence": "`reference-implementation/server/index.ts:8281-8290` asks the authorization server on every data request. `reference-implementation/server/request-introspection-scope.ts:48-51` lets the steps of one assistant request share one answer; the answer is dropped when that request ends, and each use checks its age and the token's end. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "core": "1819: a resource server MAY authorize a later read from a cached introspection result.",
+      "testIds": [
+        "family:D1a-6/restore-keeps-cached-introspection-limits",
+        "legacy:AS-44/D1-restored-history-cannot-compute-a-positive-introspection",
+        "legacy:RS-3/D1a-late-introspection-past-token-expiry-records",
+        "legacy:RS-3/D1a-late-introspection-past-token-expiry-signed-blob",
+        "legacy:RS-3/D1a-late-positive-introspection-cannot-authorize-records",
+        "legacy:RS-3/D1a-late-positive-introspection-cannot-authorize-signed-blob",
+        "legacy:RS-3/D1a-no-positive-cache-authorizes-after-revocation",
+        "legacy:RS-3/D1a-restored-cache-honors-original-read-deadline",
+        "legacy:RS-3/D1a-restored-cache-keeps-original-lifetime"
+      ]
+    },
+    "provider-actions": {
+      "feature": "provider-actions",
+      "whatItIs": "Apps can ask the server to act at the original service, such as sending a message, and not only to read data.",
+      "answer": "DataConnect does not offer provider-actions on this deployment",
+      "evidence": "`reference-implementation/server/routes/rs-mutation.ts:623-1156` holds the write routes: blob upload, event subscriptions, record deletion and ingest. None passes an action to the original service. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "core": "1975-1985: permission for an action is separate, and an action receipt is optional.",
+      "testIds": [
+        "family:8.2-1/a-data-grant-alone-does-not-authorize-a-provider-action",
+        "legacy:RS-27/action-only-receipt",
+        "legacy:RS-27/disclosure-failure-order",
+        "legacy:RS-27/independent-read-and-action-rights"
+      ]
+    },
+    "rate-limit": {
+      "feature": "rate-limit",
+      "whatItIs": "The data routes limit how many requests an app may send in a period.",
+      "answer": "DataConnect does not offer rate-limit on this deployment",
+      "evidence": "No data route counts requests. The server limits wrong passwords (`reference-implementation/server/owner-password-check.ts:126`), wrong command-line codes (`reference-implementation/server/routes/as-device-ui.ts:348`) and new app registrations (`reference-implementation/server/routes/as-dcr.ts:152`). Those are routes of the authorization server, not of the resource server. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "core": "2431 describes the answer to too many requests; it binds a server that sets such a limit.",
+      "testIds": [
+        "family:8.L2431a/rate-limit-exhaustion-refusal",
+        "family:8.L2431b/rate-limit-refusal-retry-after"
+      ]
+    },
+    "representative-approval": {
+      "feature": "representative-approval",
+      "whatItIs": "Someone can approve access on behalf of another person, for example a parent or guardian.",
+      "answer": "DataConnect does not offer representative-approval on this deployment",
+      "evidence": "`reference-implementation/server/routes/as-consent.ts:10-12`: the approval page and its two decisions take the session of the person whose data it is. No grant is issued with `grantors`. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "core": "1443-1453: the rules bind an authorization server that issues a grant with `grantors`.",
+      "testIds": [
+        "family:7-1390-10/authorization-family-representative-grantor-ids-are-pairwise",
+        "family:AS-23a/authorization-family-same-revision-representative-approval",
+        "legacy:AS-23/approval-surface-states-the-subject-and-capacity",
+        "legacy:AS-23/artifact-and-retained-evidence-bind-each-grantor-and-capacity",
+        "legacy:AS-23/authority-is-verified-before-subject-information-and-approval",
+        "legacy:AS-23/each-listed-grantor-approves-the-same-final-revision-before-issuance",
+        "legacy:AS-23/grantor-identity-never-becomes-the-subject",
+        "legacy:AS-23/unauthorized-grantor-sees-no-subject-information-and-cannot-approve",
+        "legacy:AS-52/representative-authority-precedes-private-review"
+      ]
+    },
+    "self-contained-jwt": {
+      "feature": "self-contained-jwt",
+      "whatItIs": "Access tokens are signed documents that the data server can accept without asking the authorization server.",
+      "answer": "DataConnect does not offer self-contained-jwt on this deployment",
+      "evidence": "Access tokens are random values that are looked up in the token table. `reference-implementation/server/index.ts:8281-8290` asks the authorization server about each one. The only signed token the server checks is the sign-in service's answer, `reference-implementation/server/people-oidc.ts:368`. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "core": "2018: self-contained tokens are allowed as an optimization.",
+      "testIds": [
+        "legacy:RS-3/signed-token-refused-after-revocation-before-expiry"
+      ]
+    },
+    "signed-blob-redirect": {
+      "feature": "signed-blob-redirect",
+      "whatItIs": "Files are handed out through short-lived signed links to another store, instead of directly.",
+      "answer": "DataConnect does not offer signed-blob-redirect on this deployment",
+      "evidence": "`reference-implementation/server/routes/rs-read.ts:4122-4242` is the one route that returns a file. It ends in `reference-implementation/server/routes/rs-read.ts:4227`, which sends the stored bytes and no redirect. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+      "core": "2364-2374: signed retrieval is an optional storage delegation, not required for direct byte serving.",
+      "testIds": [
+        "family:8.L2373a/blob-location-verifies-with-storage-authority",
+        "family:RS-18e/captured-separated-signed-blob-deadline",
+        "legacy:RS-1/get-blob-bytes",
+        "legacy:RS-18/loopback-signed-url-expires-by-cache-deadline",
+        "legacy:RS-18/loopback-signed-url-expires-by-grant-deadline",
+        "legacy:RS-18/loopback-signed-url-expires-by-introspection-deadline",
+        "legacy:RS-18/loopback-signed-url-expires-by-token-deadline"
+      ]
+    }
+  }
+}

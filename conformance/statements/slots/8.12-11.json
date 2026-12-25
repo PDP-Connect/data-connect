@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "8.12-11",
+    "status": "not-used",
+    "reason": "Not signed: the suite decides this rule by a test, so a statement cannot close it.",
+    "evidenceMethod": "exchange",
+    "role": "resource-server",
+    "level": "must",
+    "coreLine": 2239,
+    "coreText": "Client-token requests that contain `expand[]` or `expand_limit[...]` MUST be rejected with HTTP 400 `invalid_request` before the RS consults current SourceDeclaration or serving metadata.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "8.12-11"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "An app's request with `expand` or `expand_limit` is refused with 400 `invalid_request` from the request alone (reference-implementation/server/record-filters.ts:97-122). List and single-record reads call this check before they look up the source's declaration (reference-implementation/server/routes/rs-read.ts:261-263). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

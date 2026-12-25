@@ -1,0 +1,20 @@
+{
+  "feature": "representative-approval",
+  "whatItIs": "Someone can approve access on behalf of another person, for example a parent or guardian.",
+  "answer": "DataConnect does not offer representative-approval on this deployment",
+  "evidence": "`reference-implementation/server/routes/as-consent.ts:10-12`: the approval page and its two decisions take the session of the person whose data it is. No grant is issued with `grantors`. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "core": "1443-1453: the rules bind an authorization server that issues a grant with `grantors`.",
+  "tests": [
+    "family:7-1390-10/authorization-family-representative-grantor-ids-are-pairwise",
+    "family:AS-23a/authorization-family-same-revision-representative-approval",
+    "legacy:AS-23/approval-surface-states-the-subject-and-capacity",
+    "legacy:AS-23/artifact-and-retained-evidence-bind-each-grantor-and-capacity",
+    "legacy:AS-23/authority-is-verified-before-subject-information-and-approval",
+    "legacy:AS-23/each-listed-grantor-approves-the-same-final-revision-before-issuance",
+    "legacy:AS-23/grantor-identity-never-becomes-the-subject",
+    "legacy:AS-23/unauthorized-grantor-sees-no-subject-information-and-cannot-approve",
+    "legacy:AS-52/representative-authority-precedes-private-review"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}

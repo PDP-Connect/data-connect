@@ -1,0 +1,12 @@
+{
+  "feature": "self-contained-jwt",
+  "whatItIs": "Access tokens are signed documents that the data server can accept without asking the authorization server.",
+  "answer": "DataConnect does not offer self-contained-jwt on this deployment",
+  "evidence": "Access tokens are random values that are looked up in the token table. `reference-implementation/server/index.ts:8281-8290` asks the authorization server about each one. The only signed token the server checks is the sign-in service's answer, `reference-implementation/server/people-oidc.ts:368`. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "core": "2018: self-contained tokens are allowed as an optimization.",
+  "tests": [
+    "legacy:RS-3/signed-token-refused-after-revocation-before-expiry"
+  ],
+  "evidenceMethod": "declaration",
+  "status": "ready"
+}

@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "6.R1069-1",
+    "status": "held",
+    "reason": "Not signed: the text does not yet hold for approving an assistant or signing in from another device.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1069,
+    "coreText": "A conformant AS MUST preserve the distinction between protocol-enforced terms, structured policy declarations, declaration-authored data descriptions, and client-authored claims.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.R1069-1"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The technical details of the final review keep the parts apart by who stated them: what the app wrote about itself under \"The app says\", its purpose, minimum and retention under \"The app declares\", the source declaration under \"Your server describes\", and the access mode and expiry under \"Your server enforces\". A separate part, \"Exact approval facts\", repeats the app's ID, the purpose code and the exact types of data without saying who stated them. The exact types of data also have their own heading (reference-implementation/server/routes/as-consent-ui-helpers.ts:2246-2249, reference-implementation/server/routes/as-consent-ui-helpers.ts:2601-2626, reference-implementation/server/routes/as-consent-ui-helpers.ts:3592). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

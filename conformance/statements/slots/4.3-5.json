@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "4.3-5",
+    "status": "held",
+    "reason": "Not signed: the page for an assistant shows the sentence about identifiers only beside fields that the owner can leave out.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 286,
+    "coreText": "The AS MUST disclose this fact during owner review.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "4.3-5"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "Before the owner decides, the review says: \"Each record also shows its ID, its type and which data source it came from, even when you hide fields.\" (reference-implementation/vendor/display/src/identity/approval-words.ts:255-256). It names the identifiers that go with each record and says they stay visible when fields are hidden. The sentence is on the server's own review page: beside the fields where the owner can still choose them (reference-implementation/server/routes/as-consent-ui-helpers.ts:3888), otherwise at the end of the list (reference-implementation/server/routes/as-consent-ui-helpers.ts:1782-1785). It also closes the list of data on the review in the app (apps/console/src/components/consent-screen/consent-screen-client.tsx:1455). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

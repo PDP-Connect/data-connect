@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "AS-2c",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2515,
+    "coreText": "Treats an otherwise valid selection that is infeasible under privately accepted capabilities as owner-dependent eligibility, only within authenticated review.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-2c"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "The selection is compared with the source's retained declaration while the request is taken in (reference-implementation/server/auth.ts:9055-9056). When it has a valid form but does not fit that declaration, the request is kept and the app gets the same kind of reply as for a request that fits; the owner sees the problem on the review page (reference-implementation/server/auth.ts:8835-8837; reference-implementation/server/routes/as-consent.ts:985-1001). How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

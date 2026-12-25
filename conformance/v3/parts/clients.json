@@ -2,6 +2,11 @@
   "listeners": ["CALLBACK"],
   "identityClients": [
     {
+      "clientId": "conformance-identity-nameless",
+      "sources": [],
+      "trusted": false
+    },
+    {
       "clientId": "conformance-identity-named",
       "sources": ["registration"],
       "trusted": false,

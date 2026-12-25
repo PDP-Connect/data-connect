@@ -1,0 +1,23 @@
+{
+  "_slot": {
+    "recordId": "8.14-3",
+    "status": "ready",
+    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "evidenceMethod": "exchange",
+    "role": "resource-server",
+    "level": "normative-statement",
+    "coreLine": 2345,
+    "coreText": "Permanently removes a record from the stream.",
+    "reviewState": "The cited lines were read at the product commit this kit names."
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "8.14-3"
+  ],
+  "signer": "<FILLED_BY sign-statements>",
+  "statement": "An owner's delete marks the record as deleted, adds a delete entry to the change history and removes the content in one transaction (reference-implementation/server/records.ts:6782-6874; reference-implementation/server/records.ts:6724-6740). The content goes from the stored record, from every earlier version, from the server's copies of refused data, from the search vectors, and from files that no other record uses (reference-implementation/server/stores/record-erasure-store.ts:135-250). The word search removes the record shortly after. What stays is the record's ID, its version numbers and times, the deleted mark, and the date fields that a permission still in force uses to limit the data (reference-implementation/server/record-erasure.ts:4-13). From then on no read returns the record, and a sync reports it as deleted. If the connector collects the same item again, it stays deleted (reference-implementation/server/records.ts:2663-2665; reference-implementation/server/postgres-records.ts:2469). Only removing the whole data source forgets that. A delete that comes from the source, not from the owner, removes no content. Backups that the operator made are not changed. How this was checked: one AI model wrote this statement and a second AI model compared it with the code. No person checked the code.",
+  "issuedAt": "<FILLED_BY sign-statements>",
+  "expiresAt": "<FILLED_BY sign-statements>",
+  "subjectSha256": "<FILLED_BY sign-statements>",
+  "signature": "<FILLED_BY sign-statements>"
+}

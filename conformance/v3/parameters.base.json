@@ -5,7 +5,7 @@
   "subject": {
     "id": "data-connect",
     "pins": {
-      "suite": "14c1ff4c62eecbac672202bb3dee13fa403f69e9",
+      "suite": "1862acfcc8789d6d91f279916e927721e0624a64",
       "product": "3bd3df8b3a76b3e83fe26a4240b705918c3ff652"
     }
   },
@@ -20,18 +20,33 @@
       "prepare",
       "up",
       "down",
-      "release"
+      "release",
+      "clock",
+      "fault"
     ],
     "envNames": [
       "OWNER_TOKEN",
       "OWNER_PASSWORD",
+      "OWNER_SESSION",
+      "OWNER_SUBJECT",
       "RS_CLIENT_ID",
-      "RS_CLIENT_SECRET"
+      "RS_CLIENT_SECRET",
+      "SECOND_OWNER_TOKEN",
+      "SECOND_OWNER_SESSION",
+      "FIXTURE_CONNECTION",
+      "FIXTURE_SECOND_CONNECTION",
+      "SECOND_OWNER_FIXTURE_CONNECTION",
+      "SELECTION_CONNECTION",
+      "SELECTION_SECOND_CONNECTION",
+      "ALTERNATE_CONNECTION"
     ]
   },
   "configurations": {
     "builds": [
-      "durable"
+      "durable",
+      "lifetimes",
+      "secondOwner",
+      "traceConnects"
     ]
   },
   "listeners": [
@@ -42,7 +57,7 @@
     "authorizationServer": "{listener.AS}",
     "resourceServer": "{listener.RS}",
     "health": "{as}/.well-known/oauth-authorization-server",
-    "signIn": "{as}/owner/login?method=password",
+    "healthBuildHeader": "PDPP-Reference-Revision",
     "consentEntry": "{as}/oauth/authorize?client_id={clientId}&request_uri={requestUri}",
     "reviewEntry": "{as}/consent?request_uri={sessionId}"
   },
@@ -51,15 +66,34 @@
       "client"
     ]
   },
+  "internalSubject": "${OWNER_SUBJECT}",
+  "declarationRetrieval": {
+    "source": "repo:reference-implementation/server/connector-install/registry-fetch.ts (createRegistryFetch); hooks/declaration-retrieval.mjs runs it for `fault declaration-fetch`"
+  },
   "identities": {
     "owner": {
       "credential": "${OWNER_TOKEN}",
+      "renewedAtStart": true,
       "presentation": {
         "kind": "bearer"
       },
-      "login": "owner",
-      "secret": "${OWNER_PASSWORD}",
-      "signIn": "page"
+      "pageSession": {
+        "name": "pdpp_owner_session",
+        "credential": "${OWNER_SESSION}",
+        "at": "{as}/device"
+      },
+      "subject": "${OWNER_SUBJECT}"
+    },
+    "secondOwner": {
+      "credential": "${SECOND_OWNER_TOKEN}",
+      "presentation": {
+        "kind": "bearer"
+      },
+      "pageSession": {
+        "name": "pdpp_owner_session",
+        "credential": "${SECOND_OWNER_SESSION}",
+        "at": "{as}/device"
+      }
     }
   },
   "clients": [
@@ -72,12 +106,24 @@
       "name": "client2",
       "type": "public",
       "registration": "metadata-document"
+    },
+    {
+      "name": "confidential",
+      "type": "confidential",
+      "registration": "metadata-document"
+    },
+    {
+      "name": "expiry",
+      "type": "public",
+      "registration": "preregistered",
+      "clientId": "lifecycle_expiry"
     }
   ],
   "ownerReadScope": {
-    "connector_id": "{sourceAlias}"
+    "connector_id": "{sourceAlias}",
+    "connection_id": "{instance}"
   },
-  "approvalArtifactFormat": "reference-approval-review-v1",
+  "approvalArtifactFormat": "versioned-single-review-envelope-v1",
   "authorizationEntry": {
     "flow": "pushed-authorization-request",
     "pkce": true
@@ -87,6 +133,65 @@
   },
   "sourceAliases": {
     "https://fixture.invalid/source": "pdpp-conformance-fixture",
-    "https://pdpp-conformance.invalid/source/selection": "pdpp-conformance-selection"
-  }
+    "https://pdpp-conformance.invalid/source/selection": "pdpp-conformance-selection",
+    "https://pdpp-conformance.invalid/source/operator": "pdpp-conformance-operator",
+    "https://fixture.invalid/owner-alternate-source": "pdpp-conformance-alternate",
+    "urn:pdpp:conformance:library": "pdpp-conformance-library",
+    "urn:conformance:source:admission": "pdpp-conformance-admission",
+    "urn:conformance:source:retrieved": "pdpp-conformance-retrieved",
+    "urn:pdpp:conformance:evidence": "pdpp-conformance-evidence",
+    "urn:pdpp:conformance:evidence-discovery": "pdpp-conformance-evidence-discovery",
+    "urn:pdpp:conformance:processing": "pdpp-conformance-processing",
+    "https://registry.pdpp.dev/connectors/conformance": "pdpp-conformance-declared"
+  },
+  "syncRetention": "unbounded",
+  "refusalNotice": "[data-consent-refusal]",
+  "endingNotice": "[data-consent-refusal]",
+  "refusalStatusAttribute": "data-http-status",
+  "requesterWords": [
+    "the app",
+    "this app"
+  ],
+  "accessModeWords": {
+    "continuous": [
+      "Until ",
+      "The end date will be shown when you review this request."
+    ]
+  },
+  "clientDutyWords": ["apps that follow the pdpp rules must do this"],
+  "retentionWords": {
+    "delete": ["promises to delete its copy after"],
+    "anonymize": ["promises to anonymize its copy after"]
+  },
+  "noExpiryWords": [
+    "Until you remove it"
+  ],
+  "singleStoreNoReplica": {
+    "source": "One database holds grants, endings, tokens and owner sessions: one PostgreSQL pool on one address (server/postgres-storage.ts) or one SQLite file. There is no read replica setting. Token checks (server/auth-middleware.ts) and owner sessions (server/stores/owner-session-store.ts) are read from it on each request. New tokens kept in memory for delivery and cached client descriptions decide neither."
+  },
+  "detectedRestorePaths": [],
+  "minimumRefusal": { "source": "pdpp-conformance-alternate", "record": "first" },
+  "seed": {
+    "foreign": {
+      "stream": "placeholder",
+      "id": "first",
+      "data": { "id": "first", "label": "alternate source" }
+    }
+  },
+  "connectionAliases": {
+    "https://fixture.invalid/source": {
+      "first": "${FIXTURE_CONNECTION}",
+      "second": "${FIXTURE_SECOND_CONNECTION}",
+      "secondOwner": "${SECOND_OWNER_FIXTURE_CONNECTION}"
+    },
+    "https://pdpp-conformance.invalid/source/selection": {
+      "first": "${SELECTION_CONNECTION}",
+      "second": "${SELECTION_SECOND_CONNECTION}"
+    },
+    "https://fixture.invalid/owner-alternate-source": "${ALTERNATE_CONNECTION}"
+  },
+  "persistedGrantVersions": [
+    "0.1.0",
+    "0.2.0"
+  ]
 }
