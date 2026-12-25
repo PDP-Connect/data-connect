@@ -97,10 +97,11 @@ import {
   type LexicalStreamGap,
 } from "./postgres-search.ts";
 import { readPostgresRecordResetGeneration } from "./postgres-records.ts";
-import type { PostgresTransactionClient } from "./postgres-storage.ts";
+import type { BulkChunkBudget, PostgresTransactionClient } from "./postgres-storage.ts";
 import {
   isPostgresStorageBackend,
   postgresQuery,
+  runWithinStatementBudget,
   withPostgresBulkTransaction,
   withPostgresTransaction,
 } from "./postgres-storage.ts";
@@ -395,6 +396,18 @@ interface LexicalBackfillOptions {
 /** Test-only phase seam for deterministic registration/backfill ordering. */
 export function __setLexicalBackfillPhaseHookForTest(hook: LexicalBackfillPhaseHook) {
   lexicalBackfillPhaseHook = typeof hook === "function" ? hook : null;
+}
+
+/** The first wait before a single record is tried again; it doubles up to the longest one. */
+const SINGLE_RECORD_RETRY_WAIT_MS = 1000;
+const SINGLE_RECORD_RETRY_LONGEST_WAIT_MS = 30_000;
+/** With the waits above: three minutes of pauses, and up to one statement limit per try, before the pass gives up. */
+const SINGLE_RECORD_RETRIES = 10;
+let singleRecordRetryWaitMs = SINGLE_RECORD_RETRY_WAIT_MS;
+
+/** Test only: another first wait; null restores the real one. */
+export function __setLexicalSingleRecordRetryWaitForTest(waitMs: number | null): void {
+  singleRecordRetryWaitMs = waitMs ?? SINGLE_RECORD_RETRY_WAIT_MS;
 }
 
 async function maybeLexicalBackfillPhaseForTest(point: string, context: JsonObject): Promise<void> {
@@ -1369,7 +1382,7 @@ async function publishLexicalPass({
   );
 }
 
-function indexLexicalChangesForStream({
+async function indexLexicalChangesForStream({
   connectorId,
   mStream,
   connectorInstanceId,
@@ -1416,7 +1429,12 @@ function indexLexicalChangesForStream({
   const PAGE = usePostgres
     ? CONTENT_CHECK_PAGE
     : Math.max(1, Math.min(CONTENT_CHECK_PAGE, Math.floor(800 / Math.max(fields.length, 1))));
-  async function rebuildPage(after: LexicalScanPosition, scanned: number, indexed: number): Promise<LexicalPassResult> {
+  let after: LexicalScanPosition = { recordKey: null, version: fromVersion };
+  let scanned = 0;
+  let indexed = 0;
+  // Index at most `limit` records after `after`. It moves the pass on only after its write
+  // has committed, so a cancelled statement is answered by calling it again with a smaller limit.
+  async function rebuildPage(limit: number, restartClock: () => void): Promise<{ done: boolean }> {
     // Cancellation hook: signaled when the CLI is shutting down so the
     // backfill releases the WAL writer before `closeDb()` runs. Checked
     // between page transactions only — interrupting mid-transaction would
@@ -1427,6 +1445,7 @@ function indexLexicalChangesForStream({
       throw signal.reason instanceof Error ? signal.reason : new Error("lexical backfill aborted");
     }
     await pages.next();
+    restartClock();
     // UNFENCED scan + field extraction: no connector-instance writer-admission
     // slot held here. This is the expensive/unbounded-duration part of a
     // rebuild (arbitrarily large record counts); holding a shared admission
@@ -1436,7 +1455,7 @@ function indexLexicalChangesForStream({
     // ... THEN one short transaction."
     const rows = await rebuildLexicalFetchRecordsPage(usePostgres, {
       after,
-      limit: PAGE,
+      limit,
       maxVersion: throughMaxVersion,
       resolvedConnectorInstanceId,
       stream,
@@ -1470,7 +1489,7 @@ function indexLexicalChangesForStream({
           resetEpoch
         );
       }
-      return { indexedRows: indexed, throughVersion: after.version };
+      return { done: true };
     }
     await maybeLexicalBackfillPhaseForTest("after-page-fetch", {
       connectorInstanceId: resolvedConnectorInstanceId,
@@ -1479,15 +1498,14 @@ function indexLexicalChangesForStream({
     const { entries, indexEntries, scannedRecords } = parseLexicalIndexRecordsPage(rows, fields);
     const lastRow = rows.at(-1);
     const nextVersion = Number(lastRow?.version);
-    const nextScanned = scanned + scannedRecords;
+    const done = rows.length < limit;
     // A full page can end inside a group of rows sharing one version, so the
     // saved position stops one below it and a restart reads the whole group
     // again (indexing a row twice changes nothing). A short page is the end of
     // what this pass reads, so its version is complete.
-    const completeThrough = rows.length < PAGE ? nextVersion : nextVersion - 1;
+    const completeThrough = done ? nextVersion : nextVersion - 1;
     // A full pass saves no position until it publishes.
     const savedThrough = fullPassFingerprint === null ? completeThrough : null;
-    let nextIndexed = indexed;
     const postgresEntries = usePostgres ? await withPostgresSearchDocuments(entries) : [];
     // Validate the declaration and current record versions in the same
     // bounded transaction as this page's inserts and related pruning.
@@ -1506,6 +1524,8 @@ function indexLexicalChangesForStream({
           throughVersion: savedThrough,
         }),
       async (client) => {
+        // The wait for the writer slot is over: only now does the time say how fast the database is.
+        restartClock();
         await postgresLexicalIndexInsertManyWithClient(client, {
           connectorId,
           connectorInstanceId: resolvedConnectorInstanceId,
@@ -1528,24 +1548,43 @@ function indexLexicalChangesForStream({
       },
       resetEpoch
     );
-    nextIndexed += indexEntries;
+    after = { recordKey: String(lastRow?.record_key), version: nextVersion };
+    scanned += scannedRecords;
+    indexed += indexEntries;
     await maybeLexicalBackfillPhaseForTest("after-page-upsert", {
       connectorInstanceId: resolvedConnectorInstanceId,
       stream,
     });
     if (progressJob) {
       progressJob = updateLexicalBackfillJob(progressJob, {
-        indexedRows: nextIndexed,
-        recordsScanned: nextScanned,
+        indexedRows: indexed,
+        recordsScanned: scanned,
         recordsTotal: recordsToScan,
       });
     }
-    if (rows.length < PAGE) {
-      return { indexedRows: nextIndexed, throughVersion: nextVersion };
-    }
-    return rebuildPage({ recordKey: String(lastRow?.record_key), version: nextVersion }, nextScanned, nextIndexed);
+    return { done };
   }
-  return rebuildPage({ recordKey: null, version: fromVersion }, 0, 0);
+  const budget: BulkChunkBudget = { chunkSize: PAGE, maxChunkSize: PAGE };
+  for (;;) {
+    const { done } = usePostgres
+      ? await runWithinStatementBudget(budget, PAGE, rebuildPage, (failures) => retrySingleRecord(pages, failures))
+      : await rebuildPage(PAGE, () => undefined);
+    if (done) {
+      return { indexedRows: indexed, throughVersion: after.version };
+    }
+  }
+}
+
+/**
+ * One record alone was cancelled, so a smaller page is no answer: the disk is busy. Wait, holding nothing, and
+ * say to try again; after `SINGLE_RECORD_RETRIES` say to give up, and the pass fails as before.
+ */
+async function retrySingleRecord(pages: PageTurns, failures: number): Promise<boolean> {
+  if (failures > SINGLE_RECORD_RETRIES) {
+    return false;
+  }
+  await pages.pause(Math.min(singleRecordRetryWaitMs * 2 ** (failures - 1), SINGLE_RECORD_RETRY_LONGEST_WAIT_MS));
+  return true;
 }
 
 /**
@@ -1580,27 +1619,28 @@ async function sweepLexicalOrphans({
   }
   const declared = new Set(declaredFields);
   let after: { field: string; recordKey: string } | null = null;
-  for (;;) {
+  const sweepPiece = async (limit: number, restartClock: () => void): Promise<{ done: boolean }> => {
     await pages.next();
+    restartClock();
     await maybeLexicalBackfillPhaseForTest("orphan-sweep-piece", { connectorInstanceId, stream });
     const page: Array<{ field: string; record_key: string }> = await postgresLexicalIndexKeysPageAfter({
       after,
       connectorInstanceId,
-      limit: CONTENT_CHECK_PAGE,
+      limit,
       stream,
     });
     const last = page.at(-1);
     if (!last) {
-      return;
+      return { done: true };
     }
     const live = await postgresLexicalLiveRecordKeys({
       connectorInstanceId,
       recordKeys: Array.from(new Set(page.map((row) => row.record_key))),
       stream,
     });
+    const through = { field: last.field, recordKey: last.record_key };
     if (page.some((row) => !(live.has(row.record_key) && declared.has(row.field)))) {
       await maybeLexicalBackfillPhaseForTest("after-stale-page-check", { connectorInstanceId, stream });
-      const piece = { after, through: { field: last.field, recordKey: last.record_key } };
       await withLexicalBackfillWrite(
         connectorId,
         connectorInstanceId,
@@ -1609,12 +1649,28 @@ async function sweepLexicalOrphans({
         () => {
           throw new Error("PostgreSQL orphan sweep requires PostgreSQL");
         },
-        (client) =>
-          postgresLexicalIndexSweepRangeWithClient(client, { connectorInstanceId, declaredFields, stream, ...piece }),
+        async (client) => {
+          restartClock();
+          await postgresLexicalIndexSweepRangeWithClient(client, {
+            after,
+            connectorInstanceId,
+            declaredFields,
+            stream,
+            through,
+          });
+        },
         resetEpoch
       );
     }
-    after = { field: last.field, recordKey: last.record_key };
+    after = through;
+    return { done: false };
+  };
+  const budget: BulkChunkBudget = { chunkSize: CONTENT_CHECK_PAGE, maxChunkSize: CONTENT_CHECK_PAGE };
+  let done = false;
+  while (!done) {
+    ({ done } = await runWithinStatementBudget(budget, CONTENT_CHECK_PAGE, sweepPiece, (failures) =>
+      retrySingleRecord(pages, failures)
+    ));
   }
 }
 
@@ -2026,16 +2082,19 @@ async function backfillLexicalStream({
       resetEpoch,
       stream,
     });
-    await publishLexicalPass({
-      connectorId,
-      connectorInstanceId,
-      fieldsFingerprint: newFingerprint,
-      generation,
-      mStream,
-      resetEpoch,
-      stream,
-      throughVersion,
-    });
+    const publish = () =>
+      publishLexicalPass({
+        connectorId,
+        connectorInstanceId,
+        fieldsFingerprint: newFingerprint,
+        generation,
+        mStream,
+        resetEpoch,
+        stream,
+        throughVersion,
+      });
+    // One small statement, but without it the whole pass is lost: it gets the same second tries.
+    await runWithinStatementBudget({ chunkSize: 1 }, 1, publish, (failures) => retrySingleRecord(pages, failures));
   }
   log(
     `[PDPP] Lexical index ${fullPass ? "rebuild" : "catch-up"} completed for ${connectorId} stream='${stream}' ` +

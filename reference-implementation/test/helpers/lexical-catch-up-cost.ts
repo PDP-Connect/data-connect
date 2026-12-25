@@ -95,7 +95,7 @@ export async function dirtyScope() {
  * `repair` is repair mode. `onPhase` sees every phase point of the pass and may throw to interrupt it.
  */
 export async function lexicalPass(
-  options: { lexicalFields?: readonly string[]; onPhase?: (phase: string, pagesFetched: number) => void | Promise<void>; repair?: boolean } = {}
+  options: { lexicalFields?: readonly string[]; onPhase?: (phase: string, pagesFetched: number) => void | Promise<void>; repair?: boolean; signal?: AbortSignal } = {}
 ): Promise<{ pages: number }> {
   let pages = 0;
   __setLexicalBackfillPhaseHookForTest(async (phase) => {
@@ -108,6 +108,7 @@ export async function lexicalPass(
     await lexicalIndexBackfillForManifest({
       manifest: { ...manifest(options.lexicalFields), storage_binding: { connector_instance_id: INSTANCE_ID } },
       orphanStreamCleanup: false,
+      signal: options.signal ?? null,
       verifyContent: options.repair ?? false,
     } as unknown as Parameters<typeof lexicalIndexBackfillForManifest>[0]);
   } finally {

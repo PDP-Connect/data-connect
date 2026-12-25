@@ -65,6 +65,11 @@ export interface PageTurns {
    * for running searches. An abort while waiting throws.
    */
   next: () => Promise<void>;
+  /**
+   * Ends this rebuild's page, so others have their turns meanwhile, and waits
+   * `waitMs`. Call `next` before the next page. An abort while waiting throws.
+   */
+  pause: (waitMs: number) => Promise<void>;
 }
 
 interface Rebuild {
@@ -107,7 +112,14 @@ export class PageOrder {
     const rebuild: Rebuild = { stream, target, over: openGate() };
     this.#rebuilds.push(rebuild);
     try {
-      return await work({ next: () => this.#nextPage(rebuild, signal) });
+      return await work({
+        next: () => this.#nextPage(rebuild, signal),
+        pause: async (waitMs) => {
+          this.#endPage(rebuild);
+          await waitFor(new Promise(() => undefined), signal, waitMs);
+          signal?.throwIfAborted();
+        },
+      });
     } finally {
       this.#endPage(rebuild);
       this.#rebuilds.splice(this.#rebuilds.indexOf(rebuild), 1);

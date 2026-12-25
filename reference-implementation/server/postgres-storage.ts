@@ -1852,16 +1852,82 @@ export async function withPostgresSnapshotRead<T>(fn: (client: PoolClient) => Pr
 
 export interface BulkChunkBudget {
   chunkSize: number;
+  /** Fast chunks in a row, counted only when `maxChunkSize` is set. */
+  fastChunks?: number;
+  /** Set it to let a reduced size grow back, up to this, when the database is fast again. */
+  maxChunkSize?: number;
+}
+
+/** So many fast chunks in a row double the size: a size that is still too large then costs one cancelled try in many. */
+const FAST_CHUNKS_BEFORE_GROWTH = 8;
+
+/**
+ * Do one chunk of at most `limit` items, at the size the budget has learned so
+ * far, so that each bulk statement stays well under
+ * `postgresBulkStatementTimeoutMs()`. A chunk slower than a quarter of the
+ * timeout halves the next one. A chunk that the timeout cancels is tried again
+ * at half its size. For a single item that still times out `retrySingle` says,
+ * after a wait of its own, whether to try again; without it the error is
+ * rethrown. `run` must commit on its own and be idempotent. It calls
+ * `restartClock` when a wait that says nothing about the database is over.
+ */
+export async function runWithinStatementBudget<R>(
+  budget: BulkChunkBudget,
+  limit: number,
+  run: (size: number, restartClock: () => void) => Promise<R>,
+  retrySingle: (failures: number) => Promise<boolean> = async () => false
+): Promise<R> {
+  let singleFailures = 0;
+  for (;;) {
+    const size = Math.max(1, Math.min(limit, budget.chunkSize));
+    let startedAt = Date.now();
+    let result: R;
+    try {
+      result = await run(size, () => {
+        startedAt = Date.now();
+      });
+    } catch (error) {
+      if (!(error instanceof PostgresStatementTimeoutError || asPostgresStatementTimeoutError(error))) {
+        throw error;
+      }
+      budget.fastChunks = 0;
+      if (size > 1) {
+        budget.chunkSize = Math.floor(size / 2);
+        continue;
+      }
+      singleFailures += 1;
+      if (!(await retrySingle(singleFailures))) {
+        throw error;
+      }
+      continue;
+    }
+    learnChunkSize(budget, size, Date.now() - startedAt);
+    return result;
+  }
+}
+
+function learnChunkSize(budget: BulkChunkBudget, size: number, elapsedMs: number): void {
+  const timeoutMs = postgresBulkStatementTimeoutMs();
+  if (elapsedMs > timeoutMs / 4) {
+    budget.chunkSize = Math.max(1, Math.floor(size / 2));
+    budget.fastChunks = 0;
+    return;
+  }
+  if (budget.maxChunkSize === undefined || budget.chunkSize >= budget.maxChunkSize) {
+    return;
+  }
+  budget.fastChunks = elapsedMs < timeoutMs / 16 ? (budget.fastChunks ?? 0) + 1 : 0;
+  if (budget.fastChunks >= FAST_CHUNKS_BEFORE_GROWTH) {
+    budget.chunkSize = Math.min(budget.maxChunkSize, budget.chunkSize * 2);
+    budget.fastChunks = 0;
+  }
 }
 
 /**
- * Run `items` through `runChunk` in chunks that keep each bulk statement well
- * under `postgresBulkStatementTimeoutMs()`. A chunk slower than a quarter of
- * the timeout halves the next chunk. A chunk that the timeout cancels is
- * retried at half its size; a single item that still times out is rethrown.
- * `runChunk` must commit each chunk on its own and be idempotent, so a crash
- * keeps every committed chunk. The caller keeps one budget across calls, so
- * a learned size carries over to its later pages.
+ * Run `items` through `runChunk`, each chunk by the rules of
+ * `runWithinStatementBudget`, so a crash keeps every committed chunk. The
+ * caller keeps one budget across calls, so a learned size carries over to its
+ * later pages.
  */
 export async function runBulkChunksWithinStatementBudget<T>(
   items: readonly T[],
@@ -1870,21 +1936,10 @@ export async function runBulkChunksWithinStatementBudget<T>(
 ): Promise<void> {
   let offset = 0;
   while (offset < items.length) {
-    const chunk = items.slice(offset, offset + Math.max(1, budget.chunkSize));
-    const startedAt = Date.now();
-    try {
-      await runChunk(chunk);
-    } catch (error) {
-      if (!(error instanceof PostgresStatementTimeoutError) || chunk.length === 1) {
-        throw error;
-      }
-      budget.chunkSize = Math.max(1, Math.floor(chunk.length / 2));
-      continue;
-    }
-    offset += chunk.length;
-    if (Date.now() - startedAt > postgresBulkStatementTimeoutMs() / 4) {
-      budget.chunkSize = Math.max(1, Math.floor(chunk.length / 2));
-    }
+    offset += await runWithinStatementBudget(budget, items.length - offset, async (size) => {
+      await runChunk(items.slice(offset, offset + size));
+      return size;
+    });
   }
 }
 

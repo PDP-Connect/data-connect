@@ -327,6 +327,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/search-index-dirty-parked-list.postgres.test.ts",
   "test/search-index-lexical-resume.postgres.test.ts",
   "test/search-lexical-catch-up-cost.postgres.test.ts",
+  // Records and index rows are seeded fixtures; no test depends on schema bootstrap.
+  "test/search-lexical-statement-limit.postgres.test.ts",
   "test/search-index-reconcile-scope-isolation.postgres.test.ts",
   "test/search-index-repair-correctness.postgres.test.ts",
   "test/search-index-repeated-rebuild.postgres.test.ts",
