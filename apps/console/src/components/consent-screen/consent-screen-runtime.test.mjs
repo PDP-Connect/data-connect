@@ -324,6 +324,34 @@ test("many-source state keeps search and filters the source rows", () => {
   assertPlainCopy(view.container);
 });
 
+test("a search opens a source only as far as the match lies", () => {
+  const template = model.sources[0];
+  const twoModel = structuredClone(model);
+  twoModel.sources = Array.from({ length: 12 }, (_, i) => i + 1).map((n) => ({
+    ...template,
+    id: `library:${n}`,
+    connectionId: `library-${n}`,
+    name: `Library ${n}`,
+    accountLabel: "",
+    streams: [{ ...template.streams[0], id: `library:${n}:loans`, name: "loans", label: "Loans", selected: false, fields: [{ name: "shelf", label: "Shelf", required: false }] }],
+  }));
+  const view = render(
+    createElement(ConsentScreen, {
+      acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+      model: twoModel,
+      rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+    })
+  );
+  const opened = (text) => {
+    fireEvent.change(view.getByRole("searchbox", { name: "Find a data source" }), { target: { value: text } });
+    const row = [...view.container.querySelectorAll("[data-approval-source]")].find(source => !source.hidden);
+    return [row.querySelector("[data-approval-disclosure]").getAttribute("aria-expanded"), row.querySelector("fieldset") !== null];
+  };
+  assert.deepEqual(opened("library"), ["false", false]);
+  assert.deepEqual(opened("loan"), ["true", false]);
+  assert.deepEqual(opened("shelf"), ["true", true]);
+});
+
 test("the press on Allow is the confirmation: no tick on this page, and the decision sent is the choice on screen", async () => {
   const template = model.sources[0];
   const twoModel = structuredClone(model);

@@ -90,6 +90,18 @@ export function matchingSources(sources: readonly ConsentSourceModel[], accounts
   });
 }
 
+/**
+ * How far a search has to open a source it left showing: not at all when its name or account is what matched, to
+ * its types when one of those did, and to the limits only when nothing but a field's name matched.
+ */
+export function searchDepth(source: ConsentSourceModel, account: string, query: string): "source" | "types" | "fields" {
+  const has = (text: string | undefined) => Boolean(text && searchQueryFor(text).includes(query));
+  if (has(source.name) || has(source.presentationName)) return "source";
+  if (source.streams.some(stream => has(stream.label) || has(stream.name))) return "types";
+  if (has(account) || has(source.archiveNote)) return "source";
+  return source.streams.some(stream => stream.fields.some(field => has(fieldDisplayLabel(field)))) ? "fields" : "types";
+}
+
 export function displayedAccounts(sources: readonly ConsentSourceModel[]): Map<string, string> {
   const labels = connectionAccountLabels(sources.filter(source => source.accountLabel === undefined).map(source => ({
     id: source.connectionId || source.id,
@@ -107,14 +119,14 @@ export function ApprovalSourceMark({ source }: { source: ConsentSourceModel }) {
   return <ConnectorMark sourceId={source.connectorId ?? ""} icon={source.icon} name={source.name} />;
 }
 
-/** The app's mark: its approved logo, or a monogram tile. */
+/** The app's mark: its approved logo, or a monogram tile. The tile has no colour here: chance could make it the red of a warning. */
 export function ClientMark({ client }: { client: ConsentScreenModel["client"] }) {
   // A logo shows only when the AS approved it; otherwise the monogram tile, never a broken image for an
   // unverified client or a logo fetch the AS could not approve.
   return client.logo ? (
     <img alt="" className={styles.clientLogo} src={client.logo} />
   ) : (
-    <Monogram name={client.name} tinted />
+    <Monogram name={client.name} />
   );
 }
 

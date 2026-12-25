@@ -87,6 +87,7 @@ import {
   fieldDisplayLabel,
   initialSelection,
   matchingSources,
+  searchDepth,
   purposeLine,
   searchQueryFor,
   type SelectionState,
@@ -196,10 +197,12 @@ interface RowChoices {
 }
 
 /** One type of data in a source's opened list: its own tick, and its limits on fields and dates. */
-function TypeRow({ choices, formId, scripted, source, stream }: {
+function TypeRow({ choices, formId, scripted, searchFields, source, stream }: {
   choices: RowChoices;
   formId: string | undefined;
   scripted: boolean;
+  /** The search matched this source by a field's name only, so the type holding that field shows its limits. */
+  searchFields: boolean;
   source: ConsentSourceModel;
   stream: ConsentStreamModel;
 }) {
@@ -210,7 +213,7 @@ function TypeRow({ choices, formId, scripted, source, stream }: {
   const selectedFields = choices.fieldSelection[stream.id] ?? {};
   const range = choices.ranges[stream.id] ?? { since: "", until: "" };
   const limits = streamLimitSummary(stream, selectedFields, language, range);
-  const hasFieldMatch = Boolean(searchQuery) && stream.fields.some(field => fieldDisplayLabel(field).toLowerCase().includes(searchQuery));
+  const hasFieldMatch = searchFields && stream.fields.some(field => fieldDisplayLabel(field).toLowerCase().includes(searchQuery));
   const showLimits = hasFieldMatch || limiting;
   const tickId = `consent-${stream.id}-tick`;
   const bulkId = `consent-${stream.id}-bulk`;
@@ -299,7 +302,7 @@ function TypeRow({ choices, formId, scripted, source, stream }: {
                   <span>
                     <span className={styles.caption}><bdi>{searchQuery && fieldDisplayLabel(field).toLowerCase().includes(searchQuery) ? <mark>{fieldDisplayLabel(field)}</mark> : fieldDisplayLabel(field)}</bdi></span>
                     {field.required && <span className={styles.fieldRequired}>Always included</span>}
-                    {field.description && <span className={styles.caption}><bdi>{plainCopy(field.description)}</bdi></span>}
+                    {field.description && <span className={styles.note}><bdi>{plainCopy(field.description)}</bdi></span>}
                   </span>
                 </label>
               ))}
@@ -346,11 +349,12 @@ function SourceRow({ account, active, choices, formId, hidden, initiallyOpen, sc
   const limited = limitedNow(source, choices, language);
   const allSelected = ordinaryListsChosen(source, selection[source.id]);
   const [isOpen, setIsOpen] = useState(initiallyOpen || source.streams.some((s) => s.selected));
-  // A search forces rows open, but closing one must still work while filtering. A fold made during a search
+  const depth = searchQuery ? searchDepth(source, account, searchQuery) : "source";
+  // A search opens a row when the match is inside it, but closing one must still work while filtering. A fold made during a search
   // belongs to that query only: it is ignored once the query changes, and the row's own state is left alone.
   const [searchFold, setSearchFold] = useState<{ query: string; open: boolean } | null>(null);
   const searchOpen = searchQuery && searchFold?.query === searchQuery ? searchFold.open : null;
-  const expanded = searchOpen ?? (isOpen || Boolean(searchQuery));
+  const expanded = searchOpen ?? (isOpen || depth !== "source");
   const toggle = () => searchQuery ? setSearchFold({ query: searchQuery, open: !expanded }) : setIsOpen(!expanded);
   const archiveLine = source.archived ? source.archiveNote ?? account : "";
   // An older server sent the full archive name and put its note in the account field.
@@ -398,7 +402,7 @@ function SourceRow({ account, active, choices, formId, hidden, initiallyOpen, sc
         ) : null}
       </div>
       <div className={styles.types} data-approval-streams id={`types-${source.id}`} hidden={scripted && !expanded}>
-        {types.map(stream => <TypeRow choices={choices} formId={formId} key={stream.id} scripted={scripted} source={source} stream={stream} />)}
+        {types.map(stream => <TypeRow choices={choices} formId={formId} key={stream.id} scripted={scripted} searchFields={depth === "fields"} source={source} stream={stream} />)}
       </div>
     </div>
   );

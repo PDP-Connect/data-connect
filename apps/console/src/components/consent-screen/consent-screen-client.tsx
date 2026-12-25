@@ -37,7 +37,6 @@ import {
   approvalReviewNote,
   approvalSummaryLine,
   recordIdentifierDisclosure,
-  approvalSourceCount,
   approvalSourceMatches,
   approvalSourceSearchFrom,
   approvalSourceWords,
