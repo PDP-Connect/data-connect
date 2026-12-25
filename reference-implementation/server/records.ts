@@ -208,6 +208,7 @@ import {
   ownerDeleteHoldsKey,
   passedFiltersAtHorizon,
   replacementKeys,
+  storedCopyStays,
 } from "./record-erasure.ts";
 import { erasePostgresRecordContent, eraseSqliteRecordContent } from "./stores/record-erasure-store.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
@@ -274,6 +275,8 @@ interface RecordEnvelope {
   data?: unknown;
   emitted_at?: string | null | undefined;
   key: unknown;
+  /** With `only_if_absent`: the fields this copy lacks. It also replaces a record that lacks all of them. */
+  missing_fields?: unknown;
   /** The connector could not read all of this record: store it only where no live record has this key. */
   only_if_absent?: unknown;
   op?: "delete" | "upsert";
@@ -2342,6 +2345,7 @@ function toPostgresRecordInput(record: RecordEnvelope): {
   data?: RecordData;
   emitted_at?: string;
   key: unknown;
+  missing_fields?: unknown;
   only_if_absent?: unknown;
   op?: "delete" | "upsert";
   replaced_by?: unknown;
@@ -2358,6 +2362,7 @@ function toPostgresRecordInput(record: RecordEnvelope): {
     stream: record.stream,
     ...(isRecordData(record.data) ? { data: record.data } : {}),
     ...(typeof record.emitted_at === "string" ? { emitted_at: record.emitted_at } : {}),
+    ...(record.missing_fields === undefined ? {} : { missing_fields: record.missing_fields }),
     ...(record.only_if_absent === undefined ? {} : { only_if_absent: record.only_if_absent }),
     ...(record.op ? { op: record.op } : {}),
     ...(record.replaced_by === undefined ? {} : { replaced_by: record.replaced_by }),
@@ -2683,7 +2688,16 @@ async function ingestSqliteRecord(
     }
 
     if (op !== "delete" && record.only_if_absent && current && !current.deleted) {
-      return finishDurableOutcome({ kind: "noop" });
+      const stays =
+        record.missing_fields === undefined ||
+        storedCopyStays(
+          record,
+          current.record_json ? JSON.parse(current.record_json) : null,
+          getDeclaredStream(connectorId, stream)?.schema?.properties
+        );
+      if (stays) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
     }
     if (op === "delete" && record.replaced_by !== undefined) {
       const by = replacementKeys(record.replaced_by, recordKey);
@@ -10063,7 +10077,7 @@ export async function backfillSqliteRecordSemanticTimesForManifest(
 function getDeclaredStream(
   connectorId: string,
   streamName: string
-): { consent_time_field?: string; primary_key?: unknown; semantics?: unknown } | null {
+): { consent_time_field?: string; primary_key?: unknown; schema?: { properties?: object }; semantics?: unknown } | null {
   const row = getOne<ConnectorManifestRow>(referenceQueries.authConnectorsGetManifestById, [connectorId]);
   if (!row?.manifest) {
     return null;

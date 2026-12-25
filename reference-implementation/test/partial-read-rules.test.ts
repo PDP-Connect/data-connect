@@ -11,6 +11,7 @@ import { join } from "node:path";
 import test, { after, before } from "node:test";
 import { closeDb, getDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { storedCopyStays } from "../server/record-erasure.ts";
 import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import {
@@ -48,7 +49,10 @@ const MANIFEST = {
         properties: {
           ...ITEMS.schema.properties,
           at: { format: "date-time", type: "string" },
+          description: { type: ["string", "null"] },
+          file: { type: ["string", "null"] },
           folder: { type: "string" },
+          title: { type: ["string", "null"] },
         },
       },
       selection: { fields: true, resource_field: "folder", resources: true },
@@ -224,12 +228,67 @@ for (const { name, send, since, want } of cases) {
   });
 }
 
+/** A photo that an export brought with or without its details (`title`, `description`) and its `file`. */
+const photo = (value: string, has: object, extra: object = {}) =>
+  page("photo", value, { data: { at: TIME, description: null, file: null, id: "photo", title: null, value, ...has }, ...extra });
+const DETAILS = ["title", "description"];
+const lacking = (...missing_fields: unknown[]) => ({ missing_fields, only_if_absent: true });
+const FILE = { file: "f" };
+
+const twoKinds: readonly { name: string; next: Message; storedHas: object; want: "new" | "stored" }[] = [
+  { name: "a description stays when the next export has none", next: photo("new", FILE, lacking(...DETAILS)), storedHas: { ...FILE, description: "d" }, want: "stored" },
+  { name: "details without a description stay too, also when only the new copy has the file", next: photo("new", FILE, lacking(...DETAILS)), storedHas: { title: "t" }, want: "stored" },
+  { name: "a new copy brings the file that was missing", next: photo("new", FILE, lacking(...DETAILS)), storedHas: {}, want: "new" },
+  { name: "a new copy brings the details that were missing", next: photo("new", { title: "t" }, lacking("file")), storedHas: {}, want: "new" },
+  { name: "a file stays when the next export has neither", next: photo("new", {}, lacking(...DETAILS, "file")), storedHas: FILE, want: "stored" },
+  { name: "with no details in either, the new copy is taken", next: photo("new", FILE, lacking(...DETAILS)), storedHas: FILE, want: "new" },
+  { name: "an empty text is a value", next: photo("new", FILE, lacking(...DETAILS)), storedHas: { title: "" }, want: "stored" },
+  { name: "an empty list opens no way", next: photo("new", FILE, lacking()), storedHas: {}, want: "stored" },
+  { name: "a list with an unknown field opens no way", next: photo("new", FILE, lacking("title", "heading")), storedHas: {}, want: "stored" },
+  { name: "a list with something else than a name opens no way", next: photo("new", FILE, lacking("title", 1)), storedHas: {}, want: "stored" },
+  { name: "a text instead of a list opens no way", next: photo("new", FILE, { missing_fields: "title", only_if_absent: true }), storedHas: {}, want: "stored" },
+  { name: "a list that names a field the new copy has opens no way", next: photo("new", FILE, lacking("title", "file")), storedHas: {}, want: "stored" },
+  { name: "a copy that is not marked incomplete replaces, as before", next: photo("new", {}, { missing_fields: DETAILS }), storedHas: { title: "t" }, want: "new" },
+];
+
+for (const { name, next, storedHas, want } of twoKinds) {
+  test(`two exports with the same photo: ${name}`, async () => {
+    await sync([gone("new"), gone("n2"), gone("other"), gone("old"), photo("stored", storedHas)]);
+    assert.deepEqual(await stored(), { photo: "stored" });
+    await sync([next]);
+    assert.deepEqual(await stored(), { photo: want });
+  });
+}
+
+test("only a field that is absent or null counts as lacking, at the top level", () => {
+  const stays = (stored: unknown, missing_fields: unknown = ["title"], data: object = {}) =>
+    storedCopyStays({ data, missing_fields }, stored, { file: {}, title: {} });
+  for (const value of ["", 0, false, [], {}]) {
+    assert.equal(stays({ title: value }), true, JSON.stringify(value));
+  }
+  assert.equal(stays({ title: null }), false);
+  assert.equal(stays({ more: { title: "t" } }), false);
+  assert.equal(stays({ file: "f" }, ["title", "file"]), true);
+  assert.equal(stays({}, ["title"], { title: "t" }), true);
+  assert.equal(stays({}, ["toString"]), true);
+  for (const unreadable of [null, "text", ["title"]]) {
+    assert.equal(stays(unreadable), true, JSON.stringify(unreadable));
+  }
+});
+
+test("a photo that the source deleted can come back incomplete", async () => {
+  await sync([gone("new"), gone("n2"), gone("other"), gone("old"), photo("stored", { title: "t" }), gone("photo")]);
+  await sync([photo("new", FILE, lacking(...DETAILS)), gone("other")]);
+  assert.deepEqual(await stored(), { photo: "new" });
+  await sync([gone("photo")]);
+});
+
 test("the older copy of something the person deleted goes too, and the new one stays away", async () => {
   await sync([gone("n2"), page("old"), page("new")]);
   await rows(
     `UPDATE records SET deleted = ${POSTGRES_URL ? "TRUE" : "1"}, erased_kept_fields = '[]' WHERE stream = 'pages' AND record_key = 'new' RETURNING 1`
   );
-  await sync([incomplete("new"), page("new"), gone("old", ["new"])]);
+  await sync([incomplete("new"), page("new", "x", lacking("title")), page("new"), gone("old", ["new"])]);
   assert.deepEqual(await stored(), {});
 });
 

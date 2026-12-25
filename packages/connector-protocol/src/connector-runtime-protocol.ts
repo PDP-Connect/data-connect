@@ -119,8 +119,12 @@ export const OBSERVATION_CAPABILITY = "OBSERVATION" as const;
 export const RUN_COVERAGE_V1_CAPABILITY = "RUN_COVERAGE_V1" as const;
 
 /**
- * A host lists it in START when it applies `only_if_absent` and `replaced_by` on a RECORD. A connector sends those two
- * fields only to such a host: another one drops them, and would store the incomplete copy over the whole one.
+ * A host lists it in START when it applies `only_if_absent`, `missing_fields` and `replaced_by` on a RECORD. A connector
+ * sends those fields only to such a host: another one drops them, and would store the incomplete copy over the whole one.
+ *
+ * Only a host where one store decides for all writers may list it. Where every device decides for itself and the newest
+ * copy wins (Personal Server), a device that has not received the whole record yet would store the incomplete one, and
+ * that one would then win on every device.
  */
 export const CONDITIONAL_RECORDS_CAPABILITY = "CONDITIONAL_RECORDS" as const;
 
@@ -876,6 +880,12 @@ export type EmittedMessage =
       op?: "delete";
       /** An incomplete copy: store it only where no record has this key. Needs CONDITIONAL_RECORDS. */
       only_if_absent?: true;
+      /**
+       * With `only_if_absent`: every field that this copy lacks (absent or null). The copy then also replaces a stored
+       * record that lacks all of them. Any other list counts as none. Always send both: a host that does not know this
+       * field keeps the stored record.
+       */
+      missing_fields?: readonly string[];
       /** On a delete: apply it only when every one of these keys is stored. Needs CONDITIONAL_RECORDS. */
       replaced_by?: readonly string[];
     }
