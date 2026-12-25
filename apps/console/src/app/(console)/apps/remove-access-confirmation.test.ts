@@ -67,10 +67,11 @@ test("the confirmation asks what happens to the data, chooses nothing itself, an
     })));
     const choices = [...dom.window.document.querySelectorAll<HTMLInputElement>('input[name="pdpp_disposition"]')];
     assert.deepEqual(choices.map((choice) => [choice.value, choice.checked]), [["keep", false], ["delete", false]]);
-    assert.match(dom.window.document.querySelector('[data-ending-terms="keep"]')?.textContent ?? "", /states no limit for keeping your data/);
+    assert.equal(dom.window.document.querySelector("[data-ending-terms]"), null, "no full terms before an answer is picked");
     const submit = dom.window.document.querySelector<HTMLButtonElement>("[data-ending-submit]")!;
     assert.equal(submit.disabled, true);
-    await act(async () => choices[1]!.click());
+    await act(async () => choices[0]!.click());
+    assert.match(dom.window.document.querySelector('[data-ending-terms="keep"]')?.textContent ?? "", /states no limit for keeping your data/);
     assert.equal(submit.disabled, false);
   } finally { await act(async () => root.unmount()); Object.assign(globalThis, previous); dom.window.close(); }
 });
@@ -154,12 +155,9 @@ test("full-app review submits only explicit per-row choices and clears them when
     assert.match(doc.body.textContent!, /Access that ends now/);
     assert.match(doc.body.textContent!, /Access that already ended/);
     await act(async () => doc.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
-    await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-end-0"][value="delete"]')!.click());
+    assert.equal(doc.querySelector('input[name="full-all"]'), null, "one way of answering is on the page at a time");
+    await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-end-0"][value="keep"]')!.click());
     assert.equal(submit.disabled, true);
-    await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-all"][value="keep"]')!.click());
-    assert.equal(submit.disabled, false);
-    assert.equal(doc.querySelector<HTMLInputElement>('input[name="full-end-0"][value="keep"]')!.checked, true);
-    assert.equal(doc.querySelector<HTMLInputElement>('input[name="full-record-0"][value="keep"]')!.checked, true);
     await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-record-0"][value="delete"]')!.click());
     await act(async () => submit.click());
     assert.deepEqual(posts, [{ action: "disconnect_client", client_id: "client", dispositions: { first: "keep", second: "delete" } }]);
@@ -342,20 +340,26 @@ test("each source has its own native radio group and source-specific legend", as
       return [radios[0]!.name, group.querySelector("legend")!.textContent];
     });
     assert.deepEqual(description, [
-      ["full-all", "Use one answer for all"],
-      ["full-end-0", "What should happen to data from Calendar?"],
-      ["full-end-1", "What should happen to data from Photos?"],
+      ["full-end-0", "What happens to the data from Calendar?"],
+      ["full-end-1", "What happens to the data from Photos?"],
     ]);
+    // An answer given one way does not stay behind, unseen, when the person answers the other way.
+    await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-end-0"][value="keep"]')!.click());
+    await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-end-1"][value="keep"]')!.click());
+    assert.equal(submitRemoval(doc).disabled, false);
+    await act(async () => doc.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+    assert.equal(submitRemoval(doc).disabled, true);
+    assert.equal(doc.querySelectorAll("input:checked").length, 0);
   });
 });
 
-test("one access asks the usual question, and several ask for one answer for all", async () => {
-  for (const [sources, legend] of [[["Calendar"], approvalEndingWords.question("Chat helper")], [["Calendar", "Photos"], "Use one answer for all"]] as const) {
+test("one access or several, the question is the same, and only several can be answered one by one", async () => {
+  for (const sources of [["Calendar"], ["Calendar", "Photos"]]) {
     await withRemoval({
       review: async () => ({ grants: sources.map((source) => reviewGrant(source, source)) }),
       end: async () => assert.fail("nothing is answered yet"),
     }, async (doc) => {
-      assert.equal(doc.querySelector("fieldset > legend")?.textContent, legend);
+      assert.equal(doc.querySelector("fieldset > legend")?.textContent, approvalEndingWords.question("Chat helper"));
       assert.equal([...doc.querySelectorAll("button")].some((button) => button.textContent === "Choose for each one"), sources.length > 1);
     });
   }

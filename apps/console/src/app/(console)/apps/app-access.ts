@@ -36,7 +36,7 @@ export interface AppAccess {
   presentationIdentity?: string;
   setUpOnServer?: boolean;
   returnsToThisComputer?: boolean;
-  /** This group is a list of local sign-ins, not a verified identity or a unit of revocation. */
+  /** This group is a list of local sign-ins, not a verified identity: removing it lists every sign-in's access first. */
   localSignIns?: boolean;
   expiresAt: string | null;
   grantIds: string[];

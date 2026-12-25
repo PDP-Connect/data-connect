@@ -59,8 +59,6 @@ export const browseScenes = [
   defineScene({
     id: "app-remove-confirm",
     journey: "apps",
-    // The scene's app has a return address, so its page removes its access as a whole (an app that signs in from
-    // this computer removes one connection at a time, from each connection's menu).
     pages: [{
       actions: [{ exact: true, name: "Remove access", role: "button" }],
       expect: "Ask it to delete the data",

@@ -199,6 +199,8 @@ export interface AppConnectionRow {
   /** Every permission of this registration the page knows, so a removal can tell when a new one has arrived. */
   readonly shownGrantIds: readonly string[];
   readonly deletionLines?: readonly string[];
+  /** The names of the data sources it can read, for the question before it is removed. */
+  readonly sources: readonly string[];
 }
 
 /** Preserve the presentation order while making any registration available to an in-progress removal. */
@@ -241,6 +243,7 @@ export function projectAppConnections(
       activeGrantIds: connection?.inForce && (!isEarlier || connection.clientId === removableEarlierClient)
         ? connection.grantIds : null,
       shownGrantIds: connection?.allGrantIds ?? [],
+      sources: connection?.sources ?? [],
     }));
   });
 }

@@ -178,7 +178,7 @@ test("bulk removal starts empty and names exactly the chosen apps", async () => 
   const { apps } = buildAppPractice("forty-eight");
   const view = render(React.createElement(AppsGroups, { now: Date.now(), apps }));
   fireEvent.click(view.getByRole("button", { name: NOT_READ_LATELY_RE }));
-  fireEvent.click(view.getByRole("button", { name: "Choose apps to remove" }));
+  fireEvent.click(view.getByRole("button", { name: "Remove access for several apps" }));
   const ticks = view.getAllByRole("checkbox");
   assert.ok(ticks.every(tick => !(tick as HTMLInputElement).checked));
   assert.equal((view.getByRole("button", { name: "Remove access for 0 apps" }) as HTMLButtonElement).disabled, true);
@@ -187,7 +187,10 @@ test("bulk removal starts empty and names exactly the chosen apps", async () => 
   fireEvent.click(view.getByRole("button", { name: "Remove access for 2 apps" }));
   const question = view.getByRole("alertdialog");
   const chosen = [ticks[0]!,ticks[2]!].map(tick=>apps.find(app=>app.hrefId===(tick as HTMLInputElement).value)!);
-  for (const app of chosen) { assert.ok(question.textContent?.includes(app.name)); }
+  for (const app of chosen) {
+    assert.ok(question.textContent?.includes(app.name));
+    for (const source of app.sources) assert.ok(question.textContent?.includes(source), `${app.name}: ${source} is named before the button`);
+  }
   assert.equal(question.querySelectorAll("li:not([data-ending-terms] li)").length,2);
   assert.equal(calls.length,0);
   const submit=question.querySelector<HTMLButtonElement>("button[data-ending-submit]")!;
@@ -200,10 +203,10 @@ test("a keep-or-delete answer never carries over to a different set of apps", ()
   const { apps } = buildAppPractice("forty-eight");
   const view = render(React.createElement(AppsGroups, { now: Date.now(), apps }));
   fireEvent.click(view.getByRole("button", { name: NOT_READ_LATELY_RE }));
-  fireEvent.click(view.getByRole("button", { name: "Choose apps to remove" }));
+  fireEvent.click(view.getByRole("button", { name: "Remove access for several apps" }));
   const ticks = view.getAllByRole("checkbox");
   const ask = (count: number) => {
-    fireEvent.click(view.getByRole("button", { name: `Remove access for ${count} apps` }));
+    fireEvent.click(view.getByRole("button", { name: `Remove access for ${count} app${count === 1 ? "" : "s"}` }));
     const question = view.getByRole("alertdialog");
     assert.equal(question.querySelectorAll("input:checked").length, 0, "nothing is chosen for the person");
     assert.equal(question.querySelector<HTMLButtonElement>("button[data-ending-submit]")?.disabled, true);
@@ -229,10 +232,10 @@ test("unused registrations grouped under a recent sibling can still be removed",
     now: Date.parse("2026-12-06"), apps: [recent, dormant],
   }));
   fireEvent.click(view.getByRole("button", { name: "1 app that has not read lately" }));
-  fireEvent.click(view.getByRole("button", { name: "Choose apps to remove" }));
+  fireEvent.click(view.getByRole("button", { name: "Remove access for several apps" }));
   assert.deepEqual(view.getAllByRole<HTMLInputElement>("checkbox").map((tick) => tick.value), ["dormant"]);
   fireEvent.click(view.getByRole("button", { name: "Tick all" }));
-  fireEvent.click(view.getByRole("button", { name: "Remove access for 1 apps" }));
+  fireEvent.click(view.getByRole("button", { name: "Remove access for 1 app" }));
   const dialog = view.getByRole("alertdialog");
   assert.ok(dialog.textContent?.includes("dormant.example"));
   assert.equal(dialog.textContent?.includes("recent.example"), false);
@@ -253,17 +256,17 @@ test("filtering after Tick all discards hidden selections", () => {
     now: Date.parse("2026-12-06"), apps: [...recent, ...dormant],
   }));
   fireEvent.click(view.getByRole("button", { name: "2 apps that have not read lately" }));
-  fireEvent.click(view.getByRole("button", { name: "Choose apps to remove" }));
+  fireEvent.click(view.getByRole("button", { name: "Remove access for several apps" }));
   fireEvent.click(view.getByRole("button", { name: "Tick all" }));
   assert.ok(view.getByRole("button", { name: "Remove access for 2 apps" }));
   const filter = view.getByRole("searchbox", { name: "Find an app" });
   fireEvent.change(filter, { target: { value: "visible.example" } });
   assert.deepEqual(view.getAllByRole<HTMLInputElement>("checkbox").map((tick) => [tick.value, tick.checked]), [["visible", true]]);
-  fireEvent.click(view.getByRole("button", { name: "Remove access for 1 apps" }));
+  fireEvent.click(view.getByRole("button", { name: "Remove access for 1 app" }));
   assert.equal(view.getByRole("alertdialog").textContent?.includes("hidden.example"), false);
   fireEvent.change(filter, { target: { value: "" } });
   assert.equal(view.queryByRole("alertdialog"), null);
-  assert.equal(view.getByRole<HTMLInputElement>("checkbox", { name: "Remove Hidden app" }).checked, false);
+  assert.equal(view.getByRole<HTMLInputElement>("checkbox", { name: "Remove access for Hidden app" }).checked, false);
 });
 
 test("merged waiting requests put Cancel and every request in the same question", () => {
@@ -289,7 +292,7 @@ test("partial failure names remaining access and retry always reopens the named 
   const {apps}=buildAppPractice("forty-eight");
   const view=render(React.createElement(AppsGroups,{ now: Date.now(), apps}));
   fireEvent.click(view.getByRole("button",{name:NOT_READ_LATELY_RE}));
-  fireEvent.click(view.getByRole("button",{name:"Choose apps to remove"}));
+  fireEvent.click(view.getByRole("button",{name:"Remove access for several apps"}));
   const ticks=view.getAllByRole("checkbox");
   fireEvent.click(ticks[0]!);fireEvent.click(ticks[1]!);
   const failed=apps.find(app=>app.hrefId===(ticks[0] as HTMLInputElement).value)!;

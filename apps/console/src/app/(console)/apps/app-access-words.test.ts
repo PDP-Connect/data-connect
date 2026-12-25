@@ -40,7 +40,7 @@ test("an existing stop is not told as an owner action; current owner removal sti
   const page = await readFile(new URL("./[grantId]/app-page.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(list, /stoppedReason/);
   assert.doesNotMatch(page, /stoppedReason/);
-  assert.match(page, /justRemoved\s*\? ` You removed it/);
+  assert.match(page, /justRemoved\s*\? ` You ended this access/);
 });
 
 test("Connect's technical app list uses the same data-source names as Apps", async () => {
@@ -133,10 +133,10 @@ test("near deadlines use the actual time zone at expiry and a seven-day cutoff",
 
 test("the question before removing one approval is a sentence, with the day it was given when that is known", async () => {
   const { removeConnectionEffect, removeConnectionQuestion } = await import("./app-access-words.ts");
-  assert.equal(removeConnectionQuestion("Concert Finder", ["Dec 9"]), "Remove the approval you gave Concert Finder on Dec 9?");
-  assert.equal(removeConnectionQuestion("Concert Finder", ["Dec 9, 2025"]), "Remove the approval you gave Concert Finder on Dec 9, 2025?");
-  assert.equal(removeConnectionQuestion("Concert Finder", []), "Remove Concert Finder’s approval?");
-  assert.equal(removeConnectionEffect(["Dec 9"]), "It will no longer be able to read your data through this approval.");
+  assert.equal(removeConnectionQuestion("Concert Finder", ["Dec 9"]), "Remove the access you gave Concert Finder on Dec 9?");
+  assert.equal(removeConnectionQuestion("Concert Finder", ["Dec 9, 2025"]), "Remove the access you gave Concert Finder on Dec 9, 2025?");
+  assert.equal(removeConnectionQuestion("Concert Finder", []), "Remove this access?");
+  assert.equal(removeConnectionEffect(["Gmail"], null), "This ends its access to Gmail.");
   const page = await readFile(new URL("./[grantId]/app-page.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(page, /name\.toLowerCase\(\)/);
 });
@@ -146,8 +146,8 @@ test("a row that holds several approvals names them all, before and in the quest
   const days = ["Nov 20", "Dec 1", "Dec 9"];
   const plain = (words: string) => words.replace(/\u00a0/g, " ");
   assert.equal(plain(connectionName(days)), "3 approvals, the latest on Dec 9");
-  assert.equal(plain(removeConnectionQuestion("Concert Finder", days)), "Remove the 3 approvals you gave Concert Finder?");
-  assert.equal(removeConnectionEffect(days), "You gave the first on Nov 20 and the latest on Dec 9. It will no longer be able to read your data through them.");
+  assert.equal(plain(removeConnectionQuestion("Concert Finder", days)), "Remove the access you gave Concert Finder in 3 approvals?");
+  assert.equal(removeConnectionEffect(["Gmail", "Notes"], "Concert Finder keeps its other access."), "This ends its access to Gmail and Notes. Concert Finder keeps its other access.");
 });
 
 test("an approval says the time only beside another one of the same day", async () => {

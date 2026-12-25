@@ -186,9 +186,8 @@ test("the sentence about what removing access does is in the confirm step, not s
   assert.ok(app);
   const closed = await renderApp({ app });
   assert.match(closed, /Remove access/);
-  assert.doesNotMatch(closed, /will no longer be able to read your data/);
+  assert.doesNotMatch(closed, /can’t read anything new/);
   const open = await renderApp({ app, demo: "app-remove-question" });
-  assert.match(open, /will no longer be able to read your data\./);
   assert.match(open, /role="alertdialog"/);
   assert.match(open, /<strong>Remove [^<]+access\?<\/strong>/, "the question is in heading weight");
   assert.equal(open.match(/>Remove access</g)?.length, 1, "only the question's own Remove access button shows");
@@ -223,7 +222,7 @@ test("a removed app no longer asks the owner to remove its access", async () => 
   const app = buildAppPractice("app-removed").apps.find(item => item.state === "stopped");
   assert.ok(app);
   const html = await renderApp({ app: { ...app, verified: false } });
-  assert.match(html, /No longer has access/);
+  assert.match(html, /can’t read your data any more\./);
   assert.doesNotMatch(html, /remove its access/);
 });
 

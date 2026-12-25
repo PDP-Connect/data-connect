@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { approvalHeadlineName, approvalIdentity, connectedAppIdentity } from "@pdpp/display";
-import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { dayAtTime, personDate, personDay, personOffsetAt, personTime, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
@@ -47,15 +47,14 @@ export function connectionName(days: readonly string[], language = "en-US"): str
 
 /** The question that asks before ending what one row holds, with the day it was given when that is known. */
 export function removeConnectionQuestion(appName: string, days: readonly string[], language = "en-US"): string {
-  if (!days.length) return `Remove ${appName}’s approval?`;
-  if (days.length === 1) return `Remove the approval you gave ${appName} on ${days[0]}?`;
-  return `Remove the ${countWords(days.length, APPROVALS, language)} you gave ${appName}?`;
+  if (!days.length) return "Remove this access?";
+  if (days.length === 1) return `Remove the access you gave ${appName} on ${days[0]}?`;
+  return `Remove the access you gave ${appName} in ${countWords(days.length, APPROVALS, language)}?`;
 }
 
-/** What that removal does. */
-export function removeConnectionEffect(days: readonly string[]): string {
-  if (days.length <= 1) return "It will no longer be able to read your data through this approval.";
-  return `You gave the first on ${days[0]} and the latest on ${days.at(-1)}. It will no longer be able to read your data through them.`;
+/** What that removal ends, source by source, and what the app can still read afterwards. */
+export function removeConnectionEffect(sources: readonly string[], keeps: string | null, language = "en-US"): string {
+  return [sources.length ? `This ends its access to ${joinList(sources, language)}.` : "", keeps ?? ""].filter(Boolean).join(" ");
 }
 
 /** The kinds of record one source row lets the app read, as the app's own page lists them. */

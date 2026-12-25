@@ -769,6 +769,23 @@ export const approvalEndingWords = {
   delete: "Ask it to delete the data",
 } as const;
 
+/**
+ * What each answer does, in one line under it. The full terms of the answer the person picks follow it
+ * ({@link approvalEndingTerms}). `reads` says what the app can no longer read; null when it still reads through other
+ * access. `leftOutBy` names the narrower access that remains or replaces this one, because the answer also covers what
+ * that access leaves out (Core §7, narrowing).
+ */
+export function approvalEndingLines({
+  reads = "It can’t read anything new.",
+  leftOutBy,
+}: { reads?: string | null; leftOutBy?: string } = {}): { keep: string; delete: string } {
+  const leftOut = leftOutBy ? `, also data ${leftOutBy} leaves out,` : "";
+  return {
+    keep: `${reads ? `${reads} ` : ""}It may keep what it has${leftOut} and use it only for what you allowed.`,
+    delete: `It must delete it${leftOut} within 30 days of getting your request. DataConnect can’t check that it did.`,
+  };
+}
+
 /** Why access ended, from what the server recorded. An ending from before it recorded who did it says so. */
 export function approvalEndingReason(
   cause: "owner" | "client" | "server" | "expired" | null,

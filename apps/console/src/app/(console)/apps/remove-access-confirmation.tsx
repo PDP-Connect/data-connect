@@ -4,13 +4,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Caption } from "@pdpp/brand-react";
-import { approvalEndingWords } from "@pdpp/display";
 import { PendingButton } from "../components/pending-button.tsx";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Button } from "../components/button.tsx";
 import { NEW_ACCESS_ARRIVED } from "./app-action-words.ts";
 import type { AccessEndingGrant, EndAccessInput, EndAccessResult, EndingDisposition } from "../lib/ref-client.ts";
-import { EndingChoice } from "./ending-choice.tsx";
+import { connectionName } from "./app-access-words.ts";
+import { EndingChoice, type EndingLines } from "./ending-choice.tsx";
 
 type ReturnFocus = () => HTMLElement | null | undefined;
 
@@ -225,7 +225,7 @@ type EndingSelections = ReadonlyMap<string, EndingDisposition>;
 const REVIEW_FAILED = "The access list could not be read. Try again.";
 
 export function ReviewAppRemoval({
-  app, id, sentence, submitLabel, clientIds, review, end, deleteKept, answerEnded, removesWithoutAccess, sourceName, date, onCancel, onComplete, returnFocus,
+  app, id, sentence, submitLabel, clientIds, review, end, deleteKept, answerEnded, removesWithoutAccess, sourceName, date, lines, onCancel, onComplete, returnFocus,
 }: {
   app: string;
   id: string;
@@ -243,6 +243,7 @@ export function ReviewAppRemoval({
   sourceName: (grant: AccessEndingGrant) => string;
   /** Writes when access was allowed; `beside` are the other moments listed, so two of one day can be told apart. */
   date: (issuedAt: string, beside: readonly string[]) => string;
+  lines?: EndingLines;
   onCancel: () => void;
   onComplete: () => void;
   returnFocus?: ReturnFocus;
@@ -291,6 +292,12 @@ export function ReviewAppRemoval({
   function chooseOne(grantId: string, disposition: EndingDisposition) {
     setAll(null);
     setChoices((previous) => new Map(previous).set(grantId, disposition));
+  }
+  /** One answer for all, or one for each. An answer given the other way would not be on the page any more, so it goes. */
+  function answerOtherWay() {
+    setEach(!each);
+    setAll(null);
+    setChoices(new Map());
   }
   function readAgain(message: string | null) {
     setNotice(message);
@@ -341,8 +348,28 @@ export function ReviewAppRemoval({
     keep: [...new Set(required.flatMap((grant) => grant.options.keep.statements))],
     delete: [...new Set(required.flatMap((grant) => grant.options.delete.statements))],
   };
-  const states = { active: "Can read now", expired: "Expired", revoked: "Removed", unknown: "State unknown" };
+  const states = { active: null, expired: "Expired", revoked: "Removed", unknown: "State unknown" };
   const stages = { offered: "Delete request already recorded", recorded: "Delete request recorded", sent: "Delete request already sent", receipt_reported: "App reported receiving the delete request" };
+  // One line for each source and state, however many approvals it came from. Answered one by one, each has its own.
+  const listed = (effect: AccessEndingGrant["effect"]) => {
+    const rows = new Map<string, { source: string; state: string | null; grants: AccessEndingGrant[] }>();
+    for (const grant of grants) {
+      if (grant.effect !== effect) continue;
+      const source = sourceName(grant);
+      const answer = grant.disposition_required || deleteKept ? null : grant.disposition === "keep" ? "You let it keep the data" : stages[grant.stage];
+      const state = [states[grant.read_state], answer].filter(Boolean).join(" · ");
+      const key = each ? grant.grant_id : JSON.stringify([source, state]);
+      const row = rows.get(key);
+      if (row) row.grants.push(grant);
+      else rows.set(key, { source, state, grants: [grant] });
+    }
+    return [...rows].map(([key, row]) => ({ ...row, key, allowed: connectionName(
+      row.grants.map(({ issued_at }) => issued_at).sort((a, b) => Date.parse(a) - Date.parse(b)).map((at) => date(at, grants.map((other) => other.issued_at))),
+    ) }));
+  };
+  /** What the server says about a delete request the app has not received yet, once for the whole list. */
+  const warnings = (effect: AccessEndingGrant["effect"]) =>
+    [...new Set(grants.flatMap((grant) => grant.effect === effect && grant.warning ? [grant.warning] : []))];
   return (
     <div aria-labelledby={id} className="rr-g-stack" onKeyDown={onKeyDown} role="alertdialog">
       <p id={id} ref={sentenceRef} tabIndex={-1}><strong>{sentence}</strong></p>
@@ -351,29 +378,33 @@ export function ReviewAppRemoval({
       {!reviews && !loadFailed ? <p role="status">Reading access…</p> : null}
       {reviews && !grants.length ? <p>{recordOnly ? "Nothing is left to answer." : "No access to remove."}</p> : null}
       <fieldset disabled={busy} className="rr-g-stack">
-        {required.length > 0 ? <>
-          <EndingChoice app={app} id={`${id}-all`} name={`${id}-all`} legend={several ? "Use one answer for all" : approvalEndingWords.question(app)} retention={[]} statements={terms} onChange={chooseAll} value={all} />
-          {several ? <Button type="button" tone="outlined" aria-expanded={each} onClick={() => setEach(!each)}>Choose for each one</Button> : null}
-        </> : null}
         {(["end", "record"] as const).map((effect) => {
-          const rows = grants.filter((grant) => grant.effect === effect);
+          const rows = listed(effect);
           return rows.length ? (
             <section className="rr-g-stack" key={effect} aria-labelledby={`${id}-${effect}`}>
-              <h3 id={`${id}-${effect}`}>{effect === "end" ? "Access that ends now" : "Access that already ended"}</h3>
-              {rows.map((grant, index) => {
+              <h3 className="pdpp-label" id={`${id}-${effect}`}>{effect === "end" ? "Access that ends now" : "Access that already ended"}</h3>
+              {rows.map(({ key, source, state, allowed, grants: [grant] }, index) => {
                 const rowId = `${id}-${effect}-${index}`;
-                return <div className="rr-g-stack" key={grant.grant_id}>
-                  <p><strong>{sourceName(grant)}</strong></p>
-                  <p className="rr-g-second">Allowed {date(grant.issued_at, grants.map((other) => other.issued_at))} · {states[grant.read_state]}</p>
-                  {deleteKept ? grant.options.delete.statements.map(statement => <p key={statement}>{statement}</p>) : grant.disposition_required ? each ? (
-                    <EndingChoice app={app} id={rowId} name={rowId} legend={`What should happen to data from ${sourceName(grant)}?`} retention={[]} statements={{ keep: grant.options.keep.statements, delete: grant.options.delete.statements }} onChange={(choice) => chooseOne(grant.grant_id, choice)} value={choices.get(grant.grant_id) ?? null} />
-                  ) : null : <p className="rr-g-second">{grant.disposition === "keep" ? "Keep recorded" : stages[grant.stage]}</p>}
-                  {grant.warning ? <p className="rr-g-second">{grant.warning}</p> : null}
+                return <div className="rr-g-stack" key={key}>
+                  <p>{source}<span className="rr-g-second"> · {[allowed, state].filter(Boolean).join(" · ")}</span></p>
+                  {each && grant?.disposition_required ? (
+                    <EndingChoice app={app} id={rowId} name={rowId} legend={`What happens to the data from ${source}?`} lines={lines} retention={[]} statements={{ keep: grant.options.keep.statements, delete: grant.options.delete.statements }} onChange={(choice) => chooseOne(grant.grant_id, choice)} value={choices.get(grant.grant_id) ?? null} />
+                  ) : null}
                 </div>;
               })}
+              {warnings(effect).map((warning) => <p className="rr-g-second" key={warning}>{warning}</p>)}
             </section>
           ) : null;
         })}
+        {deleteKept && grants.length > 0 ? (
+          <div className="rr-g-prose rr-g-second" data-ending-terms="delete">
+            {[...new Set(grants.flatMap((grant) => grant.options.delete.statements))].map((statement) => <p key={statement}>{statement}</p>)}
+          </div>
+        ) : null}
+        {required.length > 0 && !each ? (
+          <EndingChoice app={app} id={`${id}-all`} name={`${id}-all`} lines={lines} retention={[]} statements={terms} onChange={chooseAll} value={all} />
+        ) : null}
+        {several ? <Button type="button" tone="outlined" aria-expanded={each} onClick={answerOtherWay}>{each ? "Use one answer for all" : "Choose for each one"}</Button> : null}
       </fieldset>
       <div className="rr-g-buttons">
         <Button data-ending-submit="" type="button" disabled={busy || !ready} tone="danger" onClick={() => void submit()}>{busy ? "Working…" : submitLabel}</Button>
