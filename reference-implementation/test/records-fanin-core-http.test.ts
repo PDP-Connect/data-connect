@@ -26,6 +26,7 @@ import { startServer } from "../server/index.ts";
 import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import { DEFAULT_ACCOUNT_BINDING_KEY } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
@@ -307,6 +308,31 @@ const CASES: Array<[string, Case]> = [];
 function acceptance(name: string, run: Case): void {
   CASES.push([name, run]);
 }
+
+acceptance("a deleted default account: an approval names the account that comes after it", async (ctx) => {
+  const store = createRequestConnectorInstanceStore();
+  const account = { connectorId: CONNECTOR_KEY, now: "2026-10-01T00:00:00.000Z", ownerSubjectId: OWNER_ID };
+  const { connectorInstanceId: first } = await store.ensureDefaultAccountConnection(account);
+  await put(first, row("a", 1));
+  const earlier = await grantToken(ctx, [first]);
+  assert.deepEqual((await traverse(ctx, earlier, {})).ids, [["a"]]);
+  const deleted = await http(`${ctx.asUrl}/_ref/connections/${first}`, { method: "DELETE" });
+  assert.ok(deleted.status < 300, JSON.stringify(deleted.body));
+
+  const next = await store.undeletedAccountId({
+    ...DEFAULT_ACCOUNT_BINDING_KEY,
+    connectorId: CONNECTOR_KEY,
+    ownerSubjectId: OWNER_ID,
+  });
+  assert.notEqual(next, first);
+  await assert.rejects(grantToken(ctx, [first]), "the deleted account cannot be approved");
+  const token = await grantToken(ctx, [next]);
+  await store.clearDefaultAccountTombstone(account);
+  assert.equal((await store.ensureDefaultAccountConnection(account)).connectorInstanceId, next);
+  await put(next, row("b", 2));
+  assert.deepEqual((await traverse(ctx, token, {})).ids, [["b"]]);
+  assert.notEqual((await read(ctx, earlier, {})).status, 200, "the earlier approval stays with the deleted account");
+});
 
 // ─── F: ordering and continuation ───────────────────────────────────────────
 

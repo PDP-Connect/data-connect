@@ -39,6 +39,8 @@ export interface Account {
   readonly secret: (value: string) => string;
   readonly setupFields: Json;
   readonly stream: string;
+  /** The connector needs no sign-in, so the owner connects it by running it and names no account. */
+  readonly withoutAccount?: true;
 }
 
 // The shipped definitions. The first two cannot check a sign-in until a sync runs; the third checks it at once.
@@ -73,6 +75,18 @@ export const GMAIL: Account = {
   secret: (value) => value,
   setupFields: { account_email: "made-up@example.com" },
   stream: "labels",
+};
+
+export const POCKET: Account = {
+  checksAtOnce: false,
+  connector: "pocket",
+  fields: ["id"],
+  file: "pocket.json",
+  kind: "none",
+  secret: (value) => value,
+  setupFields: {},
+  stream: "items",
+  withoutAccount: true,
 };
 
 const connectorDir = mkdtempSync(join(tmpdir(), "pdpp-added-again-connector-"));
@@ -178,12 +192,26 @@ export class Journey {
     });
   }
 
+  /** Runs the connector by its name, as the owner does for a source without a named account. */
+  async runConnector(): Promise<void> {
+    const started = await post(`${this.#asUrl}/_ref/connectors/${this.#account.connector}/run`, {});
+    assert.equal(started.status, 202, JSON.stringify(started.body));
+    const active = await createRequestConnectorInstanceStore().listActiveByConnector(OWNER, this.#account.connector);
+    assert.equal(active.length, 1, "one source");
+    this.connectionId = String(active[0]?.connectorInstanceId);
+    await this.untilNoSyncRuns();
+  }
+
   async connect(manifest: Json): Promise<void> {
-    const created = await this.addAccount();
-    assert.equal(created.status, 201, JSON.stringify(created.body));
-    this.connectionId = String(created.body.connection_id);
-    const signedIn = await this.signIn("first-sign-in");
-    assert.equal(signedIn.status, 201, JSON.stringify(signedIn.body));
+    if (this.#account.withoutAccount) {
+      await this.runConnector();
+    } else {
+      const created = await this.addAccount();
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      this.connectionId = String(created.body.connection_id);
+      const signedIn = await this.signIn("first-sign-in");
+      assert.equal(signedIn.status, 201, JSON.stringify(signedIn.body));
+    }
     this.#ownerToken = await ownerToken(this.#asUrl);
     await this.saveRecord();
     assert.equal(await this.status(), "active");
@@ -192,17 +220,22 @@ export class Journey {
 
   /** Saves the one record of the source. */
   async saveRecord(): Promise<void> {
+    const saved = await this.sendRecord(this.connectionId);
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  }
+
+  /** Sends the one record to the connection with this id. */
+  sendRecord(connectionId: string) {
     const record = { id: "kept", name: "kept", url: "https://example.com/kept" };
-    const saved = await request(
+    return request(
       `${this.#rsUrl}/v1/ingest/${this.#account.stream}?connector_id=${this.#account.connector}` +
-        `&connector_instance_id=${this.connectionId}`,
+        `&connector_instance_id=${connectionId}`,
       {
         body: JSON.stringify({ data: record, emitted_at: "2026-01-01T00:00:00Z", key: "kept" }),
         headers: { Authorization: `Bearer ${this.#ownerToken}`, "Content-Type": "application/x-ndjson" },
         method: "POST",
       }
     );
-    assert.equal(saved.status, 200, JSON.stringify(saved.body));
   }
 
   /** The owner approves the app for the source as it is now; the app reads with this approval from here on. */

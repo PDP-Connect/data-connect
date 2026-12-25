@@ -20,6 +20,7 @@ import {
   errorCode,
   GMAIL,
   type Journey,
+  POCKET,
   READABLE,
   SLACK,
   withJourney,
@@ -140,6 +141,42 @@ for (const [database, url, skip] of databases) {
       });
     });
   }
+
+  test(`a source without a named account, deleted and run again: it starts as a new source; apps need a new approval (${database})`, {
+    skip,
+  }, async () => {
+    await withJourney(POCKET, url, async (journey) => {
+      const deleted: string[] = [];
+      for (const round of ["first", "second", "third"]) {
+        await journey.deleteSource();
+        deleted.push(journey.connectionId);
+        const appAfterDeletion = (await journey.reads()).app;
+        assert.notEqual(appAfterDeletion, READABLE.app);
+
+        await journey.runConnector();
+        const added = journey.connectionId;
+        assert.equal(await journey.recordCount(), 0, "the erased record is not back");
+        await journey.saveRecord();
+        assert.deepEqual(
+          await journey.reads(),
+          { app: appAfterDeletion, owner: READABLE.owner },
+          "the approval from before the deletion reads nothing"
+        );
+        assert.ok(!deleted.includes(added), `a new source after the ${round} deletion`);
+
+        await journey.runConnector();
+        assert.equal(journey.connectionId, added, "run twice: one source");
+        for (const id of deleted) {
+          assert.equal(await journey.markedDeleted(id), true, `${id} stays deleted`);
+          const late = await journey.sendRecord(id);
+          assert.ok(late.status === 404 || late.status === 409, JSON.stringify(late));
+        }
+        assert.equal(await journey.recordCount(), 1);
+        await journey.approveApp();
+        assert.deepEqual(await journey.reads(), READABLE, "with a new approval the app reads the new source");
+      }
+    });
+  });
 
   // This connector worked before the repair; these cases pass on both sides of it.
   for (const state of ["active", "paused"] as const) {

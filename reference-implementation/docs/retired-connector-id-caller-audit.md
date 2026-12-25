@@ -52,7 +52,8 @@ path pass.
    resolves the instance, passes the stored pair to its purge seam and inserts
    the exact tombstone before deleting by instance, for SQLite and PostgreSQL.
    `clearDefaultAccountTombstone` is the explicit reconnect operation for one
-   exact identity, not a family-wide reset. The instance store's family queries,
+   exact identity, not a family-wide reset; the source comes back under a new
+   instance ID. The instance store's family queries,
    device binding recovery, search and scheduler inventories remain
    independent consumers of raw IDs (F/E/D rows below).
 2. **Type and install/artifact resolution.** Use a separate value at a

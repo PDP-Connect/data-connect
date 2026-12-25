@@ -147,7 +147,7 @@ import {
   ConnectorInstanceResolutionError,
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
-  makeDefaultAccountConnectorInstanceId,
+  DEFAULT_ACCOUNT_BINDING_KEY,
   resolveOwnerConnectorInstanceNamespace,
 } from "./stores/connector-instance-store.ts";
 import {
@@ -2714,7 +2714,11 @@ async function resolveEligibleInstanceIdsForApproval(
     ? isConfiguredStorageFulfillment(storageBinding)
     : isConfiguredFulfillment(sourceBinding, storageBinding);
   const configuredDefaultInstanceId = configuredFulfillment
-    ? makeDefaultAccountConnectorInstanceId(subjectId, storageBinding.connector_id)
+    ? await connectorInstanceStore.undeletedAccountId({
+        ...DEFAULT_ACCOUNT_BINDING_KEY,
+        connectorId: storageBinding.connector_id,
+        ownerSubjectId: subjectId,
+      })
     : null;
   const explicitIds = Array.from(new Set(streams.flatMap((stream) => stream.instance_ids ?? [])));
   const explicitBindings = await Promise.all(
@@ -5053,7 +5057,13 @@ export async function getPersonalPendingConsent(
     )`;
   const unboundMode = allowUnbound === "single-person" ? 2 : Number(allowUnbound);
   const native = resolveConfiguredNativeStorageBinding();
-  const nativeConnectionId = native ? makeDefaultAccountConnectorInstanceId(subjectId, native.connector_id) : null;
+  const nativeConnectionId = native
+    ? await activeAccountStore().undeletedAccountId({
+        ...DEFAULT_ACCOUNT_BINDING_KEY,
+        connectorId: native.connector_id,
+        ownerSubjectId: subjectId,
+      })
+    : null;
   if (postgres) {
     return await pgOne<PendingConsentRow>(sql.replace("SELECT pending.*", "SELECT pending.*, pending.params_json::text, pending.approval_review_json::text"),
       [value, subjectId, nativeConnectionId, unboundMode, Number(surface !== "waiting"), Number(surface !== "decline")]
@@ -5922,18 +5932,22 @@ interface ReviewedInstanceCheck {
   subjectId: string;
 }
 
-function reviewedInstanceChecksForGrant(input: {
+async function reviewedInstanceChecksForGrant(input: {
   acceptedRevisionFulfillment?: boolean;
   resolvedStreams: ResolvedGrantStream[];
   sourceBinding: SourceBinding;
   storageBinding: StorageBinding;
   subjectId: string;
-}): ReviewedInstanceCheck[] {
+}): Promise<ReviewedInstanceCheck[]> {
   const configuredFulfillment = input.acceptedRevisionFulfillment
     ? isConfiguredStorageFulfillment(input.storageBinding)
     : isConfiguredFulfillment(input.sourceBinding, input.storageBinding);
   const configuredDefaultInstanceId = configuredFulfillment
-    ? makeDefaultAccountConnectorInstanceId(input.subjectId, input.storageBinding.connector_id)
+    ? await activeAccountStore().undeletedAccountId({
+        ...DEFAULT_ACCOUNT_BINDING_KEY,
+        connectorId: input.storageBinding.connector_id,
+        ownerSubjectId: input.subjectId,
+      })
     : null;
   const seen = new Set<string>();
   const checks: ReviewedInstanceCheck[] = [];
@@ -10166,6 +10180,22 @@ async function persistApprovedBatchRowsAtomically(input: {
   // One reliance decision accepted the identity for the whole batch, so every child
   // grant in it records the same signal.
   const trustSignalJson = serializeTrustSignal(input.trustSignal);
+  // Which accounts to check is settled before the transaction; whether each is still active is read inside it.
+  const reviewedInstanceChecks = (
+    await Promise.all(
+      input.resolvedEntries.map((entry) =>
+        reviewedInstanceChecksForGrant({
+          acceptedRevisionFulfillment: Boolean(
+            readRetainedSourceDeclarationSnapshot(entry.slice).accepted_revision_reference
+          ),
+          resolvedStreams: entry.resolvedStreams,
+          sourceBinding: entry.slice.source_binding as SourceBinding,
+          storageBinding: entry.storageBinding,
+          subjectId: input.subjectId,
+        })
+      )
+    )
+  ).flat();
   if (isPostgresStorageBackend()) {
     return await withPostgresTransaction(async (client) => {
       await requirePersonMayApprovePostgres(client, input.subjectId);
@@ -10188,20 +10218,7 @@ async function persistApprovedBatchRowsAtomically(input: {
         parentPackageId: input.parentPackageId,
         subjectId: input.subjectId,
       });
-      await requirePostgresReviewedInstancesActive(
-        client,
-        input.resolvedEntries.flatMap((entry) =>
-          reviewedInstanceChecksForGrant({
-            acceptedRevisionFulfillment: Boolean(
-              readRetainedSourceDeclarationSnapshot(entry.slice).accepted_revision_reference
-            ),
-            resolvedStreams: entry.resolvedStreams,
-            sourceBinding: entry.slice.source_binding as SourceBinding,
-            storageBinding: entry.storageBinding,
-            subjectId: input.subjectId,
-          })
-        )
-      );
+      await requirePostgresReviewedInstancesActive(client, reviewedInstanceChecks);
       await client.query(
         `INSERT INTO grant_packages(
            package_id, subject_id, client_id, status, package_json,
@@ -10350,19 +10367,7 @@ async function persistApprovedBatchRowsAtomically(input: {
       parentPackageId: input.parentPackageId,
       subjectId: input.subjectId,
     });
-    requireSqliteReviewedInstancesActive(
-      input.resolvedEntries.flatMap((entry) =>
-        reviewedInstanceChecksForGrant({
-          acceptedRevisionFulfillment: Boolean(
-            readRetainedSourceDeclarationSnapshot(entry.slice).accepted_revision_reference
-          ),
-          resolvedStreams: entry.resolvedStreams,
-          sourceBinding: entry.slice.source_binding as SourceBinding,
-          storageBinding: entry.storageBinding,
-          subjectId: input.subjectId,
-        })
-      )
-    );
+    requireSqliteReviewedInstancesActive(reviewedInstanceChecks);
     exec(referenceQueries.authGrantPackagesInsert, [
       input.packageId,
       input.subjectId,
@@ -11058,7 +11063,7 @@ export async function approveGrant(
     grantJson: JSON.stringify(grant),
     issuedAt,
     persistedStorageBinding,
-    reviewedInstanceChecks: reviewedInstanceChecksForGrant({
+    reviewedInstanceChecks: await reviewedInstanceChecksForGrant({
       acceptedRevisionFulfillment: Boolean(readRetainedSourceDeclarationSnapshot(request).accepted_revision_reference),
       resolvedStreams,
       sourceBinding,
