@@ -66,6 +66,7 @@ import {
   resolveDisplayNamesForBindings,
   resolveFanInBindings,
 } from "./connection-identity.ts";
+import { mapWithConcurrency } from "./concurrency.ts";
 import { withConnectorInstanceWrite, type WriteOptions } from "./connector-instance-write-coordinator.ts";
 import {
   assertConnectorManifestStreamAbsentSync,
@@ -2754,6 +2755,9 @@ export function semanticStreamsBehindBackend(
   ];
 }
 
+/** As many texts at once as the search work of a device batch. */
+const REPAIR_EMBEDDING_CONCURRENCY = 4;
+
 /** What a page of records needs in the index: the entries to write, and those that must go. */
 async function buildSemanticIndexEntries(
   rows: readonly SemanticDbRow[],
@@ -2762,9 +2766,8 @@ async function buildSemanticIndexEntries(
   existingIdentities: ReadonlyMap<string, string | null> | null
 ): Promise<{ entries: SemanticIndexEntry[]; obsolete: SemanticObsoleteEntry[] }> {
   const { connectorId, connectorInstanceId, declaredFields, frozenBackend, frozenBackendIdentity, stream } = scope;
-  const entries: SemanticIndexEntry[] = [];
+  const wanted: { inputIdentity: string; recordKey: string; scopeKey: string; text: string; version: number }[] = [];
   const obsolete: SemanticObsoleteEntry[] = [];
-  let embeddingChain = Promise.resolve();
   for (const row of rows) {
     let data: SemanticRecordData | null = null;
     try {
@@ -2794,20 +2797,20 @@ async function buildSemanticIndexEntries(
       if (existing === inputIdentity || !(declaredFields.includes(field) || existing !== undefined)) {
         continue;
       }
-      embeddingChain = embeddingChain.then(async () => {
-        entries.push({
-          connectorId,
-          connectorInstanceId,
-          recordKey: row.record_key,
-          scopeKey,
-          inputIdentity,
-          vector: await embedDocumentWithAdmission(text, frozenBackend),
-          version,
-        });
-      });
+      wanted.push({ inputIdentity, recordKey: row.record_key, scopeKey, text, version });
     }
   }
-  await embeddingChain;
+  // The machine's threads are divided over the places for embedding work: one text at a time would use one share.
+  const entries = await mapWithConcurrency(
+    wanted,
+    Math.min(REPAIR_EMBEDDING_CONCURRENCY, configuredSemanticWorkLimit()),
+    async ({ text, ...entry }) => ({
+      ...entry,
+      connectorId,
+      connectorInstanceId,
+      vector: await embedDocumentWithAdmission(text, frozenBackend),
+    })
+  );
   return { entries, obsolete };
 }
 
