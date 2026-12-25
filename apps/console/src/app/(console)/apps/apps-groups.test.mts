@@ -585,3 +585,37 @@ test("the source filter uses owner inventory and exact current connection rows, 
   assert.deepEqual(appsReadingConnection(applications, inventory, "empty"), { name: "Unused source", apps: [] });
   assert.equal(appsReadingConnection(applications, inventory, "not-listed"), null);
 });
+
+function twoRegistrations() {
+  const base = buildAppPractice("one").apps[0]!;
+  const current = { ...base, hrefId: "current", state: "reading" as const, presentationIdentity: "verified-app", since: "2026-09-01T00:00:00Z", lastRead: "2026-09-02T00:00:00Z" };
+  const earlier = { ...current, hrefId: "earlier", state: "stopped" as const, lastRead: "2026-11-25T12:00:00Z" };
+  return { current, earlier, now: Date.parse("2026-11-26T12:00:00Z") };
+}
+
+test("a list that draws only what reads now groups an app by the newest read of every registration", () => {
+  const { current, earlier, now } = twoRegistrations();
+  // The fold is a button only beside an app that did read lately.
+  const fresh = { ...current, hrefId: "fresh", name: "Fresh app", presentationIdentity: "another-app", lastRead: "2026-11-25T00:00:00Z" };
+  const alone = render(React.createElement(AppsGroups, { now, apps: [current, fresh] }));
+  assert.ok(alone.queryByRole("button", { name: NOT_READ_LATELY_RE }));
+  cleanup();
+  const joined = render(React.createElement(AppsGroups, { now, apps: [current, fresh], registrations: [current, earlier, fresh] }));
+  assert.equal(joined.queryByRole("button", { name: NOT_READ_LATELY_RE }), null);
+});
+
+test("the list for one source says the newest read over the registrations it is given", () => {
+  const { current, earlier, now } = twoRegistrations();
+  const shown = (apps: typeof current[], registrations?: (typeof current | typeof earlier)[]) => {
+    const view = render(React.createElement(AppsForSource, {
+      apps, ...(registrations ? { registrations } : {}), fullAccess: { id: "full-access", heading: "Full access", rows: [] },
+      fullAccessKnown: true, language: "en-US", now, sourceName: "Mail",
+    }));
+    const text = view.container.textContent;
+    cleanup();
+    return text;
+  };
+  const newest = shown([{ ...current, lastRead: earlier.lastRead }]);
+  assert.notEqual(shown([current]), newest);
+  assert.equal(shown([current], [current, earlier]), newest);
+});

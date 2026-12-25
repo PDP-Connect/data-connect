@@ -152,7 +152,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   const initialJitterSeconds = scheduleIntervalSeconds(summary.schedule?.jitter_seconds);
   const [every, setEvery] = useState(() => formatIntervalForInput(initialIntervalSeconds));
   const [jitter, setJitter] = useState(() => formatIntervalForInput(initialJitterSeconds));
-  const [toast, setToast] = useState<{ kind: "error" | "warning"; message: string; turnsOn?: boolean; text?: string } | null>(null);
+  const [toast, setToast] = useState<{ kind: "error" | "warning"; message: string; turnsOn?: boolean; text?: string; unlessPaused?: boolean } | null>(null);
 
   const showToast = useCallback((kind: "error" | "warning", message: string, turnsOn = false) => {
     setToast({ kind, message, turnsOn });
@@ -201,7 +201,8 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
       // is a real legacy-server fallback (see recordsHrefForSummary above).
       const res = await action(summary.connection_id ?? summary.connector_instance_id ?? summary.connector_id);
       if (!res.ok) {
-        setToast({ kind: "error", message: res.message, text: failed });
+        // A Pause refused because the source was already paused somewhere else did what was asked.
+        setToast({ kind: "error", message: res.message, text: failed, unlessPaused: action === pauseSyncingAction });
       }
       router.refresh();
     });
@@ -273,6 +274,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   const scheduleState = scheduleStateSentence(summary);
   // Pause and Resume act on the connection, as on the source's page. A device source is paused at its device.
   const paused = summary.status === "paused";
+  const shownToast = toast?.unlessPaused && paused ? null : toast;
   const syncingButton = localDevice || summary.status === "draft" || summary.status === "revoked" || !(paused || schedule)
     ? null
     : {
@@ -322,7 +324,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
         second={secondLine()}
       >
         {schedule?.enabled && !paused ? waitRecommendation : null}
-        {toast ? <div className="rr-g-stack" role="status"><p>{toast.text ?? (toast.kind === "warning" ? "The schedule changed with a warning." : scheduleRefusalReason(summary, displayName, toast.turnsOn === true) ?? "This change could not be saved. Try again.")}</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(toast.message)}>Copy details for support</Button></div></div> : null}
+        {shownToast ? <div className="rr-g-stack" role="status"><p>{shownToast.text ?? (shownToast.kind === "warning" ? "The schedule changed with a warning." : scheduleRefusalReason(summary, displayName, shownToast.turnsOn === true) ?? "This change could not be saved. Try again.")}</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(shownToast.message)}>Copy details for support</Button></div></div> : null}
       </Row>
     </li>
   );
@@ -399,13 +401,13 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
           />
         )}
 
-        {toast && (
+        {shownToast && (
           <p
             aria-live="polite"
-            className={toast.kind === "error" ? "pdpp-caption text-destructive" : "pdpp-caption text-attention"}
+            className={shownToast.kind === "error" ? "pdpp-caption text-destructive" : "pdpp-caption text-attention"}
             role="status"
           >
-            {toast.message}
+            {shownToast.message}
           </p>
         )}
 

@@ -32,6 +32,7 @@ export function AppsForSource({
   fullAccessKnown,
   now,
   sourceName,
+  registrations = apps,
 }: {
   apps: AppAccess[];
   clock?: PersonClock | null;
@@ -41,8 +42,10 @@ export function AppsForSource({
   fullAccessKnown: boolean;
   now: number;
   sourceName: string;
+  /** Every registration that can read this source, for "Last read". */
+  registrations?: readonly AppAccess[];
 }) {
-  const presentation = new Map(presentAppRegistrations(apps).map((row) => [row.hrefId, row]));
+  const presentation = new Map(presentAppRegistrations(apps, registrations).map((row) => [row.hrefId, row]));
   const appRows = apps.filter((app) => presentation.has(app.hrefId));
   return (
     <>
@@ -87,8 +90,11 @@ export function AppsGroups({
   now,
   showUnused = true,
   waiting,
+  registrations = apps,
 }: {
   apps: AppAccess[];
+  /** Every registration the person may see, including ones this list does not draw, for "Last read". */
+  registrations?: readonly AppAccess[];
   clock?: PersonClock | null;
   language: string;
   /** The Full access keys, drawn under the filter so one box searches every group. */
@@ -117,8 +123,8 @@ export function AppsGroups({
     return ended !== undefined && activeGrants(app).every((id) => ended.includes(id));
   };
   const reading = apps.filter((app) => app.state === "reading" && !removedHere(app));
-  const unused = showUnused ? unusedApps(reading, now) : [];
-  const view = presentAppRegistrations(reading, apps);
+  const unused = showUnused ? unusedApps(reading, now, registrations) : [];
+  const view = presentAppRegistrations(reading, registrations);
   const displayById = new Map(view.map((entry) => [entry.hrefId, entry]));
   const unusedIds = new Set(unused.map((app) => app.hrefId));
   const activeView = reading.filter((app) => displayById.has(app.hrefId));
@@ -165,7 +171,7 @@ export function AppsGroups({
     (app.state === "stopped" || removedHere(app)) &&
     (!app.presentationIdentity || !activeIdentities.has(app.presentationIdentity))
   );
-  const stoppedView = presentAppRegistrations(stoppedCandidates);
+  const stoppedView = presentAppRegistrations(stoppedCandidates, registrations);
   const stoppedIds = new Set(stoppedView.map(({ hrefId }) => hrefId));
   // The stopped rows are grouped too, so their search must cover every registration of the group.
   const stoppedById = new Map(stoppedView.map((entry) => [entry.hrefId, entry] as const));

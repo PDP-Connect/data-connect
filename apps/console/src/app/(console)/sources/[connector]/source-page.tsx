@@ -1167,7 +1167,6 @@ export function ConnectorPageView({
   );
 }
 
-/** The status rows that report nothing wrong: synced, imported, up to date. */
 
 function SourceManage({ neverConnected, children }: { neverConnected: boolean; children: ReactNode }) {
   return neverConnected ? children : <RowGroup label="Manage">{children}</RowGroup>;

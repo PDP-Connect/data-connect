@@ -1,10 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { newestRegistrationReads } from "./app-presentation.ts";
 import type { AppAccess } from "./app-access.ts";
-export function unusedApps(apps: readonly AppAccess[], now = Date.now()): AppAccess[] {
-  return apps.filter(
-    (app) => app.state === "reading" && Boolean(app.since) && Date.parse(app.since as string) < now - 30 * 86_400_000 && (!app.lastRead || Date.parse(app.lastRead) < now - 30 * 86_400_000)
-  );
+export function unusedApps(apps: readonly AppAccess[], now = Date.now(), everyRegistration: readonly AppAccess[] = apps): AppAccess[] {
+  return apps.filter((app) => {
+    // The same date the row says, so an app never stands under "not read lately" while its row says it just read.
+    const { lastRead } = newestRegistrationReads(app, everyRegistration);
+    return app.state === "reading" && Boolean(app.since) && Date.parse(app.since as string) < now - 30 * 86_400_000 && (!lastRead || Date.parse(lastRead) < now - 30 * 86_400_000);
+  });
 }
 /** Count the actual data sources behind an all-accounts row. */
 export function appSourceCount(app: AppAccess): number {

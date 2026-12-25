@@ -319,3 +319,14 @@ test("the app’s page says when access ends with its time, in the reader’s zo
     mock.timers.reset();
   }
 });
+
+test("an app that looked through another registration and got nothing is not said never to have read", async () => {
+  const found = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(found);
+  const app = { ...found, presentationIdentity: "verified-app", lastRead: null, lastLooked: null };
+  const other = { ...app, hrefId: "other-registration", lastLooked: "2026-12-01T10:00:00Z" };
+  const recent = { language: "en-US", offset: 0, now: Date.parse("2026-12-01T12:00:00Z"), rows: [], sources: [] };
+  const html = await renderApp({ app, recent, registrations: [app, other] });
+  assert.match(html, /It has looked at what it can read, but has read no records yet\./);
+  assert.doesNotMatch(html, /It has not read anything yet\./);
+});

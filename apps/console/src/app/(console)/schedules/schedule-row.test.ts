@@ -15,6 +15,7 @@ import { formatIntervalWords } from "./schedule-cadence-words.ts";
 const deleteCalls: unknown[][] = [];
 const syncingCalls: unknown[][] = [];
 let upsertResult: { ok: true } | { message: string; ok: false } = { ok: true };
+let syncingResult: { ok: true } | { message: string; ok: false } = { ok: true };
 mock.module(new URL("./actions.ts", import.meta.url).href, {
   namedExports: {
     deleteScheduleAction: async (...args: unknown[]) => {
@@ -22,8 +23,8 @@ mock.module(new URL("./actions.ts", import.meta.url).href, {
       return { ok: true };
     },
     pauseScheduleAction: async () => ({ ok: true }),
-    pauseSyncingAction: async (id: string) => { syncingCalls.push(["pause", id]); return { ok: true }; },
-    resumeSyncingAction: async (id: string) => { syncingCalls.push(["resume", id]); return { ok: true }; },
+    pauseSyncingAction: async (id: string) => { syncingCalls.push(["pause", id]); return syncingResult; },
+    resumeSyncingAction: async (id: string) => { syncingCalls.push(["resume", id]); return syncingResult; },
     upsertScheduleAction: async () => upsertResult,
   },
 });
@@ -396,11 +397,52 @@ test("a scheduled row that is turned off or waiting for a sign-in says so instea
   assert.match(text(signIn), /Needs you to sign in again/);
 });
 
-test("Resume goes where the list sends it, and a failed Pause or Resume says which one failed", async () => {
-  const row = await readFile(new URL("./schedule-row.tsx", import.meta.url), "utf8");
-  assert.match(row, /const resumesBySigningIn = paused && sourceStatus\.action\?\.kind === "repair_credential";/);
-  assert.match(row, /\{resumesBySigningIn && syncingButton\s*\? <Link[^\n]*href=\{recordsHref\}>Resume<\/Link>/);
-  assert.match(row, /could not be \$\{paused \? "resumed" : "paused"\}\. Try again\./);
-  const actions = await readFile(new URL("./actions.ts", import.meta.url), "utf8");
-  assert.match(actions, /done === "resumed" && status === "not_paused"/);
+test("a paused archive resumes by its sign-in, a paused account by a button, and a failure says which change failed", async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/schedules", pretendToBeVisual: true });
+  const descriptors = new Map<string, PropertyDescriptor | undefined>();
+  for (const name of ["document", "window", "self", "IS_REACT_ACT_ENVIRONMENT", "Node", "Element", "HTMLElement",
+    "Event", "MouseEvent", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) {
+    descriptors.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    const value = name === "IS_REACT_ACT_ENVIRONMENT" ? true : name === "self" ? dom.window : Reflect.get(dom.window, name);
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true,
+      value: typeof value === "function" && /^[a-z]/u.test(name) ? value.bind(dom.window) : value });
+  }
+  const { ScheduleRow } = await import("./schedule-row.tsx");
+  const container = dom.window.document.getElementById("root");
+  assert.ok(container);
+  const root = createRoot(container);
+  const draw = (key: string, overrides: Partial<RefConnectorSummary>) => act(async () => root.render(createElement(ScheduleRow, {
+    key, presentation: "plain", runsHref: "/sync-history", summary: makeSummary({ source_kind: "account" as never, schedule: makeSchedule(), ...overrides }),
+  })));
+  const control = (label: string) => container.querySelector<HTMLElement>(`[aria-label="${label} syncing Example source"]`);
+  const said = () => container.querySelector('[role="status"]')?.textContent ?? "";
+  syncingCalls.length = 0;
+  try {
+    await draw("archive", { status: "paused" as never, source_binding_kind: "historical_archive" as never });
+    const link = control("Resume");
+    assert.equal(link?.tagName, "A");
+    assert.equal(link?.getAttribute("href"), "/data-sources/source-test-id");
+    assert.equal(syncingCalls.length, 0);
+
+    syncingResult = { message: "server unavailable", ok: false };
+    await draw("paused", { status: "paused" as never });
+    assert.equal(control("Resume")?.tagName, "BUTTON");
+    await act(async () => control("Resume")?.click());
+    assert.match(said(), /Example source could not be resumed\. Try again\./);
+
+    await draw("active", {});
+    await act(async () => control("Pause")?.click());
+    assert.match(said(), /Example source could not be paused\. Try again\./);
+    // The same row, refreshed: it was paused somewhere else, so the Pause got what it asked for.
+    await draw("active", { status: "paused" as never });
+    assert.equal(said(), "");
+    assert.deepEqual(syncingCalls, [["resume", "source-test-id"], ["pause", "source-test-id"]]);
+  } finally {
+    syncingResult = { ok: true };
+    await act(async () => root.unmount());
+    for (const [name, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
 });

@@ -2329,8 +2329,10 @@ test("each problem with no step of its own says what happened and asks for the l
     const answer = sourceStatusWords(value, { now: NOW, serviceName: "Northwind" });
     assert.deepEqual([answer.words, answer.seeLastSync, answer.needsYou], [words, true, false], label);
     // With no sync at all there is nothing to explain: it says so, with the ordinary first step.
+    // "Can’t collect" says more than "not synced yet", so it keeps its words and gains only the step.
     const never = sourceAnswer({ ...value, last_run: null, manual_start: { admitted: true } }, { now: NOW, serviceName: "Northwind" });
-    assert.deepEqual([never.words, never.problem, never.action?.label], ["Not synced yet", false, "Sync now"], label);
+    const cannot = label === "Can’t collect";
+    assert.deepEqual([never.words, never.problem, never.action?.label], [cannot ? words : "Not synced yet", cannot, "Sync now"], label);
   }
 });
 

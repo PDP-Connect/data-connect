@@ -1179,6 +1179,12 @@ export function cutOffWords(offersStep: boolean, manual: boolean): string {
 function withAStep(source: RefConnectorSummary, matched: MatchedStatus): MatchedStatus {
   if (!matched.seeLastSync || !matched.problem || source.last_run?.run_id) return matched;
   if (!source.last_run && !sourceHasSynced(source)) {
+    if (verdictCode(source) === "cannot_collect") {
+      // Stronger than "not synced yet": keep what it says, and add only the step.
+      const { seeLastSync, ...said } = matched;
+      void seeLastSync; // there is no sync to see
+      return { ...said, action: matched.action ?? syncAction(source) };
+    }
     const words = source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet";
     return { row: 23, words, tone: "plain", action: syncAction(source), sentence: { text: `${words}.`, slot: null }, problem: false };
   }

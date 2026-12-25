@@ -1333,6 +1333,15 @@ test("Home uses the same later client-attributed read as Apps even without a gra
   assert.equal(home.lastRead,formatAppLastRead(app.lastRead,NOW.getTime(),PERSON));
   assert.equal(home.reads,appReadsPhrase(app));
 });
+test("Home says the newest read over every registration of the app, stopped ones included", async () => {
+  const { groupGrantAccessByApp, formatAppLastRead } = await import("../../apps/app-access.ts");
+  const inputs = base({ grants: [grant("a", "Atlas")] });
+  const [atlas] = groupGrantAccessByApp(appsReadsOf(inputs).appRegistrations!, NOW.getTime());
+  const current = { ...atlas!, presentationIdentity: "verified-atlas", lastRead: "2026-11-20T00:00:00Z" };
+  const earlier = { ...current, hrefId: "earlier", state: "stopped" as const, lastRead: "2026-11-24T10:00:00Z" };
+  const rows = buildHomeViewModel({ ...withApps(inputs, { projectedApps: [current, earlier] }), language: "en-US" }).apps;
+  assert.deepEqual(rows.map((row) => row.lastRead), [formatAppLastRead(earlier.lastRead, NOW.getTime(), PERSON)]);
+});
 test("Home says an app looked at what it can read, and keeps 'never read' for an app that made no call", async () => {
   const { groupGrantAccessByApp } = await import("../../apps/app-access.ts");
   const { applyAppReading } = await import("../../apps/app-reading.ts");

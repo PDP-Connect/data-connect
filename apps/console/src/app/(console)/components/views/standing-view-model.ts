@@ -9,6 +9,7 @@ import { groupSourcesForList, isActiveSourceListRow, toSourceInstanceView } from
 
 import { countsAsConnectedSource, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName } from "../../apps/app-access.ts";
+import { newestRegistrationReads } from "../../apps/app-presentation.ts";
 import { OWNER_DEVICE_READS, appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientHeadlineName, pendingClientIdentity } from "../../apps/app-access-words.ts";
 import { requestIdentityUnreadable } from "../../apps/request-identity.ts";
 import { appReadsPhrase } from "../../apps/app-rows.tsx";
@@ -520,13 +521,15 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     .filter((app) => app.state === "reading").map((app) => {
       const access = appAccessLines(app);
       const endSoon = appAccessEndingSoon(app, input.clock, input.now.getTime(), input.language);
+      // The newest over every registration of the app, as its row on Apps and its own page say it.
+      const { lastRead, lastLooked } = newestRegistrationReads(app, appGroups);
       return {
         href: input.hrefs.grant(app.hrefId),
         id: app.hrefId,
         name: app.name,
         reads: reads?.projectedApps ? appReadsPhrase(app) : access.length === 1 ? access[0]! : appReadableSourceCount(appConnectionIds(app).size),
-        lastRead: reads?.projectedApps && app.lastRead ? formatAppLastRead(app.lastRead, input.now.getTime(), person) : relativeWhen(app.lastRead, input.now, person),
-        lastLooked: reads?.projectedApps && app.lastLooked ? formatAppLastRead(app.lastLooked, input.now.getTime(), person) : null,
+        lastRead: reads?.projectedApps && lastRead ? formatAppLastRead(lastRead, input.now.getTime(), person) : relativeWhen(lastRead, input.now, person),
+        lastLooked: reads?.projectedApps && lastLooked ? formatAppLastRead(lastLooked, input.now.getTime(), person) : null,
         ...(endSoon ? { endSoon } : {}),
       };
     });

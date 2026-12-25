@@ -141,7 +141,31 @@ function timestamp(value: string | null): number {
   return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY;
 }
 
-const groupKey = (entry: AppPresentationInput) => entry.presentationIdentity ? `verified:${entry.presentationIdentity}` : `registration:${entry.hrefId}`;
+/** What the newest-read answer needs from one registration of an app. */
+export interface RegistrationReads {
+  readonly hrefId: string;
+  readonly lastLooked?: string | null | undefined;
+  readonly lastRead: string | null;
+  readonly presentationIdentity?: string | null | undefined;
+}
+
+const groupKey = (entry: RegistrationReads) => entry.presentationIdentity ? `verified:${entry.presentationIdentity}` : `registration:${entry.hrefId}`;
+
+/**
+ * When an app last read, and last looked: the newest over every registration of it that is given. Every place that
+ * says or judges "Last read" asks here, with the registrations that place may see.
+ */
+export function newestRegistrationReads(
+  app: RegistrationReads,
+  everyRegistration: readonly RegistrationReads[],
+): { lastLooked: string | null; lastRead: string | null } {
+  const members = [app, ...everyRegistration.filter((entry) => groupKey(entry) === groupKey(app))];
+  const newest = (values: readonly (string | null)[]) => values.filter((value) => Number.isFinite(timestamp(value))).sort((a, b) => timestamp(b) - timestamp(a))[0] ?? null;
+  return {
+    lastRead: newest(members.map((entry) => entry.lastRead)),
+    lastLooked: newest(members.map((entry) => entry.lastLooked ?? null)),
+  };
+}
 
 /**
  * `everyRegistration` is what the row's times are read from. A list that draws only the registrations in one state
@@ -163,12 +187,9 @@ export function presentAppRegistrations(entries: readonly AppPresentationInput[]
     );
     const [primary, ...earlier] = ordered;
     if (!primary) return [];
-    const members = everyRegistration.filter((entry) => groupKey(entry) === groupKey(primary));
-    const newest = (values: readonly (string | null)[]) => values.filter((value) => Number.isFinite(timestamp(value))).sort((a, b) => timestamp(b) - timestamp(a))[0] ?? null;
     return [{
       hrefId: primary.hrefId,
-      lastRead: newest(members.map((entry) => entry.lastRead)),
-      lastLooked: newest(members.map((entry) => entry.lastLooked ?? null)),
+      ...newestRegistrationReads(primary, everyRegistration),
       searchText: ordered.map(({ name, place }) => `${name ?? ""} ${place ?? ""}`).join(" ").trim(),
       sources: [...new Set(ordered.filter(({ state }) => state === "reading").flatMap(({ sources }) => sources))],
       earlier: earlier.map(({ hrefId, lastRead }) => ({ hrefId, lastRead })),
