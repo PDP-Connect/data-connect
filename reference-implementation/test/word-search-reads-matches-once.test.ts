@@ -1,0 +1,294 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// SQLite's word index can look up words, but not the source or the field of an entry. A search that asks for each source
+// and field by itself reads every match again each time, and the server answers nobody while it does.
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mock, test } from "node:test";
+import { closeDb, getDb, initDb } from "../server/db.ts";
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
+import { runLexicalSearch } from "../server/search.ts";
+import { configureSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
+import { STREAM } from "./helpers/search-index-position-walk.ts";
+import { declare, finishIndexes, instanceOf, saveTexts, wordManifest } from "./helpers/word-search-suite.ts";
+
+const WINDOW = 200;
+const FIELDS = ["body", "title"];
+const sources = ["words-one", "words-two", "words-three"];
+
+/** The owner's search over all sources, and the statements with a MATCH that it ran. */
+async function search(q: string) {
+  let matches = 0;
+  const statement = Object.getPrototypeOf(getDb().prepare("SELECT 1")) as { iterate: (...args: unknown[]) => unknown };
+  const original = statement.iterate;
+  const spy = mock.method(statement, "iterate", function count(this: { source: string }, ...args: unknown[]) {
+    matches += /\bMATCH\b/.test(this.source) ? 1 : 0;
+    return original.apply(this, args);
+  });
+  try {
+    const { envelope } = await runLexicalSearch({
+      buildOwnerReadGrantForManifest: () => ({ streams: [{ fields: ["body", "id", "title"], name: STREAM }] }),
+      getOwnerSubjectId: () => OWNER_AUTH_DEFAULT_SUBJECT_ID,
+      opts: { lexicalRetrievalSupported: true },
+      req: { query: { limit: "100", q } },
+      resolveGrantManifest: () => Promise.reject(new Error("the owner's search asks for no grant")),
+      resolveOwnerManifestFromScope: ({ storage_binding }: { storage_binding: { connector_id: string } }) =>
+        Promise.resolve({ manifest: wordManifest(storage_binding.connector_id, FIELDS), storageBinding: storage_binding }),
+      resolveOwnerScopeForConnector: (connectorId: string) => ({ storage_binding: { connector_id: connectorId } }),
+      resolveOwnerVisibleConnectorIds: () => sources,
+      tokenInfo: { pdpp_token_kind: "owner", subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID },
+    } as never);
+    const { data, meta } = envelope as {
+      data: { connector_id: string; matched_fields: string[]; record_key: string; snippet?: { field: string; text: string } }[];
+      meta: { count: number; count_accuracy: string };
+    };
+    return { data, matches, meta };
+  } finally {
+    spy.mock.restore();
+  }
+}
+
+/** The keys of one window in order, asked for with a statement of its own. */
+const windowOf = (source: string, field: string, q: string): string[] =>
+  getDb()
+    .prepare(
+      `SELECT l.record_key AS key FROM lexical_search_index l
+       JOIN records r ON r.connector_instance_id = l.connector_instance_id AND r.stream = l.stream AND r.record_key = l.record_key
+       WHERE l.connector_instance_id = ? AND l.field = ? AND l.text MATCH ? AND r.deleted = 0
+       ORDER BY bm25(lexical_search_index) LIMIT ${WINDOW}`
+    )
+    .all<{ key: string }>(instanceOf(source), field, q)
+    .map(({ key }) => key);
+
+const keysOf = (found: Awaited<ReturnType<typeof search>>, source: string): string[] =>
+  found.data.filter((hit) => hit.connector_id === source).map((hit) => hit.record_key);
+
+test("a search reads the matches once for all sources and fields, and finds what one search each finds", { timeout: 120_000 }, async () => {
+  initDb(":memory:");
+  configureSemanticBackend(makeStubBackend({ dimensions: 8 }));
+  try {
+    for (const [index, source] of sources.entries()) {
+      // biome-ignore lint/performance/noAwaitInLoops: the sources share one database.
+      await declare(source, FIELDS);
+      const texts = Array.from({ length: index === 0 ? WINDOW + 30 : 12 }, (_, record) => [
+        `${source}-${record}`,
+        // Another length for each record, so that no two have the same rank.
+        { body: "other words", title: `harbour ${"filler ".repeat(record + 1)}` },
+      ]);
+      await saveTexts(source, Object.fromEntries(texts));
+      await finishIndexes(source);
+    }
+    const found = await search("harbour");
+    assert.equal(found.matches, 2, "one statement ranks the matches and one reads the best of them");
+    for (const source of sources) {
+      const keys = keysOf(found, source);
+      assert.ok(keys.length > 0, source);
+      assert.deepEqual(keys, windowOf(source, "title", "harbour").slice(0, keys.length), source);
+    }
+    assert.deepEqual(found.data[0]?.matched_fields, ["title"]);
+    assert.match(found.data[0]?.snippet?.text ?? "", /<mark>harbour<\/mark>/);
+    assert.deepEqual([found.meta.count, found.meta.count_accuracy], [WINDOW + 24, "lower_bound"]);
+
+    // A deleted record that is still in the word index must not take the place of another match.
+    getDb().prepare("UPDATE records SET deleted = 1 WHERE record_key = ?").run("words-one-0");
+    const after = await search("harbour");
+    assert.equal(after.meta.count, WINDOW + 24);
+    assert.equal(keysOf(after, "words-one")[0], "words-one-1");
+
+    assert.deepEqual((await search("nowhere")).data, []);
+  } finally {
+    configureSemanticBackend(null);
+    closeDb();
+  }
+});
+
+const LISTS = ["granted_one", "granted_two", "private"];
+const CONNECTOR = "words-lists";
+
+/** One entry of the word index with its record, written past the server, so that a test decides every rank and row number. */
+function put(db: { prepare: (sql: string) => { run: (...values: never[]) => unknown } }, list: string, key: string, texts: Record<string, string>) {
+  const run = (sql: string, ...values: string[]) => db.prepare(sql).run(...(values as never[]));
+  run(
+    `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at)
+     VALUES (?, ?, ?, ?, ?, '2026-01-01T00:00:00Z')`,
+    CONNECTOR, instanceOf(CONNECTOR), list, key, JSON.stringify({ created_at: "2025-02-03T04:05:06Z", id: key, ...texts })
+  );
+  for (const [field, text] of Object.entries(texts)) {
+    run(
+      `INSERT INTO lexical_search_index(connector_id, connector_instance_id, stream, record_key, field, text)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      CONNECTOR, instanceOf(CONNECTOR), list, key, field, text
+    );
+  }
+}
+
+interface Hit { matched_fields: string[]; record_key: string; snippet?: { field: string; text: string }; stream: string }
+
+/** All pages of a search in `lists`, and of these only in the records in `named`, if given: the owner's, or an app's. */
+async function searchAs(who: "app" | "owner", q: string, lists: readonly string[], named?: readonly string[]): Promise<Hit[]> {
+  const base = wordManifest(CONNECTOR, FIELDS);
+  const manifest = { ...base, streams: LISTS.flatMap((name) => base.streams.map((stream) => ({ ...stream, name }))) };
+  const streams = lists.map((name) => ({
+    fields: ["body", "id", "title"],
+    instance_ids: [instanceOf(CONNECTOR)],
+    name,
+    ...(named ? { resources: named } : {}),
+  }));
+  const hits: Hit[] = [];
+  let cursor: string | undefined;
+  do {
+    // biome-ignore lint/performance/noAwaitInLoops: each page gives the place of the next.
+    const { envelope } = await runLexicalSearch({
+      buildOwnerReadGrantForManifest: () => ({ streams }),
+      getOwnerSubjectId: () => OWNER_AUTH_DEFAULT_SUBJECT_ID,
+      opts: { lexicalRetrievalSupported: true },
+      req: { query: { limit: "40", q, ...(cursor ? { cursor } : {}) } },
+      resolveGrantManifest: async () => ({ manifest, storageBinding: { connector_id: CONNECTOR } }),
+      resolveOwnerManifestFromScope: async () => ({ manifest, storageBinding: { connector_id: CONNECTOR } }),
+      resolveOwnerScopeForConnector: () => ({ storage_binding: { connector_id: CONNECTOR } }),
+      resolveOwnerVisibleConnectorIds: () => [CONNECTOR],
+      tokenInfo: who === "owner" ? { pdpp_token_kind: "owner", subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } : {
+        client_id: "word_search_test",
+        grant: { source: { id: CONNECTOR, kind: "connector" }, streams },
+        grant_id: "word_search_test",
+        pdpp_token_kind: "client",
+        subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+      },
+    } as never);
+    const page = envelope as { data: Hit[]; next_cursor?: string };
+    hits.push(...page.data);
+    cursor = page.next_cursor;
+  } while (cursor);
+  return hits.map(({ matched_fields, record_key, snippet, stream }) => ({ matched_fields, record_key, snippet, stream }) as Hit);
+}
+
+/** What the owner's search must find, from one statement for each list and field. */
+function expectedHits(q: string, lists: readonly string[], named?: readonly string[]): Hit[] {
+  const hits = new Map<string, Hit & { score: number }>();
+  for (const stream of lists) {
+    for (const field of FIELDS) {
+      const rows = getDb()
+        .prepare(
+          `SELECT l.record_key AS key, snippet(lexical_search_index, 5, '<mark>', '</mark>', '…', 48) AS text, bm25(lexical_search_index) AS score
+           FROM lexical_search_index l
+           JOIN records r ON r.connector_instance_id = l.connector_instance_id AND r.stream = l.stream AND r.record_key = l.record_key
+           WHERE l.stream = ? AND l.field = ? AND l.text MATCH ? AND r.deleted = 0
+             AND (? IS NULL OR l.record_key IN (SELECT value FROM json_each(?)))
+           ORDER BY score, l.rowid LIMIT ${WINDOW}`
+        )
+        .all<{ key: string; score: number; text: string }>(stream, field, q, named ? 1 : null, JSON.stringify(named ?? []));
+      for (const { key, score, text } of rows) {
+        const hit = hits.get(`${stream}:${key}`);
+        if (!hit) {
+          hits.set(`${stream}:${key}`, { matched_fields: [field], record_key: key, score, snippet: { field, text }, stream });
+          continue;
+        }
+        hit.matched_fields.push(field);
+        if (score < hit.score) {
+          Object.assign(hit, { score, snippet: { field, text } });
+        }
+      }
+    }
+  }
+  return [...hits.values()].sort((a, b) => a.score - b.score).map(({ score: _score, ...hit }) => hit);
+}
+
+/** Which records were found, and where, without the order. */
+const places = (hits: readonly Hit[]): string[] =>
+  hits.map(({ matched_fields, record_key, stream }) => JSON.stringify([stream, record_key, matched_fields.toSorted()])).toSorted();
+
+test("a search in some lists finds what one statement for each list and field finds, and an app learns nothing of the others", { timeout: 120_000 }, async () => {
+  initDb(":memory:");
+  configureSemanticBackend(makeStubBackend({ dimensions: 8 }));
+  try {
+    await declare(CONNECTOR, FIELDS);
+    let seed = 7;
+    const random = (below: number) => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return Math.floor((seed / 2_147_483_648) * below);
+    };
+    const words = ["harbour", "river", "the", "lamp", "stone"];
+    // Few words and short texts, so that many entries have the same rank.
+    const text = () => Array.from({ length: 1 + random(4) }, () => words[random(words.length)]).join(" ");
+    const keys = Array.from({ length: 900 }, (_, index) => `r${index}`);
+    getDb().transaction(() => {
+      for (const key of keys) {
+        // A list outside the search matches too, often better.
+        put(getDb(), LISTS[random(3)] as string, key, { body: text(), title: text() });
+      }
+    })();
+    getDb().prepare("UPDATE records SET deleted = 1 WHERE CAST(substr(record_key, 2) AS INTEGER) % 17 = 0").run();
+    const granted = LISTS.slice(0, 2);
+    const named = keys.filter((_, index) => index % 5 === 0);
+    for (let round = 0; round < 12; round += 1) {
+      const q = [words[random(words.length)], ...(round % 3 === 0 ? [words[random(words.length)]] : [])].join(" ");
+      for (const [lists, records] of [[granted, undefined], [granted, named], [granted.slice(1), undefined]] as const) {
+        // biome-ignore lint/performance/noAwaitInLoops: one database.
+        const found = await searchAs("owner", q, lists, records);
+        const expected = expectedHits(q, lists, records);
+        assert.ok(found.length > 0, q);
+        assert.deepEqual(found, expected, `${q} in ${lists}${records ? ", named records" : ""}`);
+        assert.deepEqual(places(await searchAs("app", q, lists, records)), places(expected), `an app: ${q} in ${lists}`);
+      }
+    }
+    assert.ok((await searchAs("owner", "the", granted)).length > 80, "more than two pages");
+
+    // How rare a word is in the whole index would tell an app about lists that it may not read. The words below are rare
+    // in the lists of the app and common in the private one, so a rank that counts all lists would change the order.
+    const before = await searchAs("app", "harbour OR lamp", granted);
+    const both = await searchAs("app", "harbour lamp", granted);
+    getDb().transaction(() => {
+      for (let index = 0; index < 3000; index += 1) {
+        put(getDb(), "private", `later-${index}`, { title: index % 10 === 0 ? "harbour lamp" : "harbour river stone the the the the" });
+      }
+    })();
+    assert.deepEqual(await searchAs("app", "harbour OR lamp", granted), before);
+    assert.deepEqual(await searchAs("app", "harbour lamp", granted), both);
+  } finally {
+    configureSemanticBackend(null);
+    closeDb();
+  }
+});
+
+test("a row number that another process gives to an entry of another list during a search does not show that entry", { timeout: 120_000 }, async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "words-second-process-"));
+  const file = join(folder, "words.sqlite");
+  initDb(file);
+  configureSemanticBackend(makeStubBackend({ dimensions: 8 }));
+  // The library of the server: two SQLite libraries in one process would break the locks of the file.
+  const Database = createRequire(import.meta.url)("better-sqlite3-multiple-ciphers");
+  const other = new Database(file);
+  try {
+    await declare(CONNECTOR, FIELDS);
+    put(getDb(), "granted_two", "stays", { title: "harbour open" });
+    put(getDb(), "granted_one", "goes", { title: "harbour public" });
+    const statement = Object.getPrototypeOf(getDb().prepare("SELECT 1")) as { iterate: (...args: unknown[]) => unknown };
+    const original = statement.iterate;
+    let matches = 0;
+    t.mock.method(statement, "iterate", function between(this: { source: string }, ...args: unknown[]) {
+      matches += /\bMATCH\b/.test(this.source) ? 1 : 0;
+      if (matches === 2 && /\bMATCH\b/.test(this.source)) {
+        const last = () => other.prepare("SELECT max(rowid) FROM lexical_search_index").pluck().get();
+        const before = last();
+        other.prepare("DELETE FROM lexical_search_index WHERE record_key = 'goes'").run();
+        put(other, "private", "secret", { title: "harbour secret" });
+        assert.equal(last(), before, "the private entry has the row number of the deleted one");
+      }
+      return original.apply(this, args);
+    });
+    const found = await searchAs("owner", "harbour", LISTS.slice(0, 2));
+    assert.equal(matches, 2);
+    assert.ok(found.some((hit) => hit.record_key === "stays"));
+    assert.ok(!JSON.stringify(found).includes("secret"), "no text of a list outside the search");
+  } finally {
+    other.close();
+    configureSemanticBackend(null);
+    closeDb();
+    rmSync(folder, { force: true, recursive: true });
+  }
+});

@@ -3,12 +3,13 @@
 
 /**
  * What a start reads from history before the server answers: the next boot number and the runs that the last one left
- * open. Both must come from an index, because the history can hold millions of events.
+ * open; and what saving one event reads. All must come from an index, because the history can hold millions of events.
  *
  * Every scenario runs against real SQLite and, when configured, real PostgreSQL.
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { afterEach, mock } from "node:test";
 import { Client } from "pg";
 
@@ -142,6 +143,17 @@ scenario("a start finds its number and the open runs without reading the whole h
   const index = spec.backend === "postgres" ? RUN_STARTED_INDEXES[0].name : "idx_spine_events_run_started";
   assert.ok(runsPlan.includes(index), runsPlan);
   assert.doesNotMatch(runsPlan, /Seq Scan on spine_events s\b|SCAN s$/m, runsPlan);
+});
+
+scenario("saving an event takes its number from an index, not from the whole history", async (spec) => {
+  if (spec.backend === "postgres") return; // PostgreSQL numbers events with a sequence.
+  await addOtherEvents(spec);
+  const insert = readFileSync(new URL("../server/queries/spine/insert-event.sql", import.meta.url), "utf8");
+  const values = Object.fromEntries([...insert.matchAll(/@(\w+)/gu)].map(([, name]) => [name, null]));
+  const plan = getDb().prepare(`EXPLAIN QUERY PLAN ${insert}`).all<{ detail: string }>(values).map((row) => row.detail);
+  assert.deepEqual(plan.filter((step) => step.includes("spine_events")), [
+    "SEARCH spine_events USING COVERING INDEX idx_spine_events_seq (event_seq>?)",
+  ]);
 });
 
 scenario("a run that ended keeps the first of its endings, and other runs keep their state", async (spec) => {

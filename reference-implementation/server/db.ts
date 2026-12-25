@@ -7774,6 +7774,8 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
       WHERE event_type = 'run.abandoned'`
   );
   raw.exec(
+    // SQLite uses it only for a statement that also says "event_seq IS NOT NULL". Without that, taking the next number
+    // for an event reads the whole history.
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_spine_events_seq ON spine_events(event_seq) WHERE event_seq IS NOT NULL"
   );
   // Each start looks through the run starts for runs the last one left open
