@@ -237,7 +237,7 @@ function ingestBadLine(
   token: string,
   connectorId: string,
   connectorInstanceId?: string
-): Promise<{ body: { rejections?: Array<{ receipt_id?: string }> }; status: number }> {
+): Promise<{ body: { records_rejected?: number; rejections?: Array<{ receipt_id?: string }> }; status: number }> {
   return ingestRejectedLine({
     connectorId,
     id: "declared-id",
@@ -258,7 +258,7 @@ async function ingestRejectedLine(args: {
   rsUrl: string;
   token: string;
   value: string;
-}): Promise<{ body: { rejections?: Array<{ receipt_id?: string }> }; status: number }> {
+}): Promise<{ body: { records_rejected?: number; rejections?: Array<{ receipt_id?: string }> }; status: number }> {
   const url = new URL(`${args.rsUrl}/v1/ingest/items`);
   url.searchParams.set("connector_id", args.connectorId);
   if (args.connectorInstanceId) {
@@ -275,7 +275,7 @@ async function ingestRejectedLine(args: {
     },
     method: "POST",
   });
-  return { body: body as { rejections?: Array<{ receipt_id?: string }> }, status };
+  return { body: body as { records_rejected?: number; rejections?: Array<{ receipt_id?: string }> }, status };
 }
 
 async function connectionIdForConnector(
