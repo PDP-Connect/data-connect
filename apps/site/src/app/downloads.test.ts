@@ -21,31 +21,31 @@ const links = (offer: Offer) => offer.line.flatMap((part) => (typeof part === "s
 test("a Mac gets the signed Apple chip file, with the signed Intel one beside it and no word about blocking", () => {
   const offer = offerFor("Mac", false, SIGNED);
   assert.deepEqual(offer.button, { href: at("aarch64_signed.dmg"), label: "Download for Mac" });
-  assert.equal(words(offer), `For Macs with an Apple chip (M1 or later). [Download for Intel] ${CHIP} Signed, and notarized by Apple. Needs macOS 13.5 or later.`);
+  assert.equal(words(offer), `For Macs with an Apple chip (M1 or later). [Download for Intel] ${CHIP} Signed, and notarized by Apple. Needs macOS 13.5 or later. Search by meaning may need macOS 14.`);
   assert.deepEqual(links(offer), [at("x86_64_signed.dmg")]);
 });
 
 test("a Mac whose browser says it is Intel gets the two the other way round", () => {
   const offer = offerFor("Mac", true, SIGNED);
   assert.equal(offer.button.href, at("x86_64_signed.dmg"));
-  assert.equal(words(offer), `For Macs with an Intel chip. [Download for Apple chip] ${CHIP} Signed, and notarized by Apple. Needs macOS 13.5 or later.`);
+  assert.equal(words(offer), `For Macs with an Intel chip. [Download for Apple chip] ${CHIP} Signed, and notarized by Apple. Needs macOS 13.5 or later. Search by meaning may need macOS 14.`);
   assert.deepEqual(links(offer), [at("aarch64_signed.dmg")]);
 });
 
 test("a release with no signed Mac file gives the unsigned one, and says so", () => {
   const offer = offerFor("Mac", false, UNSIGNED);
   assert.equal(offer.button.href, at("aarch64.dmg"));
-  assert.equal(words(offer), `For Macs with an Apple chip (M1 or later). [Download for Intel] ${CHIP} Needs macOS 13.5 or later. This version isn’t signed yet, so macOS will block it at first. [How to open it]`);
+  assert.equal(words(offer), `For Macs with an Apple chip (M1 or later). [Download for Intel] ${CHIP} Needs macOS 13.5 or later. Search by meaning may need macOS 14. This version isn’t signed yet, so macOS will block it at first. [How to open it]`);
 });
 
 test("with one Mac file signed, only the other is called unsigned", () => {
-  assert.equal(words(offerFor("Mac", false, { ...UNSIGNED, macApple: SIGNED.macApple })), `For Macs with an Apple chip (M1 or later). [Download for Intel (not signed yet)] ${CHIP} Signed, and notarized by Apple. Needs macOS 13.5 or later.`);
+  assert.equal(words(offerFor("Mac", false, { ...UNSIGNED, macApple: SIGNED.macApple })), `For Macs with an Apple chip (M1 or later). [Download for Intel (not signed yet)] ${CHIP} Signed, and notarized by Apple. Needs macOS 13.5 or later. Search by meaning may need macOS 14.`);
 });
 
 test("a Mac file the release lacks is never linked: the button goes to the release's page", () => {
   const offer = offerFor("Mac", false, { ...OTHERS, macIntel: SIGNED.macIntel });
   assert.deepEqual(offer.button, { href: RELEASES, label: "See all downloads" });
-  assert.equal(words(offer), "[Download for Intel] Needs macOS 13.5 or later.");
+  assert.equal(words(offer), "[Download for Intel] Needs macOS 13.5 or later. Search by meaning may need macOS 14.");
   const none = offerFor("Mac", false, OTHERS);
   assert.deepEqual(none.button, { href: RELEASES, label: "See all downloads" });
   assert.equal(words(none), "For Mac, Windows and Linux computers.");
@@ -53,7 +53,7 @@ test("a Mac file the release lacks is never linked: the button goes to the relea
 
 test("Windows and Linux get their own files", () => {
   assert.deepEqual(offerFor("Windows", false, SIGNED).button, { href: at("x64-setup.exe"), label: "Download for Windows" });
-  assert.equal(words(offerFor("Windows", false, SIGNED)), "Also for Mac and Linux. [See all downloads]");
+  assert.equal(words(offerFor("Windows", false, SIGNED)), "Not signed yet, so Windows may warn you when you open it. Also for Mac and Linux. [See all downloads]");
   const linux = offerFor("Linux", false, SIGNED);
   assert.deepEqual(linux.button, { href: at("amd64.deb"), label: "Download for Linux" });
   assert.equal(words(linux), "For Debian and Ubuntu. [Download the AppImage]");
@@ -73,7 +73,7 @@ test("the size said is the button's file, in whole MB, and only when it is known
   };
   assert.match(words(offerFor("Mac", false, sized)), /Signed, and notarized by Apple\. 712 MB\. Needs macOS/);
   assert.match(words(offerFor("Mac", true, sized)), / 733 MB\. /);
-  assert.equal(words(offerFor("Windows", false, sized)), "360 MB. Also for Mac and Linux. [See all downloads]");
+  assert.equal(words(offerFor("Windows", false, sized)), "360 MB. Not signed yet, so Windows may warn you when you open it. Also for Mac and Linux. [See all downloads]");
   assert.equal(words(offerFor("Linux", false, sized)), "For Debian and Ubuntu. 467 MB. [Download the AppImage]");
   for (const device of ["Mac", "Windows", "Linux"] as const) assert.doesNotMatch(words(offerFor(device, false, SIGNED)), / MB/);
   // Read from the Worker's answer too, and a size that is no size is left out.

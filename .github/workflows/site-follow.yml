@@ -6,6 +6,9 @@ name: site-follow
 # the password gate that is live now. Nothing is committed back. See
 # apps/site/notes/shots.md. A failure before deploy leaves the live site as it was.
 #
+# It also runs once a day. A newly published connector catalog changes which services the app
+# offers but no file here, so without a daily run the site would keep the old list.
+#
 # Which branch: repository variable SITE_FOLLOWS (integration while the site previews the
 # next release, main after); integration when the variable is unset.
 # Credential: repository secret CLOUDFLARE_API_TOKEN (see apps/site/notes/shots.md for its permissions).
@@ -34,6 +37,9 @@ on:
       - "pnpm-workspace.yaml"
       - ".github/workflows/site-follow.yml"
       - ".github/actions/**"
+  # Runs on the default branch. With no inputs it is a real deploy, when that is the followed branch.
+  schedule:
+    - cron: "41 7 * * *"
   workflow_dispatch:
     inputs:
       dry_run:

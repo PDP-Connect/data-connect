@@ -11,6 +11,7 @@ Download it for Mac, Windows or Linux at [dataconnectapp.com](https://dataconnec
 You need:
 
 - A Mac with macOS 13.5 or later, a Windows computer (x64), or a Linux computer (x86-64).
+  On a Mac, search by meaning may need macOS 14.
 - Room for the download: about 360 MB for Windows, 470 to 490 MB for Linux and
   710 to 730 MB for a Mac.
 - An assistant that can connect to it. [Which plans work](#connect-an-assistant)
@@ -21,7 +22,8 @@ Choose an installer from the [latest release](https://github.com/PDP-Connect/dat
 - On a Mac, open the file that ends in `aarch64_signed.dmg` for an Apple chip
   (M1 or later), or `x86_64_signed.dmg` for an Intel chip. Both are signed, and
   notarized by Apple. Move DataConnect to Applications.
-- On Windows, run the `x64-setup.exe` installer.
+- On Windows, run the `x64-setup.exe` installer. It is not signed yet, so Windows
+  may warn you when you open it.
 - On Linux, install the `amd64.deb` on Debian or Ubuntu, or use the `amd64.AppImage`.
 
 If macOS blocks the app, you have a file without `_signed` in its name. Delete
@@ -46,6 +48,13 @@ docker run -d --name pdpp --restart unless-stopped \
   ghcr.io/pdp-connect/data-connect/core:latest && docker logs -f pdpp
 ```
 
+If that machine has no screen, run this on your own computer and open the
+address below in a browser on that computer:
+
+```sh
+ssh -L 7662:localhost:7662 you@your-server
+```
+
 On the Docker host, open <http://localhost:7662/setup>, enter the
 `setupToken` from the logs and choose a password. Press Ctrl+C to stop
 following the logs. Your data stays in the `pdpp_data` volume.
@@ -66,7 +75,7 @@ Check first that your assistant can add a server of your own:
 - **Claude Code and Codex:** on the same computer as DataConnect. No public
   address is needed.
 
-End-to-end setup with ChatGPT is still unverified.
+We have not yet tested the full setup with ChatGPT.
 
 1. On Home, choose **Add a data source** and follow its steps to bring in your data.
 2. Go to **Apps > Connect an app** and choose your assistant. Follow the steps

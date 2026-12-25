@@ -6,16 +6,17 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
-import { DOCKER_LINES, oneLine } from "./docker-command.ts";
+import { DOCKER_LINES, oneLine, TUNNEL_COMMAND } from "./docker-command.ts";
 
 const ROOT = new URL("../../../../", import.meta.url);
 const read = (path: string): string => readFileSync(new URL(path, ROOT), "utf8");
 
-test("the page's server command is the README's own", () => {
+test("the page's server commands are the README's own", () => {
   const section = read("README.md").split(/^## /m).find((part) => part.startsWith("Run on your own server\n"));
   assert.ok(section, "README.md has the section");
   const command = [...section.matchAll(/^```sh\n([\s\S]*?)^```$/gm)].map((match) => match[1] ?? "").find((block) => block.startsWith("docker run "));
   assert.equal(command?.trimEnd(), DOCKER_LINES.join("\n"));
+  assert.ok(section.includes(`\n${TUNNEL_COMMAND}\n`), "the README gives the same command for a server with no screen");
 });
 
 test("the copy button gives the same words on one line", () => {

@@ -5,6 +5,7 @@ This note is not published: it lives in `apps/site/notes/`, outside `public/`, a
 The twelve pictures are retaken and the site is rebuilt and deployed by `.github/workflows/site-follow.yml`, with no person in the loop: when a change that can change the pictured pages lands on the branch the site follows, it shoots scene `site-person`, checks the twelve pictures are sane (`e2e/scenes/site-drift.ts check`), converts them, records `shots.json` and `drift-baseline.json`, reads the gate that is live now, builds for that gate, runs the site tests and deploys re-setting exactly that gate. Nothing is committed back; the retaken pictures and records are the run's `site-live-pictures` artifact, to copy into the repo when wanted.
 
 - Switch the followed branch with the repository variable `SITE_FOLLOWS` (`integration` while the site previews the next release, `main` after; `integration` when unset).
+- It also runs once a day, because a newly published connector catalog changes which services the app offers without changing a file here. That run deploys, like one started by a push.
 - Run it by hand from the Actions tab: a manual run defaults to a dry run (input `dry_run`), taking the gate from the `gate` input, needing no credential, and uploading the built site as the `site-dry-run` artifact instead of deploying.
 - A real deploy needs the repository secret `CLOUDFLARE_API_TOKEN`. Any failure before deploy leaves the live site as it was.
 

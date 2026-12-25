@@ -28,7 +28,7 @@ export const ASSISTANT_PLANS: readonly AssistantPlans[] = [
   },
   {
     help: "https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt",
-    more: "Use it on the web. An admin or owner may have to add it. ChatGPT needs a public address for your DataConnect. OpenAI’s help page does not name Free, Go, Plus or Pro. On those, open Plugins in ChatGPT first. If you do not see “Add custom MCP server”, use another assistant.",
+    more: "We have not yet tested the full setup with ChatGPT. Use it on the web. An admin or owner may have to add it. ChatGPT needs a public address for your DataConnect. OpenAI’s help page does not name Free, Go, Plus or Pro. On those, open Plugins in ChatGPT first. If you do not see “Add custom MCP server”, use another assistant.",
     name: "ChatGPT",
     works: "Business, Enterprise and Edu plans.",
   },

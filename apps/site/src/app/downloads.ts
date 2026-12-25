@@ -15,6 +15,10 @@ const SITE = "https://dataconnectapp.com";
 const OPEN_UNSIGNED = "https://support.apple.com/en-us/102445";
 /** The oldest macOS the app runs on: what the Node.js inside it is built for (24.22.1, scripts/stage-pdpp-node.mjs), the newest minimum of the programs it starts with. downloads.test.ts asks for it to be read again when that version changes. */
 const OLDEST_MACOS = "13.5";
+/** The library behind search by meaning is built for macOS 14. Nobody has run it on 13.5, so the page says "may". */
+const SEARCH_BY_MEANING = "Search by meaning may need macOS 14.";
+/** True of the Windows installer of v0.11.0, which has no signature. Take it out when a release signs it. */
+const WINDOWS_UNSIGNED = "Not signed yet, so Windows may warn you when you open it.";
 
 /** Where the Worker answers for a release's file: this, then the file's name (edge/releases.ts). */
 export const DOWNLOAD_PATH = "/download/";
@@ -81,7 +85,7 @@ export function offerFor(device: Device | null, intel: boolean, files: Downloads
     if (main && other) line.push("Not sure? Open the Apple menu, then About This Mac.");
     const offered = main ?? other;
     if (main?.signed) line.push("Signed, and notarized by Apple.");
-    if (offered) line.push(...sizeOf(main), `Needs macOS ${OLDEST_MACOS} or later.`);
+    if (offered) line.push(...sizeOf(main), `Needs macOS ${OLDEST_MACOS} or later.`, SEARCH_BY_MEANING);
     if (offered && !offered.signed) line.push("This version isn’t signed yet, so macOS will block it at first.", { href: OPEN_UNSIGNED, label: "How to open it" });
     return { button: button(main), line: line.length > 0 ? line : [ANY_COMPUTER] };
   }
@@ -89,5 +93,5 @@ export function offerFor(device: Device | null, intel: boolean, files: Downloads
     if (files.linuxDeb && files.linuxAppImage) return { button: button(files.linuxDeb), line: ["For Debian and Ubuntu.", ...sizeOf(files.linuxDeb), { href: files.linuxAppImage.url, label: "Download the AppImage" }] };
     return { button: button(files.linuxDeb ?? files.linuxAppImage), line: [ANY_COMPUTER, ...sizeOf(files.linuxDeb ?? files.linuxAppImage)] };
   }
-  return { button: button(files.windows), line: files.windows ? [...sizeOf(files.windows), "Also for Mac and Linux.", { href: RELEASES, label: "See all downloads" }] : [ANY_COMPUTER] };
+  return { button: button(files.windows), line: files.windows ? [...sizeOf(files.windows), WINDOWS_UNSIGNED, "Also for Mac and Linux.", { href: RELEASES, label: "See all downloads" }] : [ANY_COMPUTER] };
 }

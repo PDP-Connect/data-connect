@@ -20,7 +20,7 @@ import { asBuilt, BUILT_AREAS, BUILT_CATALOG, BUILT_SERVICES, BUILT_WALL, builtK
 import { Legend, OpeningParagraph } from "../count-lines.tsx";
 import { IN_DEVELOPMENT, NEW_CARD_LINE } from "../catalog.ts";
 import { DevelopmentLine } from "../development-line.tsx";
-import { DOCKER_LINES, oneLine } from "../docker-command.ts";
+import { DOCKER_LINES, oneLine, TUNNEL_COMMAND } from "../docker-command.ts";
 import { CLIENT_GROUPS, LIFE_AREAS, momentsOnWall, offeredFirst, SAME_SERVICE, servicesOf, sourcesOf, type Source, type StageMoment } from "../life.ts";
 import { KindsSentence } from "../kinds-sentence.tsx";
 import { LiveCatalog } from "../live-catalog.tsx";
@@ -532,6 +532,9 @@ export default async function Page() {
               </pre>
               <p className="site-terminal__next">
                 Then open <code>http://localhost:7662/setup</code> on that machine, enter the <code>setupToken</code> from the logs and choose a password.
+              </p>
+              <p className="site-terminal__next">
+                No screen there? First run <code>{TUNNEL_COMMAND}</code> on your computer, then open the same address.
               </p>
             </div>
           </div>
