@@ -58,7 +58,7 @@ export async function decisionVisibleProblems(page: Page, { checkPinRule = true,
       elements: [...document.querySelectorAll("*")].map(element => ({ element, left: element.scrollLeft, top: element.scrollTop })),
     }
   })
-  const args = (step: Step) => ({ allow: approvalLabels.allow, deny: approvalLabels.deny, duration: approvalLabels.duration, step })
+  const args = (step: Step) => ({ allow: approvalLabels.allow, deny: approvalLabels.deny, duration: approvalLabels.duration, customEnd: approvalCustomEndLine, step })
   try {
     for (const view of VIEWS) {
       const zoom = "zoom" in view ? view.zoom : 1
@@ -117,7 +117,8 @@ export async function decisionVisibleProblems(page: Page, { checkPinRule = true,
   return problems
 }
 
-async function measure({ allow: allowLabel, deny: denyLabel, duration: durationLabel, step }: { allow: string; deny: string; duration: string; step: "top" | "bottom" | "focus" }): Promise<Measured> {
+/** Runs inside the page, where nothing of this module exists: every word it needs comes in its argument. */
+async function measure({ allow: allowLabel, deny: denyLabel, duration: durationLabel, customEnd, step }: { allow: string; deny: string; duration: string; customEnd: string; step: "top" | "bottom" | "focus" }): Promise<Measured> {
   const read = (element: Element) => element.textContent?.trim() ?? ""
   const visible = (element: Element) => element.getClientRects().length > 0
   const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
@@ -214,7 +215,7 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
     const date = summary.querySelector<HTMLInputElement>('input[type="date"]')
     const shown = date ? `until the end of ${read(date.nextElementSibling ?? date)}` : drawn ? `until ${read(drawn)}` : ""
     pickedDay = date?.value ?? ""
-    bodyDuration = date ? approvalCustomEndLine : shown ? `${shown.replace(/^u/u, "U")}.` : ""
+    bodyDuration = date ? customEnd : shown ? `${shown.replace(/^u/u, "U")}.` : ""
     summaryText = `${read(summary.querySelector("b") ?? summary)} · ${shown}`
   }
 
