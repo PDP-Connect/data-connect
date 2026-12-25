@@ -25,6 +25,8 @@ export interface RecordChangeDescriptor {
   readonly emittedAt: string;
   /** Owner subject for the changed connector instance, when known. */
   readonly ownerSubjectId?: string | null;
+  /** The live record before an edit or delete, so that leaving a time limit is a change too. */
+  readonly previousData?: Readonly<Record<string, unknown>> | null;
   readonly recordKey?: string | null;
   readonly stream: string;
   /** Monotonic per (connector_instance, stream) version from `record_changes`. */
@@ -86,7 +88,14 @@ function changePassesTimeConstraint(
   if (!constraint) {
     return true;
   }
-  const rawValue = change.data?.[constraint.field];
+  return [change.data, change.previousData].some((data) => isWithinTimeConstraint(data, constraint));
+}
+
+function isWithinTimeConstraint(
+  data: RecordChangeDescriptor["data"],
+  constraint: NonNullable<SubscriptionScopeStream["time_constraint"]>
+): boolean {
+  const rawValue = data?.[constraint.field];
   const recordTime = typeof rawValue === "string" ? Date.parse(rawValue) : Number.NaN;
   if (Number.isNaN(recordTime)) {
     return false;
