@@ -42,6 +42,7 @@ import { presentHeartbeatHealth } from "../heartbeat-lease.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../hosted-ingest-limits.ts";
 import type { PinnedLocalCollectorManifestResult } from "../local-collector-profiles.ts";
 import { buildStoredCollectionScope, COLLECTION_SCOPE_STATE_KEY } from "../local-collection-scope.ts";
+import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
 import { assertRecordIdentity, normalizePrimaryKey } from "../record-expand-helpers.ts";
 import {
   type CollectionRevisionEventInput,
@@ -584,7 +585,7 @@ export interface MountRefDeviceExportersContext {
   putSyncState: (
     storageTarget: StorageTarget,
     stateMap: Record<string, unknown>,
-    options: { grantId: null }
+    options: { grantId: null; person?: PersonScope }
   ) => Promise<SyncStateProjection>;
   readCollectorProtocolHeader: (headers: unknown) => string | null;
   // Resolves a local-collector catalog manifest (claude-code, codex) by key, or
@@ -972,7 +973,11 @@ async function performFirstEnrollment(
   // unconditional rather than gated on truthiness.
   const scopeTarget = referenceLocalDeviceStorageTarget(ctx, enrollConnectorKey, connectorInstance.connectorInstanceId);
   const storedScope = buildStoredCollectionScope(effectiveScope, now.toISOString());
-  await ctx.putSyncState(scopeTarget, { [COLLECTION_SCOPE_STATE_KEY]: storedScope }, { grantId: null });
+  await ctx.putSyncState(scopeTarget, { [COLLECTION_SCOPE_STATE_KEY]: storedScope }, {
+    grantId: null,
+    // The person who made the enrollment code this device presented.
+    person: personScopeFromCheckedSubject(enrollment.ownerSubjectId, "connection_owner"),
+  });
 
   // Test-only interruption point: identity (device, connector instance,
   // source instance) is now fully durable; the code is still pending. This is

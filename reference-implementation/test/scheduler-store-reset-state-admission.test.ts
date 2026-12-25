@@ -155,7 +155,10 @@ function collectionScopeRoute(scope: { connectorId: string; connectorInstanceId:
   );
   const response = { end: () => undefined, json: () => undefined, status: () => response };
   const call = (method: string, body?: unknown) =>
-    handlers.get(method)?.({ body, params: { connectionId: scope.connectorInstanceId } }, response);
+    handlers.get(method)?.(
+      { body, params: { connectionId: scope.connectorInstanceId }, tokenInfo: { subject_id: "owner-1" } },
+      response
+    );
   return { clear: () => call("DELETE"), collectFrom: (since: string) => call("PUT", { since }) };
 }
 
