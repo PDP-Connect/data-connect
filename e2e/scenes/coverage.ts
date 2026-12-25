@@ -173,8 +173,8 @@ export const coverage = {
     20: { none: "Synced (measured): needs a measured Healthy verdict; scene runs stay unmeasured (row 21)" },
     21: ["row-21-not-compared", "desktop-collector-after-sync"],
     22: ["desktop-collector-before-sync"],
-    23: { none: "Status not available (no owner state): the server always sends owner_state" },
-    24: { none: "Status not available (final fallback): no server answer reaches it" },
+    23: { none: "DataConnect can’t tell how this data source is doing (no owner state): the server always sends owner_state" },
+    24: { none: "DataConnect can’t tell how this data source is doing (final fallback): no server answer reaches it" },
   } satisfies Record<SourceStatusRow, Entry>,
   // Types console pages switch on to choose what to show (found from lib/*-words.ts, *-outcome.ts and
   // view models; see ~/.tmp/dc-design/world/B/REPORT.md). Entries are assigned from each scene's steps
@@ -265,7 +265,7 @@ export const coverage = {
     // The row's "…" menu is closed in every photograph; a hands walk (act press) opens it.
     sync: notYet("open the row menu on sources-one (scenes act)"),
     open: notYet("open the row menu on sources-one (scenes act)"),
-    revoke: notYet("open the row menu on sources-one (scenes act)"),
+    remove: notYet("open the row menu on sources-one (scenes act)"),
     delete: notYet("open the row menu on a source that never finished its first sync (scenes act)"),
     reactivate: notYet("open the row menu on row-3-disconnected (scenes act)"),
     add_export: notYet("a file-import source on Data sources (a strava source; its upload step is not in the format)"),

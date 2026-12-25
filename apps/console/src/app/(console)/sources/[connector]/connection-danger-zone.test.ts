@@ -50,7 +50,7 @@ const PAGE_RENDERS_DANGER_ZONE_RE = /<ConnectionDangerZone/;
 const DZ_CONNECTION_ID_FIELD_RE = /name="connection_id"/;
 const DZ_DELETE_ACTION_RE = /action=\{remove\}/;
 
-const ACT_REVOKE_FN_RE = /export async function revokeConnectionAction/;
+const ACT_REVOKE_FN_RE = /export async function removeConnectionInPlaceAction/;
 const ACT_DELETE_FN_RE = /export async function deleteConnectionAction/;
 const ACT_REQUIRE_ACCESS_RE = /requireDashboardAccess/;
 const ACT_CONFIRM_REVOKE_RE = /confirm_revoke/;

@@ -1626,6 +1626,23 @@ test("the sources summary counts only what was read, and drops what it cannot ba
   assert.equal(failed.sourcesSummary, null);
 });
 
+test("the sources summary counts what is not up to date and links to that group, only from a complete read", () => {
+  const behind = (name: string) => statusSource(20, name, { last_run: { ...statusSource(20, name).last_run!, status: "failed" } });
+  const home = (sources: RefConnectorSummary[], hasMore = false) =>
+    buildHomeViewModel({ ...(base({ sourcePage: { hasMore, kind: "ok", sources } })), language: "en-US" });
+  assert.equal(home([statusSource(20, "A")]).sourcesBehindCount, 0);
+  assert.doesNotMatch(home([statusSource(20, "A")]).sourcesSummary ?? "", /up to date/);
+  const one = home([statusSource(20, "A"), behind("B")]);
+  assert.equal(one.sourcesBehindCount, 1);
+  assert.match(one.sourcesSummary ?? "", / · 1 not up to date$/);
+  assert.equal(home([behind("A"), behind("B")]).sourcesBehindCount, 2);
+  assert.equal(home([behind("A")], true).sourcesBehindCount, 0);
+  // The row is drawn while something needs the person.
+  const needing = home([statusSource(4, "Late"), behind("B")]);
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data: needing }));
+  assert.match(html, new RegExp(`href="${HREFS.sources}#not-up-to-date"`));
+});
+
 test("homeSourcesSummary says synced today only when some synced today", async () => {
   const { homeSourcesSummary } = await import("./home-copy.ts");
   assert.equal(homeSourcesSummary(34, 22), "34 data sources · 22 synced today");

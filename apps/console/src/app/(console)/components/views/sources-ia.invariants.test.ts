@@ -79,8 +79,7 @@ test("each existing list control L1–L21 still has a visible destination", asyn
     ["L1/L2 add source", /Add a data source/],
     ["L3 duplicate review", /Name them/],
     ["L4 duplicate rows", /buildDuplicateSourceReview|instance\.needsOwnerLabel/],
-    ["L5 disconnected group", /label="Disconnected"/],
-    ["L6 removed group", /label="Removed"/],
+    ["L5/L6 removed group", /label="Removed"/],
     ["L8 row navigation", /href=\{instance\.detailHref\}/],
     ["L9 copyable id", /ariaLabel="Copy connection ID"/],
     ["L10 source page link", /label: "Open this data source"/],
@@ -89,7 +88,7 @@ test("each existing list control L1–L21 still has a visible destination", asyn
     ["L12 sync/reprocess", /runConnectorNowAction[\s\S]*Read the files again/],
     ["L13 add export", /Add another export/],
     ["L14 details", /Open this data source/],
-    ["L15 revoke", /REMOVE_KEEP_LABEL/],
+    ["L15 remove", /label: "Remove…"/],
     ["L16 reactivate", /This data source will sync again/],
     ["L17 sync link", /VIEW_SYNC_LABEL/],
     // round-4.md: kind rows link directly into filtered Explore.
@@ -124,9 +123,8 @@ test("status actions use their existing handlers and the remaining actions use a
   assert.match(model, /if \(canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere && !instance\.manualStartWithheld\) \{\s*items\.push\(\{ kind: "sync"/);
   assert.match(model, /kind: "add_export"[\s\S]*Add another export/);
   assert.match(model, /kind: "reprocess"[\s\S]*Read the files again/);
-  assert.match(view, /setConfirmingRevoke\(true\)/);
+  assert.match(model, /kind: "remove", href: `\$\{instance\.detailHref\}#danger-zone`/);
   assert.match(view, /setConfirmingReactivate\(true\)/);
-  assert.match(view, /data-testid="sources-revoke-ceremony"/);
 });
 
 // DIRECTION.md, “Data sources /sources”: the filter stays client-side and paging/error recovery remains below it.
@@ -271,7 +269,7 @@ test("every unfinished setup shows as a row with Continue", () => {
   const router = { back() {}, forward() {}, push() {}, replace() {}, refresh() {}, prefetch: async () => {}, hmrRefresh() {} };
   const action = async () => {};
   const run = async () => ({ ok: true as const, run_id: "run", trace_id: "trace" });
-  const render = (summaries: Parameters<typeof toSourcesView>[0]) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: router as never }, createElement(SourcesView, { instances: toSourcesView(summaries), interactive: false, reactivateAction: action, resumeAction: action, resumeScheduleAction: action, revokeAction: action, runNowAction: run })));
+  const render = (summaries: Parameters<typeof toSourcesView>[0]) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: router as never }, createElement(SourcesView, { instances: toSourcesView(summaries), interactive: false, reactivateAction: action, resumeAction: action, resumeScheduleAction: action, runNowAction: run })));
   // An unfinished setup always shows as a row under "Setup unfinished" with "Continue", with or without evidence of sign-in or records.
   const retired = render([empty]);
   assert.match(retired, /Setup unfinished/);

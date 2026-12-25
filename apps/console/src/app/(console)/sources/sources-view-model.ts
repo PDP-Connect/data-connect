@@ -1,7 +1,6 @@
 import { compareNames, countForm, countWords, formatCount } from "@pdpp/display/plain-words";
 import { isFailedRunStatus, isUnsuccessfulSyncTimelineStatus, isFinishedWellRunStatus, isFinishedWithGapsRunStatus } from "@pdpp/display/run-status";
 import { needKind, sourceActionSurface } from "../lib/need-groups.ts";
-import { REMOVE_KEEP_LABEL } from "./sources-copy.ts";
 import type { NeedKind } from "../lib/need-groups.ts";
 import { sourceApiTotal, sourceRecordCount } from "../lib/source-record-count.ts";
 // Copyright The PDP-Connect Contributors
@@ -193,6 +192,8 @@ export interface SourceInstanceView {
   isRunning: boolean;
   /** When the running sync started, so its row can say how long; null when not running or unknown. */
   runningStartedAt?: string | null;
+  /** The newest sync was stopped by a person, on purpose. */
+  stoppedByPerson?: boolean;
   /** Connector type label (mono kind line in the list). */
   kind: string;
   /** Quiet connector type tag for the list row; omitted when it repeats the name. */
@@ -384,9 +385,9 @@ export type SourceRowMenuItem =
   | { kind: "sync"; label: ReturnType<typeof sourceRowSyncLabel> }
   | { kind: "add_export"; href: string; label: "Add another export" }
   | { kind: "reprocess"; label: "Read the files again" }
-  | { kind: "revoke"; label: typeof REMOVE_KEEP_LABEL }
+  | { kind: "remove"; href: string; label: "Remove…" }
   | { kind: "delete"; href: string; label: "Delete this data source" }
-  | { kind: "reactivate"; label: "Reactivate" }
+  | { kind: "reactivate"; label: "Sync again" }
   | { kind: "open"; href: string; label: "Open this data source" };
 
 export function sourceRowSyncLabel(instance: SourceInstanceView): "Sync now" | typeof RETRY_AFTER_FAILURE_LABEL {
@@ -422,10 +423,10 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
     // The server disconnects only a source that finished setup; one still in setup can only be deleted.
     items.push(instance.sourceScope === "draft"
       ? { kind: "delete", href: `/data-sources/${encodeURIComponent(instance.connectionId)}#danger-zone`, label: "Delete this data source" }
-      : { kind: "revoke", label: REMOVE_KEEP_LABEL });
+      : { kind: "remove", href: `${instance.detailHref}#danger-zone`, label: "Remove…" });
   }
-  if (interactive && instance.connectionId && instance.revoked && !instance.setupFailed) {
-    items.push({ kind: "reactivate", label: "Reactivate" });
+  if (interactive && instance.connectionId && instance.revoked && !instance.setupFailed && !instance.archived) {
+    items.push({ kind: "reactivate", label: "Sync again" });
   }
   items.push({ kind: "open", href: instance.detailHref, label: "Open this data source" });
   return items;
@@ -653,6 +654,24 @@ export function listKindForDisplayName(displayName: string, kind: string): strin
  * `stream_records` projection; collection facts stay separate because they
  * describe the latest run, not the durable records currently retained.
  */
+/** A stop the person asked for is not a sync that failed. */
+function isStoppedByPerson(run: RefConnectorSummary["last_run"]): boolean {
+  const reason = run?.failure_reason ?? run?.terminal_reason;
+  return run?.status === "cancelled" && (reason === "owner_cancelled" || reason === "owner_cancel_forced");
+}
+
+/**
+ * Whether a data source is not up to date: its newest finished sync did not succeed, or its status says records are
+ * missing. Age alone never counts, and neither does a source that has not synced and has no failed sync. Home and Data
+ * sources both ask here (through `groupSourcesForList`), so their counts agree.
+ */
+export function isSourceBehind(instance: SourceInstanceView): boolean {
+  if (instance.isRunning || instance.stoppedByPerson) return false;
+  if (instance.lastRunFailed || instance.lastRunStopped) return true;
+  const row = instance.statusWords.row;
+  return Boolean(instance.listSync?.at) && row >= 14 && row <= 16;
+}
+
 function sourceScopeForSummary(summary: RefConnectorSummary, revoked: boolean): SourceInstanceView["sourceScope"] {
   if (revoked) {
     return "revoked";
@@ -867,6 +886,7 @@ export function toSourceInstanceView(
     needKind: listNeed,
     lastRunFailed: summary.last_run?.status === "failed",
     lastRunStopped: isUnsuccessfulSyncTimelineStatus(summary.last_run?.status),
+    stoppedByPerson: isStoppedByPerson(summary.last_run),
     runningStartedAt: isRunning ? summary.last_run?.started_at ?? null : null,
     // An archived entry is listed by its whole name ("GitHub · scene-account"), with its line under it.
     rowTitle: displayName,
@@ -1011,9 +1031,9 @@ export function isActiveSourceListRow(instance: SourceInstanceView): boolean {
 
 /** Put paused sources after the sync groups, even when stale active signals remain. */
 export function groupSourcesForList(instances: readonly SourceInstanceView[], sort: SourceListSort) {
-  const groups = { needs: [] as SourceInstanceView[], running: [] as SourceInstanceView[], manual: [] as SourceInstanceView[], scheduled: [] as SourceInstanceView[], device: [] as SourceInstanceView[], paused: [] as SourceInstanceView[] };
+  const groups = { needs: [] as SourceInstanceView[], running: [] as SourceInstanceView[], manual: [] as SourceInstanceView[], scheduled: [] as SourceInstanceView[], device: [] as SourceInstanceView[], paused: [] as SourceInstanceView[], behind: [] as SourceInstanceView[] };
   for (const instance of instances) {
-    const key = instance.statusWords.row === 10 ? "paused" : instance.statusWords.needsYou ? "needs" : instance.isRunning ? "running" :
+    const key = instance.statusWords.row === 10 ? "paused" : instance.statusWords.needsYou ? "needs" : isSourceBehind(instance) ? "behind" : instance.isRunning ? "running" :
       instance.isLocalDevicePush ? "device" : instance.listSync?.scheduled ? "scheduled" : "manual";
     groups[key].push(instance);
   }
@@ -1026,7 +1046,10 @@ export function groupSourcesForList(instances: readonly SourceInstanceView[], so
     (at(b) ?? -Infinity) - (at(a) ?? -Infinity) || name(a, b);
   groups.needs.sort(name);
   groups.running.sort(name);
-  groups.manual.sort((a, b) => (at(a) ?? -Infinity) - (at(b) ?? -Infinity) || name(a, b));
+  const oldest = (a: SourceInstanceView, b: SourceInstanceView) =>
+    (at(a) ?? -Infinity) - (at(b) ?? -Infinity) || name(a, b);
+  groups.behind.sort(oldest);
+  groups.manual.sort(oldest);
   // The group keeps the order the person chose, regardless of lateness.
   groups.scheduled.sort((a, b) => sort === "last-synced" ? newest(a, b) : name(a, b));
   groups.device.sort(name);

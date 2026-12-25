@@ -200,7 +200,6 @@ test("status copy rendered for every seeded scenario avoids banned words", () =>
           reactivateAction: noopFormAction,
           resumeAction: noopFormAction,
           resumeScheduleAction: noopFormAction,
-          revokeAction: noopFormAction,
           runNowAction: noopRunNowAction,
         })
       )
@@ -237,7 +236,6 @@ function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingIn
         reactivateAction: noopFormAction,
         resumeAction: noopFormAction,
         resumeScheduleAction: noopFormAction,
-        revokeAction: noopFormAction,
         runNowAction: noopRunNowAction,
       }) })
     )
@@ -272,8 +270,8 @@ test("the archived group is the last thing on the list", () => {
     assert.ok(index >= 0, `${label} is shown`);
     return index;
   };
-  assert.ok(at("Removed · 1") > at(">Disconnected<"), "Removed comes after Disconnected");
-  assert.ok(at("Removed · 1") > at("Setup unfinished · 1"), "Removed comes after Setup unfinished");
+  assert.ok(at("Removed · 2") > at("Setup unfinished · 1"), "one Removed group, after Setup unfinished");
+  assert.doesNotMatch(html, />Disconnected</);
 });
 
 // DIRECTION.md, “Data sources /sources” decision 6 (brief): the note counts the rows the filter acts on.
@@ -411,14 +409,16 @@ test("only disconnected data sources: they are the list, with no sentence saying
   assert.doesNotMatch(one, /No data sources are connected\./);
   assert.doesNotMatch(one, /No data sources on this page/);
   assert.match(one, /Your records are kept\./);
-  // message-order-3: disconnected rows are visible in a plain group.
-  assert.match(one, /<h2[^>]*>Disconnected<\/h2>/);
+  // message-order-3: removed rows are visible in a plain group.
+  assert.match(one, /<h2[^>]*>Removed · 1<\/h2>/);
+  assert.match(one, /These no longer sync\. Your records are kept\./);
   assert.doesNotMatch(one, /<details/);
-  // The group says "Disconnected"; its row does not say it again, and it offers the way back.
+  // The group says "Removed"; its row does not say "Disconnected", and it offers the way back.
   const row = new JSDOM(one).window.document.querySelector('[data-source-row="gone"]');
   assert.ok(row, "the disconnected row is drawn");
   assert.doesNotMatch(row.textContent ?? "", /Disconnected/);
-  assert.ok([...row.querySelectorAll("a")].some((link) => link.textContent === "Set up again"), "the row offers Set up again");
+  assert.deepEqual([...row.querySelectorAll("button.rr-g-need-action")].map((button) => button.textContent), ["Sync again"]);
+  assert.doesNotMatch(row.textContent ?? "", /Set up again/);
   const two = renderSourcesView([{ ...gone, id: "gone" }, { ...gone, id: "gone-2" }]);
   assert.doesNotMatch(two, /No data sources are connected\./);
   // A connected source keeps the group closed.
@@ -672,9 +672,9 @@ test("the quiet first-failure retry is outlined and the required third-failure r
   assert.doesNotMatch(requiredButton, /disabled/);
 });
 
-test("reactivating a disconnected source is a secondary action, not the list's primary", async () => {
+test("syncing a removed source again is a secondary action, not the list's primary", async () => {
   const source = await readFile(new URL("./sources-view.tsx", import.meta.url), "utf8");
-  assert.match(source, /<PendingButton tone="outlined"[^>]*>Reactivate<\/PendingButton>/);
+  assert.match(source, /<PendingButton tone="outlined"[^>]*>Sync again<\/PendingButton>/);
 });
 
 // The row's "Update" does not run the update: the update lives on the source's own page, so the row opens it.
@@ -778,15 +778,15 @@ test("the list keeps Try again through a failure back-off and under a paused sch
   assert.equal(unknown.manualStartWithheld, true);
   assert.deepEqual(manualStarts(unknown).controls, []);
   assert.deepEqual(sourceRowMenuItems(unknown).filter((item) => item.kind === "sync"), []);
-  // The paused schedule after a not_retriable stop: Resume stays, and the server decides the run-now.
-  const paused = { ...base, owner_state: { ...base.owner_state!, resolver: "owner_paused" }, last_run: failedRun({ code: "some_new_source_code", retryable: false, recovery_hint: { action: "not_retriable" } }) };
+  // A schedule that is off after a not_retriable stop is not a pause (row 20, not 10): the server decides the run-now.
+  const paused = { ...base, schedule: { ...backoff, enabled: false, effective_mode: "paused", scheduler_backoff: null }, owner_state: { ...base.owner_state!, resolver: "owner_paused" }, last_run: failedRun({ code: "some_new_source_code", retryable: false, recovery_hint: { action: "not_retriable" } }) };
   const pausedView = toSourcesView([paused as never], { now: NOW })[0]!;
-  assert.equal(pausedView.statusWords.row, 10);
+  assert.equal(pausedView.statusWords.row, 20);
   assert.equal(pausedView.manualStartWithheld, false);
-  assert.deepEqual(sourceRowMenuItems(pausedView).filter((item) => item.kind === "sync"), TRY_AGAIN_MENU);
+  assert.deepEqual(manualStarts(pausedView).controls, ["Try again"]);
   const pausedRefused = toSourcesView([{ ...paused, manual_start: { admitted: false, reason: "run_already_active", until: null } } as never], { now: NOW })[0]!;
   assert.equal(pausedRefused.manualStartWithheld, true);
-  assert.deepEqual(sourceRowMenuItems(pausedRefused).filter((item) => item.kind === "sync"), []);
+  assert.deepEqual([manualStarts(pausedRefused).controls, manualStarts(pausedRefused).menu], [[], []]);
   // The same paused schedule after an ordinary stop keeps the menu's Try again.
   const ordinary = toSourcesView([{ ...paused, last_run: failedRun({ code: "some_new_source_code", retryable: false }) } as never], { now: NOW })[0]!;
   assert.equal(ordinary.manualStartWithheld, false);

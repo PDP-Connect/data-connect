@@ -73,9 +73,12 @@ export function homeLastSyncedLine(when: string): string {
   return `Last synced ${when}`;
 }
 
-export function homeSourcesSummary(total: number, syncedToday: number | null, language = "en-US"): string {
-  const sources = `${formatCount(total, language)} data source${total === 1 ? "" : "s"}`;
-  return syncedToday ? `${sources} · ${formatCount(syncedToday, language)} synced today` : sources;
+export function homeSourcesSummary(total: number, syncedToday: number | null, language = "en-US", behind = 0): string {
+  return [
+    `${formatCount(total, language)} data source${total === 1 ? "" : "s"}`,
+    syncedToday ? `${formatCount(syncedToday, language)} synced today` : null,
+    behind > 0 ? `${formatCount(behind, language)} not up to date` : null,
+  ].filter(Boolean).join(" · ");
 }
 
 export function homeFullAccessLine(count: number): string {

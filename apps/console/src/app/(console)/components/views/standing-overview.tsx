@@ -207,7 +207,7 @@ function SourcesSummary({ data, language }: { data: HomeData; language: string }
       ) : only ? (
         <Row href={only.href} mark={<LogoTile iconId={only.source.connector_id} name={only.name} />} name={<SourceName value={only.name} />} />
       ) : (
-        <Row href={data.sourcesHref} name={data.partialSourceCount === null
+        <Row href={data.sourcesBehindCount > 0 ? `${data.sourcesHref}#not-up-to-date` : data.sourcesHref} name={data.partialSourceCount === null
           ? data.sourcesSummary ?? "All data sources"
           : `Checked ${formatCount(data.partialSourceCount, language)} of your data sources.`} />
       )}

@@ -3,7 +3,7 @@ import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
 import { isConnectorNotInstalled } from "../../lib/connector-implementation.ts";
-import { isActiveSourceListRow, toSourceInstanceView } from "../../sources/sources-view-model.ts";
+import { groupSourcesForList, isActiveSourceListRow, toSourceInstanceView } from "../../sources/sources-view-model.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -77,7 +77,7 @@ export type AppsRead = { status: "not-read" } | { status: "read"; reads: HomeApp
 export const APPS_NOT_READ: AppsRead = { status: "not-read" };
 
 /** What Home says in place of the records when the person's choices for Home could not be read. */
-export const TODAY_CHOICES_UNAVAILABLE = "Couldn’t load your choices for Home.";
+export const TODAY_CHOICES_UNAVAILABLE = "New records are hidden because your choices for Home couldn’t load.";
 
 export type HomeSummaryRead =
   | { status: "not-read" }
@@ -210,7 +210,9 @@ export interface HomeData {
   needsApps: boolean;
   noSources: boolean;
   now: number;
-  /** "34 data sources · 22 synced today": the one line that replaces the sources list while something needs the person. Counts only what was read in full. */
+  /** Data sources listed under "Not up to date" on Data sources; 0 when the read was short, so no count is claimed. */
+  sourcesBehindCount: number;
+  /** "34 data sources · 22 synced today · 6 not up to date": the one line that replaces the sources list while something needs the person. Counts only what was read in full. */
   sourcesSummary: string | null;
   /** The one sentence for an empty Data sources list; null when the list is shown or the section needs none. */
   sourcesEmptyLine: string | null;
@@ -599,6 +601,14 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   const { warning, summaryError } = homeSummaryFeedback(summaryRead);
 
   const showMoreSources = !sourceReadFailed && (input.sourcePage.hasMore || sortedDataSources.length > HOME_SOURCE_LIMIT);
+  // The same question Data sources asks, so the count and the group it links to agree.
+  const sourcesBehindCount = input.sourcePage.kind === "ok" && sourceReadComplete
+    ? groupSourcesForList(input.sourcePage.sources.map((source) => toSourceInstanceView(source, {
+        now: input.now,
+        updateReadyFor: input.updateReadyFor,
+        viewerCanUpdateConnectors: input.viewerCanUpdateConnectors,
+      })).filter(isActiveSourceListRow), "name").behind.length
+    : 0;
   const sourceTotalLink =
     sourceReadComplete && sortedDataSources.length > HOME_SOURCE_LIMIT
       ? `All ${countWords(connectedSources.length, { one: "data source", other: "data sources" }, language)}`
@@ -628,8 +638,9 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     needsApps: !sourceReadFailed && preparedSources.length === 0,
     noSources,
     now: input.now.getTime(),
+    sourcesBehindCount,
     sourcesSummary: sourceReadComplete
-      ? homeSourcesSummary(connectedSources.length, syncedTodayCount, language)
+      ? homeSourcesSummary(connectedSources.length, syncedTodayCount, language, sourcesBehindCount)
       : null,
     sourcesEmptyLine: dataSources.length === 0 && !sourceReadFailed
       ? (firstRun || noSources ? NO_DATA_SOURCES_YET : sourcesEmptyLine({ needingSources, total: dataSourceTotal, language }))

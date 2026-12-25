@@ -351,27 +351,11 @@
   margin: 0;
 }
 
-.rr-s-confirm label {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--scale-8);
-}
-
-/* The confirmation box is a real 44 px target on touch: the label is the press area for its checkbox. */
 @media (pointer: coarse) {
   .rr-s-menu-trigger {
     width: var(--scale-44);
     height: var(--scale-44);
     margin-top: 0;
-  }
-  .rr-s-confirm label {
-    align-items: center;
-    min-height: var(--scale-44);
-  }
-  .rr-s-confirm input[type="checkbox"] {
-    flex: none;
-    height: var(--scale-22);
-    width: var(--scale-22);
   }
 }
 
@@ -647,5 +631,37 @@
     display: block;
     width: fit-content;
     margin-top: var(--scale-4);
+  }
+}
+
+.rr-s-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--scale-8);
+  white-space: nowrap;
+}
+
+/* One act drawn two ways: a button on a wide screen, a menu item on a phone. */
+.rr-s-menu__item.rr-s-phone-only {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  .rr-s-menu__item.rr-s-phone-only {
+    display: block;
+  }
+
+  .rr-g-need-row > .rr-s-wide-only {
+    display: none;
+  }
+
+  /* "Not up to date" is a long group: its button keeps its own width, under the words. */
+  .rr-s-behind .rr-g-need-row > .rr-g-need-action,
+  .rr-s-behind .rr-g-need-row > .rr-g-need-action > button {
+    width: auto;
+  }
+
+  .rr-s-behind .rr-g-need-row > .rr-g-need-action {
+    margin-inline-start: calc(var(--row-mark) + var(--row-gap));
   }
 }
