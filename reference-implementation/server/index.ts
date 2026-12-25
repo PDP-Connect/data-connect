@@ -1655,6 +1655,7 @@ async function runRetrievalStartupBackfill({
       return;
     }
     const connectorId = manifest.connector_id;
+    let wordPassDone = false;
     try {
       logger.info({ connectorId }, "retrieval startup backfill connector started");
       // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
@@ -1664,6 +1665,7 @@ async function runRetrievalStartupBackfill({
         manifest: manifest as never,
         signal,
       });
+      wordPassDone = true;
       const semanticBackend = getSemanticBackend();
       if (semanticBackend?.available()) {
         await semanticIndexBackfillForManifest({
@@ -1694,7 +1696,9 @@ async function runRetrievalStartupBackfill({
         return;
       }
       logger.warn({ connectorId, err }, "retrieval startup backfill failed for connector");
-      await queueRetry(manifest, err, !neverRanThisScopesWork(err));
+      // Search by meaning saves its position with every page. A word pass does not: it can stop
+      // with some pages written beside the finished mark of the description before.
+      await queueRetry(manifest, err, !(wordPassDone && neverRanThisScopesWork(err)));
     }
   }
 

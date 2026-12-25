@@ -145,8 +145,7 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
   let begun = 0;
   let pagesRead = 0;
 
-  const save = async (deferIndexes: boolean) => {
-    const recordKey = random.pick(KEYS);
+  const save = async (deferIndexes: boolean, recordKey = random.pick(KEYS)) => {
     saves += 1;
     if (records.has(recordKey) && random.chance(0.35)) {
       steps.push(`delete ${recordKey}${deferIndexes ? " (index later)" : ""}`);
@@ -228,11 +227,11 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
 
   /**
    * One pass, from the queue or from a start of the server; in it, one stop or
-   * one change at a random place. Returns whether it came to its end.
+   * one change at one of the first `places`. Returns whether it came to its end.
    */
-  const pass = async (disturb: boolean): Promise<boolean> => {
+  const pass = async (disturb: boolean, places = 9): Promise<boolean> => {
     passes += 1;
-    let at = disturb ? random.below(9) : -1;
+    let at = disturb ? random.below(places) : -1;
     const stop = random.chance(0.5);
     let stopped = false;
     const moment = async (phase: string) => {
@@ -248,7 +247,7 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
     };
     whileEmbedding = () => moment("the model");
     __setSemanticRepairPhaseHookForTest(async (phase, scope) => {
-      if (scope.connectorInstanceId !== instance) return;
+      if (scope.connectorInstanceId !== instance || scope.stream !== STREAM) return;
       if (phase === "after-page-publish") pagesRead += 1;
       await moment(phase);
       if (phase === "before-progress-upsert") begun += 1;
@@ -275,30 +274,6 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
     }
   };
 
-  /**
-   * An update brings another model or description. Nothing marks the source for
-   * it: the start has to see it. A start that stopped is followed by another
-   * one, of the same version, of a next one or of the one before.
-   */
-  const startAfterUpdate = async () => {
-    do {
-      reasonsToReadAll += 1;
-      if (random.chance(0.3)) {
-        models += 1;
-        model = `model ${models}`;
-        steps.push(`update to ${model}`);
-        for (const identity of identityOfText.values()) identitiesOfOlderModels.add(identity);
-        identityOfText.clear();
-        startModel();
-      } else {
-        described = random.pick(DESCRIPTIONS);
-        steps.push(`update that describes ${JSON.stringify(described)}`);
-        await registerConnector(positionManifest(connector, described), { backfillRetrievalIndexes: false });
-      }
-      // biome-ignore lint/performance/noAwaitInLoops: one start follows the other.
-    } while (!((await pass(random.chance(0.6))) || (await queued())));
-  };
-
   const settle = async () => {
     // Each pass answers what was asked before it, so the second one is quiet.
     for (let round = 0; round < 3 && (await queued()); round += 1) {
@@ -317,14 +292,50 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
     await checkEntries();
   };
 
+  /**
+   * An update brings another model or description. Nothing marks the source for
+   * it: the start has to see it. A start that stopped is followed by another
+   * one, of the same version, of a next one or of the one before.
+   */
+  const startAfterUpdate = async () => {
+    // Mostly a source is at rest when an update comes.
+    if (random.chance(0.7)) await settle();
+    const before = described;
+    let stopped = false;
+    do {
+      reasonsToReadAll += 1;
+      if (stopped && random.chance(0.6)) {
+        described = before;
+        steps.push(`back to the version that describes ${JSON.stringify(described)}`);
+        await registerConnector(positionManifest(connector, described), { backfillRetrievalIndexes: false });
+      } else if (random.chance(0.3)) {
+        models += 1;
+        model = `model ${models}`;
+        steps.push(`update to ${model}`);
+        for (const identity of identityOfText.values()) identitiesOfOlderModels.add(identity);
+        identityOfText.clear();
+        startModel();
+      } else {
+        described = random.pick(random.chance(0.5) ? [[], null] : DESCRIPTIONS);
+        steps.push(`update that describes ${JSON.stringify(described)}`);
+        await registerConnector(positionManifest(connector, described), { backfillRetrievalIndexes: false });
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: one start follows the other.
+      stopped = !(await pass(random.chance(0.7), 5));
+    } while (stopped && !(await queued()));
+  };
+
   try {
     startModel();
     // One or a few records to a page, so that every walk has many pages.
     __setSemanticRepairPageSizeForTest(1 + random.below(4));
     await registerConnector(positionManifest(connector, described), { backfillRetrievalIndexes: false });
+    // Enough entries that a cleanup has more than one page.
+    // biome-ignore lint/performance/noAwaitInLoops: versions follow the keys.
+    for (const recordKey of KEYS) await save(true, recordKey);
     const length = 8 + random.below(12);
     for (let step = 0; step < length; step += 1) {
-      if (random.chance(0.12)) await startAfterUpdate();
+      if (random.chance(0.2)) await startAfterUpdate();
       else if (random.chance(0.45)) await pass(random.chance(0.75));
       else await change();
       await drainConnectorInstanceIndexWorkForTests();

@@ -374,7 +374,10 @@ export async function reconcileConnectorSearchIndexScopes(
   return results;
 }
 
-/** The work did not get its turn: the error says nothing about the index, so its saved position still holds. */
+/**
+ * The work did not get its turn: the error is no evidence of a fault in the index. It does not say
+ * that nothing was written before; a pass can lose its turn between two pages.
+ */
 export function neverRanThisScopesWork(err: unknown): boolean {
   return (
     err instanceof ConnectorInstanceAdmissionError ||
