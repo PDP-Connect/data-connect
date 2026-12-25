@@ -288,6 +288,26 @@ test("schema fan-out understands the canonical { data: { connectors: [{ streams 
   assert.equal(body.data.granted_connections.length, 1);
 });
 
+test("schema fan-out names a source that did not answer", async () => {
+  // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
+  const fetch = makeRouter(async ({ token }) =>
+    token === "tok_A"
+      ? jsonResponse(200, { data: { object: "schema", streams: [{ name: "issues" }] } })
+      : jsonResponse(503, { error: { code: "unavailable", message: "down", type: "server_error" } })
+  );
+  const rs = createPackageRsClient({ fetch, members: [memberA(), memberB()], providerUrl: PROVIDER });
+  const out = await rs.getJson("/v1/schema");
+  assert.equal(out.status, 200);
+  const { meta } = out.body as {
+    meta: { package: { partial: boolean }; warnings: Array<{ code: string; message: string }> };
+  };
+  assert.equal(meta.package.partial, true);
+  assert.deepEqual(
+    meta.warnings.map(({ code, message }) => ({ code, message })),
+    [{ code: "source_unavailable", message: "Source slack_main returned 503" }]
+  );
+});
+
 test("schema scoped to connection_id calls only that child and forwards the instance selector", async () => {
   const calls: { token: string; path: string; query: string }[] = [];
   // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.

@@ -170,6 +170,7 @@ import {
   assertReadableStringField,
   buildWindowEnvelope,
   classifyFieldType,
+  countChars,
   fieldWindowError,
   normalizeWindowSelector,
   sqliteFieldJsonPath,
@@ -6291,7 +6292,7 @@ export async function getRecordFieldWindow(
 
   const window = buildWindowEnvelope({
     limit: selector.limit,
-    matchEndChars: selector.mode === "query" && matchStart !== null ? matchStart + selector.query.length : null,
+    matchEndChars: selector.mode === "query" && matchStart !== null ? matchStart + countChars(selector.query) : null,
     matchStartChars: matchStart,
     offset: windowOffset,
     text: row.window_text ?? "",

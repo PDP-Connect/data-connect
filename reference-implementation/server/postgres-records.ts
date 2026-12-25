@@ -65,6 +65,7 @@ import {
   assertReadableStringField,
   buildWindowEnvelope,
   classifyFieldType,
+  countChars,
   fieldWindowError,
   normalizeWindowSelector,
 } from "./record-field-window.ts";
@@ -3873,7 +3874,7 @@ export async function postgresGetRecordFieldWindow(
 
   const window = buildWindowEnvelope({
     limit: selector.limit,
-    matchEndChars: selector.mode === "query" ? queryMatchStart + (selector.query?.length ?? 0) : null,
+    matchEndChars: selector.mode === "query" ? queryMatchStart + countChars(selector.query ?? "") : null,
     matchStartChars: selector.mode === "query" ? queryMatchStart : null,
     offset: windowOffset,
     text: row.window_text ?? "",
