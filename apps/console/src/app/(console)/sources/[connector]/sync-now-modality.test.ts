@@ -42,7 +42,7 @@ const ACTIVE_SUMMARY_STATUS_HELPER_IMPORT =
 const ACTIVE_SUMMARY_STATUS_HELPER_CALL =
   /isRunning:[\s\S]*?lastRun != null &&[\s\S]*?isActiveConnectorRunSummaryStatus\(lastRun\.status\)/;
 const ACTIVE_RUN_ID_FROM_SUMMARY = /const runningRunId = running \? overview\.lastRun\?\.run_id \?\? null : null/;
-const ALL_SYNCS_LINK = />All sync history</;
+const ALL_SYNCS_LINK = />All syncs of \{name\}</;
 const ACTIONABILITY_PROJECTION = /const actionability = projectSourceActionability\(summary\)/;
 const RENDERED_VERDICT_ACTION_FROM_PROJECTION = /connectionPrimaryAction: actionability\.primaryAction/;
 const RENDERED_VERDICT_HEADER_ACTION = /function RenderedVerdictHeaderAction/;
