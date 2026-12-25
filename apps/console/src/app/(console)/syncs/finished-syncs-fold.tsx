@@ -10,7 +10,8 @@ export function FinishedSyncsFold({ name, second, children }: { name: string; se
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Row expanded={open} label="sync-fold" name={name} onClick={() => setOpen(!open)} second={second} />
+      {/* The empty mark keeps the line at the text edge of the rows above, which carry their source's mark. */}
+      <Row expanded={open} label="sync-fold" mark={<span aria-hidden="true" />} name={name} onClick={() => setOpen(!open)} second={second} />
       {open ? children : null}
     </>
   );

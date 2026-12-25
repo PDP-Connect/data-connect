@@ -19,6 +19,7 @@ import { sourceName, type HistorySource } from "../history/source-names.ts"
 import type { SyncEntry } from "../lib/ref-client.ts"
 import { resolveSyncCause, retryPendingForRun } from "../lib/sync-cause.ts"
 import { FinishedSyncsFold } from "./finished-syncs-fold.tsx"
+import { pastSyncWords } from "./sync-history-words.ts"
 import { FINISHED_PARTIAL_SYNC, nonRetriedHistoryGap } from "../lib/source-status-words.ts"
 /** A day with more syncs than this that finished without a problem shows them as one row. */
 const FINISHED_SYNCS_SHOWN = 5
@@ -37,7 +38,7 @@ type FoldedSyncs = {
 function unfinishedRunLine(row: SyncEntry, source: HistorySource | undefined, name: string, label: string | null): string {
   const cause = resolveSyncCause(row.evidence ?? { error: row.cause }, source?.serviceName ?? name, { viewerIsRunOwner: source?.viewerIsRunOwner ?? false, credentialKind: source?.credentialKind })
   if (cause.stop) return cause.stop.list(retryPendingForRun(source, row.id, row.trigger, cause.stop))
-  return row.outcome === "failed" ? cause.sentence : (label ?? "")
+  return row.outcome === "failed" ? pastSyncWords(cause.sentence) : (label ?? "")
 }
 
 /** The history row opens the data source's page and does not do the step itself, so the button says that and names the data source. */
@@ -216,6 +217,7 @@ export function HistoryRuns({
             {[...partial].filter(connection => fold || !folded.has(connection)).map(connection => (
               <Row
                 key={connection}
+                mark={<span aria-hidden="true" />}
                 name={`All ${sourceName(sources, connection)} syncs`}
                 href={dayHref(day, connection)}
               />

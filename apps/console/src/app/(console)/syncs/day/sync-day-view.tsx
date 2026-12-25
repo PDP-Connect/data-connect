@@ -16,6 +16,7 @@ import { type PersonZone, clockLabel, sentenceDayLabel, historyHref } from "../.
 import { resolveSyncCause, retryPendingForRun, savingTriesSpentForRun, startedByHandWords, stopSentence } from "../../lib/sync-cause.ts";
 import { FINISHED_PARTIAL_SYNC, nonRetriedHistoryGap } from "../../lib/source-status-words.ts";
 import { COULD_NOT_START_SYNC, runCountPhrase } from "../[runId]/one-sync-model.ts";
+import { pastSyncWords } from "../sync-history-words.ts";
 function syncEntryResult(row:SyncEntry, language:string): string {
   return row.outcome === "finished" || row.records > 0 ? ` · ${runCountPhrase(row.outcome,row.records,language)}` : "";
 }
@@ -31,7 +32,7 @@ export function SyncDayRows({name,day,offset,zone=offset,language="en-US",rows,d
     // A cause with its own words says whether the sync comes back by itself; it is not always a failure.
     const stop=resolved?.stop;
     const retryByItself=retryPendingForRun(source,row.id,row.trigger,stop);
-    const cause=stop ? stopSentence(stop,source?.serviceName ?? name,{copied:null,final:savingTriesSpentForRun(source,row.id,stop),retryByItself,savingLimitMs:source?.savingLimitMs}) : row.outcome === "failed" && resolved ? resolved.sentence : null;
+    const cause=stop ? stopSentence(stop,source?.serviceName ?? name,{copied:null,final:savingTriesSpentForRun(source,row.id,stop),retryByItself,savingLimitMs:source?.savingLimitMs}) : row.outcome === "failed" && resolved ? pastSyncWords(resolved.sentence) : null;
     const classified = row.id && source?.lastRunId === row.id ? source.latestGapClasses : undefined;
     const incomplete = nonRetriedHistoryGap(row.missing, classified);
     const missingNames = (row.missing ?? []).filter(gap => gap.stream && !(classified?.some(other => other.stream === gap.stream && other.kind !== "not_retried")))

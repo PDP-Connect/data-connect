@@ -18,6 +18,7 @@ import { HistoryFilters } from "../history/history-filters.tsx";
 import type { CurrentSyncDay } from "./current-source-state.ts";
 import type { SyncDay } from "../lib/ref-client.ts";
 import { runCountPhrase } from "./[runId]/one-sync-model.ts";
+import { pastSyncWords } from "./sync-history-words.ts";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { type PersonZone, dayLabel, historyHref, historyRange, personHistoryTime, visibleDays } from "../history/day-cut.ts";
@@ -51,7 +52,7 @@ export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames:
     const currentAfterFailure = row.currentState && (repeats || (resolved.needsPerson && now.startsWith("Waiting on a fix from the DataConnect maintainers"))) ? "" : currentPart;
     let failureTimes = "";
     if (row.failed > 1) failureTimes = ` ${countWords(row.failed, { one: "time", other: "times" }, language)}`;
-    return `Failed${failureTimes}: ${failure}${row.could_not_start ? ` · ${formatCount(row.could_not_start, language)} could not start` : ""}${missing}${currentAfterFailure}`;
+    return `Failed${failureTimes}: ${pastSyncWords(failure)}${row.could_not_start ? ` · ${formatCount(row.could_not_start, language)} could not start` : ""}${missing}${currentAfterFailure}`;
   }
   let checked: string;
   if (row.ran === 1 && row.manual === 1) {
@@ -110,7 +111,7 @@ export function SyncHistoryDays({rows,sources,offset,zone=offset,language,now=ne
   })}</>;
 }
 export function DailySyncsView({ runs = [], moreRuns = [], rows, sources, current = [], nowUnread = false, offset, zone = offset, now = new Date().getTime(), language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
-  runs?: SyncEntry[]; moreRuns?: {day:string;connection_id:string}[]; rows: SyncDay[]; sources: HistorySource[]; current?: { id: string; name: string; needs: boolean; at: string }[];
+  runs?: SyncEntry[]; moreRuns?: {day:string;connection_id:string}[]; rows: SyncDay[]; sources: HistorySource[]; current?: { id: string; name: string; needs: boolean; at: string; connectorId?: string }[];
   /** True when the running syncs could not be read; the history still shows. */
   nowUnread?: boolean;
   firstDay?: string | null; beforeDay?: string | null; loadMore?: (cursor:string)=>Promise<HistoryPageChunk>;
@@ -127,7 +128,7 @@ export function DailySyncsView({ runs = [], moreRuns = [], rows, sources, curren
       <RecentSyncsFilterPopover path="/sync-history" currentValue={params.connection_id ?? ""} label="Data source" name="connection_id" options={[{value:"",label:"All data sources"},...sources.map(source=>({value:source.id,label:source.name}))]} params={params} />
       <label className="rr-g-filter"><input defaultChecked={params.only_problems === "true"} name="only_problems" type="checkbox" value="true" />Only problems</label><HistoryDateFilter date={params.date} />
     </HistoryFilters> : null}
-    {current.length ? <RowGroup label="Now">{current.map(row => <Row action={row.needs ? <Link className={buttonClass({ tone: "outlined" })} href={`/sync-history/${encodeURIComponent(row.id)}/stream`}>Continue</Link> : undefined} href={row.needs ? undefined : `/sync-history/${encodeURIComponent(row.id)}${demo ? "?demo=syncing" : ""}`} key={row.id} label="now" name={row.needs ? <Link href={`/sync-history/${encodeURIComponent(row.id)}${demo ? "?demo=needs-you" : ""}`}>{row.name}</Link> : row.name} second={row.needs ? <StateMark tone="attention">{NEEDS_YOU} to finish signing in</StateMark> : <StateMark tone="accent">{`Syncing now · started ${relativeTime(row.at, { now, zone, language })}`}</StateMark>} />)}</RowGroup> : nowUnread ? <RowGroup label="Now"><p className="rr-g-empty">Couldn’t check for running syncs. <TryAgain /></p></RowGroup> : null}
+    {current.length ? <RowGroup label="Now">{current.map(row => <Row action={row.needs ? <Link className={buttonClass({ tone: "outlined" })} href={`/sync-history/${encodeURIComponent(row.id)}/stream`}>Continue</Link> : undefined} href={row.needs ? undefined : `/sync-history/${encodeURIComponent(row.id)}${demo ? "?demo=syncing" : ""}`} key={row.id} label="now" mark={row.connectorId ? <ConnectorMark connectorId={row.connectorId} name={row.name} /> : undefined} name={row.needs ? <Link href={`/sync-history/${encodeURIComponent(row.id)}${demo ? "?demo=needs-you" : ""}`}>{row.name}</Link> : row.name} second={row.needs ? <StateMark tone="attention">{NEEDS_YOU} to finish signing in</StateMark> : <StateMark tone="accent">{`Syncing now · started ${relativeTime(row.at, { now, zone, language })}`}</StateMark>} />)}</RowGroup> : nowUnread ? <RowGroup label="Now"><p className="rr-g-empty">Couldn’t check for running syncs. <TryAgain /></p></RowGroup> : null}
     <AppendHistory key={JSON.stringify(params)} initial={{content:<HistoryRuns rows={finishedOrStopped} more={moreRuns} sources={sources} offset={offset} zone={zone} now={now} language={language} demo={demo} />,next:beforeDay ?? null,firstDay:shown.length ? firstDay : null}} load={loadMore} label="Earlier" />
     {(shown.length || current.length || nowUnread) ? null : params.connection_id || params.only_problems || demo === "no-match" ? <RowGroup><EmptyRows add={{ href: "/sync-history", label: "Show everything" }} note="Nothing matches." /></RowGroup> : <RowGroup><EmptyRows add={{ href: "/data-sources/add", label: "Add a data source" }} note="Nothing has synced yet. When you add a data source, each sync shows here." /></RowGroup>}
   </ListPage>;
