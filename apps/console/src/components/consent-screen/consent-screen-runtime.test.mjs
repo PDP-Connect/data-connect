@@ -524,11 +524,11 @@ test("a page as served to a browser without its scripts has no count, no reason 
   assert.doesNotMatch(text, /\d+\s+types?\b|\d+\s+of\s+\d+\s+chosen/, "no count of types or of chosen sources");
   assert.doesNotMatch(text, /Choose at least one data source/, "no reason for a button");
   assert.doesNotMatch(text, /Select all|Clear\b/, "no choice that needs a script");
-  // One control is switched off and never drawn: it takes Enter's implicit submit, so only a press on Allow confirms.
+  assert.equal(page.querySelectorAll("input:disabled, button:disabled").length, 0, "nothing drawn switched off");
+  // One submit button is never drawn: it takes Enter's implicit submit and sends nothing, so only a press on Allow confirms.
   assert.deepEqual(
-    [...page.querySelectorAll("input:disabled, button:disabled")].map((control) => [control.closest("[hidden]") !== null, control.textContent]),
-    [[true, ""]],
-    "nothing drawn switched off"
+    [...page.querySelectorAll('[hidden] button[type="submit"]')].map((control) => [control.getAttribute("formmethod"), control.textContent]),
+    [["dialog", ""]]
   );
   assert.equal(page.querySelectorAll('button[aria-controls^="types-"]').length, 0, "no button that opens a list");
   assert.ok(page.querySelectorAll('input[type="checkbox"][name="stream"]').length > 0, "each type has its own box");
@@ -1206,6 +1206,35 @@ test("bulk search unticks only Alice and reports hidden Bob", async () => {
 });
 
 /** Nine accounts of one source, enough for the page to offer its search; account 0 can be given its own types. */
+test("once the page's scripts run, only a press on Allow allows: Enter in the form sends nothing", async () => {
+  const nodeFormData = globalThis.FormData;
+  globalThis.FormData = dom.window.FormData;
+  try {
+    const decisions = [];
+    const view = render(createElement(ConsentScreen, {
+      acceptAction: async (decision) => { decisions.push(decision); return { ok: false, message: "Not sent." }; },
+      allowFormAction: async () => {},
+      denyFormAction: async () => {},
+      model: twoSources(model),
+      rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+    }));
+    await act(async () => {});
+    const allow = view.getByRole("button", { name: "Allow" });
+    const form = allow.form;
+    const first = [...form.elements].find((element) => element.type === "submit");
+    assert.notEqual(first, allow);
+    fireEvent.click(view.container.querySelector('input[name="stream"]:not(:checked)'));
+    assert.equal(allow.disabled, false);
+    await act(async () => { form.requestSubmit(first); });
+    await act(async () => { form.requestSubmit(); });
+    assert.equal(decisions.length, 0);
+    await act(async () => { form.requestSubmit(allow); });
+    assert.equal(decisions.length, 1);
+  } finally {
+    globalThis.FormData = nodeFormData;
+  }
+});
+
 function searchableAccounts(firstStreams) {
   const sample = structuredClone(buildConsentDemoModel("normal"));
   const template = sample.sources[0];

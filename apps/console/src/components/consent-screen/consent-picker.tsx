@@ -990,10 +990,16 @@ export function ConsentPicker({
       <aside aria-label="Your choice" className={styles.foot} data-bar={pinned ? "pinned" : "flow"} data-picker-foot ref={footRef}>
         <div className={styles.footInner}>
           {plainForm && offersSources ? (
-            <form action={allowFormAction} id={PICK_FORM_ID} ref={takeFormTicks} onSubmit={event => { event.preventDefault(); void submit("accept"); }}>
+            <form action={allowFormAction} id={PICK_FORM_ID} ref={takeFormTicks} onSubmit={event => {
+              event.preventDefault();
+              // Only a press on Allow allows, whatever else submits the form.
+              const pressed = (event.nativeEvent as SubmitEvent).submitter;
+              if (pressed?.getAttribute("name") === PICK_FIELD.confirm) void submit("accept");
+            }}>
               <input name={PICK_FIELD.reviewDigest} type="hidden" value={model.reviewDigest} />
-              {/* Enter on a tick box presses a form's first submit button. This one is switched off, so Enter sends nothing. */}
-              <span hidden><Button aria-hidden="true" disabled tabIndex={-1} tone="outlined" type="submit" /></span>
+              {/* Enter on a tick box presses the form's first submit button that is not switched off (Chromium passes over
+                  a disabled one and would press Allow). This one closes a dialog, and there is none, so nothing is sent. */}
+              <span hidden><Button aria-hidden="true" formMethod="dialog" tabIndex={-1} tone="outlined" type="submit" /></span>
             </form>
           ) : null}
           <div className={styles.sentence}>

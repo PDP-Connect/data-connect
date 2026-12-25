@@ -71,10 +71,13 @@ test("only the Allow button posts the confirmation", () => {
   const page = served();
   page.window.document.querySelector('input[name="stream"]').checked = true;
   assert.equal(new page.window.FormData(page.form).get("confirm_reviewed_decision"), null);
-  // Enter in a field presses the form's first submit button. That button is switched off, so Enter sends nothing.
+  // Enter in a field presses the form's first submit button that is not switched off, so the first one must be on and
+  // must send nothing: it closes a dialog, and it is in none. The browser's own part is in consent-without-scripts.spec.ts.
   const first = [...page.form.elements].find(element => element.type === "submit");
   assert.notEqual(first, page.allow);
-  assert.equal(first.disabled, true);
+  assert.equal(first.disabled, false);
+  assert.equal(first.getAttribute("formmethod"), "dialog");
+  assert.equal(first.closest("dialog"), null);
   assert.equal(first.getAttribute("name"), null);
   assert.equal(page.window.document.querySelectorAll('input[name="confirm_reviewed_decision"]').length, 0);
 });
