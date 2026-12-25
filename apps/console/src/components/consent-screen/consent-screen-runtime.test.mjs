@@ -1550,6 +1550,24 @@ test("B6 reversed dates show a local error and prevent approval",()=>{
  assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true);
 });
 
+test("a source opens from words that say how many types it holds, fields read with their descriptions, and nothing says kind", async () => {
+  const description = "How the track was tagged when you saved it.";
+  const sample = pickerRegressionModel();
+  sample.sources[0].streams[0].fields.push({ name: "mood", label: "Mood", required: false, description });
+  const view = pickerRegressionView(sample);
+  await act(async () => {});
+  const open = opener(view);
+  assert.match(open.textContent.replace(/\s+/gu, " "), /\b\d+ types\b/u, "the control that opens a source says how many types it holds");
+  const css = (await import("node:fs")).readFileSync(new URL("./consent-screen.module.css", import.meta.url), "utf8");
+  assert.match(css, /\.open\[data-approval-disclosure\] \{[^}]*min-height: var\(--scale-44\)/u, "and is at least 44 px high");
+  if (open.getAttribute("aria-expanded") !== "true") fireEvent.click(open);
+  fireEvent.click(view.getByRole("checkbox", { name: /Your saved tracks/ }));
+  await act(async () => fireEvent.click(limitButton(typePanel(view, /Your saved tracks/))));
+  assert.ok(view.getByText(description), "a declared field description is read beside the field");
+  const said = [view.container.textContent, ...[...view.container.querySelectorAll("[aria-label]")].map((element) => element.getAttribute("aria-label"))].join(" ");
+  assert.doesNotMatch(said, /\bkinds?\b/iu, "the word is type");
+});
+
 test("separate expand button has aria wiring and never ticks the account",()=>{
  const v=pickerRegressionView(buildConsentDemoModel("one"));
  const tick=sourceBox(v,"Spotify");
