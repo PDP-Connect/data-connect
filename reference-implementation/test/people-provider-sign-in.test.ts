@@ -3,9 +3,7 @@
 
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { mock } from "node:test";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -23,6 +21,7 @@ import { enableOidc, hasActiveOidcLink, isOidcIdentityLinked, readOidcConfig, re
 import { changePersonAccess, createPeopleStore, PERSON_REMOVAL_RETENTION_SECONDS, previewPeopleInvite, setPersonAdmin, sqlAll } from "../server/stores/people-store.ts";
 import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { loopbackPort } from "./helpers/loopback-port.ts";
 import { whileFenceCommit, whileFenceIsBlocked } from "./helpers/people/fence-faults.ts";
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
 import { OWNER_PASSWORD, signInAs } from "./helpers/people/world.ts";
@@ -30,19 +29,6 @@ import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const ownerSubject = "provider-test-admin";
-
-async function close(server: ReturnType<typeof createServer>) {
-	await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-}
-
-async function loopbackPort() {
-	const probe = createServer().listen(0, "127.0.0.1");
-	await once(probe, "listening");
-	const address = probe.address();
-	assert.ok(address && typeof address === "object");
-	await close(probe);
-	return address.port;
-}
 
 function cookie(response: Response, name: string): string {
 	const value = response.headers.getSetCookie().find((item) => item.startsWith(`${name}=`));

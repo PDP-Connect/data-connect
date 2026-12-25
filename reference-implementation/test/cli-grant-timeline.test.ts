@@ -9,6 +9,7 @@ import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { loopbackPort } from "./helpers/loopback-port.ts";
 import {
   REFERENCE_IMPL_DIR,
   SPOTIFY_CONNECTOR_KEY,
@@ -76,12 +77,12 @@ async function withMalformedPolyfillClientGrant(fn: (ctx: MalformedPolyfillClien
   ) as TestManifest;
   let server = await startServer({
     ownerAuthSubjectId: "cli_owner",
-    asPort: 0,
+    asPort: await loopbackPort(),
     dbPath,
     dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
-    rsPort: 0,
+    rsPort: await loopbackPort(),
   });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;

@@ -241,7 +241,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -305,7 +305,7 @@ jobs:
           PDPP_OWNER_PASSWORD: reference-implementation-ci
           PDPP_TEST_PROFILE: "memory-default"
           PDPP_TEST_SHARD_INDEX: ${{ matrix.shard }}
-          PDPP_TEST_SHARD_COUNT: "5"
+          PDPP_TEST_SHARD_COUNT: "6"
           PDPP_TEST_SHARD_RECEIPT: ${{ runner.temp }}/reference-test-shard-${{ matrix.shard }}.json
           PDPP_TEST_TIMING: "1"
           # The hosted runner is a disposable VM, which is the isolation
@@ -412,7 +412,7 @@ jobs:
 
       - name: Verify complete file and skip coverage for ${{ github.base_ref }} at ${{ github.sha }}
         if: needs.test-reference-shard.result == 'success'
-        run: node --experimental-strip-types reference-implementation/scripts/verify-test-shards.ts shard-receipts 5
+        run: node --experimental-strip-types reference-implementation/scripts/verify-test-shards.ts shard-receipts 6
 
       # The shards run under this sampler, and the usage report reads its output.
       - name: Test the CI resource sampler and usage report

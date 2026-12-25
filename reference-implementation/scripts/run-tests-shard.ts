@@ -30,16 +30,16 @@ const PROFILE_SHARD_SETUP: Readonly<
   Record<string, { count: number; secondsByShard: readonly number[]; requiredShardByFile: Record<string, number> }>
 > = {
   "memory-default": {
-    count: 5,
-    secondsByShard: [72 + 66, 0, 0, 67, 56],
+    count: 6,
+    secondsByShard: [72 + 66, 0, 0, 67, 56, 0],
     requiredShardByFile: {
       "test/dashboard-proxy-redirect.test.ts": 0,
       "test/composed-origin.test.ts": 3,
     },
   },
   postgres: {
-    count: 8,
-    secondsByShard: [102 + 80, 0, 0, 0, 74 + 127, 0, 0, 0],
+    count: 7,
+    secondsByShard: [102 + 80, 0, 0, 0, 74 + 127, 0, 0],
     requiredShardByFile: {
       "test/composed-origin.test.ts": 0,
       "test/dashboard-proxy-redirect.test.ts": 4,
@@ -206,6 +206,7 @@ export function withoutShardEnvironment(env: ProcessEnvLike): ProcessEnvLike {
   const childEnv = { ...env };
   delete childEnv.PDPP_TEST_SHARD_COUNT;
   delete childEnv.PDPP_TEST_SHARD_INDEX;
+  delete childEnv.PDPP_TEST_SHARD_POSTGRES_FILES_ONLY;
   delete childEnv.PDPP_TEST_SHARD_RECEIPT;
   return childEnv;
 }

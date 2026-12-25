@@ -10,6 +10,7 @@ import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { loopbackPort } from "./helpers/loopback-port.ts";
 import {
   REFERENCE_IMPL_DIR,
   SPOTIFY_CONNECTOR_KEY,
@@ -646,12 +647,12 @@ describe("PDPP CLI smoke", () => {
       );
       let server = await startServer({
         ownerAuthSubjectId: "cli_owner",
-        asPort: 0,
+        asPort: await loopbackPort(),
         dbPath,
         nativeManifest,
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
         quiet: true,
-        rsPort: 0,
+        rsPort: await loopbackPort(),
         ...TEST_INTROSPECTION_SERVER_OPTS,
       });
       const asUrl = `http://localhost:${server.asPort}`;
@@ -836,12 +837,12 @@ describe("PDPP CLI smoke", () => {
         readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
       ) as TestManifest;
       let server = await startServer({
-        asPort: 0,
+        asPort: await loopbackPort(),
         dbPath,
         nativeManifest,
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
         quiet: true,
-        rsPort: 0,
+        rsPort: await loopbackPort(),
         ...TEST_INTROSPECTION_SERVER_OPTS,
       });
       const asUrl = `http://localhost:${server.asPort}`;
@@ -1073,12 +1074,12 @@ describe("PDPP CLI smoke", () => {
         readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
       );
       let server = await startServer({
-        asPort: 0,
+        asPort: await loopbackPort(),
         dbPath,
         nativeManifest,
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
         quiet: true,
-        rsPort: 0,
+        rsPort: await loopbackPort(),
         ...TEST_INTROSPECTION_SERVER_OPTS,
       });
       const asUrl = `http://localhost:${server.asPort}`;

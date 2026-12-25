@@ -40,6 +40,7 @@ import {
 } from "./postgres-test-template.ts";
 import { needsOuterPostgresDatabase, needsPostgresRestoreDatabase } from "./run-tests-db-requirements.ts";
 import { discoverSelectedTestFiles } from "./run-tests-discovery.ts";
+import { shardedFiles } from "./run-tests-postgres-lane.ts";
 import {
   readShardTimings,
   selectTestShard,
@@ -614,7 +615,7 @@ if (shardIndex !== undefined || shardCount !== undefined) {
   }
   const count = Number(shardCount);
   testFiles = selectTestShard(
-    testFiles,
+    shardedFiles(repoRoot, testFiles, selectedProfile, process.env),
     Number(shardIndex),
     count,
     readShardTimings(selectedProfile),

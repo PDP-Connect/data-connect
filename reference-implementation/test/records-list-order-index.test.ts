@@ -44,6 +44,7 @@ import { buildPostgresChangeCandidatesSql } from "../server/postgres-records.ts"
 import { queryRecords } from "../server/records.ts";
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { inBatches } from "./helpers/in-batches.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -114,11 +115,13 @@ async function seed(fillerRows = FILLER_ROWS): Promise<void> {
        FROM generate_series(1, $4::int) g`,
     [CONNECTOR_ID, TARGET_ID, STREAM, TARGET_ROWS]
   );
-  await postgresQuery(
-    `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted, primary_key_text)
-     SELECT $1, $2, $3, 'f' || g, '{}'::jsonb, '2026-02-01T00:00:00.000Z', 1, false, 'f' || g
-       FROM generate_series(1, $4::int) g`,
-    [CONNECTOR_ID, FILLER_ID, STREAM, fillerRows]
+  await inBatches(fillerRows, (first, last) =>
+    postgresQuery(
+      `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted, primary_key_text)
+       SELECT $1, $2, $3, 'f' || g, '{}'::jsonb, '2026-02-01T00:00:00.000Z', 1, false, 'f' || g
+         FROM generate_series($4::int, $5::int) g`,
+      [CONNECTOR_ID, FILLER_ID, STREAM, first, last]
+    )
   );
   await postgresQuery("ANALYZE records", []);
 }
