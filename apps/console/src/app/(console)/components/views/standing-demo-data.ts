@@ -324,6 +324,7 @@ const CLIENTS: OwnerIssuedClient[] = [
     client_id: "Atlas Mortgage",
     client_name: "Atlas Mortgage",
     created_at: ago(120),
+    full_access_tokens: [],
   },
 ];
 

@@ -5,7 +5,7 @@ import "server-only";
 import { unstable_rethrow } from "next/navigation";
 import { listOwnerIssuedClients } from "../lib/ref-client.ts";
 import { loadOwnerSessionInventory } from "../settings/owner-sessions-data.ts";
-import { type AppAccess, pendingApprovalAppName } from "./app-access.ts";
+import { type AppAccess, fullAccessTokenCount, fullAccessTokensOf, pendingApprovalAppName } from "./app-access.ts";
 import { presentAppRegistrations } from "./app-presentation.ts";
 
 export interface FullAccessToken {
@@ -30,8 +30,9 @@ export async function loadFullAccess(demo?: string) {
   const apps = new Map<string, FullAccessApp>();
   const covered = new Set<string>();
   for (const client of clients?.data ?? []) {
-    if (!client.full_access_tokens?.length) continue;
-    const tokens = client.full_access_tokens.map((token) => ({ ...token, issuedClientId: client.client_id }));
+    const fullAccessTokens = fullAccessTokensOf(client);
+    if (!fullAccessTokens.length) continue;
+    const tokens = fullAccessTokens.map((token) => ({ ...token, issuedClientId: client.client_id }));
     for (const token of tokens) covered.add(token.id);
     apps.set(client.client_id, {
       id: client.client_id,
@@ -49,7 +50,7 @@ export async function loadFullAccess(demo?: string) {
   return {
     apps: [...apps.values()],
     incomplete: !clients || clients.has_more === true || !session || session.enabled === false ||
-      clients.data.some((client) => client.active_token_count > 0 && client.full_access_tokens === undefined),
+      fullAccessTokenCount(clients.data) === null,
     isMember: session?.isAdmin !== true,
   };
 }
