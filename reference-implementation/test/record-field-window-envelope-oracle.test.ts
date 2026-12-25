@@ -199,6 +199,14 @@ test("match coords default to null and echo through when supplied", () => {
   });
 });
 
+test("an emoji counts as one character, as in total_chars", () => {
+  const window = buildWindowEnvelope({ limit: 20, offset: 0, text: "😀".repeat(20), totalChars: 30 });
+  assert.equal(window.end_chars, 20);
+  assert.equal(window.has_more, true);
+  assert.equal(window.complete, false);
+  assert.equal(window.next_offset_chars, 20);
+});
+
 test("full envelope shape is pinned (all documented fields present)", () => {
   const env = buildWindowEnvelope({ limit: 5, offset: 5, text: "hello", totalChars: 20 });
   assert.deepEqual(env, {

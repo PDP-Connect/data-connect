@@ -65,3 +65,29 @@ test("parseRecordResultId rejects malformed ids", () => {
   assert.throws(() => parseRecordResultId("orders:"));
   assert.throws(() => parseRecordResultId(":o1"));
 });
+
+test("parseRecordResultId keeps a record id that holds slashes, dots or colons", () => {
+  for (const recordId of ["octocat/hello-world", "notes/a..b.md", "prompts:my file, v2.md", "https://a.test/x", "50%2F"]) {
+    assert.deepEqual(parseRecordResultId(`conn_a/starred:${recordId}`), {
+      connectionId: "conn_a",
+      stream: "starred",
+      recordId,
+    });
+    assert.deepEqual(parseRecordResultId(`starred:${recordId}`), { connectionId: null, stream: "starred", recordId });
+  }
+});
+
+test("parseRecordResultId still rejects a path in the connection or stream, a path step, and an address", () => {
+  for (const id of [
+    "../orders:o1",
+    "conn_a/../orders:o1",
+    "conn_a/orders/x:o1",
+    "conn_a/orders:..",
+    "orders:.",
+    "orders:../../etc/passwd",
+    "orders:notes/../b.md",
+    "https://a.test/orders:o1",
+  ]) {
+    assert.throws(() => parseRecordResultId(id), undefined, id);
+  }
+});
