@@ -193,7 +193,6 @@ function grantedKinds(clientId: string): string[] {
 
 const ALLOW = { name: "Allow", exact: true } as const
 const DENY = { name: "Don’t allow", exact: true } as const
-const SHARE = { name: "This is what I want to share.", exact: true } as const
 
 let session: string
 test.beforeAll(async () => {
@@ -217,7 +216,6 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       await page.goto(`${BASE}${request.path}`)
       await expect(page.getByRole("button", ALLOW)).toBeEnabled()
       await tickKinds(page, "Strava")
-      await page.getByRole("checkbox", SHARE).check()
       await page.getByRole("button", ALLOW).click()
       await expect.poll(() => reached.length, { message: "the app's callback was reached" }).toBe(1)
       const callback = new URL(reached[0]!)
@@ -279,7 +277,6 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       const source = fitbit.getByRole("checkbox", { name: /^Fitbit, / })
       if ((await source.count()) > 0 && (await source.isEnabled())) await source.check()
       await tickKinds(page, "Fitbit", [left])
-      await page.getByRole("checkbox", SHARE).check()
       await page.getByRole("button", ALLOW).click()
       await expect.poll(() => reached.length, { message: "the app's callback was reached" }).toBe(1)
       expect(Boolean(new URL(reached[0]!).searchParams.get("code")), "a code was issued").toBe(true)
@@ -294,7 +291,6 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       const request = await pendingRequest(session, `app with nothing ticked, ${mode}`)
       const reached = await watchCallback(context)
       await page.goto(`${BASE}${request.path}`)
-      await page.getByRole("checkbox", SHARE).check()
       await page.getByRole("button", ALLOW).click()
       await expect(page.getByRole("alert")).toContainText("Choose at least one data source.")
       expect(new URL(page.url()).pathname).toBe("/consent")
@@ -302,19 +298,22 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
 
       // The same request is still open: the person can go on from here.
       await tickKinds(page, "Strava")
-      await page.getByRole("checkbox", SHARE).check()
       await page.getByRole("button", ALLOW).click()
       await expect.poll(() => reached.length).toBe(1)
     })
 
-    test("pressing Allow without the confirmation tick comes back with the reason", async ({ context, page }) => {
-      const request = await pendingRequest(session, `app without confirmation, ${mode}`)
+    test("Enter on a ticked box sends nothing: only a press on Allow allows", async ({ context, page }) => {
+      const request = await pendingRequest(session, `app without a press, ${mode}`)
       const reached = await watchCallback(context)
       await page.goto(`${BASE}${request.path}`)
       await tickKinds(page, "Strava")
-      await page.getByRole("button", ALLOW).click()
-      await expect(page.getByRole("alert")).toContainText("Confirm that this is what you want to share")
+      await kindBoxes(page, "Strava").first().press("Enter")
+      await page.waitForLoadState("networkidle")
+      expect(new URL(page.url()).pathname, "the page did not post").toBe("/consent")
+      await expect(page.getByRole("alert")).toHaveCount(0)
       expect(reached, "no code was issued").toEqual([])
+      await page.getByRole("button", ALLOW).click()
+      await expect.poll(() => reached.length).toBe(1)
     })
 
     test("pressing Don’t allow sends the app a refusal, and a copy of the page left open cannot allow it afterwards", async ({ context, page }) => {
@@ -332,7 +331,6 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       expect(refusal.searchParams.has("code"), "no code was issued").toBe(false)
 
       await tickKinds(other, "Strava")
-      await other.getByRole("checkbox", SHARE).check()
       await other.getByRole("button", ALLOW).click()
       // The request is gone: this copy is not sent to the app, and no code was issued for it.
       await other.waitForLoadState("networkidle")
@@ -348,16 +346,16 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
 test.describe("pressing Allow twice, scripts off", () => {
   test.use({ javaScriptEnabled: false })
 
-  /** The permission page with a source and the confirmation ticked, and its form as the browser would post it. */
+  /** The permission page with a source ticked, and its form as the browser posts it on a press on Allow. */
   async function readyToPost(context: BrowserContext, page: Page, appName: string) {
     const request = await pendingRequest(session, appName)
     await signIn(page)
     await page.goto(`${BASE}${request.path}`)
     await tickKinds(page, "Strava")
-    await page.getByRole("checkbox", SHARE).check()
     const fields = await page.evaluate(() => {
       const form = document.getElementById("console-consent-pick") as HTMLFormElement
-      return [...new FormData(form).entries()].map(([name, value]) => [name, String(value)] as const)
+      const allow = document.querySelector<HTMLButtonElement>('button[name="confirm_reviewed_decision"]')
+      return [...new FormData(form, allow).entries()].map(([name, value]) => [name, String(value)] as const)
     })
     const post = (change: (sent: typeof fields) => typeof fields = sent => sent) => {
       const body = new FormData()
@@ -392,7 +390,7 @@ test.describe("pressing Allow twice, scripts off", () => {
   test("a press with other ticks after the first was answered is refused", async ({ context, page }) => {
     const { post } = await readyToPost(context, page, "app pressed twice with other ticks")
     expect((await post()).status()).toBe(303)
-    // The same page and request, but the confirmation is not ticked: not the press that was answered.
+    // The same page and request, posted without Allow's confirmation: not the press that was answered.
     const other = await post(sent => sent.filter(([name]) => name !== "confirm_reviewed_decision"))
     expect(other.headers().location ?? "", "no code for a different press").not.toContain("code=")
   })
@@ -479,10 +477,6 @@ test("ticks made before the scripts arrive are still there once they do", async 
   release()
   await expect(page.locator('[data-hydrated="true"]')).toBeVisible()
   await expect(page.getByRole("checkbox", { name: /^Strava, / })).toBeChecked()
-  // The confirmation is for the choice as it stands once the page is live, so it is asked for again.
-  await expect(page.getByRole("checkbox", SHARE)).not.toBeChecked()
-  await expect(page.getByRole("button", ALLOW)).toBeDisabled()
-  await page.getByRole("checkbox", SHARE).check()
   await expect(page.getByRole("button", ALLOW)).toBeEnabled()
   await page.getByRole("button", ALLOW).click()
   await expect.poll(() => reached.length).toBe(1)

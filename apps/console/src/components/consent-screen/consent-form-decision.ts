@@ -5,8 +5,8 @@
  * The permission page as a plain HTML form.
  *
  * The page's scripts add the live count, "Select all" and the per-kind limits. They are not what makes the
- * page work: the kind ticks, the confirmation tick, the length and Allow are ordinary form fields, so
- * a browser whose scripts never load (a slow link, a blocked chunk) can still tick a source and press Allow. This
+ * page work: the kind ticks, the length and Allow are ordinary form fields (Allow posts the confirmation with its own
+ * press), so a browser whose scripts never load (a slow link, a blocked chunk) can still tick a source and press Allow. This
  * module is the one place that reads those fields back into a decision. The server action that receives the form
  * and the page's own mount step both use it, so the two never read the same ticks differently.
  *

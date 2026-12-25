@@ -172,9 +172,9 @@ for (const retryable of [true, false]) {
   });
 }
 
-// The AS refuses an accept the person did not confirm. The console says so on the wire too: only a tick makes the field
-// true, so a decision with no tick, or a false one, sends `false` and the server's answer reaches the screen.
-test("an accept without the person's tick sends a false confirmation and shows the server's refusal", async () => {
+// The AS refuses an accept the person did not confirm. The console says so on the wire too: only a decision that says
+// confirmed makes the field true, so one without it, or with false, sends `false` and the server's answer reaches the screen.
+test("an accept that carries no confirmation sends a false one and shows the server's refusal", async () => {
   const { acceptConsentChallenge } = await loadActions();
   const { approvalNeedsConfirmation } = await import("@pdpp/display");
   for (const unticked of [decision, { ...decision, confirmed: undefined as unknown as boolean }]) {

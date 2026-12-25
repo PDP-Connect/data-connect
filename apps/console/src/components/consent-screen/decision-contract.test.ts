@@ -54,7 +54,7 @@ for (const duration of ["90d", "1y", "never"])
       const expiry = duration === "1y" ? "2027-11-25" : "2027-02-23";
       const expected = run(before, model, selection, expiry, duration === "never");
       expected.accessMode = "continuous";
-      expected.confirmed = false;
+      expected.confirmed = true;
       expected.grantExpiry = duration;
       assert.deepEqual(run(`${chosenSources}\n${after}`, model, selection, expiry, duration === "never", duration), expected);
       assert.equal(expected.sources.length, choice === "two-all" ? 2 : 1);
@@ -65,8 +65,8 @@ test("the decision builder preserves field and date narrowing and the review dig
   const scopeBuilder = afterSelection(after)
     .replace("accessMode,", "accessMode: model.accessMode.value,")
     .replace('grantExpiry: durationChoice === "once" || noEndDate ? "never" : durationChoice === "custom" ? expiry : durationChoice,', 'grantExpiry: noEndDate ? "never" : expiry,')
-    // The terms added since: the person's own tick, and a picked day carries the person's zone.
-    .replace("      confirmed,\n", "")
+    // The terms added since: the confirmation the press on Allow carries, and a picked day carries the person's zone.
+    .replace("      confirmed: true,\n", "")
     .replace('      ...(durationChoice === "custom" && endZone ? { grantExpiryZone: endZone } : {}),\n', "");
   assert.equal(scopeBuilder, afterSelection(before));
 });

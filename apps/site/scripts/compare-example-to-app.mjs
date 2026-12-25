@@ -14,7 +14,7 @@
 //   node scripts/compare-example-to-app.mjs --out <file.json>     also write every value read from both pages
 //
 // The same state on both pages: the example opens with its first type ticked, so the first type of the first source is ticked on the app's
-// page too (the source's box then shows the dash on both), and the confirm box is left unticked on both. Elements whose text differs
+// page too (the source's box then shows the dash on both). Elements whose text differs
 // (the practice person's own wording against the scene's) skip width and height; nothing else is skipped.
 //
 // Needs: the console and the workspace packages built (`pnpm --dir e2e run -s scenes doctor --build`), a Chromium (SCENE_CHROMIUM, else
@@ -62,11 +62,7 @@ const PROBES = () => {
   add("cb:type1", q('[data-approval-type] input[type=checkbox]'));
   const rows = [...document.querySelectorAll('[data-approval-type]')];
   add("cb:type2", rows[1] && rows[1].querySelector("input[type=checkbox]"));
-  add("cb:confirm", q('[class*="confirmTick"] input[type=checkbox]'));
   add("label:source", q('[data-approval-source-label]'));
-  add("label:confirm", q('[class*="confirmTick"]'));
-  const confirm = q('[class*="confirmTick"]');
-  add("line:aboveConfirm", confirm && confirm.previousElementSibling);
   add("row:sourceHead", q('[data-approval-source-head]'));
   add("row:type1", rows[0]);
   if (rows[0]) { const kids = [...rows[0].querySelectorAll("*")].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())); kids.slice(0, 4).forEach((e, i) => add("type1:text" + i, e)); }
@@ -201,13 +197,12 @@ function diff(res) {
   return { compared, diffs };
 }
 
-// The two pages must start in the state this comparison means: the first type ticked (so the source shows the dash) and the confirm box not ticked.
+// The two pages must start in the state this comparison means: the first type ticked (so the source shows the dash).
 function stateProblems(res) {
   const problems = [];
   for (const [mode, { app, example }] of Object.entries(res)) for (const [name, page] of [["app", app], ["example", example]]) {
     if (page["cb:type1"]?.state?.checked !== true) problems.push(`${mode} ${name}: the first type is not ticked`);
     if (page["cb:source"]?.state?.indeterminate !== true) problems.push(`${mode} ${name}: the source's box does not show the dash`);
-    if (page["cb:confirm"]?.state?.checked !== false) problems.push(`${mode} ${name}: the confirm box is not unticked`);
   }
   return problems;
 }

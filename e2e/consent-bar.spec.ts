@@ -33,7 +33,6 @@ for (const hosted of [false, true]) {
 				await expect(deny).toBeVisible();
 				if (!hosted) {
 					await page.getByRole("checkbox", { name: / · Account \d+, / }).first().check();
-					await page.getByRole("checkbox", { name: "This is what I want to share." }).check();
 				}
 				await expect(allow).toBeEnabled();
 				// Without scripts the review page that follows asks for the tick, so this page must not show it.
@@ -133,7 +132,7 @@ for (const hosted of [false, true]) {
 				}
 				if (disclosure) {
 					const technical = page.getByRole("button", { name: "Technical details", exact: true });
-					// Technical details end the page, then the foot's tick and its buttons, refusal first as they are drawn.
+					// Technical details end the page, then the foot's length control and its buttons, refusal first as they are drawn.
 					const lastChoice = await bar.evaluateHandle((barElement, fieldsSelector) => [...document.querySelectorAll(fieldsSelector)]
 						.filter((element) => element.checkVisibility() && !barElement.contains(element))
 						.at(-1)!, fieldsSelector);
@@ -147,7 +146,7 @@ for (const hosted of [false, true]) {
 						if (landmark !== -1) order.push(landmark);
 						if (landmark === landmarks.length - 1) break;
 					}
-					expect.soft(order, "tab order: last choice, Technical details, the tick, Don’t allow, Allow").toEqual([0, 1, 2, 3, 4]);
+					expect.soft(order, "tab order: last choice, Technical details, the length, Don’t allow, Allow").toEqual([0, 1, 2, 3, 4]);
 				}
 			});
 		}

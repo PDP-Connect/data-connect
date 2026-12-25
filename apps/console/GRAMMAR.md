@@ -74,7 +74,8 @@ and "Select all" / "Clear". Below 960px it is one column: who is asking, the lis
 The document scrolls; only the foot stays (while it takes at most a third of the window): "34 data
 sources until [Mar 24, 2027]", the date being the length control, then Don't allow and Allow. What a
 person decides on is on the page; a source's types, their limits and "More about your data" open in place,
-and nothing that opens loses a tick.
+and nothing that opens loses a tick. Pressing Allow is the person's confirmation: the page has no separate
+box to tick for it.
 
 ### 8. Empty is a designed state
 An empty List shows the group label, then one muted row-height line saying what will appear here, then

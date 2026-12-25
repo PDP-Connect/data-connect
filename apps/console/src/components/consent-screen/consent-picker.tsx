@@ -18,8 +18,6 @@ import {
   approvalBrowserZone,
   approvalCheckDates,
   approvalChooseEndDate,
-  approvalConfirmation,
-  approvalConfirmFirst,
   approvalDurationChoiceLabels,
   approvalEnd,
   approvalEndDateLabel,
@@ -484,9 +482,6 @@ export function ConsentPicker({
   const noEndDate = durationChoice === "never";
   const accessMode = durationChoice === "once" ? "single_use" : "continuous";
   const submitting = useRef(false);
-  // The person's own tick on "This is what I want to share." It starts unticked and nothing else sets it. It holds the
-  // choice the tick was given for, so it stands for that choice only: see `confirmed`, derived after the choice is known.
-  const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
   const [submitState, setSubmitState] = useState<"idle" | "submitting" | "failed">("idle");
   const [completed, setCompleted] = useState<"accept" | "reject" | null>(null);
   const [submitError, setSubmitError] = useState<Extract<ConsentActionResult, { ok: false }> | null>(null);
@@ -560,8 +555,7 @@ export function ConsentPicker({
 
   // A browser that ticked a type or chose a length before the scripts arrived holds that in the form, not in this
   // page's state. Take it in once, as the form is attached (never drop a tick), so Allow, the counts and the next press
-  // agree with what is on screen. The confirmation tick is for the choice as it stands once the page is live, so it is
-  // cleared and asked for again.
+  // agree with what is on screen.
   const tookFormTicks = useRef(false);
   const takeFormTicks = (form: HTMLFormElement | null) => {
     if (!form || tookFormTicks.current) return;
@@ -574,8 +568,6 @@ export function ConsentPicker({
     ])));
     const length = fields.get(PICK_FIELD.duration);
     if (typeof length === "string") setDurationChoice(length);
-    const confirm = form.elements.namedItem(PICK_FIELD.confirm);
-    if (confirm instanceof HTMLInputElement) confirm.checked = false;
   };
 
   const serviceKey = (source: ConsentSourceModel) => approvalServiceGroupKey(source.connectorId ?? "", source.name);
@@ -676,14 +668,10 @@ export function ConsentPicker({
    * The decision, in the shape the challenge API accepts. Only sources with at
    * least one chosen stream are included: a source checked but fully narrowed
    * to nothing is not a grant, and submitting it would make the server reject
-   * the whole approval for an empty stream set.
+   * the whole approval for an empty stream set. It is built at the press on Allow,
+   * and that press is the person's confirmation, so it says so.
    */
   function buildDecision(): ConsentDecision {
-    return { ...buildChoice(), confirmed };
-  }
-
-  /** What the person has chosen, without the tick. The tick is bound to this exact value. */
-  function buildChoice(): Omit<ConsentDecision, "confirmed"> {
     const sources = chosenSources.map(({ source, streams }) => ({
       sourceId: source.id,
       streamIds: streams.map(stream => stream.id),
@@ -738,6 +726,7 @@ export function ConsentPicker({
       sources,
       streamFields,
       streamRanges,
+      confirmed: true,
     };
   }
 
@@ -789,13 +778,6 @@ export function ConsentPicker({
   }
 
   const nothingChosen = chosenSources.length === 0;
-  // The tick counts only for the choice on screen. Any change to the sources, fields, dates or length makes a new
-  // choice, so Allow waits for a fresh tick instead of carrying an old one over.
-  const choiceKey = JSON.stringify(buildChoice());
-  const confirmed = confirmedFor === choiceKey;
-  // A tick left over from a different choice is dropped, so undoing an edit does not bring the old tick back.
-  // React allows this guarded update while rendering; it re-renders at once, before anything is shown.
-  if (confirmedFor !== null && confirmedFor !== choiceKey) setConfirmedFor(null);
   const busy = submitState === "submitting";
   // The scripts have run once the clock is read; until then the page is only what the server sent.
   const hydrated = clock !== null;
@@ -806,12 +788,11 @@ export function ConsentPicker({
   const oneSource = model.sources.length === 1;
   const failure = submitError?.message ?? (problemOpen ? problem : undefined);
   // One fact greys Allow and picks the reason the foot gives; the server still decides what may be approved.
-  const allowBlocked = nothingChosen || invalidRange || invalidExpiry || !confirmed;
+  const allowBlocked = nothingChosen || invalidRange || invalidExpiry;
   const reason = !offersSources || !scripted ? ""
     : nothingChosen ? approvalChooseSource
       : invalidExpiry ? (expiry ? `Choose a date from ${humanDate(endBounds.min, language)} to ${humanDate(endBounds.max, language)}.` : approvalChooseEndDate)
-        : invalidRange ? approvalCheckDates
-          : !confirmed ? approvalConfirmFirst : "";
+        : invalidRange ? approvalCheckDates : "";
 
   // What the foot's sentence says between the count and the control, and what the control reads. A length whose
   // date the page cannot know yet is said as a length.
@@ -851,6 +832,9 @@ export function ConsentPicker({
     <AllowButton
       disabled={busy || (allowBlocked && scripted)}
       form={formId}
+      // The press is the confirmation the server asks for. A plain form posts it from this button and no other.
+      name={formId ? PICK_FIELD.confirm : undefined}
+      value={formId ? "1" : undefined}
       onClick={plainForm ? undefined : () => submit("accept")}
       type={plainForm ? "submit" : "button"}
     >
@@ -993,6 +977,8 @@ export function ConsentPicker({
           {plainForm && offersSources ? (
             <form action={allowFormAction} id={PICK_FORM_ID} ref={takeFormTicks} onSubmit={event => { event.preventDefault(); void submit("accept"); }}>
               <input name={PICK_FIELD.reviewDigest} type="hidden" value={model.reviewDigest} />
+              {/* Enter on a tick box presses a form's first submit button. This one is switched off, so Enter sends nothing. */}
+              <span hidden><Button aria-hidden="true" disabled tabIndex={-1} tone="outlined" type="submit" /></span>
             </form>
           ) : null}
           <div className={styles.sentence}>
@@ -1010,20 +996,6 @@ export function ConsentPicker({
             ) : null}
             {offersSources && !nothingChosen ? (
               <p className={styles.keeps}>{approvalFootWords.keeps} <a href="#approval-after">{approvalFootWords.keepsMore}</a></p>
-            ) : null}
-            {offersSources ? (
-              <label className={styles.confirmTick} data-approval-foot="confirmation">
-                <input
-                  checked={confirmed}
-                  disabled={busy}
-                  form={formId}
-                  name={PICK_FIELD.confirm}
-                  onChange={(event) => setConfirmedFor(event.target.checked ? choiceKey : null)}
-                  type="checkbox"
-                  value="1"
-                />{" "}
-                {approvalConfirmation}
-              </label>
             ) : null}
             {reason ? <p className={styles.reason} data-approval-foot="reason" data-approval-reason>{reason}</p> : null}
           </div>

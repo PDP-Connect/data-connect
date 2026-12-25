@@ -74,14 +74,8 @@ const { readShippedManifests } = await import(
   "../../../../../reference-implementation/test/helpers/shipped-manifests.ts"
 );
 const manifest = readShippedManifests().find((entry) => entry.file === "spotify.json").manifest;
-/** The person's own steps to allow: tick "This is what I want to share." (Allow stays greyed without it), then press Allow. */
-function confirmShare(view) {
-  const tick = within(view.container).getByRole("checkbox", { name: /This is what I want to share/ });
-  if (!tick.checked) fireEvent.click(tick);
-}
-
+/** The person's one step to allow: press Allow. The press is the confirmation. */
 function pressAllow(view) {
-  confirmShare(view);
   fireEvent.click(view.getByRole("button", { name: "Allow" }));
 }
 
@@ -315,7 +309,6 @@ test("many-source state keeps search and filters the source rows", () => {
   fireEvent.click(sourceBox(view, "person2@example.com"));
   assert.ok(sourceBox(view, "person1@example.com").checked);
   assert.ok(sourceBox(view, "person2@example.com").checked);
-  confirmShare(view);
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /2 data sources/);
   const search = view.getByRole("searchbox", { name: "Find a data source" });
   fireEvent.change(search, { target: { value: "person12@example.com" } });
@@ -331,7 +324,7 @@ test("many-source state keeps search and filters the source rows", () => {
   assertPlainCopy(view.container);
 });
 
-test("a tick stands only for the choice it was given for: any later edit needs a fresh tick before Allow works", async () => {
+test("the press on Allow is the confirmation: no tick on this page, and the decision sent is the choice on screen", async () => {
   const template = model.sources[0];
   const twoModel = structuredClone(model);
   twoModel.sources = [1, 2].map((n) => ({
@@ -344,46 +337,35 @@ test("a tick stands only for the choice it was given for: any later edit needs a
     streams: template.streams.map((stream) => ({ ...stream, id: `spotify:account-${n}:${stream.name}`, selected: false })),
   }));
   const decisions = [];
+  let denied = 0;
   const view = render(
     createElement(ConsentScreen, {
       acceptAction: async (decision) => {
         decisions.push(decision);
-        return { ok: true, redirectUrl: "" };
+        return { ok: false, message: "Captured." };
       },
       model: twoModel,
-      rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+      rejectAction: async () => {
+        denied += 1;
+        return { ok: false, message: "unused" };
+      },
     })
   );
-  const tick = () => within(view.container).getByRole("checkbox", { name: /This is what I want to share/ });
-  const allow = () => view.getByRole("button", { name: "Allow" });
-  const edits = [
-    ["the sources", () => fireEvent.click(sourceBox(view, "person2@example.com"))],
-    ["the length", () => chooseLength(view, "24 hours")],
-  ];
+  await act(async () => {});
   fireEvent.click(sourceBox(view, "person1@example.com"));
-  for (const [what, edit] of edits) {
-    fireEvent.click(tick());
-    assert.ok(tick().checked, "ticked for the choice on screen");
-    assert.equal(allow().disabled, false, "Allow is ready once ticked");
-    edit();
-    assert.equal(tick().checked, false, `editing ${what} after the tick clears it`);
-    assert.equal(allow().disabled, true, `Allow waits for a fresh tick after editing ${what}`);
-    fireEvent.click(allow());
-    assert.equal(decisions.length, 0, `pressing the greyed Allow after editing ${what} sends nothing`);
-  }
-  // Undoing an edit does not bring an old tick back: only a new tick counts.
-  fireEvent.click(tick());
-  assert.equal(allow().disabled, false);
   fireEvent.click(sourceBox(view, "person2@example.com"));
   fireEvent.click(sourceBox(view, "person2@example.com"));
-  assert.equal(tick().checked, false, "going back to an earlier choice still needs a new tick");
-  assert.equal(allow().disabled, true);
-  fireEvent.click(tick());
-  await act(async () => {
-    fireEvent.click(allow());
-  });
-  assert.equal(decisions.length, 1);
-  assert.equal(decisions[0].confirmed, true, "the tick sent is the one given for the choice that was allowed");
+  chooseLength(view, "24 hours");
+  assert.equal(within(view.container).queryByRole("checkbox", { name: /This is what I want to share/ }), null);
+  assert.equal(view.getByRole("button", { name: "Allow" }).disabled, false, "something chosen: Allow needs nothing else");
+  assert.equal(decisions.length, 0, "choosing sends nothing");
+  await act(async () => pressAllow(view));
+  assert.deepEqual(
+    decisions.map((decision) => [decision.confirmed, decision.sources.map((source) => source.sourceId)]),
+    [[true, ["spotify:account-1"]]],
+    "one press sends the confirmation with exactly what is ticked"
+  );
+  assert.equal(denied, 0);
 });
 
 test("the demo model provides stable normal, trust, and many-source render states", () => {
@@ -479,7 +461,6 @@ test("normal state renders Spotify’s declared record label and description", a
   assert.ok(sourceBox(view, "Spotify"));
   await act(async () => fireEvent.click(limitButton(typePanel(view, "Your playlists"))));
   assert.ok(within(typePanel(view, "Your playlists")).getByText(playlists.display.detail), "the declared description is read under Limit");
-  confirmShare(view);
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /1 data source/);
   assertPlainCopy(view.container);
 });
@@ -543,7 +524,12 @@ test("a page as served to a browser without its scripts has no count, no reason 
   assert.doesNotMatch(text, /\d+\s+types?\b|\d+\s+of\s+\d+\s+chosen/, "no count of types or of chosen sources");
   assert.doesNotMatch(text, /Choose at least one data source/, "no reason for a button");
   assert.doesNotMatch(text, /Select all|Clear\b/, "no choice that needs a script");
-  assert.equal(page.querySelectorAll("input:disabled, button:disabled").length, 0, "nothing drawn switched off");
+  // One control is switched off and never drawn: it takes Enter's implicit submit, so only a press on Allow confirms.
+  assert.deepEqual(
+    [...page.querySelectorAll("input:disabled, button:disabled")].map((control) => [control.closest("[hidden]") !== null, control.textContent]),
+    [[true, ""]],
+    "nothing drawn switched off"
+  );
   assert.equal(page.querySelectorAll('button[aria-controls^="types-"]').length, 0, "no button that opens a list");
   assert.ok(page.querySelectorAll('input[type="checkbox"][name="stream"]').length > 0, "each type has its own box");
   // Once its scripts have run the page has them.
@@ -993,7 +979,6 @@ for (const button of ["Allow", "Don’t allow"]) {
         })
       );
       fireEvent.click(sourceBox(view, "Spotify"));
-      if (button === "Allow") fireEvent.click(view.getByRole("checkbox", { name: /This is what I want to share/ }));
       await act(async () => {
         fireEvent.click(view.getByRole("button", { name: button }));
       });
@@ -1086,41 +1071,9 @@ test("Allow is greyed with its reason in plain words directly above the buttons 
   await act(async () => fireEvent.click(allow()));
   assert.equal(accepted, 0, "a greyed Allow posts nothing");
   fireEvent.click(sourceBox(view, "Spotify"));
-  assert.equal(allow().disabled, true, "one source ticked but not confirmed: Allow stays greyed");
+  assert.equal(allow().disabled, false, "one source ticked: Allow can be pressed");
   assert.equal(view.queryByText(approvalChooseSource), null);
-  const confirmReason = view.getByText("Tick the box above first.");
-  assert.equal(confirmReason.nextElementSibling, null);
-  assert.ok(confirmReason.parentElement.nextElementSibling?.contains(allow()), "the confirmation reason is the last words above the buttons");
-  await act(async () => fireEvent.click(allow()));
-  assert.equal(accepted, 0, "Allow alone posts nothing, and posts no confirmation");
-  fireEvent.click(view.getByRole("checkbox", { name: "This is what I want to share." }));
-  assert.equal(allow().disabled, false, "ticked: Allow can be pressed");
-  assert.equal(view.queryByText("Tick the box above first."), null);
-});
-
-test("the posted decision carries the confirmation only while the person’s own tick is set", async () => {
-  const decisions = [];
-  const view = render(
-    createElement(ConsentScreen, {
-      model: buildConsentDemoModel("normal"),
-      acceptAction: async (decision) => {
-        decisions.push(decision.confirmed);
-        return { ok: false, message: "unused" };
-      },
-      rejectAction: async () => ({ ok: false, message: "unused" }),
-    })
-  );
-  fireEvent.click(sourceBox(view, "Spotify"));
-  const tick = view.getByRole("checkbox", { name: "This is what I want to share." });
-  assert.equal(tick.checked, false, "the tick starts unticked");
-  fireEvent.click(tick);
-  fireEvent.click(tick);
-  assert.equal(view.getByRole("button", { name: "Allow" }).disabled, true, "unticking greys Allow again");
-  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
-  assert.deepEqual(decisions, [], "nothing is posted with the tick off");
-  fireEvent.click(tick);
-  await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
-  assert.deepEqual(decisions, [true]);
+  assert.equal(view.queryByRole("checkbox", { name: /This is what I want to share/ }), null, "this page asks for no separate tick");
 });
 
 test("Everything below posts the same decision as ticking each data source", async () => {
@@ -1486,6 +1439,7 @@ test("a technical type stands last in its source, stays out of source ticks, Sel
  assert.equal(tech.checked,false);
  fireEvent.click(v.getByRole("button",{name:"Select all"}));
  assert.equal(tech.checked,false);
+ assert.equal(sourceBox(v,"Second account").checked,true,"the source reads as ticked with its technical type left out");
  await act(async()=>pressAllow(v));
  assert.ok(sent.sources[0].streamNames.length>0);assert.ok(!sent.sources[0].streamNames.includes("archive_metadata"));
  fireEvent.click(tech);
@@ -1647,9 +1601,8 @@ test("every duration posts the displayed terms and custom dates enforce server b
    assert.deepEqual([input.min,input.max],[bounds.min,bounds.max],"the field’s bounds are the server’s for the person’s zone");
    assert.equal(input.min,zoneDayOfMs(Date.now(),zone),"today is the first day");
    const yesterday=new Date(Date.parse(bounds.min+"T00:00:00Z")-86_400_000).toISOString().slice(0,10);
-   // Each edit needs a fresh tick, so tick after it: a refused day is greyed for the day, not for the missing tick.
-   for(const refused of ["2000-01-01",yesterday]){fireEvent.change(input,{target:{value:refused}});confirmShare(v);assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true,refused);}
-   date=bounds.min;fireEvent.change(input,{target:{value:date}});confirmShare(v);
+   for(const refused of ["2000-01-01",yesterday]){fireEvent.change(input,{target:{value:refused}});assert.equal(v.getByRole("button",{name:"Allow"}).disabled,true,refused);}
+   date=bounds.min;fireEvent.change(input,{target:{value:date}});
    assert.equal(v.getByRole("button",{name:"Allow"}).disabled,false,"today is accepted");
   }
   if (mode === "single_use") {
@@ -1904,9 +1857,7 @@ test("a review pins the same decision bar as the picker, with the duration in it
   );
   const pickerBar = picker.container.querySelector('[data-picker-foot][data-bar="pinned"]');
   assert.ok(pickerBar);
-  confirmShare(view);
   await act(async () => {});
-  confirmShare(picker);
   // Both bars say how long.
   assert.match(bar.textContent ?? "", /1 data source · .+/);
   assert.match(footSentence(picker.container), /^\d+ data sources? until /);
@@ -2148,7 +2099,6 @@ test("fixed duration previews keep the stated length when the browser time zone 
     await act(async () => {});
     fireEvent.click(sourceBox(view, "Spotify"));
     chooseLength(view, "24 hours");
-    confirmShare(view);
     assert.equal(footSentence(view.container), "1 data source for 24 hours");
     now += 60_000;
     act(() => window.dispatchEvent(new window.Event("focus")));
@@ -2170,7 +2120,6 @@ test("a focused Console approval refreshes its prospective cutoff", async () => 
     await act(async () => {});
     fireEvent.click(sourceBox(view, "Spotify"));
     chooseLength(view, "24 hours");
-    confirmShare(view);
     const before = footSentence(view.container);
     now += 60_000;
     act(() => window.dispatchEvent(new window.Event("focus")));
@@ -2194,13 +2143,10 @@ test("a picked day ends at the end of that day in the owner’s time zone, and t
     chooseLength(view, "Pick a date");
     const input = view.getByLabelText("End date");
     fireEvent.change(input, { target: { value: "2027-03-01" } });
-    confirmShare(view);
     assert.equal(view.getByRole("button", { name: "Allow" }).disabled, true, "yesterday in Auckland, though still today in UTC");
     fireEvent.change(input, { target: { value: "2027-03-02" } });
-    confirmShare(view);
     assert.equal(view.getByRole("button", { name: "Allow" }).disabled, false, "today in Auckland");
     fireEvent.change(input, { target: { value: "2027-03-03" } });
-    confirmShare(view);
     assert.equal(footSentence(view.container), "1 data source until the end of Mar 3", "the field in the sentence shows the day");
     assert.equal(input.value, "2027-03-03");
     assert.ok(input.closest("[data-approval-summary]"), "the field is part of the sentence");
@@ -2246,23 +2192,15 @@ test("a time zone that changed after the day was chosen holds Allow, heard or no
   }
 });
 
-// The tick is the person's word for the choice on screen. Each kind of edit moves the choice, so each needs its own proof
-// that the old tick is gone and Allow greys again: one field, a date that limits the data, the day access ends, and the
-// zone that day was chosen in.
-test("one field edit, one date edit and one zone edit each clear the tick and grey Allow until it is given again", async () => {
+// The press on Allow confirms the choice on screen, so each kind of edit must reach the decision the next press sends:
+// one field, a date that limits the data, and the day access ends. The zone that day was chosen in has its own test above.
+test("an edit made after one press is in the decision the next press sends", async () => {
   const savedZone = process.env.TZ;
-  const tickOf = (view) => within(view.container).getByRole("checkbox", { name: /This is what I want to share/ });
   const limitOneStream = (view) => {
     fireEvent.click(view.getByRole("checkbox", { name: /Your saved tracks/ }));
     fireEvent.click(limitButton(typePanel(view, /Your saved tracks/)));
   };
-  const pickDay = async (view, day) => {
-    await act(async () => {}); // "Pick a date" needs the clock the scripts read.
-    fireEvent.click(sourceBox(view, "Spotify"));
-    chooseLength(view, "Pick a date");
-    fireEvent.change(view.getByLabelText("End date"), { target: { value: day } });
-  };
-  // Each case sets up a choice, then returns the one edit to make after the tick.
+  // Each case sets up a choice, then returns the one edit to make between the two presses.
   const cases = [
     ["a field", (accept) => {
       const view = pickerRegressionView(undefined, accept);
@@ -2276,36 +2214,26 @@ test("one field edit, one date edit and one zone edit each clear the tick and gr
     }],
     ["the day access ends", async (accept) => {
       const view = pickerRegressionView(buildConsentDemoModel("one"), accept);
-      await pickDay(view, "2027-03-02");
+      await act(async () => {}); // "Pick a date" needs the clock the scripts read.
+      fireEvent.click(sourceBox(view, "Spotify"));
+      chooseLength(view, "Pick a date");
+      fireEvent.change(view.getByLabelText("End date"), { target: { value: "2027-03-02" } });
       return [view, () => fireEvent.change(view.getByLabelText("End date"), { target: { value: "2027-03-03" } })];
-    }],
-    ["the time zone the end day was chosen in", async (accept) => {
-      const view = pickerRegressionView(buildConsentDemoModel("one"), accept);
-      await pickDay(view, "2027-03-03");
-      return [view, () => {
-        process.env.TZ = "Pacific/Auckland";
-        act(() => window.dispatchEvent(new window.Event("focus")));
-      }];
     }],
   ];
   try {
-    // 12:00 UTC on 1 Mar is 04:00 on 1 Mar in Los Angeles and 01:00 on 2 Mar in Auckland: 2 and 3 Mar are days in both.
     mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-03-01T12:00:00Z") });
+    process.env.TZ = "America/Los_Angeles";
     for (const [what, setUp] of cases) {
-      process.env.TZ = "America/Los_Angeles";
       const decisions = [];
-      const [view, edit] = await setUp(async (decision) => { decisions.push(decision); return { ok: false, message: "Captured." }; });
+      const [view, edit] = await setUp(async (decision) => { decisions.push(structuredClone(decision)); return { ok: false, message: "Captured." }; });
       await act(async () => {});
-      const allow = () => view.getByRole("button", { name: "Allow" });
-      assert.equal(tickOf(view).checked, false, `${what}: it starts unticked`);
-      fireEvent.click(tickOf(view));
-      assert.equal(tickOf(view).checked, true, `${what}: ticked for the choice on screen`);
-      assert.equal(allow().disabled, false, `${what}: Allow is ready once ticked`);
+      await act(async () => pressAllow(view));
       edit();
-      assert.equal(tickOf(view).checked, false, `after editing ${what} the tick is gone`);
-      assert.equal(allow().disabled, true, `after editing ${what} Allow is greyed again`);
-      fireEvent.click(allow());
-      assert.equal(decisions.length, 0, `after editing ${what} pressing the greyed Allow sends nothing`);
+      await act(async () => pressAllow(view));
+      assert.equal(decisions.length, 2, `${what}: both presses send`);
+      assert.notDeepEqual(decisions[1], decisions[0], `${what}: the second decision carries the edit`);
+      assert.deepEqual(decisions.map((decision) => decision.confirmed), [true, true], `${what}: each press confirms what it sends`);
       cleanup();
     }
   } finally {
@@ -2367,7 +2295,7 @@ test("the rendered consent picker reads what it can read, then what happens afte
 
 /** The parts of the foot's bar the page shows now (the order they sit in is measured in a real browser by the scene checks). */
 function footPartsShown(container) {
-  return ["summary", "confirmation", "reason"].filter(part => container.querySelector(`[data-approval-foot="${part}"]`));
+  return ["summary", "confirmation", "reason"].filter(part => container.querySelector(`[data-approval-foot="${part}"]:not([hidden])`));
 }
 
 test("the bar says why Allow is off only while it is off, and says its summary once a choice can be stated", async () => {
@@ -2384,13 +2312,13 @@ test("the bar says why Allow is off only while it is off, and says its summary o
     model: buildConsentDemoModel("some"),
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   }));
-  const unticked = footPartsShown(picker.container);
-  assert.ok(["confirmation", "reason"].every(part => unticked.includes(part)), "a picker with the box unticked shows the tick and the reason");
-  assert.equal(within(picker.container).getByRole("button", { name: "Allow" }).disabled, true);
-  confirmShare(picker);
   await act(async () => {});
-  assert.deepEqual(footPartsShown(picker.container), ["summary", "confirmation"], "ticked: no reason, the summary line is said");
-  assert.equal(within(picker.container).getByRole("button", { name: "Allow" }).disabled, false, "and Allow is on");
+  const allowOnPicker = () => within(picker.container).getByRole("button", { name: "Allow" });
+  assert.deepEqual(footPartsShown(picker.container), ["summary"], "something chosen: the summary line, no tick and no reason");
+  assert.equal(allowOnPicker().disabled, false, "and Allow is on");
+  fireEvent.click(within(picker.container).getByRole("button", { name: "Clear" }));
+  assert.deepEqual(footPartsShown(picker.container), ["reason"], "nothing chosen: only the reason");
+  assert.equal(allowOnPicker().disabled, true);
 });
 
 test("Select all leaves a technical type out until its own box is ticked", async () => {
