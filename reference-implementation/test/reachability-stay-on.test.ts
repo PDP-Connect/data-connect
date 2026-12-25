@@ -5,7 +5,6 @@
 // session controller, with a synthetic provider whose effects run in this process. A restart is a
 // release of one route and a boot of a fresh one on the same folders.
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +16,7 @@ import type { StayOnStatus } from "../server/reachability/stay-on.ts";
 import { waitForFixtureSnapshot } from "./helpers/wait-for-fixture-snapshot.ts";
 import { FIXTURE_WAY, stayOnWorld } from "./fixtures/stay-on-world.ts";
 import { closeHttpServer } from "./helpers/close-test-server.ts";
+import { folderInUse } from "./helpers/folder-in-use.ts";
 import { untrustedStatePathReason } from "./helpers/trusted-state-path.ts";
 
 // The library refuses every state path inside the repo's test sandbox (see the helper); there these
@@ -29,9 +29,8 @@ const OWNER = "dataconnect-owner";
 const WAY = `${FIXTURE_WAY}:session`;
 
 async function scratch(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), "stay-on-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  return { home: join(root, "home"), registryDir: join(root, "registry"), stateDir: join(root, "state") };
+  const { closeFirst, root } = folderInUse(t, "stay-on-");
+  return { closeFirst, home: join(root, "home"), registryDir: join(root, "registry"), stateDir: join(root, "state") };
 }
 
 async function listener(t: TestContext) {
@@ -97,7 +96,8 @@ async function boot(
       return () => void listeners.delete(notify);
     },
   });
-  t.after(async () => {
+  // The route and its library write in these folders until they are released and disposed.
+  dirs.closeFirst(async () => {
     try {
       await service.release(3000).catch(() => undefined);
       await world.dispose(port);
