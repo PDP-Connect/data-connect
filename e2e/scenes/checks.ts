@@ -74,12 +74,12 @@ export function pageChecks(input: boolean | { phone: boolean; inspectControlBord
     return out
   }
   const borderContrast = (color: number[], around: number[]) => ratio(over(color, around), around)
-  const visible = (el: Element) => {
+  const drawn = (el: Element) => {
     const r = el.getBoundingClientRect()
     const s = getComputedStyle(el)
-    return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none" && Number(s.opacity) > 0.05 &&
-      !el.closest("[aria-hidden='true'],[hidden],.sr-only")
+    return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none" && Number(s.opacity) > 0.05
   }
+  const visible = (el: Element) => drawn(el) && !el.closest("[aria-hidden='true'],[hidden],.sr-only")
   const selector = (el: Element): string => {
     const parts: string[] = []
     for (let node: Element | null = el; node && parts.length < 5 && node !== document.body; node = node.parentElement) {
@@ -448,7 +448,8 @@ export function pageChecks(input: boolean | { phone: boolean; inspectControlBord
   const facts = { findings, outline, title, technical: frame?.getAttribute("data-page-kind") === "technical", trail }
   if (typeof input === "boolean") return facts
 
-  const buttons = [...document.querySelectorAll(input.inspectControlBorders)].filter(visible).map(el => {
+  // A box asked for by name is measured if it is drawn, also one kept from screen readers because the real control lies over it.
+  const buttons = [...document.querySelectorAll(input.inspectControlBorders)].filter(drawn).map(el => {
     const style = getComputedStyle(el)
     const opacity = Number(style.opacity)
     const color = rgba(style.borderTopColor)
