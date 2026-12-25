@@ -44,6 +44,7 @@ import {
   approvalFootWords,
   approvalLimitLabels,
   approvalMoreLabels,
+  approvalAlsoChosen,
   approvalNotInSelectAll,
   approvalOpenToChoose,
   approvalPickerAfter,
@@ -213,7 +214,7 @@ function TypeRow({ choices, formId, scripted, searchFields, source, stream }: {
   const selectedFields = choices.fieldSelection[stream.id] ?? {};
   const range = choices.ranges[stream.id] ?? { since: "", until: "" };
   const limits = streamLimitSummary(stream, selectedFields, language, range);
-  const hasFieldMatch = searchFields && stream.fields.some(field => fieldDisplayLabel(field).toLowerCase().includes(searchQuery));
+  const hasFieldMatch = searchFields && stream.fields.some(field => searchQueryFor(fieldDisplayLabel(field)).includes(searchQuery));
   const showLimits = hasFieldMatch || limiting;
   const tickId = `consent-${stream.id}-tick`;
   const bulkId = `consent-${stream.id}-bulk`;
@@ -300,7 +301,7 @@ function TypeRow({ choices, formId, scripted, searchFields, source, stream }: {
                     type="checkbox"
                   />
                   <span>
-                    <span className={styles.caption}><bdi>{searchQuery && fieldDisplayLabel(field).toLowerCase().includes(searchQuery) ? <mark>{fieldDisplayLabel(field)}</mark> : fieldDisplayLabel(field)}</bdi></span>
+                    <span className={styles.caption}><bdi>{searchQuery && searchQueryFor(fieldDisplayLabel(field)).includes(searchQuery) ? <mark>{fieldDisplayLabel(field)}</mark> : fieldDisplayLabel(field)}</bdi></span>
                     {field.required && <span className={styles.fieldRequired}>Always included</span>}
                     {field.description && <span className={styles.note}><bdi>{plainCopy(field.description)}</bdi></span>}
                   </span>
@@ -362,6 +363,10 @@ function SourceRow({ account, active, choices, formId, hidden, initiallyOpen, sc
   const count = approvalRowTypeCount(chosen, total, language);
   const countLabel = `${count.count} ${count.noun}${limited ? `, ${approvalSomeLimited}` : ""}`;
   const rowName = [source.name, shownAccount].filter(Boolean).join(", ");
+  // The closed row's own line leaves out the types no bulk choice reaches, so a ticked one is named beside it.
+  const alsoChosen = source.streams.some(stream => !stream.inventoryOnly)
+    ? source.streams.filter(stream => stream.inventoryOnly && selection[source.id]?.[stream.name]).map(stream => stream.label) : [];
+  const alsoChosenLine = alsoChosen.length ? `${approvalAlsoChosen} ${alsoChosen.join(", ")}` : "";
   // The types no bulk choice reaches stand last, each with its own tick.
   const types = [...source.streams].sort((a, b) => Number(Boolean(a.inventoryOnly)) - Number(Boolean(b.inventoryOnly)));
 
@@ -371,7 +376,7 @@ function SourceRow({ account, active, choices, formId, hidden, initiallyOpen, sc
         <label className={styles.pickLabel} data-approval-source-label>
           {scripted ? (
             <input
-              aria-label={`${[rowName, archiveLine].filter(Boolean).join(", ")}, ${countLabel}`}
+              aria-label={`${[rowName, archiveLine].filter(Boolean).join(", ")}, ${[countLabel, alsoChosenLine].filter(Boolean).join(". ")}`}
               checked={allSelected}
               disabled={!source.streams.some(stream => !stream.inventoryOnly)}
               onChange={(e) => choices.toggleSource(source, e.target.checked)}
@@ -391,6 +396,7 @@ function SourceRow({ account, active, choices, formId, hidden, initiallyOpen, sc
             <span className={styles.preview} data-approval-type-preview>
               {previewLabels(source).map((label, index) => <Fragment key={index}>{index ? ", " : null}<bdi>{label}</bdi></Fragment>)}
             </span>
+            {alsoChosenLine && !expanded ? <span className={styles.note} data-approval-also-chosen><bdi>{alsoChosenLine}</bdi></span> : null}
           </span>
         </label>
         {scripted ? (
@@ -1082,10 +1088,10 @@ function TechnicalLine({ href, hydrated, model, parts, source }: {
           <Button tone="link" aria-controls="approval-technical" aria-expanded={open} onClick={toggle}>{approvalLabels.technical}</Button>
         ) : href ? <a href={href}>{approvalLabels.technical}</a> : null}
       </p>
-      <div hidden={!open} id="approval-technical">
+      <div aria-busy={open && Boolean(source) && read === null} hidden={!open} id="approval-technical">
         {!open ? null : !source ? <TechnicalRequest value={model} />
-          : read === "failed" ? <p><a href={href}>Open technical details</a></p>
-            : read ? <TechnicalRequest value={read.value} /> : <p className={styles.note}>Loading…</p>}
+          : read === "failed" ? <p role="status"><a href={href}>Open technical details</a></p>
+            : read ? <TechnicalRequest value={read.value} /> : <p className={styles.note} role="status">Loading…</p>}
       </div>
     </div>
   );

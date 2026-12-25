@@ -81,7 +81,7 @@ function pressAllow(view) {
 
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 /** A source row's box is named by its service and account, then how many types: find it by either. */
-const rowName = (label) => new RegExp(`(^${escapeRe(label)}(, .*)?|, ${escapeRe(label)}), (\\d+ of )?\\d+ types?(, some limited)?$`, "u");
+const rowName = (label) => new RegExp(`(^${escapeRe(label)}(, .*)?|, ${escapeRe(label)}), (\\d+ of )?\\d+ types?(, some limited)?(\\. Also chosen: .*)?$`, "u");
 const sourceBox = (view, label) => view.getByRole("checkbox", { name: rowName(label) });
 /** The control that opens a source's types, open already or not. */
 const opener = (view, label = "") => view.getByRole("button", { name: new RegExp(`types of data for .*${escapeRe(label)}`, "u") });
@@ -322,6 +322,37 @@ test("many-source state keeps search and filters the source rows", () => {
   fireEvent.click(shown);
   assert.ok(view.getByText("2 ticked, not shown."));
   assertPlainCopy(view.container);
+});
+
+test("a closed source names a ticked type that its own line leaves out", () => {
+  const template = model.sources[0];
+  const oneModel = structuredClone(model);
+  oneModel.sources = [1, 2].map((n) => ({
+    ...template,
+    id: `library:${n}`,
+    connectionId: `library-${n}`,
+    name: `Library ${n}`,
+    accountLabel: "",
+    streams: [
+      { ...template.streams[0], id: `library:${n}:loans`, name: "loans", label: "Loans", selected: false },
+      { ...template.streams[0], id: `library:${n}:archive`, name: "archive", label: "Archive notes", selected: false, inventoryOnly: true },
+    ],
+  }));
+  const view = render(
+    createElement(ConsentScreen, {
+      acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+      model: oneModel,
+      rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+    })
+  );
+  const row = view.container.querySelector("[data-approval-source]");
+  const said = () => row.querySelector("[data-approval-also-chosen]")?.textContent;
+  fireEvent.click(row.querySelector("[data-approval-disclosure]"));
+  assert.equal(said(), undefined);
+  fireEvent.click(view.getAllByRole("checkbox", { name: "Archive notes" })[0]);
+  fireEvent.click(row.querySelector("[data-approval-disclosure]"));
+  assert.equal(said(), "Also chosen: Archive notes");
+  assert.match(row.querySelector("[data-approval-source-label] input").getAttribute("aria-label"), /Also chosen: Archive notes$/);
 });
 
 test("a search opens a source only as far as the match lies", () => {

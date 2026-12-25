@@ -958,6 +958,8 @@ export const approvalSomeLimited = "some limited";
 export const approvalOpenToChoose = "Open it to choose its types.";
 /** Under a type that only its own tick chooses. */
 export const approvalNotInSelectAll = "Not included in Select all";
+/** Names, on a closed data source, the ticked types that its own line does not list. */
+export const approvalAlsoChosen = "Also chosen:";
 export const approvalLimitLabels = {
   add: "Limit",
   change: "Change limits",
