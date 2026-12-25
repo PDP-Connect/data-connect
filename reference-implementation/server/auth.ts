@@ -66,7 +66,9 @@ import {
   validateConnectorManifest,
 } from "./connector-manifest-validation.ts";
 import {
+  lockConnectionsOfConnector,
   lockConnectorDefinitionOwnership,
+  lockConnectorForDefinitionChange,
   recordDefinitionOriginPostgres,
   recordDefinitionOriginSqlite,
 } from "./connector-definition-store.ts";
@@ -4657,11 +4659,7 @@ async function persistManifestAndAdvanceGenerations(
       if (activation.rows[0]?.state === "active") {
         assertActiveConnectorStreamShape(activation.rows[0].canonical_manifest_json, manifestJson);
       }
-      const previous = (
-        await client.query<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id = $1 FOR UPDATE", [
-          connectorId,
-        ])
-      ).rows[0]?.manifest;
+      const previous = await lockConnectorForDefinitionChange(client, connectorId);
       // A boot refresh of a device-only profile cannot recreate an owner-removed row.
       if (options.requireExistingManifest && previous === undefined) {
         throw new Error("Connector manifest no longer exists");
@@ -4676,6 +4674,7 @@ async function persistManifestAndAdvanceGenerations(
         if (options.replaceAcceptedDigest) await recordDefinitionOriginPostgres(client, connectorId, "shipped");
         return false;
       }
+      const connectorInstanceIds = await lockConnectionsOfConnector(client, connectorId);
       if (identityMove) {
         await moveSourceIdentityPostgres(client, identityMove);
       }
@@ -4711,11 +4710,7 @@ async function persistManifestAndAdvanceGenerations(
       }
       if (options.queueDerivedRepair) {
         const planFor = derivedRepairPlanner(previous, persistedManifestJson);
-        const instances = await client.query<{ connector_instance_id: string }>(
-          "SELECT connector_instance_id FROM connector_instances WHERE connector_id = $1 ORDER BY connector_instance_id",
-          [connectorId]
-        );
-        for (const { connector_instance_id: connectorInstanceId } of instances.rows) {
+        for (const connectorInstanceId of connectorInstanceIds) {
           const meta = await client.query<{
             stream: string;
             fields_fingerprint: string;

@@ -1001,7 +1001,12 @@ export function createPostgresDeviceExporterStore() {
   return {
     completeProcessingBatch(record: Row) {
       return withPostgresTransaction(async (client: PostgresTransactionClient) => {
-        // The acceptance takes its collection revision first. That locks the
+        // The connector's row first: a change of its definition holds that row
+        // and then locks the rows of its connections.
+        const manifest = await client.query("SELECT manifest FROM connectors WHERE connector_id = $1 FOR SHARE", [
+          record.connectorId,
+        ]);
+        // Then the collection revision. That locks the
         // connection row before the reservation row, the order every device
         // record transaction already uses.
         await requirePostgresCollectionRevisionInTransaction(
@@ -1019,9 +1024,6 @@ export function createPostgresDeviceExporterStore() {
         if (reservation.rowCount !== 1) {
           throw retryableReservationError();
         }
-        const manifest = await client.query("SELECT manifest FROM connectors WHERE connector_id = $1 FOR SHARE", [
-          record.connectorId,
-        ]);
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         const rawManifest = manifest.rows?.[0]?.manifest;
         const currentManifestFingerprint = isNullish(rawManifest)

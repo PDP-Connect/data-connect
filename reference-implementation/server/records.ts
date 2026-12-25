@@ -192,6 +192,7 @@ import {
 import { sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
   applyRetainedSizeDeltaWithin,
+  lockConnectionRowPostgres,
   applyRetainedSizeRecordDelta,
   markRetainedSizeTopRowsStale,
   markRetainedSizeStreamDirty,
@@ -7393,6 +7394,7 @@ async function applyStoredByDeltasPostgres(client: PostgresClient, deltas: Store
       const { connectorId, bytes } = deltas.get(connectorInstanceId) ?? { connectorId: "", bytes: 0 };
       if (bytes !== 0) {
         // biome-ignore lint/performance/noAwaitInLoops: one transaction client; each figure in order.
+        await lockConnectionRowPostgres(client as unknown as Parameters<typeof applyRetainedSizeDeltaWithin>[0], connectorInstanceId);
         await applyRetainedSizeDeltaWithin(client as unknown as Parameters<typeof applyRetainedSizeDeltaWithin>[0], {
           blobOwnedBytesDelta: bytes,
           connectorId,

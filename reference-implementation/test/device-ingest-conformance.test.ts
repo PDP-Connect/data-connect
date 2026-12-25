@@ -22,7 +22,7 @@ import {
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer as startServerBase } from "../server/index.ts";
 import { __setPostgresRecordSortBackfillPhaseHookForTest } from "../server/postgres-records.ts";
-import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import {
   __setIndexPublishPhaseHookForTest,
   __setRecordIndexFaultHookForTest,
@@ -4036,6 +4036,60 @@ async function runGroupEqualsOneByOneOracle(driver: Driver): Promise<void> {
   await assertSameStored(whole, reference, "sent again");
 }
 
+/**
+ * PostgreSQL ends a group because of a deadlock: the group is undone and its records are saved one by one, each once.
+ * The other side is a transaction that takes a size row and then the connection's row, which no writer of the server
+ * does (`connection-row-lock-order.test.ts`). It never looks for a deadlock itself, so the group is always the one ended.
+ */
+async function runGroupDeadlockOracle(driver: Driver): Promise<void> {
+  const device = await enrollConfiguredDevice(driver, "group-deadlock");
+  const id = device.connector_instance_id;
+  const seed = Array.from({ length: 10 }, (_, index) => deviceRecord(`seed-${index}`, `text ${index}`));
+  assert.equal((await driver.ingest(device, batch(device, nextId("deadlock"), seed))).status, 201);
+  await within(waitForDeferredIndexWorkToDrain(30_000), "seed index work", 30_000);
+  const records = Array.from({ length: 60 }, (_, index) => deviceRecord(`key-${index}`, `text ${index}`));
+  const warnings: string[] = [];
+  const { warn } = console;
+  console.warn = (...parts: unknown[]) => {
+    warnings.push(parts.map(String).join(" "));
+  };
+  let answer: ReturnType<Driver["ingest"]> | undefined;
+  try {
+    await withPostgresTransaction(async (client) => {
+      await client.query("SET LOCAL deadlock_timeout = '60s'");
+      const pid = Number((await client.query("SELECT pg_backend_pid() AS pid")).rows[0]?.pid);
+      await client.query("SELECT 1 FROM retained_size_stream WHERE connector_instance_id = $1 FOR UPDATE", [id]);
+      answer = driver.ingest(device, batch(device, nextId("deadlock"), records, 2));
+      const blocked = async () =>
+        (await postgresQuery("SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))", [pid])).rowCount;
+      for (let attempt = 0; attempt < 1000 && !(await blocked()); attempt += 1) {
+        // biome-ignore lint/performance/noAwaitInLoops: polls the state of another backend.
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      await client.query("SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 FOR UPDATE", [id]);
+    });
+    const response = await within(mustExist(answer, "the batch was sent"), "the batch", 30_000);
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+  } finally {
+    console.warn = warn;
+  }
+  assert.ok(
+    warnings.some((line) => line.includes("not saved together") && line.includes("40P01")),
+    `the group must have met the deadlock: ${warnings.join("; ")}`
+  );
+  await within(waitForDeferredIndexWorkToDrain(30_000), "index work", 30_000);
+  const stored = await storedByConnection(device);
+  const keys = [...seed, ...records].map((record) => record.record_key);
+  assert.deepEqual(
+    mustExist(stored.changes, "changes").map((row) => [row.record_key, row.version]),
+    keys.map((key, index) => [key, index + 1]),
+    "each record has one version, in the order of the batch"
+  );
+  assert.equal(stored.records?.length, keys.length);
+  assert.equal(stored.lexical?.length, keys.length);
+  assert.equal(stored.totals?.[0]?.record_count, keys.length);
+}
+
 /** A record whose data does not match its key refuses the whole batch before anything is saved. */
 async function runGroupRefusedRecordOracle(driver: Driver): Promise<void> {
   const device = await enrollConfiguredDevice(driver, "group-refused");
@@ -4135,4 +4189,10 @@ test("PostgreSQL device-ingest conformance: a long batch stores what the same re
   skip: !DEDICATED_POSTGRES_URL,
 }, async () => {
   await withBackend("postgres", runGroupEqualsOneByOneOracle);
+});
+
+test("PostgreSQL device-ingest conformance: a long batch that meets a deadlock saves each record once", {
+  skip: !DEDICATED_POSTGRES_URL,
+}, async () => {
+  await withBackend("postgres", runGroupDeadlockOracle);
 });
