@@ -284,7 +284,9 @@ words("rows that swap places between the read and the write never get each other
   await postgresQuery("CREATE INDEX words_reverse ON lexical_search_index (reverse(record_key), stream)");
   // One transaction wrote all rows, so their xmin is the same and only the key tells them apart.
   await postgresQuery("UPDATE lexical_search_index SET value = value");
-  once("page-read", () => postgresQuery("CLUSTER lexical_search_index USING words_reverse"), 0);
+  // The first page then holds rows of both streams; the second CLUSTER puts only rows of "done" there.
+  await postgresQuery("CLUSTER lexical_search_index USING words_reverse");
+  once("page-read", () => postgresQuery("CLUSTER lexical_search_index USING lexical_search_index_pkey"), 0);
   await upgrade();
   assert.deepEqual(await finished(), before);
   assert.deepEqual(await staleRows(), []);
