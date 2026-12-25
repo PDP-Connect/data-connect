@@ -901,7 +901,7 @@ button.rr-g-row {
 }
 /* A question drawn as a legend sits this far above its first answer; a flex gap does not reach a legend. */
 .rr-g-stack > legend {
-  margin-bottom: var(--scale-8);
+  margin-bottom: var(--head-gap);
 }
 /* What opens under an answer, in an area that is always there. The gap is on the text, so a closed area has none. */
 .rr-g-check + [aria-live] > * {
@@ -1517,6 +1517,6 @@ html[data-loading-clock] [data-loading-deadline]:not([data-loading-expired]) > .
 .rr-g-row--schedule .rr-g-buttons { flex-wrap: nowrap; }
 @media (max-width: 600px) {
   .rr-g-row--schedule[data-mark] { grid-template-columns: var(--row-mark) minmax(0, 1fr); }
-  .rr-g-row--schedule .rr-g-row__trail { grid-column: 1 / -1; justify-content: flex-start; margin-top: var(--scale-12); }
+  .rr-g-row--schedule .rr-g-row__trail { grid-column: 1 / -1; justify-content: flex-start; margin-top: var(--row-gap); }
   .rr-g-row--schedule .rr-g-buttons { flex-wrap: wrap; }
 }
