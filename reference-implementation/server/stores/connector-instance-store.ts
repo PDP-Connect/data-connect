@@ -502,7 +502,7 @@ export const READABLE_CONNECTION_STATUSES: readonly string[] = ["active", "pause
  */
 export function isOwnerVisibleConnectorInstance(instance: {
   readonly status: string;
-  readonly sourceBinding: unknown;
+  readonly sourceBinding?: unknown;
 }): boolean {
   if (instance.status !== "revoked") {
     return true;
@@ -514,6 +514,12 @@ export function isOwnerVisibleConnectorInstance(instance: {
       : undefined;
   return typeof kind !== "string" || !RETIRED_SETUP_SHELL_BINDING_KINDS.has(kind);
 }
+
+/** Whether the owner can read this connection's saved records; an abandoned setup is no account. */
+export function isReadableConnection(instance: { readonly status: string; readonly sourceBinding?: unknown }): boolean {
+  return READABLE_CONNECTION_STATUSES.includes(instance.status) && isOwnerVisibleConnectorInstance(instance);
+}
+
 // `browser_collector` is a peer of `local_device` on the connector-instance
 // source-binding axis: a binding collected by a local collector driving a
 // browser session for a browser-bound connector. See

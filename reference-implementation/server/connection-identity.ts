@@ -27,8 +27,7 @@ import {
   connectionHasStoredRecords,
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
-  isOwnerVisibleConnectorInstance,
-  READABLE_CONNECTION_STATUSES,
+  isReadableConnection,
 } from "./stores/connector-instance-store.ts";
 
 interface ActiveBinding {
@@ -288,7 +287,7 @@ export async function listActiveBindingsForGrant({
 
 /**
  * Of one owner's connections, those of these connectors whose saved records can
- * be read, paused and disconnected ones too (`READABLE_CONNECTION_STATUSES`).
+ * be read, paused and disconnected ones too (`isReadableConnection`).
  * For the owner's own records only: what can be synced, controlled or granted
  * anew is `listActiveBindingsForGrant`.
  */
@@ -297,10 +296,7 @@ export function readableConnections(
   connectorIds: readonly string[]
 ): ConnectorInstance[] {
   return ownedConnections.filter(
-    (connection) =>
-      connectorIds.includes(connection.connectorId) &&
-      READABLE_CONNECTION_STATUSES.includes(connection.status) &&
-      isOwnerVisibleConnectorInstance(connection)
+    (connection) => connectorIds.includes(connection.connectorId) && isReadableConnection(connection)
   );
 }
 
