@@ -507,13 +507,14 @@ export async function installSources(
 					secret: "synthetic-key",
 				}),
 			/** The saved key stops being good while nothing is syncing. */
-			loseKey: (how: "refused" | "revoked") => {
+			loseKey: async (how: "refused" | "revoked") => {
 				const at = new Date().toISOString();
 				const store = createSqliteConnectorInstanceCredentialStore();
 				return how === "revoked"
-					? store.revoke({ connectorInstanceId: connection, now: at })
-					: store.markRejected({
+					? await store.revoke({ connectorInstanceId: connection, now: at })
+					: await store.markRejected({
 							connectorInstanceId: connection,
+							fingerprint: (await store.getMetadata(connection))?.fingerprint ?? null,
 							reason: "credential_rejected",
 							rejectedAt: at,
 						});
@@ -560,7 +561,7 @@ export async function installSources(
 						.all(connector) as { status: string }[]
 				).map((row) => row.status),
 			/** How often the scheduler wrote an entry that starts with `text`. */
-			noted: (text: string) => 
+			noted: (text: string) =>
 				(
 					getDb()
 						.prepare(
