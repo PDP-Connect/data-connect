@@ -121,6 +121,7 @@ import {
   resolveRecoveryAdmission,
   resolveRecoveryFirstMode,
 } from "./recovery-decision.ts";
+import { noteSavedKey, type SavedKeyStore } from "./refused-saved-key.ts";
 import type { RequiredAction } from "./rendered-verdict.ts";
 import {
   automaticIneligibilityReason,
@@ -718,13 +719,10 @@ export interface ControllerOptions {
   detailGapStore?: ConnectorDetailGapReadStore;
   logger?: ControllerLogger;
   /**
-   * Optional credential lifecycle transition called after a connector run that
-   * actually used a stored static secret reports a definitive provider
-   * rejection. The controller owns the timing because it alone knows both
-   * facts: the per-run secret env was injected, and the terminal connector
-   * result carried `connector_error.code === "credential_rejected"`.
+   * Where a run marks the saved key it used when the provider refuses it
+   * (`refused-saved-key.ts`). Absent: no key is marked.
    */
-  markStaticSecretCredentialRejected?: MarkStaticSecretCredentialRejected;
+  savedKeyStore?: SavedKeyStore;
   /**
    * Maximum wall-clock milliseconds a single run may remain active before the
    * watchdog force-finalizes it with a `run.failed` (reason: `run_timed_out`).
@@ -874,15 +872,6 @@ export type StaticSecretRunEnvResolver = (args: {
   readonly ownerSubjectId: string;
   readonly runId?: string;
 }) => Promise<Record<string, string> | null> | Record<string, string> | null;
-
-export type MarkStaticSecretCredentialRejected = (args: {
-  readonly connectorId: string;
-  readonly connectorInstanceId: string;
-  readonly ownerSubjectId: string;
-  readonly reason: string | null;
-  readonly rejectedAt: string;
-  readonly runId: string;
-}) => Promise<void> | void;
 
 export interface Controller {
   autoResumeSatisfiedActions: (input: AutoResumeSatisfiedActionsInput) => Promise<AutoResumeSatisfiedActionsResult>;
@@ -4900,6 +4889,11 @@ export function createController(opts: ControllerOptions = {}): Controller {
     // undeclared provider-account secret. A `null` return means either the
     // connector is not static-secret-backed or this browser-session source has
     // no optional stored login credential.
+    const markKeyIfRefused = await noteSavedKey(opts.savedKeyStore, connectorInstanceId, (message) =>
+      log.warn?.(
+        `[controller] could not check or mark the saved key of ${connectorId} (connection=${connectorInstanceId}): ${message}`
+      )
+    );
     const staticSecretEnv = opts.resolveStaticSecretRunEnv
       ? await opts.resolveStaticSecretRunEnv({
           connectorId: admittedConnectorId,
@@ -4908,8 +4902,6 @@ export function createController(opts: ControllerOptions = {}): Controller {
           ...(options.runId ? { runId } : {}),
         })
       : null;
-    // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-    const usedStaticSecret = Boolean(staticSecretEnv && Object.keys(staticSecretEnv).length > 0);
 
     // State must be read from the connection-instance namespace, not by
     // caller convention. `getSyncState` keys storage off the *storage target*
@@ -5197,28 +5189,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
             traceContext,
           });
         }
-        if (
-          usedStaticSecret &&
-          result?.connector_error?.code === "credential_rejected" &&
-          opts.markStaticSecretCredentialRejected
-        ) {
-          try {
-            await opts.markStaticSecretCredentialRejected({
-              connectorId,
-              connectorInstanceId,
-              ownerSubjectId: runOwnerSubjectId,
-              reason: typeof result.connector_error.message === "string" ? result.connector_error.message : null,
-              rejectedAt: nowIso(),
-              runId,
-            });
-          } catch (err: unknown) {
-            const message = err instanceof Error ? err.message : String(err);
-            log.warn?.(
-              `[controller] failed to mark stored credential rejected for ${connectorId} ` +
-                `(connection=${connectorInstanceId}, run_id=${runId}): ${message}`
-            );
-          }
-        }
+        await markKeyIfRefused({ env: staticSecretEnv, result });
         return result;
       })
       .catch(async (err: unknown) => {

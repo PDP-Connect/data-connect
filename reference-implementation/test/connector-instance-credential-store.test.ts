@@ -93,6 +93,7 @@ interface ConnectorInstanceCredentialStore {
   hasActiveCredential: (connectorInstanceId: string) => Promise<boolean>;
   markRejected: (args: {
     connectorInstanceId: string;
+    fingerprint: string | null;
     rejectedAt: string;
     reason?: string | null;
   }) => Promise<CredentialMetadata | null>;
@@ -642,6 +643,7 @@ test("initDb widens legacy credential status CHECK and preserves stored credenti
     );
     const rejected = await store.markRejected({
       connectorInstanceId: "cin_existing",
+      fingerprint: (await store.getMetadata("cin_existing"))?.fingerprint ?? null,
       reason: "provider rejected stored credential",
       rejectedAt: LATER,
     });
@@ -729,6 +731,7 @@ test(
     });
     const rejected = await store.markRejected({
       connectorInstanceId: "cin_a",
+      fingerprint: (await store.getMetadata("cin_a"))?.fingerprint ?? null,
       reason: "provider rejected stored credential",
       rejectedAt: LATER,
     });
@@ -798,6 +801,7 @@ test(
     });
     await store.markRejected({
       connectorInstanceId: "cin_a",
+      fingerprint: (await store.getMetadata("cin_a"))?.fingerprint ?? null,
       reason: "provider rejected stored credential",
       rejectedAt: LATER,
     });

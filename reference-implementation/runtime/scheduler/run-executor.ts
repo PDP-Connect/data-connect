@@ -40,6 +40,7 @@ import {
   type RunAutomationMode,
   type RunTriggerKind,
 } from "../run-automation-policy.ts";
+import { type MarkKeyIfRefused, noteSavedKey, type SavedKeyStore } from "../refused-saved-key.ts";
 import { createRunLogger, NOOP_RUN_BASE_LOGGER, type RunBaseLogger } from "../run-logger.ts";
 import type { DispatchTicket } from "./admission.ts";
 import type {
@@ -141,6 +142,7 @@ export interface RunExecutorDeps {
   referenceBaseUrl: string | null;
   registerRunCancellation: RegisterRunCancellationHandler | null | undefined;
   resolveStaticSecretRunEnv: ResolveStaticSecretRunEnv | null;
+  savedKeyStore?: SavedKeyStore | null;
   rsUrl: string;
   runManagedConnectorViaController: RunManagedConnectorViaController | null;
   runtime: RunExecutorRuntimeState;
@@ -347,6 +349,13 @@ function toStoredRunRecord(record: RunRecord): SchedulerRunHistoryRecord {
 }
 
 // ─── RunConnectorCall (internal) ──────────────────────────────────────────────
+
+/** What stays the same over every attempt of one launch. */
+interface RunAdmission {
+  readonly markKeyIfRefused: MarkKeyIfRefused;
+  readonly stillAdmitted: () => Promise<boolean>;
+  readonly ticket: DispatchTicket | undefined;
+}
 
 interface RunConnectorCall {
   admitRunConnection?: Exclude<RunExecutorDeps["admitRunConnection"], null>;
@@ -884,6 +893,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     referenceBaseUrl,
     registerRunCancellation,
     resolveStaticSecretRunEnv,
+    savedKeyStore,
     rsUrl,
     runManagedConnectorViaController,
     runtime,
@@ -1336,7 +1346,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     schedule: ConnectorSchedule,
     call: RunConnectorCall,
     attempt: number,
-    stillAdmitted: () => Promise<boolean>
+    { markKeyIfRefused, stillAdmitted }: Pick<RunAdmission, "markKeyIfRefused" | "stillAdmitted">
   ): Promise<AttemptOutcome> {
     const { maxRetries = 2 } = schedule;
     const startedAt = nowIso();
@@ -1377,6 +1387,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       }
       lease.call.blobUploadToken = mintAttemptBlobUploadToken(schedule, lease.call, lease.call.runId!);
       const result = await runConnectorImpl(lease.call);
+      await markKeyIfRefused({ env: lease.call.staticSecretEnv ?? null, result });
       if (watchdog.timedOut()) {
         return { error: runTimedOutError(result, maxRunWallClockMs), kind: "give-up" };
       }
@@ -1455,7 +1466,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   async function runWithRetries(
     schedule: ConnectorSchedule,
     call: RunConnectorCall,
-    admission: { stillAdmitted: () => Promise<boolean>; ticket: DispatchTicket | undefined }
+    admission: RunAdmission
   ): Promise<RunRecord | null> {
     const { maxRetries = 2 } = schedule;
     let attempt = 0;
@@ -1475,7 +1486,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         schedule,
         buildAttemptCall(schedule, attemptCall, attempt),
         attempt,
-        admission.stillAdmitted
+        admission
       );
       if (outcome.kind === "done") {
         return outcome.record;
@@ -1739,12 +1750,19 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     connectorId: string,
     connectorInstanceId: string,
     ownerSubjectId: string
-  ): Promise<{ env: Record<string, string> | null } | { failure: unknown }> {
+  ): Promise<{ env: Record<string, string> | null; markKeyIfRefused: MarkKeyIfRefused } | { failure: unknown }> {
+    const markKeyIfRefused = await noteSavedKey(savedKeyStore, connectorInstanceId, (message) =>
+      createRunLogger(baseLogger, { connectorId, connectorInstanceId, runId: null }).warn(
+        "could not check or mark the saved key of a scheduled run",
+        { err: message }
+      )
+    );
     if (!resolveStaticSecretRunEnv) {
-      return { env: null };
+      return { env: null, markKeyIfRefused };
     }
     try {
-      return { env: await resolveStaticSecretRunEnv({ connectorId, connectorInstanceId, ownerSubjectId }) };
+      const env = await resolveStaticSecretRunEnv({ connectorId, connectorInstanceId, ownerSubjectId });
+      return { env, markKeyIfRefused };
     } catch (err) {
       // Pure: the lookup may have been abandoned by a stop or disable, so the
       // caller applies the failure's side effects only after its final guard.
@@ -2032,7 +2050,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       state,
       staticSecretEnv,
       triggerKind: automationPolicy.trigger_kind,
-    }, { stillAdmitted, ticket });
+    }, { markKeyIfRefused: credentials.markKeyIfRefused, stillAdmitted, ticket });
   }
 
   return { launchRun: launchRun as RunExecutor["launchRun"] };

@@ -316,6 +316,7 @@ test(
     });
     await store.markRejected({
       connectorInstanceId: "cin_chatgpt",
+      fingerprint: (await store.getMetadata("cin_chatgpt"))?.fingerprint ?? null,
       reason: "provider rejected stored credential",
       rejectedAt: LATER,
     });
@@ -436,6 +437,7 @@ test(
     });
     await store.markRejected({
       connectorInstanceId: "cin_a",
+      fingerprint: (await store.getMetadata("cin_a"))?.fingerprint ?? null,
       reason: "provider rejected stored credential",
       rejectedAt: LATER,
     });

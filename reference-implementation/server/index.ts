@@ -3215,26 +3215,6 @@ function buildControllerStaticSecretRunEnvResolver() {
   };
 }
 
-function buildControllerStaticSecretCredentialRejectionMarker() {
-  return async ({
-    connectorInstanceId,
-    reason,
-    rejectedAt,
-  }: {
-    connectorInstanceId: string;
-    reason: string | null;
-    rejectedAt: string;
-    [k: string]: unknown;
-  }) => {
-    const credentialStore = createRequestConnectorInstanceCredentialStore();
-    await credentialStore.markRejected({
-      connectorInstanceId,
-      reason,
-      rejectedAt,
-    });
-  };
-}
-
 function manualUploadBaseDirectory(dbPath: string): string {
   return dbPath === ":memory:" ? path.join(os.tmpdir(), "pdpp-imports") : path.join(path.dirname(dbPath), "imports");
 }
@@ -10210,8 +10190,7 @@ async function startServerOwned(
         await presentationTerminalBarrier.releaseLease(args);
       }
     },
-    markStaticSecretCredentialRejected:
-      buildControllerStaticSecretCredentialRejectionMarker() as import("../runtime/controller.ts").MarkStaticSecretCredentialRejected,
+    savedKeyStore: createRequestConnectorInstanceCredentialStore(),
     resolveStaticSecretRunEnv:
       connectionScopedRunEnvResolver as import("../runtime/controller.ts").StaticSecretRunEnvResolver,
     runtimeContext,
@@ -12330,6 +12309,7 @@ export function createReferenceSchedulerManager({
       registerRunCancellation,
       resolveStaticSecretRunEnv:
         resolveScheduledConnectionScopedRunEnv as import("../runtime/scheduler-domain-types.ts").ResolveStaticSecretRunEnv,
+      savedKeyStore: createRequestConnectorInstanceCredentialStore(),
       // Route managed-connector scheduled runs through controller.runNow so
       // they acquire the neko browser-surface lease (warm persistent profile,
       // cf_clearance cookie present) instead of launching a fresh headless
