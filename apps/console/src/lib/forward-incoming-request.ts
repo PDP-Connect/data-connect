@@ -6,6 +6,7 @@ import {
   FOR_REMOTE_REQUEST_HEADER,
   requestHeadersStayOnThisDevice,
 } from "pdpp-reference-implementation/request-locality";
+import { isListedConsoleRequestHost } from "./console-host.ts";
 
 /**
  * Marks `outgoing`, a call the console makes to the server, as made for a
@@ -13,10 +14,14 @@ import {
  * does not stay on this device by the server's own rule
  * (`requestHeadersStayOnThisDevice`). The console's own connection to the
  * server is always loopback, so without the mark the server would count
- * every request the console serves as "this computer".
+ * every request the console serves as "this computer". A Host the setup does not
+ * list never counts as this device either (`isListedConsoleRequestHost`).
  */
 export function markIfFromElsewhere(outgoing: Headers, incoming: Headers, method: string): void {
-  if (!requestHeadersStayOnThisDevice((name) => incoming.get(name) ?? undefined, method)) {
+  const fromThisDevice =
+    isListedConsoleRequestHost(incoming.get("host") ?? "") &&
+    requestHeadersStayOnThisDevice((name) => incoming.get(name) ?? undefined, method);
+  if (!fromThisDevice) {
     outgoing.set(FOR_REMOTE_REQUEST_HEADER, "1");
   }
 }
