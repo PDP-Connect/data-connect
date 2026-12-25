@@ -133,15 +133,11 @@ async function build() {
     throw new Error("playwright-runner build failed - dist directory not found")
   }
 
-  // 3. Install PDPP runtime dependencies that Tauri packages as resources
-  log("Installing PDPP runtime dependencies...")
-  exec("node scripts/ensure-pdpp-runtime.js")
-
-  // 4. Build frontend
+  // 3. Build frontend
   log("Building frontend...")
   exec("pnpm run build")
 
-  // 7. Stage both reference-stack roots before Tauri collects resources.
+  // 4. Stage both reference-stack roots before Tauri collects resources.
   log(`Staging reference implementation (${TAURI_PROFILE})...`)
   stageReferenceStack({
     nodeBinary: stagedNode.executable,
@@ -166,7 +162,7 @@ async function build() {
     return
   }
 
-  // 7. Build the .app bundle only (no DMG).
+  // 5. Build the .app bundle only (no DMG).
   // Tauri's resource glob flattens directory structures, so node_modules/
   // can't be included via tauri.conf.json. We build .app first, inject
   // node_modules, then create the DMG ourselves.

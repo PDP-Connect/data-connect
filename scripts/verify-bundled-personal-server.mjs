@@ -23,22 +23,13 @@ import { isMainModule } from "./is-main-module.js"
 import { MACOS_NODE_HELPER } from "./package-macos-node-helper.mjs"
 
 const REQUIRED_PATH_FRAGMENTS = [
-  "connectors/lock.json",
-  "connectors/collection-profiles/github-pdpp/profile/collection-profile.json",
-  "connectors/collection-profiles/github-pdpp/dist/collection-profile.mjs",
-  "connectors/collection-profiles/github-pdpp/provenance.json",
-  "connectors/collection-profiles/chatgpt-pdpp/profile/collection-profile.json",
-  "connectors/collection-profiles/chatgpt-pdpp/dist/collection-profile.mjs",
-  "connectors/collection-profiles/chatgpt-pdpp/provenance.json",
   "licenses/pdpp-node-license",
   "playwright-runner/dist/playwright-runner",
-  "pdpp-runtime/connector-loader.mjs",
-  "pdpp-runtime/connector-loader-bootstrap.mjs",
-  "pdpp-runtime/node_modules/p-queue/package.json",
-  "pdpp-runtime/node_modules/p-queue/dist/index.js",
-  "pdpp-runtime/node_modules/patchright/package.json",
-  "pdpp-runtime/node_modules/patchright/index.mjs",
 ]
+
+// Resource folders that only the app's earlier connector engine read. The
+// staged reference stack has connector folders of its own, further down.
+const RETIRED_RESOURCE_FOLDERS = ["connectors", "pdpp-runtime"]
 
 function fail(message) {
   throw new Error(message)
@@ -76,6 +67,21 @@ export function assertPackagedRuntime(entries, artifactName) {
       `${artifactName} is missing packaged runtime files: ${missing.join(", ")}`
     )
   }
+
+  const retired = retiredFolders([...packagedPaths], platform)
+  if (retired.length > 0) {
+    fail(`${artifactName} still carries retired folders: ${retired.join(", ")}`)
+  }
+}
+
+function retiredFolders(packagedPaths, platform) {
+  const root = runtimePathRoot(platform)
+  return RETIRED_RESOURCE_FOLDERS.filter(folder =>
+    packagedPaths.some(
+      path =>
+        path === `${root}${folder}` || path.startsWith(`${root}${folder}/`)
+    )
+  )
 }
 
 function artifactPlatform(artifactName) {
@@ -419,7 +425,7 @@ function extractWindowsInstaller(artifact) {
 const WINDOWS_BROWSER_FRAGMENT = "playwright-runner/dist/browsers/chromium-"
 const WINDOWS_BROWSER_EXECUTABLE = "/chrome.exe"
 const WINDOWS_NODE_FILENAME = "pdpp-node.exe"
-// Retention, not requirement: this decides which installer entries are kept
+// Retention, not requirement: this and the retired folders decide which installer entries are kept
 // while streaming `7z l`.
 const WINDOWS_RUNTIME_PATHS = new Set(expectedRuntimePaths("windows"))
 const COMMAND_ERROR_OUTPUT_LIMIT = 64 * 1024
@@ -458,7 +464,8 @@ export async function collectRelevantWindowsInstallerEntries(
     const isBrowser =
       path.startsWith(WINDOWS_BROWSER_FRAGMENT) &&
       path.endsWith(WINDOWS_BROWSER_EXECUTABLE)
-    if (isRuntime || isNode || isBrowser) relevantEntries.set(path, line)
+    const isRetired = retiredFolders([path], "windows").length > 0
+    if (isRuntime || isNode || isBrowser || isRetired) relevantEntries.set(path, line)
   })
 
   const processExited = new Promise((resolveExit, rejectExit) => {

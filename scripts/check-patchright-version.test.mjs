@@ -8,7 +8,7 @@ import { checkPatchrightVersion, parseLock } from "./check-patchright-version.mj
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 
-function locks({ root: rootVersion = "1.63.0", nested, runtime = "1.63.0", runner = "1.63.0" } = {}) {
+function locks({ root: rootVersion = "1.63.0", nested, runner = "1.63.0" } = {}) {
   const rootPackages = {
     [`patchright@${rootVersion}`]: {},
     [`patchright-core@${rootVersion}`]: {},
@@ -18,12 +18,6 @@ function locks({ root: rootVersion = "1.63.0", nested, runtime = "1.63.0", runne
   }
   const byPath = {
     "pnpm-lock.yaml": { packages: rootPackages },
-    "pdpp-runtime/pnpm-lock.yaml": {
-      packages: {
-        [`patchright@${runtime}`]: {},
-        [`patchright-core@${runtime}`]: {},
-      },
-    },
     "playwright-runner/pnpm-lock.yaml": {
       packages: { [`playwright-core@${runner}`]: {} },
     },
@@ -36,10 +30,10 @@ describe("checkPatchrightVersion", () => {
     expect(checkPatchrightVersion(locks())).toBeNull()
   })
 
-  it("fails when the desktop runtime resolves a different Patchright", () => {
+  it("fails when the root resolves a different Patchright", () => {
     const error = checkPatchrightVersion(locks({ root: "1.64.1" }))
     expect(error).toContain("Found 1.64.1, 1.63.0")
-    expect(error).toContain("pdpp-runtime/pnpm-lock.yaml: patchright@1.63.0")
+    expect(error).toContain("playwright-runner/pnpm-lock.yaml: playwright-core@1.63.0")
   })
 
   it("fails on a nested second copy inside one lock", () => {
@@ -55,9 +49,9 @@ describe("checkPatchrightVersion", () => {
   it("fails when a lock has no entry to compare", () => {
     const read = locks()
     const error = checkPatchrightVersion(path =>
-      path === "pdpp-runtime/pnpm-lock.yaml" ? { packages: {} } : read(path)
+      path === "playwright-runner/pnpm-lock.yaml" ? { packages: {} } : read(path)
     )
-    expect(error).toContain("pdpp-runtime/pnpm-lock.yaml has no patchright or patchright-core entry")
+    expect(error).toContain("playwright-runner/pnpm-lock.yaml has no playwright-core entry")
   })
 
   it("reads the project document of a two-document pnpm lock", () => {

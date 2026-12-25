@@ -19,10 +19,9 @@ fi
 
 git switch -c "$branch"
 git add package.json pnpm-lock.yaml reference-implementation/package.json \
-  pdpp-runtime/package.json pdpp-runtime/pnpm-lock.yaml \
   playwright-runner/package.json playwright-runner/pnpm-lock.yaml
 git commit -s -m "chore(deps): move the browser stack to $VERSION" -m "Assisted-by: AI"
 git push origin "$branch"
 gh pr create --base main --head "$branch" \
   --title "chore(deps): move the browser stack to $VERSION" \
-  --body "Moves patchright, patchright-core and playwright-core to $VERSION in the root, pdpp-runtime and playwright-runner folders. scripts/check-patchright-version.mjs passed before this pull request opened. Close and reopen it to start the pull request checks."
+  --body "Moves patchright, patchright-core and playwright-core to $VERSION in the root and playwright-runner folders. scripts/check-patchright-version.mjs passed before this pull request opened. Close and reopen it to start the pull request checks."

@@ -27,8 +27,6 @@ on:
       - "e2e/scenes/**"
       - "e2e/package.json"
       - "e2e/pnpm-lock.yaml"
-      - "connectors/lock.json"
-      - "connectors/connector-dependencies.json"
       - "pnpm-lock.yaml"
       - "package.json"
       - "pnpm-workspace.yaml"
@@ -87,7 +85,6 @@ jobs:
         with:
           path: |
             node_modules
-            .connector-release-cache
             apps/console/node_modules
             apps/site/node_modules
             e2e/node_modules
@@ -105,9 +102,9 @@ jobs:
             reference-implementation/vendor/operator-ui/node_modules
             reference-implementation/vendor/read-core/node_modules
             ~/.cache/ms-playwright
-          key: site-follow-node-modules-v1-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json', 'e2e/pnpm-lock.yaml') }}
+          key: site-follow-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'e2e/pnpm-lock.yaml') }}
 
-      - name: Restore pnpm store downloads and connector release archives
+      - name: Restore pnpm store downloads
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/dependency-download-cache
 
@@ -154,7 +151,6 @@ jobs:
         with:
           path: |
             node_modules
-            .connector-release-cache
             apps/console/node_modules
             apps/site/node_modules
             e2e/node_modules
@@ -172,7 +168,7 @@ jobs:
             reference-implementation/vendor/operator-ui/node_modules
             reference-implementation/vendor/read-core/node_modules
             ~/.cache/ms-playwright
-          key: site-follow-node-modules-v1-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'connectors/lock.json', 'e2e/pnpm-lock.yaml') }}
+          key: site-follow-node-modules-v2-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'e2e/pnpm-lock.yaml') }}
 
       - name: Restore Console build cache
         uses: ./.github/actions/console-build-cache

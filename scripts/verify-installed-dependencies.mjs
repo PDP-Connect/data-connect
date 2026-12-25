@@ -25,11 +25,7 @@ import { fileURLToPath } from "node:url"
 import { isMainModule } from "./is-main-module.js"
 
 // Directories whose `pnpm install` the installer build skips on a cache hit.
-export const INSTALLED_TREES = [
-  ".",
-  "playwright-runner",
-  "pdpp-runtime",
-]
+export const INSTALLED_TREES = [".", "playwright-runner"]
 // Everything those installs leave outside the workspace's build outputs, and so
 // everything the workflow caches and this script deletes on a bad restore. Each
 // workspace project keeps its own node_modules of links into the root's
@@ -39,8 +35,6 @@ export const INSTALLED_TREES = [
 export const CACHED_PATHS = [
   "node_modules",
   "playwright-runner/node_modules",
-  "pdpp-runtime/node_modules",
-  "pdpp-runtime/.install-stamp",
   "apps/console/node_modules",
   "apps/site/node_modules",
   "packages/collector-runtime/node_modules",
@@ -125,7 +119,7 @@ export function treeProblem(root, tree, { smoke = smokeNativeAddon } = {}) {
 export const INSTALLED_FILES = "node_modules/.installed-files.json"
 
 // Every file under the cached paths, with its size; links are not followed.
-export function listInstalledFiles(root, paths = cachePaths(root)) {
+export function listInstalledFiles(root, paths = CACHED_PATHS) {
   const files = {}
   const visit = path => {
     let stat
@@ -144,14 +138,14 @@ export function listInstalledFiles(root, paths = cachePaths(root)) {
   return files
 }
 
-export function writeInstalledFiles(root, paths = cachePaths(root)) {
+export function writeInstalledFiles(root, paths = CACHED_PATHS) {
   const files = listInstalledFiles(root, paths)
   writeFileSync(join(root, INSTALLED_FILES), JSON.stringify(files))
   return files
 }
 
 // Returns the first file the save listed that is gone or changed, or null.
-export function installedFilesProblem(root, paths = cachePaths(root)) {
+export function installedFilesProblem(root, paths = CACHED_PATHS) {
   const listPath = join(root, INSTALLED_FILES)
   if (!existsSync(listPath)) return `${INSTALLED_FILES} is missing`
   const saved = readJson(listPath)
@@ -178,44 +172,7 @@ export function verifyInstalledTrees(root, options = {}) {
   return { valid: true, reason: "" }
 }
 
-// The connector directories `postinstall` installs from connectors/lock.json.
-// They are untracked, so a restored copy never overlays a tracked file, and
-// `postinstall` checks them against the lock and reinstalls any that differ.
-export function connectorPaths(root) {
-  const { connectors } = readJson(join(root, "connectors", "lock.json"))
-  const paths = new Set()
-  for (const entry of connectors) {
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(entry.connectorId)) {
-      throw new Error(
-        `Invalid connector id in connectors/lock.json: ${entry.connectorId}`
-      )
-    }
-    if (entry.artifactKind === "pdpp-collection-profile") {
-      paths.add(`connectors/collection-profiles/${entry.connectorId}`)
-      continue
-    }
-    const company = entry.sourceFiles?.metadata?.split("/")[0]
-    if (!company || !/^[a-z0-9][a-z0-9-]*$/.test(company)) {
-      throw new Error(
-        `Missing connector source directory for ${entry.connectorId}`
-      )
-    }
-    paths.add(`connectors/${company}`)
-  }
-  return [...paths].sort()
-}
-
-// Every path the workflow restores and saves. A lockfile it cannot read costs
-// the connector directories, not the whole cache: postinstall installs them.
-export function cachePaths(root) {
-  try {
-    return [...CACHED_PATHS, ...connectorPaths(root)]
-  } catch {
-    return [...CACHED_PATHS]
-  }
-}
-
-export function discardInstalledTrees(root, paths = cachePaths(root)) {
+export function discardInstalledTrees(root, paths = CACHED_PATHS) {
   for (const path of paths) {
     rmSync(join(root, path), { recursive: true, force: true })
   }
@@ -254,11 +211,10 @@ export function runVerifyInstalledDependencies({
 // `--print-cache-paths` names the paths to restore and save, one per line,
 // as the `paths` step output. Without it the script verifies a restored tree.
 export function printCachePaths({
-  root = dirname(dirname(fileURLToPath(import.meta.url))),
   env = process.env,
   log = console.log,
 } = {}) {
-  const paths = cachePaths(root)
+  const paths = CACHED_PATHS
   log(paths.join("\n"))
   if (env.GITHUB_OUTPUT) {
     appendFileSync(

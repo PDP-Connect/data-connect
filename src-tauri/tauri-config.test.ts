@@ -34,16 +34,17 @@ describe("tauri manual-install config", () => {
     ).toBeUndefined()
   })
 
-  it("preserves the packaged PDPP runtime directory tree", () => {
+  it("ships neither the old connector runtime nor the old connectors", () => {
     const filePath = resolve(process.cwd(), "src-tauri/tauri.conf.json")
     const document = JSON.parse(readFileSync(filePath, "utf-8")) as {
       bundle?: { resources?: Record<string, string> }
     }
 
-    expect(document.bundle?.resources?.["../pdpp-runtime/"]).toBe(
-      "pdpp-runtime/"
-    )
-    expect(document.bundle?.resources?.["../pdpp-runtime/**/*"]).toBeUndefined()
+    const shipped = Object.entries(document.bundle?.resources ?? {}).flat()
+    expect(shipped.length).toBeGreaterThan(0)
+    expect(
+      shipped.filter(path => /^(?:\.\.\/)?(?:connectors|pdpp-runtime)\//.test(path))
+    ).toEqual([])
   })
 
   it("bundles the reference implementation as one non-flattened resource root", () => {
@@ -82,32 +83,12 @@ describe("tauri manual-install config", () => {
     ).toBeUndefined()
   })
 
-  it("bundles the pinned GitHub and ChatGPT PDPP profiles", () => {
-    const filePath = resolve(process.cwd(), "src-tauri/tauri.conf.json")
-    const document = JSON.parse(readFileSync(filePath, "utf-8")) as {
-      bundle?: { resources?: Record<string, string> }
-    }
-
-    expect(
-      document.bundle?.resources?.["../connectors/collection-profiles/"]
-    ).toBe("connectors/collection-profiles/")
-    expect(
-      document.bundle?.resources?.["../connectors/collection-profiles/**/*"]
-    ).toBeUndefined()
-    expect(document.bundle?.resources?.["../connectors/lock.json"]).toBe(
-      "connectors/lock.json"
-    )
-  })
-
-  it("stages PDPP runtime dependencies before production Tauri packaging", () => {
+  it("stages the reference stack before production Tauri packaging", () => {
     const filePath = resolve(process.cwd(), "src-tauri/tauri.conf.json")
     const document = JSON.parse(readFileSync(filePath, "utf-8")) as {
       build?: { beforeBuildCommand?: string }
     }
 
-    expect(document.build?.beforeBuildCommand).toContain(
-      "node scripts/ensure-pdpp-runtime.js"
-    )
     expect(document.build?.beforeBuildCommand).toContain(
       "node scripts/ensure-reference-stack.js"
     )

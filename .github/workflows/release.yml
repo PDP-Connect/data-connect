@@ -48,7 +48,6 @@ on:
       - src/**
       - src-tauri/**
       - playwright-runner/**
-      - pdpp-runtime/**
       - scripts/**
   release:
     types: [created]
@@ -134,20 +133,15 @@ jobs:
             src/**
             src-tauri/**
             playwright-runner/**
-            pdpp-runtime/**
             scripts/check-staged-console-connectors.mjs
             scripts/check-startup-asset.mjs
             scripts/console-stack-smoke.mjs
             scripts/console-stack-smoke.test.mjs
             scripts/create-macos-dmg.mjs
             scripts/desktop-release.mjs
-            scripts/ensure-connectors.js
             scripts/ensure-console-stack.js
-            scripts/ensure-pdpp-runtime.js
             scripts/ensure-reference-stack.js
-            scripts/fetch-connectors.js
             scripts/finalize-linux-appimage.js
-            scripts/generate-platform-registry.js
             scripts/is-main-module.d.ts
             scripts/is-main-module.js
             scripts/lockstep-packages.ts
@@ -155,7 +149,6 @@ jobs:
             scripts/parent-lifeline.mjs
             scripts/pnpm-command.js
             scripts/product-version.mjs
-            scripts/resolve-connectors.js
             scripts/reference-stack-smoke.test.mjs
             scripts/reference-stack-smoke.mjs
             scripts/resolve-node-binary.mjs
@@ -327,11 +320,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.installed-inputs.outputs.paths }}
-          key: installer-dependencies-v3-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-${{ hashFiles('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'playwright-runner/package.json', 'playwright-runner/pnpm-lock.yaml', 'pdpp-runtime/package.json', 'pdpp-runtime/pnpm-lock.yaml', 'packages/*/package.json', 'apps/console/package.json', 'reference-implementation/package.json', 'reference-implementation/vendor/*/package.json', 'connectors/lock.json', '.npmrc') }}
+          key: installer-dependencies-v5-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-${{ hashFiles('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'playwright-runner/package.json', 'playwright-runner/pnpm-lock.yaml', 'packages/*/package.json', 'apps/console/package.json', 'reference-implementation/package.json', 'reference-implementation/vendor/*/package.json', '.npmrc') }}
 
       # A restore that errored part-way can leave files behind without a hit.
-      # Remove them, so no install step (ensure-pdpp-runtime.js trusts its
-      # stamp) reuses a partial tree.
+      # Remove them, so no install step reuses a partial tree.
       - name: Remove a partial restore
         if: steps.installed-dependencies.outcome != 'skipped' && steps.installed-dependencies.outputs.cache-hit != 'true'
         shell: bash
@@ -345,9 +337,8 @@ jobs:
         run: node scripts/verify-installed-dependencies.mjs
 
       # A restored tree skips `pnpm install`, so do what `pnpm install` does besides
-      # unpacking: build the workspace packages and run the root postinstall
-      # (connector check and platform registry). It runs before anything else
-      # uses the tree. If it fails, `ready` stays unset and every `pnpm install`
+      # unpacking: build the workspace packages and run the root postinstall.
+      # It runs before anything else uses the tree. If it fails, `ready` stays unset and every `pnpm install`
       # below runs, as on a miss, which replaces the restored tree.
       - name: Finish restored frontend dependencies
         id: installed-dependencies-ready
@@ -418,9 +409,6 @@ jobs:
         if: steps.installed-dependencies-ready.outputs.ready != 'true'
         working-directory: playwright-runner
         run: pnpm install --frozen-lockfile
-
-      - name: Install PDPP runtime dependencies
-        run: node scripts/ensure-pdpp-runtime.js
 
       # Save the trees as installed, before any build or test touches them. The
       # file list goes in the cache with them; the verify step checks a restore

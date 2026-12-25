@@ -15,12 +15,11 @@ updates:
           - "*"
 
   - package-ecosystem: npm
-    # The browser dependencies are declared in three places, and CI, the Docker
+    # The browser dependencies are declared in more than one folder, and CI, the Docker
     # image and the desktop app must launch the same Chromium. scripts/
     # check-patchright-version.mjs fails CI when they drift apart.
     directories:
       - /
-      - /pdpp-runtime
       - /playwright-runner
     schedule:
       interval: weekly

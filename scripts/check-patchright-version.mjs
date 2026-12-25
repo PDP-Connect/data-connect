@@ -3,14 +3,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // CI tests, the Docker image and the desktop app must launch the same Chromium.
-// Each Patchright or Playwright version fixes one Chromium revision, and three
+// Each Patchright or Playwright version fixes one Chromium revision, and two
 // lock files decide which version each target gets:
 //
 //   pnpm-lock.yaml                   patchright, patchright-core: CI and the
 //                                    Docker image (which installs the
 //                                    reference implementation's exact pin)
-//   pdpp-runtime/pnpm-lock.yaml      patchright, patchright-core: the desktop
-//                                    connector runtime
 //   playwright-runner/pnpm-lock.yaml
 //                                    playwright-core: the Chromium the desktop
 //                                    release bundles
@@ -26,10 +24,6 @@ import { lockPackages } from "./pnpm-lock-packages.mjs"
 
 export const LOCKS = [
   { path: "pnpm-lock.yaml", packages: ["patchright", "patchright-core"] },
-  {
-    path: "pdpp-runtime/pnpm-lock.yaml",
-    packages: ["patchright", "patchright-core"],
-  },
   {
     path: "playwright-runner/pnpm-lock.yaml",
     packages: ["playwright-core"],

@@ -77,7 +77,6 @@ connectors/
 !reference-implementation/test/fixtures/shipped-manifests/connectors/
 !reference-implementation/test/fixtures/shipped-manifests/connectors/**
 .vercel
-pdpp-runtime/.install-stamp
 
 # Mutation testing output: sandboxes and per-run evidence. The evidence is
 # published as a pull request artifact, not committed.

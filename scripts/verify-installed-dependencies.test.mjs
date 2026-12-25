@@ -14,8 +14,6 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   CACHED_PATHS,
-  cachePaths,
-  connectorPaths,
   INSTALLED_FILES,
   runVerifyInstalledDependencies,
   verifyInstalledTrees,
@@ -249,12 +247,11 @@ describe("runVerifyInstalledDependencies", () => {
   it("reports valid=false, warns, and deletes every cached path", () => {
     const root = createFixture()
     for (const path of [
-      "pdpp-runtime/node_modules",
+      "playwright-runner/node_modules",
       "reference-implementation/node_modules",
     ]) {
       mkdirSync(join(root, path), { recursive: true })
     }
-    writeFileSync(join(root, "pdpp-runtime", ".install-stamp"), "stale\n")
     rmSync(join(root, "node_modules", "left-pad"), { recursive: true })
     const output = join(root, "github-output")
     const lines = []
@@ -285,47 +282,5 @@ describe("runVerifyInstalledDependencies", () => {
       },
     })
     expect(readFileSync(output, "utf8")).toBe("valid=false\n")
-  })
-})
-
-describe("cache paths", () => {
-  function writeConnectorLock(root, connectors) {
-    writeJson(join(root, "connectors", "lock.json"), { connectors })
-  }
-
-  it("adds one directory per connector source, and per collection profile", () => {
-    const root = mkdtempSync(join(tmpdir(), "installed-deps-"))
-    roots.push(root)
-    writeConnectorLock(root, [
-      {
-        connectorId: "github-playwright",
-        sourceFiles: { metadata: "github/github.json" },
-      },
-      {
-        connectorId: "github-extra",
-        sourceFiles: { metadata: "github/extra.json" },
-      },
-      { connectorId: "ynab-pdpp", artifactKind: "pdpp-collection-profile" },
-    ])
-    expect(connectorPaths(root)).toEqual([
-      "connectors/collection-profiles/ynab-pdpp",
-      "connectors/github",
-    ])
-    expect(cachePaths(root)).toEqual([
-      ...CACHED_PATHS,
-      "connectors/collection-profiles/ynab-pdpp",
-      "connectors/github",
-    ])
-  })
-
-  it("rejects a connector id that could escape the connectors directory", () => {
-    const root = mkdtempSync(join(tmpdir(), "installed-deps-"))
-    roots.push(root)
-    writeConnectorLock(root, [
-      { connectorId: "../../etc", artifactKind: "pdpp-collection-profile" },
-    ])
-    expect(() => connectorPaths(root)).toThrow("Invalid connector id")
-    // The cache falls back to the dependency trees alone.
-    expect(cachePaths(root)).toEqual(CACHED_PATHS)
   })
 })

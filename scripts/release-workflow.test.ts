@@ -102,8 +102,7 @@ function commandsRunByInstallerBuild(workflow: ReleaseWorkflow) {
 
 // Source files tsc type-checks in the frontend build (`tsc -b`): the tsconfig
 // include lists plus everything they import, as the compiler resolves it.
-// Imported data files (connectors/lock.json) are not counted; the filter
-// never covered them.
+// Imported data files are not counted; the filter never covered them.
 function filesTypeCheckedByInstallerBuild() {
   const files = new Set<string>()
   for (const config of ["tsconfig.app.json", "tsconfig.node.json"]) {
@@ -448,8 +447,8 @@ describe("release workflow", () => {
     const paths = pullRequestPaths()
     const files = filesRunByInstallerBuild()
 
-    // A command, an import, an npm script, an install hook, a child process
-    // and a type-checked file, each reached a different way.
+    // A command, an import, an npm script, an install hook, a copied file and
+    // a type-checked file, each reached a different way.
     expect(files).toContain("scripts/ensure-reference-stack.js")
     expect(files).toContain("scripts/reference-stack-smoke.mjs")
     expect(files).toContain("scripts/reference-stack-smoke.test.mjs")
@@ -459,7 +458,6 @@ describe("release workflow", () => {
     expect(files).toContain("scripts/is-main-module.js")
     expect(files).toContain("scripts/check-startup-asset.mjs") // pnpm run build
     expect(files).toContain("scripts/sync-skills.js") // postinstall of pnpm install --frozen-lockfile
-    expect(files).toContain("scripts/resolve-connectors.js") // spawned
     expect(files).toContain("scripts/parent-lifeline.mjs") // copied into the stage
     expect(files).toContain("scripts/lockstep-packages.ts") // type-checked
     expect(files.filter(file => !includedByPaths(file, paths))).toEqual([])
@@ -721,8 +719,6 @@ describe("release workflow", () => {
     expect(workflow).toContain(
       "pnpm run build --require-browser --target ${{ matrix.pkg_target }}"
     )
-    expect(workflow).toContain("Install PDPP runtime dependencies")
-    expect(workflow).toContain("node scripts/ensure-pdpp-runtime.js")
     expect(workflow).toContain("Stage reference-stack roots")
     const stackSmoke = readWorkflowStep(
       workflow,
@@ -813,9 +809,6 @@ describe("release workflow", () => {
     expect(cacheAction).toContain(
       `pnpm-store-v1-\${{ runner.os }}-\${{ steps.pnpm-settings.outputs.arch }}-\${{ hashFiles('pnpm-lock.yaml') }}`
     )
-    expect(cacheAction).toContain(
-      `connector-release-archives-v2-\${{ runner.os }}-\${{ hashFiles('connectors/lock.json') }}`
-    )
     // Every cache save in the shared action must carry its own push guard;
     // one guarded step must not mask an unguarded one.
     const cacheActionSteps = (
@@ -828,7 +821,6 @@ describe("release workflow", () => {
     )
     expect(cacheSaveSteps.map((step) => step.name)).toEqual([
       "Save pnpm store downloads",
-      "Save connector release archives",
     ])
     for (const step of cacheSaveSteps) {
       expect(step.if, step.name).toMatch(
@@ -862,7 +854,6 @@ describe("release workflow", () => {
       "Restore dependency download caches",
       "Install frontend dependencies",
       "Install playwright-runner dependencies",
-      "Install PDPP runtime dependencies",
       "List installed files",
       "Save installed dependencies",
       "Build playwright-runner",
@@ -914,14 +905,12 @@ describe("release workflow", () => {
     // The onnxruntime install switch changes which binaries pnpm install fetches.
     expect(restore).toContain("-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-")
     expect(restore).toContain(
-      "installer-dependencies-v3-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-"
+      "installer-dependencies-v5-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-"
     )
     for (const input of [
       "pnpm-lock.yaml",
       "pnpm-workspace.yaml",
       "playwright-runner/pnpm-lock.yaml",
-      "pdpp-runtime/pnpm-lock.yaml",
-      "connectors/lock.json",
     ]) {
       expect(restore, input).toContain(`'${input}'`)
     }
@@ -947,8 +936,7 @@ describe("release workflow", () => {
     expect(on.push.branches).toEqual(["integration"])
     expect(workflow).not.toMatch(/uses: actions\/cache@/)
 
-    // The cached paths are the trees pnpm install leaves, the stamp the PDPP runtime
-    // script reads, and the node_modules of every project the root lockfile lists.
+    // The cached paths are the trees pnpm install leaves: the node_modules of every project the root lockfile lists.
     const printed = execFileSync(
       process.execPath,
       ["scripts/verify-installed-dependencies.mjs", "--print-cache-paths"],
@@ -959,8 +947,6 @@ describe("release workflow", () => {
     for (const path of [
       "node_modules",
       "playwright-runner/node_modules",
-      "pdpp-runtime/node_modules",
-      "pdpp-runtime/.install-stamp",
     ]) {
       expect(printed, path).toContain(path)
     }
@@ -974,12 +960,9 @@ describe("release workflow", () => {
     for (const project of projects) {
       expect(printed, project).toContain(`${project}/node_modules`)
     }
-    // Nothing tracked is cached: only node_modules, the stamp and connector
-    // directories that postinstall writes.
+    // Nothing tracked is cached: only node_modules.
     for (const path of printed) {
-      expect(path, path).toMatch(
-        /(^|\/)node_modules$|\.install-stamp$|^connectors\/[a-z0-9][a-z0-9/-]*$/
-      )
+      expect(path, path).toMatch(/(^|\/)node_modules$/)
     }
 
     // A miss, a restore the verifier rejects, or a restored tree that fails to
@@ -1005,9 +988,6 @@ describe("release workflow", () => {
     expect(finish).toMatch(
       /pnpm --recursive --if-present run prepare\n\s+pnpm run postinstall\n\s+echo "ready=true" >> "\$GITHUB_OUTPUT"\n/
     )
-    // The PDPP runtime script checks its own stamp, so it runs every time.
-    expect(steps["Install PDPP runtime dependencies"]).not.toContain("if:")
-
     // Builds run on every path; the bundled personal-server is gone.
     expect(workflow).not.toContain("working-directory: personal-server")
     expect(steps["Build playwright-runner"]).not.toContain("if:")

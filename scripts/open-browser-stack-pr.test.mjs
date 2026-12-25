@@ -32,8 +32,6 @@ function setup() {
 		"package.json",
 		"pnpm-lock.yaml",
 		"reference-implementation/package.json",
-		"pdpp-runtime/package.json",
-		"pdpp-runtime/pnpm-lock.yaml",
 		"playwright-runner/package.json",
 		"playwright-runner/pnpm-lock.yaml",
 	]) {
