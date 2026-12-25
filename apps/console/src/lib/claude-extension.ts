@@ -8,9 +8,13 @@ import { isThisDeviceHost } from "pdpp-reference-implementation/this-device-host
 import { getAsInternalUrl, referenceFetch } from "../app/(console)/lib/owner-token.ts";
 import { zipOf } from "./zip.ts";
 
-/** The console runs from its own folder in development, in the server image and in the desktop app. next.config traces these files. */
-const FOLDER = path.join(process.cwd(), "claude-extension");
 const PROGRAM = "dataconnect.mjs";
+/**
+ * The console runs from its own folder in development, in the server image and in the desktop app. Each file is named in
+ * full: from a folder name alone the build would copy everything in that folder into the product.
+ */
+const PROGRAM_FILE = path.join(process.cwd(), "claude-extension", "dataconnect.mjs");
+const ICON_FILE = path.join(process.cwd(), "claude-extension", "icon.png");
 
 /** Whether the page was opened on the computer DataConnect runs on. */
 export function openedOnThisComputer(headers: Pick<Headers, "get">): boolean {
@@ -51,7 +55,7 @@ export async function claudeDesktopOffer(): Promise<ThisComputer | null> {
  * (https://github.com/modelcontextprotocol/mcpb/blob/main/MANIFEST.md, version 0.3). It holds no secret: the key is the public one.
  */
 export async function claudeExtension({ key, port }: ThisComputer, version: string): Promise<Buffer> {
-  const [program, icon] = await Promise.all([readFile(path.join(FOLDER, PROGRAM)), readFile(path.join(FOLDER, "icon.png"))]);
+  const [program, icon] = await Promise.all([readFile(PROGRAM_FILE), readFile(ICON_FILE)]);
   const manifest = {
     manifest_version: "0.3",
     name: "dataconnect",

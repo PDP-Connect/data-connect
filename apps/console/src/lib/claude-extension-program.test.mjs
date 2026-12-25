@@ -15,7 +15,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { ACCESS_ENDED, APPROVE_IN_BROWSER, CLIENT_NAME, CONNECTED, createBridge, NOT_RUNNING } from "./dataconnect.mjs";
+import { ACCESS_ENDED, APPROVE_IN_BROWSER, CLIENT_NAME, CONNECTED, createBridge, NOT_RUNNING } from "../../claude-extension/dataconnect.mjs";
 
 const PUBLIC = "https://data.example";
 const TOOLS = [{ name: "query_records", inputSchema: { type: "object" } }];
@@ -297,7 +297,7 @@ test("removed access is said in Claude, and nothing opens by itself", async (t) 
 });
 
 test("as Claude starts it: a program that speaks lines of JSON and ends with its input", async (t) => {
-  const child = spawn(process.execPath, [fileURLToPath(new URL("dataconnect.mjs", import.meta.url)), "http://127.0.0.1:9/mcp", "1.2.3", KEY], {
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../../claude-extension/dataconnect.mjs", import.meta.url)), "http://127.0.0.1:9/mcp", "1.2.3", KEY], {
     env: { ...process.env, HOME: scratch(t), USERPROFILE: scratch(t) },
     stdio: ["pipe", "pipe", "inherit"],
   });
@@ -496,7 +496,7 @@ function launch(t, server, folder, file) {
     }),
   };
 }
-const PROGRAM = fileURLToPath(new URL("dataconnect.mjs", import.meta.url));
+const PROGRAM = fileURLToPath(new URL("../../claude-extension/dataconnect.mjs", import.meta.url));
 
 test("Claude closes during a renewal: the program keeps the new key before it ends", async (t) => {
   let renewing;
@@ -519,7 +519,7 @@ test("the program also runs when it is started through a link to its folder, or 
   const elsewhere = scratch(t);
   symlinkSync(path.dirname(PROGRAM), path.join(elsewhere, "link"));
   const loader = path.join(elsewhere, "loader.mjs");
-  writeFileSync(loader, `await import(${JSON.stringify(new URL("dataconnect.mjs", import.meta.url).href)});`);
+  writeFileSync(loader, `await import(${JSON.stringify(new URL("../../claude-extension/dataconnect.mjs", import.meta.url).href)});`);
   for (const file of [path.join(elsewhere, "link", "dataconnect.mjs"), loader]) {
     const program = launch(t, server, folder, file);
     program.ask("tools/list", {});
