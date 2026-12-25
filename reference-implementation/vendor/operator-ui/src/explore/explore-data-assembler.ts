@@ -61,6 +61,7 @@ import type {
   RecordsWindowMeta,
   SearchRecallMeta,
   SearchResultPage,
+  SearchScope,
   StreamMetadata,
 } from "../lib/rs-client.ts";
 import {
@@ -1998,6 +1999,7 @@ async function loadMostRecentSingleStream(
   summary: RefConnectorIdentitySummary,
   streamName: string,
   cursor: string | null,
+  scope: SearchScope,
   timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>,
   manifestFieldNames: ReadonlyMap<string, readonly string[]>,
   declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>,
@@ -2010,13 +2012,14 @@ async function loadMostRecentSingleStream(
     // order=recent: genuine emitted_at DESC ordering within the lexical candidate
     // window. This is what makes keyword_pageable with ordering=time honest (F2 fix).
     order: "recent",
+    scope,
     streams: [streamName],
     ...(cursor ? { cursor } : {}),
   });
   // Post-filter to the exact stream (the server streams param narrows scope but
   // may return results from aliased stream names on older RS builds).
-  // The same connection rule the other search paths apply: the search cannot be limited to one connection, so a hit that
-  // names another connection is dropped, and one that names none is matched by its service alone and says so.
+  // The same connection rule the other search paths apply: a hit that names another connection is dropped, and one that
+  // names none is matched by its service alone and says so.
   const hits = page.data.filter((h) => h.stream === streamName && keepHit(h));
   const metaKey = searchTimestampMetadataKey(summary.connector_id, streamName);
   const metadata = streamUiMetadataFromManifest(declaredFieldTypes.get(metaKey), manifestFieldNames.get(metaKey));
@@ -2097,6 +2100,10 @@ function lexicalRecallIsExhaustive(page: SearchResultPage): boolean {
   return false;
 }
 
+/** Shown instead of "Nothing matched" when the search can't prove that it looked at everything it was asked for. */
+const SEARCH_EMPTY_UNPROVEN_MESSAGE =
+  "Nothing found, but not everything here could be searched. Try again later.";
+
 interface LexicalProbe {
   hasMoreRecords: boolean;
   hits: SearchResultPage["data"];
@@ -2116,13 +2123,14 @@ async function probeLexical(
   query: string,
   searchSort: "relevance" | "recent",
   searchCursor: string | null,
+  scope: SearchScope,
   dataSource: DashboardDataSource
 ): Promise<LexicalProbe> {
   // Most-relevant: pass the user cursor for pagination. Most-recent: no user
   // cursor (this fetch only feeds stream-door detection; the display results
   // come from the single-stream loader or the multi-stream fallback).
   const cursorOpt = searchSort !== "recent" && searchCursor ? { cursor: searchCursor } : {};
-  const page = await dataSource.searchRecordsLexical(query, { limit: SEARCH_PAGE_LIMIT, ...cursorOpt });
+  const page = await dataSource.searchRecordsLexical(query, { limit: SEARCH_PAGE_LIMIT, scope, ...cursorOpt });
   const lexicalRecallExhaustive = lexicalRecallIsExhaustive(page);
   // Bounded-search truth: the lexical page reported more results than this
   // bounded window. When recall is not provably full-corpus, surface it so the
@@ -2208,10 +2216,6 @@ async function loadSearchFeed(
   exclude: { instanceIds: ReadonlySet<string>; streams: ReadonlySet<string> },
   dataSource: DashboardDataSource
 ): Promise<FeedLoadResult> {
-  // Selected-connection chips cannot be enforced at the request layer for
-  // search today (public `/v1/search` does not accept `connection_id`), so
-  // we narrow post-hoc by connector type. When a forward-compatible RS returns
-  // concrete connection identity on a hit, we tighten to per-connection.
   const allowedConnectors = new Set(filteredSummaries.map((s) => s.connector_id));
   const allowedConnectionIds = new Set<string>();
   for (const s of filteredSummaries) {
@@ -2221,6 +2225,14 @@ async function loadSearchFeed(
     }
   }
   const enforceConnectionFilter = selectedConnectionIds.size > 0;
+  // The server searches only inside this scope, so the ranking, the counts and the cursor belong to it. The checks of
+  // each hit below stay: a hit without a connection id is still matched by its service.
+  const scope: SearchScope = {
+    connections: enforceConnectionFilter ? [...new Set([...selectedConnectionIds, ...allowedConnectionIds])] : [],
+    excludeConnections: [...exclude.instanceIds],
+    excludeStreams: [...exclude.streams],
+    streams: [...filterStreams],
+  };
   const hybridAdvertised = await dataSource.isHybridRetrievalAdvertised();
 
   // ── Most-relevant mode (default): global top-N ranked results ──────────────
@@ -2249,7 +2261,7 @@ async function loadSearchFeed(
   if (hybridAdvertised && searchSort !== "recent") {
     // Hybrid is only available for Most-relevant (it has no sound deep pagination).
     try {
-      const page = await dataSource.searchRecordsHybrid(query, { limit: SEARCH_PAGE_LIMIT });
+      const page = await dataSource.searchRecordsHybrid(query, { limit: SEARCH_PAGE_LIMIT, scope });
       hits = page.data;
       hybridUsed = true;
       // Hybrid does not return a next_cursor by design — not a bug.
@@ -2265,7 +2277,7 @@ async function loadSearchFeed(
     }
   }
   if (!hybridUsed) {
-    const probe = await probeLexical(query, searchSort, searchCursor, dataSource);
+    const probe = await probeLexical(query, searchSort, searchCursor, scope, dataSource);
     ({ hasMoreRecords, hits, lexicalHasMore, lexicalNextCursor, lexicalRecallExhaustive } = probe);
     if (probe.warning) {
       warnings.push(probe.warning);
@@ -2288,6 +2300,19 @@ async function loadSearchFeed(
     });
   });
 
+  if (filtered.length === 0 && !searchCursor) {
+    // A search by meaning doesn't say whether it saw everything; the search by words does.
+    const complete = hybridUsed
+      ? await probeLexical(query, "relevance", null, scope, dataSource).then(
+          (probe) => probe.lexicalRecallExhaustive,
+          () => false
+        )
+      : lexicalRecallExhaustive;
+    if (!complete || hits.length > 0) {
+      warnings.push({ code: "search_empty_unproven", message: SEARCH_EMPTY_UNPROVEN_MESSAGE });
+    }
+  }
+
   // Detect single-entity case (all hits share same connection+stream) for the
   // per-source browse door and for Most-recent single-stream pagination.
   const streamDoor = detectSingleStreamDoor(filtered, filteredSummaries, streamDisplayLabels);
@@ -2309,6 +2334,7 @@ async function loadSearchFeed(
             summary,
             streamDoor.stream,
             searchCursor,
+            scope,
             timestampMetadata,
             manifestFieldNames,
             declaredFieldTypes,
@@ -2370,6 +2396,7 @@ async function loadSearchFeed(
       // order=recent: genuine emitted_at DESC ordering so "Browse all matching records,
       // newest first" is not a lie. F2 fix for multi-stream Most-recent path.
       order: "recent",
+      scope,
       ...(searchCursor ? { cursor: searchCursor } : {}),
     });
     const fallbackFiltered = fallbackPage.data.filter((h) => {

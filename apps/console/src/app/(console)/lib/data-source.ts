@@ -66,6 +66,7 @@ import {
   queryRecords,
   type RecordsPage,
   type SearchResultPage,
+  type SearchScope,
   type StreamMetadata,
   type StreamRecord,
   type StreamSummary,
@@ -236,10 +237,13 @@ export interface DashboardDataSource {
     runs: RunSummary[];
     exact: { kind: "trace" | "grant" | "run"; id: string } | null;
   }>;
-  searchRecordsHybrid: (query: string, opts?: { streams?: string[]; limit?: number }) => Promise<SearchResultPage>;
+  searchRecordsHybrid: (
+    query: string,
+    opts?: { streams?: string[]; limit?: number; scope?: SearchScope }
+  ) => Promise<SearchResultPage>;
   searchRecordsLexical: (
     query: string,
-    opts?: { streams?: string[]; limit?: number; cursor?: string; order?: "relevance" | "recent" }
+    opts?: { streams?: string[]; limit?: number; cursor?: string; order?: "relevance" | "recent"; scope?: SearchScope }
   ) => Promise<SearchResultPage>;
   searchRecordsSemantic: (
     query: string,

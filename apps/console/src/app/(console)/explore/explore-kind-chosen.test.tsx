@@ -221,3 +221,13 @@ test("Best match keeps the ranking that Newest first replaces with local day ord
   assert.ok(recent.indexOf("Weak match") < recent.indexOf("Strong match"));
   assert.match(recent, /rr-x-day__label/);
 });
+
+test("an empty search says that not everything was searched when it can't prove that nothing matched", async () => {
+  const message = "Nothing found, but not everything here could be searched.";
+  const search = { feed: [], fromSearch: true, query: "coffee" } as unknown as Partial<DemoData>;
+  const proven = await render([], { ...search, warnings: [] });
+  assert.match(proven, /Nothing matched “coffee”/);
+  const unproven = await render([], { ...search, warnings: [{ code: "search_empty_unproven", message }] });
+  assert.doesNotMatch(unproven, /Nothing matched/);
+  assert.equal(unproven.split(message).length - 1, 1, "said once");
+});

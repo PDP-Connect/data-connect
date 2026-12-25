@@ -110,6 +110,7 @@ import {
 } from "../pairwise-rs-identity.ts";
 import { type MoneyFields, readGrantedMoneyFields, recordMoneyMetadata } from "../granted-money-fields.ts";
 import { validateReadQueryKeys } from "../read-query-params.ts";
+import { parseOwnerSearchScope, SEARCH_SCOPE_HEADER, streamInSearchScope } from "../owner-search-scope.ts";
 import { parseSearchHybridParams } from "../../operations/rs-search-hybrid/index.ts";
 import { parseSearchLexicalParams } from "../../operations/rs-search-lexical/index.ts";
 import { parseSearchSemanticParams } from "../../operations/rs-search-semantic/index.ts";
@@ -3050,9 +3051,14 @@ async function serveReferences(
 
 /** Whether the console, and no other caller, sent `header`. These headers are not part of the public API. */
 function consoleAsks(req: RouteRequest, header: string): boolean {
-  return req.tokenInfo.pdpp_token_kind === "owner" &&
-    req.tokenInfo.client_id === CONSOLE_OWNER_CLIENT_ID &&
-    req.headers[header] === "1";
+  return consoleHeader(req, header) === "1";
+}
+
+/** What the console sent in `header`, or null when it sent none or when another caller did. */
+function consoleHeader(req: RouteRequest, header: string): string | null {
+  const value = req.headers[header];
+  return req.tokenInfo.pdpp_token_kind === "owner" && req.tokenInfo.client_id === CONSOLE_OWNER_CLIENT_ID &&
+    typeof value === "string" ? value : null;
 }
 
 export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void {
@@ -3595,15 +3601,20 @@ export function mountRsRecordFieldWindow(app: AppLike, ctx: MountRsReadContext):
 // helper; this keeps the duplication to one place exactly as the inline
 // handlers expressed it (per-route literal objects).
 function buildSearchHelpers(req: RouteRequest, ctx: MountRsReadContext): Record<string, unknown> {
+  const header = consoleHeader(req, SEARCH_SCOPE_HEADER);
+  const scope = header === null ? null : parseOwnerSearchScope(header);
   return {
     // Synthetic owner read grant covering every stream of the manifest;
     // fields = undefined ⇒ "all fields authorized" per
     // buildSearchPlanForGrant semantics.
     buildOwnerReadGrantForManifest: (manifest: ManifestLike) => ({
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-      streams: (manifest?.streams || []).map((s) => ({ name: s.name })),
+      streams: (manifest?.streams || [])
+        .filter((s) => scope === null || streamInSearchScope(scope, String(s.name)))
+        .map((s) => ({ name: s.name })),
     }),
     getOwnerSubjectId: () => ctx.getOwnerTokenSubjectId(req),
+    ...(scope && { searchScope: scope }),
     // Client-mode resolver
     resolveGrantManifest: (info: TokenInfo) => ctx.resolveGrantManifest(info, ctx.opts),
     resolveOwnerManifestFromScope: (ownerScope: unknown) => ctx.resolveOwnerManifestFromScope(ownerScope, ctx.opts),

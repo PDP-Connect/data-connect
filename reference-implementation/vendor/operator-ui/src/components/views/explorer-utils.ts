@@ -245,6 +245,8 @@ export interface ExplorerWarning {
     | "time_range_cut"
     | "search_meta_warning"
     | "search_page_limited"
+    // Nothing was found, and the search can't prove that it looked at everything it was asked for.
+    | "search_empty_unproven"
     | "search_cursor_unavailable"
     // Explore restarted from the top because the server refused the page position (the console's restart redirect).
     | "explore_restarted";

@@ -2208,8 +2208,8 @@ function FeedDays({
     loadedCount: number;
     explorePath: string;
     rememberedViewScope?: string;
-    /** Set when the date window could not be read to its end: an empty list then says so, never "no records". */
-    windowCutMessage: string | null;
+    /** Set when the date window or the search did not cover everything: an empty list then says so, never "no records". */
+    emptyMessage: string | null;
     exploreState: {
       query: string;
       connectionIds: readonly string[];
@@ -2271,7 +2271,7 @@ function FeedDays({
     return (
       <div className="rr-x-empty">
         <p className="rr-x-empty__line">
-          {zeroResultsProps?.windowCutMessage ?? (searched ? `Nothing matched “${searched}”.` : EXPLORE_EMPTY_MESSAGE)}
+          {zeroResultsProps?.emptyMessage ?? (searched ? `Nothing matched “${searched}”.` : EXPLORE_EMPTY_MESSAGE)}
         </p>
         {emptyAction}
       </div>
@@ -2636,7 +2636,7 @@ function FeedBody({
             until: data.until,
           },
           loadedCount: data.feed.length,
-          windowCutMessage,
+          emptyMessage: windowCutMessage ?? data.warnings.find((warning) => warning.code === "search_empty_unproven")?.message ?? null,
         }}
       />
 

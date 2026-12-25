@@ -66,6 +66,7 @@ import {
   resolveDisplayNamesForBindings,
   resolveFanInBindings,
 } from "./connection-identity.ts";
+import { bindingsInSearchScope, type OwnerSearchScope } from "./owner-search-scope.ts";
 import { mapWithConcurrency } from "./concurrency.ts";
 import { withConnectorInstanceWrite, type WriteOptions } from "./connector-instance-write-coordinator.ts";
 import {
@@ -215,6 +216,8 @@ interface SemanticResolvedGrant {
 interface SemanticRunArgs {
   buildOwnerReadGrantForManifest: (manifest: SearchSemanticManifest) => SemanticGrant;
   getOwnerSubjectId?: () => string | null;
+  /** Set when the owner searches a part of their data; see owner-search-scope.ts. */
+  searchScope?: OwnerSearchScope | undefined;
   opts: SemanticRunOptions;
   req: { query: Record<string, unknown> };
   resolveGrantManifest: (tokenInfo: SemanticRequestTokenInfo) => Promise<SemanticResolvedGrant>;
@@ -5214,6 +5217,7 @@ export async function runSemanticSearch({
   resolveOwnerScopeForConnector,
   resolveOwnerManifestFromScope,
   buildOwnerReadGrantForManifest,
+  searchScope,
   resolveGrantManifest,
   getOwnerSubjectId,
 }: SemanticRunArgs): Promise<{ disclosureData: unknown; envelope: Record<string, unknown> }> {
@@ -5301,10 +5305,21 @@ export async function runSemanticSearch({
       hydrateSemanticSearchResult({ hit: hit as SearchSemanticSnapshotResult & { topField: string } }),
     listOwnerVisibleBindings: async () => {
       const connectorIds = await resolveOwnerVisibleConnectorIds();
-      const bindings = await listReadableOwnerBindingsForConnectors({
+      const readable = await listReadableOwnerBindingsForConnectors({
         connectorIds,
         ownerSubjectId,
       });
+      const bindings =
+        searchScope && ownerSubjectId
+          ? bindingsInSearchScope(
+              searchScope,
+              readable,
+              await resolveCanonicalConnectorInstanceIdsForBindings({
+                connectorInstanceIds: readable.map((binding) => binding.connectorInstanceId),
+                ownerSubjectId,
+              })
+            )
+          : readable;
       scopeKeys = await listSearchableScopeKeys(bindings.map((binding) => binding.connectorInstanceId));
       return bindings;
     },
