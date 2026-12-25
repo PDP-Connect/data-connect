@@ -18,6 +18,7 @@ import {
   makeStubBackend,
   semanticIndexBackfillForManifest as semanticIndexBackfillForManifestUntyped,
 } from "../server/search-semantic.ts";
+import { askFullIndexCheck } from "./helpers/ask-full-index-check.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 async function withCoordinatorEnvironment<T>(
@@ -449,13 +450,19 @@ test("physical semantic verification yields between pages and shutdown abort ret
       "this regression requires the physical sqlite-vec inventory path"
     );
 
+    // The full check walks the physical inventory once, in its removal step, after the inventory is made.
     let physicalPages = 0;
+    let inventoryMade = false;
     const observedTimer = deferred<number>();
     __setSemanticRepairPhaseHookForTest((phase) => {
-      if (phase === "after-physical-verification-page") physicalPages += 1;
+      if (phase === "before-prune-page" && inventoryMade) physicalPages += 1;
     });
+    const fullCheck = () =>
+      askFullIndexCheck({ connectorId: "semantic-fence", connectorInstanceId: instanceId, stream: "first" });
+    await fullCheck();
     __setSemanticVecInventoryFaultHookForTest((phase) => {
       if (phase === "before-insert") {
+        inventoryMade = true;
         // Scheduled before physical verification's first page, after the
         // unrelated sidecar scan, so that scan's yields cannot pass this test.
         timer = setTimeout(() => observedTimer.resolve(physicalPages), 0);
@@ -467,12 +474,16 @@ test("physical semantic verification yields between pages and shutdown abort ret
       pagesWhenTimerFired > 0 && pagesWhenTimerFired < 3,
       `timer must run before all three physical pages finish; observed ${pagesWhenTimerFired}`
     );
-    assert.ok(physicalPages >= 6, "both complete physical proofs must still inspect every page");
+    assert.ok(physicalPages >= 3, "the full check must still inspect every page");
 
     const controller = new AbortController();
     physicalPages = 0;
+    inventoryMade = false;
+    await fullCheck();
     __setSemanticVecInventoryFaultHookForTest((phase) => {
-      if (phase === "before-insert") timer = setTimeout(() => controller.abort(), 0);
+      if (phase !== "before-insert") return;
+      inventoryMade = true;
+      timer = setTimeout(() => controller.abort(), 0);
     });
     const result = await runSearchIndexDirtyReconcileRound({
       maxDurationMs: 60_000,
