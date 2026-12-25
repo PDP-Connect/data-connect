@@ -62,6 +62,7 @@ import {
   reconcileDirtyConnectorSummaryEvidence,
 } from "../server/connector-summary-read-model.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
+import { collectionScopeOnly } from "../server/local-collection-scope.ts";
 import { getSyncState } from "../server/records.ts";
 import {
   createFileLocalConnectorSourceStore,
@@ -4973,13 +4974,12 @@ export function createController(opts: ControllerOptions = {}): Controller {
     if (options.resetState && !options.fullRefresh) {
       throw new ControllerError("Reset state requires a full-refresh run.", "invalid_reset_run");
     }
+    const stored = (await getSyncState({
+      connector_id: admittedConnectorId,
+      connector_instance_id: connectorInstanceId,
+    })) as { state?: unknown } | null;
     const { state, collectionMode } = deriveCollectionState(
-      options.resetState
-        ? null
-        : ((await getSyncState({
-            connector_id: admittedConnectorId,
-            connector_instance_id: connectorInstanceId,
-          })) as { state?: unknown } | null),
+      options.resetState ? { state: collectionScopeOnly(stored?.state) } : stored,
       options.fullRefresh === true || options.manualImport === true
     );
     const ownerToken = options.ownerToken || (await issueRuntimeOwnerToken(runOwnerSubjectId));

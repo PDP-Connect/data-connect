@@ -1,6 +1,6 @@
 # Durable record rejections
 
-The reference server retains a hosted-ingest input when it rejects that input as a permanent per-record error. The receipt lets a connector run advance its cursor without making the rejected source item irrecoverable.
+The reference server retains a hosted-ingest input when it rejects that input as a permanent per-record error. The receipt lets a connector run advance its cursor without making the rejected source item irrecoverable, as long as there is room for receipts (see "Storage and limits").
 
 This behavior applies only to ordinary hosted connector ingest. Device exporters keep their existing retry and checkpoint rules.
 
@@ -38,7 +38,7 @@ A successful hosted ingest response reports every non-empty NDJSON input as acce
 
 A conflict counts as accepted, because the record is stored and sending it again never helps. It does not hold back the connector's saved position. `records_conflicted` counts these lines, and the run's `run.batch_ingested` event shows the count to the owner. A connector that sees conflicts declares the stream `append_only` although its records change: it must declare `mutable_state`. A paired device gets the same count as `conflicting_record_count` in its batch reply.
 
-The runtime requires a complete, balanced response before it stages later state. A new runtime fails closed when an older server returns only counts. An older runtime can ignore the additive fields, but a new server still stores each rejection before it acknowledges the request.
+The runtime requires a complete, balanced response before it stages later state. A new runtime fails closed when an older server returns only counts. An older runtime can ignore the additive fields, but a new server still stores each rejection for which it has room before it acknowledges the request.
 
 ## Owner inspection
 
@@ -57,7 +57,11 @@ There are no retry, edit, resolve, or discard routes in this change.
 
 Rejected payloads use the configured SQLite or PostgreSQL storage backend. They stay inside the same owner boundary as records.
 
-The default pending-payload quota is 10 MiB per owner. Set `PDPP_RECORD_REJECTION_OWNER_QUOTA_BYTES` to a non-negative integer byte count to change the deployment quota. `0` disables new rejection storage and therefore makes affected hosted ingest fail closed. A malformed value is rejected instead of being rounded or silently replaced.
+The server keeps up to 250 receipts per connection, and up to 1,000 receipts and 10 MiB of payload per owner. Set `PDPP_RECORD_REJECTION_CONNECTION_QUOTA_COUNT`, `PDPP_RECORD_REJECTION_OWNER_QUOTA_COUNT` and `PDPP_RECORD_REJECTION_OWNER_QUOTA_BYTES` to non-negative integers to change these limits. `0` keeps no new rejection. A malformed value is rejected instead of being rounded or silently replaced.
+
+When there is no room, the server still refuses the line in the same way, but does not keep it: its `receipt_id` opens nothing. The sync goes on, and its count of refused records includes the line. A refusal is final, so sending the line again never helps, and only deleting a connection makes room. An error at this point would therefore stop every later sync of the owner that meets one refused line.
+
+A record with a whole number that JavaScript cannot keep (`whole_number_not_exact`) comes back on every full sync with a new `emitted_at`. The same stream, key and data give the same receipt.
 
 One retained line cannot exceed the hosted request ceiling. The current ceiling is 50 MiB. The server measures UTF-8 bytes before it starts the quota transaction.
 

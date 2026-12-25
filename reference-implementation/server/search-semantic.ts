@@ -61,7 +61,7 @@ import {
 } from "../operations/rs-search-semantic/index.ts";
 import { resolveClientBindingConnectorId } from "../operations/search-binding-connector-id.ts";
 import {
-  listActiveOwnerBindingsForConnectors,
+  listReadableOwnerBindingsForConnectors,
   resolveCanonicalConnectorInstanceIdsForBindings,
   resolveDisplayNamesForBindings,
   resolveFanInBindings,
@@ -124,6 +124,7 @@ import type { CompiledFilter } from "./record-filters.ts";
 import { compileRequestFilters, passesGrantRecordConstraints, passesRequestFilters } from "./record-filters.ts";
 import { mapSearchFanout } from "./search-fanout.ts";
 import { meaningPages, type PageTurns, searchStarted } from "./search-priority.ts";
+import { searchRecordUrl } from "./search-record-url.ts";
 import { assertCurrentStorageGeneration, currentStorageGeneration } from "./storage-generation.ts";
 import {
   isStillSaved,
@@ -5218,17 +5219,14 @@ export async function runSemanticSearch({
         perConnectorPlans: args.perConnectorPlans as SemanticConnectorPlan[],
         subjectId: actor.subject_id,
       }),
-    formatRecordUrl: ({ stream, recordKey, connectorId, isOwner: ownerActor }) => {
-      const recordPath = `/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordKey)}`;
-      return ownerActor ? `${recordPath}?connector_id=${encodeURIComponent(connectorId)}` : recordPath;
-    },
+    formatRecordUrl: searchRecordUrl,
     getAdvertisement: () => advertisement,
     getCurrentBackendIdentity: () => hashBackendIdentity(backend),
     hydrateResult: ({ hit }) =>
       hydrateSemanticSearchResult({ hit: hit as SearchSemanticSnapshotResult & { topField: string } }),
     listOwnerVisibleBindings: async () => {
       const connectorIds = await resolveOwnerVisibleConnectorIds();
-      const bindings = await listActiveOwnerBindingsForConnectors({
+      const bindings = await listReadableOwnerBindingsForConnectors({
         connectorIds,
         ownerSubjectId,
       });

@@ -13,7 +13,7 @@ import {
 import { assertRemoteControlSupported } from "../connector-instance-placement.ts";
 
 // Type definitions
-interface ConnectorInstance {
+export interface ConnectorInstance {
   // Present only on rows returned by `listOwnerVisibleIdentityPage` (Explore's
   // facet listing), which preloads the owner's `connector_instance_groups` map
   // and resolves each row through `resolveCanonicalConnectorInstanceId`.
@@ -484,6 +484,14 @@ export const RETIRED_SETUP_SHELL_BINDING_KINDS = new Set([
 ]);
 
 /**
+ * The statuses whose saved records can be read. Pausing or disconnecting a
+ * source stops new syncs and nothing else: the records already saved stay
+ * readable by the owner, and by every app whose access still stands, through
+ * list, search, open and changes alike. A draft has no records yet.
+ */
+export const READABLE_CONNECTION_STATUSES: readonly string[] = ["active", "paused", "revoked"];
+
+/**
  * True when `instance` is owner-visible under the SAME rule the identity-page
  * SQL enforces: a `revoked` row whose source-binding kind is a retired setup
  * shell (browser-enrollment shell, static-secret draft, manual-upload draft)
@@ -494,7 +502,7 @@ export const RETIRED_SETUP_SHELL_BINDING_KINDS = new Set([
  */
 export function isOwnerVisibleConnectorInstance(instance: {
   readonly status: string;
-  readonly sourceBinding: unknown;
+  readonly sourceBinding?: unknown;
 }): boolean {
   if (instance.status !== "revoked") {
     return true;
@@ -506,6 +514,12 @@ export function isOwnerVisibleConnectorInstance(instance: {
       : undefined;
   return typeof kind !== "string" || !RETIRED_SETUP_SHELL_BINDING_KINDS.has(kind);
 }
+
+/** Whether the owner can read this connection's saved records; an abandoned setup is no account. */
+export function isReadableConnection(instance: { readonly status: string; readonly sourceBinding?: unknown }): boolean {
+  return READABLE_CONNECTION_STATUSES.includes(instance.status) && isOwnerVisibleConnectorInstance(instance);
+}
+
 // `browser_collector` is a peer of `local_device` on the connector-instance
 // source-binding axis: a binding collected by a local collector driving a
 // browser session for a browser-bound connector. See
@@ -1054,7 +1068,7 @@ function resolveByExplicitInstanceId(
     ownerSubjectId: string;
     connectorId: string | null;
     connectorInstanceId: string;
-    allowStatuses: string[];
+    allowStatuses: readonly string[];
     allowDefaultAccount: boolean;
   }
 ): ConnectorInstanceNamespace | typeof FALL_THROUGH_TO_CONNECTOR_ID {
@@ -1185,9 +1199,9 @@ export async function resolveOwnerConnectorInstanceNamespace({
   // Statuses admissible when an instance is addressed explicitly by
   // connector_instance_id. Defaults to active-only. ONLY the owner-session
   // capture path and the owner-authenticated first-ingest path pass
-  // `['active', 'draft']` to reach a static-secret draft. No grant-scoped,
-  // client, MCP, or owner-agent READ path passes a non-default value, so a
-  // draft is never resolvable as a read target. See
+  // `['active', 'draft']` to reach a static-secret draft. Owner reads pass
+  // READABLE_CONNECTION_STATUSES, which has no draft, so a draft is never
+  // resolvable as a read target. See
   // add-static-secret-owner-session-connect-path design Decision 3.
   allowStatuses = ["active"],
   displayName = null,
@@ -1198,7 +1212,7 @@ export async function resolveOwnerConnectorInstanceNamespace({
   connectorInstanceId?: string | null;
   connectorInstanceStore: ConnectorInstanceStoreLike;
   allowDefaultAccount?: boolean;
-  allowStatuses?: string[];
+  allowStatuses?: readonly string[];
   displayName?: string | null;
   now?: string;
 }): Promise<ConnectorInstanceNamespace> {
