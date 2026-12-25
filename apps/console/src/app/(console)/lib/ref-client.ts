@@ -2559,6 +2559,7 @@ export interface DeploymentDiagnostics {
         last_observed_at: string;
         last_progress_at: string | null;
         mode: "lexical_only" | "semantic";
+        reason?: "intel_mac_unsupported";
         ready_at: string | null;
         started_at: string | null;
         status: "not_started" | "downloading" | "ready" | "failed";

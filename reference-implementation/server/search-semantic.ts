@@ -272,6 +272,7 @@ export interface SemanticEmbeddingWarmStatus {
   readonly last_observed_at: string;
   readonly last_progress_at: string | null;
   readonly mode: "lexical_only" | "semantic";
+  readonly reason?: "intel_mac_unsupported";
   readonly ready_at: string | null;
   readonly started_at: string | null;
   readonly status: SemanticEmbeddingPreparationState;
@@ -1038,8 +1039,14 @@ function semanticInputIdentity(frozenBackendIdentity: string, normalizedInput: s
  */
 export function makeLocalTransformerBackend(
   config: SemanticEmbeddingConfig = resolveLocalEmbeddingProfile(),
-  { executorOptions = {} }: { executorOptions?: Record<string, unknown> } = {}
+  {
+    executorOptions = {},
+    platform = process.platform,
+    arch = process.arch,
+  }: { executorOptions?: Record<string, unknown>; platform?: NodeJS.Platform; arch?: string } = {}
 ): SemanticEmbeddingBackend {
+  // ONNX Runtime has no native binary for Intel Macs; a cached model cannot make it run.
+  const intelMacUnsupported = platform === "darwin" && arch === "x64";
   let lastLoadError: unknown = null;
   const executor = new LocalTransformerExecutor(executorOptions);
   // Threads are sized to the ACTUAL effective semantic-work admission
@@ -1059,10 +1066,11 @@ export function makeLocalTransformerBackend(
     failed_at: null,
     last_observed_at: new Date().toISOString(),
     last_progress_at: null,
-    mode: initialCachePresent || config.downloadAllowed ? "semantic" : "lexical_only",
-    ready_at: initialCachePresent || !config.downloadAllowed ? new Date().toISOString() : null,
+    mode: !intelMacUnsupported && (initialCachePresent || config.downloadAllowed) ? "semantic" : "lexical_only",
+    ...(intelMacUnsupported ? { reason: "intel_mac_unsupported" as const } : {}),
+    ready_at: intelMacUnsupported || initialCachePresent || !config.downloadAllowed ? new Date().toISOString() : null,
     started_at: null,
-    status: initialCachePresent || !config.downloadAllowed ? "ready" : "not_started",
+    status: intelMacUnsupported || initialCachePresent || !config.downloadAllowed ? "ready" : "not_started",
   };
   let preparationPromise: Promise<void> | null = null;
 
@@ -1088,6 +1096,9 @@ export function makeLocalTransformerBackend(
   }
 
   async function embed(text: string): Promise<SemanticVector> {
+    if (intelMacUnsupported) {
+      throw new Error("intel_mac_unsupported");
+    }
     try {
       return normalizeEmbeddingVector(
         await executor.embed(
@@ -1176,7 +1187,7 @@ export function makeLocalTransformerBackend(
 
   return {
     available: () => {
-      if (lastLoadError) {
+      if (intelMacUnsupported || lastLoadError) {
         return false;
       }
       return config.downloadAllowed || modelCachePresent(config);
@@ -1184,7 +1195,7 @@ export function makeLocalTransformerBackend(
     close: () => executor.close(),
     dimensions: () => config.dimensions,
     distanceMetric: () => config.distanceMetric,
-    downloadAllowed: () => config.downloadAllowed,
+    downloadAllowed: () => !intelMacUnsupported && config.downloadAllowed,
     dtype: () => config.dtype,
     embedDocument: embed,
     embedQuery: embed,
