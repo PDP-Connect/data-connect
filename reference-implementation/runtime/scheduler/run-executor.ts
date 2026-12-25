@@ -388,6 +388,9 @@ interface RunConnectorCall {
   withLaunchAuthority?: LaunchAuthority;
 }
 
+/** A run before its try reads the saved position: only a try that holds the source may read it. */
+type LaunchCall = Omit<RunConnectorCall, "collectionMode" | "state">;
+
 interface StartedRunInfo {
   runId: string;
   scenarioId: string;
@@ -1148,7 +1151,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
 
   // Per-attempt blob upload credential for runs this scheduler launches through
   // `runConnector` directly. Controller-routed runs mint their own.
-  function mintAttemptBlobUploadToken(schedule: ConnectorSchedule, call: RunConnectorCall, runId: string): string | null {
+  function mintAttemptBlobUploadToken(schedule: ConnectorSchedule, call: LaunchCall, runId: string): string | null {
     if (!blobUploadCredentialHooks) {
       return null;
     }
@@ -1183,16 +1186,16 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   }
 
   // The durable active-run lease + wall-clock watchdog for one attempt. Wraps the
-  // caller's RunConnectorCall so `onStarted` persists an active-run row and
+  // caller's LaunchCall so `onStarted` persists an active-run row and
   // `onProgress` feeds the watchdog; `clear()` (run in runSingleAttempt's finally)
   // awaits the pending upsert then deletes the row.
   async function createActiveRunAttemptLease(
     schedule: ConnectorSchedule,
-    call: RunConnectorCall,
+    call: LaunchCall,
     attempt: number,
     startedAt: string
   ): Promise<{
-    call: RunConnectorCall;
+    call: LaunchCall;
     reservation: "admitted" | "contended" | "store_error";
     watchdog: ReturnType<typeof createAttemptWatchdog>;
     clear: () => Promise<void>;
@@ -1221,7 +1224,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     const admitted = reservation === "admitted";
     const unregisterCancellationBox: { value: (() => void) | null } = { value: null };
 
-    const leasedCall: RunConnectorCall = {
+    const leasedCall: LaunchCall = {
       ...call,
       blobUploadToken: null,
       cancelSignal: watchdog.signal,
@@ -1337,7 +1340,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
 
   async function runSingleAttempt(
     schedule: ConnectorSchedule,
-    call: RunConnectorCall,
+    call: LaunchCall,
     attempt: number,
     { markKeyIfRefused, stillAdmitted }: Pick<RunAdmission, "markKeyIfRefused" | "stillAdmitted">
   ): Promise<AttemptOutcome> {
@@ -1348,8 +1351,8 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
 
     try {
       // Lease acquisition awaits the durable store, so the scheduler may have
-      // been stopped or the schedule disabled meanwhile. This is the last await
-      // before the connector starts; `finally` releases the lease on a drop.
+      // been stopped or the schedule disabled meanwhile; the same goes for the
+      // state read below. `finally` releases the lease on a drop.
       if (!(await stillAdmitted())) {
         return { kind: "dropped" };
       }
@@ -1365,6 +1368,14 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       if (lease.reservation === "contended") {
         return { kind: "dropped" };
       }
+      // Read for each try, and only now: while the run is reserved, a start date that moves back is refused, so no
+      // position it removes can be read here and saved again.
+      const state = savedCollectionState(
+        await getState(schedule.connectorId, schedule.connectorInstanceId ?? schedule.connectorId)
+      );
+      if (!(await stillAdmitted())) {
+        return { kind: "dropped" };
+      }
       if (admitLaunch) {
         // Start what is installed now, under the lifecycle lock; the path and
         // manifest captured when the schedule was built may be a replaced version.
@@ -1374,7 +1385,11 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         lease.call.withLaunchAuthority = admission.withLaunchAuthority(lease.call.cancelSignal ?? undefined);
       }
       lease.call.blobUploadToken = mintAttemptBlobUploadToken(schedule, lease.call, lease.call.runId!);
-      const result = await runConnectorImpl(lease.call);
+      const result = await runConnectorImpl({
+        ...lease.call,
+        collectionMode: state ? "incremental" : "full_refresh",
+        state,
+      });
       await markKeyIfRefused({ env: lease.call.staticSecretEnv ?? null, result });
       if (watchdog.timedOut()) {
         return { error: runTimedOutError(result, maxRunWallClockMs), kind: "give-up" };
@@ -1404,7 +1419,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     }
   }
 
-  function buildAttemptCall(schedule: ConnectorSchedule, call: RunConnectorCall, attempt: number): RunConnectorCall {
+  function buildAttemptCall(schedule: ConnectorSchedule, call: LaunchCall, attempt: number): LaunchCall {
     const attemptTriggerKind: RunTriggerKind = attempt === 1 ? (call.triggerKind ?? "scheduled") : "retry";
     const attemptPolicy = projectRunAutomationPolicy({
       refreshPolicy: getManifestRefreshPolicy(schedule.manifest),
@@ -1453,7 +1468,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   // failure of the attempt that did run.
   async function runWithRetries(
     schedule: ConnectorSchedule,
-    call: RunConnectorCall,
+    call: LaunchCall,
     admission: RunAdmission
   ): Promise<RunRecord | null> {
     const { maxRetries = 2 } = schedule;
@@ -1799,24 +1814,17 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     }
   }
 
-  // Phase 3 of launchRun: load prior state, derive collectionMode, and build the
-  // onInteraction wrapper that adds the run's identity. The wrapper closes over a
-  // mutable `currentRunId` box because the run id is set later, by runWithRetries'
-  // onStarted.
-  async function buildLaunchInteractionContext(
+  // Phase 3 of launchRun: build the onInteraction wrapper that adds the run's
+  // identity. The wrapper closes over a mutable `currentRunId` box because the run
+  // id is set later, by runWithRetries' onStarted.
+  function buildLaunchInteraction(
     schedule: ConnectorSchedule,
     currentRunIdBox: { value: string | null }
-  ): Promise<{
-    state: Record<string, unknown> | null;
-    collectionMode: "full_refresh" | "incremental";
-    wrappedInteraction: InteractionHandler;
-  }> {
+  ): InteractionHandler {
     const { connectorId, connectorInstanceId = connectorId, manifest } = schedule;
-    const state = savedCollectionState(await getState(connectorId, connectorInstanceId));
-    const collectionMode: "full_refresh" | "incremental" = state ? "incremental" : "full_refresh";
     const connectorDisplayName = displayNameForScheduledConnector(manifest, connectorId);
 
-    const wrappedInteraction: InteractionHandler = (interaction) =>
+    return (interaction) =>
       onInteraction(
         withSchedulerInteractionContext(interaction, {
           connectorDisplayName,
@@ -1825,8 +1833,6 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           runId: currentRunIdBox.value,
         })
       );
-
-    return { collectionMode, state, wrappedInteraction };
   }
 
   function launchRun(
@@ -1905,13 +1911,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     const staticSecretEnv = credentials.env;
 
     const currentRunIdBox: { value: string | null } = { value: null };
-    const { state, collectionMode, wrappedInteraction } = await buildLaunchInteractionContext(
-      schedule,
-      currentRunIdBox
-    );
-    if (!(await stillAdmitted())) {
-      return null;
-    }
+    const wrappedInteraction = buildLaunchInteraction(schedule, currentRunIdBox);
     // ── Restart-race guard: managed connector with no routing seam → DEFER ────
     //
     // A managed (browser-surface-leased) connector MUST run through
@@ -2004,7 +2004,6 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       ...(approvedEnvironmentBindings ? { approvedEnvironmentBindings } : {}),
       ...(approvedProxyConnectorIds ? { approvedProxyConnectorIds } : {}),
       automationMode: automationPolicy.automation_mode,
-      collectionMode,
       connectorId,
       connectorInstanceId,
       connectorPath,
@@ -2033,7 +2032,6 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       referenceBaseUrl,
       rsUrl,
       ...(savingResumeTry ? { savingResumeTry } : {}),
-      state,
       staticSecretEnv,
       triggerKind: automationPolicy.trigger_kind,
     }, { markKeyIfRefused: credentials.markKeyIfRefused, stillAdmitted, ticket });

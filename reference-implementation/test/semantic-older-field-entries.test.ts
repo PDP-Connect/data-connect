@@ -29,6 +29,7 @@ import {
   runSemanticSearch,
   semanticIndexBackfillForManifest,
 } from "../server/search-semantic.ts";
+import { askFullIndexCheck } from "./helpers/ask-full-index-check.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -179,6 +180,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
             .sort();
         },
         backend,
+        connector,
         embedded,
         embeddedQueries,
         /** Words and meaning together, as an app. */
@@ -471,6 +473,8 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
           },
         });
         await f.ingest("second", { content: "another message" });
+        // A full check has work left after its last page of records.
+        await askFullIndexCheck({ connectorId: f.connector, connectorInstanceId: f.instance, stream });
         const phases: string[] = [];
         let search: Promise<unknown> | undefined;
         __setSemanticRepairPhaseHookForTest(async (phase) => {
@@ -572,7 +576,7 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
           if (phase === "before-meta-publication") passes.push("words");
         });
         __setSemanticRepairPhaseHookForTest((phase) => {
-          if (phase === "before-progress-upsert") passes.push("meaning");
+          if (phase === "after-page-publish") passes.push("meaning");
         });
         await Promise.all([f.lexicalRebuild(), f.lexicalRebuild()]);
         await Promise.all([f.rebuild(), f.rebuild()]);

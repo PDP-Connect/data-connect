@@ -104,6 +104,16 @@ export function readStoredCollectionScope(state: Readonly<Record<string, unknown
 }
 
 /**
+ * What a reset leaves of a connection's state: the owner's declared boundary,
+ * and no sync position. The two `resetStateAndUpsertActiveRun` statements keep
+ * the same row, so the reset run starts under the date that stays stored.
+ */
+export function collectionScopeOnly(state: unknown): Record<string, unknown> {
+  const entry = isRecord(state) ? state[COLLECTION_SCOPE_STATE_KEY] : undefined;
+  return entry === undefined ? {} : { [COLLECTION_SCOPE_STATE_KEY]: entry };
+}
+
+/**
  * Rewrite a legacy `since` (a full-date, or a date-time with no offset) to the
  * RFC 3339 instant the runtime already reads it as, so every save leaves the
  * canonical form. The rendered bounds do not change. See

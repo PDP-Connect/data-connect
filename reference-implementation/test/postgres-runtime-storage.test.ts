@@ -493,7 +493,7 @@ if (POSTGRES_URL) {
         stream,
       });
 
-      const rows = await postgresLexicalSearch({
+      const { rows } = await postgresLexicalSearch({
         connectorId,
         connectorInstanceId,
         limit: 2,
@@ -1558,14 +1558,14 @@ if (POSTGRES_URL) {
         recordKey: "shared",
         stream,
       });
-      const lexicalHits = await postgresLexicalSearch({
+      const { rows: lexicalHits } = await postgresLexicalSearch({
         connectorId,
         q: "alpha",
         searchableFields: ["title", "body"],
         stream,
       });
-      assert.equal(lexicalHits[0].record_key, "a");
-      const accountALexicalHits = await postgresLexicalSearch({
+      assert.equal(lexicalHits[0]?.record_key, "a");
+      const { rows: accountALexicalHits } = await postgresLexicalSearch({
         connectorId,
         connectorInstanceId: accountA.connector_instance_id,
         q: "account",

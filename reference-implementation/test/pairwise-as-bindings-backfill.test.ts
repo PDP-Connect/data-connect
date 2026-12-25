@@ -326,6 +326,35 @@ test("connections of one connector share one read of its source, and the next an
   }
 });
 
+test("an owner token names paused and disconnected accounts, but no abandoned setup", async () => {
+  const { PairwiseAsIdentityContextSlot } = await import("../server/pairwise-as-context.ts");
+  initDb(":memory:");
+  try {
+    const context = new PairwiseAsIdentityContextSlot();
+    await context.initializeFromStorage("https://as.example");
+    const { sources: s } = sources({
+      context,
+      declaredSource: async () => ({ declarationVersion: "v1", sourceId: "source-a" }),
+      listOwnerInstances: async () => [
+        instance("active"),
+        { ...instance("paused"), status: "paused" },
+        { ...instance("disconnected"), sourceBinding: { kind: "account" }, status: "revoked" },
+        { ...instance("abandoned"), sourceBinding: { kind: "browser_enrollment_shell" }, status: "revoked" },
+        { ...instance("draft"), status: "draft" },
+      ],
+    });
+    const attached = await createPairwiseBindingProducer(s, {}).attach({
+      active: true,
+      pdpp_token_kind: "owner",
+      subject_id: "owner-a",
+    });
+    const bindings = attached.pdpp_instance_bindings as Array<{ rs_instance: string }>;
+    assert.deepEqual(bindings.map((binding) => binding.rs_instance).sort(), ["cin_active", "cin_disconnected", "cin_paused"]);
+  } finally {
+    closeDb();
+  }
+});
+
 test("the backfill is retried after each delay until a pass has no failures", async () => {
   const waited: number[] = [];
   const passes = [outcome(2), outcome(1), outcome(0)];

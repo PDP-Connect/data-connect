@@ -296,10 +296,16 @@ export interface SearchSemanticDependencies {
   }) => Promise<SearchSemanticSnapshot> | SearchSemanticSnapshot;
   /**
    * Format the public `record_url` for one search result. Hosts wire the
-   * concrete implementation: native -> `/v1/streams/<stream>/records/<id>`
-   * (with `?connector_id=` for owner mode).
+   * concrete implementation: native -> `searchRecordUrl`, which names the
+   * account of the hit (`connection_id`) and, for the owner, `connector_id`.
    */
-  formatRecordUrl: (args: { stream: string; recordKey: string; connectorId: string; isOwner: boolean }) => string;
+  formatRecordUrl: (args: {
+    stream: string;
+    recordKey: string;
+    connectorId: string;
+    connectorInstanceId?: string | null;
+    isOwner: boolean;
+  }) => string;
   /**
    * Capability advertisement; controls cross-stream and score-emission gates.
    */
@@ -762,6 +768,7 @@ async function buildResultItem(
     record_key: hit.recordKey,
     record_url: formatRecordUrl({
       connectorId: hit.connectorId,
+      connectorInstanceId: hit.connectorInstanceId ?? null,
       isOwner,
       recordKey: hit.recordKey,
       stream: hit.stream,

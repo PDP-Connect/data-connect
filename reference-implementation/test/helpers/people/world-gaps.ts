@@ -69,7 +69,7 @@ export const UNSEEDED_TABLES: Readonly<Record<string, string>> = {
 	retained_size_record_family: "written by the retained-size read model for record families the world's streams do not declare",
 	retained_size_top_rows: "written by the retained-size read model (retained-size-read-model.ts) when a person opens the size breakdown",
 	scheduler_last_run_times: SCHEDULER,
-	semantic_search_backfill_progress: "written by the PostgreSQL semantic index backfill (postgres-search.ts); a SQLite run has no such table",
+	semantic_search_backfill_progress: "written while a full pass of the semantic index runs and deleted when it ends (search-semantic.ts); in the world no such pass runs",
 	source_webhook_run_receipts: "written by an inbound source webhook (scheduler-store.ts); the replay marks these cannot_drive (webhook_signature)",
 	stream_evidence_run_registry: "written when a run reports stream evidence (stream-evidence-run-registry-store.ts)",
 };

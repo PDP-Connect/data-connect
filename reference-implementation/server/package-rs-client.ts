@@ -1064,6 +1064,14 @@ function aggregateSchemaChildEnvelope(aggregate: SchemaAggregate, envelope: Sche
   }
 }
 
+function sourceUnavailableWarning({ member }: PackageChild, status: number): JsonRow {
+  return {
+    code: "source_unavailable",
+    message: `Source ${member.connection_id || member.source?.id || member.grant_id} returned ${status}`,
+    source: memberSourceTag(member),
+  };
+}
+
 function mergeSchemaEnvelopes(children: PackageChild[], results: PackageRsResponse[]): PackageRsResponse {
   // The canonical /v1/schema response shape is
   //   { data: { object: 'schema', connectors: [{ object:'connector',
@@ -1100,12 +1108,14 @@ function mergeSchemaEnvelopes(children: PackageChild[], results: PackageRsRespon
     streams: [],
   };
 
+  const warnings: JsonRow[] = [];
   results.forEach((r, i) => {
-    if (!r.ok) {
-      return;
-    }
     const child = children[i];
     if (!child) {
+      return;
+    }
+    if (!r.ok) {
+      warnings.push(sourceUnavailableWarning(child, r.status));
       return;
     }
     aggregateSchemaChildEnvelope(aggregate, normalizeSchemaChildEnvelope(child, r));
@@ -1130,6 +1140,7 @@ function mergeSchemaEnvelopes(children: PackageChild[], results: PackageRsRespon
       member_count: children.length,
       partial: results.some((r) => !r.ok),
     },
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
   return { ...ok, body: baseBody };
 }
@@ -1154,11 +1165,7 @@ function mergeListEnvelopes(children: PackageChild[], results: PackageRsResponse
       const packageMeta = isRecord(meta.package) ? meta.package : {};
       packageMeta.partial = true;
       meta.package = packageMeta;
-      warnings.push({
-        code: "source_unavailable",
-        message: `Source ${child.member.connection_id || child.member.source?.id || child.member.grant_id} returned ${r.status}`,
-        source: memberSourceTag(child.member),
-      });
+      warnings.push(sourceUnavailableWarning(child, r.status));
       return;
     }
     const body = responseBody(r);

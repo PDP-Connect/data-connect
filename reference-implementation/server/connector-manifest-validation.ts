@@ -1808,7 +1808,7 @@ function validateStreamSearchFields({
   // (`type: "string"` or the common nullable form `type: ["string", "null"]`);
   // nested paths, arrays, blobs, non-string scalars, and unknown fields are
   // rejected. Records whose field value is actually null are skipped at index
-  // time (see server/search-semantic.js::rebuildSemanticIndexForStream). See:
+  // time (see server/search-semantic.js::indexChangedSemanticRecords). See:
   //   openspec/changes/add-semantic-retrieval-experimental-extension/specs/semantic-retrieval/spec.md
   if (search?.semantic_fields !== undefined) {
     validateStreamSearchFieldSet({

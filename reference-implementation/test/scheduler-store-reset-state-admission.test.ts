@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { exec } from "../lib/db.ts";
+import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { referenceQueries } from "../server/queries/index.ts";
@@ -23,6 +24,7 @@ import { createPostgresSchedulerStore, createSqliteSchedulerStore } from "../ser
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { recordedLaunch } from "./helpers/recorded-launch.ts";
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
@@ -269,4 +271,72 @@ test("Postgres: an earlier or cleared start date starts the positions again", {
       }
     }
   );
+});
+
+test("an earlier start date saved between two tries of one sync brings the older records", async (t) => {
+  closeDb();
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-date-between-tries-"));
+  t.after(() => {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  });
+  initDb(join(dir, "pdpp.sqlite"));
+  getDb().prepare("INSERT INTO connectors(connector_id, manifest) VALUES ('github', '{}')").run();
+  const state = createSqliteConnectorStateStore();
+  const scope = { connectorId: "github", connectorInstanceId: "source-between-tries" };
+  const { collectFrom } = collectionScopeRoute(scope);
+  await collectFrom("2026-01-01T00:00:00Z");
+  await state.putState(scope, { issues: { cursor: "2026-12-20" } });
+
+  const startedFrom: unknown[] = [];
+  const launch = recordedLaunch({
+    admitRunConnection: null,
+    getState: async () => (await state.getState(scope)).state,
+    isManagedConnector: () => false,
+    maxRunWallClockMs: 0,
+    onInteraction: async () => ({ status: "cancelled" }),
+    onRunComplete: () => undefined,
+    persistLastRunTime: () => undefined,
+    recordAndNotify: (record) => record,
+    referenceBaseUrl: null,
+    registerRunCancellation: null,
+    resolveStaticSecretRunEnv: null,
+    retryBackoffForTest: async () => {
+      await collectFrom("2020-01-01T00:00:00Z");
+    },
+    rsUrl: "http://localhost.invalid",
+    // The first try meets a server that is briefly away. The second finds nothing new and ends where it started.
+    runConnectorImpl: async (call) => {
+      startedFrom.push(call.state?.issues ?? null);
+      await assert.rejects(async () => collectFrom("2019-01-01T00:00:00Z"), { code: "connection_run_active" });
+      if (startedFrom.length === 1) {
+        throw Object.assign(new Error("the server is briefly away"), { response_status: 503 });
+      }
+      return { state: call.state, status: "succeeded" } as never;
+    },
+    runManagedConnectorViaController: null,
+    runtime: { announcedBackoffClass: new Map(), announcedBlockedClass: new Map(), history: [], running: true },
+    schedulerStore: createSqliteSchedulerStore(),
+    setState: async (_connectorId, next) => {
+      await state.putState(scope, next as Record<string, unknown>);
+    },
+  });
+  const record = await launch(
+    {
+      ...scope,
+      connectorPath: "/nonexistent/connector.mjs",
+      intervalMs: 60_000,
+      manifest: { streams: [{ name: "issues" }] },
+      ownerSubjectId: "owner-1",
+      ownerToken: "owner-token",
+    },
+    false,
+    projectRunAutomationPolicy({ refreshPolicy: null, triggerKind: "scheduled" })
+  );
+
+  assert.equal(record.status, "succeeded");
+  assert.deepEqual(startedFrom, [{ cursor: "2026-12-20" }, null], "the second try reads from the new date");
+  const saved = (await state.getState(scope)).state;
+  assert.equal(saved.issues, undefined, "the old position is not saved back");
+  assert.match(JSON.stringify(saved.$collection_scope), /2020-01-01/);
 });

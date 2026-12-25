@@ -24,6 +24,7 @@ import { startHouseholdProviderFixture } from "../../../../e2e/household-provide
 import { getDb } from "../../../server/db.ts";
 import { buildAsApp } from "../../../server/index.ts";
 import { createOwnerPasswordVerifier } from "../../../server/owner-password-verifier.ts";
+import { forgetProviderKeys } from "../../../server/people-oidc.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../../../server/postgres-storage.ts";
 import { getOwnerSessionStore } from "../../../server/stores/owner-session-store.ts";
 import { createOwnerPasswordVerifierStore } from "../../../server/stores/owner-password-verifier-store.ts";
@@ -168,6 +169,8 @@ export async function withProviderWorld(
 				if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE" || tries === 5) throw error;
 			}
 		}
+		// The server keeps a provider's keys by its address. This provider is new, even on an address an earlier one had.
+		forgetProviderKeys();
 		fixture = await startHouseholdProviderFixture({ callbackUrl: `${origin}/owner/provider/callback` });
 		const service = fixture;
 		setDefaultCACertificates([...ca, await readFile(service.certificatePath, "utf8")]);

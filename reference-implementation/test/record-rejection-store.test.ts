@@ -12,6 +12,7 @@ import { promisify } from "node:util";
 import Database from "./helpers/sqlite-driver.ts";
 import { Pool } from "pg";
 import { writeTransaction } from "../lib/db.ts";
+import { WHOLE_NUMBER_NOT_EXACT } from "../lib/whole-number-digits.ts";
 import { scanDirectPrepareText } from "../scripts/check-direct-prepare-conformance.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
@@ -52,6 +53,26 @@ const SIMULATED_AUDIT_WRITE_FAILURE_RE = /simulated audit write failure/;
 const INJECTED_PAYLOAD_BACKFILL_FAILURE_RE = /injected payload backfill failure/;
 const ROLLBACK_CALLER_TRANSACTION_RE = /rollback caller transaction/;
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
+
+test("a record with a whole number that is too long is the same refusal whenever it was sent", () => {
+  const key = (n: string, emittedAt: string, reasonCode: string = WHOLE_NUMBER_NOT_EXACT, id = "a") =>
+    recordRejectionReplayKey({
+      connectorInstanceId: "cin_test",
+      ownerSubjectId: "owner_a",
+      payload: Buffer.from(`{"key":"${id}","data":{"n":${n}},"emitted_at":"${emittedAt}"}`),
+      reasonCode,
+      stream: "items",
+    });
+  const first = key("1234567890123456789", "2026-01-01T00:00:00Z");
+  assert.equal(key("1234567890123456789", "2026-01-02T00:00:00Z"), first);
+  // JavaScript reads both numbers as the same one.
+  assert.notEqual(key("1234567890123456788", "2026-01-01T00:00:00Z"), first);
+  assert.notEqual(key("1234567890123456789", "2026-01-01T00:00:00Z", WHOLE_NUMBER_NOT_EXACT, "b"), first);
+  assert.notEqual(
+    key("1", "2026-01-01T00:00:00Z", "invalid_record_identity"),
+    key("1", "2026-01-02T00:00:00Z", "invalid_record_identity")
+  );
+});
 
 test("record rejection replay generation and key have one shared golden authority", () => {
   assert.equal(RECORD_REJECTION_GENERATION, "record-rejection-v2");
@@ -237,7 +258,7 @@ async function insertFromSeparateSqliteProcess(
     initDb(${JSON.stringify(dbPath)});
     try {
       const receipt = insertOrReplaySqliteRecordRejection(${JSON.stringify(input)});
-      console.log(JSON.stringify({ ok: true, receiptId: receipt.receiptId }));
+      console.log(JSON.stringify({ ok: true, kept: !receipt.replayed }));
     } catch (error) {
       console.log(JSON.stringify({ ok: false, code: error?.code ?? "unknown" }));
     } finally {
@@ -253,7 +274,7 @@ async function insertFromSeparateSqliteProcess(
   ]);
   const resultLine = stdout.trim().split("\n").at(-1);
   assert.ok(resultLine);
-  return JSON.parse(resultLine) as { code?: string; ok: boolean; receiptId?: string };
+  return JSON.parse(resultLine) as { code?: string; kept?: boolean; ok: boolean };
 }
 
 test.afterEach(() => {
@@ -721,24 +742,21 @@ test("SQLite caller-owned rejection insert seam rolls back receipt quota and aud
   assertSqliteQuotaMatchesRows("owner_a");
 });
 
-test("SQLite record rejection store refuses quota exhaustion without acknowledging progress", () => {
+test("SQLite record rejection store answers a refused line that has no room, and does not keep it", () => {
   initDb();
   seedSqliteConnection();
-  assert.throws(
-    () =>
-      insertOrReplaySqliteRecordRejection({
-        connectorId: "test_connector",
-        connectorInstanceId: "cin_test",
-        inputIndex: 0,
-        ownerSubjectId: "owner_a",
-        quotaBytes: 1,
-        rawLine: "too-large",
-        reasonCode: "malformed_ndjson",
-        runId: "run_1",
-        stream: "items",
-      }),
-    (err) => err instanceof RecordRejectionStoreError && err.code === "record_rejection_quota_exceeded"
-  );
+  const answer = insertOrReplaySqliteRecordRejection({
+    connectorId: "test_connector",
+    connectorInstanceId: "cin_test",
+    inputIndex: 0,
+    ownerSubjectId: "owner_a",
+    quotaBytes: 1,
+    rawLine: "too-large",
+    reasonCode: "malformed_ndjson",
+    runId: "run_1",
+    stream: "items",
+  });
+  assert.partialDeepStrictEqual(answer, { code: "malformed_ndjson", inputIndex: 0, replayed: true });
   const count = getDb().prepare("SELECT COUNT(*) AS count FROM record_rejections").get<{ count: number }>();
   assert.equal(count?.count, 0);
   assertSqliteQuotaMatchesRows("owner_a");
@@ -844,10 +862,8 @@ test("SQLite record rejection store enforces owner and connection receipt-count 
   };
   await store.insertOrReplay({ ...input, inputIndex: 0, rawLine: "connection-one" });
   await store.insertOrReplay({ ...input, inputIndex: 1, rawLine: "connection-two" });
-  await assert.rejects(
-    store.insertOrReplay({ ...input, inputIndex: 2, rawLine: "connection-three" }),
-    (error) => error instanceof RecordRejectionStoreError && error.code === "record_rejection_connection_quota_exceeded"
-  );
+  // Over a limit, a line is still refused, but not kept (`replayed`: nothing new is stored).
+  assert.equal((await store.insertOrReplay({ ...input, inputIndex: 2, rawLine: "connection-three" })).replayed, true);
   await store.insertOrReplay({
     ...input,
     connectorInstanceId: "cin_b",
@@ -855,16 +871,14 @@ test("SQLite record rejection store enforces owner and connection receipt-count 
     rawLine: "owner-third",
     runId: "run_b",
   });
-  await assert.rejects(
-    store.insertOrReplay({
-      ...input,
-      connectorInstanceId: "cin_b",
-      inputIndex: 1,
-      rawLine: "owner-fourth",
-      runId: "run_b",
-    }),
-    (error) => error instanceof RecordRejectionStoreError && error.code === "record_rejection_quota_exceeded"
-  );
+  const ownerFourth = await store.insertOrReplay({
+    ...input,
+    connectorInstanceId: "cin_b",
+    inputIndex: 1,
+    rawLine: "owner-fourth",
+    runId: "run_b",
+  });
+  assert.equal(ownerFourth.replayed, true);
   await store.insertOrReplay({
     connectorId: "test_connector",
     connectorInstanceId: "cin_c",
@@ -877,6 +891,7 @@ test("SQLite record rejection store enforces owner and connection receipt-count 
     runId: "run_c",
     stream: "items",
   });
+  assert.equal(getDb().prepare("SELECT COUNT(*) AS count FROM record_rejections").get<{ count: number }>()?.count, 4);
   assertSqliteQuotaMatchesRows("owner_a");
   assertSqliteQuotaMatchesRows("owner_b");
 });
@@ -1065,11 +1080,11 @@ test("SQLite BEGIN IMMEDIATE keeps concurrent owner quota admission drift-free a
       insertFromSeparateSqliteProcess(dbPath, { ...base, rawLine: "aaaa" }),
       insertFromSeparateSqliteProcess(dbPath, { ...base, rawLine: "bbbb" }),
     ]);
-    assert.equal(outcomes.filter((outcome) => outcome.ok).length, 1);
     assert.deepEqual(
-      outcomes.filter((outcome) => !outcome.ok).map((outcome) => outcome.code),
-      ["record_rejection_quota_exceeded"]
+      outcomes.map((outcome) => outcome.ok),
+      [true, true]
     );
+    assert.equal(outcomes.filter((outcome) => outcome.kept).length, 1, "there is room for one");
     initDb(dbPath);
     assertSqliteQuotaMatchesRows("owner_a");
     assert.equal(
@@ -1429,12 +1444,9 @@ test("SQLite record rejection migration rolls back injected text-to-BLOB failure
   }
 });
 
-test("Postgres record rejection store contract", {
-  skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL not set",
-}, async () => {
-  assert.ok(POSTGRES_URL);
-  await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
-  const admin = new Pool({ connectionString: POSTGRES_URL });
+async function openEmptyPostgres(databaseUrl: string): Promise<void> {
+  await initPostgresStorage({ backend: "postgres", databaseUrl });
+  const admin = new Pool({ connectionString: databaseUrl });
   try {
     await admin.query(
       `TRUNCATE
@@ -1447,6 +1459,79 @@ test("Postgres record rejection store contract", {
   } finally {
     await admin.end();
   }
+}
+
+/** One source's long numbers fill the owner's room. An ordinary refused line then stops no source of the owner. */
+async function assertFullStoreStopsNoSource(countReceipts: () => Promise<number>): Promise<void> {
+  const store = createRecordRejectionStore();
+  const base = {
+    connectorId: "test_connector",
+    connectorInstanceId: "cin_test",
+    maxConnectionReceipts: 3,
+    maxOwnerReceipts: 3,
+    ownerSubjectId: "owner_a",
+    runId: "run_1",
+    stream: "items",
+  };
+  for (const id of [0, 1, 2, 3]) {
+    // biome-ignore lint/performance/noAwaitInLoops: the order decides which one finds no room.
+    const receipt = await store.insertOrReplay({
+      ...base,
+      inputIndex: id,
+      rawLine: `{"key":"${id}","data":{"n":1234567890123456789}}`,
+      reasonCode: WHOLE_NUMBER_NOT_EXACT,
+    });
+    assert.equal(receipt.replayed, id === 3);
+  }
+  for (const [connectorInstanceId, runId] of [
+    ["cin_test", "run_1"],
+    ["cin_b", "run_b"],
+  ] as const) {
+    const answer = await store.insertOrReplay({
+      ...base,
+      connectorInstanceId,
+      inputIndex: 9,
+      rawLine: "{broken",
+      reasonCode: "malformed_ndjson",
+      runId,
+    });
+    assert.partialDeepStrictEqual(answer, { code: "malformed_ndjson", inputIndex: 9, replayed: true });
+  }
+  assert.equal(await countReceipts(), 3);
+}
+
+test("SQLite: a store that long numbers filled stops no source of the owner", async () => {
+  initDb();
+  seedSqliteConnection();
+  seedSqliteConnection({ connectorInstanceId: "cin_b", runId: "run_b" });
+  await assertFullStoreStopsNoSource(
+    async () => getDb().prepare("SELECT COUNT(*) AS count FROM record_rejections").get<{ count: number }>()?.count ?? 0
+  );
+  assertSqliteQuotaMatchesRows("owner_a");
+});
+
+test("Postgres: a store that long numbers filled stops no source of the owner", {
+  skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL not set",
+}, async () => {
+  assert.ok(POSTGRES_URL);
+  await openEmptyPostgres(POSTGRES_URL);
+  try {
+    await seedPostgresConnection();
+    await seedPostgresConnection({ connectorInstanceId: "cin_b", runId: "run_b" });
+    await assertFullStoreStopsNoSource(async () =>
+      Number((await postgresQuery<{ count: string }>("SELECT COUNT(*) AS count FROM record_rejections")).rows[0]?.count)
+    );
+    await assertPostgresQuotaMatchesRows("owner_a");
+  } finally {
+    await closePostgresStorage();
+  }
+});
+
+test("Postgres record rejection store contract", {
+  skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL not set",
+}, async () => {
+  assert.ok(POSTGRES_URL);
+  await openEmptyPostgres(POSTGRES_URL);
   try {
     await seedPostgresConnection({ status: "draft" });
     const store = createRecordRejectionStore();
@@ -1674,16 +1759,14 @@ test("Postgres record rejection store contract", {
       runId: "run_c",
       status: "draft",
     });
-    await assert.rejects(
-      store.insertOrReplay({
-        ...input,
-        inputIndex: 41,
-        maxConnectionReceipts: 7,
-        rawLine: "connection-count-overflow",
-      }),
-      (error) =>
-        error instanceof RecordRejectionStoreError && error.code === "record_rejection_connection_quota_exceeded"
-    );
+    // Refused without being kept: the seven receipts deleted below are the ones that were there before.
+    const connectionOverflow = await store.insertOrReplay({
+      ...input,
+      inputIndex: 41,
+      maxConnectionReceipts: 7,
+      rawLine: "connection-count-overflow",
+    });
+    assert.equal(connectionOverflow.replayed, true);
     await store.insertOrReplay({
       ...input,
       connectorInstanceId: "cin_b",
@@ -1692,17 +1775,15 @@ test("Postgres record rejection store contract", {
       rawLine: "owner-fill",
       runId: "run_b",
     });
-    await assert.rejects(
-      store.insertOrReplay({
-        ...input,
-        connectorInstanceId: "cin_b",
-        inputIndex: 1,
-        maxOwnerReceipts: 8,
-        rawLine: "owner-count-overflow",
-        runId: "run_b",
-      }),
-      (error) => error instanceof RecordRejectionStoreError && error.code === "record_rejection_quota_exceeded"
-    );
+    const ownerOverflow = await store.insertOrReplay({
+      ...input,
+      connectorInstanceId: "cin_b",
+      inputIndex: 1,
+      maxOwnerReceipts: 8,
+      rawLine: "owner-count-overflow",
+      runId: "run_b",
+    });
+    assert.equal(ownerOverflow.replayed, true);
     await store.insertOrReplay({
       connectorId: "test_connector",
       connectorInstanceId: "cin_c",

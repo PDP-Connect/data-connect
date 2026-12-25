@@ -78,6 +78,7 @@ import process from "node:process";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
 import { admitOwnerOperationDatabase } from "../../server/postgres-test-database-guard.ts";
+import { markSearchIndexDirtyPostgres } from "../../server/stores/search-index-dirty-store.ts";
 
 const { Pool } = pg;
 
@@ -301,6 +302,7 @@ export async function runRestore(args: {
       [args.connectorInstanceId, MESSAGES_STREAM]
     );
 
+    let restoredConnectorId: string | null = null;
     for (const row of restorable.rows) {
       const recordKey = String(row.record_key);
       // Version-guarded: if a concurrent run re-collected this message
@@ -325,7 +327,8 @@ export async function runRestore(args: {
             AND hist.connector_instance_id = $1
             AND hist.stream = $2
             AND hist.record_key = $3
-            AND hist.version = $4`,
+            AND hist.version = $4
+        RETURNING cur.connector_id`,
         [
           args.connectorInstanceId,
           MESSAGES_STREAM,
@@ -336,9 +339,17 @@ export async function runRestore(args: {
       );
       if (updated.rowCount === 1) {
         restoredCount += 1;
+        restoredConnectorId = String(updated.rows[0].connector_id);
       } else {
         skippedConcurrent += 1;
       }
+    }
+    if (restoredConnectorId !== null) {
+      // These versions do not come from the stream's sequence, which is how the
+      // search index finds changes. So it must check all records of the stream again.
+      const { connectorInstanceId } = args;
+      const scope = { connectorId: restoredConnectorId, connectorInstanceId, stream: MESSAGES_STREAM };
+      await markSearchIndexDirtyPostgres(client, scope, new Date().toISOString(), true);
     }
     await client.query("COMMIT");
     return { ...base, backupTable: table, blankedCount, restorableCount, restoredCount, skippedConcurrent };

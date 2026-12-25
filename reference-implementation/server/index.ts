@@ -417,6 +417,7 @@ import {
 } from "./sqlite-relation-key-indexes.ts";
 import {
   aggregateRecordsAcrossBindings,
+  type ClientEventChange,
   assertSqliteConnectorInstanceWritableWithinTransaction,
   classifyIngestFailure,
   deleteAllRecords,
@@ -699,7 +700,7 @@ import {
   runLexicalSearch,
 } from "./search.ts";
 import { runHybridSearch } from "./search-hybrid.ts";
-import { triggerSearchIndexDirtySelfHeal } from "./search-index-reconcile.ts";
+import { neverRanThisScopesWork, triggerSearchIndexDirtySelfHeal } from "./search-index-reconcile.ts";
 import {
   computeIndexState as computeSemanticIndexState,
   computeSearchIndexHealth,
@@ -771,6 +772,7 @@ import {
   foreignConnectionAsUnknown,
   isExpectedMissingConnectorInstance,
   makeConnectorInstanceSourceBindingKey,
+  READABLE_CONNECTION_STATUSES,
   resolveOwnerConnectorInstanceNamespace,
 } from "./stores/connector-instance-store.ts";
 import { createConsentStore } from "./stores/consent-store.ts";
@@ -817,7 +819,7 @@ import {
   createResumableRunHistoryBackfillStage,
   runStartupRunHistoryBackfillToCompletion,
 } from "./stores/run-history-backfill-stage.ts";
-import { createSourceHolds } from "./source-holds.ts";
+import { createSourceHolds, type SourceHolds } from "./source-holds.ts";
 import { getDefaultSchedulerStore, invalidateAdmittedWorkAtBoot, type SchedulerStore } from "./stores/scheduler-store.ts";
 import {
   connectorHasRetainedSemanticState,
@@ -1646,16 +1648,16 @@ async function runRetrievalStartupBackfill({
   // that outlasts a fixed number of attempts still ends in a ticket. No new
   // durable state: if the process stops first, the next startup repeats the
   // backfill.
-  const queueWriteFailed: ConnectorManifest[] = [];
-  const queueRetry = async (manifest: ConnectorManifest, err: unknown) => {
+  const queueWriteFailed: { manifest: ConnectorManifest; needsFullCheck: boolean }[] = [];
+  const queueRetry = async (manifest: ConnectorManifest, err: unknown, needsFullCheck: boolean) => {
     try {
-      await queueStartupSearchIndexRetry(manifest as never, generation);
+      await queueStartupSearchIndexRetry(manifest as never, generation, needsFullCheck);
     } catch (queueError) {
       logger.warn(
         { connectorId: manifest.connector_id, err, queueError },
         "retrieval startup backfill retry queue write failed"
       );
-      queueWriteFailed.push(manifest);
+      queueWriteFailed.push({ manifest, needsFullCheck });
     }
   };
 
@@ -1665,6 +1667,7 @@ async function runRetrievalStartupBackfill({
       return;
     }
     const connectorId = manifest.connector_id;
+    let wordPassDone = false;
     try {
       logger.info({ connectorId }, "retrieval startup backfill connector started");
       // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
@@ -1674,6 +1677,7 @@ async function runRetrievalStartupBackfill({
         manifest: manifest as never,
         signal,
       });
+      wordPassDone = true;
       const semanticBackend = getSemanticBackend();
       if (semanticBackend?.available()) {
         await semanticIndexBackfillForManifest({
@@ -1692,7 +1696,7 @@ async function runRetrievalStartupBackfill({
         // With no backend configured at all nothing is queued, or every boot would
         // dirty every semantic connector.
         logger.warn({ connectorId }, "retrieval startup backfill skipped semantic pass: backend unavailable");
-        await queueRetry(manifest, new Error("semantic backend unavailable at startup"));
+        await queueRetry(manifest, new Error("semantic backend unavailable at startup"), false);
         continue;
       }
       logger.info({ connectorId }, "retrieval startup backfill connector completed");
@@ -1704,7 +1708,9 @@ async function runRetrievalStartupBackfill({
         return;
       }
       logger.warn({ connectorId, err }, "retrieval startup backfill failed for connector");
-      await queueRetry(manifest, err);
+      // Search by meaning saves its position with every page. A word pass does not: it can stop
+      // with some pages written beside the finished mark of the description before.
+      await queueRetry(manifest, err, !(wordPassDone && neverRanThisScopesWork(err)));
     }
   }
 
@@ -1715,11 +1721,11 @@ async function runRetrievalStartupBackfill({
       logger.info({ reason: "shutdown" }, "retrieval startup ticket retry aborted");
       return;
     }
-    const stillFailing: ConnectorManifest[] = [];
-    for (const manifest of pending) {
+    const stillFailing: typeof queueWriteFailed = [];
+    for (const { manifest, needsFullCheck } of pending) {
       try {
         // biome-ignore lint/performance/noAwaitInLoops: Never hold more than one instance deletion fence.
-        await queueStartupSearchIndexRetry(manifest as never, generation);
+        await queueStartupSearchIndexRetry(manifest as never, generation, needsFullCheck);
       } catch (queueError) {
         if (signal?.aborted) {
           return;
@@ -1728,7 +1734,7 @@ async function runRetrievalStartupBackfill({
           { attempt: attempt + 1, connectorId: manifest.connector_id, queueError },
           "retrieval startup backfill ticket write failed again; retrying"
         );
-        stillFailing.push(manifest);
+        stillFailing.push({ manifest, needsFullCheck });
       }
     }
     pending = stillFailing;
@@ -2620,7 +2626,7 @@ async function rejectMutation(res: ResLike, req: ReqLike, context: MutationConte
     },
   });
   const answer = answerOf(res, err);
-  return pdppError(res, answer.status, answer.code, answer.message);
+  return pdppError(res, answer.status, answer.code, answer.message, err.param ?? null);
 }
 
 // ─── Auth middleware ─────────────────────────────────────────────────────────
@@ -3607,7 +3613,7 @@ async function resolveOwnerConnectorNamespace(
     connectorInstanceId?: string | null;
     ownerSubjectId?: string | null;
     allowDefaultAccount?: boolean;
-    allowStatuses?: string[];
+    allowStatuses?: readonly string[];
     displayName?: string | null;
     now?: string;
   } = {}
@@ -3777,6 +3783,7 @@ async function resolveOwnerReadScope(req: ReqLike, opts: ServerOpts = {}) {
     const store = createRequestConnectorInstanceStore();
     const namespace = await resolveOwnerConnectorInstanceNamespace({
       allowDefaultAccount: false,
+      allowStatuses: READABLE_CONNECTION_STATUSES,
       connectorId: connectorKey,
       connectorInstanceId: requestedConnection.connectionId,
       connectorInstanceStore: { ...store, get: (id) => store.getForOwner(id, ownerSubjectId) },
@@ -4154,6 +4161,7 @@ async function resolveOwnerManifestFromScope(ownerScope: Record<string, unknown>
     try {
       const namespace = await resolveOwnerConnectorInstanceNamespace({
         allowDefaultAccount: false,
+        allowStatuses: READABLE_CONNECTION_STATUSES,
         connectorId: storageBinding.connector_id,
         connectorInstanceId: storageBinding.connector_instance_id ?? null,
         connectorInstanceStore: createRequestConnectorInstanceStore(),
@@ -7241,6 +7249,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     probeStaticSecretCredential: opts.staticSecretCredentialProber as unknown as Parameters<
       typeof mountRefStaticSecretCredentialCapture
     >[1]["probeStaticSecretCredential"],
+    readSourceHolds: (sources: Parameters<SourceHolds["read"]>[0]) => createSourceHolds(getDefaultSchedulerStore()).read(sources),
     requireOwnerSession: ownerAuth.requireOwnerSession,
     requireReadAuthority,
     resolveOwnerConnectorNamespace,
@@ -8656,11 +8665,10 @@ function buildRsApp(opts: ServerOpts = {}) {
         const instance = await store.get(binding.rs_instance);
         if (
           !instance ||
-          instance.status !== "active" ||
-          instance.revokedAt !== null ||
+          !READABLE_CONNECTION_STATUSES.includes(instance.status) ||
           instance.ownerSubjectId !== person.personId
         ) {
-          throw Object.assign(new Error("Authenticated instance binding is outside the active owner scope"), {
+          throw Object.assign(new Error("Authenticated instance binding is outside the owner's readable scope"), {
             code: "grant_invalid",
           });
         }
@@ -10421,16 +10429,7 @@ async function startServerOwned(
   // enqueues envelopes after a record_changes row has committed; the
   // worker handles signing, HTTP delivery, and retry.
   const clientEventEnqueueTasks = new Set<Promise<void>>();
-  async function enqueueClientEvents(change: {
-    connectorId: string;
-    connectorInstanceId: string;
-    connectionId?: string | null;
-    data: Record<string, unknown> | null;
-    stream: string;
-    version: number | null;
-    emittedAt: string;
-    recordKey: string;
-  }): Promise<void> {
+  async function enqueueClientEvents(change: ClientEventChange): Promise<void> {
     try {
       const subs = await listActiveSubscriptions();
       if (subs.length === 0) {
@@ -10449,6 +10448,7 @@ async function startServerOwned(
           data: change.data,
           emittedAt: change.emittedAt,
           ownerSubjectId: changedInstanceOwner,
+          previousData: change.previousData,
           recordKey: change.recordKey,
           stream: change.stream,
           version: Number(change.version) || 0,
@@ -10497,16 +10497,7 @@ async function startServerOwned(
     }
   }
   setClientEventEnqueueHook(
-    (change: {
-      connectorId: string;
-      connectorInstanceId: string;
-      connectionId?: string | null;
-      data: Record<string, unknown> | null;
-      stream: string;
-      version: number | null;
-      emittedAt: string;
-      recordKey: string;
-    }) => {
+    (change: ClientEventChange) => {
       const task = enqueueClientEvents(change);
       clientEventEnqueueTasks.add(task);
       // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.

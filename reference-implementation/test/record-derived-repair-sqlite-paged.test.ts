@@ -370,13 +370,16 @@ test("a stream that left the manifest completes its row without touching records
     assert.match(String(ghost?.last_error), /registered connector manifest is missing/);
   }));
 
-test("the deadline stops a repair between pages and the next round resumes from the checkpoint", () =>
+test("the deadline stops a repair between pages and the next round resumes from the checkpoint", (t) =>
   withDb(async () => {
     await seedDrifted();
+    // The test moves the clock, so a slow machine cannot reach the deadline before the first page.
+    let clock = Date.now();
+    t.mock.method(Date, "now", () => clock);
     let page = 0;
-    __setRecordDerivedRepairHookForTest(async (point) => {
+    __setRecordDerivedRepairHookForTest((point) => {
       if (point === "before-page") page += 1;
-      if (point === "after-page" && page === 1) await new Promise((settle) => setTimeout(settle, 30));
+      if (point === "after-page" && page === 1) clock += 10;
     });
     const first = await runRecordDerivedRepairRound(system, { connectorId: CONNECTOR_ID, maxDurationMs: 10 });
     assert.equal(first.incomplete, true);
