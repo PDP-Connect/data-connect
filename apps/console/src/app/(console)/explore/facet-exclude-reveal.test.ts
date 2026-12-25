@@ -12,6 +12,8 @@ test("Exclude is drawn for the row you point at or reach by keyboard, where it i
   const block = css.slice(start, css.indexOf("\n}\n", start));
   assert.match(block, /opacity: 0;/);
   assert.match(block, /\.rr-x-facet-row:is\(:hover, :focus-within\) \.rr-x-facet-not \{\s*opacity: 1;/);
-  // Opacity keeps the control's place and its keyboard path.
+  // Opacity keeps the keyboard path. Out of the flow, the hidden control takes no room and moves nothing.
   assert.doesNotMatch(block, /display|visibility/);
+  assert.match(block, /\.rr-x-facet-not:not\(\.is-on\) \{\s*position: absolute;/);
+  assert.match(block, /:has\(\.rr-x-source-disclosure\)[^{]*\{\s*inset-inline-end: var\(--button-regular\);/, "the arrow stays clear");
 });
