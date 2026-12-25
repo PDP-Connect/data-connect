@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
-import { AmbiguousKeyError, byOffered, type Catalog, collapseConnectors, countsAt, fillStep, isNewer, newerWall, readCatalog, serviceName, trimCatalog, wallState } from "./catalog.ts";
-import { isConnectorTierShownInAdd } from "../../../console/src/app/(console)/lib/source-setup-development.ts";
+import { AmbiguousKeyError, byOffered, type Catalog, collapseConnectors, countsAt, fillStep, isNewer, newerWall, readCatalog, serviceName, type Setup, setupOf, trimCatalog, wallState } from "./catalog.ts";
+import { classifyConnectorSetupModality } from "../../../../reference-implementation/server/connection-setup-plan.ts";
+import { isSourceOfferedInAdd } from "../../../console/src/app/(console)/lib/source-setup-development.ts";
 import { wallAreas } from "./built-catalog.tsx";
 import { LIFE_AREAS, SAME_SERVICE } from "./life.ts";
 
@@ -21,11 +22,11 @@ const registry = {
   source_commit: "abc",
 };
 
-test("trimCatalog keeps key, name and tier, makes keys underscored and sorts them", () => {
+test("trimCatalog keeps key, name, tier and how it is set up, makes keys underscored and sorts them", () => {
   assert.deepEqual(trimCatalog(registry), {
     connectors: [
-      { key: "apple_health", name: "Apple Health", tier: "development" },
-      { key: "oura_browser", name: "Oura (Browser Sign-In)", tier: "preview" },
+      { key: "apple_health", name: "Apple Health", setup: "account" as const, tier: "development" },
+      { key: "oura_browser", name: "Oura (Browser Sign-In)", setup: "account" as const, tier: "preview" },
     ],
     generated_at: "2026-12-08T16:35:47.000Z",
     source_commit: "abc",
@@ -38,6 +39,8 @@ test("trimCatalog and readCatalog refuse a shape they do not know", () => {
   assert.throws(() => trimCatalog({ ...registry, connectors: [{ connector_key: "x", display_name: "X", tier: "beta" }] }));
   assert.throws(() => trimCatalog({ ...registry, generated_at: 5 }));
   assert.throws(() => readCatalog(registry));
+  // A copy from before the catalog said how a connector is set up cannot say what the app offers: refused.
+  assert.throws(() => readCatalog({ ...trimCatalog(registry), connectors: [{ key: "x", name: "X", tier: "supported" }] }), /setup/);
   assert.deepEqual(readCatalog(trimCatalog(registry)), trimCatalog(registry));
 });
 
@@ -65,7 +68,7 @@ test("the wall places every catalog service once, and counts exactly the chips i
 
 test("a wall service the catalog has no connector for is neither shown nor counted, and returns when a catalog lists it", () => {
   const wall = [{ sources: [{ id: "alpha", name: "Alpha" }, { id: "beta", name: "Beta" }] }];
-  const only = (...keys: string[]): Catalog => ({ ...BUILT, connectors: keys.map((key) => ({ key, name: key, tier: "supported" as const })) });
+  const only = (...keys: string[]): Catalog => ({ ...BUILT, connectors: keys.map((key) => ({ key, name: key, setup: "account" as const, tier: "supported" as const })) });
   const without = wallState(only("alpha"), wall, {});
   assert.deepEqual(without.tiers, { alpha: "offered" });
   assert.deepEqual(without.counts, { development: 0, offered: 1 });
@@ -82,8 +85,8 @@ test("a live catalog that adds a service, promotes one and adds a second way to 
     ...BUILT,
     connectors: [
       ...BUILT.connectors.map((connector) => (connector.key === "doordash" ? { ...connector, tier: "supported" as const } : connector)),
-      { key: "bluesky", name: "Bluesky (Browser Sign-In)", tier: "development" },
-      { key: "fitbit_export", name: "Fitbit (Export)", tier: "development" },
+      { key: "bluesky", name: "Bluesky (Browser Sign-In)", setup: "account" as const, tier: "development" },
+      { key: "fitbit_export", name: "Fitbit (Export)", setup: "account" as const, tier: "development" },
     ],
     generated_at: "2026-12-09T00:00:00.000Z",
   };
@@ -97,24 +100,55 @@ test("a live catalog that adds a service, promotes one and adds a second way to 
 });
 
 test("a second way to collect a service lends it a better tier by name", () => {
-  const catalog: Catalog = { ...BUILT, connectors: [...BUILT.connectors, { key: "fitbit_export", name: "Fitbit (Export)", tier: "supported" }] };
+  const catalog: Catalog = { ...BUILT, connectors: [...BUILT.connectors, { key: "fitbit_export", name: "Fitbit (Export)", setup: "account" as const, tier: "supported" }] };
   assert.equal(wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers.fitbit, "offered");
 });
 
 test("two connectors for one new service make one extra, at the better tier", () => {
   const catalog: Catalog = {
     ...BUILT,
-    connectors: [...BUILT.connectors, { key: "bluesky", name: "Bluesky", tier: "development" }, { key: "bluesky_browser", name: "Bluesky (Browser Sign-In)", tier: "supported" }],
+    connectors: [...BUILT.connectors, { key: "bluesky", name: "Bluesky", setup: "account" as const, tier: "development" }, { key: "bluesky_browser", name: "Bluesky (Browser Sign-In)", setup: "account" as const, tier: "supported" }],
   };
   assert.deepEqual(wallState(catalog, LIFE_AREAS, SAME_SERVICE).extras, [{ key: "bluesky", name: "Bluesky", tier: "offered" }]);
 });
 
-test("the wall offers a tier exactly when the app's Add page does", () => {
+test("the wall offers a service exactly when the app's Add page does, for every tier and way to set it up", () => {
+  const area = [{ sources: [{ id: "alpha", name: "Alpha" }] }];
+  const offered: string[] = [];
   for (const tier of ["supported", "preview", "development"] as const) {
-    const catalog: Catalog = { ...BUILT, connectors: [{ key: "alpha", name: "Alpha", tier }] };
-    const area = [{ sources: [{ id: "alpha", name: "Alpha" }] }];
-    assert.equal(wallState(catalog, area, {}).tiers.alpha === "offered", isConnectorTierShownInAdd(tier, false), tier);
+    for (const setup of ["computer", "file", "account"] as const) {
+      const state = wallState({ ...BUILT, connectors: [{ key: "alpha", name: "Alpha", setup, tier }] }, area, {});
+      assert.equal(state.tiers.alpha === "offered", isSourceOfferedInAdd({ onThisComputer: setup === "computer", tier }, { deviceSources: false, earlyFeatures: false }), `${tier}, ${setup}`);
+      if (state.tiers.alpha === "offered") offered.push(`${tier}, ${setup}`);
+      assert.deepEqual(state.files, tier === "supported" && setup === "file" ? ["alpha"] : [], `${tier}, ${setup}`);
+    }
   }
+  assert.deepEqual(offered, ["supported, file", "supported, account"]);
+});
+
+test("a service with a supported connector the app does not offer takes its tier from the one it does, and is in development with neither", () => {
+  const area = [{ sources: [{ id: "alpha", name: "Alpha" }] }];
+  const tierWith = (...connectors: Catalog["connectors"]) => wallState({ ...BUILT, connectors }, area, { alpha_file: "alpha" });
+  const onComputer = { key: "alpha", name: "Alpha", setup: "computer", tier: "supported" } as const;
+  assert.deepEqual(tierWith(onComputer).tiers, { alpha: "development" });
+  assert.deepEqual(tierWith(onComputer, { key: "alpha_file", name: "Alpha (Export)", setup: "file", tier: "development" }).tiers, { alpha: "development" });
+  const both = tierWith(onComputer, { key: "alpha_file", name: "Alpha (Export)", setup: "file", tier: "supported" });
+  assert.deepEqual([both.tiers, both.files], [{ alpha: "offered" }, ["alpha"]]);
+});
+
+test("setupOf reads a connector as the server does, over every shipped manifest", () => {
+  const shipped = new URL("../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/", import.meta.url);
+  const seen = new Set<Setup>();
+  for (const key of readdirSync(shipped)) {
+    const file = new URL(`${key}/manifest.json`, shipped);
+    if (!existsSync(file)) continue;
+    const manifest = JSON.parse(readFileSync(file, "utf8"));
+    const modality = classifyConnectorSetupModality("", manifest);
+    const expected: Setup = modality === "local_collector" ? "computer" : modality === "manual_or_upload" ? "file" : "account";
+    assert.equal(setupOf(manifest), expected, `${key}: the server says ${modality}`);
+    seen.add(expected);
+  }
+  assert.deepEqual([...seen].sort(), ["account", "computer", "file"]);
 });
 
 /** A fixed "now", so the tests do not depend on the day they run. */
@@ -124,7 +158,8 @@ const at = (ms: number): string => new Date(ms).toISOString();
 
 test("an older live catalog never replaces the built one", () => {
   assert.equal(isNewer({ ...BUILT, generated_at: "2020-01-01T00:00:00Z" }, BUILT, NOW), false);
-  assert.equal(isNewer(BUILT, BUILT, NOW), true);
+  const same = { ...BUILT, generated_at: "2026-12-14T00:00:00Z" };
+  assert.equal(isNewer(same, same, NOW), true);
   assert.equal(isNewer({ ...BUILT, generated_at: "2026-12-14T00:00:00Z" }, { generated_at: "2026-12-01T00:00:00Z" }, NOW), true);
   // A date that does not parse on either side: the page cannot tell, so it keeps the catalog it was built with.
   for (const bad of ["", "not a date", "2026-13-45", "yesterday"]) {
@@ -150,7 +185,7 @@ const BUILT_AT = { generated_at: "2026-12-01T00:00:00Z" };
 
 test("a bad newer catalog can never empty the wall: future-dated, empty, and one that lists nothing the wall draws are all refused; an ordinary newer one is taken", () => {
   const yesterday = "2026-12-14T00:00:00Z";
-  const listsAlpha: Catalog["connectors"] = [{ key: "alpha", name: "Alpha", tier: "supported" }];
+  const listsAlpha: Catalog["connectors"] = [{ key: "alpha", name: "Alpha", setup: "account" as const, tier: "supported" }];
   // The ordinary newer catalog is taken, and its state is the wall's.
   const taken = newerWall(listing(yesterday, listsAlpha), BUILT_AT, AREAS, {}, NOW);
   assert.deepEqual(taken?.tiers, { alpha: "offered" });
@@ -159,28 +194,28 @@ test("a bad newer catalog can never empty the wall: future-dated, empty, and one
   // Empty.
   assert.equal(newerWall(listing(yesterday, []), BUILT_AT, AREAS, {}, NOW), null);
   // One that would remove every chip: it lists services, none of which the wall draws (they would only fill "New").
-  assert.equal(newerWall(listing(yesterday, [{ key: "gamma", name: "Gamma", tier: "supported" }, { key: "delta", name: "Delta", tier: "development" }]), BUILT_AT, AREAS, {}, NOW), null);
+  assert.equal(newerWall(listing(yesterday, [{ key: "gamma", name: "Gamma", setup: "account" as const, tier: "supported" }, { key: "delta", name: "Delta", setup: "account" as const, tier: "development" }]), BUILT_AT, AREAS, {}, NOW), null);
   // Older than the built one, and undated: still refused.
   assert.equal(newerWall(listing("2026-11-01T00:00:00Z", listsAlpha), BUILT_AT, AREAS, {}, NOW), null);
   assert.equal(newerWall(listing("not a date", listsAlpha), BUILT_AT, AREAS, {}, NOW), null);
   // A catalog that lists a service only under another way of collecting it (sameService) still draws the wall's chip, so it is taken.
-  assert.deepEqual(newerWall(listing(yesterday, [{ key: "alpha_browser", name: "Alpha (Browser)", tier: "preview" }]), BUILT_AT, AREAS, { alpha_browser: "alpha" }, NOW)?.tiers, { alpha: "development" });
+  assert.deepEqual(newerWall(listing(yesterday, [{ key: "alpha_browser", name: "Alpha (Browser)", setup: "account" as const, tier: "preview" }]), BUILT_AT, AREAS, { alpha_browser: "alpha" }, NOW)?.tiers, { alpha: "development" });
 });
 
 test("a catalog that lists the same key twice gives one extra, with the best tier, not two", () => {
   const twice: Catalog = listing("2026-12-14T00:00:00Z", [
-    { key: "gamma", name: "Gamma", tier: "development" },
-    { key: "gamma", name: "Gamma", tier: "supported" },
-    { key: "gamma", name: "Gamma Pro", tier: "preview" },
-    { key: "alpha", name: "Alpha", tier: "development" },
-    { key: "alpha", name: "Alpha", tier: "supported" },
+    { key: "gamma", name: "Gamma", setup: "account" as const, tier: "development" },
+    { key: "gamma", name: "Gamma", setup: "account" as const, tier: "supported" },
+    { key: "gamma", name: "Gamma Pro", setup: "account" as const, tier: "preview" },
+    { key: "alpha", name: "Alpha", setup: "account" as const, tier: "development" },
+    { key: "alpha", name: "Alpha", setup: "account" as const, tier: "supported" },
   ]);
   const state = wallState(twice, AREAS, {});
   assert.deepEqual(state.extras, [{ key: "gamma", name: "Gamma", tier: "offered" }]);
   assert.deepEqual(state.tiers, { alpha: "offered" });
   assert.deepEqual(state.counts, { development: 0, offered: 2 });
   // Two different keys that are one service by name stay one, as before.
-  assert.equal(wallState(listing("2026-12-14T00:00:00Z", [{ key: "delta_a", name: "Delta (A)", tier: "preview" }, { key: "delta_b", name: "Delta (B)", tier: "development" }]), AREAS, {}).extras.length, 1);
+  assert.equal(wallState(listing("2026-12-14T00:00:00Z", [{ key: "delta_a", name: "Delta (A)", setup: "account" as const, tier: "preview" }, { key: "delta_b", name: "Delta (B)", setup: "account" as const, tier: "development" }]), AREAS, {}).extras.length, 1);
 });
 
 test("the fill takes the same time however many chips there are, and counts only chips that are in", () => {
@@ -205,7 +240,7 @@ test("with the nine services a new person can add today, the wall puts Health an
   const today = ["amazon", "apple_contacts", "chatgpt", "gmail", "groupme", "jellyfin", "reddit", "steam", "ynab"];
   const catalog: Catalog = {
     ...BUILT,
-    connectors: LIFE_AREAS.flatMap((area) => area.sources).map((source) => ({ key: source.id, name: source.name, tier: today.includes(source.id) ? ("supported" as const) : ("development" as const) })),
+    connectors: LIFE_AREAS.flatMap((area) => area.sources).map((source) => ({ key: source.id, name: source.name, setup: "account" as const, tier: today.includes(source.id) ? ("supported" as const) : ("development" as const) })),
   };
   const order = wallAreas(LIFE_AREAS, wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers).map((area) => area.title);
   assert.deepEqual(order, ["Conversations", "Money", "Taste", "AI chats", "Social", "Days", "Health", "Work"]);
@@ -215,9 +250,9 @@ test("with the nine services a new person can add today, the wall puts Health an
 
 test("one key under two names the wall knows as different services is never guessed: the build stops naming the key and both services, in either order", () => {
   const wall = [{ sources: [{ id: "gmail", name: "Gmail" }, { id: "whatsapp", name: "WhatsApp" }] }];
-  const entry = (name: string) => ({ key: "zz_both", name, tier: "supported" as const });
+  const entry = (name: string) => ({ key: "zz_both", name, setup: "account" as const, tier: "supported" as const });
   for (const names of [["Gmail (Browser)", "WhatsApp (Web)"], ["WhatsApp (Web)", "Gmail (Browser)"]] as const) {
-    const catalog = { connectors: [...names.map(entry), { key: "gmail", name: "Gmail", tier: "supported" as const }], generated_at: "2026-12-14T00:00:00Z", source_commit: "made-up" };
+    const catalog = { connectors: [...names.map(entry), { key: "gmail", name: "Gmail", setup: "account" as const, tier: "supported" as const }], generated_at: "2026-12-14T00:00:00Z", source_commit: "made-up" };
     for (const read of [() => wallState(catalog, wall, {}), () => collapseConnectors(catalog, wall, {})]) {
       assert.throws(read, (error: unknown) => {
         assert.ok(error instanceof AmbiguousKeyError);
@@ -238,8 +273,8 @@ test("one key under two names the wall knows as different services is never gues
 test("a newer catalog with such a key is refused whole: the page keeps what it was built with; the same catalog without that key is taken", () => {
   const wall = [{ sources: [{ id: "gmail", name: "Gmail" }, { id: "whatsapp", name: "WhatsApp" }] }];
   const built = { generated_at: "2026-12-01T00:00:00Z" };
-  const rows = (names: readonly string[]) => names.map((name) => ({ key: "zz_both", name, tier: "supported" as const }));
-  const base = [{ key: "gmail", name: "Gmail", tier: "supported" as const }, { key: "whatsapp", name: "WhatsApp", tier: "supported" as const }];
+  const rows = (names: readonly string[]) => names.map((name) => ({ key: "zz_both", name, setup: "account" as const, tier: "supported" as const }));
+  const base = [{ key: "gmail", name: "Gmail", setup: "account" as const, tier: "supported" as const }, { key: "whatsapp", name: "WhatsApp", setup: "account" as const, tier: "supported" as const }];
   const live = (connectors: Catalog["connectors"]): Catalog => ({ connectors, generated_at: "2026-12-14T00:00:00Z", source_commit: "made-up" });
   for (const names of [["Gmail (Browser)", "WhatsApp (Web)"], ["WhatsApp (Web)", "Gmail (Browser)"]]) assert.equal(newerWall(live([...base, ...rows(names)]), built, wall, {}, NOW), null, names.join(" / "));
   assert.notEqual(newerWall(live(base), built, wall, {}, NOW), null);

@@ -11,7 +11,7 @@ import type { ConnectorInstallLifecycle } from "../../lib/connector-install-pres
 import { connectorInstallHostBlock, connectorLifecycleLookupKey, connectorLookupKey, isUninstallableCatalogEntry } from "../../lib/connector-install-presentation.ts";
 import { browserBoundWithStoredCredentials, sourceSetupCardModel, sourceSetupGuidance, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
 
-import { filterCatalogForDevelopmentVisibility, isConnectorTierShownInAdd } from "../../lib/source-setup-development.ts";
+import { filterCatalogForDevelopmentVisibility, isSourceOfferedInAdd } from "../../lib/source-setup-development.ts";
 import { addSourceBlockCopy, addWayWords, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, type SetupLink } from "./connect-copy.ts";
 import { compareNames } from "@pdpp/display/plain-words";
 
@@ -440,8 +440,10 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
     : row.method?.toLowerCase().includes(needle);
   // Device sources (set up on a person's own computer) are only offered while
   // their Early features switch is on; existing accounts stay reachable below.
-  const offer = (row: AddSourceRow) => isConnectorTierShownInAdd(row.publicTier, developerMode)
-    && (deviceSources || row.group !== "computer");
+  const offer = (row: AddSourceRow) => isSourceOfferedInAdd(
+    { onThisComputer: row.group === "computer", tier: row.publicTier },
+    { deviceSources, earlyFeatures: developerMode },
+  );
   const shown = (row: AddSourceRow) => row.hasKnownAccounts || row.accountCount > 0 || offer(row);
   const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => shown(row) && (rank(row) > 0 || methodMatches(row)))
     .sort((a, b) => rank(b) - rank(a))

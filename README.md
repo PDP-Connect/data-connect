@@ -6,26 +6,27 @@ can read it.
 
 Download it for Mac, Windows or Linux at [dataconnectapp.com](https://dataconnectapp.com).
 
-## PDPP conformance
-
-The suite measures this server's authorization and resource roles on a disposable deployment. Most Core requirements are not yet measured. See the [conformance assessment](conformance/reports/assessment.md) for the suite revision, Core text, date, verdicts, and evidence gaps, or read [how to reproduce the measurement](conformance/v3/README.md). The readable assessment will be added from the next complete CI run; until then, see the linked kit instructions.
-
 ## Download the desktop app
+
+You need:
+
+- A Mac with macOS 13.5 or later, a Windows computer (x64), or a Linux computer (x86-64).
+- Room for the download: about 360 MB for Windows, 470 to 490 MB for Linux and
+  710 to 730 MB for a Mac.
+- An assistant that can connect to it. [Which plans work](#connect-an-assistant)
+  is worth a look first if you use ChatGPT or Claude.
 
 Choose an installer from the [latest release](https://github.com/PDP-Connect/data-connect/releases/latest).
 
-- On macOS, open the `aarch64.dmg` for Apple silicon or the `x86_64.dmg` for Intel.
-  Move DataConnect to Applications.
-- On Windows (x64), run the `x64-setup.exe` installer.
-- On Linux (x86-64), install the `amd64.deb` on Debian or Ubuntu, or use the `amd64.AppImage`.
+- On a Mac, open the file that ends in `aarch64_signed.dmg` for an Apple chip
+  (M1 or later), or `x86_64_signed.dmg` for an Intel chip. Both are signed, and
+  notarized by Apple. Move DataConnect to Applications.
+- On Windows, run the `x64-setup.exe` installer.
+- On Linux, install the `amd64.deb` on Debian or Ubuntu, or use the `amd64.AppImage`.
 
-If a signed macOS installer is available, choose the DMG ending in `_signed.dmg`.
-If macOS blocks an unsigned app after you move it to Applications, run this in
-Terminal and open the app again.
-
-```bash
-xattr -cr /Applications/DataConnect.app
-```
+If macOS blocks the app, you have a file without `_signed` in its name. Delete
+that app and use the `_signed.dmg` file.
+The signed files are added a little after a new version comes out.
 
 Download a new installer when you want to update the app.
 
@@ -53,6 +54,17 @@ For access over HTTPS or a PostgreSQL setup, see the
 [Docker deployment guide](deploy/docker/README.md#production).
 
 ## Connect an assistant
+
+Check first that your assistant can add a server of your own:
+
+- **Claude:** Free, Pro, Max, Ultra, Team and Enterprise plans. Free allows one.
+  On Team and Enterprise an owner may have to add it
+  ([Claude's help page](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)).
+- **ChatGPT:** Business, Enterprise and Edu plans, on the web. An admin or owner
+  may have to add it. OpenAI's help page does not name Free, Go, Plus or Pro
+  ([OpenAI's help page](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)).
+- **Claude Code and Codex:** on the same computer as DataConnect. No public
+  address is needed.
 
 End-to-end setup with ChatGPT is still unverified.
 
@@ -243,6 +255,13 @@ signing run adds signed and notarized DMGs after publication.
 
 The workflow can also run without uploading artifacts to validate all platform
 build legs.
+
+## PDPP conformance
+
+DataConnect's server follows the Personal Data Portability Protocol (PDPP). A test suite
+measures it on a disposable deployment. Most Core requirements are not yet measured.
+Read [the results so far](docs/pdpp-core-evidence) and
+[how to run the suite](conformance/v3/README.md).
 
 ## Not supported yet
 

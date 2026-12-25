@@ -11,8 +11,10 @@ import type { Device } from "./device.ts";
 const REPO = "https://github.com/PDP-Connect/data-connect";
 export const RELEASES = `${REPO}/releases/latest`;
 const SITE = "https://dataconnectapp.com";
-/** The README's steps for opening an app macOS blocks. */
-const OPEN_UNSIGNED = `${REPO}#download-the-desktop-app`;
+/** Apple's own steps for opening an app macOS blocks ("Safely open apps on your Mac"). */
+const OPEN_UNSIGNED = "https://support.apple.com/en-us/102445";
+/** The oldest macOS the app runs on: what the Node.js inside it is built for (24.22.1, scripts/stage-pdpp-node.mjs), the newest minimum of the programs it starts with. downloads.test.ts asks for it to be read again when that version changes. */
+const OLDEST_MACOS = "13.5";
 
 /** Where the Worker answers for a release's file: this, then the file's name (edge/releases.ts). */
 export const DOWNLOAD_PATH = "/download/";
@@ -20,16 +22,24 @@ export const DOWNLOAD_PATH = "/download/";
 export const INSTALLERS = ["macApple", "macIntel", "windows", "linuxDeb", "linuxAppImage"] as const;
 export type Installer = (typeof INSTALLERS)[number];
 
-/** The installers the latest release has; one it lacks is absent. `signed` is about the Mac files: signed and notarized, so macOS opens them. */
-export type Downloads = Readonly<Partial<Record<Installer, { readonly url: string; readonly signed?: boolean }>>>;
+/** One file of the release. `signed` is about the Mac files: signed and notarized, so macOS opens them. `size` is in bytes, absent when GitHub did not say. */
+export interface ReleaseFile {
+  readonly url: string;
+  readonly signed?: boolean;
+  readonly size?: number;
+}
+
+/** The installers the latest release has; one it lacks is absent. */
+export type Downloads = Readonly<Partial<Record<Installer, ReleaseFile>>>;
 
 /** /downloads.json as the page may use it: only our installers, only this site's download addresses. Null when it is not that. */
 export function readDownloads(value: unknown): Downloads | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const files: Partial<Record<Installer, { url: string; signed: boolean }>> = {};
+  const files: Partial<Record<Installer, ReleaseFile>> = {};
   for (const name of INSTALLERS) {
-    const file = (value as Record<string, { url?: unknown; signed?: unknown } | undefined>)[name];
-    if (typeof file?.url === "string" && file.url.startsWith(DOWNLOAD_PATH)) files[name] = { signed: file.signed === true, url: file.url };
+    const file = (value as Record<string, { url?: unknown; signed?: unknown; size?: unknown } | undefined>)[name];
+    if (typeof file?.url !== "string" || !file.url.startsWith(DOWNLOAD_PATH)) continue;
+    files[name] = { signed: file.signed === true, url: file.url, ...(typeof file.size === "number" && file.size > 0 ? { size: file.size } : {}) };
   }
   return files;
 }
@@ -46,6 +56,9 @@ export interface Offer {
 }
 
 const ANY_COMPUTER = "For Mac, Windows and Linux computers.";
+
+/** How big the button's file is, when that is known. */
+const sizeOf = (file: ReleaseFile | undefined): string[] => (file?.size ? [`${Math.round(file.size / 1e6)} MB.`] : []);
 
 /** `intel` is whether the browser says this Mac has an Intel chip (saysIntel). `files` is null until the Worker has answered, and when it cannot. */
 export function offerFor(device: Device | null, intel: boolean, files: Downloads | null): Offer {
@@ -65,13 +78,16 @@ export function offerFor(device: Device | null, intel: boolean, files: Downloads
       const label = intel ? "Download for Apple chip" : "Download for Intel";
       line.push({ href: other.url, label: main?.signed && !other.signed ? `${label} (not signed yet)` : label });
     }
+    if (main && other) line.push("Not sure? Open the Apple menu, then About This Mac.");
     const offered = main ?? other;
+    if (main?.signed) line.push("Signed, and notarized by Apple.");
+    if (offered) line.push(...sizeOf(main), `Needs macOS ${OLDEST_MACOS} or later.`);
     if (offered && !offered.signed) line.push("This version isn’t signed yet, so macOS will block it at first.", { href: OPEN_UNSIGNED, label: "How to open it" });
     return { button: button(main), line: line.length > 0 ? line : [ANY_COMPUTER] };
   }
   if (device === "Linux") {
-    if (files.linuxDeb && files.linuxAppImage) return { button: button(files.linuxDeb), line: ["For Debian and Ubuntu.", { href: files.linuxAppImage.url, label: "Download the AppImage" }] };
-    return { button: button(files.linuxDeb ?? files.linuxAppImage), line: [ANY_COMPUTER] };
+    if (files.linuxDeb && files.linuxAppImage) return { button: button(files.linuxDeb), line: ["For Debian and Ubuntu.", ...sizeOf(files.linuxDeb), { href: files.linuxAppImage.url, label: "Download the AppImage" }] };
+    return { button: button(files.linuxDeb ?? files.linuxAppImage), line: [ANY_COMPUTER, ...sizeOf(files.linuxDeb ?? files.linuxAppImage)] };
   }
-  return { button: button(files.windows), line: files.windows ? ["Also for Mac and Linux.", { href: RELEASES, label: "See all downloads" }] : [ANY_COMPUTER] };
+  return { button: button(files.windows), line: files.windows ? [...sizeOf(files.windows), "Also for Mac and Linux.", { href: RELEASES, label: "See all downloads" }] : [ANY_COMPUTER] };
 }

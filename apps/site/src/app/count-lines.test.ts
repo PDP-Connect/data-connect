@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The counts the page writes in words. The opening paragraph counts every service the wall shows. With no service offered the legend must not
-// say "0 data sources today": it drops the half that counts what is offered. The built page and the browser's update (live-catalog.tsx) take the
+// The counts the page writes in words. The opening paragraph and the legend count the services offered. With none offered neither may say "0 data
+// sources": each drops the words that count them. The built page and the browser's update (live-catalog.tsx) take the
 // same decision (catalog.ts hiddenAt), so both are held here.
 
 import assert from "node:assert/strict";
@@ -11,13 +11,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { hiddenAt } from "./catalog.ts";
 import { Legend, OpeningParagraph } from "./count-lines.tsx";
+import { BUILT_SERVICES } from "./built-catalog.tsx";
 import { setLines } from "./live-catalog.tsx";
+import { openingParagraph } from "./sentences.ts";
 
 /** The words a visitor reads: the parts not marked hidden, tags removed. */
 const visible = (html: string): string =>
   html
     .split(/(?=<span [^>]*(?:data-counts=|site-legend__item))/)
-    .filter((part) => !/^<span [^>]*hidden=""/.test(part))
+    .map((part) => (/^<span [^>]*hidden=""/.test(part) ? part.replace(/^[\s\S]*<\/span>/, "") : part))
     .join("")
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
@@ -26,17 +28,17 @@ const visible = (html: string): string =>
 const NINE_OF_55 = { development: 46, offered: 9 };
 const NONE_OF_55 = { development: 55, offered: 0 };
 
-test("the opening paragraph says how many services the wall shows, offered and in development together, and never says it works with them today", () => {
+test("the opening paragraph counts the services offered, says the rest are in development, and is the description's own paragraph", () => {
   const html = renderToStaticMarkup(createElement(OpeningParagraph, { counts: NINE_OF_55 }));
-  assert.equal(visible(html), "DataConnect gathers your messages, health, money, music and code from 55 services onto your own computer, so ChatGPT, Claude or any AI you choose can finally work with all of it.");
-  assert.match(html, /<span class="site-count" data-count="total">55<\/span>/);
-  assert.equal(visible(html).includes("It works with"), false);
-  assert.equal(visible(html).includes("in development"), false);
+  assert.match(html, /<span class="site-count" data-count="offered">9<\/span> data sources work today\./);
+  assert.equal(visible(html), openingParagraph(BUILT_SERVICES, 9));
+  assert.doesNotMatch(visible(html), /46|55/);
 });
 
-test("the opening paragraph at zero offered still counts what the wall shows: the same paragraph, not a second wording", () => {
-  assert.equal(visible(renderToStaticMarkup(createElement(OpeningParagraph, { counts: NONE_OF_55 }))), visible(renderToStaticMarkup(createElement(OpeningParagraph, { counts: NINE_OF_55 }))));
-  assert.match(visible(renderToStaticMarkup(createElement(OpeningParagraph, { counts: { development: 0, offered: 1 } }))), / from 1 services onto /);
+test("the opening paragraph at zero offered does not count: no '0 data sources'", () => {
+  const none = visible(renderToStaticMarkup(createElement(OpeningParagraph, { counts: NONE_OF_55 })));
+  assert.equal(none, openingParagraph(BUILT_SERVICES, 0));
+  assert.doesNotMatch(none, /\d/);
 });
 
 test("the legend at zero offered drops the 'data sources today' half and keeps the count in development", () => {

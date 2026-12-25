@@ -68,9 +68,9 @@ Known gaps:
 
 ## The picture a pasted link shows (`../share.png`)
 
-`../share.png` (1200x630, light theme) is the page's own opening, taken with the page running: the bar's name at the top left, the headline, and the stage's top (the card's first lines and the marks that fit), the rest below the edge. Take it from a build with `SITE_PINNED_CATALOG=1` (the public site is built from the pinned catalog, so the picture must show the marks that catalog gives the opening), served by any static server from the build's `out` folder:
+`../share.png` (1200x630, light theme) is the page's own opening, taken with the page running: the bar's name at the top left, the headline, and the stage's top (the card's first lines and the marks that fit), the rest below the edge. Take it from an ordinary build (the public site is built from the published catalog, so the picture must show the marks that catalog gives the opening), served by any static server from the build's `out` folder:
 
-- Build with the setting; a package build deletes a `dist` folder other suites read, so run one build at a time.
+- Build without `SITE_PINNED_CATALOG`; a package build deletes a `dist` folder other suites read, so run one build at a time.
 - Open the page in Chrome at viewport 1200x630, device scale 1, colour scheme light, with `localStorage["site-theme"]="light"` set before the page paints; wait for the network to go quiet and 2.5 seconds more, so the first card has settled.
 - Hide, with a style tag in the capture script only (the page itself is unchanged): `.site-open__lede, .site-open__acts, .site-open__note, .site-open__star, .site-bar__links, .site-bar__acts { display: none !important; }`. That leaves out the paragraph, the buttons and the bar's links and buttons.
 - Take one screenshot of the viewport. Look at it: no paragraph or button, the first card is "Dinner with Maya at 7...", the marks are the opening's thirty, nothing is cut off mid-letter in the headline.

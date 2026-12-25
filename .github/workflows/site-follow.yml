@@ -286,22 +286,27 @@ jobs:
           echo "gate=$gate" >> "$GITHUB_OUTPUT"
           echo "Building for gate: $gate"
 
+      # Before the build: the tests hold for the catalogs committed here, and the build takes the one published now.
+      - name: Test the site and check its types
+        run: |
+          pnpm --dir apps/site test
+          pnpm --dir apps/site run types:check
+
+      # A site anyone can open offers only what the released app offers: the catalog published now. Only a site behind the
+      # password shows the catalog of a change that is not published yet. The build itself fails when the page offers other
+      # services than the published catalog (apps/site/scripts/check-offered.ts).
       - name: Build the site
         env:
           GATE: ${{ steps.gate.outputs.gate }}
           NEXT_TELEMETRY_DISABLED: "1"
         run: |
           set -euo pipefail
-          if [[ "$GATE" == "open" ]]; then
-            pnpm --dir apps/site run build
-          else
+          if [[ "$GATE" == "password" ]]; then
             SITE_PINNED_CATALOG=1 pnpm --dir apps/site run build
+          else
+            pnpm --dir apps/site run catalog:refresh
+            pnpm --dir apps/site run build
           fi
-
-      - name: Test the site and check its types
-        run: |
-          pnpm --dir apps/site test
-          pnpm --dir apps/site run types:check
 
       # Wrangler is called at a pinned version rather than added to apps/site: the site's
       # manifest and the lockfile stay untouched by this workflow.

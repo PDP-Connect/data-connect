@@ -12,6 +12,17 @@ export function isConnectorTierShownInAdd(tier: ConnectorCatalogEntry["publicTie
   return tier === "supported" || (earlyFeatures && isEarlyConnectorTier(tier));
 }
 
+/**
+ * Whether Add offers a data source to someone with these switches. A source set up on the person's own computer needs the device
+ * sources switch too. The website reads this rule as well, so its list is the app's (apps/site/src/app/catalog.ts).
+ */
+export function isSourceOfferedInAdd(
+  source: { readonly tier: ConnectorCatalogEntry["publicTier"]; readonly onThisComputer: boolean },
+  switches: { readonly earlyFeatures: boolean; readonly deviceSources: boolean },
+): boolean {
+  return isConnectorTierShownInAdd(source.tier, switches.earlyFeatures) && (switches.deviceSources || !source.onThisComputer);
+}
+
 export function earlyConnectorNotice(
   name: string,
   tier: ConnectorCatalogEntry["publicTier"] | null | undefined,

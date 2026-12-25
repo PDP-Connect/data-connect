@@ -12,7 +12,7 @@ import { type Catalog, wallState } from "./catalog.ts";
 import { LIFE_AREAS, momentsOnWall, SAME_SERVICE, servicesOf } from "./life.ts";
 import { catalogShowing } from "./made-up-catalogs.ts";
 import { stageMoments } from "./moments.ts";
-import { cardShowing, cardsOnWall, onWallIds, stageNow, tabColumns } from "./stage-live.ts";
+import { cardShowing, cardsOnWall, inDevelopment, servicesIn, stageNow, tabColumns } from "./stage-live.ts";
 
 const tiersOf = (catalog: Catalog) => wallState(catalog, LIFE_AREAS, SAME_SERVICE).tiers;
 
@@ -24,7 +24,7 @@ const listing = (without: readonly string[] = [], moved: readonly string[] = [])
     OFFERED_OF_THEM.filter((id) => !without.includes(id) && !moved.includes(id)),
     [...CARDS_DRAW_ON.filter((id) => !OFFERED_OF_THEM.includes(id) && !without.includes(id)), ...moved.filter((id) => !without.includes(id))],
   );
-const newerListing = (without: readonly string[] = [], moved: readonly string[] = []): ReadonlySet<string> => new Set(onWallIds(tiersOf(listing(without, moved))));
+const newerListing = (without: readonly string[] = [], moved: readonly string[] = []): ReadonlySet<string> => servicesIn(wallState(listing(without, moved), LIFE_AREAS, SAME_SERVICE)).onWall;
 
 /** The page built with the listing: its cards' services, and the marks on its stage. */
 async function builtWith(catalog: Catalog) {
@@ -75,6 +75,20 @@ test("the browser applies the build's own rule: the cards it keeps are the ones 
     const rebuilt = momentsOnWall(await stageMoments(), new Set(Object.keys(tiersOf(listing([drop])))));
     assert.deepEqual(now.cards.map((index) => built.cards[index]?.key), rebuilt.map((card) => card.key), `without ${drop}`);
     assert.ok(now.gone.includes(drop) === built.marks.includes(drop), `without ${drop}: its mark goes exactly when it had one`);
+  }
+});
+
+test("a catalog's services: every one on the wall, those offered, and of those the ones a person signs in to and the ones that work from a file", () => {
+  const services = servicesIn({ files: ["b"], tiers: { a: "offered", b: "offered", c: "development" } });
+  assert.deepEqual([[...services.onWall], [...services.offered], [...services.signIn], [...services.files]], [["a", "b", "c"], ["a", "b"], ["a"], ["b"]]);
+});
+
+test("a service is in development by the newer catalog when there is one, else as it was built", () => {
+  const live = servicesIn({ files: [], tiers: { a: "offered", b: "development" } });
+  for (const offered of [true, false]) {
+    assert.equal(inDevelopment({ id: "a", offered }, null), !offered);
+    assert.equal(inDevelopment({ id: "a", offered }, live), false);
+    assert.equal(inDevelopment({ id: "b", offered }, live), true);
   }
 });
 
