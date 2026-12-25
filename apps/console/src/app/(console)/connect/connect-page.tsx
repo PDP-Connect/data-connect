@@ -10,6 +10,7 @@ import { usePersonDate } from "../history/person-date-context.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { Steps, type SetupStep } from "../components/steps.tsx";
 import { CopyField } from "../components/copy-field.tsx";
+import { OpenExternalLink } from "../components/open-external-link.tsx";
 import { SameWifiPausedNotice } from "../components/same-wifi-paused.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
@@ -26,7 +27,7 @@ import { type ReactNode, useState } from "react";
 import { approvedFromWait } from "./connect-status.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
 import { assistantNeedsAddressKind, inlineAssistantName, namedAssistantName, selectedAssistant } from "./assistants.ts";
-import { awaitingCopyValue, LOCAL_APP_GUIDANCE, MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
+import { awaitingCopyValue, LOCAL_APP_GUIDANCE, MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED, worksWhileAwake } from "./remote-access.ts";
 import type { ServerAddress } from "./server-address.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
 import { QuestionRow } from "./question-row.tsx";
@@ -136,9 +137,11 @@ export function ConnectView({
         {unknownServer && sameWifiPaused === undefined && member ? <p className="rr-g-second">{MEMBER_ADDRESS_ASK}</p> : null}
         {unknownServer && unread ? <AddressUnread href="/connect" /> : null}
         {unknownServer && sameWifiPaused === undefined && !member && !unread ? (
-          <RowGroup note={SERVER_ADDRESS_UNCHECKED}>
-            <Row external href={keyStorageSetupGuide} name="Server setup guide" />
-          </RowGroup>
+          remoteAccess ? <p className="rr-g-second">{SERVER_ADDRESS_UNCHECKED}</p> : (
+            <RowGroup note={SERVER_ADDRESS_UNCHECKED}>
+              <Row external href={keyStorageSetupGuide} name="Server setup guide" />
+            </RowGroup>
+          )
         ) : null}
       </TaskPage>
     );
@@ -294,6 +297,9 @@ export function ConnectView({
   const steps: SetupStep[] = [];
   const passwordMissing = passwordGate?.status === "missing";
   const setupBlocked = blocked || passwordMissing;
+  // `remoteAccess` is given only where DataConnect runs in the desktop app, on a computer that sleeps.
+  const awakeNote = remoteAccess && assistant.runsOn === "internet" ? <p className="rr-g-second">{worksWhileAwake(assistant.name)}</p> : null;
+  const addLink = mcpUrl && serverAddress.kind === "public" && mcpUrl.startsWith("https://") ? assistant.addLinkForAddress?.(mcpUrl) : undefined;
   if (passwordGate && (passwordGate.status !== "set" || passwordGate.returned)) {
     steps.push({
       title: CHOOSE_PASSWORD,
@@ -338,6 +344,8 @@ export function ConnectView({
     });
   } else if (blocked) {
     const explainLoopback = sameComputer && assistant.runsOn === "internet";
+    // The desktop app gets its address from the list above these words: there is no server to set up, and no guide to read.
+    const explainServer = explainLoopback && !remoteAccess;
     steps.push({
       title: unknownServer ? "Check the server address" : `Get an address ${inlineName} can reach`,
       state: "current",
@@ -350,18 +358,19 @@ export function ConnectView({
           {explainLoopback ? (
             <>
               <p className="rr-g-second">{assistant.name} runs on the internet. It cannot reach an address that works only on this computer.</p>
-              <p className="rr-g-second">To use {assistant.name}, give this server a public address that starts with https://. The server setup guide shows how.{askSentence("admin") ? ` ${askSentence("admin")}` : ""}</p>
+              {explainServer ? <p className="rr-g-second">To use {assistant.name}, give this server a public address that starts with https://. The server setup guide shows how.{askSentence("admin") ? ` ${askSentence("admin")}` : ""}</p> : null}
             </>
           ) : null}
           {unknownServer ? <p className="rr-g-second">{SERVER_ADDRESS_UNCHECKED}</p> : null}
           {unknownServer && assistant.runsOn === "internet" ? (
             <p className="rr-g-second">{assistant.name} runs on the internet, so it needs a public address that starts with https://.</p>
           ) : null}
-          {!remoteAccess || explainLoopback ? (
+          {awakeNote}
+          {remoteAccess ? null : (
             <RowGroup note={explainLoopback || unknownServer ? undefined : askSentence("admin") || undefined}>
               <Row external href={keyStorageSetupGuide} name="Server setup guide" />
             </RowGroup>
-          ) : null}
+          )}
           {explainLoopback ? (
             <p className="rr-g-second">
               <Link className="underline" href="/connect-an-app">{LOCAL_APP_GUIDANCE}</Link>
@@ -380,6 +389,13 @@ export function ConnectView({
       <>
         {noSources ? <NoSourcesNote name={inlineName} /> : null}
         {sameComputer ? <p className="rr-g-second">{SAME_COMPUTER_ADDRESS_NOTE}</p> : null}
+        {addLink ? (
+          <>
+            <OpenExternalLink className={primaryActionClass} href={addLink} rel="noreferrer" target="_blank">Add to {assistant.name}</OpenExternalLink>
+            <p className="rr-g-second">{assistant.name} opens with this address filled in. Check it, add it, then connect.</p>
+            <p className="rr-g-second">Or add it by hand:</p>
+          </>
+        ) : null}
         <ol className="rr-g-steps">
           {assistant.steps.map((step) => (
             <li key={step}>{step.replace("address above", "address below")}</li>
@@ -389,6 +405,7 @@ export function ConnectView({
         {assistant.commandForAddress
           ? <CopyField value={assistant.commandForAddress(mcpUrl)} label="Command" />
           : <CopyField value={mcpUrl} label="Server address" />}
+        {awakeNote}
         {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
         {assistant.help ? <Row name={`${assistant.name} help`} href={assistant.help} external /> : null}
       </>
@@ -420,7 +437,7 @@ export function ConnectView({
       : requestStatus,
   });
   return (
-    <TaskPage title={`Connect ${assistantName ?? "another app"}`} technical="/connect-an-app/technical">
+    <TaskPage intro={assistant.plans?.full} title={`Connect ${assistantName ?? "another app"}`} technical="/connect-an-app/technical">
       {/* Remote access is the job of the person who runs the server: a member, or a person whose role was not read, gets no notice and makes no read of it. */}
       {member || unread || passwordGate?.serviceDown ? null : <StayOnNotice />}
       {pending.length ? (
