@@ -6075,6 +6075,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (openStructuredAssistance.has(assistanceRequestId)) {
         throw new Error(`Connector emitted duplicate ASSISTANCE.assistance_request_id: ${assistanceRequestId}`);
       }
+      // The person can take minutes to answer: what is here already must not wait for that.
+      await flushAll();
       askedPerson ||= assistanceMsg.owner_action !== "none";
       openStructuredAssistance.set(assistanceRequestId, {
         kind: (assistanceMsg.kind as string | undefined) || "assistance",
@@ -7121,6 +7123,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         terminateChild();
         throw new Error("Connector emitted INTERACTION while already waiting");
       }
+      // The person can take minutes to answer, or never do: what is here already must not wait for that.
+      await flushAll();
       askedPerson = true;
       pendingInteraction = msg;
       const pendingInteractionViolation = new Promise<InteractionResponse>((_, rejectWaiting) => {

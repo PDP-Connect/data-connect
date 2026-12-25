@@ -11,7 +11,7 @@ export const APP_READ_LIMIT_MS = 1500;
 export interface AppHere {
   /** The name of an app DataConnect checked. Null for any other: it only says its name, and a page cannot vouch for it. */
   readonly name: string | null;
-  /** The kinds of record whose newest it may read: not one limited to named records or to a time that ends. */
+  /** The kinds of record whose newest it may read: not one limited to named records or to a time. */
   readonly kinds: readonly string[];
 }
 
@@ -45,7 +45,7 @@ export async function appsThatRead(
       const mine = rows.filter((access) => appSourceKeys(access).includes(`connection:${connectionId}`));
       if (!mine.length) return [];
       const newest = mine.flatMap((access) => access.kinds.filter((kind) =>
-        access.kind_limits?.[kind]?.every((limit) => limit.until || limit.records) !== true));
+        access.kind_limits?.[kind]?.every((limit) => limit.since || limit.until || limit.records) !== true));
       return [{ name: app.verified && app.nameGiven !== false ? app.name : null, kinds: [...new Set(newest)] }];
     });
     // Access that names no account may cover this one: that is not known here.

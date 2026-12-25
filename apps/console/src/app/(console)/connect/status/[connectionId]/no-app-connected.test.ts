@@ -45,9 +45,9 @@ test("an app counts for this data source only when its access names it and is in
   assert.equal(await appsThatRead(async () => reads({ kinds, in_force: false }, "conn_1"), "conn_1"), "none");
 });
 
-test("a kind limited to named records or to a time that ends is not one to ask what is new in", async () => {
-  const kind_limits = { trips: [{ records: 2 }], receipts: [{ until: "2026-01-01" }], profile: [{ since: "2026-01-01" }], places: [{ until: "2026-01-01" }, { fields: ["name"] }] };
-  assert.deepEqual(await appsThatRead(async () => reads({ kinds: Object.keys(kind_limits), kind_limits }, "conn_1"), "conn_1"), here(["profile", "places"]));
+test("a kind limited to named records or to a time is not one to ask about: what arrived may lie outside the limit", async () => {
+  const kind_limits = { trips: [{ records: 2 }], receipts: [{ until: "2026-01-01" }], profile: [{ since: "2026-01-01" }], stays: [{ fields: ["city"] }], places: [{ until: "2026-01-01" }, { fields: ["name"] }] };
+  assert.deepEqual(await appsThatRead(async () => reads({ kinds: Object.keys(kind_limits), kind_limits }, "conn_1"), "conn_1"), here(["stays", "places"]));
 });
 
 test("access that names no account says nothing about this one", async () => {

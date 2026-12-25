@@ -30,7 +30,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
     return {model,offset,zone,language,now};
   }
   const [status,timeline,history,sources] = await Promise.all([
-    getRunStatus(id), getRunTimeline(id),
+    getRunStatus(id), getRunTimeline(id, { newest: true }),
     listSyncHistory({ ...historyRange(offset, now, zone), run_id: id, ...(params.connection_id ? { connection_id: params.connection_id } : {}) }),
     loadHistorySources(true, offset),
   ]);

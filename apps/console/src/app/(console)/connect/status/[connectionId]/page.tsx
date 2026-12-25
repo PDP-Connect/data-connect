@@ -107,7 +107,7 @@ async function readFacts(
   // Same read the data source's own page makes. A failed read stays unknown
   // (undefined); the server having no schedule is null, which the list calls "Manual".
   const [timelineRead, scheduleRead, runStatusRead] = await Promise.all([
-    readResult(selectedRunId ? getRunTimeline(selectedRunId) : Promise.resolve(null), (error) => error.status === 404),
+    readResult(selectedRunId ? getRunTimeline(selectedRunId, { newest: true }) : Promise.resolve(null), (error) => error.status === 404),
     scheduleReadPromise,
     readResult(selectedRunId ? getRunStatus(selectedRunId) : Promise.resolve(null), (error) => error.status === 404),
   ]);
@@ -144,7 +144,7 @@ async function readFacts(
     gaps,
     gapsTruncated: summary?.truncated === true,
     failureReason: runStatus?.terminal_reason ?? runStatus?.failure?.reason,
-    // The timeline is read oldest first and stops at 2,000 events, so a long first sync has no terminal event here.
+    // The end of the timeline can be missing when its read failed; the run itself then still says why it stopped.
     connectorError: terminalConnectorError(terminal) ?? (runStatus?.failure?.connector_error_recovery_hint
       ? { message: runStatus.failure.connector_error_message, recovery_hint: runStatus.failure.connector_error_recovery_hint }
       : runStatus?.failure?.connector_error_message),

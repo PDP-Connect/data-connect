@@ -185,7 +185,7 @@ interface RunEventsPage {
   events?: unknown;
 }
 
-type ListRunEventsPage = (runId: string, page: { cursor: null; limit: number }, req: StreamingRequest) => Promise<RunEventsPage>;
+type ListRunEventsPage = (runId: string, page: { cursor: null; limit: number; newest: true }, req: StreamingRequest) => Promise<RunEventsPage>;
 
 interface BrowserSurfaceLease {
   connector_id: string;
@@ -1861,7 +1861,7 @@ export function registerStreamingRoutes({
   }
 
   async function isCurrentNoResponseBrowserAssistance(runId: string, assistanceId: string, req: StreamingRequest): Promise<boolean> {
-    const page = await listRunEventsPage(runId, { cursor: null, limit: 5000 }, req);
+    const page = await listRunEventsPage(runId, { cursor: null, limit: 5000, newest: true }, req);
     let rawEvents: unknown[] = [];
     if (Array.isArray(page.events)) {
       rawEvents = page.events;

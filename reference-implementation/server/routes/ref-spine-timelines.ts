@@ -53,6 +53,7 @@ interface AppLike {
 interface TimelinePageOptions {
   readonly cursor: string | null;
   readonly limit: number;
+  readonly newest: boolean;
 }
 
 export interface MountRefSpineTimelinesContext {
@@ -109,7 +110,13 @@ function parseTimelinePageOptions(
   // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
   const rawCursor = req.query?.cursor;
   const cursor = typeof rawCursor === "string" && rawCursor.length > 0 ? rawCursor : null;
-  return { cursor, limit };
+  // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
+  const newest = req.query?.newest === "true";
+  if (newest && cursor) {
+    pdppError(res, 400, "invalid_request", "newest reads the end of the timeline and takes no cursor", "newest");
+    return null;
+  }
+  return { cursor, limit, newest };
 }
 
 function mountTimeline(

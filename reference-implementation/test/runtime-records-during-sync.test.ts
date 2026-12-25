@@ -7,50 +7,65 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { loadSyncState } from "../runtime/index.ts";
 import { longestRecordWaitMs } from "../runtime/record-wait.ts";
-import { closeServer, MINIMAL_MANIFEST, runTestConnector, setupConnector, startTestServer } from "./collection-profile.fixture.ts";
+import { closeServer, HUMAN_INTERACTION_MANIFEST, MINIMAL_MANIFEST, runTestConnector, setupConnector, startTestServer } from "./collection-profile.fixture.ts";
 
 const ITEMS = MINIMAL_MANIFEST.streams[0] as (typeof MINIMAL_MANIFEST.streams)[number];
 const MANIFEST = { ...MINIMAL_MANIFEST, streams: [{ ...ITEMS, query: { search: { lexical_fields: ["value"] } } }] };
 
-/** Sends one record, then only says that it goes on, until the file at `finish` is there. */
-const connectorSource = (finish: string) => `
+/** A connector whose steps are `body`; it can use `send`, `wait`, `answer` (the next line it is sent) and `existsSync`. */
+const connectorSource = (body: string) => `
 import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
-createInterface({ input: process.stdin }).once("line", async () => {
-  const send = (message) => new Promise((resolve) => process.stdout.write(JSON.stringify(message) + "\\n", resolve));
-  await send({ type: "RECORD", stream: "${ITEMS.name}", key: "first", data: { id: "first", value: "lighthouse" }, emitted_at: "2026-01-01T00:00:00Z" });
-  while (!existsSync(${JSON.stringify(finish)})) {
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    await send({ type: "PROGRESS", message: "Reading" });
-  }
-  await send({ type: "DONE", status: "succeeded", records_emitted: 1 });
-  process.exit(0);
-});
+const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+const answer = () => lines.next();
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const send = (message) => new Promise((resolve) => process.stdout.write(JSON.stringify(message) + "\\n", resolve));
+const record = (key) => send({ type: "RECORD", stream: "${ITEMS.name}", key, data: { id: key, value: "lighthouse" }, emitted_at: "2026-01-01T00:00:00Z" });
+await answer();
+${body}
+process.exit(0);
 `;
 
-test("a record of a slow source can be found while its sync still runs", async (t) => {
+/** A server and one connector on it. `found` counts the stored records by searching for them. */
+async function setUp(t: TestContext, body: (dir: string) => string, manifest = MANIFEST) {
   const dir = mkdtempSync(join(tmpdir(), "during-sync-"));
-  const finish = join(dir, "finish");
   const connectorPath = join(dir, "connector.mjs");
-  writeFileSync(connectorPath, connectorSource(finish));
+  writeFileSync(connectorPath, connectorSource(body(dir)));
   const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   t.after(async () => {
     await closeServer(server);
     rmSync(dir, { force: true, recursive: true });
   });
-  const { connectorId, ownerToken } = await setupConnector(server, server.asPort, MANIFEST);
+  const { connectorId, ownerToken } = await setupConnector(server, server.asPort, manifest);
   const rsUrl = `http://localhost:${server.rsPort}`;
-  let ended = false;
-  const run = runTestConnector({ connectorId, connectorPath, manifest: MANIFEST, ownerToken, persistState: true, rsUrl } as never)
-    .finally(() => { ended = true; });
-  const found = async () => {
-    const response = await fetch(`${rsUrl}/v1/search?q=lighthouse`, { headers: { authorization: `Bearer ${ownerToken}` } });
-    const body = await response.text();
-    assert.equal(response.status, 200, body);
-    return (JSON.parse(body) as { data: unknown[] }).data.length;
+  return {
+    dir,
+    found: async () => {
+      const response = await fetch(`${rsUrl}/v1/search?q=lighthouse`, { headers: { authorization: `Bearer ${ownerToken}` } });
+      const text = await response.text();
+      assert.equal(response.status, 200, text);
+      return (JSON.parse(text) as { data: unknown[] }).data.length;
+    },
+    place: () => loadSyncState(connectorId, ownerToken, { rsUrl }),
+    sync: (more: object = {}) =>
+      runTestConnector({ connectorId, connectorPath, manifest, ownerToken, persistState: true, rsUrl, ...more } as never),
   };
+}
+
+test("a record of a slow source can be found while its sync still runs", async (t) => {
+  // One record, then only words that it goes on, until the file "finish" is there.
+  const { dir, found, sync } = await setUp(t, (folder) => `
+await record("first");
+while (!existsSync(${JSON.stringify(join(folder, "finish"))})) {
+  await wait(200);
+  await send({ type: "PROGRESS", message: "Reading" });
+}
+await send({ type: "DONE", status: "succeeded", records_emitted: 1 });`);
+  let ended = false;
+  const run = sync().finally(() => { ended = true; });
   const startedAt = performance.now();
   let hits = 0;
   try {
@@ -62,11 +77,54 @@ test("a record of a slow source can be found while its sync still runs", async (
     assert.equal(ended, false, "the sync still runs");
     assert.equal(hits, 1, "the record can be found during the sync");
   } finally {
-    writeFileSync(finish, "");
+    writeFileSync(join(dir, "finish"), "");
     const result = await run;
     assert.equal(result.status, "succeeded");
   }
   assert.equal(await found(), 1, "and it is stored once");
+});
+
+test("what arrived before a question to the person is stored while the question waits, and stays when nobody answers", async (t) => {
+  const { found, sync } = await setUp(t, () => `
+await record("first");
+await send({ type: "INTERACTION", request_id: "code", kind: "otp", message: "Enter the code", timeout_seconds: 60 });
+await answer();
+await send({ type: "DONE", status: "failed", records_emitted: 1, error: { code: "no_code", message: "No code came", retryable: true } });`,
+    { ...MANIFEST, capabilities: HUMAN_INTERACTION_MANIFEST.capabilities } as typeof MANIFEST);
+  let whileWaiting: number | null = null;
+  await sync({
+    onInteraction: async (message: { request_id: string }) => {
+      whileWaiting = await found();
+      return { request_id: message.request_id, status: "timeout", type: "INTERACTION_RESPONSE" };
+    },
+  }).catch(() => null);
+  assert.equal(whileWaiting, 1, "stored while the question waits");
+  assert.equal(await found(), 1, "and still there afterwards");
+});
+
+test("a crash after an early save leaves the place where it was, and the next sync is complete", async (t) => {
+  const { dir, found, place, sync } = await setUp(t, (folder) => `
+const again = existsSync(${JSON.stringify(join(folder, "again"))});
+await record("a");
+await send({ type: "STATE", stream: "${ITEMS.name}", cursor: { last: "a" } });
+await record("b");
+if (!again) {
+  for (let step = 0; step < 20; step += 1) {
+    await wait(200);
+    await send({ type: "PROGRESS", message: "Reading" });
+  }
+  process.exit(1);
+}
+await record("c");
+await send({ type: "STATE", stream: "${ITEMS.name}", cursor: { last: "c" } });
+await send({ type: "DONE", status: "succeeded", records_emitted: 3 });`);
+  await assert.rejects(sync());
+  assert.equal(await found(), 2, "both records were saved before the crash");
+  assert.equal((await place())?.[ITEMS.name], undefined, "the place did not move");
+  writeFileSync(join(dir, "again"), "");
+  assert.equal((await sync()).status, "succeeded");
+  assert.equal(await found(), 3, "every record is there once");
+  assert.deepEqual((await place())?.[ITEMS.name], { last: "c" });
 });
 
 test("records wait seconds at the start of a sync and five minutes at most, so a long sync adds few extra saves", () => {
