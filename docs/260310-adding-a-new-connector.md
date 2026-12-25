@@ -41,55 +41,20 @@ Add the connector in `PDP-Connect/data-connectors`:
 
 DataConnect reads connector availability from the signed connector index published by `data-connectors`, not from app submissions.
 
-## Local runtime verification
+## Local verification
 
-DataConnect has two connector locations in dev:
+The server inside DataConnect installs connectors from the signed index. The
+repository keeps no copy of them. Start the app with `pnpm run tauri:dev`, add
+the source, and start a sync.
 
-- repo source: `./connectors/`
-- runtime copy: `~/.dataconnect/connectors/`
+## Identity metadata
 
-Use:
-
-- `pnpm run tauri:dev`
-
-That fetches missing required connectors and syncs the repo copy into the runtime copy.
-
-Verify:
-
-- the connector shows up in runtime platform loading
-- you can start it from the app
-
-## Platform registry: when you still need it
-
-You do not always need a platform registry entry for app-submission logos anymore.
-
-You still need local platform registry metadata when any of these are true:
-
-- you need a local app id that intentionally differs from upstream `sourceId`
-- you need app-specific aliases beyond the canonical aliases published upstream
-- you want a local override for the default ingest scope
-- you need product-policy fields like `showInConnectList`
-- you want source/home/connect surfaces to resolve the platform consistently
-
-Examples where registry metadata matters:
-
-- `shop` -> `shop.app`
-- `oura` -> `ouraring.com`
-- `x` -> `x.com`
-
-Prefer publishing connector identity metadata in `data-connectors`:
+Publish connector identity metadata in `data-connectors`:
 
 - `consumer_metadata.display_name`
 - `consumer_metadata.brand_domain`
 - canonical `consumer_metadata.aliases`
 - optional `consumer_metadata.default_scope`
-
-Keep local overlay metadata in `src/lib/platform/registry.overlay.json` for:
-
-- `connectorId`
-- `showInConnectList`
-- local `id` override when needed
-- app-specific alias or scope overrides
 
 ## What should work with no extra human icon step
 
@@ -109,7 +74,6 @@ That means "add a valid connector scope" should be enough for `/apps` card sourc
 - app submission uses those exact scopes
 - `/apps` shows the required-source logos you expect
 - if the source needs a canonical domain, alias, or default scope, it is published upstream in `data-connectors`
-- if the runtime connector needs an app-specific id or visibility rule, `src/lib/platform/registry.overlay.json` has that override
 
 ## Decision rule
 

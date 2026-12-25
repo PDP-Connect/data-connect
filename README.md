@@ -214,8 +214,7 @@ Use this path if a binary is not available for your platform.
 
 - Node.js 24.15.0 or later. Desktop release CI uses 24.22.1.
 - Rust stable and the Tauri build prerequisites for your operating system.
-- Internet access during setup to install dependencies and resolve bundled
-  connectors when they are absent.
+- Internet access during setup to install dependencies.
 
 ### Run the development application
 
@@ -227,9 +226,7 @@ pnpm install
 pnpm run tauri:dev
 ```
 
-`pnpm run tauri:dev` builds required local helper programs when needed. It also
-resolves the bundled connectors from the signed connector index when they are
-not already present.
+`pnpm run tauri:dev` builds required local helper programs when needed.
 
 ### Create a package
 
@@ -258,17 +255,14 @@ fictional sample data. It does not need an account or a Personal Server.
 
 ## Browser Requirements
 
-DataConnect uses browser automation for legacy connectors and for browser-based
-PDPP collection profiles.
+DataConnect uses browser automation for browser-based PDPP collection profiles.
 
 1. If you installed Chrome or Edge, DataConnect can use that browser.
 2. If no supported system browser is found, DataConnect can use the Chromium
    build bundled with the installer.
-3. For local builds without bundled Chromium, DataConnect provisions Chromium at
-   runtime when needed.
 
-DataConnect stores the downloaded browser in `~/.dataconnect/browsers/`. It
-persists across app updates.
+If an earlier version of DataConnect downloaded a browser to
+`~/.dataconnect/browsers/`, DataConnect uses it before the bundled one.
 
 ## Data sources
 
@@ -304,16 +298,7 @@ To collect ChatGPT data:
 3. Complete any browser sign-in or verification step.
 4. Select **Start import**.
 
-### Legacy browser connectors
-
-DataConnect keeps its Playwright-based legacy connectors. They automate export
-flows in a browser and write exports to local disk. The bundled legacy
-connectors currently cover ChatGPT, Claude, GitHub, H-E-B, Instagram,
-Instagram Ads, LinkedIn, Oura, Shop, Spotify, Whole Foods Market, and YouTube.
-
-These connectors depend on the website and export process of each service. A
-service can change that process without notice. A connector can therefore fail
-or collect less data than expected.
+### Connector artifacts
 
 The [PDP-Connect Data Connectors repository](https://github.com/PDP-Connect/data-connectors)
 contains the connector artifacts and their signed index.
@@ -336,22 +321,6 @@ default.
 
 To stop Timeline access, select **Revoke Timeline access** in Timeline. The
 app revokes the local approval and returns you to the consent screen.
-
-## Connector management
-
-Connector versions use two pinned files: `connectors/connector-dependencies.json`
-and `connectors/lock.json`.
-
-```bash
-pnpm run connectors:resolve
-pnpm run connectors:check
-```
-
-`connectors:resolve` resolves the pinned versions from the signed connector
-index and updates the bundled connector tree. `connectors:check` verifies the
-lockfile and the integrity of each recorded profile, entrypoint, and provenance
-file without changing them. It does not attest to auxiliary files that are not
-part of those lock entries.
 
 ## Releasing
 
@@ -379,8 +348,8 @@ build legs.
 ## Not supported yet
 
 - Timeline data from sources other than verified GitHub PDPP records.
-- A guarantee that every legacy connector works with every account, browser, or
-  service change.
+- A guarantee that every connector works with every account, browser, or service
+  change.
 
 ## License
 
