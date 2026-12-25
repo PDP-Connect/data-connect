@@ -361,6 +361,8 @@ interface IngestOutcome {
   changed: boolean;
   /** An append-only stream kept the record it already had; the data sent differs from it. */
   conflict?: true;
+  /** The live record that this write replaced or deleted. */
+  previousData?: JsonObject | null;
   retainedSizeDelta?: JsonObject;
   /** The size delta committed with the write; the caller must not add it again. */
   retainedSizeDeltaApplied?: boolean;
@@ -371,6 +373,7 @@ interface IngestOutcome {
 interface DurableIngestOutcome {
   kind: "noop" | "changed" | "conflict";
   op?: "upsert" | "delete";
+  previousData?: JsonObject | null;
   retainedSizeDelta?: JsonObject;
   retainedSizeDeltaApplied?: boolean;
   selfHeal?: boolean;
@@ -2504,6 +2507,7 @@ export async function postgresIngestRecord(
       return finishDurableOutcome({
         kind: "changed",
         op,
+        previousData: current && !current.deleted ? (current.record_json as JsonObject | null) : null,
         retainedSizeDeltaApplied: true,
         selfHeal,
         version: nextVersion,
@@ -2527,6 +2531,7 @@ export async function postgresIngestRecord(
   const result: IngestOutcome = {
     accepted: true,
     changed: true,
+    ...(outcome.previousData ? { previousData: outcome.previousData } : {}),
     ...(outcome.retainedSizeDelta ? { retainedSizeDelta: outcome.retainedSizeDelta } : {}),
     ...(outcome.retainedSizeDeltaApplied ? { retainedSizeDeltaApplied: true } : {}),
     ...(outcome.version === undefined ? {} : { version: outcome.version }),

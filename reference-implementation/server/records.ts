@@ -320,7 +320,7 @@ interface VersionAllocationRow {
 type DurableIngestOutcome =
   | { kind: "noop" }
   | { kind: "conflict" }
-  | { kind: "changed"; op: "delete" | "upsert"; selfHeal: boolean; version: number };
+  | { kind: "changed"; op: "delete" | "upsert"; previousJson: string | null; selfHeal: boolean; version: number };
 interface RecordIngestOutcome {
   accepted: boolean;
   changed: boolean;
@@ -748,11 +748,16 @@ interface IndexWorkWaiter {
   settled: boolean;
   timer: NodeJS.Timeout;
 }
-interface ClientEventChange {
+export interface ClientEventChange {
   connectionId: string;
   connectorId: string;
   connectorInstanceId: string;
+  /** The record after the change; null for a delete. */
+  data: RecordData | null;
   emittedAt: string;
+  /** The live record before the change; null when there was none. */
+  previousData: RecordData | null;
+  recordKey: string;
   stream: string;
   version: number | null;
 }
@@ -829,6 +834,15 @@ function parseStoredRecordData(recordJson: string): RecordData {
     throw new Error("[records] stored record_json must contain an object");
   }
   return parsed;
+}
+
+/** For the change notice after a committed write: unreadable stored JSON must not turn that write into an error. */
+function previousRecordData(recordJson: string | null): RecordData | null {
+  try {
+    return recordJson === null ? null : parseStoredRecordData(recordJson);
+  } catch {
+    return null;
+  }
 }
 
 function asSqliteBindValue(value: unknown): BindValue {
@@ -2243,9 +2257,12 @@ async function ingestPostgresRecord(
 ): Promise<RecordIngestOutcome> {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  const outcome = toRecordIngestOutcome(
-    await postgresIngestRecord(storageTarget, toPostgresRecordInput(record), toPostgresIngestOptions(options))
+  const stored = await postgresIngestRecord(
+    storageTarget,
+    toPostgresRecordInput(record),
+    toPostgresIngestOptions(options)
   );
+  const outcome = toRecordIngestOutcome(stored);
   if (isChangedRecordIngestOutcome(outcome)) {
     const { stream } = record;
     // The write's size delta, or the mark that says it is missing, committed with the record.
@@ -2269,7 +2286,10 @@ async function ingestPostgresRecord(
       connectionId: connectorInstanceId,
       connectorId,
       connectorInstanceId,
+      data: record.op !== "delete" && isRecordData(record.data) ? record.data : null,
       emittedAt: record.emitted_at ?? nowIso(),
+      previousData: stored.previousData ?? null,
+      recordKey: encodeKey(record.key),
       stream,
       version: outcome.version ?? null,
     });
@@ -2601,7 +2621,13 @@ async function ingestSqliteRecord(
     });
 
     crashPoint("ingest:before-commit");
-    return finishDurableOutcome({ kind: "changed", op, selfHeal, version: nextVersion });
+    return finishDurableOutcome({
+      kind: "changed",
+      op,
+      previousJson: current && !current.deleted ? current.record_json : null,
+      selfHeal,
+      version: nextVersion,
+    });
   });
   crashPoint("ingest:after-commit-before-ack");
 
@@ -2640,7 +2666,10 @@ async function ingestSqliteRecord(
     connectionId: connectorInstanceId,
     connectorId,
     connectorInstanceId,
+    data: op !== "delete" && isRecordData(data) ? data : null,
     emittedAt: effectiveEmittedAt,
+    previousData: previousRecordData(outcome.previousJson),
+    recordKey,
     stream,
     version: outcome.version,
   });

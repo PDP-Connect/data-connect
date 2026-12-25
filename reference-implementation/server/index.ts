@@ -411,6 +411,7 @@ import {
 } from "./sqlite-relation-key-indexes.ts";
 import {
   aggregateRecordsAcrossBindings,
+  type ClientEventChange,
   assertSqliteConnectorInstanceWritableWithinTransaction,
   classifyIngestFailure,
   deleteAllRecords,
@@ -10433,16 +10434,7 @@ async function startServerOwned(
   // enqueues envelopes after a record_changes row has committed; the
   // worker handles signing, HTTP delivery, and retry.
   const clientEventEnqueueTasks = new Set<Promise<void>>();
-  async function enqueueClientEvents(change: {
-    connectorId: string;
-    connectorInstanceId: string;
-    connectionId?: string | null;
-    data: Record<string, unknown> | null;
-    stream: string;
-    version: number | null;
-    emittedAt: string;
-    recordKey: string;
-  }): Promise<void> {
+  async function enqueueClientEvents(change: ClientEventChange): Promise<void> {
     try {
       const subs = await listActiveSubscriptions();
       if (subs.length === 0) {
@@ -10461,6 +10453,7 @@ async function startServerOwned(
           data: change.data,
           emittedAt: change.emittedAt,
           ownerSubjectId: changedInstanceOwner,
+          previousData: change.previousData,
           recordKey: change.recordKey,
           stream: change.stream,
           version: Number(change.version) || 0,
@@ -10509,16 +10502,7 @@ async function startServerOwned(
     }
   }
   setClientEventEnqueueHook(
-    (change: {
-      connectorId: string;
-      connectorInstanceId: string;
-      connectionId?: string | null;
-      data: Record<string, unknown> | null;
-      stream: string;
-      version: number | null;
-      emittedAt: string;
-      recordKey: string;
-    }) => {
+    (change: ClientEventChange) => {
       const task = enqueueClientEvents(change);
       clientEventEnqueueTasks.add(task);
       // biome-ignore lint/complexity/noVoid: The side effect is intentionally fire-and-forget by this runtime contract.
