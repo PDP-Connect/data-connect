@@ -376,9 +376,9 @@ export interface StartMessage {
   collection_mode?: "full_refresh" | "incremental";
   /** Canonical boundary fingerprint that a terminal coverage verdict must echo. */
   collection_scope?: string;
-  detail_gaps?: readonly DetailGapStartEntry[];
   /** The DETAIL_GAP reasons this host keeps. Absent: an older host, which keeps the ones it knew before this field. */
   detail_gap_reasons?: readonly string[];
+  detail_gaps?: readonly DetailGapStartEntry[];
   /**
    * The host advertises the protocol capabilities it implements. Absent means
    * none (an older host). A connector MUST NOT emit empty_keys/unchanged_keys
