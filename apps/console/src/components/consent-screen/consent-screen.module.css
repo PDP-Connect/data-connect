@@ -763,15 +763,15 @@
   .technical { grid-column: 2; grid-row: 5; margin-top: calc(-1 * 28px); }
   .footInner { max-width: 1040px; }
   /* Measured once the scripts run: the two left parts stack and stay, the lower one scrolling by itself if it
-     is taller than the window leaves. */
-  .pickerGrid[data-stick] .who { grid-row: 2 / span 3; align-self: start; position: sticky; top: 28px; }
+     is taller than the window leaves. The --stick-* lengths come from left-column.ts, which decides data-stick. */
+  .pickerGrid[data-stick] .who { grid-row: 2 / span 3; align-self: start; position: sticky; top: var(--stick-top); }
   .pickerGrid[data-stick] .after {
     grid-row: 2 / span 3;
     align-self: start;
     position: sticky;
-    margin-top: calc(var(--identity-height) + var(--scale-16));
-    top: calc(28px + var(--identity-height) + var(--scale-16));
-    max-height: calc(100dvh - var(--identity-height) - var(--foot-height) - var(--scale-56));
+    margin-top: calc(var(--identity-height) + var(--stick-gap));
+    top: calc(var(--stick-top) + var(--identity-height) + var(--stick-gap));
+    max-height: calc(100dvh - var(--identity-height) - var(--foot-height) - var(--stick-reserved));
     overflow-y: auto;
   }
 }

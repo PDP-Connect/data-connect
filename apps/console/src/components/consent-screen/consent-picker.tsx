@@ -46,6 +46,7 @@ import {
   approvalLimitLabels,
   approvalMoreLabels,
   approvalNotInSelectAll,
+  approvalOpenToChoose,
   approvalPickerAfter,
   approvalPickerHeadline,
   approvalPickerIdentity,
@@ -66,6 +67,7 @@ import { Button, buttonClass } from "../../app/(console)/components/button.tsx";
 import { SourceName } from "../source-name.tsx";
 import { ApprovingAsLine, NotYouForm, useNotYou } from "./approving-as.tsx";
 import { PICK_FIELD, PICK_FORM_ID, pickerSources, selectionFromFields } from "./consent-form-decision.ts";
+import { leftColumnStays, leftColumnVariables } from "./left-column.ts";
 import type {
   ConsentActionResult,
   ConsentDecision,
@@ -172,6 +174,12 @@ function streamLimitSummary(stream: ConsentStreamModel, fields: Record<string, b
     totalFields: stream.fields.length,
     ...range,
   }, language);
+}
+
+/** A saved limit counts while its type is chosen; on an unticked type it is kept for when that type is ticked again. */
+function limitedNow(source: ConsentSourceModel, { fieldSelection, ranges, selection }: Pick<RowChoices, "fieldSelection" | "ranges" | "selection">, language: string): boolean {
+  return source.streams.some(stream => selection[source.id]?.[stream.name]
+    && streamLimitSummary(stream, fieldSelection[stream.id] ?? {}, language, ranges[stream.id]));
 }
 
 /** What the person can change about one source and its types; the rows share it. */
@@ -336,7 +344,7 @@ function SourceRow({ account, active, choices, formId, hidden, initiallyOpen, sc
   const { searchQuery, selection } = choices;
   const total = source.streams.length;
   const chosen = source.streams.filter(stream => selection[source.id]?.[stream.name]).length;
-  const limited = source.streams.some(stream => streamLimitSummary(stream, choices.fieldSelection[stream.id] ?? {}, language, choices.ranges[stream.id]));
+  const limited = limitedNow(source, choices, language);
   const allSelected = ordinaryListsChosen(source, selection[source.id]);
   const [isOpen, setIsOpen] = useState(initiallyOpen || source.streams.some((s) => s.selected));
   // A search forces rows open, but closing one must still work while filtering. A fold made during a search
@@ -471,6 +479,7 @@ export function ConsentPicker({
   const searchRef = useRef<HTMLInputElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const identityRef = useRef<HTMLElement>(null);
+  const afterRef = useRef<HTMLElement>(null);
   const footRef = useRef<HTMLElement>(null);
   const failureRef = useRef<HTMLParagraphElement>(null);
   // Whether the foot is pinned to the window: only while it takes at most a third of the window's height.
@@ -519,8 +528,9 @@ export function ConsentPicker({
   };
 
   // The foot's height is the same pinned or not, so the answer holds until the window or the foot's words change.
-  // While it is pinned the window scrolls a focused control clear of it. The left column stays in view under the
-  // same measures, and only while the head of it fits the window; the styles decide at which widths.
+  // While it is pinned the window scrolls a focused control clear of it. The left column stays in view only while
+  // its lower part keeps a usable height under everything the styles take from the window (left-column.ts); the
+  // styles decide at which widths.
   useEffect(() => {
     const foot = footRef.current;
     const grid = gridRef.current;
@@ -533,15 +543,16 @@ export function ConsentPicker({
       const pin = approvalBarPinned(footHeight, window.innerHeight);
       setPinned(pin);
       root.style.scrollPaddingBottom = pin ? `${footHeight}px` : "";
-      grid.style.setProperty("--identity-height", `${identityHeight}px`);
-      grid.style.setProperty("--foot-height", `${pin ? footHeight : 0}px`);
-      grid.toggleAttribute("data-stick", identityHeight + footHeight < window.innerHeight);
+      const column = { identity: identityHeight, foot: pin ? footHeight : 0 };
+      for (const [name, value] of Object.entries(leftColumnVariables(column))) grid.style.setProperty(name, value);
+      grid.toggleAttribute("data-stick", leftColumnStays({ ...column, after: afterRef.current?.scrollHeight ?? 0, viewport: window.innerHeight }));
     };
     measure();
     window.addEventListener("resize", measure);
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
     observer?.observe(foot);
     observer?.observe(identity);
+    if (afterRef.current) observer?.observe(afterRef.current);
     return () => {
       window.removeEventListener("resize", measure);
       observer?.disconnect();
@@ -589,6 +600,14 @@ export function ConsentPicker({
   const hiddenTickedCount = chosenSources.filter(({ source }) => !visibleSources.includes(source)).length;
   const hiddenTickedSummary = approvalHiddenTickedSummary(hiddenTickedCount, chosenSources.length - hiddenTickedCount);
   const activeSource = visibleSources[activeIndex];
+  // Enter ticks or unticks a found source; one with only types that take their own tick has to be opened.
+  const activeCue = !activeSource ? ""
+    : !activeSource.streams.some(stream => !stream.inventoryOnly) ? approvalOpenToChoose
+      : `Enter ${ordinaryListsChosen(activeSource, selection[activeSource.id]) ? "unticks" : "ticks"} it.`;
+  const found = activeSource ? `${activeSource.name}, ${rowAccounts.get(activeSource.id) || "data source"}. ${activeCue}`
+    : query ? approvalSourceMatches(visibleSources.length, model.sources.length, language) : "";
+  // Chosen sources that the search hides are said too, in the words the page shows.
+  const searchStatus = hiddenTickedSummary ? `${found.replace(/\.$/u, "")}. ${hiddenTickedSummary}` : found;
   function clearSearch() {
     setSearch("");
     setActiveIndex(-1);
@@ -642,7 +661,7 @@ export function ConsentPicker({
   }
 
   const allStreams = model.sources.flatMap(source => source.streams);
-  const limitedSources = model.sources.filter(source => source.streams.some(stream => streamLimitSummary(stream, fieldSelection[stream.id] ?? {}, language, ranges[stream.id])));
+  const limitedSources = model.sources.filter(source => limitedNow(source, choices, language));
   const invalidRange = model.sources.some(source => source.streams.some(stream => {
     const range = ranges[stream.id];
     return selection[source.id]?.[stream.name] && range?.since && range.until && range.until < range.since;
@@ -821,7 +840,7 @@ export function ConsentPicker({
   const headline = approvalPickerHeadline({ name: client.nameNotice ? null : client.name, ...clientTrustFacts(client) });
   const identity = approvalPickerIdentity({ name: client.nameNotice ? null : client.name, clientId: client.id, returnHost: client.returnTo, ...clientTrustFacts(client) });
   const purpose = purposeLine(model, vouchedName);
-  // The page's model carries no time limit of the app's own: a request made on this page states none.
+  // This page opens only when the app sent no authorization_details, so the app stated no time limit.
   const after = approvalPickerAfter(null);
   const policyLinks = clientPublishedLinks(client.policyLinks);
   const chosenOfOrdinary = visibleSources.some(source => source.streams.some(stream => !stream.inventoryOnly) && !ordinaryListsChosen(source, selection[source.id]));
@@ -885,11 +904,7 @@ export function ConsentPicker({
                   {search ? <Button tone="link" aria-label="Clear search" className={styles.searchClear} onClick={clearSearch}>×</Button> : null}
                 </div>
               ) : null}
-              <span className="sr-only" role="status" aria-atomic="true">
-                {activeSource
-                  ? `${activeSource.name}, ${rowAccounts.get(activeSource.id) || "data source"}. Enter ${ordinaryListsChosen(activeSource, selection[activeSource.id]) ? "unticks" : "ticks"} it.`
-                  : query ? approvalSourceMatches(visibleSources.length, model.sources.length, language) : ""}
-              </span>
+              <span className="sr-only" role="status" aria-atomic="true">{searchStatus}</span>
               {scripted && !oneSource ? (
                 <div className={styles.chosenLine}>
                   <p className={styles.note} data-approval-chosen role="status">{approvalChosenCount(chosenSources.length, model.sources.length, language)}</p>
@@ -939,7 +954,7 @@ export function ConsentPicker({
           </section>
         </fieldset>
         {offersSources ? (
-          <section aria-labelledby="approval-after" className={styles.after} data-approval-after>
+          <section aria-labelledby="approval-after" className={styles.after} data-approval-after ref={afterRef}>
             <h2 className={styles.heading} id="approval-after">{approvalLabels.after}</h2>
             <div className={styles.facts} data-approval-outcomes>
               {after.lines.map(line => <p key={line}>{line}</p>)}
@@ -969,7 +984,8 @@ export function ConsentPicker({
             ) : null}
           </section>
         ) : null}
-        <TechnicalLine hydrated={hydrated} href={technicalHref} model={model} parts={offersSources ? approvalRecordParts : ""} source={technicalSource} />
+        {/* Keyed to the request: another one starts closed, holding nothing of the last. */}
+        <TechnicalLine hydrated={hydrated} href={technicalHref} key={technicalSource ?? model.challenge} model={model} parts={offersSources ? approvalRecordParts : ""} source={technicalSource} />
       </div>
 
       <aside aria-label="Your choice" className={styles.foot} data-bar={pinned ? "pinned" : "flow"} data-picker-foot ref={footRef}>
@@ -1032,17 +1048,21 @@ function TechnicalLine({ href, hydrated, model, parts, source }: {
 }) {
   const [open, setOpen] = useState(false);
   const [read, setRead] = useState<{ value: unknown } | "failed" | null>(null);
+  // What was read belongs to one opening: closing drops it, and an answer that arrives for an earlier one is ignored.
+  const opening = useRef(0);
   async function toggle() {
+    const current = ++opening.current;
     setOpen(!open);
-    if (open || !source || (read && read !== "failed")) return;
     setRead(null);
+    if (open || !source) return;
     try {
       const response = await fetch(source, { cache: "no-store" });
       // A signed-out person is sent to sign in, which answers with a page: the link below goes there properly.
       if (!response.ok || response.redirected) throw new Error("not the request");
-      setRead({ value: await response.json() });
+      const value: unknown = await response.json();
+      if (current === opening.current) setRead({ value });
     } catch {
-      setRead("failed");
+      if (current === opening.current) setRead("failed");
     }
   }
   return (

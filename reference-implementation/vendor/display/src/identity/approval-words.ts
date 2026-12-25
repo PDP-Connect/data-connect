@@ -902,9 +902,11 @@ export function approvalPickerHeadline(input: {
   return { before: approvalNameVouched(input) ? "" : "An app that calls itself ", name, after: " wants to read your data" };
 }
 
+/** The picker's advice names its own button, Allow; the server-drawn pages keep {@link unverifiedAppWarning}. */
+const pickerStartedIt = "Allow this only if you started it yourself a moment ago.";
 export const approvalPickerWarning = {
-  named: `DataConnect can’t confirm that name. ${unverifiedAppWarning}`,
-  unnamed: `DataConnect can’t confirm who is asking. ${unverifiedAppWarning}`,
+  named: `DataConnect can’t confirm that name. ${pickerStartedIt}`,
+  unnamed: `DataConnect can’t confirm who is asking. ${pickerStartedIt}`,
 };
 
 /** What the picker says under its headline: the checked address or the warning, then where the person goes. */
@@ -952,6 +954,8 @@ export function approvalRowTypeCount(chosen: number, offered: number, language =
   };
 }
 export const approvalSomeLimited = "some limited";
+/** What a search says to a screen reader about a source that has no tick of its own to offer. */
+export const approvalOpenToChoose = "Open it to choose its types.";
 /** Under a type that only its own tick chooses. */
 export const approvalNotInSelectAll = "Not included in Select all";
 export const approvalLimitLabels = {

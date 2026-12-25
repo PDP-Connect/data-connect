@@ -312,7 +312,7 @@ test("many-source state keeps search and filters the source rows", () => {
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /2 data sources/);
   const search = view.getByRole("searchbox", { name: "Find a data source" });
   fireEvent.change(search, { target: { value: "person12@example.com" } });
-  assert.ok(view.getByText("1 of 12 data sources match"));
+  assert.equal(announcement(view).textContent, "1 of 12 data sources match. 2 ticked, not shown.");
   const shown = sourceBox(view, "person12@example.com");
   assert.equal(shown.checked, false);
   assert.match(view.getByRole("complementary", { name: "Your choice" }).textContent, /2 data sources/);
@@ -1119,7 +1119,7 @@ test("operator registration names the server as the verifier", () => {
   assert.ok(view.getByRole("heading", { level: 1, name: `${registered.client.name} wants to read your data` }));
   assert.ok(view.getByText("Set up on this server."));
   assert.equal(view.queryByText(/return\.example · Verified by this server/), null);
-  assert.doesNotMatch(view.container.textContent ?? "", /Approve only if you started this yourself a moment ago/);
+  assert.doesNotMatch(view.container.textContent ?? "", /started (?:this|it) yourself a moment ago/);
 });
 test("a missing retention promise is omitted instead of attributed to the app", () => {
   const missing = buildConsentDemoModel("normal");
@@ -1203,6 +1203,170 @@ test("bulk search unticks only Alice and reports hidden Bob", async () => {
  fireEvent.click(view.getByRole("button",{name:"Show all"}));
  assert.equal(view.getByRole("searchbox").value,"");
  assert.equal(view.queryByText(/ticked, not shown/),null);
+});
+
+/** Nine accounts of one source, enough for the page to offer its search; account 0 can be given its own types. */
+function searchableAccounts(firstStreams) {
+  const sample = structuredClone(buildConsentDemoModel("normal"));
+  const template = sample.sources[0];
+  sample.sources = Array.from({ length: 9 }, (_, i) => ({
+    ...template,
+    id: `account-${i}`,
+    account: `Person ${i}`,
+    streams: ((i === 0 && firstStreams?.(template.streams)) || template.streams)
+      .map((stream) => ({ ...stream, id: `account-${i}:${stream.name}`, selected: false })),
+  }));
+  return sample;
+}
+
+test("a search that hides a chosen source says so to a screen reader, and stops when the search is cleared", async () => {
+  const view = closedPickerView(searchableAccounts());
+  await act(async () => {});
+  fireEvent.click(sourceBox(view, "Person 0"));
+  fireEvent.change(view.getByRole("searchbox"), { target: { value: "Person 1" } });
+  assert.equal(announcement(view).textContent, "1 of 9 data sources match. 1 ticked, not shown.");
+  fireEvent.keyDown(view.getByRole("searchbox"), { key: "ArrowDown" });
+  assert.match(announcement(view).textContent, /Person 1\. Enter ticks it\. 1 ticked, not shown\.$/u, "a found account keeps saying it");
+  fireEvent.click(view.getByRole("button", { name: "Clear search" }));
+  assert.doesNotMatch(announcement(view).textContent, /not shown/u);
+});
+
+test("the search offers no tick for a source with only technical types: it says to open it", async () => {
+  const view = closedPickerView(searchableAccounts((streams) => [{ ...streams[0], name: "archive_metadata", label: "Archive metadata", inventoryOnly: true }]));
+  await act(async () => {});
+  const search = view.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "Person 0" } });
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  assert.match(announcement(view).textContent, /Person 0\. Open it to choose its types\.$/u);
+  assert.doesNotMatch(announcement(view).textContent, /Enter|ticks/u);
+  fireEvent.change(search, { target: { value: "Person 1" } });
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  assert.match(announcement(view).textContent, /Enter ticks it\./u, "a source with ordinary types still takes Enter");
+});
+
+test("a limit counts as \"some limited\" only while its type is chosen, and is kept while it is not", async () => {
+  const view = closedPickerView(buildConsentDemoModel("one"));
+  await act(async () => {});
+  const tick = () => view.getByRole("checkbox", { name: /Your saved tracks/ });
+  const counted = () => {
+    const page = view.container.textContent ?? "";
+    const row = /some limited/u.test(page);
+    assert.equal(/1 data source limited/u.test(page), row, "the row and the line above the list agree");
+    return row;
+  };
+  await act(async () => fireEvent.click(limitButton(typePanel(view, "Your saved tracks"))));
+  fireEvent.change(view.getByLabelText("Last updated since"), { target: { value: "2026-11-20" } });
+  assert.equal(counted(), false, "a limit on a type that is not chosen");
+  fireEvent.click(view.getByRole("checkbox", { name: /Your playlists/ }));
+  assert.equal(counted(), false, "its source is chosen, the limited type is not");
+  fireEvent.click(tick());
+  assert.equal(counted(), true, "the limited type is chosen");
+  fireEvent.click(tick());
+  assert.equal(counted(), false, "unticked again");
+  assert.equal(view.getByLabelText("Last updated since").value, "2026-11-20", "the limit stays saved");
+  fireEvent.click(tick());
+  assert.equal(counted(), true, "and counts again with its type");
+});
+
+/** A permission page whose technical details are read from `source`, with `fetch` answering as `answer` says. */
+function technicalPage(answer) {
+  const original = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = (url) => {
+    asked.push(url);
+    return Promise.resolve(answer(url, asked.length));
+  };
+  const props = (source) => ({
+    model: buildConsentDemoModel("one"),
+    technicalHref: `${source}&technical=1`,
+    technicalSource: source,
+    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  });
+  const view = render(createElement(ConsentScreen, props("/consent/technical?challenge=a")));
+  return {
+    view,
+    asked,
+    show: (source) => view.rerender(createElement(ConsentScreen, props(source))),
+    press: () => act(async () => fireEvent.click(view.getByRole("button", { name: approvalLabels.technical }))),
+    shown: () => view.container.querySelector("#approval-technical").textContent,
+    restore: () => { globalThis.fetch = original; },
+  };
+}
+const answered = (value, redirected = false) => ({ ok: true, redirected, json: async () => value });
+
+test("closing technical details drops what was read, and opening reads it again", async () => {
+  const page = technicalPage((_url, n) => answered({ reading: `number ${n}` }));
+  try {
+    await act(async () => {});
+    await page.press();
+    assert.match(page.shown(), /number 1/u);
+    await page.press();
+    assert.equal(page.shown(), "", "closed, nothing of it is left in the page");
+    await page.press();
+    assert.match(page.shown(), /number 2/u);
+    assert.doesNotMatch(page.shown(), /number 1/u);
+    assert.equal(page.asked.length, 2);
+  } finally {
+    page.restore();
+  }
+});
+
+test("technical details of one request are never shown for another", async () => {
+  const page = technicalPage((url) => answered({ request: url.endsWith("=a") ? "first request" : "second request" }));
+  try {
+    await act(async () => {});
+    await page.press();
+    assert.match(page.shown(), /first request/u);
+    await act(async () => page.show("/consent/technical?challenge=b"));
+    assert.equal(page.shown(), "", "the next request starts closed");
+    assert.equal(page.view.getByRole("button", { name: approvalLabels.technical }).getAttribute("aria-expanded"), "false");
+    await page.press();
+    assert.match(page.shown(), /second request/u);
+    assert.doesNotMatch(page.shown(), /first request/u);
+  } finally {
+    page.restore();
+  }
+});
+
+test("after the session ends, opening technical details shows nothing read before it", async () => {
+  // A signed-out person is redirected to sign in.
+  const page = technicalPage((_url, n) => answered({ reading: "read while signed in" }, n > 1));
+  try {
+    await act(async () => {});
+    await page.press();
+    assert.match(page.shown(), /read while signed in/u);
+    await page.press();
+    await page.press();
+    assert.doesNotMatch(page.shown(), /read while signed in/u);
+    assert.ok(page.view.getByRole("link", { name: "Open technical details" }));
+  } finally {
+    page.restore();
+  }
+});
+
+test("a late answer to an earlier opening or an earlier request is ignored", async () => {
+  const waiting = [];
+  const page = technicalPage(() => new Promise((resolve) => waiting.push((value) => resolve(answered(value)))));
+  try {
+    await act(async () => {});
+    await page.press();
+    await page.press();
+    await page.press();
+    await act(async () => waiting[1]({ reading: "the current one" }));
+    await act(async () => waiting[0]({ reading: "the earlier one" }));
+    assert.match(page.shown(), /the current one/u);
+    assert.doesNotMatch(page.shown(), /the earlier one/u);
+    await page.press();
+    await page.press();
+    await act(async () => page.show("/consent/technical?challenge=b"));
+    await act(async () => waiting[2]({ reading: "the last request" }));
+    assert.equal(page.shown(), "", "nothing of the last request appears on the next");
+    await page.press();
+    assert.doesNotMatch(page.shown(), /the last request/u);
+  } finally {
+    page.restore();
+  }
 });
 
 test("search announces its active account, restores focus and offers no bulk choice over nothing", () => {
@@ -1412,7 +1576,7 @@ test("an unknown client trust value stays unverified", () => {
   }));
   assert.ok(view.getByText(approvalPickerWarning.named));
   assert.doesNotMatch(view.container.textContent ?? "", /not verified/i);
-  assert.match(view.container.textContent ?? "", /Approve only if you started this yourself a moment ago/);
+  assert.match(view.container.textContent ?? "", /Allow this only if you started it yourself a moment ago/);
   assert.doesNotMatch(view.container.textContent ?? "", /Verified by this server|Verified domain/);
 });
 
@@ -1950,7 +2114,7 @@ test("neither the editable nor the fixed request says 'not verified', and each s
   }));
   const review = renderReview("review-unverified");
   const blocks = [
-    [picker.container.querySelector("[data-approval-identity]"), /Approve only if you started this yourself a moment ago/],
+    [picker.container.querySelector("[data-approval-identity]"), /Allow this only if you started it yourself a moment ago/],
     [within(review.container).getByText("Who is asking").closest("section"), /Approve only if you started this yourself a moment ago/],
   ];
   for (const [block, reminder] of blocks) {

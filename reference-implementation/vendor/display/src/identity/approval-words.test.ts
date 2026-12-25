@@ -111,6 +111,12 @@ test("under the headline: the warning or the checked address, then where the per
   assert.equal(approvalPickerIdentity({ name: "A" }).goesBack, "No address given.");
 });
 
+test("the picker's warning advises with the word on its button, and the shared sentence keeps its own", () => {
+  assert.equal(approvalPickerWarning.named, "DataConnect can’t confirm that name. Allow this only if you started it yourself a moment ago.");
+  assert.equal(approvalPickerWarning.unnamed, "DataConnect can’t confirm who is asking. Allow this only if you started it yourself a moment ago.");
+  assert.equal(unverifiedAppWarning, "Approve only if you started this yourself a moment ago.");
+});
+
 test("a row counts its types, and says how many of them when some are left out", () => {
   assert.deepEqual(approvalRowTypeCount(0, 5), { count: "5", noun: "types" });
   assert.deepEqual(approvalRowTypeCount(5, 5), { count: "5", noun: "types" });
