@@ -152,7 +152,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -237,7 +237,7 @@ jobs:
           # default 120 s idle watchdog killed it on the hosted runner.
           PDPP_TEST_FILE_TIMEOUT_MS: "300000"
           PDPP_TEST_SHARD_INDEX: ${{ matrix.shard }}
-          PDPP_TEST_SHARD_COUNT: "6"
+          PDPP_TEST_SHARD_COUNT: "8"
           PDPP_TEST_SHARD_RECEIPT: ${{ runner.temp }}/postgres-test-shard-${{ matrix.shard }}.json
           PDPP_TEST_TIMING: "1"
           PDPP_TEST_RESOURCE_CGROUP: agent-tests
@@ -430,7 +430,7 @@ jobs:
 
       - name: Verify complete PostgreSQL file and skip coverage
         if: needs.test-postgres-shard.result == 'success'
-        run: node --experimental-strip-types reference-implementation/scripts/verify-test-shards.ts shard-receipts 6 postgres
+        run: node --experimental-strip-types reference-implementation/scripts/verify-test-shards.ts shard-receipts 8 postgres
 
       - name: Download the slices' PostgreSQL case counts
         if: needs.test-postgres-shard.result == 'success'
@@ -445,9 +445,9 @@ jobs:
         run: |
           set -euo pipefail
           # The whole-lane floor of scripts/ci/postgres-skip-gate.sh, held over the sum.
-          [[ "$(ls counts | wc -l)" -eq 6 ]] || { echo "::error::expected 6 slice counts"; exit 1; }
+          [[ "$(ls counts | wc -l)" -eq 8 ]] || { echo "::error::expected 8 slice counts"; exit 1; }
           total=$(cat counts/*.txt | awk '{ sum += $1 } END { print sum + 0 }')
-          echo "PostgreSQL lane: ${total} URL-dependent PostgreSQL cases passed in 6 slices" >> "$GITHUB_STEP_SUMMARY"
+          echo "PostgreSQL lane: ${total} URL-dependent PostgreSQL cases passed in 8 slices" >> "$GITHUB_STEP_SUMMARY"
           [[ "$total" -ge 20 ]] || { echo "::error::PostgreSQL execution evidence is insufficient: ${total} cases, expected at least 20"; exit 1; }
 
       - name: Require the PostgreSQL lane checks to pass

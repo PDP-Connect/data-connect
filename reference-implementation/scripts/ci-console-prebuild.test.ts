@@ -67,7 +67,7 @@ const REFERENCE_LANES: ReferenceLane[] = [
     shardJob: "test-postgres-shard",
     testStep: "Test reference implementation (postgres)",
     profile: "postgres",
-    shardCount: 6,
+    shardCount: 8,
     consoleShards: [0, 4],
     preservedSteps: ["Check the skip gate", "Install PostgreSQL server tools and pgvector"],
   },

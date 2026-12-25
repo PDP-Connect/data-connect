@@ -38,8 +38,8 @@ const PROFILE_SHARD_SETUP: Readonly<
     },
   },
   postgres: {
-    count: 6,
-    secondsByShard: [102 + 80, 0, 0, 0, 74 + 127, 0],
+    count: 8,
+    secondsByShard: [102 + 80, 0, 0, 0, 74 + 127, 0, 0, 0],
     requiredShardByFile: {
       "test/composed-origin.test.ts": 0,
       "test/dashboard-proxy-redirect.test.ts": 4,

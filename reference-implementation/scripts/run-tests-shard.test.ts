@@ -59,8 +59,8 @@ test("console build and shard-0 step time are charged to their shard and readers
     "test/composed-origin.test.ts": 3,
   });
 
-  const postgresSetup = shardSetupForProfile("postgres", 6);
-  assert.deepEqual(postgresSetup.secondsByShard, [182, 0, 0, 0, 201, 0]);
+  const postgresSetup = shardSetupForProfile("postgres", 8);
+  assert.deepEqual(postgresSetup.secondsByShard, [182, 0, 0, 0, 201, 0, 0, 0]);
   assert.deepEqual(postgresSetup.requiredShardByFile, {
     "test/composed-origin.test.ts": 0,
     "test/dashboard-proxy-redirect.test.ts": 4,
