@@ -63,6 +63,8 @@ function isPostgresProfileRelevant(source: string): boolean {
     source.includes("initPostgresStorage") ||
     // This test delegates two PostgreSQL databases to helpers/lifecycle-race.ts.
     source.includes("./helpers/lifecycle-race.ts") ||
+    // The person-isolation sweep makes a database per route in helpers/people/server-isolation-sweep.ts.
+    source.includes("./helpers/people/server-isolation-sweep.ts") ||
     (source.includes("startServer") && source.includes("PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION"))
   );
 }

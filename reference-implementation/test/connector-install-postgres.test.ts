@@ -239,7 +239,8 @@ async function waitForAdvisoryLockWaiter(key: string, what: string): Promise<voi
 async function gmailLifecycleLockHolders(): Promise<number> {
   const result = await postgresQuery<{ holders: string }>(
     `SELECT count(*)::text AS holders FROM pg_locks
-      WHERE locktype = 'advisory' AND granted AND classid = $1 AND objid = $2 AND objsubid = 1`,
+      WHERE locktype = 'advisory' AND granted AND classid = $1 AND objid = $2 AND objsubid = 1
+        AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
     [GMAIL_LIFECYCLE_LOCK.classid, GMAIL_LIFECYCLE_LOCK.objid]
   );
   return Number(result.rows[0]?.holders ?? 0);

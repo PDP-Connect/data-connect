@@ -53,6 +53,9 @@ import { buildLocalDeviceOutboxId, LocalDeviceOutbox } from "../../packages/coll
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { serveMutableCodexMessages } from "./helpers/mutable-codex-messages.ts";
 
+// Index writes wait until a source was not saved to for a while. No test here is about that wait.
+process.env.PDPP_INGEST_BACKGROUND_QUIET_MS = "1";
+
 serveMutableCodexMessages();
 
 const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);

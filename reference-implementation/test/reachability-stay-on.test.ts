@@ -5,7 +5,6 @@
 // session controller, with a synthetic provider whose effects run in this process. A restart is a
 // release of one route and a boot of a fresh one on the same folders.
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +16,7 @@ import type { StayOnStatus } from "../server/reachability/stay-on.ts";
 import { waitForFixtureSnapshot } from "./helpers/wait-for-fixture-snapshot.ts";
 import { FIXTURE_WAY, stayOnWorld } from "./fixtures/stay-on-world.ts";
 import { closeHttpServer } from "./helpers/close-test-server.ts";
+import { folderInUse } from "./helpers/folder-in-use.ts";
 import { untrustedStatePathReason } from "./helpers/trusted-state-path.ts";
 
 // The library refuses every state path inside the repo's test sandbox (see the helper); there these
@@ -29,15 +29,14 @@ const OWNER = "dataconnect-owner";
 const WAY = `${FIXTURE_WAY}:session`;
 
 async function scratch(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), "stay-on-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  return { home: join(root, "home"), registryDir: join(root, "registry"), stateDir: join(root, "state") };
+  const { closeFirst, root } = folderInUse(t, "stay-on-");
+  return { closeFirst, home: join(root, "home"), registryDir: join(root, "registry"), stateDir: join(root, "state") };
 }
 
-async function listener(t: TestContext) {
+async function listener(dirs: Dirs) {
   const server = http.createServer((_req, res) => res.end("app"));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => closeHttpServer(server));
+  dirs.closeFirst(() => closeHttpServer(server));
   return `127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
 }
 
@@ -97,7 +96,8 @@ async function boot(
       return () => void listeners.delete(notify);
     },
   });
-  t.after(async () => {
+  // The route and its library write in these folders until they are released and disposed.
+  dirs.closeFirst(async () => {
     try {
       await service.release(3000).catch(() => undefined);
       await world.dispose(port);
@@ -114,7 +114,7 @@ async function boot(
     if (seen.at(-1) !== state) seen.push(state);
     for (const origin of service.publishedOrigins()) given.push({ origin, verifiedAt: service.snapshot()?.address?.verifiedAt ?? null });
   }, 5);
-  t.after(() => clearInterval(watch));
+  dirs.closeFirst(async () => clearInterval(watch));
   return { service, world, acks, seen, given };
 }
 
@@ -146,7 +146,7 @@ test(
   realLibrary,
   async (t) => {
     const dirs = await scratch(t);
-    const target = await listener(t);
+    const target = await listener(dirs);
     const first = await boot(t, dirs, target);
     await first.service.boot();
     const on = await turnOn(first.service);
@@ -192,7 +192,7 @@ test(
   realLibrary,
   async (t) => {
     const dirs = await scratch(t);
-    const target = await listener(t);
+    const target = await listener(dirs);
     const first = await boot(t, dirs, target);
     await first.service.boot();
     await turnOn(first.service);
@@ -224,7 +224,7 @@ test(
 
 test("Turn off on an address carried across a restart removes it, and the next start stays off", realLibrary, async (t) => {
   const dirs = await scratch(t);
-  const target = await listener(t);
+  const target = await listener(dirs);
   const first = await boot(t, dirs, target);
   await first.service.boot();
   await turnOn(first.service);
@@ -250,7 +250,7 @@ test("Turn off on an address carried across a restart removes it, and the next s
 
 test("left on, but the owner's password is gone after a restart: it is removed without being started again", realLibrary, async (t) => {
   const dirs = await scratch(t);
-  const target = await listener(t);
+  const target = await listener(dirs);
   const first = await boot(t, dirs, target);
   await first.service.boot();
   await turnOn(first.service);
@@ -272,7 +272,7 @@ test("left on, but the owner's password is gone after a restart: it is removed w
 
 test("an address the owner turned off stays off after a restart", realLibrary, async (t) => {
   const dirs = await scratch(t);
-  const target = await listener(t);
+  const target = await listener(dirs);
   const first = await boot(t, dirs, target);
   await first.service.boot();
   await turnOn(first.service);
@@ -288,7 +288,7 @@ test("an address the owner turned off stays off after a restart", realLibrary, a
 
 test("when the library cannot bring it back, the status says Off since and why", realLibrary, async (t) => {
   const dirs = await scratch(t);
-  const target = await listener(t);
+  const target = await listener(dirs);
   const first = await boot(t, dirs, target);
   await first.service.boot();
   await turnOn(first.service);
@@ -306,7 +306,7 @@ test("when the library cannot bring it back, the status says Off since and why",
 
 test("a changed approval is asked once after a restart, and the status says why", realLibrary, async (t) => {
   const dirs = await scratch(t);
-  const target = await listener(t);
+  const target = await listener(dirs);
   // Two releases of DataConnect keep the same registry lineage, so the later one may remove what the earlier left.
   const lineage = { id: "stay-on-fixture-lineage", replaces: [] };
   const first = await boot(t, dirs, target, { registryLineage: lineage });
@@ -344,7 +344,7 @@ test(
   realLibrary,
   async (t) => {
     const dirs = await scratch(t);
-    const target = await listener(t);
+    const target = await listener(dirs);
     const world = await boot(t, dirs, target);
     await world.service.boot();
     const on = await turnOn(world.service);
@@ -366,7 +366,7 @@ test(
   realLibrary,
   async (t) => {
     const dirs = await scratch(t);
-    const target = await listener(t);
+    const target = await listener(dirs);
     const world = await boot(t, dirs, target);
     await world.service.boot();
     await turnOn(world.service);
@@ -389,7 +389,7 @@ test(
   async (t) => {
     const { mountOwnerReachability } = await import("../server/routes/owner-reachability.ts");
     const dirs = await scratch(t);
-    const target = await listener(t);
+    const target = await listener(dirs);
     const world = await boot(t, dirs, target);
     await world.service.boot();
     const on = await turnOn(world.service);

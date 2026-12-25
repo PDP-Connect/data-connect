@@ -36,7 +36,7 @@ Run from the repository root. Output is JSON when stdout is not a terminal; `--h
 | `switcher` | `pnpm --dir e2e run -s scenes switcher --port 18749` (a page on this computer's LAN address for a phone: worlds and scenes by page; Open signs in; dials as buttons) |
 | `dial` | `pnpm --dir e2e run -s scenes dial w1 catalogue=down` (a world from `up`), or `dial --world-dir <worldDir from serve> catalogue=down` |
 
-`shoot` flags: `--scene a,b`, `--ci` (the scenes the pull-request job runs, from `ci-scope.ts`), `--page <regex>`, `--size phone,desktop`, `--theme light,dark`,
+`shoot` flags: `--scene a,b`, `--ci` (the scenes the pull-request job runs, from `ci-scope.ts`), `--slice 1/3` (that part of the scenes, for one of several jobs), `--page <regex>`, `--size phone,desktop`, `--theme light,dark`,
 `--device-scale 2` (double screenshot pixel density),
 `--loading` (also photographs the loading screen by holding server answers), `--jobs N`,
 `--out dir` (default `~/.tmp/dc-design/scenes/out`), `--code <checkout>` (another checkout's console

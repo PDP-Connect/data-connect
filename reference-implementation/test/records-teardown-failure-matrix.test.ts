@@ -68,6 +68,9 @@ import {
 import { spawnCrashChild } from "./helpers/crash-harness.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
+// Index writes wait until a source was not saved to for a while. No test here is about that wait.
+process.env.PDPP_INGEST_BACKGROUND_QUIET_MS = "1";
+
 const CHILD = join(import.meta.dirname, "fixtures/crash/teardown-child.ts");
 const POSTGRES_URL = configuredPostgresTestUrl;
 const PREFIX = "connector-teardown:";
