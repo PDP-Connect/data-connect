@@ -463,7 +463,7 @@ export async function reactivateConnectionAction(formData: FormData) {
     const result = await reactivateConnection(connectionId);
     reactivated = result.status === "reactivated";
     if (result.status === "reactivated") {
-      message = "This data source is connected again. It will sync at its next scheduled time.";
+      message = "This data source is back. It syncs as it did before.";
     } else if (result.status === "not_revoked") {
       message = "This connection was already active — no change was made.";
     } else {

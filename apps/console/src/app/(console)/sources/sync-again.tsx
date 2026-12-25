@@ -26,7 +26,7 @@ export function ReactivateCeremony({ connectionId, action, totalRecords, totalRe
   return (
     <form action={action} aria-label="Confirm sync again" className="rr-s-confirm" data-testid="sources-reactivate-ceremony">
       <input name="connection_id" type="hidden" value={connectionId} />
-      <p>This data source will sync again at its next scheduled time. Your {records} kept.</p>
+      <p>You may need to sign in again. After that, this data source syncs as it did before. Your {records} kept.</p>
       <div className="rr-s-confirm__actions">
         <Button onClick={onCancel} type="button" tone="outlined">Cancel</Button>
         <PendingButton tone="outlined" type="submit" pendingLabel="Working…">Sync again</PendingButton>
