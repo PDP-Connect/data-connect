@@ -172,11 +172,18 @@ the same machine can use it. A proxy or tunnel that runs in a container of its o
 cannot use that address; connect it as described in
 [A proxy in its own container](#a-proxy-in-its-own-container).
 
-To reach the port from other devices, for example from a proxy on another machine,
-set `PDPP_WEB_PORT=7662`. A port without an address is open to every network the
-machine is on, and the connection to it is plain HTTP. Up to version 0.11.0 the
-Compose file did this by default. If other devices use the port directly, add this
-setting when you replace your Compose file with a newer one.
+To open DataConnect from other devices, for example your phone at home, set these in
+`.env`, with your machine's address:
+
+```sh
+PDPP_WEB_PORT=7662
+PDPP_REFERENCE_ORIGIN=http://192.168.1.5:7662
+PDPP_TRUSTED_HOSTS=localhost,127.0.0.1,192.168.1.5
+```
+
+A port without an address is open to every network the machine is on, and the
+connection to it is plain HTTP. For a proxy on another machine, set the port the same
+way, and use the proxy's HTTPS origin and hostname in the other two.
 
 To enable the API-backed Google Maps Data Portability source, create a Google
 OAuth client for your PDPP origin and add the callback URL to Google exactly as
@@ -398,6 +405,12 @@ docker pull ghcr.io/pdp-connect/data-connect/core:latest && docker rm -f pdpp &&
 # or, compose:
 docker compose pull && docker compose up -d
 ```
+
+**If you also replace `docker-compose.yml`:** up to version 0.11.0 it opened the port to
+every network. The newer file opens it only on the machine itself. If other devices or a
+proxy on another machine use the port, set `PDPP_WEB_PORT=7662` in `.env`. If a proxy in
+a container used this machine's address, connect it as described in
+[A proxy in its own container](#a-proxy-in-its-own-container).
 
 **Settings > Troubleshooting** shows the background work. It is finished when all of
 this is true:
