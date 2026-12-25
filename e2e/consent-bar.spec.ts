@@ -79,9 +79,14 @@ for (const hosted of [false, true]) {
 						const top = scrollRect.top + scrollport.clientTop;
 						const left = scrollRect.left + scrollport.clientLeft;
 						const visibleScrollport = scrollport === document.scrollingElement
-							? viewport
+							? { ...viewport }
 							: intersection(viewport, { top, left, bottom: top + scrollport.clientHeight, right: left + scrollport.clientWidth });
 						const barRect = barElement.getBoundingClientRect();
+						// A bar pinned to the window lies over the page that scrolls behind it. What a person reads and presses is
+						// above it, so a focused field must be whole there; one still scrolled behind it is not yet in view.
+						if (barElement.getAttribute("data-bar") === "pinned" && scrollport === document.scrollingElement) {
+							visibleScrollport.bottom = Math.min(visibleScrollport.bottom, barRect.top);
+						}
 						const failures: string[] = [];
 						if (barOnScreen && !contains(viewport, barRect)) failures.push("decision bar is outside the viewport");
 						if (root.scrollWidth > root.clientWidth) failures.push("document overflows horizontally");
