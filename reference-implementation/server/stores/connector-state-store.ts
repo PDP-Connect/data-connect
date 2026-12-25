@@ -34,6 +34,7 @@ import {
   advancePostgresCollectionRevisionInTransaction,
   advanceSqliteCollectionRevisionInTransaction,
 } from "./collection-revision-store.ts";
+import { COLLECTION_SCOPE_STATE_KEY, handlesMovedStartDate, startDateMovesBack } from "../local-collection-scope.ts";
 import { nowIso, zoneStoredUtcTimestamp } from "../utc-timestamp.ts";
 
 export interface ConnectorStateScope {
@@ -59,7 +60,22 @@ export interface ConnectorStateProjection {
 
 export interface ConnectorStateStore {
   getState: (scope: ConnectorStateScope, options?: ConnectorStateReadOptions) => Promise<ConnectorStateProjection>;
+  /**
+   * Write the given streams. Writing an earlier start date, or none, over the one stored also removes the
+   * connection's positions, in the same transaction: the next run reads from the start. That is refused with
+   * `connection_run_active` while a run is active, because the run would save its old positions back. A connector
+   * whose manifest says it handles a moved start date keeps its positions, and is not refused.
+   */
   putState: (scope: ConnectorStateScope, stateByStream: ConnectorStateMap) => Promise<ConnectorStateProjection>;
+}
+
+function assertNoActiveRun(row: { readonly run_id?: string } | undefined): void {
+  if (row) {
+    throw Object.assign(new Error("This source is syncing. Stop the sync or wait for it, then change the date again."), {
+      active_run_id: row.run_id,
+      code: "connection_run_active",
+    });
+  }
 }
 
 interface SyncStateRow {
@@ -73,7 +89,14 @@ interface PostgresTransactionClient {
   query: (
     sql: string,
     params: readonly unknown[]
-  ) => Promise<{ readonly rows: readonly { readonly manifest_generation?: number }[] }>;
+  ) => Promise<{
+    readonly rows: readonly {
+      readonly manifest?: unknown;
+      readonly manifest_generation?: number;
+      readonly run_id?: string;
+      readonly state_json?: unknown;
+    }[];
+  }>;
 }
 
 interface SqliteTransactionHandle {
@@ -242,6 +265,23 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
     const now = nowIso();
     writeTransaction(() => {
       assertSqliteConnectionOwnerMayWrite(getDb(), connectorInstanceId);
+      if (!grantId && Object.hasOwn(stateByStream, COLLECTION_SCOPE_STATE_KEY)) {
+        const stored = getDb()
+          .prepare("SELECT state_json FROM connector_state WHERE connector_instance_id = ? AND stream = ?")
+          .get(connectorInstanceId, COLLECTION_SCOPE_STATE_KEY) as { state_json: string } | undefined;
+        const previous = stored && { [COLLECTION_SCOPE_STATE_KEY]: JSON.parse(stored.state_json) };
+        const connector = getDb().prepare("SELECT manifest FROM connectors WHERE connector_id = ?").get(connectorId) as
+          | { manifest: string }
+          | undefined;
+        if (startDateMovesBack(previous, stateByStream) && !handlesMovedStartDate(connector?.manifest)) {
+          assertNoActiveRun(
+            getDb()
+              .prepare("SELECT run_id FROM controller_active_runs WHERE connector_instance_id = ?")
+              .get(connectorInstanceId) as { run_id?: string } | undefined
+          );
+          execOn(getDb(), referenceQueries.controllerResetConnectorStateByInstance, [connectorInstanceId]);
+        }
+      }
       const advanced =
         !grantId && isCollectionStateCommit(stateByStream)
           ? advanceSqliteCollectionRevisionInTransaction(getDb(), connectorInstanceId, {
@@ -297,7 +337,7 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
 
   return {
     getState: (scope, options) => Promise.resolve(getStateSync(scope, options)),
-    putState: (scope, stateByStream) => Promise.resolve(putStateSync(scope, stateByStream)),
+    putState: async (scope, stateByStream) => putStateSync(scope, stateByStream),
   };
 }
 
@@ -361,6 +401,27 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
       const now = nowIso();
       await withPostgresTransaction(async (client: PostgresTransactionClient) => {
         await assertPostgresConnectionOwnerMayWrite(client, connectorInstanceId);
+        if (!grantId && Object.hasOwn(stateByStream, COLLECTION_SCOPE_STATE_KEY)) {
+          const stored = await client.query(
+            "SELECT state_json FROM connector_state WHERE connector_instance_id = $1 AND stream = $2",
+            [connectorInstanceId, COLLECTION_SCOPE_STATE_KEY]
+          );
+          const connector = await client.query("SELECT manifest FROM connectors WHERE connector_id = $1", [connectorId]);
+          if (
+            startDateMovesBack({ [COLLECTION_SCOPE_STATE_KEY]: stored.rows[0]?.state_json }, stateByStream) &&
+            !handlesMovedStartDate(connector.rows[0]?.manifest)
+          ) {
+            const active = await client.query(
+              "SELECT run_id FROM controller_active_runs WHERE connector_instance_id = $1",
+              [connectorInstanceId]
+            );
+            assertNoActiveRun(active.rows[0]);
+            await client.query("DELETE FROM connector_state WHERE connector_instance_id = $1 AND stream <> $2", [
+              connectorInstanceId,
+              COLLECTION_SCOPE_STATE_KEY,
+            ]);
+          }
+        }
         // The revision UPDATE takes the connection row lock itself, so this
         // transaction never upgrades a FOR SHARE lock to a write lock.
         const advanced =

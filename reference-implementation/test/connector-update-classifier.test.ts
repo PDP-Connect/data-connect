@@ -93,6 +93,15 @@ test("a public listing tier change alone does not hold an update to an existing 
   });
 });
 
+test("saying that the connector handles a moved start date does not hold an update to an existing connector", () => {
+  const saying = (value: unknown) => edited("amazon-0.2.18", (m) => {
+    m.capabilities = { ...m.capabilities, handles_moved_start_date: value };
+  });
+  assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), saying(true)), { action: "auto" });
+  assert.deepEqual(classifyUpdate(saying(true), released("amazon-0.2.18")), { action: "auto" });
+  assert.deepEqual(classifyUpdate(released("amazon-0.2.18"), saying("yes")), { action: "hold", kinds: [], reason: "unknown" });
+});
+
 test("a field added to a stream of real amazon 0.2.18 keeps every grant's access, so it installs on its own", () => {
   const after = edited("amazon-0.2.18", (m) => {
     streamAt(m, 0).schema.properties.gift_note = { type: ["string", "null"] };

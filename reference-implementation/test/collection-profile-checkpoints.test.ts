@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after, describe } from "node:test";
 import { closeDb, initDb } from "../server/db.ts";
+import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { loadSyncState } from "../runtime/index.ts";
 import { readCollectionFactsFromTerminalData } from "../server/runtime-collection-facts.ts";
 import {
@@ -1295,18 +1296,38 @@ rl.on('line', (line) => {
     const position = (after: string) => ({ cursor: { after }, stream: "items", type: "STATE" });
     const done = (count: number) => ({ records_emitted: count, status: "succeeded", type: "DONE" });
 
-    async function startSource(t: { after: (fn: () => Promise<void>) => void }) {
+    async function startSource(
+      t: { after: (fn: () => Promise<void>) => void },
+      capabilities: Record<string, unknown> = {}
+    ) {
       const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
       t.after(() => closeServer(server));
-      const { connectorId, ownerToken } = await setupConnector(server, server.asPort, manifest);
+      const declared = { ...manifest, capabilities };
+      const { connectorId, ownerToken } = await setupConnector(server, server.asPort, declared);
       const rsUrl = `http://localhost:${server.rsPort}`;
+      // An account the owner added: the start-date route takes no default account.
+      const connectorInstanceId = "cin_start_date";
+      const at = new Date().toISOString();
+      await createSqliteConnectorInstanceStore().upsert({
+        connectorId,
+        connectorInstanceId,
+        createdAt: at,
+        displayName: "Start date",
+        ownerSubjectId: DEFAULT_TEST_OWNER_SUBJECT_ID,
+        sourceBinding: { account_hint: "start-date" },
+        sourceBindingKey: "start-date",
+        sourceKind: "account",
+        status: "active",
+        updatedAt: at,
+      });
+      const account = `connector_instance_id=${connectorInstanceId}`;
       return {
         ids: async () =>
-          (await fetchRecords(server.rsPort, connectorId, ownerToken))
+          (await fetchRecords(server.rsPort, connectorId, ownerToken, `&${account}`))
             .map((row) => (row as unknown as { id: string }).id)
             .sort(),
         position: async () => {
-          const response = await fetch(`${rsUrl}/v1/state/${encodeURIComponent(connectorId)}`, {
+          const response = await fetch(`${rsUrl}/v1/state/${encodeURIComponent(connectorId)}?${account}`, {
             headers: { Authorization: `Bearer ${ownerToken}` },
           });
           assert.equal(response.status, 200);
@@ -1321,12 +1342,21 @@ rl.on('line', (line) => {
           assert.ok(event, "the run's last event says what it collected");
           return event.data;
         },
+        /** Save the owner's start date, or remove it with null, as the owner's client does. */
+        setStartDate: async (value: string | null) => {
+          const response = await fetch(`${rsUrl}/v1/owner/connections/${connectorInstanceId}/collection-scope`, {
+            headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
+            ...(value === null ? { method: "DELETE" } : { body: JSON.stringify({ since: value }), method: "PUT" }),
+          });
+          assert.equal(response.ok, true, `start date saved: ${response.status}`);
+        },
         sync: async (messages: Record<string, unknown>[], scope: Record<string, unknown> = {}) => {
           const { cleanup, connectorPath } = createTestConnector(messages);
           try {
             return await runTestConnector({
               collectionMode: "full_refresh",
               connectorId,
+              connectorInstanceId,
               connectorPath,
               manifest,
               onInteraction: async () => ({}),
@@ -1407,6 +1437,55 @@ rl.on('line', (line) => {
       assert.equal(items?.records_before_start_date, 2);
       const details = streams?.find((row) => row.stream === "details");
       assert.equal(details && Object.hasOwn(details, "records_before_start_date"), false, "absent, not 0");
+    });
+
+    // Behavior: moving the date back makes the next sync read from the start, once, and deletes nothing. Moving it
+    // forward changes neither the position nor the records.
+    // Defect: the position stayed past the dropped records, so an earlier date never brought them.
+    test("starts its positions again when the start date moves back, and only then", async (t) => {
+      const source = await startSource(t);
+      const old = record("old", "2025-06-01T09:00:00Z");
+      const recent = record("recent", "2026-06-01T09:00:00Z");
+      await source.setStartDate(since);
+      await source.sync([old, recent, position("first"), done(2)]);
+      assert.deepEqual(await source.ids(), ["recent"]);
+
+      for (const later of ["2026-09-01T00:00:00Z", "2026-09-01T02:00:00+02:00"]) {
+        await source.setStartDate(later);
+        assert.deepEqual(await source.position(), { after: "first" });
+        assert.deepEqual(await source.ids(), ["recent"]);
+      }
+
+      const earlier = "2025-01-01T00:00:00Z";
+      await source.setStartDate(earlier);
+      assert.equal(await source.position(), undefined, "the next sync reads from the start");
+      assert.deepEqual(await source.ids(), ["recent"], "the reset deletes no record");
+
+      await source.sync([old, recent, position("full"), done(2)], { time_range: { since: earlier } });
+      assert.deepEqual(await source.ids(), ["old", "recent"]);
+      await source.setStartDate(earlier);
+      assert.deepEqual(await source.position(), { after: "full" }, "the same date again does not read twice");
+
+      await source.setStartDate(null);
+      assert.equal(await source.position(), undefined, "no date asks for everything");
+      assert.deepEqual(await source.ids(), ["old", "recent"]);
+    });
+
+    // Behavior: a connector that says it handles a moved start date keeps its position, so it can still delete what
+    // was deleted at the service meanwhile.
+    // Defect: with the position gone, the connector's full read could not name the deleted item, and it stayed.
+    test("leaves the position to a connector that says it handles a moved start date", async (t) => {
+      const source = await startSource(t, { handles_moved_start_date: true });
+      await source.setStartDate(since);
+      await source.sync([record("recent", "2026-06-01T09:00:00Z"), position("first"), done(1)]);
+      await source.setStartDate("2025-01-01T00:00:00Z");
+      assert.deepEqual(await source.position(), { after: "first" });
+      await source.setStartDate(null);
+      assert.deepEqual(await source.position(), { after: "first" });
+    });
+
+    test("does not take a word for the promise to handle a moved start date", async (t) => {
+      await assert.rejects(startSource(t, { handles_moved_start_date: "true" }), /handles_moved_start_date|400/);
     });
 
     test("still fails, and keeps its position, for any other breach of the scope", async (t) => {
