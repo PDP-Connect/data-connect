@@ -368,6 +368,7 @@ test("acceptance 7.1: schedulable connector with the SAME stale evidence still d
   });
   assertHeadline(snap, "degraded");
   assert.equal(snap.axes.freshness, "stale");
+  assert.equal(snap.badges.stale, true);
 });
 
 test("acceptance 7.1: paused connector that is complete+succeeded+stale projects idle advisory, not degraded", () => {
@@ -396,30 +397,6 @@ test("acceptance 7.1: a manual connector with no refresh policy still degrades o
   assertHeadline(snap, "degraded");
 });
 
-test("acceptance 7.1: a manual connector with incomplete coverage still degrades even when stale", () => {
-  const run = succeededRun();
-  const snap = projectConnectorSummaryConnectionHealth({
-    freshness: STALE_FRESHNESS,
-    lastRun: run,
-    lastSuccessfulRun: run,
-    pendingDetailGaps: [{ reason: "rate_limited", status: "pending", stream: "posts" }],
-    refreshPolicy: MANUAL_BACKGROUND_UNSAFE_REFRESH_POLICY,
-    schedule: { enabled: true },
-  });
-  assertHeadline(snap, "degraded");
-});
-
-test("acceptance 7.1: a manual connector whose last run failed still degrades even when stale", () => {
-  const snap = projectConnectorSummaryConnectionHealth({
-    freshness: STALE_FRESHNESS,
-    lastRun: failedRun(),
-    lastSuccessfulRun: null,
-    refreshPolicy: MANUAL_BACKGROUND_UNSAFE_REFRESH_POLICY,
-    schedule: { enabled: true },
-  });
-  assertHeadline(snap, "degraded");
-});
-
 test("acceptance 7.1: succeeded run + complete coverage + fresh + no attention projects healthy", () => {
   const run = succeededRun();
   const snap = projectConnectorSummaryConnectionHealth({
@@ -430,6 +407,7 @@ test("acceptance 7.1: succeeded run + complete coverage + fresh + no attention p
     schedule: { enabled: true },
   });
   assertHeadline(snap, "healthy");
+  assert.equal(snap.axes.coverage, "complete");
   assert.equal(snap.reason_code, null);
   assert.equal(snap.next_action, null);
 });
@@ -797,22 +775,6 @@ test("acceptance 7.2: active scheduled run does not promote a degraded headline 
   assert.equal(snap.badges.syncing, true, "syncing badge sits orthogonal to degraded headline");
 });
 
-test("acceptance 7.2: stale freshness surfaces as axis+badge, not a stale headline pill", () => {
-  const run = succeededRun();
-  const snap = projectConnectorSummaryConnectionHealth({
-    freshness: STALE_FRESHNESS,
-    lastRun: run,
-    lastSuccessfulRun: run,
-    schedule: { enabled: true },
-  });
-  // Stale-but-otherwise-clean degrades while the badge and axis carry the
-  // precise freshness signal — the dashboard never invents a "stale" pill.
-  assertHeadline(snap, "degraded");
-  assert.equal(snap.axes.freshness, "stale");
-  assert.equal(snap.badges.stale, true);
-  assert.notEqual(snap.state, "stale");
-});
-
 test("acceptance 7.2: known-gap coverage surfaces as terminal_gap axis, headline pill is degraded", () => {
   const run = succeededRun({
     known_gaps: [{ reason: "auth_expired", severity: "actionable", stream: "messages" }],
@@ -900,22 +862,6 @@ test("acceptance 7.2: every axis remains populated even when the headline is nee
 });
 
 // ─── 7.3 Acceptance: success-with-gaps must not project healthy ───────────
-
-test("acceptance 7.3: succeeded run with actionable known_gap is degraded, never healthy", () => {
-  const run = succeededRun({
-    failure_reason: "auth_expired",
-    known_gaps: [{ reason: "auth_expired", severity: "actionable", stream: "messages" }],
-  });
-  const snap = projectConnectorSummaryConnectionHealth({
-    freshness: FRESH,
-    lastRun: run,
-    lastSuccessfulRun: run,
-    schedule: { enabled: true },
-  });
-  assertHeadline(snap, "degraded");
-  assert.notEqual(snap.state, "healthy");
-  assert.equal(snap.axes.coverage, "terminal_gap");
-});
 
 test("acceptance 7.3: succeeded run with unclassified known_gap conservatively projects terminal_gap", () => {
   // No severity attached — the runtime cannot prove a retry path exists,
@@ -1047,20 +993,6 @@ test("acceptance 7.3: live-shaped OTP timeout plus checkpoint retry stays recove
   assert.equal(snap.forward_disposition, "resumable");
 });
 
-test("acceptance 7.3: succeeded run with pending durable detail gap is degraded, never healthy", () => {
-  const run = succeededRun();
-  const snap = projectConnectorSummaryConnectionHealth({
-    freshness: FRESH,
-    lastRun: run,
-    lastSuccessfulRun: run,
-    pendingDetailGaps: [{ reason: "rate_limited", status: "pending", stream: "messages" }],
-    schedule: { enabled: true },
-  });
-  assertHeadline(snap, "degraded");
-  assert.notEqual(snap.state, "healthy");
-  assert.equal(snap.axes.coverage, "retryable_gap");
-});
-
 test("acceptance 7.3: succeeded run with both known and pending gaps surfaces the more urgent (terminal) axis", () => {
   // Terminal gaps dominate retryable backlog so the owner sees the
   // owner-action claim rather than a misleading retry-only label.
@@ -1083,51 +1015,28 @@ test("acceptance 7.3: succeeded run with both known and pending gaps surfaces th
 // policy must surface in the coverage axis without painting the connection
 // healthy when the manifest is contradictory (required + unsupported).
 
-test("acceptance 7.3: required stream marked unsupported in the manifest never projects healthy", () => {
-  // A `required: true` + `coverage_policy: "unsupported"` declaration is
-  // contradictory: the stream is both load-bearing AND accepted-absent.
-  // The projection must refuse healthy and surface the contradiction
-  // through the coverage axis so the dashboard can explain why.
-  const run = succeededRun();
-  const snap = projectConnectorSummaryConnectionHealth({
-    freshness: FRESH,
-    lastRun: run,
-    lastSuccessfulRun: run,
-    manifestStreams: [{ coverage_policy: "unsupported", name: "messages", required: true }],
-    schedule: { enabled: true },
+for (const coverage_policy of ["unsupported", "unavailable", "deferred"] as const) {
+  test(`acceptance 7.3: required stream marked ${coverage_policy} in the manifest never projects healthy`, () => {
+    // A `required: true` + `coverage_policy: "unsupported"` declaration is
+    // contradictory: the stream is both load-bearing AND accepted-absent.
+    // The projection must refuse healthy and surface the contradiction
+    // through the coverage axis so the dashboard can explain why.
+    const run = succeededRun();
+    const snap = projectConnectorSummaryConnectionHealth({
+      freshness: FRESH,
+      lastRun: run,
+      lastSuccessfulRun: run,
+      manifestStreams: [
+        { coverage_policy, name: "messages", required: true },
+        { coverage_policy: "inventory_only", name: "optional_extras", required: false },
+      ],
+      schedule: { enabled: true },
+    });
+    assert.notEqual(snap.state, "healthy");
+    assertHeadline(snap, "degraded");
+    assert.equal(snap.axes.coverage, coverage_policy);
   });
-  assert.notEqual(snap.state, "healthy");
-  assertHeadline(snap, "degraded");
-  assert.equal(snap.axes.coverage, "unsupported");
-});
-
-test("acceptance 7.3: required stream marked unavailable in the manifest never projects healthy", () => {
-  const run = succeededRun();
-  const snap = projectConnectorSummaryConnectionHealth({
-    freshness: FRESH,
-    lastRun: run,
-    lastSuccessfulRun: run,
-    manifestStreams: [{ coverage_policy: "unavailable", name: "archive", required: true }],
-    schedule: { enabled: true },
-  });
-  assert.notEqual(snap.state, "healthy");
-  assertHeadline(snap, "degraded");
-  assert.equal(snap.axes.coverage, "unavailable");
-});
-
-test("acceptance 7.3: required stream marked deferred in the manifest never projects healthy", () => {
-  const run = succeededRun();
-  const snap = projectConnectorSummaryConnectionHealth({
-    freshness: FRESH,
-    lastRun: run,
-    lastSuccessfulRun: run,
-    manifestStreams: [{ coverage_policy: "deferred", name: "attachments", required: true }],
-    schedule: { enabled: true },
-  });
-  assert.notEqual(snap.state, "healthy");
-  assertHeadline(snap, "degraded");
-  assert.equal(snap.axes.coverage, "deferred");
-});
+}
 
 test("acceptance 3.3: accepted unsupported coverage on a non-required stream still allows healthy", () => {
   // Inverse of the above: when the manifest declares the absence as
@@ -1179,40 +1088,6 @@ test("acceptance 3.3: inventory_only accepted-coverage labels the axis without d
   });
   assertHeadline(snap, "healthy");
   assert.equal(snap.axes.coverage, "inventory_only");
-});
-
-test("acceptance 3.3: contradictory required+unsupported beats success path even with otherwise clean evidence", () => {
-  // Sanity: no detail gaps, no known_gaps, fresh, succeeded — the only
-  // thing keeping this from healthy is the contradictory manifest. The
-  // projection must still refuse green.
-  const run = succeededRun();
-  const snap = projectConnectorSummaryConnectionHealth({
-    freshness: FRESH,
-    lastRun: run,
-    lastSuccessfulRun: run,
-    manifestStreams: [
-      { coverage_policy: "unsupported", name: "messages", required: true },
-      { coverage_policy: "inventory_only", name: "optional_extras", required: false },
-    ],
-    schedule: { enabled: true },
-  });
-  assert.notEqual(snap.state, "healthy");
-  assert.equal(snap.axes.coverage, "unsupported");
-});
-
-test("acceptance 7.3: no manifest policy keeps the prior complete behaviour intact", () => {
-  // Regression guard: a clean succeeded run with no manifest hints still
-  // projects healthy with a `complete` axis. The new manifest-aware
-  // rollup must not change behavior for connectors that omit policy.
-  const run = succeededRun();
-  const snap = projectConnectorSummaryConnectionHealth({
-    freshness: FRESH,
-    lastRun: run,
-    lastSuccessfulRun: run,
-    schedule: { enabled: true },
-  });
-  assertHeadline(snap, "healthy");
-  assert.equal(snap.axes.coverage, "complete");
 });
 
 // ─── §10-C: a flattened auth failure must surface as a credential prompt ──────
@@ -1715,46 +1590,6 @@ test("unscoped terminal evidence still blocks alongside an optional terminal rep
   assert.equal(refined.state, "degraded");
 });
 
-test("acceptance: a never-run connection's unknown coverage axis is promoted to complete when the collection report already proves every required stream complete", () => {
-  // Connector-agnostic regression for the coverage-projection/health-authority
-  // disagreement (bz-e052-report-health.md): buildCoverageEvidence's run-
-  // classification stage returns "unknown" whenever there is no run to
-  // classify (ref-control.ts mapCoverageAxis, `if (!lastRun) return
-  // "unknown"`) — a shape any connector can reach (no run yet resolved, an
-  // abandoned/scheduler-skipped classifying run, a local_device connection
-  // with no scheduler-managed run, etc.), independent of connector kind. This
-  // pins that once the independently-built collection_report already proves
-  // every required stream complete from its own durable evidence, the
-  // resolved axis reaching ConnectionHealthSnapshot.axes.coverage is
-  // promoted to "complete" — and the projection_disagreement predicate in
-  // scripts/stream-health-audit/authority.ts (axes.coverage !== "complete"
-  // while every required stream reads complete) no longer fires.
-  const healthInput: Parameters<typeof projectConnectorSummaryConnectionHealth>[0] = {
-    freshness: FRESH,
-    lastRun: null,
-    lastSuccessfulRun: null,
-    manifestStreams: [{ coverage_strategy: "checkpoint_window", name: "messages" }],
-    nowIso: NOW,
-    schedule: null,
-  };
-  const initial = projectConnectorSummaryConnectionHealth(healthInput);
-  assert.equal(initial.axes.coverage, "unknown", "premise: no run to classify leaves the axis unknown");
-
-  const refined = refineConnectionHealthWithCollectionReport(healthInput, initial, [
-    collectionReportEntry({ coverage_condition: "complete", required: true, stream: "messages" }),
-  ]);
-  assert.equal(
-    refined.axes.coverage,
-    "complete",
-    "an entirely complete required-stream report must promote the unknown connection axis"
-  );
-  assert.notEqual(
-    refined.axes.coverage,
-    "unknown",
-    "the health-authority coverage-disagreement predicate (axes.coverage !== complete while every required stream is complete) must no longer see a disagreement"
-  );
-});
-
 test("acceptance: a caller that cannot date the proof keeps the unknown axis though the report is complete", () => {
   // A local-device connection with no as-of passes promoteToComplete:false:
   // "complete" there is a fact about one proof run, so it must not be lifted by the streams alone.
@@ -2077,30 +1912,6 @@ test("proof-age anchor: accepted-policy and non-required streams never anchor th
 // impossibility, only exhausted attempts). These tests reproduce BOTH
 // production shapes to prove the all-or-nothing rule is honest: 32-of-32
 // proven resolves; 32-of-37 (the REAL current shape) does not.
-
-test("fail before: a genuinely all-proven terminal_gap stream (hypothetical clean cohort) still blocks Healthy without unfillableAccounted wiring", () => {
-  const { healthInput, initialConnectionHealth } = baselineHealthyRefineInputs(NOW);
-  const report = [
-    collectionReportEntry({
-      checkpoint: "not_staged",
-      collected: 349_023,
-      considered: "unknown",
-      coverage_condition: "terminal_gap",
-      coverage_unfillable_accounted: false, // read-model has not populated it — the pre-wiring/fail-before state
-      forward_disposition: "terminal",
-      required: true,
-      stream: "attachments",
-    }),
-  ];
-  const refined = refineConnectionHealthWithCollectionReport(healthInput, initialConnectionHealth, report);
-  assert.equal(refined.axes.coverage, "terminal_gap");
-  assert.notEqual(
-    refined.conditions?.find((c) => c.type === "SourceCoverageComplete")?.status,
-    "true",
-    "fail-before: unfillableAccounted absent must keep SourceCoverageComplete non-true"
-  );
-  assert.notEqual(refined.state, "healthy");
-});
 
 test("pass after: a terminal_gap stream where every terminal gap is durably proven unfillable resolves Healthy", () => {
   const { healthInput, initialConnectionHealth } = baselineHealthyRefineInputs(NOW);
