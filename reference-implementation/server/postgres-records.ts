@@ -2417,6 +2417,13 @@ export async function postgresIngestRecord(
       // structural and ignores both incidental layout differences.
       const replacedBy =
         op === "delete" && record.replaced_by !== undefined ? replacementKeys(record.replaced_by, recordKey) : undefined;
+      // How many of the replacements are settled (isStoredOrOwnerDeleted), read under the same connection lock. Any other
+      // write asks for its own row only.
+      const settledReplacements = replacedBy
+        ? `, (SELECT count(*)::int FROM records
+              WHERE connector_instance_id = $1 AND stream = $2 AND record_key = ANY($5::text[])
+                AND (NOT deleted OR ${OWNER_HELD_ROW_SQL})) AS settled_replacements`
+        : "";
       const currentResult = await client.query(
         `SELECT record_json,
               deleted,
@@ -2424,15 +2431,12 @@ export async function postgresIngestRecord(
               erased_kept_fields,
               primary_key_text,
               COALESCE(octet_length(record_json::text), 0)::bigint AS record_json_bytes,
-              ($4::jsonb IS NOT DISTINCT FROM record_json) AS is_identical,
-              -- How many of the replacements are settled (isStoredOrOwnerDeleted), read under the same connection lock.
-              (SELECT count(*)::int FROM records
-               WHERE connector_instance_id = $1 AND stream = $2 AND record_key = ANY($5::text[])
-                 AND (NOT deleted OR ${OWNER_HELD_ROW_SQL})) AS settled_replacements
+              ($4::jsonb IS NOT DISTINCT FROM record_json) AS is_identical
+              ${settledReplacements}
        FROM records
        WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3
        FOR UPDATE`,
-        [connectorInstanceId, stream, recordKey, recordJson, replacedBy ?? null]
+        [connectorInstanceId, stream, recordKey, recordJson, ...(replacedBy ? [replacedBy] : [])]
       );
       const current = currentResult.rows[0] || null;
 
@@ -2483,7 +2487,7 @@ export async function postgresIngestRecord(
       if (op !== "delete" && record.only_if_absent && current && !current.deleted) {
         return finishDurableOutcome({ kind: "noop" });
       }
-      if (replacedBy !== undefined && current?.settled_replacements !== replacedBy?.length) {
+      if (replacedBy !== undefined && (!replacedBy || current?.settled_replacements !== replacedBy.length)) {
         return finishDurableOutcome({ kind: "noop" });
       }
 
