@@ -4256,10 +4256,8 @@ export function buildCollectionReport(input: {
  *
  * `forward_disposition` is re-derived from the inherited condition so it never
  * disagrees with the entry it sits on (mirrors `buildCollectionReportEntry`).
- * One pass, no transitive walk: manifest validation already forbids a
- * `state_stream` chain (`state_stream` may only name a stream that itself does
- * not declare `state_stream` back), so a child's parent is never itself a
- * child awaiting inheritance.
+ * One pass, no transitive walk: a child whose parent is itself a child that
+ * awaits inheritance stays `unknown`, which claims nothing.
  */
 function inheritStateStreamCoverageCondition(
   entries: readonly CollectionReportEntry[],

@@ -265,7 +265,7 @@ async function verifyBehaviorAndSqliteAtomicity(observerDb: SqliteDatabaseForTes
     true
   );
   assert.deepEqual(RS_CURSOR_TTL_MS, { changes_page: 86_400_000, changes_since: 2_592_000_000, page: 86_400_000 });
-  assert.deepEqual(RS_CURSOR_QUOTA, { changes_page: 1000, changes_since: 100, page: 1000 });
+  assert.deepEqual(RS_CURSOR_QUOTA, { changes_page: 1000, changes_since: 1000, page: 1000 });
   const reorderedContext: Record<string, unknown> = {};
   reorderedContext.fields = ["id", "updated_at"];
   reorderedContext.connector = "mail";
@@ -388,7 +388,7 @@ async function verifyBehaviorAndSqliteAtomicity(observerDb: SqliteDatabaseForTes
   getDb().prepare("DELETE FROM rs_opaque_cursors").run();
   const priorTokens = Array.from(
     { length: RS_CURSOR_QUOTA.changes_since },
-    (_, index) => `pdc_${Buffer.alloc(24, index + 1).toString("base64url")}`
+    (_, index) => `pdc_${digest(`prior-${index}`).slice(0, 32)}`
   );
   seedSqliteRows({
     count: priorTokens.length,
@@ -494,6 +494,7 @@ async function verifyBehaviorAndSqliteAtomicity(observerDb: SqliteDatabaseForTes
   assert.equal(retainedIsolatedRows, 2);
 
   getDb().prepare("DELETE FROM rs_opaque_cursors").run();
+  seedSqliteRows({ count: RS_CURSOR_QUOTA.changes_since });
   const concurrent = await Promise.all(
     Array.from({ length: 300 }, (_, index) =>
       issueRsCursor({
@@ -660,7 +661,7 @@ test("Postgres opaque cursors bootstrap cold and issue atomically", { skip: post
         changes_since: 2_592_000_000,
         page: 86_400_000,
       });
-      assert.deepEqual(RS_CURSOR_QUOTA, { changes_page: 1000, changes_since: 100, page: 1000 });
+      assert.deepEqual(RS_CURSOR_QUOTA, { changes_page: 1000, changes_since: 1000, page: 1000 });
       const reorderedPgContext: Record<string, unknown> = {};
       reorderedPgContext.fields = ["id", "updated_at"];
       reorderedPgContext.connector = "mail";

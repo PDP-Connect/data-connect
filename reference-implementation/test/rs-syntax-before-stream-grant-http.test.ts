@@ -18,6 +18,9 @@ const MALFORMED = [
 	["a count grade outside the vocabulary", "count=lots"],
 	["a window grade outside the vocabulary", "window=wide"],
 	["an order that is neither asc nor desc", "order=sideways"],
+	["a limit that is not a number", "limit=abc"],
+	["a limit of zero", "limit=0"],
+	["a bad limit next to a field outside the grant", "limit=abc&fields=no_such_field"],
 ] as const;
 
 function errorOf(reply: Reply): { code: string; message: string; param?: string } {
@@ -47,9 +50,20 @@ test("a malformed record-list request is 400 on a stream outside the grant, as o
 
 test("a well-formed request on a stream outside the grant is still 403 grant_stream_not_allowed", async (t) => {
 	const fx = await makeFixture(t, { withUngrantedStream: true });
-	const outside = await fx.client("/v1/streams/folders/records?fields=id");
-	assert.equal(outside.status, 403, outside.text);
-	assert.equal(errorOf(outside).code, "grant_stream_not_allowed");
+	// A limit above the maximum is well formed: it is lowered, never refused.
+	for (const query of ["fields=id", "limit=5", "limit=500"]) {
+		const outside = await fx.client(`/v1/streams/folders/records?${query}`);
+		assert.equal(outside.status, 403, outside.text);
+		assert.equal(errorOf(outside).code, "grant_stream_not_allowed");
+	}
+});
+
+test("a bad limit is named before a field outside the grant", async (t) => {
+	const fx = await makeFixture(t, { withUngrantedStream: true });
+	const bad = await fx.client("/v1/streams/top_artists/records?limit=abc&fields=no_such_field");
+	assert.equal(errorOf(bad).param, "limit", bad.text);
+	const good = await fx.client("/v1/streams/top_artists/records?limit=5&fields=no_such_field");
+	assert.equal(errorOf(good).param, "fields", good.text);
 });
 
 test("the owner's record list rejects the same malformed requests with 400", async (t) => {

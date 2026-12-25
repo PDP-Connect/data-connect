@@ -27,7 +27,7 @@
 
 import { createHash } from "node:crypto";
 import type { CollectionScope } from "@pdpp/reference-contract/evidence";
-import { storableText } from "../../lib/storable-text.ts";
+import { storableRecord } from "../../lib/storable-text.ts";
 import {
   handleLocalDeviceRunStart,
   handleLocalDeviceTerminalCollection,
@@ -1291,7 +1291,7 @@ function normalizeDeviceIngestRecord(record: unknown, index: number) {
     err.param = "records";
     throw err;
   }
-  const r = record as Record<string, unknown>;
+  const r = storableRecord(record as Record<string, unknown>);
   const key = r.record_key ?? r.key;
   if (key === null || (typeof key !== "string" && !Array.isArray(key))) {
     const err = new Error(`records[${index}].record_key is required`) as Error & { code: string; param: string };
@@ -1348,7 +1348,7 @@ function normalizeDeviceIngestRecords(records: unknown): NormalizedDeviceRecord[
     err.param = "records";
     throw err;
   }
-  return records.map((record, index) => normalizeDeviceIngestRecord(storableText(record), index));
+  return records.map((record, index) => normalizeDeviceIngestRecord(record, index));
 }
 
 function attemptContextError(message: string): Error {

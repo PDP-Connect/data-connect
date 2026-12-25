@@ -36,11 +36,13 @@ import type { SpineEventInput, SpineEventRecord } from "../lib/spine.ts";
 import { createTraceContext, emitSpineEvent, getCurrentBootEpoch } from "../lib/spine.ts";
 import { displayRecoveryHint } from "../lib/sync-cause.ts";
 import { parseIfDigitsWouldChange, WHOLE_NUMBER_NOT_EXACT } from "../lib/whole-number-digits.ts";
+import { isAppendOnlyStream } from "../server/append-only-records.ts";
 import { listInstalledConnectorKeys } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { resolveRunConnectorOptions } from "../server/connector-run-config.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../server/hosted-ingest-limits.ts";
 import { readStoredCollectionScope } from "../server/local-collection-scope.ts";
+import { subMillisecondDigits } from "../server/record-filters.ts";
 import { encodeKey } from "../server/records.ts";
 import { getDefaultCheckpointWithholdStore } from "../server/stores/checkpoint-withhold-store.ts";
 import { getDefaultConnectorObservationStore } from "../server/stores/connector-observation-store.ts";
@@ -210,6 +212,7 @@ interface ManifestStream {
   primary_key?: string | string[] | null;
   schema?: { required?: string[]; [key: string]: unknown } | null;
   selection?: { fields?: boolean; resources?: boolean; resource_field?: string } | null;
+  semantics?: string | null;
   state_stream?: string | null;
   [key: string]: unknown;
 }
@@ -1898,11 +1901,17 @@ function passesTimeRange(
   // An unparseable bound is never "no bound": fail closed, as record-filters.ts does.
   const sinceMs = timeRange.since ? new Date(timeRange.since).getTime() : null;
   const untilMs = timeRange.until ? new Date(timeRange.until).getTime() : null;
-  if ((sinceMs !== null && (Number.isNaN(sinceMs) || timestamp < sinceMs)) ||
-      (untilMs !== null && (Number.isNaN(untilMs) || timestamp >= untilMs))) {
+  if (Number.isNaN(sinceMs) || Number.isNaN(untilMs)) {
     return false;
   }
-  return true;
+  // A Date holds whole milliseconds; the digits below them decide between two equal ones.
+  const digits = subMillisecondDigits(value);
+  const isBefore = (boundMs: number, bound: unknown) =>
+    timestamp < boundMs || (timestamp === boundMs && digits < subMillisecondDigits(bound));
+  return !(
+    (sinceMs !== null && isBefore(sinceMs, timeRange.since)) ||
+    (untilMs !== null && !isBefore(untilMs, timeRange.until))
+  );
 }
 
 // Test seams for the runtime reader's time-range gate, mirroring __buildPostgresGrantVisibilityForTest.
@@ -6827,6 +6836,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
 
       const manifestStream = manifestByStream.get(stream) || null;
+      // Collection Profile Section 5.2. The owner can still delete: that does not come through a connector.
+      if (op === "delete" && isAppendOnlyStream(manifestStream)) {
+        throw new Error(`Connector emitted a delete for stream '${stream}', which only ever adds records (append_only)`);
+      }
       const admitted = admitRecord(stream, streamScope, manifestStream, key, data, op);
 
       // A host blob is stored before its record is buffered, so no accepted
