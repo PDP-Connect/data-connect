@@ -739,6 +739,8 @@ test("search fan-out skips children with no requested streams in their grant", a
 function pagedSources(sizes: Record<string, number>) {
   const asked: { cursor: string | null; limit: number; source: string }[] = [];
   const failing = new Set<string>();
+  /** Sources that answer with no hits and the position they were asked for. */
+  const stuck = new Set<string>();
   const members = Object.keys(sizes).map((source) => ({
     ...memberA(),
     connection_id: source,
@@ -754,8 +756,18 @@ function pagedSources(sizes: Record<string, number>) {
     const cursor = req.query.get("cursor");
     const limit = Number(req.query.get("limit"));
     asked.push({ cursor, limit, source });
+    assert.ok(asked.length < 100, "a search ends");
     if (failing.has(source)) {
       return jsonResponse(503, { error: { code: "unavailable" } });
+    }
+    if (stuck.has(source)) {
+      return jsonResponse(200, {
+        data: [],
+        has_more: true,
+        meta: { count: 0, count_accuracy: "exact", recall: { complete: true, sources_searched_count: 1, truncated: false } },
+        next_cursor: cursor ?? `${source}@start`,
+        object: "list",
+      });
     }
     const start = cursor?.startsWith(`${source}@`) ? Number(cursor.slice(source.length + 1)) : 0;
     if (cursor && start === 0) {
@@ -775,7 +787,7 @@ function pagedSources(sizes: Record<string, number>) {
       object: "list",
     });
   });
-  return { asked, failing, rs: createPackageRsClient({ fetch, members, providerUrl: PROVIDER }) };
+  return { asked, failing, rs: createPackageRsClient({ fetch, members, providerUrl: PROVIDER }), stuck };
 }
 
 interface PackageSearchPage {
@@ -786,9 +798,27 @@ interface PackageSearchPage {
     count_accuracy: string;
     package: { partial: boolean };
     recall: { complete: boolean };
-    warnings?: { code: string }[];
+    warnings?: { code: string; source: { connection_id: string } }[];
   };
   next_cursor?: string;
+}
+
+async function searchPage(
+  rs: ReturnType<typeof createPackageRsClient>,
+  limit: number,
+  cursor?: string
+): Promise<PackageSearchPage> {
+  const out = await rs.getJson("/v1/search", { query: { ...(cursor ? { cursor } : {}), limit, q: "one" } });
+  assert.equal(out.ok, true);
+  return out.body as PackageSearchPage;
+}
+
+/** What a page shows, and the sources it says are missing. */
+function shown(page: PackageSearchPage) {
+  const missing = (page.meta.warnings ?? []).map(({ code, source }) => `${code} ${source.connection_id}`);
+  assert.equal(page.meta.package.partial, missing.length > 0);
+  assert.equal(page.meta.recall.complete && missing.length > 0, false, "an answer with a missing source is not complete");
+  return { hits: page.data.map((hit) => hit.record_key), missing, more: page.next_cursor !== undefined };
 }
 
 for (const { limit, name, sizes } of [
@@ -835,23 +865,101 @@ test("search fan-out says exact and complete only when every hit is on the page"
   assert.deepEqual([part.meta.count_accuracy, part.meta.recall.complete, part.has_more], ["lower_bound", false, true]);
 });
 
-test("search fan-out reports a source that fails on a later page and still pages the others to the end", async () => {
-  const { failing, rs } = pagedSources({ a: 6, b: 6 });
-  const first = (await rs.getJson("/v1/search", { query: { limit: 4, q: "one" } })).body as PackageSearchPage;
+test("search fan-out asks a source that failed again on the next page, from the same place", async () => {
+  const { failing, rs } = pagedSources({ a: 8, b: 6 });
+  const first = await searchPage(rs, 4);
   failing.add("b");
-  const second = (await rs.getJson("/v1/search", { query: { cursor: first.next_cursor ?? "", limit: 4, q: "one" } }))
-    .body as PackageSearchPage;
+  const second = await searchPage(rs, 4, first.next_cursor);
+  assert.deepEqual(shown(second), {
+    hits: ["a-2", "a-3", "a-4", "a-5"],
+    missing: ["source_unavailable b"],
+    more: true,
+  });
+  failing.clear();
+  const third = await searchPage(rs, 4, second.next_cursor);
+  assert.deepEqual(shown(third), { hits: ["b-2", "a-6", "b-3", "a-7"], missing: [], more: true });
+  const last = await searchPage(rs, 4, third.next_cursor);
+  assert.deepEqual(shown(last), { hits: ["b-4", "b-5"], missing: [], more: false });
+});
+
+test("search fan-out names a source that keeps failing on every page, and still ends", async () => {
+  const { asked, failing, rs } = pagedSources({ a: 8, b: 6 });
+  failing.add("b");
+  const pages: ReturnType<typeof shown>[] = [];
+  let cursor: string | undefined;
+  do {
+    // biome-ignore lint/performance/noAwaitInLoops: each page needs the cursor of the last one.
+    const page = await searchPage(rs, 4, cursor);
+    pages.push(shown(page));
+    cursor = page.next_cursor;
+  } while (cursor);
+  const missing = ["source_unavailable b"];
+  assert.deepEqual(pages, [
+    { hits: ["a-0", "a-1", "a-2", "a-3"], missing, more: true },
+    { hits: ["a-4", "a-5", "a-6", "a-7"], missing, more: false },
+  ]);
   assert.deepEqual(
-    second.data.map((hit) => hit.record_key),
-    ["a-2", "a-3", "a-4", "a-5"]
+    asked.filter(({ source }) => source === "b").map((request) => request.cursor),
+    [null, null],
+    "asked once for each page, from its start"
   );
-  assert.equal(second.meta.package.partial, true);
-  assert.equal(second.meta.recall.complete, false);
-  assert.deepEqual(
-    second.meta.warnings?.map((warning) => warning.code),
-    ["source_unavailable"]
-  );
-  assert.equal(second.has_more, false);
+});
+
+test("search fan-out gives a source that first fails on the last page one more page", async () => {
+  const { failing, rs } = pagedSources({ a: 6, b: 6 });
+  const first = await searchPage(rs, 4);
+  failing.add("b");
+  const second = await searchPage(rs, 4, first.next_cursor);
+  const missing = ["source_unavailable b"];
+  assert.deepEqual(shown(second), { hits: ["a-2", "a-3", "a-4", "a-5"], missing, more: true });
+  assert.deepEqual(shown(await searchPage(rs, 4, second.next_cursor)), { hits: [], missing, more: false });
+  failing.clear();
+  assert.deepEqual(shown(await searchPage(rs, 4, second.next_cursor)), {
+    hits: ["b-2", "b-3", "b-4", "b-5"],
+    missing: [],
+    more: false,
+  });
+});
+
+test("search fan-out names failed sources that a small page had no place to ask", async () => {
+  const { failing, rs } = pagedSources({ a: 3, b: 1, c: 1 });
+  failing.add("b").add("c");
+  const first = await searchPage(rs, 1);
+  failing.clear();
+  assert.deepEqual(shown(await searchPage(rs, 1, first.next_cursor)), {
+    hits: ["b-0"],
+    missing: ["source_unavailable c"],
+    more: true,
+  });
+});
+
+test("search fan-out stops asking a source that does not move, and says on every page that it is missing", async () => {
+  const { asked, rs, stuck } = pagedSources({ a: 8, b: 6 });
+  const first = await searchPage(rs, 4);
+  stuck.add("b");
+  asked.length = 0;
+  const second = await searchPage(rs, 4, first.next_cursor);
+  const missing = ["source_unavailable b"];
+  assert.deepEqual(shown(second), { hits: ["a-2", "a-3", "a-4", "a-5"], missing, more: true });
+  assert.deepEqual(shown(await searchPage(rs, 4, second.next_cursor)), { hits: ["a-6", "a-7"], missing, more: false });
+  assert.equal(asked.filter(({ source }) => source === "b").length, 1);
+});
+
+test("search fan-out ends when its only open source does not move from the first page on", async () => {
+  const { rs, stuck } = pagedSources({ a: 1, b: 6 });
+  stuck.add("b");
+  assert.deepEqual(shown(await searchPage(rs, 4)), { hits: ["a-0"], missing: ["source_unavailable b"], more: false });
+});
+
+test("search fan-out reads a cursor from before failed sources were kept in it", async () => {
+  const { rs } = pagedSources({ a: 6, b: 6 });
+  // The cursor that this search gave for its first page before the change.
+  const cursor = "pkg1.8SAREgQAsI.Tg7VPUQzed~YUAy.q-fAKmknq0~YkAy";
+  assert.deepEqual(shown(await searchPage(rs, 4, cursor)), {
+    hits: ["a-2", "b-2", "a-3", "b-3"],
+    missing: [],
+    more: true,
+  });
 });
 
 test("search fan-out refuses a cursor that is damaged or belongs to another search, and asks no source", async () => {
@@ -863,6 +971,7 @@ test("search fan-out refuses a cursor that is damaged or belongs to another sear
     { cursor: "a@2", q: "one" },
     { cursor: cursor.slice(0, cursor.lastIndexOf("~")), q: "one" },
     { cursor: cursor.split(".").slice(0, 2).join("."), q: "one" },
+    { cursor: `${cursor}~unknown`, q: "one" },
     { cursor, q: "two" },
     { cursor, "filter[kind]": "a", q: "one", streams: "notes" },
   ]) {

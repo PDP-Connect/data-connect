@@ -136,14 +136,18 @@ interface SearchSource {
   child: PackageChild;
   /** Where this source's next page starts; null is its start. */
   cursor: string | null;
-  /** The source has nothing left to read, or failed. */
+  /** The source has nothing left to read, failed, or stopped. */
   done: boolean;
+  /** The source failed on an earlier page and has not answered since. */
+  failedBefore: boolean;
   failure: PackageRsResponse | null;
   /** The source's first answer for this page. Its counts cover the whole search, not only the page. */
   first: PackageRsResponse | null;
   /** The source has more hits but gave no cursor to reach them. */
   hasUnreachableHits: boolean;
   hits: SearchHit[];
+  /** The source did not move past its position, on this page or an earlier one. It is not asked again. */
+  stopped: boolean;
 }
 interface SchemaResponseContract {
   bearer: unknown;
@@ -871,7 +875,7 @@ function grantedStreamNames(member: PackageRsMember): Set<string> | null {
   return new Set(names);
 }
 
-function emptySearchResponse(): PackageRsResponse {
+function emptySearchResponse(): Extract<PackageRsResponse, { ok: true }> {
   return {
     body: {
       data: [],
@@ -1226,8 +1230,19 @@ function packageSearchRecall(sources: SearchSource[], distinctHitCount: number, 
   };
 }
 
-function newSearchSource(child: PackageChild, cursor: string | null): SearchSource {
-  return { child, cursor, done: false, failure: null, first: null, hasUnreachableHits: false, hits: [] };
+function newSearchSource(child: PackageChild, cursor: string | null, mark = ""): SearchSource {
+  const stopped = mark === STOPPED_SOURCE_MARK;
+  return {
+    child,
+    cursor,
+    done: stopped,
+    failedBefore: mark === FAILED_SOURCE_MARK,
+    failure: null,
+    first: null,
+    hasUnreachableHits: false,
+    hits: [],
+    stopped,
+  };
 }
 
 function receiveSearchPage(source: SearchSource, response: PackageRsResponse): void {
@@ -1237,15 +1252,18 @@ function receiveSearchPage(source: SearchSource, response: PackageRsResponse): v
     source.failure = response;
     return;
   }
+  source.failedBefore = false;
   const body = responseBody(response);
   const tag = memberSourceTag(source.child.member);
-  for (const hit of extractSearchHits(body)) {
+  const hits = extractSearchHits(body);
+  for (const hit of hits) {
     source.hits.push(decorateSearchHitWithSource(hit, tag));
   }
   const data = isRecord(body) && isRecord(body.data) ? body.data : {};
   const next = isRecord(body) ? firstNonEmptyString(body.next_cursor, data.next_cursor) : undefined;
+  source.stopped = hits.length === 0 && next !== undefined && next === source.cursor;
   source.cursor = next ?? null;
-  source.done = !next;
+  source.done = !next || source.stopped;
   source.hasUnreachableHits = !next && searchBodyHasMore(body);
 }
 
@@ -1285,6 +1303,12 @@ function takeHitsInTurn(
 // for each source that has more hits. An empty child cursor means that none of
 // the source's hits was shown yet. Each child cursor still carries its own
 // binding to the query and the grant, and the child checks it.
+//
+// `~f` after an entry marks a source that failed: it is asked again from the
+// same place. `~s` marks one that stopped: it is only named as missing.
+
+const FAILED_SOURCE_MARK = "f";
+const STOPPED_SOURCE_MARK = "s";
 
 function shortHash(value: string): string {
   return createHash("sha256").update(value).digest("base64url").slice(0, 10);
@@ -1299,10 +1323,31 @@ function encodePackageSearchCursor(sources: SearchSource[], path: string, query:
   return [
     PACKAGE_SEARCH_CURSOR_PREFIX,
     searchFingerprint(path, query),
-    ...sources.map(
-      ({ child, cursor }) => `${shortHash(child.member.grant_id)}~${Buffer.from(cursor ?? "").toString("base64url")}`
-    ),
+    ...sources.map((source) => {
+      const entry = [shortHash(source.child.member.grant_id), Buffer.from(source.cursor ?? "").toString("base64url")];
+      if (source.stopped) {
+        entry.push(STOPPED_SOURCE_MARK);
+      } else if (isFailedSource(source)) {
+        entry.push(FAILED_SOURCE_MARK);
+      }
+      return entry.join("~");
+    }),
   ].join(".");
+}
+
+function isFailedSource(source: SearchSource): boolean {
+  return source.failure !== null || source.failedBefore;
+}
+
+function missingSourceWarning({ child, failure, stopped }: SearchSource): JsonRow {
+  const name = child.member.connection_id || child.member.source?.id || child.member.grant_id;
+  let what = "failed on an earlier page and was not asked again yet";
+  if (stopped) {
+    what = "stopped before its last results";
+  } else if (failure) {
+    what = `returned ${failure.status}`;
+  }
+  return { code: "source_unavailable", message: `Source ${name} ${what}`, source: memberSourceTag(child.member) };
 }
 
 /** The sources a cursor still has to read, or null when it is not a cursor of this search. */
@@ -1319,15 +1364,18 @@ function resumeSearchSources(
   const childByKey = new Map(children.map((child) => [shortHash(child.member.grant_id), child]));
   const sources: SearchSource[] = [];
   for (const entry of entries) {
-    const [key = "", childCursor] = entry.split("~");
+    const [key = "", childCursor, mark] = entry.split("~");
     const child = childByKey.get(key);
     // A source that left the package, or an entry that was cut short, would
     // silently drop hits.
     if (!child || childCursor === undefined) {
       return null;
     }
+    if (mark !== undefined && mark !== FAILED_SOURCE_MARK && mark !== STOPPED_SOURCE_MARK) {
+      return null;
+    }
     childByKey.delete(key);
-    sources.push(newSearchSource(child, Buffer.from(childCursor, "base64url").toString("utf8") || null));
+    sources.push(newSearchSource(child, Buffer.from(childCursor, "base64url").toString("utf8") || null, mark));
   }
   return sources.length > 0 ? sources : null;
 }
@@ -1349,21 +1397,19 @@ function mergeSearchEnvelopes({
   resumed: boolean;
   sources: SearchSource[];
 }): PackageRsResponse {
-  const ok = sources.map((source) => source.first).find((response) => response?.ok === true);
-  if (!ok) {
+  const answered = sources.map((source) => source.first).find((response) => response?.ok === true);
+  // A source known to be missing from earlier pages must be named on this one
+  // too, so such a page is an empty, partial answer and not a bare error.
+  if (!(answered || sources.some((source) => source.failedBefore || source.stopped))) {
     return firstResponse(sources.flatMap((source) => (source.first ? [source.first] : [])));
   }
+  const ok = answered ?? emptySearchResponse();
 
-  const warnings: JsonRow[] = [];
+  const failed = sources.filter(isFailedSource);
+  const stopped = sources.filter((source) => source.stopped);
+  const warnings = [...failed, ...stopped].map(missingSourceWarning);
   let totalScanned = 0;
-  for (const { child, failure, first } of sources) {
-    if (failure) {
-      warnings.push({
-        code: "source_unavailable",
-        message: `Source ${child.member.connection_id || child.member.source?.id || child.member.grant_id} returned ${failure.status}`,
-        source: memberSourceTag(child.member),
-      });
-    }
+  for (const { first } of sources) {
     const body = first?.ok ? responseBody(first) : null;
     if (isRecord(body) && isRecord(body.data) && typeof body.data.scanned === "number") {
       totalScanned += body.data.scanned;
@@ -1375,10 +1421,13 @@ function mergeSearchEnvelopes({
   // that source's hits: with more sources than places, each was asked for one.
   // Such a source comes first on the next page, from its start.
   const waiting = [...unused].map((source) => ({ ...source, cursor: null }));
-  const unread = sources.filter((source) => !(source.done || unused.has(source)));
-  const remaining = canPage
-    ? [...waiting, ...unread.filter((source) => !source.first), ...unread.filter((source) => source.first)]
-    : [];
+  const unread = sources.filter((source) => !(source.done || unused.has(source) || isFailedSource(source)));
+  const open = [...waiting, ...unread.filter((source) => !source.first), ...unread.filter((source) => source.first)];
+  // A failed source alone gets one more page. When it was asked there and
+  // failed again, the search ends, so a source that keeps failing cannot
+  // make it go on for ever.
+  const retry = failed.some((source) => !(source.failure && source.failedBefore));
+  const remaining = canPage && (open.length > 0 || retry) ? [...failed, ...open, ...stopped] : [];
 
   const rawBody = responseBody(ok);
   const baseBody: JsonObject = isRecord(rawBody) ? { ...rawBody } : {};
@@ -1401,7 +1450,9 @@ function mergeSearchEnvelopes({
   delete firstChildMeta.recall;
   baseBody.meta = {
     ...firstChildMeta,
-    ...(path === "/v1/search" ? packageSearchRecall(sources, distinctCount, resumed || remaining.length > 0) : {}),
+    ...(path === "/v1/search"
+      ? packageSearchRecall(sources, distinctCount, resumed || remaining.length > 0 || warnings.length > 0)
+      : {}),
     package: {
       fanout_limit: limit,
       member_count: memberCount,
