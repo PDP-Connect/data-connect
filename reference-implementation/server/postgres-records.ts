@@ -102,7 +102,6 @@ import { reportInvalidRecordTime } from "./invalid-record-time.ts";
 import {
   EXPIRED_HISTORY_MESSAGE,
   erasedKeptFields,
-  isStoredOrOwnerDeleted,
   OWNER_HELD_ROW_SQL,
   ownerDeleteHoldsKey,
   passedFiltersAtHorizon,
@@ -2416,6 +2415,8 @@ export async function postgresIngestRecord(
       // into version churn, observed in production as Slack `workspace`
       // accumulating 31k+ versions of the same payload. `jsonb` equality is
       // structural and ignores both incidental layout differences.
+      const replacedBy =
+        op === "delete" && record.replaced_by !== undefined ? replacementKeys(record.replaced_by, recordKey) : undefined;
       const currentResult = await client.query(
         `SELECT record_json,
               deleted,
@@ -2423,11 +2424,15 @@ export async function postgresIngestRecord(
               erased_kept_fields,
               primary_key_text,
               COALESCE(octet_length(record_json::text), 0)::bigint AS record_json_bytes,
-              ($4::jsonb IS NOT DISTINCT FROM record_json) AS is_identical
+              ($4::jsonb IS NOT DISTINCT FROM record_json) AS is_identical,
+              -- How many of the replacements are settled (isStoredOrOwnerDeleted), read under the same connection lock.
+              (SELECT count(*)::int FROM records
+               WHERE connector_instance_id = $1 AND stream = $2 AND record_key = ANY($5::text[])
+                 AND (NOT deleted OR ${OWNER_HELD_ROW_SQL})) AS settled_replacements
        FROM records
        WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3
        FOR UPDATE`,
-        [connectorInstanceId, stream, recordKey, recordJson]
+        [connectorInstanceId, stream, recordKey, recordJson, replacedBy ?? null]
       );
       const current = currentResult.rows[0] || null;
 
@@ -2478,19 +2483,8 @@ export async function postgresIngestRecord(
       if (op !== "delete" && record.only_if_absent && current && !current.deleted) {
         return finishDurableOutcome({ kind: "noop" });
       }
-      if (op === "delete" && record.replaced_by !== undefined) {
-        const by = replacementKeys(record.replaced_by, recordKey);
-        const rows = by
-          ? await client.query(
-              `SELECT record_key, deleted, erased_kept_fields
-       FROM records
-       WHERE connector_instance_id = $1 AND stream = $2 AND record_key = ANY($3::text[])`,
-              [connectorInstanceId, stream, by]
-            )
-          : null;
-        if (!by || rows?.rows.filter(isStoredOrOwnerDeleted).length !== by.length) {
-          return finishDurableOutcome({ kind: "noop" });
-        }
+      if (replacedBy !== undefined && current?.settled_replacements !== replacedBy?.length) {
+        return finishDurableOutcome({ kind: "noop" });
       }
 
       const ingestDisposition =
