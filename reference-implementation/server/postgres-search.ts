@@ -11,6 +11,7 @@
  * Spec: openspec/changes/add-postgres-runtime-storage/
  */
 
+import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { semanticScopeByteBounds, SEMANTIC_KEY_CONFLICT_TARGET } from "./postgres-semantic-key-index.ts";
 import type { PostgresTransactionClient } from "./postgres-storage.ts";
@@ -25,6 +26,13 @@ import {
 import { sumCountRows } from "./search-index-counts.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
 import { requireSystemScope, type SystemScope } from "./person-scope.ts";
+import {
+  CUT_DOCUMENT_QUERY,
+  postgresSearchDocument,
+  postgresWordQuery,
+  searchExcerpt,
+  withPostgresSearchDocuments,
+} from "./search-words.ts";
 
 export { semanticScopeByteBounds } from "./postgres-semantic-key-index.ts";
 
@@ -69,6 +77,9 @@ interface LexicalIndexEntry {
   /** `records.version` the text was read at; the insert re-checks it is still current. */
   version: number;
 }
+
+/** An entry with the words of its text (`withPostgresSearchDocuments`), computed before the write transaction opens. */
+type LexicalIndexRowEntry = LexicalIndexEntry & { document: string };
 
 interface LexicalTextEntry {
   field: string;
@@ -132,11 +143,19 @@ async function upsertLexicalEntries(
     return;
   }
   await client.query(
-    `INSERT INTO lexical_search_index (connector_id, connector_instance_id, stream, record_key, field, value)
-       VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO lexical_search_index (connector_id, connector_instance_id, stream, record_key, field, value, document)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::tsvector)
        ON CONFLICT (connector_instance_id, stream, record_key, field) DO UPDATE
-         SET value = EXCLUDED.value`,
-    [scope.connectorId, scope.connectorInstanceId, scope.stream, scope.recordKey, entry.field, entry.value]
+         SET value = EXCLUDED.value, document = EXCLUDED.document`,
+    [
+      scope.connectorId,
+      scope.connectorInstanceId,
+      scope.stream,
+      scope.recordKey,
+      entry.field,
+      entry.value,
+      postgresSearchDocument(entry.value),
+    ]
   );
   await upsertLexicalEntries(entries, index + 1, scope, client);
 }
@@ -222,6 +241,9 @@ export async function postgresLexicalIndexPublishWithClient(
   // statements, so such a branch would be unreachable-by-effect: removing it
   // leaves every test in lexical-index-skip-unchanged-postgres.test.ts green,
   // which is exactly the evidence that it earns nothing.
+  //
+  // A row keeps its old words when its text did not change; the rebuild that the
+  // saved fingerprint asks for (`POSTGRES_WORDS_VERSION`) replaces them.
   const current = await client.query<{ field: string; value: string }>(
     "SELECT field, value FROM lexical_search_index WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3",
     [connectorInstanceId, stream, recordKey]
@@ -283,7 +305,8 @@ export async function postgresLexicalIndexDeleteByConnectorStreamWithClient(
 export async function postgresLexicalIndexInsertMany(
   scope: ConnectorStreamScope & { entries: readonly LexicalIndexEntry[] }
 ) {
-  return await withPostgresTransaction((client) => postgresLexicalIndexInsertManyWithClient(client, scope), {
+  const entries = await withPostgresSearchDocuments(scope.entries);
+  return await withPostgresTransaction((client) => postgresLexicalIndexInsertManyWithClient(client, { ...scope, entries }), {
     lockConnectorInstanceId: scope.connectorInstanceId ?? defaultConnectorInstanceId(scope.connectorId),
   });
 }
@@ -295,7 +318,7 @@ export async function postgresLexicalIndexInsertManyWithClient(
     connectorInstanceId = defaultConnectorInstanceId(connectorId),
     stream,
     entries,
-  }: ConnectorStreamScope & { entries: readonly LexicalIndexEntry[] }
+  }: ConnectorStreamScope & { entries: readonly LexicalIndexRowEntry[] }
 ) {
   if (!Array.isArray(entries) || entries.length === 0) {
     return 0;
@@ -317,6 +340,9 @@ export async function postgresLexicalIndexInsertManyWithClient(
   // skipped rather than resurrected/overwritten. See
   // harden-connector-instance-write-fence-transaction-native.
   //
+  // The words are compared too: a row written under an older splitter has the
+  // right text and the wrong words.
+  //
   // Write-elided: the `IS DISTINCT FROM` guard on the conflict update means a
   // tuple whose indexed columns already match is left physically untouched.
   // Without it, a backfill that re-reads unchanged text rewrites every row and
@@ -325,9 +351,10 @@ export async function postgresLexicalIndexInsertManyWithClient(
   // (the function reports `entries.length`), so eliding equal writes does not
   // change observable behavior.
   await client.query(
-    `INSERT INTO lexical_search_index (connector_id, connector_instance_id, stream, record_key, field, value)
-     SELECT $1, $2, $3, rows.record_key, rows.field, rows.value
-     FROM unnest($4::text[], $5::text[], $6::text[], $7::bigint[]) AS rows(record_key, field, value, version)
+    `INSERT INTO lexical_search_index (connector_id, connector_instance_id, stream, record_key, field, value, document)
+     SELECT $1, $2, $3, rows.record_key, rows.field, rows.value, rows.document::tsvector
+     FROM unnest($4::text[], $5::text[], $6::text[], $7::bigint[], $8::text[])
+       AS rows(record_key, field, value, version, document)
      JOIN records r
        ON r.connector_instance_id = $2
       AND r.stream = $3
@@ -336,9 +363,10 @@ export async function postgresLexicalIndexInsertManyWithClient(
       AND r.deleted = FALSE
      ON CONFLICT (connector_instance_id, stream, record_key, field) DO UPDATE
        SET connector_id = EXCLUDED.connector_id,
-           value = EXCLUDED.value
-       WHERE (lexical_search_index.connector_id, lexical_search_index.value)
-             IS DISTINCT FROM (EXCLUDED.connector_id, EXCLUDED.value)`,
+           value = EXCLUDED.value,
+           document = EXCLUDED.document
+       WHERE (lexical_search_index.connector_id, lexical_search_index.value, lexical_search_index.document)
+             IS DISTINCT FROM (EXCLUDED.connector_id, EXCLUDED.value, EXCLUDED.document)`,
     [
       connectorId,
       connectorInstanceId,
@@ -347,6 +375,7 @@ export async function postgresLexicalIndexInsertManyWithClient(
       entries.map((entry) => entry.field),
       entries.map((entry) => entry.text),
       entries.map((entry) => entry.version),
+      entries.map((entry) => entry.document),
     ]
   );
   return entries.length;
@@ -744,6 +773,63 @@ export async function postgresLexicalRecordsPageNonDeleted({
   return result.rows;
 }
 
+/** Why one stream's word index may not hold the whole answer. */
+export interface LexicalStreamGap {
+  /** Rows may still hold the words of the splitter before this one. */
+  oldWords: boolean;
+}
+
+/**
+ * The streams whose index may not hold every word of every record: it was built
+ * under another fingerprint (the rebuild has not finished), a repair or a failed
+ * write is still queued, or a searched text has more different words than one
+ * document holds. Streams without a gap are absent.
+ */
+export async function postgresLexicalStreamGaps({
+  connectorInstanceId,
+  streams,
+}: {
+  connectorInstanceId: string;
+  streams: readonly { fields: readonly string[]; fingerprint: string; stream: string }[];
+}): Promise<Map<string, LexicalStreamGap>> {
+  const result = await postgresQuery<{ cut: boolean; queued: boolean; rebuilding: boolean; stream: string }>(
+    `SELECT s.stream,
+            COALESCE(m.fields_fingerprint <> s.fingerprint, FALSE) AS rebuilding,
+            COALESCE(d.dirty <> 0 AND (d.needs_full_check <> 0 OR d.attempts > 0 OR d.last_error IS NOT NULL), FALSE)
+              AS queued,
+            EXISTS (
+              SELECT 1 FROM lexical_search_index l
+               WHERE l.connector_instance_id = $1 AND l.stream = s.stream AND s.fields ? l.field
+                 AND l.document @@ $3::tsquery
+            ) AS cut
+       FROM jsonb_to_recordset($2::jsonb) AS s(stream TEXT, fingerprint TEXT, fields JSONB)
+       LEFT JOIN lexical_search_meta m ON m.connector_instance_id = $1 AND m.stream = s.stream
+       LEFT JOIN search_index_dirty d ON d.connector_instance_id = $1 AND d.stream = s.stream`,
+    [connectorInstanceId, JSON.stringify(streams), CUT_DOCUMENT_QUERY]
+  );
+  return new Map(
+    result.rows
+      .filter((row) => row.rebuilding || row.queued || row.cut)
+      .map((row) => [row.stream, { oldWords: row.rebuilding }])
+  );
+}
+
+type LexicalSearchRow = {
+  connector_id: string;
+  emitted_at: string;
+  field: string;
+  record_json: string;
+  record_key: string;
+  score: number;
+  snippet_text: string;
+  stream: string;
+};
+
+/**
+ * `rows` are the matches, best first. `windowFilled` says the LIMIT was reached,
+ * so there may be more; it counts candidates, some of which `searchExcerpt` can
+ * have refused.
+ */
 export async function postgresLexicalSearch({
   connectorId,
   connectorInstanceId = defaultConnectorInstanceId(connectorId),
@@ -752,64 +838,31 @@ export async function postgresLexicalSearch({
   q,
   limit = 25,
   recordKeys = null,
+  oldWords = false,
 }: ConnectorStreamScope & {
   searchableFields?: readonly string[];
   q: string;
   limit?: number;
   recordKeys?: readonly string[] | null;
-}) {
+  /** Also match rows whose words PostgreSQL's own parser made (a rebuild that has not finished). */
+  oldWords?: boolean;
+}): Promise<{ rows: LexicalSearchRow[]; windowFilled: boolean }> {
+  const query = postgresWordQuery(q);
+  if (!query || (Array.isArray(recordKeys) && recordKeys.length === 0)) {
+    return { rows: [], windowFilled: false };
+  }
+  const rowLimit = Math.min(Math.max(Number(limit) || 25, 1), 100);
+  const params: unknown[] = [connectorInstanceId, stream, query.document, query.rank, rowLimit];
+  const param = (value: unknown) => `$${params.push(value)}`;
+  const match = oldWords ? `($3::tsquery || plainto_tsquery('simple', ${param(q)}))` : "$3::tsquery";
   const fields = Array.isArray(searchableFields) && searchableFields.length > 0 ? searchableFields : null;
-  const params: unknown[] = [connectorInstanceId, stream, q, Math.min(Math.max(Number(limit) || 25, 1), 100)];
-  let fieldParam: number | null = null;
-  if (fields) {
-    params.push(fields);
-    fieldParam = params.length;
-  }
-  let recordClause = "";
-  if (Array.isArray(recordKeys)) {
-    if (recordKeys.length === 0) {
-      return [];
-    }
-    params.push(recordKeys);
-    recordClause = `AND lsi.record_key = ANY($${params.length}::text[])`;
-  }
-  const fieldClause = (alias = "lsi") =>
-    fieldParam === null ? "" : `AND ${alias}.field = ANY($${fieldParam}::text[])`;
-  const broadCandidateWindow = !Array.isArray(recordKeys);
+  const fieldClause = fields ? `AND lsi.field = ANY(${param(fields)}::text[])` : "";
   let sql = "";
-  if (broadCandidateWindow) {
-    params.push(postgresLexicalCandidateLimit());
-    const candidateLimitParam = params.length;
-    sql = `WITH candidates AS MATERIALIZED (
-       SELECT connector_id, stream, record_key, field, value, document
-       FROM lexical_search_index lsi
-       WHERE lsi.connector_instance_id = $1
-         AND lsi.stream = $2
-         ${fieldClause("lsi")}
-         AND lsi.document @@ plainto_tsquery('simple', $3)
-       LIMIT $${candidateLimitParam}
-     )
-     SELECT lsi.connector_id, lsi.stream, lsi.record_key, lsi.field,
+  if (Array.isArray(recordKeys)) {
+    sql = `SELECT lsi.connector_id, lsi.stream, lsi.record_key, lsi.field, lsi.value,
             r.emitted_at,
             r.record_json::text AS record_json,
-            ts_rank_cd(lsi.document, plainto_tsquery('simple', $3)) AS score,
-            ts_headline('simple', lsi.value, plainto_tsquery('simple', $3),
-              'StartSel=<mark>, StopSel=</mark>, MaxWords=48, MinWords=12') AS snippet_text
-     FROM candidates lsi
-     JOIN records r
-       ON r.connector_instance_id = $1
-      AND r.stream = lsi.stream
-      AND r.record_key = lsi.record_key
-     WHERE r.deleted = FALSE
-     ORDER BY score DESC, lsi.record_key ASC
-     LIMIT $4`;
-  } else {
-    sql = `SELECT lsi.connector_id, lsi.stream, lsi.record_key, lsi.field,
-            r.emitted_at,
-            r.record_json::text AS record_json,
-            ts_rank_cd(document, plainto_tsquery('simple', $3)) AS score,
-            ts_headline('simple', value, plainto_tsquery('simple', $3),
-              'StartSel=<mark>, StopSel=</mark>, MaxWords=48, MinWords=12') AS snippet_text
+            ts_rank_cd(lsi.document, $4::tsquery) AS score
      FROM lexical_search_index lsi
      JOIN records r
        ON r.connector_instance_id = lsi.connector_instance_id
@@ -817,12 +870,34 @@ export async function postgresLexicalSearch({
       AND r.record_key = lsi.record_key
      WHERE lsi.connector_instance_id = $1
        AND lsi.stream = $2
-       ${fieldClause("lsi")}
-       ${recordClause}
-       AND document @@ plainto_tsquery('simple', $3)
+       ${fieldClause}
+       AND lsi.record_key = ANY(${param(recordKeys)}::text[])
+       AND lsi.document @@ ${match}
        AND r.deleted = FALSE
      ORDER BY score DESC, lsi.record_key ASC
-     LIMIT $4`;
+     LIMIT $5`;
+  } else {
+    sql = `WITH candidates AS MATERIALIZED (
+       SELECT connector_id, stream, record_key, field, value, document
+       FROM lexical_search_index lsi
+       WHERE lsi.connector_instance_id = $1
+         AND lsi.stream = $2
+         ${fieldClause}
+         AND lsi.document @@ ${match}
+       LIMIT ${param(postgresLexicalCandidateLimit())}
+     )
+     SELECT lsi.connector_id, lsi.stream, lsi.record_key, lsi.field, lsi.value,
+            r.emitted_at,
+            r.record_json::text AS record_json,
+            ts_rank_cd(lsi.document, $4::tsquery) AS score
+     FROM candidates lsi
+     JOIN records r
+       ON r.connector_instance_id = $1
+      AND r.stream = lsi.stream
+      AND r.record_key = lsi.record_key
+     WHERE r.deleted = FALSE
+     ORDER BY score DESC, lsi.record_key ASC
+     LIMIT $5`;
   }
   const result = await withPostgresTransaction(async (client) => {
     // Parallel FTS plans allocate dynamic shared memory; Docker's default
@@ -830,9 +905,18 @@ export async function postgresLexicalSearch({
     // Keep this scoped to the lexical read transaction rather than mutating
     // global Postgres settings.
     await client.query("SET LOCAL max_parallel_workers_per_gather = 0");
-    return client.query(sql, params);
+    return client.query<Omit<LexicalSearchRow, "snippet_text"> & { value: string }>(sql, params);
   });
-  return result.rows;
+  const rows: LexicalSearchRow[] = [];
+  for (const { value, ...row } of result.rows) {
+    const snippet = searchExcerpt(value, q);
+    if (snippet !== null) {
+      rows.push({ ...row, snippet_text: snippet });
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: a long text takes a while to read; other requests go in between.
+    await yieldImmediate();
+  }
+  return { rows, windowFilled: result.rows.length >= rowLimit };
 }
 
 /**

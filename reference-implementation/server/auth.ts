@@ -123,7 +123,7 @@ import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
 import { getOwnerSessionStore } from "./stores/owner-session-store.ts";
 import { CONNECTOR_RUNTIME_OWNER_CLIENT_ID, CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
 import { connectionEvidenceLagsPostgres, connectionEvidenceLagsSqlite } from "./evidence-generation-lag.ts";
-import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
+import { fingerprintSearchFields, lexicalIndexFingerprint } from "./search-field-fingerprint.ts";
 import { getSemanticBackend, semanticStreamsBehindBackend } from "./search-semantic.ts";
 import {
   lockOwnerPasswordVerifierRevision,
@@ -4518,7 +4518,7 @@ function derivedInputsByStream(manifest: unknown): Map<string, DerivedInputs> {
       columns: JSON.stringify([entry.cursor_field ?? null, entry.consent_time_field ?? null, entry.primary_key ?? null]),
       search: JSON.stringify([fingerprintSearchFields(lexical), fingerprintSearchFields(semantic)]),
       searchDeclared: lexical.length > 0 || semantic.length > 0,
-      lexicalFingerprint: lexical.length > 0 ? fingerprintSearchFields(lexical) : null,
+      lexicalFingerprint: lexical.length > 0 ? lexicalIndexFingerprint(lexical) : null,
       semanticFingerprint: semantic.length > 0 ? fingerprintSearchFields(semantic) : null,
     });
   }

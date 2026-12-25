@@ -4232,9 +4232,20 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         record_key TEXT NOT NULL,
         field TEXT NOT NULL,
         value TEXT NOT NULL,
-        document TSVECTOR GENERATED ALWAYS AS (to_tsvector('simple', value)) STORED,
+        document TSVECTOR,
         PRIMARY KEY(connector_instance_id, stream, record_key, field)
       );
+      -- The server writes the words (search-words.ts). On a table made before that, the column was
+      -- generated: dropping the expression changes the catalog only (no rewrite, values and indexes stay).
+      DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM pg_attribute
+           WHERE attrelid = 'lexical_search_index'::regclass AND attname = 'document' AND attgenerated <> ''
+        ) THEN
+          ALTER TABLE lexical_search_index ALTER COLUMN document DROP EXPRESSION;
+        END IF;
+      END $$;
       CREATE INDEX IF NOT EXISTS idx_pg_lexical_search_document
         ON lexical_search_index USING GIN(document);
 

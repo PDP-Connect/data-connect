@@ -290,6 +290,20 @@ export async function isSearchIndexScopeDirty(key: SearchIndexScopeKey): Promise
 }
 
 /**
+ * SQLite: may this scope's index lack something? An ingest mark alone does not
+ * say so (the write also wrote its index rows); a queued exact check, a failed
+ * index write or a failed repair does. PostgreSQL asks the same in
+ * `postgresLexicalStreamGaps`.
+ */
+export function isSearchIndexScopeUnproven(key: SearchIndexScopeKey): boolean {
+  const row = getOne<{ unproven: number }>(referenceQueries.searchIndexDirtyIsUnproven, [
+    key.connectorInstanceId,
+    key.stream,
+  ]);
+  return Boolean(row?.unproven);
+}
+
+/**
  * Oldest-first page of currently-dirty AND currently-eligible scopes,
  * bounded by `limit`. "Eligible" excludes a scope still serving out its
  * post-failure backoff (next_attempt_at in the future) -- without this
