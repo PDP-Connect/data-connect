@@ -168,21 +168,18 @@ async function nextSeqForController(controllerId: string): Promise<number> {
   if (isPostgresStorageBackend()) {
     // The planner takes no part in this choice: it expects few matches, and without the index it would read and sort
     // the whole table. With these off it reads BOOTED_EVENT_INDEXES when that is valid, else walks the event_seq index.
-    const rows = await withPostgresTransaction(async (client) => {
+    const newestBoot = `SELECT (data_json->>'seq')::int + 1 AS next_seq
+       FROM spine_events
+       WHERE event_type = 'controller.booted'
+         AND data_json->>'controller_id' = $1
+         AND data_json->>'seq' IS NOT NULL
+       ORDER BY event_seq DESC
+       LIMIT 1`;
+    const { rows } = await withPostgresTransaction(async (client) => {
       await client.query("SET LOCAL enable_seqscan = off");
       await client.query("SET LOCAL enable_bitmapscan = off");
       await client.query("SET LOCAL enable_sort = off");
-      const result = await client.query<{ next_seq: number }>(
-        `SELECT (data_json->>'seq')::int + 1 AS next_seq
-         FROM spine_events
-         WHERE event_type = 'controller.booted'
-           AND data_json->>'controller_id' = $1
-           AND data_json->>'seq' IS NOT NULL
-         ORDER BY event_seq DESC
-         LIMIT 1`,
-        [controllerId]
-      );
-      return result.rows;
+      return await client.query<{ next_seq: number }>(newestBoot, [controllerId]);
     });
     return Number(rows[0]?.next_seq ?? 1);
   }
