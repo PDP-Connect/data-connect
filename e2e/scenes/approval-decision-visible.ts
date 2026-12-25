@@ -74,7 +74,8 @@ export async function decisionVisibleProblems(page: Page, { checkPinRule = true,
         const expectedState = approvalBarPinned(found.regionHeight, found.viewportHeight) ? "pinned" : "flow"
         if (checkPinRule && found.barState !== "missing" && found.barState !== expectedState)
           problems.push(`${label}: the bar is ${found.barState}, but the shared one-third rule says ${expectedState}`)
-        if (checkPinRule && "state" in view && found.barState !== view.state)
+        // The picker's foot grows by the date field while a day is picked, so there only the one-third rule holds.
+        if (checkPinRule && "state" in view && found.barState !== view.state && !(found.pickedDay && found.bodyDuration === approvalCustomEndLine))
           problems.push(`${label}: the bar is ${found.barState}, expected ${view.state}`)
         if (!found.allowEnabled) {
           if (requireAllowEnabled && found.barState !== "missing") problems.push(`${label}: Allow is disabled after selecting a data source`)
@@ -198,7 +199,9 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
     }
   }
 
-  const summary = [...bar.querySelectorAll("p")].find(element => visible(element) && element.getAttribute("role") !== "alert")
+  // The console's picker marks its sentence, which holds the length's own control; the other bars have a line of text.
+  const summary = [...bar.querySelectorAll("[data-approval-summary]")].find(visible) ??
+    [...bar.querySelectorAll("p")].find(element => visible(element) && element.getAttribute("role") !== "alert")
   let summaryText = summary ? read(summary) : ""
   const section = [...document.querySelectorAll("h2")].find(element => read(element) === durationLabel)?.parentElement
   const bodyParagraphs = section ? [...section.querySelectorAll("p")].filter(element => visible(element) && element.getAttribute("role") !== "alert") : []
