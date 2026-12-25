@@ -55,8 +55,8 @@ function manifestFor(connectorId: string): Manifest {
 async function exerciseLimitedNotices(connectorId: string): Promise<void> {
   const target = { connector_id: connectorId, connector_instance_id: `cin_${connectorId}` };
   const changes: ClientEventChange[] = [];
-  setClientEventEnqueueHook((change: ClientEventChange) => {
-    changes.push(change);
+  setClientEventEnqueueHook((saved: readonly ClientEventChange[]) => {
+    changes.push(...saved);
   });
 
   /** Writes one record and tells whether an app with these limits hears about it. */

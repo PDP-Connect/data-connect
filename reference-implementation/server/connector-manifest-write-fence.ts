@@ -143,6 +143,21 @@ export async function assertConnectorManifestStreamSubsetWithClient(
   );
 }
 
+/** `assertConnectorManifestStreamSubsetWithClient` for several computed records, once for each different declaration. */
+export async function assertPublicationManifestsWithClient(
+  client: PostgresTransactionClient,
+  connectorId: string,
+  records: readonly { computed: { publicationManifest: Record<string, unknown> } }[]
+): Promise<void> {
+  const manifests = new Map(
+    records.map(({ computed }) => [JSON.stringify(computed.publicationManifest), computed.publicationManifest])
+  );
+  for (const manifest of manifests.values()) {
+    // biome-ignore lint/performance/noAwaitInLoops: one transaction client runs one statement at a time.
+    await assertConnectorManifestStreamSubsetWithClient(client, connectorId, manifest);
+  }
+}
+
 /**
  * The same comparison without the publication lock, for a pass that asks whether
  * it is still worth going on. It never waits for a publication and holds none up.

@@ -125,6 +125,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/connector-instance-credential-revoke-postgres.test.ts",
   "test/connector-instance-delete-upsert-two-process-race.test.ts",
   "test/connector-instance-delete-vs-queued-write-fence.test.ts",
+  // Lock order of real writers over a seeded connection; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/connection-row-lock-order.test.ts",
   "test/connector-instance-record-ingest-admission.test.ts",
   "test/connector-instance-revoked-write-refusal.test.ts",
   "test/connector-instance-writer-paths.test.ts",

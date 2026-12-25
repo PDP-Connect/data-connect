@@ -3163,6 +3163,9 @@ export function createPostgresConnectorInstanceStore() {
       const currentLocalBindingName = extractLocalBindingName(record.sourceBinding);
       const resultConnectorInstanceId = await withPostgresTransaction(
         async (client: PostgresTransactionClient) => {
+          // A new connection waits for a running change of its connector's definition: the change must see every
+          // connection it has to update. Taken before any connection row, as everywhere.
+          await client.query("SELECT 1 FROM connectors WHERE connector_id = $1 FOR SHARE", [normalized.connectorId]);
           // Tombstone guard: only relevant when no LIVE row exists for this
           // identity yet — an `ON CONFLICT DO UPDATE` hit against an existing
           // row (revoke, pause, reactivate-by-re-enroll) is untouched by this

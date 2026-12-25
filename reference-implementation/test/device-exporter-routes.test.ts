@@ -918,9 +918,6 @@ test("device ingest preserves op and rejects unsupported op or malformed data be
       ["null-upsert-data", { data: null }],
       ["missing-upsert-data", {}],
       ["null-delete-data", { data: null, op: "delete" }],
-      ["delete-data-without-key-field", { data: { ignored: true }, op: "delete" }],
-      ["empty-delete-data", { data: {}, op: "delete" }],
-      ["identity-mismatch", { data: { id: "private-data-sentinel" } }],
     ];
     assert.notEqual(
       bodyHash([{ data: { id: "same-key" }, op: "upsert", record_key: "same-key", stream: "messages" }]),
@@ -938,9 +935,6 @@ test("device ingest preserves op and rejects unsupported op or malformed data be
       };
       if (suffix === "missing-upsert-data") {
         Reflect.deleteProperty(record, "data");
-      }
-      if (suffix === "identity-mismatch") {
-        record.record_key = "different-key";
       }
       const records = [record];
       const batch = {
@@ -969,6 +963,42 @@ test("device ingest preserves op and rejects unsupported op or malformed data be
         `${suffix} must not reserve a batch`
       );
     });
+  });
+});
+
+test("device ingest refuses a record whose data does not hold its key, and shows no private value", async () => {
+  await withServer(async ({ asUrl }) => {
+    const device = await enrollDevice(asUrl, "identity-validation");
+    const cases: [string, Record<string, unknown>][] = [
+      ["delete-data-without-key-field", { data: { ignored: true }, op: "delete" }],
+      ["empty-delete-data", { data: {}, op: "delete" }],
+      ["identity-mismatch", { data: { id: "private-data-sentinel" }, record_key: "different-key" }],
+    ];
+    await runSerial(cases, async ([suffix, override]) => {
+      const records = [
+        {
+          data: { id: "same-key" },
+          emitted_at: "2026-07-16T00:00:00.000Z",
+          record_key: "same-key",
+          stream: "messages",
+          ...override,
+        },
+      ];
+      const response = await postJson(
+        `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/ingest-batches`,
+        { ...makeBatch(device, `batch-identity-${suffix}`, "unused"), body_hash: bodyHash(records), records },
+        authHeaders(device.device_token)
+      );
+      assert.equal(response.status, 201, suffix);
+      assert.equal(bodyOf(response).accepted_record_count, 0, suffix);
+      assert.equal(bodyOf(response).rejected_record_count, 1, suffix);
+      assert.doesNotMatch(JSON.stringify(response.body), DATA_SENTINEL_PATTERN, suffix);
+    });
+    assert.equal(
+      typedDb().prepare<[], { count: number }>("SELECT COUNT(*) AS count FROM records").get()?.count,
+      0,
+      "no refused record is saved"
+    );
   });
 });
 
@@ -1437,7 +1467,7 @@ test("reconcile repairs from the newer authoritative writer after a post-durable
     const device = await enrollDevice(asUrl, "authoritative-interleave");
     setMessagesSemanticFields(["content"]);
     const notifications: ClientEventNotification[] = [];
-    setClientEventEnqueueHook((change: ClientEventNotification) => notifications.push(change));
+    setClientEventEnqueueHook((changes: ClientEventNotification[]) => notifications.push(...changes));
     try {
       const records = [
         {

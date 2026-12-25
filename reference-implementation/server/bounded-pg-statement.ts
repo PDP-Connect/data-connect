@@ -69,6 +69,8 @@ export interface StatementBounds {
    * after recording that it did. Absent, there is no deadline of the run's and no stop is ever "the deadline's".
    */
   deadline?: { afterMs: number; cancel: CancelStatement };
+  /** Rows to lock in the same transaction before the statement, so the statement reads what was committed while it waited. */
+  lockFirst?: { text: string; values: readonly unknown[] } | undefined;
   /** The clock for the deadline window, in ms. A seam for tests; `performance.now` otherwise. */
   now?: () => number;
 }
@@ -415,6 +417,9 @@ export async function boundedPostgresStatement(
   try {
     await step("begin", client.query("BEGIN"));
     await step("set", client.query(`SET LOCAL statement_timeout = ${Math.max(1, Math.trunc(statementTimeoutMs))}`));
+    if (bounds.lockFirst) {
+      await step("lock", client.query(bounds.lockFirst));
+    }
     const result = bounds.deadline
       ? await statementWithDeadline(bounds.deadline)
       : await step("statement", client.query({ text: sql, values: params }));
