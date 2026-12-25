@@ -19,6 +19,8 @@
  *   `process` / `process.env`.
  */
 
+import { bearerToken } from "../../lib/bearer-token.ts";
+
 export type DcrRegisterErrorCode = "invalid_client" | "invalid_request" | "invalid_client_metadata";
 
 export interface DcrRegisterInput {
@@ -136,12 +138,12 @@ export async function executeAsDcrRegister(
       ? "owner_session"
       : "public";
     if (auth) {
-      if (!auth.startsWith("Bearer ")) {
+      const initialAccessToken = bearerToken(auth);
+      if (!initialAccessToken) {
         const err = new Error("Malformed initial access token") as DcrRegisterError;
         err.code = "invalid_client";
         throw err;
       }
-      const initialAccessToken = auth.slice(7);
       if (!input.initialAccessTokens.includes(initialAccessToken)) {
         const err = new Error("Invalid initial access token") as DcrRegisterError;
         err.code = "invalid_client";

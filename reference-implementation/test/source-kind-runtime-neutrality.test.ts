@@ -284,21 +284,13 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
       display_name: `Runtime neutrality ${kind}`,
       instance_id: grantedConnections[0].instance_id,
     });
-    assert.equal(
-      schema.body.connectors[0].streams[0].freshness.last_attempted_at,
-      runAt,
-      "schema freshness must use the storage connector run, not the source URI"
-    );
+    assert.equal(Object.hasOwn(schema.body.connectors[0].streams[0], "freshness"), false, "an app gets no run status");
 
     const connectors = await fetchJson(`${rsUrl}/v1/connectors`, {
       headers: { Authorization: `Bearer ${approved.body.token}` },
     });
     assert.equal(connectors.status, 200, JSON.stringify(connectors.body));
-    assert.equal(
-      connectors.body.data[0].streams[0].freshness.last_attempted_at,
-      runAt,
-      "connector discovery freshness must use the storage connector run"
-    );
+    assert.equal(Object.hasOwn(connectors.body.data[0].streams[0], "freshness"), false, "an app gets no run status");
 
     const streamMetadata = await fetchJson(`${rsUrl}/v1/streams/items`, {
       headers: { Authorization: `Bearer ${approved.body.token}` },

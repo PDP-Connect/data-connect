@@ -33,6 +33,7 @@ import type {
   SearchResultHit,
   SearchResultPage,
 } from "@pdpp/operator-ui/lib/rs-client";
+import { exploreRecordRow } from "./explore-presentation.ts";
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
 
@@ -596,4 +597,34 @@ test("P2 searchSort defaults to 'relevance' on non-search (empty-query) feeds", 
   assert.equal(result.searchSort, "relevance", "non-search feeds must always report searchSort='relevance'");
   assert.equal(result.searchHasMore, false);
   assert.equal(result.searchNextCursor, null);
+});
+
+test("a search result without emitted_at is listed with no time", async () => {
+  const summaries = ["ynab", "gmail"].map((id) =>
+    makeSummary({ connection_id: `${id}-1`, connector_id: id, streams: ["records"] })
+  );
+  const hits = ["ynab", "gmail"].map((id) => {
+    const hit = makeHit({ connection_id: `${id}-1`, connector_id: id, record_key: id });
+    delete hit.emitted_at;
+    return hit;
+  });
+  // By relevance, then newest first in one stream and in several.
+  for (const { found, sort } of [
+    { found: hits, sort: undefined },
+    { found: hits.slice(0, 1), sort: "recent" },
+    { found: hits, sort: "recent" },
+  ]) {
+    const ds = makeDataSource({
+      listConnectorManifests: () => Promise.resolve([makeManifest("ynab"), makeManifest("gmail")]),
+      listConnectorSummaries: (() =>
+        Promise.resolve(summaryListResponse(summaries))) as unknown as DashboardDataSource["listConnectorSummaries"],
+      searchRecordsLexical: () => Promise.resolve(makeLexicalPage(found)),
+    });
+    const { feed } = await assembleExplorerData({ q: "rent", ...(sort && { search_sort: sort }) }, ds, "https://rs.test");
+    assert.deepEqual(feed.map((entry) => entry.recordId).toSorted(), found.map((hit) => hit.record_key).toSorted());
+    for (const entry of feed) {
+      assert.equal(entry.emittedAt, "");
+      assert.equal(exploreRecordRow(entry, Date.parse("2026-12-25T12:00:00Z"), "UTC", "en-US").time, "");
+    }
+  }
 });

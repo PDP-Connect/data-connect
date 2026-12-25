@@ -86,20 +86,22 @@ test("executeAsDcrRegister: a Bearer token not in the allowlist is a 401 invalid
   assert.equal(out.errorCode, "invalid_client");
 });
 
-test("executeAsDcrRegister: a valid initial access token yields registration_access=initial_access_token and 201", async () => {
-  const out = await executeAsDcrRegister(
-    inputFor({
-      authorizationHeader: "Bearer right",
-      body: { client_name: "X" },
-      dcrEnabled: true,
-      initialAccessTokens: ["right"],
-    }),
-    capturingDeps()
-  );
-  assert.ok(out.outcome === "success");
-  assert.equal(out.status, 201);
-  assert.equal(out.spineData.registration_access, "initial_access_token");
-});
+for (const authorizationHeader of ["Bearer right", "bearer right"]) {
+  test(`executeAsDcrRegister: a valid initial access token (${authorizationHeader}) yields registration_access=initial_access_token and 201`, async () => {
+    const out = await executeAsDcrRegister(
+      inputFor({
+        authorizationHeader,
+        body: { client_name: "X" },
+        dcrEnabled: true,
+        initialAccessTokens: ["right"],
+      }),
+      capturingDeps()
+    );
+    assert.ok(out.outcome === "success");
+    assert.equal(out.status, 201);
+    assert.equal(out.spineData.registration_access, "initial_access_token");
+  });
+}
 
 test("executeAsDcrRegister: an anonymous public caller gets registration_access=public", async () => {
   const out = await executeAsDcrRegister(

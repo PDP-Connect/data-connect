@@ -28,6 +28,7 @@
 // feature flags at mount time, identical to the inline behaviour.
 
 import { BROWSE_PLACEMENT_HEADER, BROWSE_PLACEMENT_INTERNAL, BROWSE_TEXT_HEADER, BROWSE_TEXT_INTERNAL, SKIP_FRESHNESS_HEADER } from "../browse-content.ts";
+import { bearerToken } from "../../lib/bearer-token.ts";
 import { READ_RECORD_SAMPLE_LIMIT, type ReadRecordReference } from "../../lib/app-history.ts";
 import {
   type BlobsReadDependencies,
@@ -136,6 +137,7 @@ import {
 import { withTokenKindRecordShape } from "../record-wire-shape.ts";
 import { ownerConnectionReadHandles, projectOwnerFreshnessHandles, projectOwnerListHandles } from "../owner-connection-read-handles.ts";
 import { CONSOLE_OWNER_CLIENT_ID } from "../reference-local-defaults.ts";
+import { connectionsWithOneSortField } from "../stores/record-derived-repair-store.ts";
 import { type PersonScope, personScopeFromBearer, personScopeFromOwnerToken } from "../person-scope.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 import { serveRecordReferences } from "./record-references.ts";
@@ -327,6 +329,8 @@ function recordListCursorContext(
   else delete query.fields;
   query.order = query.order ?? "desc";
   const isOwner = tokenInfo.pdpp_token_kind === "owner";
+  const granted = grant?.streams?.find((entry) => entry.name === stream) ?? null;
+  const sortField = (granted as { sort_field?: unknown } | null)?.sort_field;
   return {
     version: version ?? "0.1",
     authority: {
@@ -339,10 +343,12 @@ function recordListCursorContext(
     bindings: bindings.map((b) => b.connectorInstanceId).sort(),
     stream,
     ownerOrder: isOwner ? { cursor_field: manifestStream?.cursor_field, primary_key: manifestStream?.primary_key } : null,
-    granted: grant?.streams?.find((entry) => entry.name === stream) ?? null,
+    granted,
     view: view ?? null,
     filters: frozenFilterStream(tokenInfo, stream) ? clientFilterBinding(filter) : (filter ?? null),
     query,
+    // Refuses the page cursors from before apps' lists followed this field: their place may be in another order.
+    ...(!isOwner && sortField ? { grantOrder: sortField } : {}),
   };
 }
 
@@ -353,8 +359,12 @@ type RecordListCursorContext = ReturnType<typeof recordListCursorContext>;
  * tokens handed out before the order was bound, so an app that never asked for an order goes on from the token it holds.
  */
 function contextForKind(context: RecordListCursorContext, kind: RsCursorKind) {
+  if (kind !== "changes_since") return context;
+  // A change session has its own order, so the grant's sort field is no part of its token.
+  const bound = { ...context };
+  delete bound.grantOrder;
   const { order } = context.query;
-  return kind === "changes_since" ? { ...context, query: { ...context.query, order: order === "desc" ? null : order } } : context;
+  return { ...bound, query: { ...context.query, order: order === "desc" ? null : order } };
 }
 
 function invalidPublicCursor(param: string): Error {
@@ -782,8 +792,7 @@ export interface MountRsReadContext {
 }
 
 function authorizationTokenId(req: RouteRequest): string | null {
-  const auth = req.headers.authorization;
-  return typeof auth === "string" ? auth.slice(7) : null;
+  return bearerToken(req.headers.authorization);
 }
 
 // Resolve the request-time `connection_id`, honoring the deprecated
@@ -2714,7 +2723,8 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
             const freshness = tokenInfo.pdpp_token_kind === "owner"
               ? projectOwnerFreshnessHandles(rawFreshness, ownerConnectionReadHandles(tokenInfo))
               : rawFreshness;
-            const entry = ctx.buildStreamMetadataEntry({
+            return ctx.buildStreamMetadataEntry({
+              // Null, so no member, when no instance is in scope or the console asked for none.
               freshness,
               grantStreams: tokenInfo.grant?.streams || [],
               // An app's answer here names no search fields (projectClientStreamMetadata); GET /v1/schema does.
@@ -2731,12 +2741,6 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
               moneyFields,
               streamGrant,
             });
-            // No instance in scope, or the console asked for none: no array, rather than the entry's default object (a
-            // `freshness` array is optional).
-            if (freshness === null) {
-              delete (entry as Record<string, unknown>).freshness;
-            }
-            return entry;
           },
           getSourceDescriptor: () => sourceDescriptor,
           hasManifestStream: async (name: string) =>
@@ -2986,14 +2990,19 @@ function buildRecordsListDeps(
     getManifest: () => manifest,
     getSourceDescriptor: () => sourceDescriptor,
     queryRecords: async (stream: string, grant: GrantLike | null, params: Record<string, unknown>, m: ManifestLike) => {
+      const person = personScopeFromBearer(tokenInfo);
       const { bindings, warnings: resolverWarnings } = await ctx.resolveReadRequestBindings({
         grant,
         ownerRead: tokenInfo.pdpp_token_kind === "owner",
-        person: personScopeFromBearer(tokenInfo),
+        person,
         requestParams: params,
         storageBinding,
         streamName: stream,
       });
+      const sortsByGrant = grant?.streams?.some((entry) => entry.name === stream && (entry as { sort_field?: unknown }).sort_field);
+      const oneSortField = sortsByGrant && params.changes_since === undefined
+        ? await connectionsWithOneSortField(person, bindings.map((binding) => binding.connectorInstanceId), stream)
+        : undefined;
       const context = recordListCursorContext(tokenInfo, grant, stream, params, bindings,
         m.streams?.find((entry) => entry.name === stream), sourceDescriptor, refs.rawView, refs.version);
       return readBoundRecordsPage(context, params, ctx.clientEventTokenKey, (internal) => ctx.queryRecordsAcrossBindings(bindings, stream, grant, internal, m, {
@@ -3003,6 +3012,7 @@ function buildRecordsListDeps(
             : clientListReadMap(tokenInfo, stream).byInternalId,
         cursorAuthority: context.authority,
         extraWarnings: resolverWarnings || [],
+        ...(oneSortField && { oneSortField }),
       }));
     },
     validateRequestFields: (params: Record<string, unknown>, manifestStream: ManifestStreamLike | undefined) => {
@@ -3701,9 +3711,11 @@ async function runSearchRouteHandler(
     // fires when the backlog is actually empty. Silence is not a claim of
     // completeness on its own (see the existing count_accuracy/recall
     // disclosure for the query-scoped signal); this augments that with
-    // the one honest thing this layer can cheaply prove.
+    // the one honest thing this layer can cheaply prove. Only the owner
+    // gets it: the count moves with every source on the server, also those
+    // that an app may not see.
     const envelopeWithMeta = envelope as { meta?: Record<string, unknown> };
-    if (envelopeWithMeta.meta) {
+    if (envelopeWithMeta.meta && tokenInfo.pdpp_token_kind === "owner") {
       const dirtyCount = await ctx.countSearchIndexDirtyScopes?.().catch(() => 0);
       if (dirtyCount) {
         envelopeWithMeta.meta.index_maintenance = {

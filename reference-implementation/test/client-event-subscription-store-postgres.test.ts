@@ -171,6 +171,50 @@ test("Postgres ClientEventSubscriptionStore round-trips a full lifecycle", {
   }
 });
 
+// Core "Pairwise identifiers": a notice that an earlier version queued must not name the account by its stored id.
+test("a start takes the stored account id out of an app's queued notices and leaves the rest alone", {
+  skip: SHOULD_SKIP,
+}, async () => {
+  await initPostgresStorage(postgresStorageConfig());
+  try {
+    await clearTables();
+    await postgresQuery(`
+      INSERT INTO client_event_subscriptions(subscription_id, authority_kind, grant_id, client_id, subject_id, callback_url,
+        secret_hash, secret_text, scope_json, status, created_at, updated_at)
+      VALUES
+        ('sub_app', 'client_grant', 'grt', 'app', 'owner', 'https://example.com/app', 'h', 't', '{"streams":[]}', 'active', 'now', 'now'),
+        ('sub_agent', 'trusted_owner_agent', NULL, 'agent', 'owner', 'https://example.com/agent', 'h', 't', '{"streams":[]}', 'active', 'now', 'now')`);
+    await postgresQuery(`
+      INSERT INTO client_event_queue(subscription_id, event_id, event_type, payload_json, enqueued_at, next_attempt_at, status)
+      VALUES
+        ('sub_app', 'evt_old', 'pdpp.records.changed', '{"id":"evt_old","data":{"stream":"messages","connection_id":"cin_stored"}}', 'now', 'now', 'pending'),
+        ('sub_app', 'evt_new', 'pdpp.records.changed', '{"data":{"connection_id":"inst_v1_handle"}}', 'now', 'now', 'pending'),
+        ('sub_app', 'evt_bare', 'pdpp.subscription.test', '{"data":{}}', 'now', 'now', 'pending'),
+        ('sub_app', 'evt_sent', 'pdpp.records.changed', '{"data":{"connection_id":"cin_stored"}}', 'now', 'now', 'delivered'),
+        ('sub_agent', 'evt_agent', 'pdpp.records.changed', '{"data":{"connection_id":"cin_stored"}}', 'now', 'now', 'pending')`);
+    for (const start of ["the first start", "the next start"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: one start after the other.
+      await closePostgresStorage();
+      await initPostgresStorage(postgresStorageConfig());
+      const queued = await postgresQuery<{ event_id: string; payload_json: unknown }>("SELECT event_id, payload_json FROM client_event_queue");
+      assert.deepEqual(
+        Object.fromEntries(queued.rows.map((row) => [row.event_id, row.payload_json])),
+        {
+          evt_agent: { data: { connection_id: "cin_stored" } },
+          evt_bare: { data: {} },
+          evt_new: { data: { connection_id: "inst_v1_handle" } },
+          evt_old: { data: { stream: "messages" }, id: "evt_old" },
+          evt_sent: { data: { connection_id: "cin_stored" } },
+        },
+        start
+      );
+    }
+  } finally {
+    await clearTables();
+    await closePostgresStorage();
+  }
+});
+
 test("Postgres store factory is consistent with the resolver", {
   skip: SHOULD_SKIP,
 }, async () => {

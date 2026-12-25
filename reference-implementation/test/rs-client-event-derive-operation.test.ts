@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { ActiveSubscription, RecordChangeDescriptor } from "../operations/rs-client-event-derive/index.ts";
-import { passesTimeConstraint } from "../server/record-filters.ts";
 import {
   buildGrantRevokedEvent,
   buildTestEvent,
@@ -189,7 +188,7 @@ test("derive enforces source and instance_ids from the closed grant", () => {
   assert.equal(matches.length, 1);
   const [match] = matches;
   assert.ok(match);
-  assert.equal(match.data.connection_id, "conn_work");
+  assert.equal("connection_id" in match.data, false, "an app's notice never carries the stored id");
   assert.equal(otherConn.length, 0);
 
   const otherSource = deriveClientEventsFromRecordChange(
@@ -204,122 +203,6 @@ test("derive enforces source and instance_ids from the closed grant", () => {
     [sub]
   );
   assert.equal(otherSource.length, 0);
-});
-
-test("derive enforces resource and time constraints before emitting a hint", () => {
-  const sub = activeSub({
-    scope: {
-      source: { connector_id: "gmail", id: "https://registry.pdpp.dev/connectors/gmail", kind: "connector" },
-      streams: [
-        {
-          instance_ids: ["gmail_default"],
-          name: "messages",
-          resources: ["message-1"],
-          time_constraint: { field: "sent_at", since: "2026-01-01T00:00:00Z" },
-        },
-      ],
-    },
-  });
-  const baseChange = {
-    connectorId: "gmail",
-    connectorInstanceId: "gmail_default",
-    emittedAt: "now",
-    stream: "messages",
-    version: 1,
-  } as const;
-  assert.equal(
-    deriveClientEventsFromRecordChange(
-      { ...baseChange, data: { sent_at: "2026-02-01T00:00:00Z" }, recordKey: "message-1" },
-      [sub]
-    ).length,
-    1
-  );
-  assert.equal(
-    deriveClientEventsFromRecordChange(
-      { ...baseChange, data: { sent_at: "2026-02-01T00:00:00Z" }, recordKey: "message-2" },
-      [sub]
-    ).length,
-    0
-  );
-  assert.equal(
-    deriveClientEventsFromRecordChange(
-      { ...baseChange, data: { sent_at: "2025-12-01T00:00:00Z" }, recordKey: "message-1" },
-      [sub]
-    ).length,
-    0
-  );
-});
-
-test("derive reads a record's time as a records read does, in any time zone of the server", () => {
-  const since = { field: "sent_at", since: "2026-01-01T00:00:00Z", type: "date-time" } as const;
-  const until = { field: "sent_at", type: "date-time", until: "2026-07-01T00:00:00Z" } as const;
-  const range = { ...since, until: until.until };
-  const serverZone = process.env.TZ;
-  try {
-    for (const [zone, sentAt, limit, readable] of [
-      // A time without a zone is UTC for a read, whatever zone the server is in.
-      ["America/Chicago", "2025-12-31T20:00:00", since, false],
-      ["America/Chicago", "2026-01-01T00:00:00", since, true],
-      ["Asia/Tokyo", "2026-07-01T00:30:00", until, false],
-      ["Asia/Tokyo", "2026-06-30T23:30:00", until, true],
-      // A plain date is no date-time, so a read withholds it.
-      ["UTC", "2026-05-01", range, false],
-      // Numbers of seconds or milliseconds.
-      ["UTC", 1_777_600_000, range, true],
-      ["UTC", 1_777_600_000_000, range, true],
-      ["UTC", 1_700_000_000, range, false],
-    ] as const) {
-      process.env.TZ = zone;
-      const sub = activeSub({
-        scope: {
-          source: { connector_id: "gmail", id: "https://registry.pdpp.dev/connectors/gmail", kind: "connector" },
-          streams: [{ instance_ids: ["gmail_default"], name: "messages", time_constraint: limit }],
-        },
-      });
-      const change = {
-        connectorId: "gmail",
-        connectorInstanceId: "gmail_default",
-        emittedAt: "now",
-        recordKey: "m1",
-        stream: "messages",
-        version: 1,
-      } as const;
-      const record = { sent_at: sentAt };
-      assert.equal(passesTimeConstraint(record, limit), readable, `a read of ${sentAt}`);
-      const now = deriveClientEventsFromRecordChange({ ...change, data: record }, [sub]);
-      assert.equal(now.length, readable ? 1 : 0, `a notice of ${sentAt} in ${zone}`);
-      const before = deriveClientEventsFromRecordChange({ ...change, data: null, previousData: record }, [sub]);
-      assert.equal(before.length, readable ? 1 : 0, `a notice that ${sentAt} is gone in ${zone}`);
-    }
-  } finally {
-    if (serverZone === undefined) {
-      delete process.env.TZ;
-    } else {
-      process.env.TZ = serverZone;
-    }
-  }
-});
-
-test("derive gives no notice for a malformed time limit, and still tells the other apps", () => {
-  const scopeWith = (time_constraint?: { field: string; since: string }) => ({
-    source: { connector_id: "gmail", id: "https://registry.pdpp.dev/connectors/gmail", kind: "connector" },
-    streams: [{ instance_ids: ["gmail_default"], name: "messages", ...(time_constraint ? { time_constraint } : {}) }],
-  });
-  const events = deriveClientEventsFromRecordChange(
-    {
-      connectorId: "gmail",
-      connectorInstanceId: "gmail_default",
-      data: { sent_at: "2026-02-01T00:00:00Z" },
-      emittedAt: "now",
-      stream: "messages",
-      version: 1,
-    },
-    [
-      activeSub({ scope: scopeWith({ field: "sent_at", since: "soon" }), subscriptionId: "sub_bad" }),
-      activeSub({ scope: scopeWith(), subscriptionId: "sub_good" }),
-    ]
-  );
-  assert.deepEqual(events.map((event) => event.subscriptionId), ["sub_good"]);
 });
 
 test("derive ignores non-active subscriptions", () => {

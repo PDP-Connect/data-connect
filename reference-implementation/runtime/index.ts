@@ -160,6 +160,11 @@ import { longestRecordWaitMs } from "./record-wait.ts";
 import { classifyRecoveryGap } from "./recovery-decision.ts";
 import { DEFAULT_QUARANTINE_POLICY } from "./recovery-quarantine.ts";
 import { isSlowedDownReason } from "./recovery-reason-codes.ts";
+import {
+  redactHeldSecretsInLine,
+  redactTypedValuesInMessage,
+  typedAnswerValues,
+} from "./held-secret-redaction.ts";
 import { redactStderrTail } from "./stderr-redact.ts";
 import type { StderrTail } from "./stderr-tail.ts";
 import { createStderrTailBuffer } from "./stderr-tail.ts";
@@ -3302,6 +3307,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     (value): value is string => typeof value === "string" && value.length > 0
   );
 
+  // What a person types during the run joins both when it is handed over. The
+  // text of the connector's own messages is checked for these alone: the launch
+  // values also hold ordinary settings, such as an account name.
+  const typedValues: string[] = [];
+
   // A connector that declares BLOB and a usable `host_blob_write` gets a
   // private per-run spool directory. Any other connector gets none, so a
   // BLOB message from it fails closed. The directory is removed on every
@@ -3593,7 +3603,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       return;
     }
     try {
-      appendFileSync(_traceAppendFile, `${line}\n`);
+      appendFileSync(_traceAppendFile, `${redactHeldSecretsInLine(line, runKnownSecrets)}\n`);
     } catch {
       // Tracing is best-effort and must never affect runtime protocol handling.
     }
@@ -7078,6 +7088,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (msg.kind === "otp") {
         completedOtpInteractionRequestIds.add(interactionRequestId);
       }
+      const typed = typedAnswerValues(response.data, msg.schema);
+      typedValues.push(...typed);
+      runKnownSecrets.push(...typed);
       if (!writeChildStdin(stringifyForJsonl({ ...response, status: responseStatus }), "interaction_response")) {
         onProgress({ phase: "interaction_response", reason: childStdinClosedReason, type: "connector_stdin_closed" });
       }
@@ -7458,6 +7471,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         return;
       }
       const msg = wire.value as ConnectorMessage;
+      redactTypedValuesInMessage(msg, typedValues);
       if (resolvePendingOtpInteraction(msg)) {
         // The matching resolution releases the protocol gate immediately.
         // DONE can arrive on the next line before the async interaction

@@ -719,7 +719,7 @@
 			"class": "public",
 			"evidence": "replayed",
 			"result": "not_applicable",
-			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session."
+			"reason": "Returns one registered connector manifest to a signed-in person: install-wide registry content, no person's data."
 		},
 		"AS GET /consent": {
 			"class": "person",

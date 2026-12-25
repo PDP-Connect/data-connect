@@ -260,6 +260,14 @@ test("a pushed request is refused as OAuth refuses it", async () => {
     const wrongMethod = await push(asUrl, pushedForm(clientId, manifest, { code_challenge_method: "plain" }));
     assert.equal(wrongMethod.status, 400);
     assert.equal(wrongMethod.body.error, "invalid_request");
+    for (const name of ["redirect_uri", "response_type", "code_challenge", "code_challenge_method", "authorization_details"]) {
+      const form = pushedForm(clientId, manifest);
+      form.delete(name);
+      const incomplete = await push(asUrl, form);
+      assert.equal(incomplete.status, 400);
+      assert.equal(incomplete.body.error, "invalid_request");
+      assert.equal(incomplete.body.error_description, `${name} is required`);
+    }
     const unknownClient = await push(asUrl, pushedForm("client_that_does_not_exist", manifest));
     assert.equal(unknownClient.status, 401);
     assert.equal(unknownClient.body.error, "invalid_client");
