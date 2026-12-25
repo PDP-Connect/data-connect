@@ -110,6 +110,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/checkpoint-dependency-profile-conformance-postgres.test.ts",
   "test/checkpoint-withhold-store.test.ts",
   "test/client-connector-postgres-path.test.ts",
+  // Writes records through the notice hook; Postgres is a fixture, not the schema-bootstrap subject.
+  "test/client-event-limited-grants.test.ts",
   "test/client-event-subscription-store-postgres.test.ts",
   "test/compact-record-history.test.ts",
   "test/connector-attention-store.test.ts",

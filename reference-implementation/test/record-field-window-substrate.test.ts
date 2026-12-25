@@ -82,6 +82,8 @@ const STREAM = "emails";
 // A body long enough to exceed a single default window and prove paging.
 const LONG_BODY = "The quick brown fox jumps over the lazy dog. ".repeat(300).trim();
 
+const EMOJI_BODY = "👍 ok 🎉🎉 see you 👋 then 😀 ".repeat(3).trim();
+
 const MANIFEST = withFixtureSourceDeclaration(
   {
     connector_id: CONNECTOR_ID,
@@ -144,6 +146,14 @@ const SEED = [
     id: "e3",
     read_count: 0,
     subject: "Mixed case query",
+  },
+  {
+    attachment: null,
+    body: EMOJI_BODY,
+    created_at: "2026-06-03T00:00:00.000Z",
+    id: "e4",
+    read_count: 0,
+    subject: "Emoji",
   },
 ];
 
@@ -405,6 +415,29 @@ async function runSubstrateConformance(label: string): Promise<void> {
     "invalid_window",
     `${label}: zero limit`
   );
+
+  // Reading a text with emoji to its end gives back the whole text.
+  let read = "";
+  let next: number | null = 0;
+  while (next !== null) {
+    // biome-ignore lint/performance/noAwaitInLoops: each window starts where the last one ended.
+    const part = await getRecordFieldWindow(CONNECTOR_ID, STREAM, "e4", "body", GRANT, MANIFEST, {
+      limit_chars: 16,
+      offset_chars: next,
+    });
+    read += part.window.text;
+    next = part.window.next_offset_chars;
+  }
+  assert.equal(read, EMOJI_BODY, `${label}: emoji text survives paging`);
+
+  const emojiMatch = await getRecordFieldWindow(CONNECTOR_ID, STREAM, "e4", "body", GRANT, MANIFEST, {
+    after_chars: 0,
+    before_chars: 0,
+    q: "🎉🎉 see",
+  });
+  assert.equal(emojiMatch.window.text, "🎉🎉 see", `${label}: a match on emoji has the match's own length`);
+  assert.equal(emojiMatch.window.match_start_chars, 5, `${label}: emoji match start`);
+  assert.equal(emojiMatch.window.match_end_chars, 11, `${label}: emoji match end`);
 
   // 15. Empty/invalid field path rejected.
   await expectError(
