@@ -17,6 +17,8 @@
  *   that.
  */
 
+import { passesTimeConstraint } from "../../server/record-filters.ts";
+
 export interface RecordChangeDescriptor {
   readonly connectionId?: string | null;
   readonly connectorId: string;
@@ -37,7 +39,13 @@ export interface SubscriptionScopeStream {
   readonly instance_ids?: readonly string[];
   readonly name: string;
   readonly resources?: readonly string[];
-  readonly time_constraint?: { field: string; since?: string | null; until?: string | null };
+  /** As the grant holds it. `type` decides how a value is read, the same as in a records read. */
+  readonly time_constraint?: {
+    field: string;
+    since?: string | null;
+    type?: "date" | "date-time";
+    until?: string | null;
+  };
 }
 
 export interface SubscriptionScope {
@@ -88,24 +96,12 @@ function changePassesTimeConstraint(
   if (!constraint) {
     return true;
   }
-  return [change.data, change.previousData].some((data) => isWithinTimeConstraint(data, constraint));
-}
-
-function isWithinTimeConstraint(
-  data: RecordChangeDescriptor["data"],
-  constraint: NonNullable<SubscriptionScopeStream["time_constraint"]>
-): boolean {
-  const rawValue = data?.[constraint.field];
-  const recordTime = typeof rawValue === "string" ? Date.parse(rawValue) : Number.NaN;
-  if (Number.isNaN(recordTime)) {
+  try {
+    return [change.data, change.previousData].some((data) => passesTimeConstraint(data ?? null, constraint));
+  } catch {
+    // Every read refuses a grant with a malformed limit, so there is nothing to tell this app. The others still hear.
     return false;
   }
-  const since = constraint.since ? Date.parse(constraint.since) : null;
-  const until = constraint.until ? Date.parse(constraint.until) : null;
-  return !(
-    (since !== null && (Number.isNaN(since) || recordTime < since)) ||
-    (until !== null && (Number.isNaN(until) || recordTime >= until))
-  );
 }
 
 function inGrantScope(scope: SubscriptionScope, change: RecordChangeDescriptor): boolean {
