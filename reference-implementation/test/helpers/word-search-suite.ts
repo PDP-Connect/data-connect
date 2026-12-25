@@ -10,13 +10,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../../server/auth.ts";
+import { getDb } from "../../server/db.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../../server/owner-auth.ts";
+import { isPostgresStorageBackend, postgresQuery } from "../../server/postgres-storage.ts";
 import { ingestRecord } from "../../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../../server/request-store-factories.ts";
-import { __setLexicalBackfillPhaseHookForTest, runLexicalSearch } from "../../server/search.ts";
+import { __setLexicalBackfillPhaseHookForTest, lexicalIndexBackfillForManifest, runLexicalSearch } from "../../server/search.ts";
 import { reconcileSearchIndexDirtyScope } from "../../server/search-index-reconcile.ts";
 import { configureSemanticBackend, makeStubBackend } from "../../server/search-semantic.ts";
-import { makeDefaultAccountConnectorInstanceId } from "../../server/stores/connector-instance-store.ts";
+import {
+  makeDefaultAccountConnectorInstanceId,
+  READABLE_CONNECTION_STATUSES,
+} from "../../server/stores/connector-instance-store.ts";
 import { differentWords } from "./different-words.ts";
 import { withFixtureSourceDeclaration } from "./fixture-source-declaration.ts";
 import { queuedScope, STREAM } from "./search-index-position-walk.ts";
@@ -284,4 +289,34 @@ export function defineWordSearchTests({
       assert.deepEqual(withoutSnippets(await searchWords(connector, "ostrich")), exact("a", "b"));
     });
   });
+
+  for (const status of READABLE_CONNECTION_STATUSES) {
+    test(`${database}: the next start reads an outdated index of a source that is ${status} again`, options, async () => {
+      await run(async () => {
+        const connector = `word-${status}`;
+        await declare(connector, ["title"]);
+        await saveTexts(connector, { a: { title: "ostrich" } });
+        await finishIndexes(connector);
+        const write = async (sqlite: string, postgres: string, value: string) => {
+          if (isPostgresStorageBackend()) await postgresQuery(postgres, [value, instanceOf(connector)]);
+          else getDb().prepare(sqlite).run(value, instanceOf(connector));
+        };
+        await write(
+          "UPDATE connector_instances SET status = ? WHERE connector_instance_id = ?",
+          "UPDATE connector_instances SET status = $1 WHERE connector_instance_id = $2",
+          status
+        );
+        await write(
+          "UPDATE lexical_search_meta SET fields_fingerprint = ? WHERE connector_instance_id = ?",
+          "UPDATE lexical_search_meta SET fields_fingerprint = $1 WHERE connector_instance_id = $2",
+          "made by an earlier version"
+        );
+        assert.deepEqual(withoutSnippets(await searchWords(connector, "ostrich")), atLeast("a"));
+
+        await lexicalIndexBackfillForManifest({ manifest: wordManifest(connector, ["title"]) as never });
+        await finishIndexes(connector);
+        assert.deepEqual(withoutSnippets(await searchWords(connector, "ostrich")), exact("a"));
+      });
+    });
+  }
 }

@@ -109,7 +109,7 @@ import { mapSearchFanout } from "./search-fanout.ts";
 import { type PageTurns, searchStarted, wordPages } from "./search-priority.ts";
 import { searchRecordUrl } from "./search-record-url.ts";
 import { assertCurrentStorageGeneration, currentStorageGeneration } from "./storage-generation.ts";
-import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
+import { makeDefaultAccountConnectorInstanceId, READABLE_CONNECTION_STATUSES } from "./stores/connector-instance-store.ts";
 import { setSqliteLexicalSecureDelete } from "./stores/lexical-index-settings-store.ts";
 import { countDirtySearchIndexScopes, isSearchIndexScopeUnproven } from "./stores/search-index-dirty-store.ts";
 import { nowIso, zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
@@ -1687,16 +1687,17 @@ async function resolveLexicalBackfillConnectorInstanceIds({
     return [resolveLexicalConnectorInstanceId(connectorId, pinned)];
   }
 
-  // Unpinned backfill is install-wide maintenance. Enumerate live storage
-  // bindings here without using the per-person search read scope.
+  // Unpinned backfill is install-wide maintenance. Enumerate storage bindings
+  // here without using the per-person search read scope: every one whose saved
+  // records can be read, so paused and disconnected ones too.
   type Binding = { connector_instance_id: string };
   const bindings = isPostgresStorageBackend()
     ? (await postgresQuery<Binding>(
         `SELECT connector_instance_id
          FROM connector_instances
-         WHERE connector_id = $1 AND status = 'active'
+         WHERE connector_id = $1 AND status = ANY($2::text[])
          ORDER BY connector_instance_id ASC`,
-        [connectorId]
+        [connectorId, READABLE_CONNECTION_STATUSES]
       )).rows
     : [...iterate<Binding>(referenceQueries.searchBackfillActiveInstances, [connectorId])];
   // A connector nobody has a connection to has nothing to index. Naming the install owner's default
