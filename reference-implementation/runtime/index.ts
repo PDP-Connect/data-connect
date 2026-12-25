@@ -5724,7 +5724,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
      */
     function pendingInteractionOutputViolation(msg: ConnectorMessage): RuntimeRunError {
       const violation: RuntimeRunError = new Error(
-        `Connector emitted ${msg.type} while waiting for INTERACTION_RESPONSE`
+        msg.type === "__PARSE_ERROR__"
+          ? `Connector emitted invalid JSONL while waiting for INTERACTION_RESPONSE: ${msg.error}`
+          : `Connector emitted ${msg.type} while waiting for INTERACTION_RESPONSE`
       );
       if (msg.type === "DONE") {
         const doneError = validateDoneError(msg.status, msg.error as Parameters<typeof validateDoneError>[1]);
@@ -7447,14 +7449,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
       if (!wire.ok || typeof wire.value !== "object" || wire.value === null) {
         const detail = `${wire.ok ? "not a JSON object" : "not valid JSON"} (line_length=${line.length})`;
-        if (
-          failPendingInteraction(
-            new Error(`Connector emitted invalid JSONL while waiting for INTERACTION_RESPONSE: ${detail}`)
-          )
-        ) {
+        const parseError: ConnectorMessage = { error: detail, type: "__PARSE_ERROR__" };
+        if (failPendingInteraction(pendingInteractionOutputViolation(parseError))) {
           return;
         }
-        msgQueue.push({ error: detail, type: "__PARSE_ERROR__" });
+        msgQueue.push(parseError);
         processNext().catch(rejectAfterDiagnosis);
         return;
       }

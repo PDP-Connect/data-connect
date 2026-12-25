@@ -135,6 +135,35 @@ await answer();`,
   });
 }
 
+test("a broken line sent together with a question ends the sync with the reason, not with an internal word", async (t) => {
+  // One write, so the broken line is there while the save before the question still runs.
+  const { found, sync } = await setUp(t, () => `
+await record("first");
+process.stdout.write(JSON.stringify({ type: "INTERACTION", request_id: "code", kind: "otp", message: "Enter the code", timeout_seconds: 60 }) + "\\n{not json}\\n");
+await answer();`,
+    { ...MANIFEST, capabilities: HUMAN_INTERACTION_MANIFEST.capabilities } as typeof MANIFEST);
+  await assert.rejects(sync({ onInteraction: () => new Promise(() => undefined) }), {
+    failure_reason: "connector_protocol_violation",
+    message: "Connector emitted invalid JSONL while waiting for INTERACTION_RESPONSE: not valid JSON (line_length=10)",
+  });
+  assert.equal(await found(), 1, "what was saved stays");
+});
+
+test("a code that the connector settles itself, sent together with its question, lets the sync end well", async (t) => {
+  const { found, sync } = await setUp(t, () => `
+await record("first");
+process.stdout.write([
+  { type: "INTERACTION", request_id: "code", kind: "otp", message: "Enter the code", timeout_seconds: 60 },
+  { type: "ASSISTANCE_STATUS", assistance_request_id: "code", status: "resolved" },
+  { type: "DONE", status: "succeeded", records_emitted: 1 },
+].map((message) => JSON.stringify(message) + "\\n").join(""));
+await answer();`,
+    { ...MANIFEST, capabilities: HUMAN_INTERACTION_MANIFEST.capabilities } as typeof MANIFEST);
+  const result = await sync({ onInteraction: () => new Promise(() => undefined) });
+  assert.equal(result.status, "succeeded");
+  assert.equal(await found(), 1);
+});
+
 test("a crash after an early save leaves the place where it was, and the next sync is complete", async (t) => {
   const { dir, found, place, sync } = await setUp(t, (folder) => `
 const again = existsSync(${JSON.stringify(join(folder, "again"))});
