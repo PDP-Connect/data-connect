@@ -7,7 +7,7 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { parseArgs as parseVerifyArgs } from "./verify-reference-stack.mjs"
 import { verifyReferenceStackRoot } from "./ensure-reference-stack.js"
 import { resolveNodeBinary } from "./resolve-node-binary.mjs"
@@ -162,13 +162,70 @@ function parseRoot(argv) {
   return parseVerifyArgs(argv).root
 }
 
+// The smallest model that makes the library compute: one node that adds its input x to itself.
+// ONNX stores a model as a protobuf message; each part is a field number with its content.
+const varintField = (number, value) => Buffer.from([number << 3, value])
+const field = (number, ...content) => {
+  const body = Buffer.concat(content.map(part => Buffer.from(part)))
+  return Buffer.concat([Buffer.from([(number << 3) | 2, body.length]), body])
+}
+function doublingModel() {
+  const FLOAT = 1
+  const twoFloats = name => [
+    field(1, name),
+    field(2, field(1, varintField(1, FLOAT), field(2, field(1, varintField(1, 2))))),
+  ]
+  const graph = field(7,
+    field(1, field(1, "x"), field(1, "x"), field(2, "y"), field(4, "Add")),
+    field(2, "double"),
+    field(11, ...twoFloats("x")),
+    field(12, ...twoFloats("y")),
+  )
+  return Buffer.concat([varintField(1, 8), graph, field(8, varintField(2, 13))])
+}
+
+// Runs in the staged folder. It takes the library the way the server does, through transformers.
+const RUN_MODEL = `
+import { createRequire } from "node:module";
+await import("@huggingface/transformers");
+const { InferenceSession, Tensor } = createRequire(import.meta.resolve("@huggingface/transformers"))("onnxruntime-node");
+const model = Buffer.from("${doublingModel().toString("base64")}", "base64");
+const session = await InferenceSession.create(model, { executionProviders: ["cpu"] });
+const { y } = await session.run({ x: new Tensor("float32", [1.5, 4], [2]) });
+await session.release();
+console.log("model answered " + Array.from(y.data).join(" "));
+`
+
+/**
+ * Search by meaning needs onnxruntime, whose files for other systems are left out of the staged folder. Starting the
+ * server does not load it, so this runs a model with it. Returns false on a Mac with an Intel processor when the
+ * library has no file for it: there search by meaning is not available, with or without the files left out.
+ */
+export function checkModelLibrary(root, nodeBinary, { platform = process.platform, arch = process.arch } = {}) {
+  const run = spawnSync(nodeBinary, ["--input-type=module", "-e", RUN_MODEL], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 60_000,
+  })
+  if (run.status === 0 && run.stdout.includes("model answered 3 8")) return true
+  if (
+    platform === "darwin" && arch === "x64" &&
+    /Cannot find module '[^']*\/darwin\/x64\/onnxruntime_binding\.node'/.test(run.stderr)
+  ) return false
+  const cause = run.error?.message ?? `exit ${run.status ?? run.signal}`
+  throw new Error(`The staged onnxruntime did not run a model (${cause}): ${run.stdout}${run.stderr}`)
+}
+
 async function runSmoke(root) {
   verifyReferenceStackRoot(root)
+  const nodeBinary = resolveNodeBinary(process.env.PDPP_NODE_BINARY || process.execPath)
+  console.log(checkModelLibrary(root, nodeBinary)
+    ? "Search by meaning: the staged onnxruntime ran a model"
+    : "Search by meaning: not available here, onnxruntime has no file for a Mac with an Intel processor")
   const asPort = await freePort()
   const rsPort = await freePort()
   // If shutdown fails, keep this directory outside the verified desktop artifact.
   const dataDir = createSmokeDataDirectory()
-  const nodeBinary = resolveNodeBinary(process.env.PDPP_NODE_BINARY || process.execPath)
   let child
   try {
     child = spawn(nodeBinary, ["launch.mjs"], {

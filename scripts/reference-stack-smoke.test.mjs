@@ -10,11 +10,13 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { tmpdir } from "node:os"
 import test from "node:test"
 import {
+  checkModelLibrary,
   createSmokeDataDirectory,
   observeChild,
   smokeEnv,
@@ -207,4 +209,44 @@ test("a child that never exits still fails and retains scratch", async t => {
   t.mock.timers.tick(13_999)
   assert.equal(await stopped, false)
   assert.equal(warnings.length, 1)
+})
+
+/** A staged folder with stand-ins for transformers and for onnxruntime, whose code is `library`. */
+function stagedLibrary(t, library) {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "pdpp-smoke-library-"))
+  t.after(() => rmSync(root, { force: true, recursive: true }))
+  const write = (name, main, source) => {
+    const folder = join(root, "node_modules", name)
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, "package.json"), JSON.stringify({ name, main }))
+    writeFileSync(join(folder, main), source)
+  }
+  write("@huggingface/transformers", "index.cjs", `require("onnxruntime-node")`)
+  write("onnxruntime-node", "index.cjs", library)
+  return root
+}
+
+const answering = values => `
+exports.Tensor = class { constructor(type, data) { this.data = data } }
+exports.InferenceSession = { create: async () => ({ run: async () => ({ y: { data: ${values} } }), release: async () => {} }) }`
+const missing = path => `require(${JSON.stringify(path)})`
+const linux = { platform: "linux", arch: "x64" }
+const intelMac = { platform: "darwin", arch: "x64" }
+
+test("search by meaning passes only when the staged library computes the right answer", t => {
+  assert.equal(checkModelLibrary(stagedLibrary(t, answering("[3, 8]")), process.execPath, linux), true)
+  assert.throws(() => checkModelLibrary(stagedLibrary(t, answering("[0, 0]")), process.execPath, linux), /did not run a model/)
+})
+
+test("a missing library file is accepted only on a Mac with an Intel processor, and only that file", t => {
+  const intelFile = stagedLibrary(t, missing("../bin/napi-v6/darwin/x64/onnxruntime_binding.node"))
+  assert.equal(checkModelLibrary(intelFile, process.execPath, intelMac), false)
+  assert.throws(() => checkModelLibrary(intelFile, process.execPath, linux), /did not run a model/)
+  const armFile = stagedLibrary(t, missing("../bin/napi-v6/darwin/arm64/onnxruntime_binding.node"))
+  assert.throws(
+    () => checkModelLibrary(armFile, process.execPath, { platform: "darwin", arch: "arm64" }),
+    /did not run a model/
+  )
+  const other = stagedLibrary(t, missing("onnxruntime-web"))
+  assert.throws(() => checkModelLibrary(other, process.execPath, intelMac), /did not run a model/)
 })
