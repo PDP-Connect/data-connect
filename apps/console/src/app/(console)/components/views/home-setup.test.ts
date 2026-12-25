@@ -26,7 +26,7 @@ test("first-answer: empty first-run keeps Add a data source current", async () =
   inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
   inputs.summary = null;
   inputs.summaryFailed = false;
-  Object.assign(demoAppsReads(inputs), { appRegistrations: [], ownerClients: [] });
+  Object.assign(demoAppsReads(inputs), { appRegistrations: [], fullAccessCount: 0, ownerClients: [] });
   inputs.approvals = [];
   const data = buildHomeViewModel({ ...(inputs), language: "en-US" });
   assert.equal(data.firstRun, true);

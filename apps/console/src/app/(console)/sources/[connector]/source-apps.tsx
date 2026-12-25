@@ -156,6 +156,7 @@ export function SourceAppRows({ allowed, full = [], fullUnknown = false, archive
             <StateMark tone="attention">{FULL_ACCESS_UNKNOWN}</StateMark> <TryAgain />
           </p>
         ) : null}
+        {fullUnknown && !allowed.length && !full.length ? connectAnApp : null}
       </RowGroup>
       {full.length ? (
         <RowGroup label={FULL_ACCESS}>

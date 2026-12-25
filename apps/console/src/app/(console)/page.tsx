@@ -13,6 +13,7 @@ import { homeActivityLine } from "./components/views/home-activity.ts";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { loadHomeSourcePages } from "./lib/home-source-pages.ts";
 import { historySourcesOf } from "./history/source-names.ts";
+import { groupFullAccess, loadFullAccess } from "./apps/full-access.ts";
 import { loadApps } from "./apps/load-apps.ts";
 import type { AppAccess as ProjectedApp } from "./apps/app-access.ts";
 import { DayCut } from "./history/day-cut-client.tsx";
@@ -129,13 +130,17 @@ async function readHomeApps(
 ): Promise<HomeAppsReads> {
   // One read each: loadApps takes the access list and approvals this page already started.
   const appAccess = listAppAccess();
-  const [grants, traces, ownerClients, projectedApps] = await Promise.all([
+  const clientsRead = listOwnerIssuedClients();
+  const [grants, traces, ownerClients, projectedApps, full] = await Promise.all([
     safeRead("grants", () => appAccess, listFallback<AppAccess>()),
     safeRead("traces", () => ds.listTraces({ limit: 6 }), listFallback<TraceSummary>()),
-    safeRead("owner_clients", () => listOwnerIssuedClients(), listFallback<OwnerIssuedClient>()),
+    safeRead("owner_clients", () => clientsRead, listFallback<OwnerIssuedClient>()),
     safeRead("apps", async () => (await loadApps(undefined, { appAccess, approvals })).apps, [] as ProjectedApp[]),
+    loadFullAccess(undefined, clientsRead),
   ]);
   return {
+    // The rows Apps lists under Full access, by the same rules; a check that did not finish gives no number.
+    fullAccessCount: full.incomplete || projectedApps.issue !== null ? null : groupFullAccess(full.apps, projectedApps.value).rows.length,
     appRegistrations: grants.value.data,
     grantsFailed: grants.issue !== null || projectedApps.issue !== null,
     grantsHaveMore: grants.value.has_more,

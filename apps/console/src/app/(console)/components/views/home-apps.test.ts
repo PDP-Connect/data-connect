@@ -219,10 +219,10 @@ for (const cause of ["first page fails", "later page fails", "page cap reached"]
 
 test("a sign-in with full access is described as a script or tool that has full access, linked to Apps", () => {
   const data = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" });
-  data.activeTokenCount = 1;
+  data.fullAccessCount = 1;
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
   assert.match(html, /href="\/apps"[^>]*>1 script or tool has full access</);
-  data.activeTokenCount = 3;
+  data.fullAccessCount = 3;
   assert.ok(renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data })).includes("3 scripts or tools have full access"));
 });
 

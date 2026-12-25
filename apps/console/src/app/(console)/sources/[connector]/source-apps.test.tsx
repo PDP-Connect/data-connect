@@ -11,6 +11,7 @@ import { AppAccessList } from "../../apps/app-access-list.tsx";
 Object.assign(globalThis, { React });
 let ownerClients: unknown[] = [];
 let bearers: unknown[] = [];
+let signInOn = true;
 before(async () => {
   const refClient = await import("../../lib/ref-client.ts");
   mock.module("../../lib/ref-client.ts", {
@@ -22,7 +23,7 @@ before(async () => {
 });
 mock.module(new URL("../../settings/owner-sessions-data.ts", import.meta.url).href, {
   namedExports: {
-    loadOwnerSessionInventory: async () => ({ enabled: true, isAdmin: true, sessions: [], bearers }),
+    loadOwnerSessionInventory: async () => ({ enabled: signInOn, isAdmin: true, sessions: [], bearers }),
   },
 });
 mock.module("server-only", { namedExports: {} });
@@ -280,4 +281,36 @@ test("the source page does not call a source empty while full access is unknown 
   assert.match(unknown, /Couldn.t check all full-access apps/);
   assert.doesNotMatch(unknown, /No app can read your data yet/);
   assert.match(await view({ scoped: [], full: [], fullUnknown: false }), /No app can read your data yet/);
+});
+
+test("with sign-in off, a client list that says who has full access is a finished check; one that does not say keeps the button", async () => {
+  const { classifySourceApps, SourceAppRows } = await import("./source-apps.tsx");
+  const { loadFullAccess } = await import("../../apps/full-access.ts");
+  const show = async () => {
+    const full = await loadFullAccess();
+    const data = classifySourceApps([], "mail", full.apps, full.incomplete);
+    return renderToStaticMarkup(React.createElement(SourceAppRows, { allowed: data.scoped, full: data.full, fullUnknown: data.fullUnknown, archived: false, connectionId: "mail", offset: 0, language: "en-US" }));
+  };
+  signInOn = false;
+  const client = { client_id: "backup-script", client_name: "Backup script", active_token_count: 1 };
+  try {
+    ownerClients = [];
+    const none = await show();
+    assert.doesNotMatch(none, /role="alert"/);
+    assert.match(none, /No app can read your data yet\./);
+
+    ownerClients = [{ ...client, full_access_tokens: [{ id: "key", createdAt: "2026-12-01T12:00:00Z" }] }];
+    const one = await show();
+    assert.doesNotMatch(one, /role="alert"/);
+    assert.match(one, />Backup script</);
+
+    ownerClients = [client];
+    const unknown = await show();
+    assert.match(unknown, /role="alert"/);
+    assert.doesNotMatch(unknown, /No app can read/);
+    assert.equal(unknown.match(/href="\/connect-an-app"/g)?.length, 1);
+  } finally {
+    signInOn = true;
+    ownerClients = [];
+  }
 });

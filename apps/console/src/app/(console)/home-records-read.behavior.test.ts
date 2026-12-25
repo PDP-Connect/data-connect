@@ -37,7 +37,7 @@ mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exp
 mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
 mock.module(new URL("./lib/show-on-today.ts", import.meta.url).href, { exports: { readTodayKindChoices: async () => ({ hidden: [], state: "ready" }) } });
 mock.module(new URL("./components/views/standing-view-model.ts", import.meta.url).href, { exports: {
-  buildHomeViewModel: () => ({ firstRun: false, noSources: false, activeTokenCount: 1, recordPlaceholderRows: placeholderRows, dataSourceError: false, appError: false, summaryError: false }),
+  buildHomeViewModel: () => ({ firstRun: false, noSources: false, fullAccessCount: 1, recordPlaceholderRows: placeholderRows, dataSourceError: false, appError: false, summaryError: false }),
   homeHasVisibleSource: (sources: readonly unknown[]) => sources.length > 0,
   homeAppGroups: (reads: { projectedApps?: unknown[] }) => reads.projectedApps ?? [],
   homeActivityApps: (reads: { projectedApps?: unknown[] }) => reads.projectedApps ?? [],

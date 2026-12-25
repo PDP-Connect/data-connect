@@ -52,9 +52,10 @@ export const pageScenes = [
   defineScene({
     id: "home-one-source-no-apps",
     journey: "home",
-    // One source and no app: Home is Today, and the Apps section carries the one call to connect an assistant.
+    // One source and no app: Home is Today, and the Apps section offers to connect one. The scene's own key has full access,
+    // so the section says that, never that nothing can read the data.
     pages: [
-      { absent: ["Set up DataConnect"], also: [{ in: "Apps that can read your data", text: "Connect an app" }], expect: "No app can read your data yet.", heading: "Today", path: "/" },
+      { absent: ["Set up DataConnect", "No app can read your data yet."], also: [{ in: "Apps that can read your data", text: "Connect an app" }], expect: "1 script or tool has full access", heading: "Today", path: "/" },
       {
         absent: ["Set up DataConnect", "No app can read your data yet.", "No data sources yet", "Your newest records will appear here."],
         also: ["Reload"],
