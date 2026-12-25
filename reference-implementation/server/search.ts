@@ -1445,6 +1445,7 @@ async function indexLexicalChangesForStream({
   fullPassFingerprint,
   resetEpoch,
   pages,
+  afterContentCheck = false,
   recordsToScan = null,
   progressJob = null,
   signal = null,
@@ -1461,6 +1462,8 @@ async function indexLexicalChangesForStream({
   fullPassFingerprint: string | null;
   resetEpoch: string;
   pages: PageTurns;
+  /** The pass has just compared the whole index with the records; if it ends here, the next one compares it all again. */
+  afterContentCheck?: boolean;
   recordsToScan?: number | null;
   progressJob?: LexicalBackfillJob | null;
   signal?: AbortSignal | null;
@@ -1624,8 +1627,9 @@ async function indexLexicalChangesForStream({
       rebuildPage,
       async (failures, refusal) => {
         // Behind a busy source, wait only with work to lose. A first page has none and a catch-up saved its
-        // position: they end here, so that one busy source does not hold up the repair of the others.
-        const losesWork = fullPassFingerprint !== null && scanned > 0;
+        // position: they end here, so that one busy source does not hold up the repair of the others. On
+        // PostgreSQL, a pass that began with a check of the whole index has that to lose until its end.
+        const losesWork = (usePostgres && afterContentCheck) || (fullPassFingerprint !== null && scanned > 0);
         return (refusal === "too_slow" || losesWork) && (await waitToRetryPage(pages, failures));
       }
     );
@@ -1895,17 +1899,21 @@ async function canonicalRowsMatchIndex({
   stream: string;
 }): Promise<boolean> {
   let afterId = 0;
-  for (;;) {
-    // biome-ignore lint/performance/noAwaitInLoops: keyset pages are sequential by construction.
+  // One page, then the place moves on. A page that PostgreSQL cancels is read again from the same place, so the records
+  // before it are not checked a second time. The check reads without a lock anyway: a list that changes between two tries
+  // is no different from one that changes between two pages.
+  const checkPage = async (limit: number, restartClock: () => void): Promise<"differs" | "matches" | "more"> => {
     await pages.next();
+    restartClock();
     const rows = (await postgresLexicalRecordsPageNonDeleted({
       afterId,
       connectorInstanceId,
-      limit: CONTENT_CHECK_PAGE,
+      limit,
       stream,
     })) as unknown as readonly LexicalRecordRow[];
+    await maybeLexicalBackfillPhaseForTest("content-check-page", { connectorInstanceId, stream });
     if (rows.length === 0) {
-      return true;
+      return "matches";
     }
     const { entries, lastId } = parseLexicalIndexRecordsPage(rows, declaredFields);
     const expected = new Map(entries.map((entry) => [JSON.stringify([entry.recordKey, entry.field]), entry.text]));
@@ -1915,12 +1923,23 @@ async function canonicalRowsMatchIndex({
       stream,
     });
     if (actual.length !== expected.size) {
-      return false;
+      return "differs";
     }
     if (actual.some((row) => expected.get(JSON.stringify([row.record_key, row.field])) !== row.value)) {
-      return false;
+      return "differs";
     }
     afterId = lastId;
+    return "more";
+  };
+  const budget: BulkChunkBudget = { chunkSize: CONTENT_CHECK_PAGE, maxChunkSize: CONTENT_CHECK_PAGE };
+  for (;;) {
+    // biome-ignore lint/performance/noAwaitInLoops: keyset pages are sequential by construction.
+    const outcome = await runWithinStatementBudget(budget, CONTENT_CHECK_PAGE, checkPage, (failures) =>
+      waitToRetryPage(pages, failures)
+    );
+    if (outcome !== "more") {
+      return outcome === "matches";
+    }
   }
 }
 
@@ -2070,7 +2089,8 @@ async function backfillLexicalStream({
   // Non-ingest dirtiness requires an exact check even if newer records exist.
   // Ingest alone can use the cheaper position-based catch-up. With no newer
   // records, retain the existing repair check for unaccounted drift.
-  if (!fullPass && verifyContent && (needsFullCheck || savedPosition === newestVersion)) {
+  const checksContent = !fullPass && verifyContent && (needsFullCheck || savedPosition === newestVersion);
+  if (checksContent) {
     if (await lexicalCanonicalRowsMatchIndex({ connectorInstanceId, declaredFields: declaredUnique, pages, stream })) {
       await sweepLexicalOrphans({
         connectorId,
@@ -2112,6 +2132,7 @@ async function backfillLexicalStream({
   }
 
   const { indexedRows, throughVersion } = await indexLexicalChangesForStream({
+    afterContentCheck: checksContent,
     connectorId,
     connectorInstanceId,
     declaredFields,
