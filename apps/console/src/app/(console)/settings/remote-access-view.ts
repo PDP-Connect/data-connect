@@ -50,6 +50,8 @@ export const HEADLINE_DOWN = "Down";
 /** The server cannot rule out a reachable address and is not reporting a startup check in progress. */
 export const POSSIBLY_LIVE = "Unknown, possibly live";
 export const CHOOSE_A_WAY = "Choose a way";
+export const RECOMMENDED = "Recommended";
+export const OTHER_WAYS = "Other ways";
 export const WORKS_FROM_INTERNET = "Works from the internet";
 export const WORKS_ON_DEVICES = "Works on your devices";
 export const WORKS_ON_NETWORK = "Works on this network";
@@ -97,6 +99,8 @@ export type WayRow = {
   support: string | null;
   /** Said under a way whose address can change, for an assistant that keeps the address it was given. */
   note: string | null;
+  /** The one way to offer first, when the list is for an assistant on the internet. */
+  recommended: boolean;
 };
 
 export type FactRow = { label: string; value: string };
@@ -242,13 +246,31 @@ function wayRow(way: ListedWay, assistant: ViewInput["assistant"]): WayRow {
     sentences: [way.words.address, way.words.cost, way.words.needs, way.words.readers].flatMap((sentence) => text(sentence) ?? []),
     support: text(way.words.support),
     note: forAssistant ? newAddressNote(assistant.name!) : null,
+    recommended: false,
   };
 }
 
-/** The ways to offer: every way the library lists, in its order, for the reach an assistant needs when it names one. */
+/**
+ * The way to offer first to an assistant on the internet: it keeps its address, it costs nothing, and the service that
+ * gives the address cannot read what passes through. Read from what each way states about itself, so no way is named
+ * here; when none states all three, none is recommended.
+ */
+function suitsAssistant(way: ListedWay): boolean {
+  return !way.addressMayChange && way.disclosures?.cost.kind === "free" && way.disclosures.readers.provider === false;
+}
+
+/**
+ * The ways to offer: every way the library lists, in its order, for the reach an assistant needs when it names one. For
+ * such an assistant the recommended way, if there is one, comes first.
+ */
 export function wayRows(ways: WaysAnswer | null, assistant: ViewInput["assistant"]): WayRow[] {
   const listed = (ways?.ways ?? []).filter((way) => assistant?.reach !== "internet" || way.need === "internet");
-  return listed.map((way) => wayRow(way, assistant));
+  const first = assistant?.reach === "internet" ? listed.find(suitsAssistant) : undefined;
+  if (!first) return listed.map((way) => wayRow(way, assistant));
+  return [
+    { ...wayRow(first, assistant), recommended: true },
+    ...listed.filter((way) => way !== first).map((way) => wayRow(way, assistant)),
+  ];
 }
 
 function placeAddressWorks(address: NonNullable<RouteSnapshot["address"]>): string {

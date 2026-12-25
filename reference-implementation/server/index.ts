@@ -521,6 +521,8 @@ import { mountOwnerConnectorTemplates, parseUatConnectorAllowlist } from "./rout
 import { mountOwnerConnectorInstall } from "./routes/owner-connector-install.ts";
 import { mountOwnerControl } from "./routes/owner-control.ts";
 import { mountOwnerRemoteAccess } from "./routes/owner-remote-access.ts";
+import { createEarlyFeatureStore } from "./early-feature-store.ts";
+import { observeConsole } from "./reachability/desktop-host.ts";
 import { type StartedReachability, startHostReachability, unhostedRouteMayRemain } from "./reachability/host.ts";
 import { type DesktopLanPauseReason, readPausedSameWifiAddress } from "./reachability/lan-pause.ts";
 import { mountServiceChallenge } from "./reachability/service-challenge.ts";
@@ -1086,6 +1088,8 @@ interface ServerOpts {
   onPersonAccessChanged?: import("./owner-auth.ts").OwnerAuthPlaceholderOptions["onPersonAccessChanged"];
   /** The server's identity; `startServer` passes the one it has checked against the database. */
   instanceIdentity?: () => import("./instance-identity.ts").InstanceIdentity;
+  /** The server's own console as it answers now. Defaults to the one the desktop app runs. */
+  observeConsole?: () => Promise<import("./instance-identity.ts").ObservedConsole | null>;
 
   cimdEnabled?: boolean;
   cimdFetchDependencies?: CimdFetchDependencies;
@@ -5154,6 +5158,7 @@ function requestIsFromThisDevice(req: unknown): boolean {
 }
 
 export function buildAsApp(opts: ServerOpts = {}) {
+  const earlyFeatures = createEarlyFeatureStore();
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
     ...(testStartupPhaseProfilingEnabled() ? { __startupProfileNameForTest: "as" as const } : {}),
@@ -5280,6 +5285,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
       return `/oauth/authorize?${params}`;
     },
     instanceIdentity,
+    observeConsole: opts.observeConsole,
+    offersClaudeDesktop: async () => (await earlyFeatures.read()).claudeDesktop,
   });
   opts.onOwnerAuthReady?.(ownerAuth);
   const tokenIntrospectionOptions = { requireConsoleOwnerSessionBinding: ownerAuth.enabled };
@@ -10615,6 +10622,7 @@ async function startServerOwned(
       }));
   const asApp = buildAsApp({
     instanceIdentity,
+    observeConsole: opts.observeConsole ?? (() => observeConsole(runtimeDataDir)),
     publishedOrigins,
     reachableFromOutside,
     configuredPublicAddress: opts.configuredPublicAddress,

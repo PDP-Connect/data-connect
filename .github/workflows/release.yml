@@ -651,6 +651,12 @@ jobs:
             node scripts/verify-bundled-personal-server.mjs "${verification_args[@]}"
           fi
 
+          # The size in bytes of what a person downloads. A pull request builds no
+          # .dmg and no Windows installer; there the packed .app stands in on a Mac.
+          if [ -d "$bundle_root" ]; then
+            find "$bundle_root" -maxdepth 2 -type f \( -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*-setup.exe' -o -name '*.deb' -o -name '*.AppImage' \) -exec wc -c {} +
+          fi
+
       - name: Stage verified release artifacts
         if: inputs.publish_tag != '' || github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag == '')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

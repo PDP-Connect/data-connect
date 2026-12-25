@@ -104,9 +104,11 @@ or use the production path below:
 -e PDPP_TRUSTED_HOSTS=localhost,127.0.0.1,your-domain
 ```
 
-The first makes the advertised OAuth metadata match the real origin. Without
-the second, every page answers "Host not allowed". See
-[Reverse proxy](#reverse-proxy) for what the proxy must send.
+The first makes the advertised OAuth metadata match the real origin. The
+second lets you also sign in at `localhost` on the server itself; without it,
+sign-in there is refused. An image from before pages opened at the advertised
+origin needs it for your domain too, or every page answers "Host not allowed".
+See [Reverse proxy](#reverse-proxy) for what the proxy must send.
 
 Back up the volume before you recreate the container: the new one can be a newer
 version. See [Storage and upgrades](#storage-and-upgrades).
@@ -218,9 +220,11 @@ error at startup naming the path and revision.
 ### Reverse proxy
 
 Serve a real domain through your HTTPS reverse proxy (Caddy, Traefik, nginx)
-pointed at the Core port. Set `PDPP_REFERENCE_ORIGIN` to that domain and add its
-hostname to `PDPP_TRUSTED_HOSTS`, so that pages open and owner-session cookies
-and OAuth metadata are correct.
+pointed at the Core port. Set `PDPP_REFERENCE_ORIGIN` to that domain, so that
+pages open there and owner-session cookies and OAuth metadata are correct. Set
+`PDPP_TRUSTED_HOSTS` to `localhost,127.0.0.1` and the domain's hostname, so that
+you can also sign in at `localhost` on the server itself. An image from before
+pages opened at the advertised origin needs the hostname there too.
 
 The proxy must pass on the original `Host` header, set `X-Forwarded-Proto`, and
 report the visitor's address in `X-Forwarded-For`. Caddy and Traefik do this by

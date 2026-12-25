@@ -410,7 +410,7 @@ That pair lets a caller correlate a live query response to `GET /_ref/traces/:tr
 
 - `GET /_ref/traces/:traceId`
 - `GET /_ref/grants/:grantId/timeline`
-- `GET /_ref/runs/:runId/timeline`
+- `GET /_ref/runs/:runId/timeline` (`?newest=true`: the last events instead of the first)
 - `GET /_ref/dataset/summary`
 
 These `_ref` endpoints are intentionally reference-only artifacts, not core PDPP protocol requirements.

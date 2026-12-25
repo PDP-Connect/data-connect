@@ -104,6 +104,7 @@
   "AS POST /owner/sign-in-help/notice/dismiss": "test/people-own-account-controls-c.test.ts",
   "AS POST /owner/sign-in-help/preview": "test/people-own-account-controls-c.test.ts",
   "AS POST /owner/sign-in-help/use": "test/people-own-account-controls-c.test.ts",
+  "AS POST /owner/this-computer": "test/people-protocol-control-isolation-c.test.ts",
   "AS GET /_ref/source-declaration": "test/people-misc-controls-a.test.ts",
   "AS POST /_ref/grants/lifecycle-token/disable": "test/people-protocol-credentials.test.ts",
   "AS POST /oauth/grant-lifecycle": "test/people-protocol-credentials.test.ts",

@@ -138,6 +138,8 @@ export interface RunStatusEnvelope {
 interface TimelinePageOptions {
   cursor?: string | null;
   limit?: number;
+  /** The end of a long timeline instead of its start: where an open question and the outcome are. No cursor. */
+  newest?: boolean;
 }
 
 /**
@@ -289,6 +291,7 @@ function withTimelinePage(path: string, options: TimelinePageOptions = {}): stri
   const params = new URLSearchParams();
   if (options.cursor) params.set("cursor", options.cursor);
   if (options.limit !== undefined) params.set("limit", String(options.limit));
+  if (options.newest) params.set("newest", "true");
   const query = params.toString();
   return query ? `${path}?${query}` : path;
 }

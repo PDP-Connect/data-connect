@@ -15,7 +15,7 @@ The suite measures this server's authorization and resource roles on a disposabl
 Choose an installer from the [latest release](https://github.com/PDP-Connect/data-connect/releases/latest).
 
 - On macOS, open the `aarch64.dmg` for Apple silicon or the `x86_64.dmg` for Intel.
-  Move DataConnect to Applications.
+  Move DataConnect to Applications. It needs macOS 13.5 or later.
 - On Windows (x64), run the `x64-setup.exe` installer.
 - On Linux (x86-64), install the `amd64.deb` on Debian or Ubuntu, or use the `amd64.AppImage`.
 

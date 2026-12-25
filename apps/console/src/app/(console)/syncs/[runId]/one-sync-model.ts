@@ -10,6 +10,7 @@ import { historyKindName, type HistorySource } from "../../history/source-names.
 import type { CurrentRunAssistance } from "../../lib/run-assistance.ts";
 import { classifySourceGap, CUT_OFF_BY_CLOSE, SYNCING_NOW, WAITING_FOR_SAVE, type SourceGapClass, UNKNOWN_CAUSE } from "../../lib/source-status-words.ts";
 import { normalizeKnownGaps, SET_ASIDE_GAP_REASON } from "../../lib/run-gaps.ts";
+import type { RunProgress } from "../../lib/run-progress.ts";
 import { isUnknownStop } from "../../lib/sync-cause.ts";
 import { isOwnerRecordKind } from "../../lib/source-record-label.ts";
 export interface OneSyncModel {
@@ -30,6 +31,8 @@ export interface OneSyncModel {
   retryArmed?: boolean;
   /** One plain-word label (or null) per item DataConnect set aside in this run. */
   setAside?: (string | null)[];
+  /** How far a running sync is, when its connector reports numbers. */
+  progress?: RunProgress | null;
   assistance: CurrentRunAssistance | null; retryHref: string | null;
   updateSignInHref?: string | null;
   /** False when someone else's connection ran: the page then says "This sync was stopped", not "You stopped this". */
@@ -173,7 +176,7 @@ export function durationWords(started: string | null, completed: string | null, 
 export function recordKindName(kind: string): string { return humanizeFieldLabel(kind); }
 export function oneSyncPractice(state: string, now = Date.now()): OneSyncModel {
   const outcomes: Record<string,OneSyncModel["outcome"]> = { "could-not-start": "could_not_start", stopped: "stopped", interrupted: "interrupted", syncing: "syncing", "needs-you": "needs_you", "auth-failed": "failed", blocked: "failed", unfinished: "failed", failed: "failed", "expired-sign-in":"failed", "connector-reason":"failed" };
-  return { id: "practice-sync", name: "Northwind", connector: "northwind", connection: "practice-source-4", at: new Date(now-60_000).toISOString(), started: new Date(now-180_000).toISOString(), completed: ["syncing","needs-you"].includes(state) ? null : new Date(now-60_000).toISOString(), outcome: outcomes[state] ?? "finished", evidence:state==="expired-sign-in"?{reason:"connector_reported_failed",connector_error:{code:"session_expired"}}:state==="connector-reason"?{reason:"connector_reported_failed",connector_error:{code:"connector_timeout",message:"The service did not return a result."}}:undefined, cause: state === "auth-failed" ? "auth_failed" : state === "blocked" ? "auth_blocked" : state === "unfinished" ? "assistance_timed_out" : null, rawError: null, trigger: "scheduled", total: ["nothing","could-not-start"].includes(state) ? 0 : state==="recopied"?58_000:14, kinds: ["finished","missing","nothing"].includes(state) ? state === "nothing" ? [] : [{kind: "messages",count: 14}] : null, missing: state === "missing" ? [{ name: "Attachments", canRetry: true }] : [], assistance: null, retryHref: "/data-sources/practice-source-4" };
+  return { id: "practice-sync", name: "Northwind", connector: "northwind", connection: "practice-source-4", at: new Date(now-60_000).toISOString(), started: new Date(now-180_000).toISOString(), completed: ["syncing","needs-you"].includes(state) ? null : new Date(now-60_000).toISOString(), outcome: outcomes[state] ?? "finished", evidence:state==="expired-sign-in"?{reason:"connector_reported_failed",connector_error:{code:"session_expired"}}:state==="connector-reason"?{reason:"connector_reported_failed",connector_error:{code:"connector_timeout",message:"The service did not return a result."}}:undefined, cause: state === "auth-failed" ? "auth_failed" : state === "blocked" ? "auth_blocked" : state === "unfinished" ? "assistance_timed_out" : null, rawError: null, trigger: "scheduled", total: ["nothing","could-not-start"].includes(state) ? 0 : state==="recopied"?58_000:14, kinds: ["finished","missing","nothing"].includes(state) ? state === "nothing" ? [] : [{kind: "messages",count: 14}] : null, missing: state === "missing" ? [{ name: "Attachments", canRetry: true }] : [], progress: state === "syncing" ? { count: 240, total: 1300, minutesLeft: 18 } : null, assistance: null, retryHref: "/data-sources/practice-source-4" };
 }
 
 /** One name per kind of record, the same one the data source's own page uses. */

@@ -4,39 +4,57 @@
 import { isThisDeviceHost } from "pdpp-reference-implementation/this-device-host";
 
 /**
- * Host-header allowlist for this process's own listener, active ONLY when
- * `HOSTNAME` (set by `src-tauri/src/unified.rs`'s `console_process_spec`)
- * is non-loopback -- i.e. only for the `my_devices_only` posture. Every
- * other posture keeps `HOSTNAME=127.0.0.1` and this check never activates,
- * so existing behavior for the loopback-only case is unchanged.
+ * Host-header allowlist for this process's own listener. It is active only when
+ * `HOSTNAME` is not a loopback address: in the Docker image (`0.0.0.0`) and when
+ * the desktop app listens on the home network (`src-tauri/src/unified.rs`'s
+ * `console_process_spec`). With a loopback `HOSTNAME` every Host is accepted.
  *
- * This is the same allowlist-and-reject shape as the reference server's
- * `isAllowedRequestHost` (`reference-implementation/server/
- * reachability-contract.ts`), and exists for the same reason: a browser on
- * this LAN visiting an attacker's page can be made to send a request to
- * this listener with an attacker-chosen Host header (DNS rebinding). Before
- * this posture existed, the console had no Host check at all because it
- * was never reachable from anything but this same machine's loopback
- * interface -- binding a LAN address changes that, so this check exists
- * specifically to close the gap `my_devices_only` opens. See the fixes for
- * CVE-2025-49596 (Anthropic's MCP Inspector) and GHSA-89vp-x53w-74fx (Rust
- * MCP SDK), both the same missing-Host-check-on-a-locally-bound-HTTP-server
- * shape, both fixed by adding exactly this kind of allowlist.
+ * The attack it stops is DNS rebinding. A person who can reach this listener opens
+ * an attacker's page at `http://attacker.example:7662`. The attacker then points
+ * that name at this server's address, so the browser sends the page's requests
+ * here and lets the page read the answers, because to the browser they are still
+ * the page's own site. The browser also writes the name the page was opened with
+ * in Host, and a page cannot change that. So a Host that is not one of this
+ * server's own names is refused before anything else runs. The reference server
+ * does the same (`isAllowedRequestHost` in `reachability-contract.ts`). See
+ * CVE-2025-49596 (MCP Inspector) and GHSA-89vp-x53w-74fx (Rust MCP SDK).
+ *
+ * A name is safe to accept when an attacker cannot serve a page under it:
+ * - the names in `PDPP_TRUSTED_HOSTS` and the listener's own address;
+ * - the host in `PDPP_REFERENCE_ORIGIN`: the owner said it is this server's, and
+ *   whoever controls its DNS already receives its visitors;
+ * - `localhost` and `127.0.0.1`: a browser takes them to the person's own computer
+ *   and asks no outside DNS server.
+ *
+ * Names are compared whole and as written. A wildcard, a name with one of these as
+ * its start or end, and `localhost.` with a trailing dot (which can go to DNS) are
+ * other names, so they are refused.
+ *
+ * This check answers "is this one of the server's names?" and nothing else. A name
+ * accepted without being listed says nothing about which computer is asking
+ * (`isListedConsoleRequestHost`).
  */
+const THIS_COMPUTER_HOSTS: readonly string[] = ["localhost", "127.0.0.1"];
+
+/** One host with an optional port. An IPv6 address keeps its brackets. */
+const HOST_WITH_PORT = /^(\[[0-9a-f:.]+\]|[^\s:/\\@,[\]]+)(?::\d{1,5})?$/;
+
 function isLoopbackBindHost(bindHost: string): boolean {
   return bindHost === "" || isThisDeviceHost(bindHost);
 }
 
-function requestHostname(host: string): string {
-  const withoutPort = host.split(":")[0] ?? host;
-  return withoutPort.toLowerCase();
+function requestHostname(host: string): string | null {
+  return HOST_WITH_PORT.exec(host.toLowerCase())?.[1] ?? null;
 }
 
-/**
- * Pure predicate behind `isAllowedConsoleHost`, parameterized for testing
- * without mutating `process.env`.
- */
-export function isAllowedConsoleHostFor(
+/** The host name in the address the owner gave this server, or null when there is none to read. */
+function ownAddressHostname(referenceOrigin: string | undefined): string | null {
+  const url = URL.parse(referenceOrigin?.trim() ?? "");
+  return url?.protocol === "http:" || url?.protocol === "https:" ? url.hostname : null;
+}
+
+/** Whether the setup lists this Host: the listener's own address or a name in `PDPP_TRUSTED_HOSTS`. */
+export function isListedConsoleHostFor(
   requestHost: string,
   bindHost: string,
   trustedHosts: readonly string[]
@@ -46,8 +64,29 @@ export function isAllowedConsoleHostFor(
   }
   const hostname = requestHostname(requestHost);
   return (
-    hostname === bindHost.trim().toLowerCase() ||
-    trustedHosts.some(trusted => trusted.trim().toLowerCase() === hostname)
+    hostname !== null &&
+    (hostname === bindHost.trim().toLowerCase() ||
+      trustedHosts.some(trusted => trusted.trim().toLowerCase() === hostname))
+  );
+}
+
+/**
+ * Pure predicate behind `isAllowedConsoleRequestHost`, parameterized for testing
+ * without mutating `process.env`.
+ */
+export function isAllowedConsoleHostFor(
+  requestHost: string,
+  bindHost: string,
+  trustedHosts: readonly string[],
+  referenceOrigin?: string
+): boolean {
+  if (isListedConsoleHostFor(requestHost, bindHost, trustedHosts)) {
+    return true;
+  }
+  const hostname = requestHostname(requestHost);
+  return (
+    hostname !== null &&
+    (THIS_COMPUTER_HOSTS.includes(hostname) || hostname === ownAddressHostname(referenceOrigin))
   );
 }
 
@@ -60,8 +99,23 @@ const consoleTrustedHosts = () =>
 
 /** The allowlist for this process, from its environment at the time of the request. */
 export function isAllowedConsoleRequestHost(host: string): boolean {
-  return isAllowedConsoleHostFor(host, consoleBindHost(), consoleTrustedHosts());
+  return isAllowedConsoleHostFor(
+    host,
+    consoleBindHost(),
+    consoleTrustedHosts(),
+    process.env.PDPP_REFERENCE_ORIGIN
+  );
+}
+
+/**
+ * Whether the setup lists this Host, so that it may count towards "this request
+ * comes from this computer" (`markIfFromElsewhere`). The names accepted without
+ * being listed only open the page. They do not change which requests count as this
+ * computer.
+ */
+export function isListedConsoleRequestHost(host: string): boolean {
+  return isListedConsoleHostFor(host, consoleBindHost(), consoleTrustedHosts());
 }
 
 export const HOST_NOT_ALLOWED =
-  "Host not allowed. If you run this server, add this address to PDPP_TRUSTED_HOSTS where it is installed, then restart it.";
+  "Host not allowed. If you run this server, set PDPP_REFERENCE_ORIGIN to the address you open, or add its host name to PDPP_TRUSTED_HOSTS. Then restart it.";

@@ -45,7 +45,7 @@ export const coverage = {
     partial: ["first-sync-partial-after-security-check"],
     paused: ["first-sync-paused"],
     revoked: ["first-sync-revoked"],
-    running: ["first-sync-queued", "first-sync-running"],
+    running: ["first-sync-queued", "first-sync-running", "first-sync-ask-now", "first-sync-no-app-yet"],
     unavailable: ["first-sync-result-read-failed"],
     unverified: ["first-sync-unverified"],
     worked: ["first-sync-worked", "first-sync-worked-file"],
@@ -66,6 +66,7 @@ export const coverage = {
   } satisfies Record<string, Entry>,
   AssistantHandoff: {
     "address unavailable to assistant": ["assistant-address-unreachable"],
+    "assistant on this computer": ["assistant-claude-desktop", "assistant-claude-desktop-elsewhere", "assistant-claude-desktop-off"],
     "server address could not be checked": ["assistant-address-unchecked"],
     "waiting at forwarded public address": ["assistant-waiting", "assistant-forwarded-address"],
     "request pending": ["assistant-request-pending"],

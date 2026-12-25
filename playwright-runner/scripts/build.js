@@ -100,7 +100,7 @@ export function getBrowserDirectoryName(browserPath, platformName = PLATFORM) {
     : posix.basename(browserPath)
 }
 
-function findChromiumExecutable(chromiumDir, platformName = PLATFORM) {
+export function findChromiumExecutable(chromiumDir, platformName = PLATFORM) {
   const candidates = {
     darwin: [
       join(

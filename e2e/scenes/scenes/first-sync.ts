@@ -52,6 +52,9 @@ const stravaExport = {
   ].join("\n"),
 }
 
+/** A state message has the server store the records before it, while the run goes on. */
+const someArrived = steamRun(3, [{ cursor: { fetched_at: "2026-12-01T10:00:00.000Z" }, stream: "owned_games", type: "STATE" }, hold])
+
 export const firstSyncScenes = [
   firstSync("first-sync-worked", "Steam: first sync worked", [steam("a", steamRun(3))], "Steam records were copied", 1),
   firstSync(
@@ -118,6 +121,11 @@ export const firstSyncScenes = [
       sql: ["DELETE FROM run_history WHERE connector_instance_id = '{conn:a}' AND run_id = '{run:a}'"],
     },
   ], "Getting ready to sync Steam", 4),
+  firstSync("first-sync-ask-now", "Steam: first sync running, and an app can already be asked", [
+    steam("a", someArrived, "Steam on the family computer in the living room"),
+    { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } },
+  ], "The rest will follow.", 4),
+  firstSync("first-sync-no-app-yet", "Steam: first sync running, and no app can read the records yet", [steam("a", someArrived)], "No app can read these records yet.", 4),
   firstSync("first-sync-running", "Steam: first sync still running", [steam("a", { messages: [steamProfile, hold] })], "Syncing Steam", 4),
   firstSync(
     "first-sync-needs-you",

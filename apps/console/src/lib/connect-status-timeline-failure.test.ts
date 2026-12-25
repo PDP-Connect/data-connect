@@ -44,7 +44,8 @@ test("a live status keeps the mounted page polling even when every timeline read
       statusReads += 1;
       return { status: "starting_surface", started_at: "2026-12-07T06:00:00Z", completed_at: null };
     },
-    getRunTimeline: async () => {
+    getRunTimeline: async (_id: string, options?: { newest?: boolean }) => {
+      assert.equal(options?.newest, true, "an open question is at the end of a long timeline");
       timelineReads += 1;
       throw new UnavailableTimeline();
     },
