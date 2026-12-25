@@ -202,36 +202,6 @@ export function makeEmitGate(
   return gate;
 }
 
-export interface EmitTombstonesArgs {
-  currentIds: ReadonlySet<string>;
-  emit: (msg: EmittedMessage) => unknown;
-  emittedAt: string;
-  priorIds: Iterable<string> | null | undefined;
-  stream: string;
-}
-
-/**
- * Emit tombstones for record IDs present in `priorIds` but absent from
- * `currentIds`. For mutable_state streams only.
- */
-export function emitTombstones({ emit, stream, priorIds, currentIds, emittedAt }: EmitTombstonesArgs): number {
-  let count = 0;
-  for (const id of priorIds || []) {
-    if (!currentIds.has(id)) {
-      emit({
-        data: { id },
-        emitted_at: emittedAt,
-        key: id,
-        op: "delete",
-        stream,
-        type: "RECORD",
-      });
-      count += 1;
-    }
-  }
-  return count;
-}
-
 export interface RequireCredentialsOrAskArgs {
   connectorName: string;
   required: ReadonlyArray<string | readonly string[]>;
