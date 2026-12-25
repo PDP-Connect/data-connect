@@ -297,7 +297,15 @@ test("settings that cannot be read at a start close the route and keep the owner
   assert.equal(failed.routes.length, 0, "no route opens");
   assert.equal(failed.service.exposure(), "none");
   const status = failed.service.stayOn();
-  assert.equal(status.state === "off-since" && status.cause, "host_settings_unreadable");
+  if (status.state !== "off-since") {
+    const [settings, savedWay, refusal] = await Promise.all([
+      failed.host.hostSettings!.read(),
+      readFile(wayPath, "utf8").catch(String),
+      failed.service.start(way).then(() => "none, it opened", (error) => (error as { code?: string }).code ?? String(error)),
+    ]);
+    assert.fail(`the settings do not read as "off since": ${JSON.stringify({ refusal, savedWay, settings, snapshot: failed.service.snapshot(), status })}`);
+  }
+  assert.equal(status.cause, "host_settings_unreadable");
   assert.deepEqual(JSON.parse(await readFile(wayPath, "utf8")), { ...way, held: true }, "the owner's way and address are kept");
   await assert.rejects(failed.service.start(way), { code: "host_settings_unreadable" }, "no route can be opened while they count as on");
   await failed.service.release(0);
