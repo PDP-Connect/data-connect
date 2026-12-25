@@ -241,7 +241,13 @@ async function runScopeBackfills(
     );
     return { connectorId, connectorInstanceId, outcome: "failed", stream };
   }
-  if (semanticBackend) {
+  if (semanticBackend?.unsupportedReason?.() === "intel_mac") {
+    // The word pass completed, but the retained meaning index was not checked.
+    if (semanticFieldsDeclared || await hasSemanticIndexState({ connectorInstanceId, stream })) {
+      await recordScopeRetainedEvidence(scope, generation, "Semantic search is unavailable on Intel Macs; dirty flag retained.");
+      return { connectorId, connectorInstanceId, outcome: "failed", stream };
+    }
+  } else if (semanticBackend) {
     // The lexical sentinel names only the removed stream. The semantic pass gets
     // the full declared list, to check that the manifest is still the stored one,
     // and the removed stream's name, so that it reads no declared stream: a source

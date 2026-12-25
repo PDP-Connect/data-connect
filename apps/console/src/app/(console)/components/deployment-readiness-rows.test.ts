@@ -170,6 +170,32 @@ test("embeddingCacheRow is ready lexical-only when uncached and download disable
   assert.match(row.detail, /lexical-only retrieval is ready/i);
 });
 
+test("embeddingCacheRow asks for nothing on a Mac with an Intel chip, where no setting helps", () => {
+  const row = embeddingCacheRow({
+    ...baseInputs,
+    embeddingBackendAvailable: false,
+    embeddingDownloadAllowed: false,
+    embeddingModelCachePresent: false,
+    embeddingWarmStatus: {
+      cache_bytes: 0,
+      cache_files: 0,
+      error: null,
+      failed_at: null,
+      last_observed_at: "2026-08-05T18:00:02.000Z",
+      last_progress_at: null,
+      mode: "lexical_only",
+      ready_at: "2026-08-05T18:00:02.000Z",
+      started_at: null,
+      status: "ready",
+      unsupported_reason: "intel_mac",
+    },
+  });
+  assert.equal(row.status, "ok");
+  assert.match(row.detail, /does not work on Macs with an Intel chip/);
+  assert.equal(row.hint, undefined);
+  assert.doesNotMatch(row.detail, /disabled/);
+});
+
 test("embeddingCacheRow reports an explicit downloading lifecycle state", () => {
   const row = embeddingCacheRow({
     ...baseInputs,

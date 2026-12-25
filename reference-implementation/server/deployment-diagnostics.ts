@@ -654,7 +654,7 @@ function buildWarnings(
       message:
         "No embedding backend configured. Semantic retrieval is disabled; no semantic advertisement will be published.",
     });
-  } else if (!backendAvailable) {
+  } else if (!backendAvailable && warmStatus?.unsupported_reason !== "intel_mac") {
     warnings.push({
       code: "backend_unavailable",
       message:
@@ -723,13 +723,13 @@ function buildWarnings(
 
   // Backend-specific cache/download warnings. Only surfaced when the
   // backend reports these fields — the stub backend does not.
-  if (input.backend?.modelCachePresent && input.backend.modelCachePresent() === false) {
+  if (warmStatus?.unsupported_reason !== "intel_mac" && input.backend?.modelCachePresent && input.backend.modelCachePresent() === false) {
     warnings.push({
       code: "missing_model_cache",
       message: embeddingCacheWarningMessage(warmStatus),
     });
   }
-  if (input.backend?.downloadAllowed && input.backend.downloadAllowed() === false) {
+  if (warmStatus?.unsupported_reason !== "intel_mac" && input.backend?.downloadAllowed && input.backend.downloadAllowed() === false) {
     const cachePresent = input.backend.modelCachePresent ? input.backend.modelCachePresent() : null;
     if (cachePresent === false) {
       warnings.push({
