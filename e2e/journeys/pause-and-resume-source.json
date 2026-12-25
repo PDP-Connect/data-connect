@@ -13,7 +13,7 @@
         "label": "How often Spotify syncs",
         "index": 0
       },
-      "readyText": "1 on a schedule"
+      "readyText": "1 data source, on a schedule."
     },
     {
       "id": "pause-source",
