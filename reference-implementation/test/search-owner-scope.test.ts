@@ -193,7 +193,7 @@ test("a search limited to a part of the data finds what the first page of a sear
     });
   }
 
-  await t.test("on SQLite, the owner's search of everything reads the matches together", { skip: Boolean(configuredPostgresTestUrl) }, async (sub) => {
+  await t.test("on SQLite, the owner's search of everything reads the matches together", { skip: configuredPostgresTestUrl ? "counts the statements of SQLite's word index" : false }, async (sub) => {
     let matches = 0;
     const statement = Object.getPrototypeOf(getDb().prepare("SELECT 1")) as { iterate: (...args: unknown[]) => unknown };
     const original = statement.iterate;

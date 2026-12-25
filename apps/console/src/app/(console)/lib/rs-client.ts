@@ -638,10 +638,8 @@ export interface SearchResultPage {
 }
 
 /** The console's own header for a search in a part of the data; the server narrows the search before it ranks. */
-function searchScopeHeader(scope: SearchScope | undefined): Record<string, string> {
-  return scope && Object.values(scope).some((ids) => ids.length > 0)
-    ? { "x-dc-search-scope": encodeURIComponent(JSON.stringify(scope)) }
-    : {};
+function searchScopeValue(scope: SearchScope | undefined): string | null {
+  return scope && Object.values(scope).some((ids) => ids.length > 0) ? encodeURIComponent(JSON.stringify(scope)) : null;
 }
 
 /**
@@ -673,11 +671,13 @@ export async function searchRecordsLexical(
       url.searchParams.append("streams", s);
     }
   }
+  // The header is written out in each call: a test reads from the source which headers a call sends.
+  const scope = searchScopeValue(opts.scope);
   let res: Response;
   try {
     res = await referenceFetch(url.toString(), {
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}`, ...searchScopeHeader(opts.scope) },
+      headers: { Authorization: `Bearer ${token}`, ...(scope ? { "x-dc-search-scope": scope } : {}) },
     });
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to
@@ -826,11 +826,13 @@ export async function searchRecordsHybrid(
       url.searchParams.append("streams", s);
     }
   }
+  // The header is written out in each call: a test reads from the source which headers a call sends.
+  const scope = searchScopeValue(opts.scope);
   let res: Response;
   try {
     res = await referenceFetch(url.toString(), {
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}`, ...searchScopeHeader(opts.scope) },
+      headers: { Authorization: `Bearer ${token}`, ...(scope ? { "x-dc-search-scope": scope } : {}) },
     });
   } catch (err) {
     // ReferenceServerUnreachableError already threads `err` through to

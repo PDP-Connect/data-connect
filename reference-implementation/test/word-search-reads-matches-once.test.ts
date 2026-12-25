@@ -6,7 +6,6 @@
 
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mock, test } from "node:test";
@@ -17,6 +16,7 @@ import { runLexicalSearch } from "../server/search.ts";
 import { configureSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { STREAM } from "./helpers/search-index-position-walk.ts";
+import Database from "./helpers/sqlite-driver.ts";
 import { declare, finishIndexes, instanceOf, saveTexts, wordManifest } from "./helpers/word-search-suite.ts";
 
 const ownerPersonOf = (subject: string) => personScopeFromOwnerToken({ tokenInfo: { subject_id: subject } });
@@ -276,8 +276,6 @@ test("a row number that another process gives to an entry of another list during
   const file = join(folder, "words.sqlite");
   initDb(file);
   configureSemanticBackend(makeStubBackend({ dimensions: 8 }));
-  // The library of the server: two SQLite libraries in one process would break the locks of the file.
-  const Database = createRequire(import.meta.url)("better-sqlite3-multiple-ciphers");
   const other = new Database(file);
   try {
     await declare(CONNECTOR, FIELDS);
