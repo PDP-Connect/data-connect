@@ -10,6 +10,7 @@ import test from "node:test";
 import { respondToConsoleProof } from "../server/reachability/console-proof.ts";
 import { startDesktopReachability } from "../server/reachability/desktop-host.ts";
 import { projectHostSettings } from "../server/reachability/host-settings.ts";
+import { settleDesktopGozarHome } from "../server/reachability/socket-home.ts";
 import { parseDesktopLanPauseReason, readPausedSameWifiAddress } from "../server/reachability/lan-pause.ts";
 import { CHOSEN_WAY_FILE } from "../server/reachability/host.ts";
 import { ownerPasswordOwnerSetMarkerPath } from "../server/owner-password-owner-set.ts";
@@ -276,6 +277,8 @@ test("settings that cannot be read at a start close the route and keep the owner
   const configPath = join(dataDir, "remote-access.json");
   const wayPath = join(dataDir, "reachability", CHOSEN_WAY_FILE);
   const way = { address: "https://first.example", need: "internet", way: "fixture-way:session" };
+  // An install that has a saved way has started before, so it has recorded where remote access keeps its files.
+  await settleDesktopGozarHome(dataDir);
   await writeFile(wayPath, JSON.stringify(way));
 
   // One start of the desktop's own host, gate and settings. Only the relay library is a stand-in; it remembers,
