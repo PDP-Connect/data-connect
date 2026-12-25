@@ -370,9 +370,12 @@ test("Postgres deleteConnection leaves no per-connection rows when the default a
   const ids = [TARGET_ID, SIBLING_ID];
   const tables = [...ORPHAN_TABLES, ...searchTables("postgres")];
   const cleanup = async () => {
-    for (const { table } of tables) {
+    for (const { namedIn, table } of tables) {
+      const [where, values] = namedIn
+        ? [`${namedIn}::text LIKE ANY($1::text[])`, ids.map((id) => `%${id}%`)]
+        : ["connector_instance_id = ANY($1::text[])", ids];
       // biome-ignore lint/performance/noAwaitInLoops: sequential fixture cleanup.
-      await postgresQuery(`DELETE FROM ${table} WHERE connector_instance_id = ANY($1::text[])`, [ids]);
+      await postgresQuery(`DELETE FROM ${table} WHERE ${where}`, [values]);
     }
     await postgresQuery("DELETE FROM device_exporters WHERE device_id = $1", [DEVICE_ID]);
     await postgresQuery("DELETE FROM connector_instance_tombstones WHERE owner_subject_id = $1", [OWNER]);

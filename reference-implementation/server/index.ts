@@ -6953,6 +6953,17 @@ export function buildAsApp(opts: ServerOpts = {}) {
           reason: "controller_unavailable",
         };
 
+  /** The part that keeps schedules. Without it nothing can be changed, and the person is told so. */
+  const scheduleControl = () => {
+    if (!controller) {
+      throw Object.assign(
+        new Error("Syncing is unavailable now, so the schedule was not changed. Try again when DataConnect can sync."),
+        { code: "schedules_unavailable" }
+      );
+    }
+    return controller;
+  };
+
   const refConnectorsContext = {
     restoreDraftWithHistory: (connectorInstanceId: string) => restoreDraftsWithHistory({ connectorInstanceId }),
     ownerGapReader: (req: ReqLike) => ownerGapReaderFor(ownerPersonScope(req)),
@@ -6971,7 +6982,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
       }),
     deleteSchedule: (connectorId: string, options: unknown) =>
-      controller?.deleteSchedule(
+      scheduleControl().deleteSchedule(
         connectorId,
         options as Parameters<NonNullable<typeof controller>["deleteSchedule"]>[1]
       ),
@@ -7187,7 +7198,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     },
     setReferenceTraceId,
     setScheduleEnabled: (connectorId: string, enabled: boolean, options: unknown) =>
-      controller?.setScheduleEnabled(
+      scheduleControl().setScheduleEnabled(
         connectorId,
         enabled,
         options as Parameters<NonNullable<typeof controller>["setScheduleEnabled"]>[2]
@@ -7205,7 +7216,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         options as Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["updateStatus"]>[1]
       ),
     upsertSchedule: (connectorId: string, input: unknown, options: unknown) =>
-      controller?.upsertSchedule(
+      scheduleControl().upsertSchedule(
         connectorId,
         input as Parameters<NonNullable<typeof controller>["upsertSchedule"]>[1],
         options as Parameters<NonNullable<typeof controller>["upsertSchedule"]>[2]

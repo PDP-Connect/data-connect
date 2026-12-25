@@ -70,6 +70,8 @@ const UNJUDGED: Record<"empty" | "inconclusive" | "partial", Record<string, stri
 const READS_NO_BEARER: Record<string, string> = {
 	"AS POST /_ref/device-exporters/enroll":
 		"the route reads no bearer: the code is the whole credential and attaches the computer to the person who made it, whoever sends it; the access replay proves that a different signed-in person is refused",
+	"RS POST /_ref/source-webhooks/:sourceId":
+		"the route reads no bearer: the signature over the body is the whole credential, and the answer names only the event that the signed body carries",
 };
 
 function skipReason(key: string, entry: Entry): string | null {

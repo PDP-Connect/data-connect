@@ -51,7 +51,7 @@ import { measureContinuation, type WireRequest } from "../continuation-budget.ts
 import { type PersonScope, ownPersonScope } from "../person-scope.ts";
 import type { OwnerGapReader } from "../ref-control.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
-import { foreignConnectionAsUnknown } from "../stores/connector-instance-store.ts";
+import { foreignConnectionAsUnknown, READABLE_CONNECTION_STATUSES } from "../stores/connector-instance-store.ts";
 import type { FleetHealthVerdict } from "../fleet-health.ts";
 import type { CredentialStateChange } from "../stores/connector-instance-credential-store.ts";
 import {
@@ -830,7 +830,9 @@ export function mountRefConnectionSetDisplayName(app: AppLike, ctx: MountRefConn
         // Confirm the instance belongs to this owner before mutating; the
         // store also enforces this in its WHERE clause so a stolen id
         // cannot cross owners even if this preflight is skipped.
-        await resolveRefConnectionNamespace(ctx, req, connectorInstanceId);
+        // A paused or disconnected source still shows its records, so its name
+        // can still be changed.
+        await resolveRefConnectionNamespace(ctx, req, connectorInstanceId, { allowStatuses: READABLE_CONNECTION_STATUSES });
         const store = ctx.createRequestConnectorInstanceStore();
         const updated = await store.setDisplayName(connectorInstanceId, {
           displayName: displayName.trim(),
@@ -1181,6 +1183,26 @@ export function mountRefConnectionRun(app: AppLike, ctx: MountRefConnectorsConte
   );
 }
 
+type ScheduleChange = "set_schedule" | "pause_schedule" | "resume_schedule" | "delete_schedule";
+
+/** One Activity entry for a schedule the owner changed, of the same kind as an agent's change. */
+async function emitScheduleChange(
+  ctx: MountRefConnectorsContext,
+  req: RouteRequest,
+  res: RouteResponse,
+  namespace: ConnectorNamespace,
+  operation: ScheduleChange
+): Promise<void> {
+  await emitConnectionControlAudit(ctx, res, {
+    connectionId: namespace.connectorInstanceId,
+    connectorKey: ctx.canonicalConnectorKey(namespace.connectorId) ?? namespace.connectorId,
+    eventType: "owner_agent.connection.schedule",
+    operation,
+    outcome: "succeeded",
+    ownerSubjectId: ownDataOwner(req),
+  });
+}
+
 export function mountRefConnectorScheduleUpsert(app: AppLike, ctx: MountRefConnectorsContext): void {
   app.put(
     "/_ref/connectors/:connectorId/schedule",
@@ -1204,6 +1226,7 @@ export function mountRefConnectorScheduleUpsert(app: AppLike, ctx: MountRefConne
           connectorInstanceId: namespace.connectorInstanceId,
           reason: "ref schedule upsert changed connection schedule evidence",
         });
+        await emitScheduleChange(ctx, req, res, namespace, "set_schedule");
         // Include policy_warning in the response so dashboard can surface
         // it without a second round-trip.
         const responseBody = result.policy_warning
@@ -1240,6 +1263,7 @@ export function mountRefConnectionScheduleUpsert(app: AppLike, ctx: MountRefConn
           connectorInstanceId: namespace.connectorInstanceId,
           reason: "ref schedule upsert changed connection schedule evidence",
         });
+        await emitScheduleChange(ctx, req, res, namespace, "set_schedule");
         const responseBody = result.policy_warning
           ? { ...(result.schedule as Record<string, unknown>), policy_warning: result.policy_warning }
           : result.schedule;
@@ -1253,6 +1277,7 @@ export function mountRefConnectionScheduleUpsert(app: AppLike, ctx: MountRefConn
 
 async function executeScheduleToggle(
   ctx: MountRefConnectorsContext,
+  req: RouteRequest,
   res: RouteResponse,
   namespace: ConnectorNamespace,
   enabled: boolean,
@@ -1268,6 +1293,7 @@ async function executeScheduleToggle(
     connectorInstanceId: namespace.connectorInstanceId,
     reason,
   });
+  await emitScheduleChange(ctx, req, res, namespace, enabled ? "resume_schedule" : "pause_schedule");
   res.json(schedule);
 }
 
@@ -1283,6 +1309,7 @@ export function mountRefConnectorSchedulePause(app: AppLike, ctx: MountRefConnec
         const namespace = await resolveRefConnectorNamespace(ctx, req, connectorId);
         await executeScheduleToggle(
           ctx,
+          req,
           res,
           namespace,
           false,
@@ -1307,6 +1334,7 @@ export function mountRefConnectionSchedulePause(app: AppLike, ctx: MountRefConne
         const namespace = await resolveRefConnectionNamespace(ctx, req, connectorInstanceId);
         await executeScheduleToggle(
           ctx,
+          req,
           res,
           namespace,
           false,
@@ -1331,6 +1359,7 @@ export function mountRefConnectorScheduleResume(app: AppLike, ctx: MountRefConne
         const namespace = await resolveRefConnectorNamespace(ctx, req, connectorId);
         await executeScheduleToggle(
           ctx,
+          req,
           res,
           namespace,
           true,
@@ -1355,6 +1384,7 @@ export function mountRefConnectionScheduleResume(app: AppLike, ctx: MountRefConn
         const namespace = await resolveRefConnectionNamespace(ctx, req, connectorInstanceId);
         await executeScheduleToggle(
           ctx,
+          req,
           res,
           namespace,
           true,
@@ -1369,6 +1399,7 @@ export function mountRefConnectionScheduleResume(app: AppLike, ctx: MountRefConn
 
 async function executeScheduleDelete(
   ctx: MountRefConnectorsContext,
+  req: RouteRequest,
   res: RouteResponse,
   namespace: ConnectorNamespace,
   notFoundMessage: string
@@ -1389,6 +1420,7 @@ async function executeScheduleDelete(
     connectorInstanceId: namespace.connectorInstanceId,
     reason: "ref schedule delete changed connection schedule evidence",
   });
+  await emitScheduleChange(ctx, req, res, namespace, "delete_schedule");
   res.status(204).end();
 }
 
@@ -1402,7 +1434,7 @@ export function mountRefConnectorScheduleDelete(app: AppLike, ctx: MountRefConne
       try {
         const connectorId = decodeURIComponent(req.params.connectorId as string);
         const namespace = await resolveRefConnectorNamespace(ctx, req, connectorId);
-        await executeScheduleDelete(ctx, res, namespace, `Schedule not found for connector: ${connectorId}`);
+        await executeScheduleDelete(ctx, req, res, namespace, `Schedule not found for connector: ${connectorId}`);
       } catch (err) {
         ctx.handleError(res, err);
       }
@@ -1420,7 +1452,7 @@ export function mountRefConnectionScheduleDelete(app: AppLike, ctx: MountRefConn
       try {
         const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
         const namespace = await resolveRefConnectionNamespace(ctx, req, connectorInstanceId);
-        await executeScheduleDelete(ctx, res, namespace, `Schedule not found for connection: ${connectorInstanceId}`);
+        await executeScheduleDelete(ctx, req, res, namespace, `Schedule not found for connection: ${connectorInstanceId}`);
       } catch (err) {
         ctx.handleError(res, err);
       }
@@ -1476,9 +1508,10 @@ async function emitConnectionControlAudit(
       | "owner_agent.connection.revoke"
       | "owner_agent.connection.delete"
       | "owner_agent.connection.reactivate"
-      | "owner_agent.connection.browser_profile_purge";
+      | "owner_agent.connection.browser_profile_purge"
+      | "owner_agent.connection.schedule";
     force?: boolean;
-    operation: "run_now" | "revoke" | "delete" | "reactivate" | "purge_browser_profile";
+    operation: "run_now" | "revoke" | "delete" | "reactivate" | "purge_browser_profile" | ScheduleChange;
     outcome: "succeeded" | "failed";
     ownerSubjectId?: string | null;
     profilePurge?: BrowserProfilePurgeResult | null;
@@ -1507,7 +1540,12 @@ async function emitConnectionControlAudit(
         : {}),
       ...(args.tombstoneCleared ? { tombstone_cleared: true } : {}),
       ...(args.profilePurge ? { profile_purge: args.profilePurge } : {}),
-      target_resource: args.operation === "run_now" ? "connection_run" : "connection",
+      target_resource:
+        args.operation === "run_now"
+          ? "connection_run"
+          : args.eventType === "owner_agent.connection.schedule"
+            ? "connection_schedule"
+            : "connection",
       ...(args.deletionSummary
         ? {
             deletion_summary: {

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { sourceOwnName } from "./source-header-lines.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
@@ -617,6 +618,25 @@ test("device sources name the computer separately and say whether this is a firs
     assert.ok(rows.includes(`Remove ${document.querySelector("h1")?.textContent}`));
     assert.ok(!rows.some(label => label?.startsWith("Remove This computer")));
   }
+});
+
+test("a page of one of two unnamed accounts says when it was added, as the list does", async () => {
+  const base = buildRecoveryDemoModel(23, false);
+  const source = { ...base.source, connection_account_identity: null, connection_added_at: "2026-11-12T12:00:00Z", display_name: null, source_kind: "account" as const };
+  const under = async (extra: Partial<typeof base.source>) => {
+    const { document } = await renderModelPage({ ...base, source: { ...source, ...extra } as typeof base.source });
+    return document.querySelector(".rr-g-page__source-account")?.textContent ?? null;
+  };
+  assert.match((await under({ connection_has_sibling: true })) ?? "", /^added\sNov\s12$/u);
+  assert.equal(await under({ connection_has_sibling: false }), null);
+});
+
+test("the remove form and the server's check use one name for a computer's source", () => {
+  for (const saved of ["this-computer", "this-computer Claude Code", "This computer Claude Code"]) {
+    assert.equal(sourceOwnName({ connector_id: "claude-code", display_name: saved, source_kind: "local_device" }, "Claude Code"), "This computer");
+  }
+  assert.equal(sourceOwnName({ connector_id: "claude-code", display_name: "Office laptop", source_kind: "local_device" }, "Claude Code"), "Office laptop");
+  assert.equal(sourceOwnName({ connector_id: "steam", display_name: "Weekend", source_kind: "account" }, "Steam"), "Weekend");
 });
 
 test("file verification keeps the pending code and Stop for a sync already running", async () => {

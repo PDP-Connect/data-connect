@@ -7,7 +7,7 @@ export type HeldSignInOutcome =
   | { kind: "connected" }
   | { kind: "failed"; message: string }
   | { kind: "nothing_waiting" }
-  /** The sign-in is kept and can still finish, so the page says so and stays as it is. */
+  /** The provider's answer still waits and can finish, so the page says so and stays as it is. */
   | { kind: "waiting"; message: string };
 
 /**
