@@ -164,7 +164,7 @@ for (const kind of ["grant", "package"] as const) {
   for (const removal of ["endAppAccess", "cascade"] as const) {
     test(`Postgres ${kind} ${removal}: removal waits for a rotation that has published its successor, then ends it`, {
       skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
-    }, async () => {
+    }, async (t) => {
       assert.ok(POSTGRES_URL);
       await withTemporaryPostgresDatabase(
         {
@@ -245,18 +245,28 @@ for (const kind of ["grant", "package"] as const) {
               observedRemoval = true;
 
               release();
-              const rotated = await rotating;
+              // The rotation looks at its grant once more before it answers. If the removal has ended the grant by then,
+              // the answer is a refusal and nobody gets the successor. Any other failure is a fault.
+              const rotated = await rotating.catch(async (error: unknown) => {
+                assert.equal(kind, "grant");
+                assert.equal((error as { code?: string }).code, "invalid_grant");
+                const grant = await postgresQuery<{ status: string }>("SELECT status FROM grants WHERE grant_id = $1", [id]);
+                assert.notEqual(grant.rows[0]?.status, "active", "a rotation was refused though its grant had not ended");
+                t.diagnostic("the removal ended the grant before the rotation answered; no second rotation ran");
+                return null;
+              });
               // The successor is committed. Rotating it now must wait for the removal, not hold it against the removal.
-              const rotatingSuccessor = exchangeOAuthRefreshToken({
-                clientId: OAUTH_CLIENT_ID,
-                refreshToken: rotated.refresh_token,
-              });
-              void rotatingSuccessor.catch(() => undefined);
+              const rotatingSuccessor = rotated
+                ? exchangeOAuthRefreshToken({ clientId: OAUTH_CLIENT_ID, refreshToken: rotated.refresh_token })
+                : null;
+              void rotatingSuccessor?.catch(() => undefined);
               await removing;
-              await assert.rejects(rotatingSuccessor, (error: unknown) => {
-                assert.notEqual((error as { code?: string }).code, "40P01", "a deadlock ended it");
-                return true;
-              });
+              if (rotatingSuccessor) {
+                await assert.rejects(rotatingSuccessor, (error: unknown) => {
+                  assert.notEqual((error as { code?: string }).code, "40P01", "a deadlock ended it");
+                  return true;
+                });
+              }
 
               const column = kind === "grant" ? "grant_id" : "package_id";
               const active = await postgresQuery<{ n: number }>(
