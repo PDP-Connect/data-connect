@@ -321,7 +321,7 @@ function recordListCursorContext(
   const { filter, ...query } = params;
   delete query.cursor;
   delete query.changes_since;
-  for (const key of ["limit", "count", "window", "subject_id", "connector_id", "connection_id", "connector_instance_id"]) {
+  for (const key of ["limit", "count", "window", "connector_id", "connection_id", "connector_instance_id"]) {
     delete query[key];
   }
   const fields = normalizeProjectionFields(query.fields);
