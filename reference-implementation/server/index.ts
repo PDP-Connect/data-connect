@@ -691,7 +691,7 @@ import {
   runLexicalSearch,
 } from "./search.ts";
 import { runHybridSearch } from "./search-hybrid.ts";
-import { triggerSearchIndexDirtySelfHeal } from "./search-index-reconcile.ts";
+import { neverRanThisScopesWork, triggerSearchIndexDirtySelfHeal } from "./search-index-reconcile.ts";
 import {
   computeIndexState as computeSemanticIndexState,
   computeSearchIndexHealth,
@@ -1636,16 +1636,16 @@ async function runRetrievalStartupBackfill({
   // that outlasts a fixed number of attempts still ends in a ticket. No new
   // durable state: if the process stops first, the next startup repeats the
   // backfill.
-  const queueWriteFailed: ConnectorManifest[] = [];
-  const queueRetry = async (manifest: ConnectorManifest, err: unknown) => {
+  const queueWriteFailed: { manifest: ConnectorManifest; needsFullCheck: boolean }[] = [];
+  const queueRetry = async (manifest: ConnectorManifest, err: unknown, needsFullCheck: boolean) => {
     try {
-      await queueStartupSearchIndexRetry(manifest as never, generation);
+      await queueStartupSearchIndexRetry(manifest as never, generation, needsFullCheck);
     } catch (queueError) {
       logger.warn(
         { connectorId: manifest.connector_id, err, queueError },
         "retrieval startup backfill retry queue write failed"
       );
-      queueWriteFailed.push(manifest);
+      queueWriteFailed.push({ manifest, needsFullCheck });
     }
   };
 
@@ -1682,7 +1682,7 @@ async function runRetrievalStartupBackfill({
         // With no backend configured at all nothing is queued, or every boot would
         // dirty every semantic connector.
         logger.warn({ connectorId }, "retrieval startup backfill skipped semantic pass: backend unavailable");
-        await queueRetry(manifest, new Error("semantic backend unavailable at startup"));
+        await queueRetry(manifest, new Error("semantic backend unavailable at startup"), false);
         continue;
       }
       logger.info({ connectorId }, "retrieval startup backfill connector completed");
@@ -1694,7 +1694,7 @@ async function runRetrievalStartupBackfill({
         return;
       }
       logger.warn({ connectorId, err }, "retrieval startup backfill failed for connector");
-      await queueRetry(manifest, err);
+      await queueRetry(manifest, err, !neverRanThisScopesWork(err));
     }
   }
 
@@ -1705,11 +1705,11 @@ async function runRetrievalStartupBackfill({
       logger.info({ reason: "shutdown" }, "retrieval startup ticket retry aborted");
       return;
     }
-    const stillFailing: ConnectorManifest[] = [];
-    for (const manifest of pending) {
+    const stillFailing: typeof queueWriteFailed = [];
+    for (const { manifest, needsFullCheck } of pending) {
       try {
         // biome-ignore lint/performance/noAwaitInLoops: Never hold more than one instance deletion fence.
-        await queueStartupSearchIndexRetry(manifest as never, generation);
+        await queueStartupSearchIndexRetry(manifest as never, generation, needsFullCheck);
       } catch (queueError) {
         if (signal?.aborted) {
           return;
@@ -1718,7 +1718,7 @@ async function runRetrievalStartupBackfill({
           { attempt: attempt + 1, connectorId: manifest.connector_id, queueError },
           "retrieval startup backfill ticket write failed again; retrying"
         );
-        stillFailing.push(manifest);
+        stillFailing.push({ manifest, needsFullCheck });
       }
     }
     pending = stillFailing;

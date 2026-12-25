@@ -591,12 +591,12 @@ async function startOverRetainedRecord({
   };
 }
 
-function failingEmbeddingBackend() {
+function failingEmbeddingBackend(code: string = "transformer_deadline") {
   const stub = makeStubBackend();
   return {
     ...stub,
     embedDocument: async () => {
-      throw new LocalTransformerExecutorError("transformer_deadline");
+      throw new LocalTransformerExecutorError(code);
     },
   };
 }
@@ -639,11 +639,27 @@ test("a semantic backend that is configured but unavailable at startup queues a 
   const run = await startOverRetainedRecord({ backend: { ...makeStubBackend(), available: () => false } });
   try {
     await run.server.startupBackfillDone;
-    assert.equal((await retainedTickets()).length, 1);
+    const tickets = await retainedTickets();
+    assert.deepEqual(tickets.map((ticket) => ticket.needsFullCheck), [false], "the saved position stays");
   } finally {
     await run.finish();
   }
 });
+
+for (const [what, code, needsFullCheck] of [
+  ["did not get its turn keeps the saved position", "transformer_work_busy", false],
+  ["failed asks for a full check", "transformer_deadline", true],
+] as const) {
+  test(`a start whose search work ${what}`, async () => {
+    const run = await startOverRetainedRecord({ backend: failingEmbeddingBackend(code) });
+    try {
+      await run.server.startupBackfillDone;
+      assert.deepEqual((await retainedTickets()).map((ticket) => ticket.needsFullCheck), [needsFullCheck]);
+    } finally {
+      await run.finish();
+    }
+  });
+}
 
 test("no ticket is queued when no semantic backend is configured or the connector declares no semantic fields", async () => {
   const unconfigured = await startOverRetainedRecord({ backend: undefined, semanticRetrievalSupported: false });

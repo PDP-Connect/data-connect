@@ -374,7 +374,8 @@ export async function reconcileConnectorSearchIndexScopes(
   return results;
 }
 
-function neverRanThisScopesWork(err: unknown): boolean {
+/** The work did not get its turn: the error says nothing about the index, so its saved position still holds. */
+export function neverRanThisScopesWork(err: unknown): boolean {
   return (
     err instanceof ConnectorInstanceAdmissionError ||
     err instanceof ConnectorInstanceStalledError ||

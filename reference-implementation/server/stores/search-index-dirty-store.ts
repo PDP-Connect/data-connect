@@ -476,10 +476,13 @@ export async function markStartupSearchIndexFailure({
   connectorId,
   connectorInstanceId,
   generation,
+  needsFullCheck = true,
 }: {
   connectorId: string;
   connectorInstanceId: string;
   generation: number;
+  /** False when the start did not get its turn: that says nothing about the index, so its saved position stays. */
+  needsFullCheck?: boolean;
 }): Promise<void> {
   await withConnectorInstanceControlPlaneWrite(connectorInstanceId, async () => {
     assertCurrentStorageGeneration(generation);
@@ -533,7 +536,7 @@ export async function markStartupSearchIndexFailure({
             // biome-ignore lint/performance/noAwaitInLoops: One connection's stream batch shares its deletion fence and transaction.
             await client.query(
               `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check, marks_since_full_check)
-             SELECT $1, $2, $3, 1, $4, 1, 0, 1, 0
+             SELECT $1, $2, $3, 1, $4, 1, 0, $5::integer, 1 - $5::integer
              WHERE NOT EXISTS (SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 AND connector_id <> $2)
                AND NOT EXISTS (SELECT 1 FROM connector_instance_tombstones WHERE connector_instance_id = $1)
              ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
@@ -541,9 +544,12 @@ export async function markStartupSearchIndexFailure({
                marked_at = CASE WHEN search_index_dirty.dirty <> 0 THEN search_index_dirty.marked_at ELSE excluded.marked_at END,
                attempts = CASE WHEN search_index_dirty.dirty <> 0 OR search_index_dirty.operator_parked <> 0 THEN search_index_dirty.attempts ELSE 0 END,
                next_attempt_at = CASE WHEN search_index_dirty.dirty <> 0 OR search_index_dirty.operator_parked <> 0 THEN search_index_dirty.next_attempt_at ELSE NULL END,
-               dirty = 1, needs_full_check = 1, marks_since_full_check = 0,
+               dirty = 1,
+               needs_full_check = GREATEST(search_index_dirty.needs_full_check, excluded.needs_full_check),
+               marks_since_full_check = CASE WHEN excluded.needs_full_check <> 0
+                 THEN 0 ELSE search_index_dirty.marks_since_full_check + 1 END,
                revision = search_index_dirty.revision + 1`,
-              [connectorInstanceId, connectorId, stream, now]
+              [connectorInstanceId, connectorId, stream, now, Number(needsFullCheck)]
             );
           }
           assertCurrentStorageGeneration(generation);
@@ -565,6 +571,8 @@ export async function markStartupSearchIndexFailure({
           connectorId,
           stream,
           now,
+          Number(needsFullCheck),
+          Number(needsFullCheck),
           connectorInstanceId,
           connectorId,
           connectorInstanceId,

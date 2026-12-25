@@ -3,8 +3,9 @@
 
 /**
  * Generated orders of what happens to a source while its index by meaning is
- * made: saves, changes, deletes, resets, new descriptions, full checks, another
- * model, stops and passes, also in the middle of a pass. The rules that each walk checks:
+ * made: saves, changes, deletes, resets, new descriptions (also without fields
+ * or without the stream), full checks, another model, stops and passes, also in
+ * the middle of a pass or of a cleanup. The rules that each walk checks:
  *
  * - The entries are the ones that the records and the declared fields ask for,
  *   or the source is queued.
@@ -40,7 +41,9 @@ process.env.PDPP_INGEST_BACKGROUND_QUIET_MS = "1";
 
 export const STREAM = "large";
 const KEYS = ["a", "b", "c", "d", "e"];
-const FIELD_SETS = [["subject"], ["prose"], ["prose", "subject"]];
+/** What a description says of the stream: its fields for search by meaning, none, or no such stream (null). */
+type Described = readonly string[] | null;
+const DESCRIPTIONS: readonly Described[] = [["subject"], ["prose"], ["prose", "subject"], [], null];
 const TEXTS = ["", "one", "two", "three"];
 
 export interface PositionEntry {
@@ -65,8 +68,20 @@ export async function queuedScope(connectorInstanceId: string): Promise<DirtySea
   return find();
 }
 
-export function positionManifest(connector: string, semanticFields: readonly string[]) {
+export function positionManifest(connector: string, semanticFields: Described) {
   const source = `https://sources.example/${connector}`;
+  const stream = (name: string, fields: readonly string[]) => ({
+    name,
+    primary_key: ["id"],
+    ...(fields.length > 0 ? { query: { search: { semantic_fields: [...fields] } } } : {}),
+    schema: {
+      properties: { id: { type: "string" }, prose: { type: "string" }, subject: { type: "string" } },
+      required: ["id"],
+      type: "object",
+    },
+    selection: { fields: true, resources: true },
+    semantics: "mutable_state",
+  });
   return withFixtureSourceDeclaration(
     {
       capabilities: { human_interaction: [] },
@@ -74,20 +89,7 @@ export function positionManifest(connector: string, semanticFields: readonly str
       display_name: connector,
       manifest_uri: source,
       protocol_version: "0.1.0",
-      streams: [
-        {
-          name: STREAM,
-          primary_key: ["id"],
-          query: { search: { semantic_fields: [...semanticFields] } },
-          schema: {
-            properties: { id: { type: "string" }, prose: { type: "string" }, subject: { type: "string" } },
-            required: ["id"],
-            type: "object",
-          },
-          selection: { fields: true, resources: true },
-          semantics: "mutable_state",
-        },
-      ],
+      streams: [stream("other", []), ...(semanticFields ? [stream(STREAM, semanticFields)] : [])],
       version: "0.1.0",
     },
     { sourceId: source }
@@ -132,7 +134,7 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
       model: () => name,
     });
   };
-  let declared: readonly string[] = random.pick(FIELD_SETS);
+  let described: Described = random.pick(DESCRIPTIONS);
   let model = "model 0";
   let models = 0;
   /** What happens while the model makes an entry. */
@@ -166,10 +168,10 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
     assert.equal(outcome.accepted, true);
   };
   const publish = async () => {
-    declared = random.pick(FIELD_SETS);
-    steps.push(`describe ${declared}`);
+    described = random.pick(DESCRIPTIONS);
+    steps.push(`describe ${JSON.stringify(described)}`);
     reasonsToReadAll += 1;
-    await registerConnector(positionManifest(connector, declared), { backfillRetrievalIndexes: false });
+    await registerConnector(positionManifest(connector, described), { backfillRetrievalIndexes: false });
     await store.mark(key, true);
   };
   const askFullCheck = async () => {
@@ -199,6 +201,7 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
       .sort((left, right) => (JSON.stringify(left) < JSON.stringify(right) ? -1 : 1));
 
   const checkEntries = async () => {
+    const declared = described ?? [];
     const missing = new Set<string>();
     for (const [recordKey, data] of records) {
       for (const field of declared) if (data[field]) missing.add(JSON.stringify([field, recordKey]));
@@ -215,7 +218,7 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
       identityOfText.set(text, identity);
       // An older field keeps its entry while the record holds none of the declared fields.
       assert.ok(
-        declared.includes(field) || !declared.some((name) => Object.hasOwn(data, name)),
+        declared.includes(field) || (declared.length > 0 && !declared.some((name) => Object.hasOwn(data, name))),
         `${field} of ${recordKey} is not declared any more`
       );
       missing.delete(JSON.stringify([field, recordKey]));
@@ -223,8 +226,11 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
     assert.deepEqual([...missing], [], "entries that are missing");
   };
 
-  /** One pass, from the queue or from a start of the server; in it, one stop or one change at a random place. */
-  const pass = async (disturb: boolean) => {
+  /**
+   * One pass, from the queue or from a start of the server; in it, one stop or
+   * one change at a random place. Returns whether it came to its end.
+   */
+  const pass = async (disturb: boolean): Promise<boolean> => {
     passes += 1;
     let at = disturb ? random.below(9) : -1;
     const stop = random.chance(0.5);
@@ -252,37 +258,45 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
       if (scope && random.chance(0.8)) {
         const { outcome } = await reconcileSearchIndexDirtyScope(scope);
         steps.push(`pass: ${outcome}`);
-        return;
+        return outcome === "converged";
       }
-      const manifest = { ...positionManifest(connector, declared), storage_binding: { connector_instance_id: instance } };
-      await semanticIndexBackfillForManifest({ manifest, orphanStreamCleanup: false });
+      const manifest = { ...positionManifest(connector, described), storage_binding: { connector_instance_id: instance } };
+      await semanticIndexBackfillForManifest({ manifest });
       steps.push("start of the server");
+      return true;
     } catch (error) {
       steps.push(`start of the server: ${(error as Error).message}`);
       // A change in the middle may end a pass; nothing else may.
       if (!(stopped || disturb)) throw error;
+      return false;
     } finally {
       whileEmbedding = () => undefined;
       __setSemanticRepairPhaseHookForTest(null);
     }
   };
 
-  /** An update brings another model or description. Nothing marks the source for it: the start has to see it. */
+  /**
+   * An update brings another model or description. Nothing marks the source for
+   * it: the start has to see it. A start that stopped is followed by another
+   * one, of the same version, of a next one or of the one before.
+   */
   const startAfterUpdate = async () => {
-    reasonsToReadAll += 1;
-    if (random.chance(0.5)) {
-      models += 1;
-      model = `model ${models}`;
-      steps.push(`update to ${model}`);
-      for (const identity of identityOfText.values()) identitiesOfOlderModels.add(identity);
-      identityOfText.clear();
-      startModel();
-    } else {
-      declared = random.pick(FIELD_SETS);
-      steps.push(`update that describes ${declared}`);
-      await registerConnector(positionManifest(connector, declared), { backfillRetrievalIndexes: false });
-    }
-    await pass(false);
+    do {
+      reasonsToReadAll += 1;
+      if (random.chance(0.3)) {
+        models += 1;
+        model = `model ${models}`;
+        steps.push(`update to ${model}`);
+        for (const identity of identityOfText.values()) identitiesOfOlderModels.add(identity);
+        identityOfText.clear();
+        startModel();
+      } else {
+        described = random.pick(DESCRIPTIONS);
+        steps.push(`update that describes ${JSON.stringify(described)}`);
+        await registerConnector(positionManifest(connector, described), { backfillRetrievalIndexes: false });
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: one start follows the other.
+    } while (!((await pass(random.chance(0.6))) || (await queued())));
   };
 
   const settle = async () => {
@@ -307,10 +321,10 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
     startModel();
     // One or a few records to a page, so that every walk has many pages.
     __setSemanticRepairPageSizeForTest(1 + random.below(4));
-    await registerConnector(positionManifest(connector, declared), { backfillRetrievalIndexes: false });
+    await registerConnector(positionManifest(connector, described), { backfillRetrievalIndexes: false });
     const length = 8 + random.below(12);
     for (let step = 0; step < length; step += 1) {
-      if (random.chance(0.06)) await startAfterUpdate();
+      if (random.chance(0.12)) await startAfterUpdate();
       else if (random.chance(0.45)) await pass(random.chance(0.75));
       else await change();
       await drainConnectorInstanceIndexWorkForTests();

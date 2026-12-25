@@ -19,6 +19,7 @@ import {
   configureSemanticBackend,
   makeStubBackend,
   resetVectorIndexForTests,
+  semanticIndexBackfillForManifest,
 } from "../server/search-semantic.ts";
 import { markSearchIndexDirtySqlite } from "../server/stores/search-index-dirty-store.ts";
 import {
@@ -150,6 +151,41 @@ for (const [step, stopAt, pagesLeft] of [
       assert.equal(finishedFields(), '["prose","subject"]');
       assert.equal((await store.entries(INSTANCE)).length, 12);
       assert.equal(await queuedScope(INSTANCE), undefined);
+    });
+  });
+}
+
+for (const [without, described] of [
+  ["fields to search", []],
+  ["the stream", null],
+] as const) {
+  test(`a description without ${without} that comes and goes while the server stops loses no entry`, options, async () => {
+    await withSource(async (restart) => {
+      // A start stores the description that ships with it and then looks at the index. Nothing marks the source.
+      const startWith = async (fields: readonly string[] | null) => {
+        const manifest = positionManifest(CONNECTOR, fields);
+        await registerConnector(manifest, { backfillRetrievalIndexes: false });
+        await semanticIndexBackfillForManifest({
+          manifest: { ...manifest, storage_binding: { connector_instance_id: INSTANCE } },
+        });
+      };
+      assert.equal(await repair(), "converged");
+      let pages = 0;
+      __setSemanticRepairPhaseHookForTest((phase, at) => {
+        if (at.stream !== STREAM) return;
+        if (phase === "before-prune-page") pages += 1;
+        if (pages === 2) throw new Error("the server stopped");
+      });
+      await assert.rejects(startWith(described), /the server stopped/);
+      assert.equal((await store.entries(INSTANCE)).length, 6, "the cleanup was halfway");
+      restart();
+      await startWith(["prose", "subject"]);
+      assert.equal((await store.entries(INSTANCE)).length, 12);
+      assert.equal(await queuedScope(INSTANCE), undefined);
+
+      await startWith(described);
+      assert.equal((await store.entries(INSTANCE)).length, 0);
+      assert.equal(finishedFields(), undefined, "a cleanup that ended leaves no mark");
     });
   });
 }
