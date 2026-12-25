@@ -19,10 +19,13 @@ test("the console review, console picker and server pages use the shared approva
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
   // The two programs that draw an approval: the server's own page and the console's ConsentScreen.
   // The console review (/apps/approvals/<id>) draws a single request through ConsentScreen.
-  const renderers = [
-    "../server/routes/as-consent-ui-helpers.ts",
-    "../../apps/console/src/components/consent-screen/consent-screen-client.tsx",
-  ];
+  // ConsentScreen is three files: the review, the picker and what both draw.
+  const server_ = "../server/routes/as-consent-ui-helpers.ts";
+  const screen = ["consent-screen-client.tsx", "consent-picker.tsx", "consent-screen-parts.tsx"]
+    .map(file => `../../apps/console/src/components/consent-screen/${file}`);
+  const renderers = [server_, ...screen];
+  /** The names a file takes from the shared package, whichever import block holds them. */
+  const sharedNames = (source: string) => [...source.matchAll(/import \{([^}]*)\} from "(?:@pdpp\/display|[^"]*vendor\/display\/src\/identity\/approval-words\.ts)";/g)].map(match => match[1]).join(",");
   const review = "../../apps/console/src/app/(console)/apps/approvals/[approvalId]/approval-review.tsx";
   assert.match(read(review), /<ConsentScreen\b/, "the console review draws the shared consent screen");
   const sharedImports = [
@@ -50,11 +53,9 @@ test("the console review, console picker and server pages use the shared approva
     shared.unverifiedAppWarning,
     "may keep what it has already read.",
   ];
-  for (const renderer of renderers) {
-    const source = read(renderer);
-    const imports = source.split('} from "@pdpp/display";')[0]?.split("import {").at(-1) ?? "";
+  for (const [renderer, imports] of [["the server page", sharedNames(read(server_))], ["ConsentScreen", screen.map(file => sharedNames(read(file))).join(",")]] as const) {
     for (const name of sharedImports) {
-      assert.ok(imports.includes(name), `${renderer} imports ${name}`);
+      assert.match(imports, new RegExp(`\\b${name}\\b`), `${renderer} imports ${name}`);
     }
   }
   for (const renderer of [...renderers, review]) {
@@ -68,21 +69,21 @@ test("the console review, console picker and server pages use the shared approva
   // The purpose shares its formatter. The server names accounts against the full inventory.
   const reviewModel = read("../../apps/console/src/app/(console)/apps/approvals/[approvalId]/review-consent-model.ts");
   for (const [renderer, source, names] of [
-    [renderers[0]!, read(renderers[0]!), ["approvalPurpose", "connectionPresentationNames"]],
-    [renderers[1]!, read(renderers[1]!), ["approvalPurpose"]],
+    [server_, read(server_), ["approvalPurpose", "connectionPresentationNames"]],
+    ["ConsentScreen", screen.map(read).join("\n"), ["approvalPurpose"]],
     ["review-consent-model.ts", reviewModel, []],
   ] as const) {
-    const imports = source.split('} from "@pdpp/display";')[0] ?? "";
+    const imports = sharedNames(source);
     for (const name of names) assert.match(imports, new RegExp(`\\b${name}\\b`), `${renderer} imports ${name}`);
     for (const typed of ["says this is for:", " says: “", "says it wants your data", "It says it will:", "Account ending in"]) {
       assert.ok(!source.includes(typed), `${renderer} has no copy of "${typed}"`);
     }
   }
-  assert.match(read(renderers[0]!), /\blabelsForConnectionBindings\(/, "the server assigns labels against the connection inventory");
+  assert.match(read(server_), /\blabelsForConnectionBindings\(/, "the server assigns labels against the connection inventory");
   assert.doesNotMatch(reviewModel, /\b(?:connectionAccountLabels|connectionPresentationNames)\b/, "the console uses the labels supplied by the server");
   assert.equal(shared.approvalPurpose("Scene Assistant", "Plan meals."), "Scene Assistant says: “Plan meals.”");
   // Only the server page asks for this tick, so only it carries the sentence; any copy of it would drift.
-  const server = read(renderers[0]!);
+  const server = read(server_);
   assert.match(server.split('} from "@pdpp/display";')[0] ?? "", /\bapprovalConfirmation\b/, "the server page imports the confirmation sentence");
   assert.ok(server.includes("${approvalConfirmation}"), "the server page draws the shared confirmation sentence");
   assert.ok(!server.includes(shared.approvalConfirmation), "the server page has no copy of the confirmation sentence");

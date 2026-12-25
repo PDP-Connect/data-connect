@@ -14,7 +14,7 @@
 //   node scripts/compare-example-to-app.mjs --out <file.json>     also write every value read from both pages
 //
 // The same state on both pages: the example opens with its first type ticked, so the first type of the first source is ticked on the app's
-// page too (the source's box then shows the dash on both), and the confirm box is left unticked on both. Elements whose text differs
+// page too (the source's box then shows the dash on both). Elements whose text differs
 // (the practice person's own wording against the scene's) skip width and height; nothing else is skipped.
 //
 // Needs: the console and the workspace packages built (`pnpm --dir e2e run -s scenes doctor --build`), a Chromium (SCENE_CHROMIUM, else
@@ -57,31 +57,24 @@ const PROBES = () => {
   out["html"].attrs = { class: document.documentElement.className.replace(/__variable_\w+/g, "font-var").trim(), dataTheme: document.documentElement.dataset.theme, style: document.documentElement.getAttribute("style"), dataDensity: document.documentElement.dataset.density };
   add("header", q('[class*="railFooter"]'));
   add("h1", q("h1"));
-  for (const t of ["Who is asking", "For how long", "After you allow", "What it can read"]) add("h2:" + t, byText("h2", t));
-  add("cb:source", q('[class*="sourceLabel"] input[type=checkbox]'));
-  add("cb:type1", q('[class*="streamRow"] input[type=checkbox]'));
-  const rows = [...document.querySelectorAll('[class*="streamRow"]')];
+  for (const t of ["After you allow", "What it can read"]) add("h2:" + t, byText("h2", t));
+  add("cb:source", q('[data-approval-source-label] input[type=checkbox]'));
+  add("cb:type1", q('[data-approval-type] input[type=checkbox]'));
+  const rows = [...document.querySelectorAll('[data-approval-type]')];
   add("cb:type2", rows[1] && rows[1].querySelector("input[type=checkbox]"));
-  add("cb:confirm", q('[class*="confirmTick"] input[type=checkbox]'));
-  add("label:source", q('[class*="sourceLabel"]'));
-  add("label:confirm", q('[class*="confirmTick"]'));
-  const confirm = q('[class*="confirmTick"]');
-  add("line:aboveConfirm", confirm && confirm.previousElementSibling);
-  add("row:sourceHead", q('[class*="sourceHead"]'));
+  add("label:source", q('[data-approval-source-label]'));
+  add("row:sourceHead", q('[data-approval-source-head]'));
   add("row:type1", rows[0]);
   if (rows[0]) { const kids = [...rows[0].querySelectorAll("*")].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())); kids.slice(0, 4).forEach((e, i) => add("type1:text" + i, e)); }
-  add("btn:More", [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "More"));
-  add("btn:expand", q('[class*="expandB"]'));
+  add("btn:expand", q('[data-approval-disclosure]'));
+  add("btn:Limit", byText("button", "Limit"));
   add("btn:Allow", byText("button", "Allow"));
   add("btn:Don’t allow", byText("button", "Don’t allow"));
-  add("btn:Select all", byText("button", "Select all"));
-  add("btn:Clear", byText("button", "Clear"));
-  for (const t of ["24 hours", "90 days", "1 year", "Until I remove it", "Pick a date"]) add("chip:" + t, byText("button", t));
-  add("btn:What happens", byText("button", "What happens to data it has read"));
+  add("line:sentence", q('[data-approval-summary]'));
+  add("list:length", q('[data-approval-duration] > span'));
+  add("btn:More about your data", byText("button", "More about your data"));
   add("link:Technical details", [...document.querySelectorAll("a, button")].find((e) => e.textContent.trim() === "Technical details"));
-  let bar = confirm; while (bar && !bar.contains(byText("button", "Allow"))) bar = bar.parentElement;
-  add("bar", bar);
-  add("foot", q("footer"));
+  add("bar", q('[data-picker-foot]'));
   return out;
 };
 
@@ -162,12 +155,12 @@ async function readBoth(browser, scene, site) {
     const opts = { viewport: SIZE, deviceScaleFactor: 1, colorScheme: scheme, ...(pointer === "touch" ? { hasTouch: true, isMobile: true } : {}) };
     const ctx = await browser.newContext(opts);
     const app = await appPage(ctx, scene);
-    await app.waitForSelector('[class*="expandB"]');
+    await app.waitForSelector('[data-hydrated="true"] [data-approval-disclosure]');
     await app.waitForTimeout(800);
-    const expand = app.locator('[class*="expandB"]').first();
-    if ((await expand.getAttribute("aria-label")).startsWith("Show")) await expand.click();
+    const expand = app.locator('[data-approval-disclosure]').first();
+    if ((await expand.getAttribute("aria-expanded")) !== "true") await expand.click();
     // The example opens with its first type ticked: tick the first type of the first source here. The confirm box stays unticked.
-    await app.locator('[class*="streamRow"] input[type=checkbox]').first().check();
+    await app.locator('[data-approval-type] input[type=checkbox]').first().check();
     await app.mouse.move(1, 1); await app.evaluate(() => document.activeElement && document.activeElement.blur());
     await app.waitForTimeout(500);
     const A = await app.evaluate(PROBES);
@@ -204,13 +197,12 @@ function diff(res) {
   return { compared, diffs };
 }
 
-// The two pages must start in the state this comparison means: the first type ticked (so the source shows the dash) and the confirm box not ticked.
+// The two pages must start in the state this comparison means: the first type ticked (so the source shows the dash).
 function stateProblems(res) {
   const problems = [];
   for (const [mode, { app, example }] of Object.entries(res)) for (const [name, page] of [["app", app], ["example", example]]) {
     if (page["cb:type1"]?.state?.checked !== true) problems.push(`${mode} ${name}: the first type is not ticked`);
     if (page["cb:source"]?.state?.indeterminate !== true) problems.push(`${mode} ${name}: the source's box does not show the dash`);
-    if (page["cb:confirm"]?.state?.checked !== false) problems.push(`${mode} ${name}: the confirm box is not unticked`);
   }
   return problems;
 }

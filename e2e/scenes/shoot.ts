@@ -695,6 +695,10 @@ async function capture(
                 await page.getByLabel(action.fill, { exact: true }).first().fill(action.text.replace(/\{password\}/g, stack.password), { timeout: 8_000 })
                 continue
               }
+              if ("select" in action) {
+                await page.getByRole("combobox", { name: action.select }).selectOption(action.value, { timeout: 8_000 })
+                continue
+              }
               if ("open" in action) {
                 await page.locator("details:not([open]) > summary", { hasText: action.open }).first().click({ timeout: 8_000 })
                 continue

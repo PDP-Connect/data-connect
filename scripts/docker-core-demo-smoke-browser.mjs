@@ -237,20 +237,17 @@ try {
     200,
     `OAuth request must reach owner consent; body=${(await page.locator("body").innerText()).slice(0, 500)}`
   );
-  await page.getByRole("heading", { name: "DataConnect Docker Core smoke wants to read Claude Code", exact: true })
+  await page.getByRole("heading", { name: "DataConnect Docker Core smoke wants to read your data", exact: true })
     .waitFor({ state: "visible" });
   // A toggle before hydration flips only the DOM checkbox; React then keeps
   // that DOM value without an onChange, so the selection stays empty and
   // Allow stays disabled. The consent screen sets data-hydrated from
   // an effect, which runs only after its handlers are live.
   await page.locator('[data-hydrated="true"]').waitFor({ state: "attached" });
-  const shareClaudeCode = page.getByRole("checkbox", { name: "Claude Code", exact: true });
+  // A row's box is named by its service, its account and how many types it holds.
+  const shareClaudeCode = page.getByRole("checkbox", { name: /^Claude Code, / });
   const allowAccess = page.getByRole("button", { name: "Allow", exact: true });
-  const confirmShare = page.getByRole("checkbox", { name: "This is what I want to share.", exact: true });
   await shareClaudeCode.check();
-  // Allow also waits for the person's own tick on "This is what I want to share." The tick is for the choice made
-  // when it was given, so a later change to the choice clears it and it is given again.
-  await confirmShare.check();
   // Allow enables only when React state holds the selection. If a
   // toggle still did not register, re-toggle from the observed checkbox state.
   for (let attempt = 1; ; attempt += 1) {
@@ -268,7 +265,6 @@ try {
         await shareClaudeCode.uncheck();
       }
       await shareClaudeCode.check();
-      await confirmShare.check();
     }
   }
   // acceptConsentChallenge is a Next.js server action posting to this same

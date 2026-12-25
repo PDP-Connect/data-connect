@@ -101,7 +101,7 @@ test("one-time access is single use with no end date, as on the scripted page", 
 });
 
 test("the reason shown for a returned form is fixed words chosen by code, never text from the request", () => {
-  assert.equal(pickProblemMessage("no-source"), "Tick at least one data source.");
+  assert.equal(pickProblemMessage("no-source"), "Choose at least one data source.");
   assert.equal(pickProblemMessage("unconfirmed"), approvalNeedsConfirmation);
   assert.equal(pickProblemMessage("refused"), approvalNotCompleted);
   assert.equal(pickProblemMessage("<script>alert(1)</script>"), null);

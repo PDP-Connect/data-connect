@@ -32,6 +32,20 @@ async function checkPicker(page: Page) {
   assert.deepEqual(findings.filter(finding => finding.rule === "cut-off" && finding.detail.includes("34 data sources")), [])
 }
 
+/** The app's own page: the length is one list in the foot, shown once something is chosen, with a border that can be seen. */
+async function checkConsolePicker(page: Page) {
+  const { controlBorders, findings } = await page.evaluate(pageChecks, {
+    phone: true,
+    inspectControlBorders: "[data-approval-duration] > [aria-hidden]",
+  })
+  assert.ok(controlBorders)
+  assert.equal(controlBorders.buttons.length, 1)
+  const [length] = controlBorders.buttons
+  assert.ok(length && length.width > 0, "the length must draw a border")
+  assert.ok(length.contrast >= controlBorders.minimumContrast, `the length's border contrast is ${length.contrast.toFixed(2)}:1`)
+  assert.deepEqual(findings.filter(finding => finding.rule === "cut-off" && finding.detail.includes("wants to read your data")), [])
+}
+
 async function checkHostedControls(page: Page) {
   await checkPicker(page)
   const find = page.locator("[data-approval-search]")
@@ -77,17 +91,19 @@ test("the large-account picker shows the whole title and visible duration border
         const seeded = await seedScene(scene, stack, owner)
         const page = await owner.newPage()
         await page.goto(stack.baseUrl + fillPath(scene.pages[0]!.path, seeded), { waitUntil: "networkidle" })
-        await expect(page.getByRole("heading", { name: /34 data sources/ })).toBeVisible()
-        await checkPicker(page)
+        await expect(page.getByRole("heading", { name: /wants to read your data$/ })).toBeVisible()
+        await expect(page.locator("[data-approval-chosen]")).toHaveText("0 of 34 chosen")
+        await page.locator('[data-approval-source] input[type="checkbox"]:enabled').first().check()
+        await expect(page.locator("[data-approval-chosen]")).toHaveText("1 of 34 chosen")
+        await checkConsolePicker(page)
 
-        const shortest = page.getByRole("button", { name: "24 hours", exact: true })
-        await shortest.click()
-        await expect(shortest).toHaveAttribute("aria-pressed", "true")
-        const duration = page.getByRole("region", { name: "For how long" })
-        const cutoff = duration.getByText(/^If you allow now, access ends /)
-        await expect(cutoff).toBeVisible()
-        await expect(cutoff).toHaveText(/^If you allow now, access ends [A-Z][a-z]{2}\u00a0\d{1,2},\u00a0\d{1,2}:\d{2}\u00a0(?:AM|PM)\.$/u)
-        await checkPicker(page)
+        const length = page.locator("[data-approval-duration] select")
+        const options = await length.locator("option").allTextContents()
+        assert.deepEqual(options.map(option => option.split(" · ")[0]), durationChoices)
+        await length.selectOption("once")
+        // Twenty-four hours ends at a time, so the foot shows the hour with the day.
+        await expect(page.locator("[data-approval-duration-drawn]")).toHaveText(/[A-Z][a-z]{2}\u00a0\d{1,2},\u00a0\d{1,2}:\d{2}\u00a0(?:AM|PM)/u)
+        await checkConsolePicker(page)
 
         // Use the same saved scene's authorize handoff, then ask the reference server to draw it.
         const authorize = await owner.request.get(stack.baseUrl + fillPath(scene.pages[0]!.path, seeded), { maxRedirects: 0 })

@@ -14,7 +14,7 @@ import { redirect } from "next/navigation";
 import { loadGrantConnectorManifests } from "@/app/(console)/apps/load-grant-connector-manifests.ts";
 import { getOwnerSessionCookieHeader } from "@/app/(console)/lib/owner-token.ts";
 import { verifyDashboardSession } from "@/app/(console)/lib/verify-session.ts";
-import { decisionFromFields, pickerSources, type PickProblem } from "@/components/consent-screen/consent-form-decision.ts";
+import { decisionFromFields, offeredModel, type PickProblem } from "@/components/consent-screen/consent-form-decision.ts";
 import { withConsentStreamPresentation } from "@/components/consent-screen/consent-stream-presentation.ts";
 import { acceptConsentChallenge, rejectConsentChallenge } from "./actions.ts";
 import { loadChallenge } from "./load-challenge.ts";
@@ -34,8 +34,7 @@ async function answerAllow(challenge: string, formData: FormData): Promise<Answe
   const [model, { manifests }] = await Promise.all([loadChallenge(challenge), loadGrantConnectorManifests()]);
   // Gone, answered or expired: the page says so, as it does for a scripted visit.
   if (!model) return { gone: true };
-  const presented = withConsentStreamPresentation(model, manifests);
-  const offered = { ...presented, sources: pickerSources(presented.sources) };
+  const offered = offeredModel(withConsentStreamPresentation(model, manifests));
   const read = decisionFromFields(offered, formData);
   if (!read.ok) return { back: read.problem };
   const result = await acceptConsentChallenge(challenge, model.client.id, read.decision);

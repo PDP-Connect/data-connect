@@ -32,13 +32,16 @@ const COMPONENT_DIR = fileURLToPath(new URL(".", import.meta.url));
 const APP_DIR = fileURLToPath(new URL("../../app/", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../../../../", import.meta.url));
 
-const CLIENT_SOURCE = readFileSync(join(COMPONENT_DIR, "consent-screen-client.tsx"), "utf8");
+// The screen is the review, the picker and what both draw: each guarantee holds across the three.
+const CLIENT_SOURCE = ["consent-screen-client.tsx", "consent-picker.tsx", "consent-screen-parts.tsx"]
+  .map(file => readFileSync(join(COMPONENT_DIR, file), "utf8")).join("\n");
 const CSS_SOURCE = readFileSync(join(COMPONENT_DIR, "consent-screen.module.css"), "utf8");
 const MODEL_SOURCE = readFileSync(join(COMPONENT_DIR, "consent-screen-model.ts"), "utf8");
 const PAGE_SOURCE = readFileSync(join(APP_DIR, "consent", "page.tsx"), "utf8");
 const ACTIONS_SOURCE = readFileSync(join(APP_DIR, "consent", "actions.ts"), "utf8");
 const LOAD_CHALLENGE_SOURCE = readFileSync(join(APP_DIR, "consent", "load-challenge.ts"), "utf8");
 const FORM_ACTIONS_SOURCE = readFileSync(join(APP_DIR, "consent", "form-actions.ts"), "utf8");
+const TECHNICAL_ROUTE_SOURCE = readFileSync(join(APP_DIR, "consent", "technical", "route.ts"), "utf8");
 const NOT_FOUND_SOURCE = readFileSync(join(APP_DIR, "consent", "not-found.tsx"), "utf8");
 const ERROR_SOURCE = readFileSync(join(APP_DIR, "consent", "error.tsx"), "utf8");
 const DEMO_SOURCE = readFileSync(join(COMPONENT_DIR, "consent-screen-demo.ts"), "utf8");
@@ -107,6 +110,12 @@ test("both server actions re-verify the owner session themselves", () => {
   assert.equal((FORM_ACTIONS_SOURCE.match(/await verifyDashboardSession\(/g) ?? []).length, 2, "both form actions must verify the session");
 });
 
+test("technical details read in place take the same session check as the page, and are never cached", () => {
+  assert.match(TECHNICAL_ROUTE_SOURCE, /await verifyDashboardSession\([\s\S]*await loadChallenge\(challenge\)/, "the session is checked before the request is read");
+  assert.match(TECHNICAL_ROUTE_SOURCE, /export const dynamic = "force-dynamic"/);
+  assert.match(TECHNICAL_ROUTE_SOURCE, /"cache-control": "no-store"/);
+});
+
 test("the consent page and its actions are server-only, never cached", () => {
   assert.match(PAGE_SOURCE, /export const dynamic = "force-dynamic"/, "a single-use challenge must not be cached");
   assert.match(PAGE_SOURCE, /robots:\s*\{[^}]*index:\s*false/, "a consent decision must never be indexed");
@@ -164,13 +173,16 @@ test("the digest covers the client identity the screen displayed", () => {
 
 test("the consent screen uses the real @pdpp/brand-react component modules", () => {
   assert.match(CLIENT_SOURCE, /from ["']@pdpp\/brand-react["']/);
-  for (const component of ["IcButton", "IcInput"]) {
+  for (const component of ["IcInput", "Monogram", "BrandMark"]) {
     assert.ok(new RegExp(`\\b${component}\\b`).test(CLIENT_SOURCE), `must use the real ${component}`);
   }
   // Consent brief: the decision page stays calm and keeps the purpose under a disclosure.
   // A saved review links to its technical page. The picker links to its own, and carries none of that text inline.
-  assert.match(CLIENT_SOURCE, /technical=\{review\?\.technicalHref \?\? technicalHref\}/);
-  assert.match(CLIENT_SOURCE, /technicalFold=\{review \? review\.technical : technicalHref \? undefined : <pre>/);
+  assert.match(CLIENT_SOURCE, /technical=\{review\.technicalHref\}/);
+  assert.match(CLIENT_SOURCE, /technicalFold=\{review\.technical\}/);
+  // The picker reads the text when it is opened; it draws it from its own model only where there is nowhere to read it.
+  assert.match(CLIENT_SOURCE, /!source \? <TechnicalRequest value=\{model\} \/>/);
+  assert.match(PAGE_SOURCE, /technicalSource=\{`\/consent\/technical\?challenge=/);
 });
 
 test("the consent screen draws no theme toggle of its own", () => {
@@ -232,7 +244,7 @@ test("a standalone approval page centres its task column; the in-console review 
     CSS_SOURCE,
     /\.page:not\(\[data-review\]\) \{\s*max-width: calc\(var\(--page-width-task\) \+ 2 \* var\(--page-margin, var\(--scale-16\)\)\);/,
   );
-  assert.match(CLIENT_SOURCE, /data-review=\{review\?\.technicalHref \? "" : undefined\}/);
+  assert.match(CLIENT_SOURCE, /data-review=\{review\.technicalHref \? "" : undefined\}/);
 });
 
 test("address proof adds the self-declared-name explanation without a badge", () => {

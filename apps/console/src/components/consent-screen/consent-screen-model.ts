@@ -164,7 +164,7 @@ export interface ConsentSelectedSource {
  */
 export interface ConsentDecision {
   readonly accessMode: string;
-  /** True only while the person's own tick on "This is what I want to share." is set. Nothing else makes it true. */
+  /** True only for the person's own act: their press on Allow on the permission page, or their tick on a saved review. */
   readonly confirmed: boolean;
   /** A grant-expiry option id (`90d` / `1y` / `never`), or an ISO date the owner picked. */
   readonly grantExpiry: string;

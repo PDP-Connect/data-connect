@@ -257,6 +257,8 @@ export interface ScenePage {
     | { readonly role: "button" | "checkbox" | "link" | "menuitem" | "radio" | "textbox"; readonly name: string; /** Match the whole name (the default for a button or menu item) or part of it. */ readonly exact?: boolean; /** Type this into the control instead of clicking it. */ readonly fill?: string }
     /** Type `text` into the field found by this label. */
     | { readonly fill: string; readonly text: string }
+    /** Choose the option with this value in the list found by this name. */
+    | { readonly select: string; readonly value: string }
     /** Open the closed fold (`<details>`) whose summary says this. */
     | { readonly open: string }
   )[]
@@ -274,12 +276,14 @@ export interface ScenePage {
   }
   /**
    * How the approval's facts and decision buttons are ordered. `review`: facts, then buttons in the page
-   * flow (the server-rendered review). `picker` and `pinned-review`: duration and keep sentence above the
-   * sources, with a decision bar that pins only when it fits. `requireAllowEnabled` marks a scene that has
-   * selected data and must exercise the enabled Allow button.
+   * flow (the server-rendered review). `picker` (the server's) and `pinned-review`: duration and keep sentence
+   * above the sources, with a decision bar that pins only when it fits. `console-picker`: who is asking and
+   * what happens afterwards beside the list (before and after it on a narrow window), and a foot that pins only
+   * when it fits. `requireAllowEnabled` marks a scene that has selected data and must exercise the enabled
+   * Allow button.
    */
   readonly approvalOrder?: {
-    readonly mode: "picker" | "review" | "pinned-review"
+    readonly mode: "picker" | "console-picker" | "review" | "pinned-review"
     readonly sources: number
     readonly requireAllowEnabled?: true
     /** The sources are one service's accounts named "<prefix> 1" to "<prefix> N": check order, counts, service head and search. */

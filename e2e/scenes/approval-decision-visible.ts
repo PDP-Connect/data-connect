@@ -58,7 +58,7 @@ export async function decisionVisibleProblems(page: Page, { checkPinRule = true,
       elements: [...document.querySelectorAll("*")].map(element => ({ element, left: element.scrollLeft, top: element.scrollTop })),
     }
   })
-  const args = (step: Step) => ({ allow: approvalLabels.allow, deny: approvalLabels.deny, duration: approvalLabels.duration, step })
+  const args = (step: Step) => ({ allow: approvalLabels.allow, deny: approvalLabels.deny, duration: approvalLabels.duration, customEnd: approvalCustomEndLine, step })
   try {
     for (const view of VIEWS) {
       const zoom = "zoom" in view ? view.zoom : 1
@@ -74,7 +74,8 @@ export async function decisionVisibleProblems(page: Page, { checkPinRule = true,
         const expectedState = approvalBarPinned(found.regionHeight, found.viewportHeight) ? "pinned" : "flow"
         if (checkPinRule && found.barState !== "missing" && found.barState !== expectedState)
           problems.push(`${label}: the bar is ${found.barState}, but the shared one-third rule says ${expectedState}`)
-        if (checkPinRule && "state" in view && found.barState !== view.state)
+        // The picker's foot grows by the date field while a day is picked, so there only the one-third rule holds.
+        if (checkPinRule && "state" in view && found.barState !== view.state && !(found.pickedDay && found.bodyDuration === approvalCustomEndLine))
           problems.push(`${label}: the bar is ${found.barState}, expected ${view.state}`)
         if (!found.allowEnabled) {
           if (requireAllowEnabled && found.barState !== "missing") problems.push(`${label}: Allow is disabled after selecting a data source`)
@@ -116,7 +117,8 @@ export async function decisionVisibleProblems(page: Page, { checkPinRule = true,
   return problems
 }
 
-async function measure({ allow: allowLabel, deny: denyLabel, duration: durationLabel, step }: { allow: string; deny: string; duration: string; step: "top" | "bottom" | "focus" }): Promise<Measured> {
+/** Runs inside the page, where nothing of this module exists: every word it needs comes in its argument. */
+async function measure({ allow: allowLabel, deny: denyLabel, duration: durationLabel, customEnd, step }: { allow: string; deny: string; duration: string; customEnd: string; step: "top" | "bottom" | "focus" }): Promise<Measured> {
   const read = (element: Element) => element.textContent?.trim() ?? ""
   const visible = (element: Element) => element.getClientRects().length > 0
   const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
@@ -198,11 +200,30 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
     }
   }
 
-  const summary = [...bar.querySelectorAll("p")].find(element => visible(element) && element.getAttribute("role") !== "alert")
+  // The console's picker marks its sentence, which holds the length's own control; the other bars have a line of text.
+  const summary = [...bar.querySelectorAll("[data-approval-summary]")].find(visible) ??
+    [...bar.querySelectorAll("p")].find(element => visible(element) && element.getAttribute("role") !== "alert")
+  let summaryText = summary ? read(summary) : ""
   const section = [...document.querySelectorAll("h2")].find(element => read(element) === durationLabel)?.parentElement
   const bodyParagraphs = section ? [...section.querySelectorAll("p")].filter(element => visible(element) && element.getAttribute("role") !== "alert") : []
-  const bodyDuration = bodyParagraphs.length ? read(bodyParagraphs[bodyParagraphs.length - 1]!) : ""
-  const pickedDay = section?.querySelector<HTMLInputElement>('input[type="date"]')?.value ?? ""
+  let bodyDuration = bodyParagraphs.length ? read(bodyParagraphs[bodyParagraphs.length - 1]!) : ""
+  let pickedDay = section?.querySelector<HTMLInputElement>('input[type="date"]')?.value ?? ""
+  let dateNarrow = false
+  // The console's picker says the length once, in the foot's sentence ("N data sources until [date]"), and its
+  // list of lengths is inside that sentence: read the words drawn, not the list's options.
+  if (bar.matches("[data-picker-foot]") && summary) {
+    const drawn = summary.querySelector("[data-approval-duration-drawn]")
+    const date = summary.querySelector<HTMLInputElement>('input[type="date"]')
+    const shown = date ? `until the end of ${read(date.nextElementSibling ?? date)}` : drawn ? `until ${read(drawn)}` : ""
+    pickedDay = date?.value ?? ""
+    // The day's words are drawn over the field by its frame: a narrower field has its calendar button under them.
+    const box = date?.parentElement
+    if (date && box && Math.abs(box.getBoundingClientRect().right - date.getBoundingClientRect().right) > 1) dateNarrow = true
+    bodyDuration = date ? customEnd : shown ? `${shown.replace(/^u/u, "U")}.` : ""
+    summaryText = `${read(summary.querySelector("b") ?? summary)} · ${shown}`
+  }
+
+  if (dateNarrow) problems.push("The end date's field is narrower than its frame, so its calendar button is covered")
 
   // An error belongs to the page, never to the bar; check it wherever the page renders it.
   for (const alert of [...document.querySelectorAll('[role="alert"]')].filter(visible)) {
@@ -216,11 +237,11 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
   }
 
   const allowEnabled = !allow.disabled
-  if (!allowEnabled) return { problems, bodyDuration, pickedDay, summary: summary ? read(summary) : "", allowEnabled, barState, regionHeight, viewportHeight: innerHeight }
-  if (!summary || !read(summary)) problems.push("Allow can be pressed but the bar has no summary line")
+  if (!allowEnabled) return { problems, bodyDuration, pickedDay, summary: summaryText, allowEnabled, barState, regionHeight, viewportHeight: innerHeight }
+  if (!summary || !summaryText) problems.push("Allow can be pressed but the bar has no summary line")
   if (isPinned) {
     // Pinned: everything is in the window at once, wherever the page is scrolled.
-    if (summary && read(summary)) whole(summary, `The summary "${read(summary)}"`, true)
+    if (summary && summaryText) whole(summary, `The summary "${summaryText}"`, true)
     whole(allow, "Allow")
     whole(deny, "Don't allow")
   } else {
@@ -228,7 +249,7 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
     allow.scrollIntoView({ block: "nearest" })
     allow.focus()
     await frame()
-    if (summary && read(summary)) whole(summary, `The summary "${read(summary)}"`, true)
+    if (summary && summaryText) whole(summary, `The summary "${summaryText}"`, true)
     whole(allow, "Allow")
     if (step === "bottom") {
       deny.scrollIntoView({ block: "nearest" })
@@ -238,13 +259,13 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
   }
   if (step === "focus" && document.activeElement !== allow) problems.push("Allow did not take keyboard focus")
   if (!isPinned && summary) {
-    // The foot's order puts the person's tick, and the reason while Allow is off, between the summary and Allow. They
+    // The foot's order puts the person's tick, what the app can keep, and the reason while Allow is off, between the summary and Allow. They
     // are the bar's own parts, not air: only the space around them counts against "beside the button".
-    const ownParts = [...bar.querySelectorAll('[data-approval-foot="confirmation"], [data-approval-foot="reason"]')]
+    const ownParts = [...bar.querySelectorAll('[data-approval-foot="confirmation"], [data-approval-foot="keeps"], [data-approval-foot="reason"]')]
       .filter(visible)
       .reduce((total, part) => total + part.getBoundingClientRect().height, 0)
     const gap = allow.getBoundingClientRect().top - summary.getBoundingClientRect().bottom - ownParts
     if (gap > 24) problems.push(`The summary is ${Math.round(gap)}px above Allow; keep the term beside the button`)
   }
-  return { problems, bodyDuration, pickedDay, summary: summary ? read(summary) : "", allowEnabled, barState, regionHeight, viewportHeight: innerHeight }
+  return { problems, bodyDuration, pickedDay, summary: summaryText, allowEnabled, barState, regionHeight, viewportHeight: innerHeight }
 }

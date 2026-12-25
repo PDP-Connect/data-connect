@@ -15,7 +15,9 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-test("no console approval path sends the confirmation as a constant; it comes only from the person's tick", () => {
+// The person's own act sends it: a tick on the saved review, and the press on Allow on the app's permission page
+// (consent-screen/consent-picker-plain-form.test.mjs holds that only that press posts it).
+test("no console approval path sends the confirmation as a wire constant or from a hidden input", () => {
   for (const file of sourceFiles(SRC)) {
     const text = readFileSync(file, "utf8");
     assert.doesNotMatch(

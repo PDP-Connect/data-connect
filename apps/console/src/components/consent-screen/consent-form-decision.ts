@@ -5,8 +5,8 @@
  * The permission page as a plain HTML form.
  *
  * The page's scripts add the live count, "Select all" and the per-kind limits. They are not what makes the
- * page work: the kind ticks, the confirmation tick, the length and Allow are ordinary form fields, so
- * a browser whose scripts never load (a slow link, a blocked chunk) can still tick a source and press Allow. This
+ * page work: the kind ticks, the length and Allow are ordinary form fields (Allow posts the confirmation with its own
+ * press), so a browser whose scripts never load (a slow link, a blocked chunk) can still tick a source and press Allow. This
  * module is the one place that reads those fields back into a decision. The server action that receives the form
  * and the page's own mount step both use it, so the two never read the same ticks differently.
  *
@@ -15,7 +15,8 @@
  * grant; the AS still validates every field.
  */
 
-import { approvalNeedsConfirmation, approvalNotCompleted, approvalPageChanged, approvalPickerNeedsSource, approvalSubmissionRetry } from "@pdpp/display";
+import { approvalNeedsConfirmation, approvalNotCompleted, approvalPageChanged, approvalSubmissionRetry } from "@pdpp/display";
+import { approvalChooseSource } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { isPickerOfferedKind } from "@/app/(console)/lib/source-record-label.ts";
 import type { ConsentDecision, ConsentScreenModel, ConsentSourceModel } from "./consent-screen-model.ts";
 
@@ -34,7 +35,7 @@ export const PICK_FIELD = {
 export type PickProblem = "no-source" | "unconfirmed" | "stale" | "refused" | "retry";
 
 const PROBLEM_MESSAGES: Readonly<Record<PickProblem, string>> = {
-  "no-source": approvalPickerNeedsSource,
+  "no-source": approvalChooseSource,
   unconfirmed: approvalNeedsConfirmation,
   stale: approvalPageChanged,
   refused: approvalNotCompleted,
@@ -54,6 +55,11 @@ export function pickerSources(sources: readonly ConsentSourceModel[]): ConsentSo
   return sources
     .map(source => ({ ...source, streams: source.streams.filter(stream => isPickerOfferedKind(stream.name, source.connectorId ?? "")) }))
     .filter(source => source.streams.length > 0);
+}
+
+/** The model as the picker offers it: the page, its form post and its technical details all read this one. */
+export function offeredModel(model: ConsentScreenModel): ConsentScreenModel {
+  return { ...model, sources: pickerSources(model.sources) };
 }
 
 /** Only what the ticks name matters; form data, a URLSearchParams and a test double all fit. */

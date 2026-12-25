@@ -1224,9 +1224,12 @@ test("the page's script asks the same question as the console, and gets the same
   }
   // The console imports that function; it does not carry a rule of its own.
   const { readFileSync } = await import("node:fs");
-  const consoleSource = readFileSync(new URL("../../apps/console/src/components/consent-screen/consent-screen-client.tsx", import.meta.url), "utf8");
-  assert.match(consoleSource, /approvalBarPinned\(/u);
-  assert.doesNotMatch(consoleSource, /innerHeight\s*\/\s*3|\*\s*3\s*<=/u);
+  // The console draws two pages: the review and the picker. Both ask it.
+  for (const file of ["consent-screen-client.tsx", "consent-picker.tsx"]) {
+    const consoleSource = readFileSync(new URL(`../../apps/console/src/components/consent-screen/${file}`, import.meta.url), "utf8");
+    assert.match(consoleSource, /approvalBarPinned\(/u, file);
+    assert.doesNotMatch(consoleSource, /innerHeight\s*\/\s*3|\*\s*3\s*<=/u, file);
+  }
 });
 
 /** What a person reads on the page: markup, scripts and styles gone, and the folded technical details left out. */

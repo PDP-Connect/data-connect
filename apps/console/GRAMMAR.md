@@ -63,9 +63,19 @@ box.
 
 ### 7. Nothing that matters is folded
 "Details" folds are allowed only for what a person never needs to act (ids, raw answers); those live
-behind "Technical details" at the foot. The approval page shows, above Allow: who is asking and whether
-DataConnect could confirm who they are; each source and the kinds of record, as rows with the source's
-mark; for how long. Then Allow (filled, large) and Don't allow (outlined, large), side by side.
+behind "Technical details" at the foot. A request shown for review carries, above Allow: who is asking
+and whether DataConnect could confirm who they are; each source and the types of data, as rows with the
+source's mark; for how long. Then Allow (filled, large) and Don't allow (outlined, large).
+
+The page where the person picks what an app may read (`/consent`) is a Task page in its own two columns
+from 960px: on the left, staying in view, who is asking and "After you allow"; on the right, one row per
+data source (tick, mark, name and account, the types it holds, "5 types"), under one line with the count
+and "Select all" / "Clear". Below 960px it is one column: who is asking, the list, "After you allow".
+The document scrolls; only the foot stays (while it takes at most a third of the window): "34 data
+sources until [Mar 24, 2027]", the date being the length control, then Don't allow and Allow. What a
+person decides on is on the page; a source's types, their limits and "More about your data" open in place,
+and nothing that opens loses a tick. Pressing Allow is the person's confirmation: the page has no separate
+box to tick for it.
 
 ### 8. Empty is a designed state
 An empty List shows the group label, then one muted row-height line saying what will appear here, then

@@ -10,7 +10,7 @@
 
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { approvalHeadline, approvalHeadlineName } from "@pdpp/display";
+import { approvalPickerHeadline } from "../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import type * as Key from "../../../../reference-implementation/server/connector-key.ts";
 import type * as Selection from "../../../../reference-implementation/server/hosted-mcp-selection.ts";
 import type * as HostedUi from "../../../../reference-implementation/server/hosted-ui.ts";
@@ -90,11 +90,11 @@ export async function approvalExampleModel(manifestOf: (connector: string) => Ma
 }
 
 /**
- * The page's headline, in the words the app's component gives it (it names the app only when the server vouches for it; the
- * component's own composition is private, so it is repeated here from the same two functions, and the test draws the page to hold them together).
+ * The page's headline, in the words the app's component gives it (a name the server does not vouch for is said as the app's own
+ * claim; the component's composition is private, so it is repeated here from the same function, and the test draws the page to hold them together).
  */
 export function approvalExampleHeadline(model: ConsentScreenModel): string {
   const { client } = model;
-  const name = approvalHeadlineName({ name: client.nameNotice ? null : client.name, setUpOnServer: client.trust === "verified", verifiedHost: client.trust === "domain" ? client.domain : null, checked: true });
-  return approvalHeadline(name, model.sources.map((source) => source.name));
+  const headline = approvalPickerHeadline({ name: client.nameNotice ? null : client.name, setUpOnServer: client.trust === "verified", verifiedHost: client.trust === "domain" ? client.domain : null });
+  return `${headline.before}${headline.name}${headline.after}`;
 }

@@ -9,7 +9,7 @@
  * Oracle: with no data source of the signed-in person's own the page says there is nothing to allow, offers "Add a data
  * source" in a new tab and "Don’t allow", and has no Allow; when a source arrives and the page is read again (on focus
  * with scripts, on reload without) it can be ticked and allowed, and another person's sources never count. The page
- * as served, with scripts off or with the page's script files blocked, has no counter, no "Tick at least one" reason
+ * as served, with scripts off or with the page's script files blocked, has no counter, no "Choose at least one" reason
  * and no box switched off; the server refuses an Allow with nothing ticked or without the person's own tick.
  * Existing unit tests render the page in one process; they cannot show what a browser is served and does.
  * Runs against the E2E harness's disposable SQLite instance and loopback services. It runs before the household spec
@@ -159,9 +159,9 @@ async function watchCallback(context: BrowserContext) {
   return reached
 }
 
-/** One source's own row: the innermost section that names it, not the list of every source. */
+/** One source's own row. */
 function sourceRow(page: Page, source: string) {
-  return page.locator("section").filter({ hasText: source }).filter({ hasNot: page.locator("section") })
+  return page.locator("[data-approval-source]").filter({ hasText: source })
 }
 
 /** The boxes of one source's types of data: each is a choice of its own. */
@@ -194,7 +194,6 @@ function grantedKinds(clientId: string): string[] {
 
 const ALLOW = { name: "Allow", exact: true } as const
 const DENY = { name: "Don’t allow", exact: true } as const
-const SHARE = { name: "This is what I want to share.", exact: true } as const
 
 
 /** Whose the two data sources are. Moving them is how a person comes to have none of their own, or to gain one. */
@@ -240,7 +239,7 @@ for (const mode of MODES) {
       await page.goto(`${BASE}${request.path}`)
       await expect(page.getByText(EMPTY, { exact: true })).toBeVisible()
       await expect(page.getByRole("button", ALLOW)).toHaveCount(0)
-      await expect(page.getByText("Tick at least one data source.")).toHaveCount(0)
+      await expect(page.getByText("Choose at least one data source.")).toHaveCount(0)
       const add = page.getByRole("link", { name: "Add a data source", exact: true })
       await expect(add).toHaveAttribute("href", "/data-sources/add")
       await expect(add).toHaveAttribute("target", "_blank")
@@ -268,9 +267,8 @@ for (const mode of MODES) {
       }
       await expect(page.getByText("Strava", { exact: true }).first()).toBeVisible()
       await expect(page.getByText(EMPTY, { exact: true })).toHaveCount(0)
-      if (mode === "scripts running") await page.getByRole("checkbox", { name: "Strava", exact: true }).check()
+      if (mode === "scripts running") await page.getByRole("checkbox", { name: /^Strava, / }).check()
       else await tickKinds(page, "Strava")
-      await page.getByRole("checkbox", SHARE).check()
       await page.getByRole("button", ALLOW).click()
       await expect.poll(() => reached.length, { message: "the app's callback was reached" }).toBe(1)
       expect(Boolean(new URL(reached[0]!).searchParams.get("code")), "a code was issued").toBe(true)
@@ -294,26 +292,26 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       await page.goto(`${BASE}${request.path}`)
       await expect(page.getByRole("button", ALLOW)).toBeEnabled()
       const body = await page.locator("body").innerText()
-      expect(body, "no count of ticked types").not.toMatch(/\d+\s+of\s+\d+\s+types?\s+of\s+data/)
-      expect(body, "no reason for a button").not.toContain("Tick at least one data source.")
-      expect(body, "no choice that needs a script").not.toMatch(/Select all|Clear|Show types of data/)
+      expect(body, "no count of types or of chosen sources").not.toMatch(/\d+\s+types?\b|\d+\s+of\s+\d+\s+chosen/)
+      expect(body, "no reason for a button").not.toContain("Choose at least one data source.")
+      expect(body, "no choice that needs a script").not.toMatch(/Select all|Clear|types of data for/)
       expect(await page.locator("input:disabled").count(), "no box drawn switched off").toBe(0)
-      expect(await page.locator("button:disabled").count(), "no button drawn switched off").toBe(0)
+      expect(await page.locator("button:disabled").filter({ visible: true }).count(), "no button drawn switched off").toBe(0)
       // The types of data are there to tick, each by its own box.
       expect(await kindBoxes(page, "Strava").count()).toBeGreaterThan(0)
     })
 
-    test("the server refuses an Allow with nothing ticked, or without the tick, and returns the page with the reason", async ({ context, page }) => {
+    test("the server refuses an Allow with nothing ticked and returns the page with the reason", async ({ context, page }) => {
       const request = await pendingRequest(session, `app refused by the server, ${mode}`)
       const reached = await watchCallback(context)
       await page.goto(`${BASE}${request.path}`)
-      await page.getByRole("checkbox", SHARE).check()
       await page.getByRole("button", ALLOW).click()
-      await expect(page.getByRole("alert")).toContainText("Tick at least one data source.")
+      await expect(page.getByRole("alert")).toContainText("Choose at least one data source.")
+      expect(reached, "no code was issued").toEqual([])
+      // The same request is still open: a source and a press are enough.
       await tickKinds(page, "Strava")
       await page.getByRole("button", ALLOW).click()
-      await expect(page.getByRole("alert")).toContainText("Confirm that this is what you want to share")
-      expect(reached, "no code was issued").toEqual([])
+      await expect.poll(() => reached.length).toBe(1)
     })
   })
 }

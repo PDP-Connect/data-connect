@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { APPROVAL_FOOT_ORDER, APPROVAL_SECTION_ORDER, approvalFoot, approvalBreadth, approvalHeadline, approvalHeadlineName, approvalIdentity, approvalNameVouched, approvalSections, approvalSelectionLimits, approvalSentenceName, approvalSummaryLine, saysItIs, unknownAppName, unverifiedAppWarning } from "./approval-words.ts";
+import { APPROVAL_FOOT_ORDER, APPROVAL_SECTION_ORDER, approvalFoot, approvalBreadth, approvalHeadline, approvalHeadlineName, approvalIdentity, approvalNameVouched, approvalSections, approvalSelectionLimits, approvalSentenceName, approvalSummaryLine, saysItIs, unknownAppName, unverifiedAppWarning, approvalChosenCount, approvalPickerAfter, approvalPickerHeadline, approvalPickerIdentity, approvalPickerWarning, approvalRowTypeCount, returnAddressUnreadable } from "./approval-words.ts";
 
 test("approval section order is identity, duration, after, read, independent of insertion order", () => {
   assert.deepEqual(APPROVAL_SECTION_ORDER, ["identity", "duration", "after", "read"]);
@@ -79,4 +79,59 @@ test("the headline names a data source only when there is one; two of the same s
   assert.equal(approvalHeadline(null, ["Steam"]), "An app wants to read Steam");
   assert.equal(approvalHeadline(null, ["Steam", "Steam"]), "An app wants to read data from 2 data sources");
   assert.equal(approvalHeadline("Scene Assistant", ["Steam", "Amazon", "YNAB"]), "Scene Assistant wants to read data from 3 data sources");
+});
+
+test("the picker's headline states a name as fact only when DataConnect vouches for it", () => {
+  const text = (input: Parameters<typeof approvalPickerHeadline>[0]) => {
+    const { before, name, after } = approvalPickerHeadline(input);
+    return `${before}${name}${after}`;
+  };
+  assert.equal(text({ name: "Google" }), "An app that calls itself Google wants to read your data");
+  assert.equal(text({ name: "Google", verifiedHost: "google.com" }), "Google wants to read your data");
+  assert.equal(text({ name: "Notes", setUpOnServer: true }), "Notes wants to read your data");
+  for (const none of [null, "", "  ", unknownAppName]) {
+    assert.equal(text({ name: none }), "An app that gave no name wants to read your data");
+  }
+  assert.equal(approvalPickerHeadline({ name: "x".repeat(80) }).name, `${"x".repeat(59)}…`);
+});
+
+test("under the headline: the warning or the checked address, then where the person goes", () => {
+  assert.deepEqual(approvalPickerIdentity({ name: "Google", returnHost: "redirect.example" }), {
+    checkedBy: "", warning: approvalPickerWarning.named, goesBack: "You go back to redirect.example.", id: "",
+  });
+  assert.deepEqual(approvalPickerIdentity({ clientId: "client-7", returnHost: "this computer" }), {
+    checkedBy: "", warning: approvalPickerWarning.unnamed, goesBack: "You come back to this computer.", id: "Its ID is client-7.",
+  });
+  assert.deepEqual(approvalPickerIdentity({ name: "Google", verifiedHost: "google.com", returnHost: "google.com" }), {
+    checkedBy: "Verified at google.com.", warning: "", goesBack: "", id: "",
+  });
+  assert.equal(approvalPickerIdentity({ name: "Google", verifiedHost: "google.com", returnHost: "other.example" }).goesBack, "You go back to other.example.");
+  assert.equal(approvalPickerIdentity({ name: "Notes", setUpOnServer: true }).checkedBy, "Set up on this server.");
+  assert.equal(approvalPickerIdentity({ name: "A", returnHost: "::not a host::" }).goesBack, returnAddressUnreadable);
+  assert.equal(approvalPickerIdentity({ name: "A" }).goesBack, "No address given.");
+});
+
+test("the picker's warning advises with the word on its button, and the shared sentence keeps its own", () => {
+  assert.equal(approvalPickerWarning.named, "DataConnect can’t confirm that name. Allow this only if you started it yourself a moment ago.");
+  assert.equal(approvalPickerWarning.unnamed, "DataConnect can’t confirm who is asking. Allow this only if you started it yourself a moment ago.");
+  assert.equal(unverifiedAppWarning, "Approve only if you started this yourself a moment ago.");
+});
+
+test("a row counts its types, and says how many of them when some are left out", () => {
+  assert.deepEqual(approvalRowTypeCount(0, 5), { count: "5", noun: "types" });
+  assert.deepEqual(approvalRowTypeCount(5, 5), { count: "5", noun: "types" });
+  assert.deepEqual(approvalRowTypeCount(4, 5), { count: "4 of 5", noun: "types" });
+  assert.deepEqual(approvalRowTypeCount(0, 1), { count: "1", noun: "type" });
+  assert.equal(approvalChosenCount(7, 1034), "7 of 1,034 chosen");
+});
+
+test("a stated time limit changes what the picker says about keeping data", () => {
+  const none = approvalPickerAfter(null);
+  const stated = approvalPickerAfter("P30D");
+  assert.match(none.lines[0]!, /It gave no time limit\.$/u);
+  assert.match(stated.lines[0]!, /at most 30 days\.$/u);
+  assert.match(none.parts[2]!.text, /with no end/u);
+  assert.match(stated.parts[2]!.text, /no longer than the 30 days it stated/u);
+  assert.deepEqual(stated.lines.slice(1), none.lines.slice(1));
+  assert.deepEqual(stated.parts.slice(0, 2), none.parts.slice(0, 2));
 });

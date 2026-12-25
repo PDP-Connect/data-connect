@@ -49,7 +49,7 @@ function plain(element: React.ReactElement) {
     text || "",
     /\b(?:grant|client|scope|OAuth|bearer|token|registration|package|trace|challenge|digest|consent|revoke|revoked|issued|active|events|state|peek|manifest|connector|operator|instance|dashboard|credential|seal|browser-backed|MCP)\b/i
   );
-  assert.doesNotMatch(text || "", /Status not available|Not shown|An app(?! that gave no name| wants to read)/);
+  assert.doesNotMatch(text || "", /Status not available|Not shown|An app(?! that gave no name| that calls itself | wants to read)/);
   return text || "";
 }
 for (const state of APP_PRACTICE_STATES) {

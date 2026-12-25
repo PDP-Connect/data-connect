@@ -13,17 +13,71 @@ import type { ScenePage } from "./scene-types.ts"
 export const PINNED_REGION_MAX = 140
 
 export async function approvalOrderProblems(page: Page, expected: NonNullable<ScenePage["approvalOrder"]>) {
-  const problems = await approvalOrderLayoutProblems(page, expected)
-  if (expected.parity) problems.push(...await sourceParityProblems(page, expected.parity))
+  const problems = expected.mode === "console-picker" ? await consolePickerLayoutProblems(page, expected) : await approvalOrderLayoutProblems(page, expected)
+  if (expected.parity) problems.push(...await sourceParityProblems(page, expected.parity, expected.mode === "console-picker"))
   if (expected.reviewAccounts) problems.push(...await reviewedAccountProblems(page, expected.reviewAccounts))
   return problems
 }
 
 /**
- * What both approval pages must show for the same offered sources: numeric order, a count on every row,
- * one service head, and a search box that narrows the list. Reads words from the shared module, never its own copies.
+ * The console's picker: who is asking, then the list, then what happens afterwards, in the markup and on a narrow
+ * window; on a wide one the list stands beside the other two. Don't allow and Allow are one pair on one row in a foot
+ * that stays in the window, no taller than a third of the shortest phone, and covers neither the head nor a first row.
  */
-async function sourceParityProblems(page: Page, parity: NonNullable<NonNullable<ScenePage["approvalOrder"]>["parity"]>) {
+async function consolePickerLayoutProblems(page: Page, expected: NonNullable<ScenePage["approvalOrder"]>) {
+  return page.evaluate(({ sources, requireAllowEnabled, labels, pinnedMax }) => {
+    const visible = (element: Element) => element.getClientRects().length > 0
+    const read = (element: Element) => element.textContent?.trim() ?? ""
+    const problems: string[] = []
+    const rows = [...document.querySelectorAll("[data-account-head]")].filter(visible)
+    const identity = document.querySelector("[data-approval-identity]")
+    const list = document.querySelector("[data-approval-sources]")
+    const after = document.querySelector("[data-approval-after]")
+    const foot = document.querySelector("[data-picker-foot]")
+    const buttons = [...document.querySelectorAll("button")].filter(visible)
+    const allow = buttons.find(element => read(element) === labels.allow)
+    const deny = buttons.find(element => read(element) === labels.deny)
+    if (rows.length !== sources) problems.push(`Expected ${sources} source rows, found ${rows.length}`)
+    if (!identity || !list || !after || !foot || !allow || !deny) return [...problems, "Missing who is asking, the list, what happens afterwards, the foot or a decision button"]
+    const follows = (first: Element, second: Element) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING)
+    if (!follows(identity, list) || !follows(list, after)) problems.push("Read who is asking, then the list, then what happens afterwards")
+    const who = identity.getBoundingClientRect()
+    const choice = list.getBoundingClientRect()
+    const later = after.getBoundingClientRect()
+    if (innerWidth >= 960) {
+      if (who.right > choice.left || later.right > choice.left) problems.push("Put who is asking and what happens afterwards beside the list")
+    } else if (who.bottom > choice.top + 1 || choice.bottom > later.top + 1) {
+      problems.push("Stack who is asking, the list and what happens afterwards")
+    }
+    const allowBox = allow.getBoundingClientRect()
+    const denyBox = deny.getBoundingClientRect()
+    if (innerWidth >= 288) {
+      if (Math.abs(allowBox.top - denyBox.top) > 1) problems.push("Put Don't allow and Allow on one row")
+      else if (denyBox.right > allowBox.left + 1) problems.push("Put Don't allow before Allow")
+    }
+    if (requireAllowEnabled && allow.disabled) problems.push("Allow is off after selecting a data source")
+    const box = foot.getBoundingClientRect()
+    const fits = Math.round(box.height) * 3 <= innerHeight
+    if (fits !== (getComputedStyle(foot).position === "sticky")) problems.push("Keep the foot in view only while it takes at most a third of the window")
+    if (fits) {
+      if (box.top < 0 || box.bottom > innerHeight + 1) problems.push("The foot is not inside the window")
+      if (box.height > pinnedMax && innerHeight <= pinnedMax * 3) problems.push(`Keep the foot to ${pinnedMax}px; it is ${Math.round(box.height)}px`)
+      for (const fact of [identity.querySelector("h1"), rows[0]]) {
+        if (fact && fact.getBoundingClientRect().bottom > box.top && fact.getBoundingClientRect().top < box.bottom) problems.push(`The foot covers "${read(fact)}"`)
+      }
+    }
+    const inside = (element: Element) => foot.contains(element)
+    if (!inside(allow) || !inside(deny)) problems.push("Allow and Don't allow are outside the foot")
+    return problems
+  }, { sources: expected.sources, requireAllowEnabled: expected.requireAllowEnabled ?? false, labels: approvalLabels, pinnedMax: PINNED_REGION_MAX })
+}
+
+/**
+ * What both approval pages must show for the same offered sources: numeric order, a count on every row and a search
+ * box that narrows the list; the server's page also names the service once, over its accounts. Reads words from the
+ * shared modules, never its own copies.
+ */
+async function sourceParityProblems(page: Page, parity: NonNullable<NonNullable<ScenePage["approvalOrder"]>["parity"]>, console_: boolean) {
   const problems = await page.evaluate(({ prefix, find, countPattern, headText }) => {
     const visible = (element: Element) => element.getClientRects().length > 0
     const rows = [...document.querySelectorAll("[data-account-head], [data-hosted-mcp-source] > summary")].filter(visible)
@@ -37,10 +91,10 @@ async function sourceParityProblems(page: Page, parity: NonNullable<NonNullable<
     const numbers = names.map(Number)
     if (names.some(name => name === undefined)) found.push(`A source row does not name "${prefix} N"`)
     else if (numbers.some((number, index) => number !== index + 1)) found.push(`Sources are not in numeric order: ${numbers.join(", ")}`)
-    const noCount = rows.filter(row => !new RegExp(countPattern).test((row.closest("section, details") ?? row).textContent ?? ""))
-    if (noCount.length) found.push(`${noCount.length} source rows show no "N of M types of data" count`)
+    const noCount = rows.filter(row => !new RegExp(countPattern).test((headText ? row.closest("section, details") ?? row : row).textContent ?? ""))
+    if (noCount.length) found.push(`${noCount.length} source rows show no count of types`)
     const heads = [...document.querySelectorAll("*")].filter(element => visible(element) && element.children.length === 0 && (element.textContent ?? "").trim() === headText)
-    if (heads.length !== 1) found.push(`Expected one service head reading "${headText}", found ${heads.length}`)
+    if (headText && heads.length !== 1) found.push(`Expected one service head reading "${headText}", found ${heads.length}`)
     const search = [...document.querySelectorAll('input[type="search"]')].filter(visible)
     if (search.length !== 1) found.push(`Expected one search box, found ${search.length}`)
     else if (search[0]!.getAttribute("placeholder") !== find) found.push(`The search box says "${search[0]!.getAttribute("placeholder")}", not "${find}"`)
@@ -48,8 +102,8 @@ async function sourceParityProblems(page: Page, parity: NonNullable<NonNullable<
   }, {
     prefix: parity.accountPrefix,
     find: approvalSourceWords.find,
-    countPattern: "\\d+ of \\d+ types? of data",
-    headText: approvalSourceCount(parity.sources),
+    countPattern: console_ ? "\\d+ types?" : "\\d+ of \\d+ types? of data",
+    headText: console_ ? "" : approvalSourceCount(parity.sources),
   })
   if (problems.length) return problems
   // Typing one account's name leaves exactly that account showing; clearing the search brings everything back.

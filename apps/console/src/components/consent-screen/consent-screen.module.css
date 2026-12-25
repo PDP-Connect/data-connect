@@ -253,23 +253,11 @@
   flex: 0 0 auto;
   accent-color: var(--primary);
 }
-.sourceBoxSpace {
-  width: var(--scale-18);
-  height: var(--scale-18);
-  flex: 0 0 auto;
-}
 .sourceName {
   min-width: 0;
   flex: 1 1 auto;
   overflow: hidden;
   font-weight: var(--approval-row-weight);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sourceAccount {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted-foreground);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -308,9 +296,6 @@
   max-width: 100%;
 }
 
-.narrow {
-  margin-top: var(--scale-4);
-}
 .narrowSummary {
   display: inline-flex;
   align-items: center;
@@ -327,16 +312,6 @@
   color: var(--primary);
   text-decoration: underline;
   text-underline-offset: 0.15em;
-}
-.narrowBody {
-  display: flex;
-  flex-direction: column;
-  gap: var(--scale-12);
-  margin-top: var(--scale-8);
-  padding: var(--scale-12);
-  border: var(--scale-1) solid var(--border);
-  border-radius: var(--radius-control);
-  background: var(--muted);
 }
 .fieldList {
   display: flex;
@@ -424,36 +399,6 @@
   gap: var(--scale-8);
   padding-top: var(--scale-12);
 }
-.grantExpiryRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--scale-8);
-}
-.dateControl {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--scale-4);
-  font-size: var(--text-small);
-}
-/* Filter chips: one height (GRAMMAR.md 5). */
-.chip {
-  min-height: var(--chip, var(--scale-32));
-  padding: 0 var(--scale-12);
-  border: var(--scale-1) solid var(--control-border, var(--border));
-  border-radius: var(--pill);
-  background: transparent;
-  color: var(--foreground);
-  cursor: pointer;
-  font: inherit;
-  font-size: var(--text-second);
-  font-weight: 500;
-}
-.chip[aria-pressed="true"] {
-  border-color: var(--primary);
-  color: var(--primary);
-}
 .noEndDate {
   display: flex;
   align-items: center;
@@ -535,10 +480,6 @@
     grid-column: 2;
     grid-row: 1;
   }
-  .sourceAccount {
-    grid-column: 2;
-    grid-row: 2;
-  }
   .grid {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--scale-16);
@@ -594,30 +535,16 @@
 .reviewKind { margin: 0; min-width: 0; }
 .decision :global(button) { min-height: var(--scale-44); padding-block: var(--scale-10); }
 .duration { display: flex; flex-direction: column; gap: var(--scale-4); }
-.grantExpiryRow { display: flex; flex-wrap: wrap; gap: var(--scale-8); }
-.chip { min-height: var(--scale-44); padding: var(--scale-8) var(--scale-12); background: transparent; color: var(--foreground); font: inherit; font-size: var(--text-body); cursor: pointer; }
-.chip[aria-pressed=true] { color: var(--primary); border-color: var(--primary); }
 .searchCount, .sourceCount { font-size: var(--text-small); }
 .sourceLabel { display: grid; grid-template-columns: auto minmax(0,1fr); min-height: var(--scale-44); width: 100%; }
 .sourceLabel > input { grid-row: 1 / span 2; }
 .sourceName { grid-column: 2; grid-row: 1; }
-.sourceAccount { grid-column: 2; grid-row: 2; }
-.serviceHead { display: flex; gap: var(--scale-10); align-items: center; padding-top: var(--scale-16); min-height: var(--scale-56); }
-.serviceHead > :last-child { margin-left: auto; color: var(--muted-foreground); }
-.serviceGroup { min-width: 0; }
-.serviceGroup[hidden], .sourceRow[hidden] { display: none; }
+.sourceRow[hidden] { display: none; }
 .streamList { padding-left: 0; }
 .streamRow { position: relative; padding-left: 28px; }
 .streamRow > input { position: absolute; top: var(--scale-20); left: 0; }
 .streamContent { width: 100%; }
-.kindLabel { min-height: var(--scale-44); display: flex; align-items: center; cursor: pointer; margin-left: -28px; padding-left: 28px; }
 .streamContent > button { display: inline-flex; align-self: flex-start; justify-content: flex-start; align-items: flex-end; padding-block: 0; line-height: var(--leading-second); text-align: left; }
-.description { display: flex; align-items: flex-end; min-width: var(--scale-44); min-height: var(--scale-44); padding: 0; border: 0; background: transparent; font: inherit; font-size: var(--text-second); line-height: var(--leading-second); color: var(--primary); cursor: pointer; }
-.kindSummary { display: flex; align-items: flex-start; gap: var(--gap-inline); }
-.kindSummary .description { align-self: flex-end; }
-.kindSummary .kindLabel { flex: 1; min-width: 0; flex-direction: column; align-items: stretch; gap: var(--scale-3); }
-.kindDescription { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-second); line-height: var(--leading-second); color: var(--muted-foreground); }
-.kindDescription[data-expanded=true] { white-space: normal; }
 .streamRange { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: var(--scale-8); }
 .streamRange > span { grid-column: 1 / -1; }
 .streamRange label { display: block; font-size: var(--text-body) !important; margin-bottom: var(--scale-4); }
@@ -626,7 +553,7 @@
 .fieldBulkActions { display: flex; align-items: center; gap: var(--scale-8); margin-left: auto; }
 .fieldBulkAction { min-height: var(--scale-44); font-size: var(--text-body); }
 .fieldOption { min-height: var(--scale-44); align-items: center; }
-.fieldOption :global(.pdpp-caption) { font-size: var(--text-body); }
+.fieldOption .caption { font-size: var(--text-body); }
 .fieldRequired { font-size: var(--text-small); }
 .endNotes { display: flex; flex-direction: column; gap: var(--scale-12); color: var(--muted-foreground); font-size: var(--text-body); }
 
@@ -672,7 +599,6 @@
 
 .streamList { padding-left: 38px; margin-top: var(--gap-form); gap: var(--gap-form); padding-bottom: var(--gap-form); }
 .streamRow > input { top: var(--scale-2); }
-.kindLabel { align-items: flex-end; line-height: 26px; }
 .fieldPanelLegend { display: flex; align-items: baseline; gap: var(--scale-8); }
 .fieldBulkActions { display: inline-flex; margin-left: auto; white-space: nowrap; }
 .streamRange > div > span { display: flex; width: 100%; }
@@ -680,8 +606,6 @@
 .fieldOption > input { margin-top: var(--scale-2); }
 
 /* Date columns follow the available panel width, including narrow phones. */
-.narrow { margin-left: -28px; }
-.narrowBody { container-type: inline-size; }
 .streamRange { grid-template-columns: minmax(0, 1fr); }
 @container (min-width: 308px) {
   .streamRange { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -702,7 +626,9 @@
   line-height: var(--approval-action-leading);
 }
 
-.page :global(.rr-g-second), .page :global(.pdpp-caption) {
+.caption { font-family: var(--font-sans); font-size: var(--text-small); line-height: var(--text-small--line-height); letter-spacing: var(--text-small--letter-spacing); }
+
+.page :global(.rr-g-second), .page .caption {
   font-weight: var(--approval-meta-weight);
 }
 
@@ -718,7 +644,6 @@
 /* Before the page's scripts run, nothing can open a list of types of data, yet Allow posts every type of a ticked
    source. So until the scripts have run (data-hydrated) the lists and Allow are in the page, drawn as served: a person
    who presses Allow has seen what it sends. Nothing hides or fades them; the scripts fold the lists once they load. */
-.listHeading { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: var(--scale-8); }
 .sourceCount { color: var(--muted-foreground); font-size: var(--approval-meta-size); line-height: var(--leading-second); }
 .limitSummary { display: block; line-height: var(--leading-second); color: var(--muted-foreground); font-size: var(--approval-meta-size); }
 
@@ -731,14 +656,10 @@
 .heldDataList[hidden] { display: none; }
 
 .page .decision { width: 100%; max-width: 688px; margin-inline: 0; }
-.page .chip { border-radius: var(--scale-24); }
-.page .chip[aria-pressed=true] { border-color: var(--primary); background: var(--accent); color: var(--primary); }
 .bulkLimits { display: flex; align-items: center; gap: var(--scale-4); min-height: var(--scale-44); font-size: var(--approval-meta-size); }
 .streamContent > button { align-items: center; margin: 0; }
 .heldDataToggle { display: flex; align-items: center; gap: var(--scale-12); align-self: flex-start; text-align: left; }
 
-.limitActions { display: flex; align-items: center; gap: var(--scale-8); flex-wrap: wrap; }
-.limitActions > button { display: inline-flex; align-items: center; text-align: left; white-space: nowrap; }
 
 /* A review has nothing to press in a row, so its rows are as tall as their text: about 20px from one line of
    text to the next, as in the editable request. A row that folds keeps its 44px button. */
@@ -755,3 +676,160 @@
 .sourceRow[data-review-row] .streamRow { min-height: 0; padding-inline-start: 0; }
 /* The fieldset's own gap already separates its sections; the grammar's margin between two adjacent groups would double it. */
 .page .controls > :global(.rr-g-group) + :global(.rr-g-group) { margin-top: 0; }
+
+/* ── The page where the person picks what to share (GRAMMAR.md 7) ── */
+/* The document scrolls; only the foot stays. The shared approval frame sets one narrow column, so the picker
+   names itself to set its own width and padding. */
+.picker.picker.picker[data-approval-page] { --picker-gutter: var(--scale-32); max-width: none; min-height: 100dvh; padding: 0; gap: 0; }
+.pickerGrid { flex: 1 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; row-gap: var(--scale-32); box-sizing: border-box; width: 100%; max-width: 704px; margin: 0 auto; padding: 28px var(--picker-gutter) 0; }
+.pickerGrid > * { min-width: 0; }
+.pickerBrand > header { margin: 0; }
+.who.who.who[data-approval-identity] { gap: var(--scale-16); align-content: start; }
+.who p { margin: 0; overflow-wrap: anywhere; }
+.headline { text-wrap: balance; }
+.appMark { display: flex; }
+.appMark > * { width: var(--scale-44); height: var(--scale-44); }
+.choose { border: 0; margin: 0; padding: 0; min-width: 0; }
+.heading { margin: 0; font-size: var(--text-body); line-height: var(--text-body--line-height); font-weight: 600; }
+.note { display: block; margin: 0; font-size: var(--approval-meta-size); line-height: var(--approval-meta-leading); color: var(--muted-foreground); overflow-wrap: anywhere; }
+.chosenLine { display: flex; align-items: center; justify-content: space-between; gap: var(--scale-16); min-height: var(--scale-44); border-bottom: var(--scale-1) solid var(--border); }
+.bulk { display: flex; gap: var(--scale-16); }
+.bulk > button { min-height: var(--scale-44); font-size: var(--approval-meta-size); font-weight: 500; }
+.choose .searchRow { margin-top: var(--scale-12); }
+.source[hidden], .types[hidden] { display: none; }
+.source { border-bottom: var(--scale-1) solid var(--border); }
+.source[data-active="true"] { background: var(--muted); }
+.pickRow[data-approval-source-head] { display: flex; align-items: center; gap: var(--scale-8); min-height: var(--row-min); }
+.picker .pickLabel[data-approval-source-label] { display: flex; align-items: center; gap: var(--scale-12); flex: 1; min-width: 0; min-height: var(--row-min); padding-block: var(--scale-8); cursor: pointer; }
+.picker .pickLabel > input { flex: none; margin: 0; }
+.boxSpace { display: none; }
+.mark { display: flex; flex: none; }
+.pickText { display: block; min-width: 0; flex: 1; }
+.picker .pickName { display: flex; flex-wrap: wrap; column-gap: var(--scale-8); font-weight: var(--approval-row-weight); white-space: normal; -webkit-line-clamp: none; }
+.account { font-weight: 400; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.preview { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--approval-meta-size); line-height: var(--approval-meta-leading); color: var(--muted-foreground); }
+.picker .open[data-approval-disclosure] { flex: none; display: inline-flex; align-items: center; gap: var(--scale-8); min-height: var(--scale-44); padding: 0 0 0 var(--scale-12); font-size: var(--approval-meta-size); font-weight: 400; color: var(--muted-foreground); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.picker .open .chevron { flex: none; }
+.picker .types.types[data-approval-streams] { display: flex; flex-direction: column; gap: 0; margin: 0; border: 0; padding: 0 0 var(--scale-12) 30px; }
+.typeHead { display: flex; align-items: center; gap: var(--scale-12); min-height: var(--scale-44); }
+.typeHead > input { flex: none; margin: 0; }
+.typeText { display: flex; flex-direction: column; justify-content: center; flex: 1; min-width: 0; }
+.typeName { display: flex; align-items: center; min-height: var(--scale-44); font-size: var(--approval-control-size); cursor: pointer; overflow-wrap: anywhere; }
+.typeText:has(.note) .typeName { min-height: 0; }
+.typeText:has(.note) { padding-block: var(--scale-4); }
+.typeActions { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: var(--scale-12); }
+.typeActions > button { display: inline-flex; align-items: center; justify-content: flex-end; min-height: var(--scale-44); font-size: var(--approval-meta-size); font-weight: 500; }
+.limits { display: flex; flex-direction: column; gap: var(--scale-8); container-type: inline-size; padding: 0 0 var(--scale-12) 30px; }
+.after { display: flex; flex-direction: column; align-items: flex-start; gap: var(--scale-12); font-size: var(--approval-meta-size); line-height: var(--approval-meta-leading); color: var(--muted-foreground); scroll-margin-top: var(--scale-16); }
+.after .heading { color: var(--foreground); }
+.facts { display: flex; flex-direction: column; gap: var(--scale-10); }
+.facts[hidden] { display: none; }
+.facts p { margin: 0; }
+.partHeading { margin: 0; font-size: inherit; line-height: inherit; font-weight: 600; color: var(--foreground); }
+.more { min-height: var(--scale-44); font-weight: 500; }
+.technical { padding-bottom: var(--scale-24); }
+.technical p { margin: 0 0 var(--scale-8); }
+/* A link that ends a sentence stays in it; its padding keeps it easy to press without moving the lines. */
+.picker .technical > p > :is(a, button) { display: inline; min-width: 0; min-height: 0; margin-block: calc(-1 * var(--scale-12)); padding: var(--scale-12) 0; font-size: inherit; line-height: inherit; }
+.foot { background: var(--background); border-top: var(--scale-1) solid var(--border); padding-bottom: env(safe-area-inset-bottom); }
+.foot[data-bar="pinned"] { position: sticky; bottom: 0; z-index: var(--z-sticky); }
+.footInner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--scale-12); box-sizing: border-box; width: 100%; max-width: 704px; margin: 0 auto; padding: var(--scale-12) var(--picker-gutter) var(--scale-14); }
+.footInner > form:first-child { display: none; }
+.sentence { flex: 1 1 auto; min-width: 0; }
+.sentence p { margin: 0; }
+.until { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--scale-6); }
+.until[hidden] { display: none; }
+.until b { font-weight: 600; }
+.reason { font-size: var(--approval-meta-size); color: var(--muted-foreground); }
+.picker .keeps a { min-height: 0; }
+/* On a touch screen a link can be pressed a little outside its words (globals.css). This one grows downwards only, behind the buttons, so a press on the date above stays the date's. */
+.picker .keeps a::after { top: 0; transform: translateX(-50%); }
+.keeps { display: none; font-size: var(--approval-meta-size); line-height: var(--approval-meta-leading); color: var(--muted-foreground); }
+.length { position: relative; display: inline-flex; min-height: var(--scale-44); align-items: center; }
+.lengthDrawn { display: inline-flex; align-items: center; gap: var(--scale-8); box-sizing: border-box; min-height: var(--scale-44); padding: 0 var(--scale-10) 0 var(--scale-12); border: var(--scale-1) solid var(--control-border); border-radius: var(--radius-control); font-weight: 500; white-space: nowrap; }
+.length[data-bare] .lengthDrawn { min-width: var(--scale-44); justify-content: center; }
+.length > div { position: absolute; inset: 0; }
+.length > div > svg { display: none; }
+.picker .lengthSelect { height: 100%; opacity: 0; cursor: pointer; }
+.length:has(select:focus-visible) .lengthDrawn { outline: var(--scale-2) solid var(--primary); outline-offset: var(--scale-2); }
+.picker .actions[data-approval-actions] { display: flex; gap: var(--scale-10); }
+.picker.picker .actions[data-approval-actions] > *,
+.picker.picker .actions[data-approval-actions] > form > button { flex: 0 0 auto; width: auto; }
+.picker .actions :global(.pdpp-btn--lg) { min-height: var(--scale-44); padding-inline: 22px; }
+
+/* approval-page.css dresses the server-drawn pages and this one by the same data attributes. The picker differs in
+   these places, and names itself often enough to win there. */
+.picker.picker.picker .choose { display: block; }
+.picker.picker.picker .pickRow { align-items: center; gap: var(--scale-8); }
+.picker.picker.picker .open { margin-right: calc(-1 * var(--scale-8)); padding: 0 var(--scale-8) 0 var(--scale-12); }
+.picker.picker.picker .bulk { gap: var(--scale-16); }
+.picker.picker.picker .bulk > button { min-width: 0; font-size: var(--approval-meta-size); font-weight: 500; }
+.picker.picker.picker .facts > p { padding: 0; border: 0; font-size: var(--approval-meta-size); line-height: var(--approval-meta-leading); }
+.picker.picker.picker .more { min-width: 0; font-size: var(--approval-meta-size); font-weight: 500; }
+.picker.picker.picker .who > p { text-wrap: pretty; }
+/* A turned square reaches past its own box: keep it inside the row, and level with the words beside it. */
+.picker .chevron { margin-inline: 2px; }
+.picker .chevron[data-open="true"] { transform: translateY(-2px) rotate(45deg); }
+/* The page draws its own clear button. */
+.choose input[type="search"]::-webkit-search-cancel-button { display: none; }
+.choose .searchEmpty { padding-top: var(--scale-12); }
+.picker input[type="checkbox"] { accent-color: var(--primary); }
+/* One source has no search or count above it, so its row brings the line and the space they would. */
+.choose:not(:has([data-approval-search], [data-approval-chosen])) .source:not(.source ~ .source) { margin-top: var(--scale-12); border-top: var(--scale-1) solid var(--border); }
+.picker .limits { gap: var(--scale-12); }
+.picker .fieldOption { min-height: 0; padding-block: var(--scale-8); }
+.picker .fieldOption .caption { line-height: var(--approval-row-leading); }
+.picker .fieldOption mark { background: color-mix(in srgb, var(--primary) 18%, transparent); color: inherit; }
+.picker .fieldPanelLegend .fieldBulkAction { font-size: var(--approval-meta-size); font-weight: 500; }
+.picker .dateInput:global(.pdpp-input) { font-size: var(--approval-row-size); }
+/* The date a person reads is drawn over the field, in the page's own way of writing a date. */
+.picker.picker :has(> .dateInput) > [aria-hidden="true"] { font-size: var(--approval-row-size); white-space: nowrap; }
+.until > :has(> .dateInput) { flex: 0 1 164px; min-width: 0; }
+/* The words are placed by the frame, so a field narrower than it would lose its calendar button under them. */
+.picker.picker.picker .until input.dateInput { width: 100%; }
+.keeps a { color: var(--primary); }
+
+/* Who is asking and what happens afterwards stay in view beside the list. */
+@media (min-width: 960px) {
+  .pickerGrid { grid-template-columns: 340px minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; column-gap: 72px; row-gap: 28px; max-width: 1040px; }
+  .pickerBrand { grid-column: 1 / -1; grid-row: 1; }
+  .who { grid-column: 1; grid-row: 2; }
+  .after { grid-column: 1; grid-row: 3; }
+  .choose { grid-column: 2; grid-row: 2 / span 3; }
+  .technical { grid-column: 2; grid-row: 5; margin-top: calc(var(--scale-12) - 28px); }
+  .footInner { max-width: 1040px; }
+  /* Measured once the scripts run: the two left parts stack and stay, the lower one scrolling by itself if it
+     is taller than the window leaves. The --stick-* lengths come from left-column.ts, which decides data-stick. */
+  /* The last row takes what the left column has over the list, so Technical details stays right under the list. */
+  .pickerGrid[data-stick] { grid-template-rows: auto auto auto auto 1fr; }
+  .pickerGrid[data-stick] .who { grid-row: 2 / -1; align-self: start; position: sticky; top: var(--stick-top); }
+  .pickerGrid[data-stick] .after {
+    grid-row: 2 / -1;
+    align-self: start;
+    position: sticky;
+    margin-top: calc(var(--identity-height) + var(--stick-gap));
+    top: calc(var(--stick-top) + var(--identity-height) + var(--stick-gap));
+    max-height: calc(100dvh - var(--identity-height) - var(--foot-height) - var(--stick-reserved));
+    overflow-y: auto;
+  }
+}
+
+@media (max-width: 959px) {
+  .picker.picker.picker[data-approval-page] { --picker-gutter: var(--scale-16); }
+}
+
+@media (max-width: 560px) {
+  .pickerGrid { padding-top: var(--scale-16); row-gap: var(--scale-24); }
+  .countNoun { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .picker .open[data-approval-disclosure] { gap: var(--scale-4); min-width: var(--scale-44); justify-content: flex-end; }
+  .footInner { display: block; padding-block: var(--scale-10) var(--scale-12); }
+  .keeps { display: block; }
+  .picker .actions[data-approval-actions] { margin-top: var(--scale-8); }
+  .picker.picker .actions[data-approval-actions] > *,
+  .picker.picker .actions[data-approval-actions] > form > button { flex: 1 1 0; width: 100%; }
+}
+
+/* In a window this short the foot is not pinned, and what the app can keep stands right above it. */
+@media (max-height: 300px) {
+  .keeps { display: none; }
+}

@@ -107,6 +107,34 @@ export function approvalTypePreview(labels: readonly string[], language = "en-US
   return approvalTypePreviewParts(labels, language).join(" ");
 }
 
+/**
+ * The account each row shows. Two accounts of one service always read differently: an account that states no name of
+ * its own reads "Account", and labels that would still match are numbered. A service with one account keeps its label
+ * as it is, which may be none.
+ */
+export function approvalRowAccounts(rows: readonly { readonly key: string; readonly service: string; readonly account: string }[]): Map<string, string> {
+  const result = new Map(rows.map(row => [row.key, row.account.trim()]));
+  for (const group of groupApprovalSources(rows, row => row.service)) {
+    if (group.length < 2) continue;
+    const labels = group.map(row => result.get(row.key) || "Account");
+    const taken = new Set(labels);
+    group.forEach((row, index) => {
+      const label = labels[index]!;
+      if (labels.indexOf(label) === labels.lastIndexOf(label)) {
+        result.set(row.key, label);
+        return;
+      }
+      let number = 1;
+      let numbered: string;
+      do numbered = label === "Account" ? `Account ${number++}` : `${label} · Account ${number++}`;
+      while (taken.has(numbered));
+      taken.add(numbered);
+      result.set(row.key, numbered);
+    });
+  }
+  return result;
+}
+
 /** A chooser row uses its account label within a service group, where there is one. */
 export function approvalAccountRowName(serviceName: string, grouped: boolean, accountLabel?: string | null): string {
   return grouped ? accountLabel?.trim() || "Account" : serviceName;
@@ -114,4 +142,21 @@ export function approvalAccountRowName(serviceName: string, grouped: boolean, ac
 
 export function approvalSourceSearchFrom(reviewing: boolean): number {
   return reviewing ? APPROVAL_REVIEW_SOURCE_SEARCH_FROM : APPROVAL_SOURCE_SEARCH_FROM;
+}
+
+/**
+ * The type names a closed source row lists. The row already says whose they are, so a leading "Your " goes, and so does
+ * the source's own name where more words follow it (at the end of a label it stays: "Files shared in Slack"). Two names
+ * that would then read the same are both given in full. The opened list always shows the full labels.
+ */
+export function approvalShortTypeNames(sourceName: string, labels: readonly string[]): string[] {
+  const name = sourceName.trim().replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const own = name ? new RegExp(`(?<![\\p{L}\\p{N}-])${name}\\s+(?=\\S)`, "giu") : null;
+  const short = labels.map((label) => {
+    const rest = label.replace(/^Your\s+(?=\S)/u, "");
+    const words = (own ? rest.replace(own, "") : rest).trim();
+    return words.replace(/^\p{Ll}/u, (first) => first.toUpperCase());
+  });
+  const read = short.map((words) => words.toLowerCase());
+  return short.map((words, index) => (read.indexOf(read[index]!) === read.lastIndexOf(read[index]!) ? words : labels[index]!));
 }

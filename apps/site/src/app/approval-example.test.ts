@@ -51,7 +51,7 @@ test("the types the page starts ticked are exactly the ones the practice approva
   assert.ok(model.sources.flatMap((source) => source.streams).length > slice.types.length);
   Object.assign(globalThis, { React });
   const { ExampleScreen } = await import("./(example)/approval-example/example-screen.tsx");
-  const counts = /(\d+) of (\d+) types of data/u.exec(renderToStaticMarkup(createElement(ExampleScreen, { model })));
+  const counts = /aria-label="[^"]*, (\d+) of (\d+) types"/u.exec(renderToStaticMarkup(createElement(ExampleScreen, { model })));
   assert.deepEqual(counts?.slice(1).map(Number), [slice.types.length, described().streams.length]);
 });
 
