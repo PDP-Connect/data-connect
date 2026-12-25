@@ -1,12 +1,11 @@
 # Docker Core OAuth fixture
 
-`docker-core-smoke-cimd.json` and its paired PEM contain a generated, public
-smoke-test RSA key. The smoke's TLS ingress serves the client metadata document from the checkout
-under test at `https://cimd.pdpp-smoke.test/`, so the container exercises the
-normal external CIMD fetch, SSRF guard and `private_key_jwt` validation paths
-without depending on any branch. The loopback
-redirect is intercepted by the in-container Playwright test. The key has never
-been used outside this fixture and is not a credential.
+`docker-core-smoke-cimd.json` is the client metadata document of the Docker Core
+smoke test, without a key. Each run makes its own RSA key, adds the public half
+as `jwks`, and serves the document from the smoke's TLS ingress at
+`https://cimd.pdpp-smoke.test/`. So the container exercises the normal external
+CIMD fetch, SSRF guard and `private_key_jwt` validation paths without depending
+on any branch, and no private key is in the repository. The loopback redirect is
+intercepted by the in-container Playwright test.
 
-Refresh owner: DataConnect maintainers. Regenerate the pair if the fixture is
-used outside automated smoke runs.
+Refresh owner: DataConnect maintainers.
