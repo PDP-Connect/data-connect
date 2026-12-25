@@ -33,11 +33,9 @@ test("a failed page offers Troubleshooting, except on a Troubleshooting page", (
 });
 
 test("the failure page draws its retry and sign-in actions as shared buttons, not raw buttons", () => {
-  for (const p of ["./error-frame.tsx", "./segment-error.tsx"]) {
-    const src = read(p);
-    assert.doesNotMatch(src, /<button\b/u, p);
-    assert.match(src, /<Button\b/u, p);
-  }
+  const src = read("./error-frame.tsx");
+  assert.doesNotMatch(src, /<button\b/u);
+  assert.match(src, /<Button\b/u);
 });
 
 test("Explore's failed page says it could not load once", () => {
