@@ -67,17 +67,35 @@ The workflow uploads the joined assessment before running the gate, so a complet
 
 A rule that no test can observe has a statement in `conformance/statements/slots`; a feature that DataConnect does not have is stated in `conformance/statements/declarations`. The statements are about the code of one commit, so read them again when the cited code changes.
 
-1. Name the commit to measure: from the suite checkout, `cli.ts pins --product <this repo>/conformance/v3 --pin product=<commit> --out subject-pins.json`.
-2. Sign: `PDPP_SUITE_DIR=<suite checkout> conformance/sign-statements.sh`. It shows every statement before it signs. Hold back a statement that is not true in every case: set its `_slot.status` to `held` and say why in `reason`. A statement about words that
-   the product shows has status `reading` and names the digests of the captured words in `readings`; when the words
-   change, read them again and update both. A statement for a rule that only a test can decide has status `not-used`.
-3. Copy what it wrote to `conformance/statements/signed` and run `conformance/scripts/record-result.mjs` with the same folder. It adds the signatures to the result and writes `conformance/reports`. Commit both.
+1. Put the artifact `dataconnect-conformance-assessment` of one complete run in an empty folder, `RUNDIR`.
+2. In the suite checkout, name the measured build. `KIT` is this repository's `conformance` folder at the measured commit:
+
+   ```sh
+   cd packages/conformance-suite
+   export PDPP_SUITE_DIR=$PWD
+   node --import tsx src/cli.ts pins --product KIT/v3 --pin product=COMMIT --out RUNDIR/subject-pins.json
+   ```
+
+3. Sign: `KIT/sign-statements.sh --run RUNDIR --report RUNDIR/assessment.json --out KIT/statements/signed`. It shows every statement before it signs.
+4. Add the signatures to the result: `node --import tsx KIT/scripts/record-result.mjs RUNDIR`. It writes `conformance/reports`. Commit both.
+
+The `_slot.status` of a statement decides what happens to it:
+
+| Status | Meaning |
+| --- | --- |
+| `ready` | Offered for signing |
+| `reading` | About words that the product shows. `readings` names the digests of the captured words; when the words change, read them again and update both |
+| `held` | Not true in every case. `reason` says why, and the result shows it |
+| `not-used` | Only a test can decide the rule |
 
 A signature is valid only for the commit it names. CI measures without signatures and shows those rules as not run.
 
 ## Known differences from the standard
 
 - An update of the source catalogue can change a source's name inside access that was already given. Core says that a grant does not change (lines 804, 1329, 1415).
+- An app whose access has version 0.2.0 can filter records, and those replies still name interface version 0.1. Core asks for a different name (line 2498).
+- When an assistant asks for access, its request names no purpose and no time limit. DataConnect sets the purpose itself and says that the assistant gave no time limit; it leaves out the sentence that the data may be kept until a deletion request (lines 1290, 2547).
+- A request whose details are not JSON, or not a list, gets the error `invalid_request`, and not `invalid_authorization_details` (line 2569).
 - The rules in the "Open" table of [the result](../reports/assessment.md) have no answer yet. Where a statement was not signed, the table says why.
 
 ## When the suite moves on

@@ -6,7 +6,7 @@
 //   PDPP_SUITE_DIR=/path/to/pdpp/packages/conformance-suite node --import tsx conformance/scripts/record-result.mjs RUNDIR
 //   (run it from PDPP_SUITE_DIR, whose loader reads the suite's TypeScript)
 //
-// RUNDIR holds the run's assessment.json and the subject-pins.json of the measured commit. CI measures without signatures;
+// RUNDIR holds the run's assessment.json and run.json, and the subject-pins.json of the measured commit. CI measures without signatures;
 // this step adds them. The suite's own code decides what each signature counts for. One refused statement stops the step.
 
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -30,7 +30,11 @@ const load = (file) => import(pathToFileURL(join(resolve(suiteDir), file)).href)
 const assessment = read(runDir, "assessment.json");
 const pins = read(runDir, "subject-pins.json");
 const [statements, declarations, subject, trustRoot] = ["statements", "declarations", "subject", "trust-root"].map((name) => signed(`${name}.json`));
+const run = read(runDir, "run.json");
 if (!isDeepStrictEqual(signed("subject-pins.json"), pins)) fail("the statements were signed for another build or configuration");
+if (run.partial || run.subject.pins.product !== pins.components.product.commit || run.suite.revision !== assessment.suite.revision) {
+  fail("run.json does not describe a complete run of the signed build");
+}
 
 const publish = await load("src/report/publish.ts");
 const { subjectSha256 } = await load("src/report/attestation.ts");
@@ -61,7 +65,10 @@ const checked = signer.checkDeclarations({
 if (checked.refused.length > 0) fail(`the suite refuses ${checked.refused.length} declarations`);
 
 const report = publish.publicAssessmentReport(screened);
-const cell = (text) => text.replaceAll("|", "\\|").replaceAll(/\s+/gu, " ").slice(0, 240);
+const cell = (text) => {
+  const line = text.replaceAll("|", "\\|").replaceAll(/\s+/gu, " ");
+  return line.length > 240 ? `${line.slice(0, 240)}…` : line;
+};
 const plural = (count) => `${count} ${count === 1 ? "test" : "tests"}`;
 const heldReason = new Map(
   readdirSync(join(conformance, "statements", "slots"))

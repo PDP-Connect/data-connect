@@ -55,5 +55,6 @@ test("stages only complete public receipts for the exact plan and checkout", (t)
   stageJoined(source, output, suite, product);
   assert.ok(existsSync(join(output, "assessment.json")));
   assert.equal(readFileSync(join(output, "assessment.md"), "utf8"), markdown);
-  assert.deepEqual(readdirSync(output).sort(), ["assessment.json", "assessment.md"]);
+  assert.deepEqual(readdirSync(output).sort(), ["assessment.json", "assessment.md", "run.json"]);
+  assert.equal(readFileSync(join(output, "run.json"), "utf8").includes("private-log-marker"), false);
 });

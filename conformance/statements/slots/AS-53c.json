@@ -1,8 +1,8 @@
 {
   "_slot": {
     "recordId": "AS-53c",
-    "status": "ready",
-    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "status": "held",
+    "reason": "Not signed: details that are not JSON, or not a list, get invalid_request and not the error that Core names.",
     "evidenceMethod": "exchange",
     "role": "authorization-server",
     "level": "normative-statement",

@@ -9,10 +9,10 @@
       "family:8.L2370a/captured-blob-range-advertisement"
     ],
     "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
-    "issuedAt": "2026-12-25T22:12:20Z",
-    "expiresAt": "2027-03-25T22:12:20Z",
+    "issuedAt": "2026-12-25T22:46:24Z",
+    "expiresAt": "2027-03-25T22:46:24Z",
     "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
-    "signature": "nMAeWGdXhKZ6INxlKnw4O6T61uxwS3k0GIW+D0vpzRoTaGGVp3No48Y8lzhkBegOhIfPT7oCxy5lBa2lJIWaBA=="
+    "signature": "DXHe+/48h/nyd/vWtD+SgXNzEmm58k/pQe3euF53iy8/Qi998DDu2Q3hZc1plCUrUUY78PnEZfwmlqc/AKECDg=="
   },
   {
     "kind": "declaration",
@@ -27,10 +27,10 @@
       "legacy:RS-28/evidence-disclosure-is-stable-across-hidden-only-change"
     ],
     "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
-    "issuedAt": "2026-12-25T22:12:20Z",
-    "expiresAt": "2027-03-25T22:12:20Z",
+    "issuedAt": "2026-12-25T22:46:24Z",
+    "expiresAt": "2027-03-25T22:46:24Z",
     "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
-    "signature": "+yUEYjGId+cBpA9A6sAWED6r/e34Jm20rLWOYD7PGcUgsP4LXa4cPzrKmexntS1Y8X7R8Ommv0j5wCf4CNfdCQ=="
+    "signature": "pWiQ9j23D2pdWPi+lzsGhHSyjO7zL6OKRzpuGrlBR2mF60/CfR14+2YzeXDDwf6B1chLzdxRnIYefw/I1MG9CA=="
   },
   {
     "kind": "declaration",
@@ -43,10 +43,10 @@
       "legacy:AS-44/terminal-record-omits-deleted-source-value"
     ],
     "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
-    "issuedAt": "2026-12-25T22:12:20Z",
-    "expiresAt": "2027-03-25T22:12:20Z",
+    "issuedAt": "2026-12-25T22:46:24Z",
+    "expiresAt": "2027-03-25T22:46:24Z",
     "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
-    "signature": "qmztMf4w5akiGc/yuRDXG0pO2Am3Ps5DCARzh8q48qgKmrOiFvGtEZsoC7LlxEnJzshwu2UxassgU4l80D9mAg=="
+    "signature": "xcSo2CwGs5OitBiGa0zeeUmGxVaT8tjWUPQTg433QuOBxBP1mHFTEQx2GDezNw+ex6DVW3mig6mfq1RUbwLdDw=="
   },
   {
     "kind": "declaration",
@@ -61,10 +61,10 @@
       "legacy:7.4-5/later-grant-keeps-the-subject-identifier-after-the-election-changes"
     ],
     "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
-    "issuedAt": "2026-12-25T22:12:20Z",
-    "expiresAt": "2027-03-25T22:12:20Z",
+    "issuedAt": "2026-12-25T22:46:24Z",
+    "expiresAt": "2027-03-25T22:46:24Z",
     "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
-    "signature": "6FWpNOK0ao0hPjPyEuOL19byFYV277RrpimUR/z8Zdm3uJB6aa9/bTG/gukp6ZPjJII716Bmd/9Cm9tCZgi+BA=="
+    "signature": "IjX5kqECYyrX/vX+VnwsRVyn91sspeGAWGFFoSRV4Atr6Yx6LJaQw7VJXM+OgekfLQr7qiAVt7iq33FPipt5DQ=="
   },
   {
     "kind": "declaration",
@@ -84,10 +84,10 @@
       "legacy:RS-3/D1a-restored-cache-keeps-original-lifetime"
     ],
     "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
-    "issuedAt": "2026-12-25T22:12:20Z",
-    "expiresAt": "2027-03-25T22:12:20Z",
+    "issuedAt": "2026-12-25T22:46:24Z",
+    "expiresAt": "2027-03-25T22:46:24Z",
     "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
-    "signature": "jP6RZF/y2DhGGlg3lI5JHkuLUzmWIHX8k5NBmVzaNnLtVqHo45uZQmyhVpP6ZukYKxV8wUpDFCARFAtBiF5iCg=="
+    "signature": "4uQJ2UKDnVDV5fTQwNF7pSpLJ0LuLKKwgcwsCZbq9mKyi0G3b7kCxehusHMgJjtFBttBlDGPXy2r+57no0ElCA=="
   },
   {
     "kind": "declaration",
@@ -102,10 +102,10 @@
       "legacy:RS-27/independent-read-and-action-rights"
     ],
     "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
-    "issuedAt": "2026-12-25T22:12:20Z",
-    "expiresAt": "2027-03-25T22:12:20Z",
+    "issuedAt": "2026-12-25T22:46:24Z",
+    "expiresAt": "2027-03-25T22:46:24Z",
     "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
-    "signature": "WEnAsYSWY4/aWsdGlIs2p17fOiCDwc4fxpbvm5P+eZ036cAR2BlSvgVXVOWWjx5idh755e5xvBz30apjDo9lDA=="
+    "signature": "tFX2X/TZ1tiRTxrK0EEDBAIAYkrSa8j/d7ObZ1G7xwSXtWZd5bnJC1CaC6A7KEOrxH98YWKYtZ/fEtKq6AJLDg=="
   },
   {
     "kind": "declaration",
@@ -118,10 +118,10 @@
       "family:8.L2431b/rate-limit-refusal-retry-after"
     ],
     "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
-    "issuedAt": "2026-12-25T22:12:20Z",
-    "expiresAt": "2027-03-25T22:12:20Z",
+    "issuedAt": "2026-12-25T22:46:24Z",
+    "expiresAt": "2027-03-25T22:46:24Z",
     "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
-    "signature": "9wPnOTaSusBFIcpaxqoXctf4hAdNFgYz71e7d+otYqCG4DZyn1cOCEH/MeFSmtQE6Mu6KTk88+I0h74A01FiBQ=="
+    "signature": "MkaBFKZu8St7CZxZViiFibq4V+WT56NOIMSsPxeIREQEC9B2AsrJRMy0TFKOoAoqHSkCIzjuqddKmlD4/cQlBQ=="
   },
   {
     "kind": "declaration",
@@ -141,10 +141,10 @@
       "legacy:AS-52/representative-authority-precedes-private-review"
     ],
     "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
-    "issuedAt": "2026-12-25T22:12:20Z",
-    "expiresAt": "2027-03-25T22:12:20Z",
+    "issuedAt": "2026-12-25T22:46:24Z",
+    "expiresAt": "2027-03-25T22:46:24Z",
     "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
-    "signature": "/BL4QAnTMUshcjaojrpywj0QKOdqIk0x42vnV2wMF7wUgZ0QKZR8M50o7RPFLIyg2GoGXxuCdVIn2xWxsxwTCg=="
+    "signature": "DcXg5n7CMexFIP2gzFI1bRxX7C8KW4lkDkpJO8e/u2L/r/sVuvoBWZIqcunhw/+9l+sJ4LO6da4WpDVZTDlIBA=="
   },
   {
     "kind": "declaration",
@@ -156,10 +156,10 @@
       "legacy:RS-3/signed-token-refused-after-revocation-before-expiry"
     ],
     "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
-    "issuedAt": "2026-12-25T22:12:20Z",
-    "expiresAt": "2027-03-25T22:12:20Z",
+    "issuedAt": "2026-12-25T22:46:24Z",
+    "expiresAt": "2027-03-25T22:46:24Z",
     "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
-    "signature": "fTZ7Nwluv5ws0lQRpMsIXTp0mSUqI4iUkvqMTpbREhX/8//fF6g0mVVhCTjR4Qljmx5yt5bmrXM8XYue6eV+Aw=="
+    "signature": "OQLZlh9ivpVpNr6sm1tlo+QpjNg+MWlV6zxE/HRczN2uURiQi2/yrS69WjD4QMyeczB01poK6p/w2jbsUpSlDQ=="
   },
   {
     "kind": "declaration",
@@ -177,9 +177,9 @@
       "legacy:RS-18/loopback-signed-url-expires-by-token-deadline"
     ],
     "signer": "Tim Nunamaker, Protocol Engineer, Open Data Labs",
-    "issuedAt": "2026-12-25T22:12:20Z",
-    "expiresAt": "2027-03-25T22:12:20Z",
+    "issuedAt": "2026-12-25T22:46:24Z",
+    "expiresAt": "2027-03-25T22:46:24Z",
     "subjectSha256": "a755f2ddefa955259cafca0bb5f54a9bad09c392446c3128859fd55d7f592801",
-    "signature": "6lNZzZG402DCyjM0wcJ5zW1zqsoIYf/m4d2uPQL86LPro+L8RrHlNPxN6CPcQn4cgFtuR9YgGQDjsg+zk3OoDA=="
+    "signature": "N2pIboTcOLVgBn9VCStEXytVs8UlVVSD6/wkHBq9j/bakAsNHhEAKN3hLCdhsHhCzWWZPjMtV+Jq86LbBgu8BQ=="
   }
 ]

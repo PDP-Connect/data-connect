@@ -269,6 +269,7 @@ jobs:
           path: |
             ${{ runner.temp }}/dc-public-assessment/assessment.json
             ${{ runner.temp }}/dc-public-assessment/assessment.md
+            ${{ runner.temp }}/dc-public-assessment/run.json
           if-no-files-found: error
       - name: Compare against the committed assessment
         run: |

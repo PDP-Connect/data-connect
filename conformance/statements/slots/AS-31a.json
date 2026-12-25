@@ -1,8 +1,8 @@
 {
   "_slot": {
     "recordId": "AS-31a",
-    "status": "ready",
-    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "status": "held",
+    "reason": "Not signed: when an assistant asks, the server sets the purpose, because the request names none.",
     "evidenceMethod": "exchange",
     "role": "authorization-server",
     "level": "normative-statement",

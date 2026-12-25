@@ -1,8 +1,8 @@
 {
   "_slot": {
     "recordId": "8.L2498c",
-    "status": "ready",
-    "reason": "Statement about the server's code at the measured commit; not a measured outcome.",
+    "status": "held",
+    "reason": "Not signed: an app whose access has version 0.2.0 can filter records, and those replies still say 0.1.",
     "evidenceMethod": "exchange",
     "role": "resource-server",
     "level": "must-not",

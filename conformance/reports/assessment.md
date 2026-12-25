@@ -13,8 +13,8 @@ Test affordances to bind in the kit (a record may need more than one):
 
 | Role | Pass | Fail | Attested (maker statement) | Not measured |
 | --- | ---: | ---: | --- | --- |
-| authorization-server | 495 | 0 | 40 (0 reviewed, 40 not reviewed) | 77 (76 not run, 1 inconclusive, 0 error) |
-| resource-server | 325 | 0 | 7 (0 reviewed, 7 not reviewed) | 40 (40 not run, 0 inconclusive, 0 error) |
+| authorization-server | 495 | 0 | 36 (0 reviewed, 36 not reviewed) | 81 (80 not run, 1 inconclusive, 0 error) |
+| resource-server | 325 | 0 | 6 (0 reviewed, 6 not reviewed) | 41 (41 not run, 0 inconclusive, 0 error) |
 
 ## Failures
 
@@ -28,9 +28,9 @@ Known differences from the standard: [conformance/v3/README.md](../v3/README.md#
 
 ## Attested, not measured
 
-No test can observe these 47 rules. Tim Nunamaker, Protocol Engineer, Open Data Labs, answers for them until 2027-03-25. AI models wrote the statements and compared them with the code; no person checked the code. The texts are in [statements/signed/statements.json](../statements/signed/statements.json).
+No test can observe these 42 rules. Tim Nunamaker, Protocol Engineer, Open Data Labs, answers for them until 2027-03-25. AI models wrote the statements and compared them with the code; no person checked the code. The texts are in [statements/signed/statements.json](../statements/signed/statements.json).
 
-4.11-7, 4.3-5, 5.10-7, 5.3-7, 5.6-11, 5.6-8, 6.11-14, 6.11-17, 6.11-6, 6.12-23, 6.12-32, 6.16-17, 6.R1069-2, 6.R1202-1, 6.R1286-1, 6.R1288-1, 6.R1290-1, 6.R1291-1, 6.R1292-1, 6.R1293-1, 6.R1294-1, 6.R1297-1, 6.R1298-1, 6.R1299-1, 7-1398-5, 7.12-2, 7.15-12, 7.2-14, 7.22-7, 7.23-15, 8.14-3, 8.17-9, 8.3-11, 8.L2498c, AS-11a, AS-11c, AS-27b, AS-29a, AS-2c, AS-30e, AS-31a, AS-45, AS-53c, AS-56c, RS-2a, S10-revocation-17, S10-token-security-5
+4.11-7, 5.10-7, 5.3-7, 5.6-11, 5.6-8, 6.11-14, 6.11-17, 6.11-6, 6.12-23, 6.12-32, 6.16-17, 6.R1069-2, 6.R1202-1, 6.R1286-1, 6.R1288-1, 6.R1291-1, 6.R1292-1, 6.R1293-1, 6.R1294-1, 6.R1297-1, 6.R1298-1, 6.R1299-1, 7-1398-5, 7.12-2, 7.15-12, 7.2-14, 7.22-7, 7.23-15, 8.14-3, 8.17-9, 8.3-11, AS-11a, AS-11c, AS-27b, AS-29a, AS-2c, AS-30e, AS-45, AS-56c, RS-2a, S10-revocation-17, S10-token-security-5
 
 ## Not offered
 
@@ -47,13 +47,14 @@ DataConnect does not have these optional features, so the tests for them do not 
 - self-contained-jwt (1 test)
 - signed-blob-redirect (7 tests)
 
-## Open: 117 rules neither measured nor attested
+## Open: 122 rules neither measured nor attested
 
 These rules have no answer. That is not a pass and not a found failure: the test setup cannot show them yet, the statement did not hold in every case, or DataConnect does not offer the feature.
 
 | Rule | Core line | Why |
 | --- | ---: | --- |
 | 4.11-2 | 589 | Requires two independently scoped owner tokens over the same disposable reference. |
+| 4.3-5 | 286 | Not signed: the page for an assistant shows the sentence about identifiers only beside fields that the owner can leave out. |
 | 4.4-2 | 294 | Matched populated and zero-output comparisons for both exact effective scopes. |
 | 4.7-15 | 449 | A matched 403 field_not_granted trace and a distinct same-build, same-fixture, same-scope granted control observing both lookups. |
 | 4.7-8a | 443 | DataConnect does not offer this feature (see above). |
@@ -83,6 +84,7 @@ These rules have no answer. That is not a pass and not a found failure: the test
 | 6.R1041-1 | 1041 | An independently classified client registration inventory with synthetic private values |
 | 6.R1051-2 | 1051 | Not signed: the text does not yet hold for approving an assistant or signing in from another device. |
 | 6.R1069-1 | 1069 | Not signed: the text does not yet hold for approving an assistant or signing in from another device. |
+| 6.R1290-1 | 1290 | Not signed: when an assistant asks, the page says that it did not say how long it keeps the data, and not that it may keep the data until a deletion request. |
 | 7-1390-10 | 1390 | DataConnect does not offer this feature (see above). |
 | 7-1390-11 | 1390 | DataConnect does not offer this feature (see above). |
 | 7-1390-5 | 1390 | DataConnect does not offer this feature (see above). |
@@ -136,17 +138,20 @@ These rules have no answer. That is not a pass and not a found failure: the test
 | 8.L2362a | 2362 | The target supplies no independently bound owner blob scope and one-dimension controls. |
 | 8.L2431a | 2431 | DataConnect does not offer this feature (see above). |
 | 8.L2431b | 2431 | DataConnect does not offer this feature (see above). |
+| 8.L2498c | 2498 | Not signed: an app whose access has version 0.2.0 can filter records, and those replies still say 0.1. |
 | AS-23a | 2539 | DataConnect does not offer this feature (see above). |
 | AS-23b | 2539 | DataConnect does not offer this feature (see above). |
 | AS-23c | 2539 | DataConnect does not offer this feature (see above). |
 | AS-28b | 2544 | A reading of whether the review's relative wording ("ago") is a relative label for the time bounds, and whether the AS verified it for them: the owner-visible text carries it. |
-| AS-39 | 2555 | AS-39 passes only with its component 7.21-1, which this report does not include AS-39 passes only with its component 7-1692-0, which this report does not include AS-39 passes only with its component 7.21-15, which this report does not inclu |
+| AS-31a | 2547 | Not signed: when an assistant asks, the server sets the purpose, because the request names none. |
+| AS-39 | 2555 | AS-39 passes only with its component 7.21-1, which this report does not include AS-39 passes only with its component 7-1692-0, which this report does not include AS-39 passes only with its component 7.21-15, which this report does not inclu… |
 | AS-41a | 2557 | A captured deployment ending-interface inventory and matching controls for every listed interface. |
 | AS-44a | 2560 | The owner's history read |
 | AS-44d | 2560 | The owner's history read |
 | AS-46a | 2562 | No security revocation and owner display probes. |
 | AS-46c | 2562 | Not signed: the words that the test captures for keep leave out the server's sentence about data that another access does not cover. |
-| AS-50b | 2566 | Terminal decisions that distinguish hosted identity refusal from local policy denial (the mismatched identity: HTTP 401, code invalid_client; the policy-denied identity: HTTP 400, no refusal code read; owner steps read: HTTP 400 with no red |
+| AS-50b | 2566 | Terminal decisions that distinguish hosted identity refusal from local policy denial (the mismatched identity: HTTP 401, code invalid_client; the policy-denied identity: HTTP 400, no refusal code read; owner steps read: HTTP 400 with no red… |
+| AS-53c | 2569 | Not signed: details that are not JSON, or not a list, get invalid_request and not the error that Core names. |
 | AS-56a | 2572 | This duty needs review of the captured page: wording about that ordinary access confers no independent-recipient disclosure authority was not recognized. |
 | AS-56b | 2572 | This duty needs review of the captured page: wording about the distinction for processors acting on the app's behalf was not recognized. |
 | AS-7a | 2520 | Not signed: the captured summary shows the end date that the server enforces among the app's own declarations, and 6.R1069-1 asks the same question. |
@@ -169,4 +174,4 @@ These rules have no answer. That is not a pass and not a found failure: the test
 | RS-25c | 2604 | A disposable collection producer and independently controllable clock |
 | RS-25d | 2604 | Requires a paged sync and a new same-scope session after independent fixture collection. |
 | RS-28b | 2607 | DataConnect does not offer this feature (see above). |
-| RS-9a-lookup-order | 2587 | The resource server's statement of the order in which it looks a record up and refuses a client filter; the wire shows the filter refused first, but a product that looked the record up and ignored the result draws the same refusals, so only |
+| RS-9a-lookup-order | 2587 | The resource server's statement of the order in which it looks a record up and refuses a client filter; the wire shows the filter refused first, but a product that looked the record up and ignored the result draws the same refusals, so only… |
