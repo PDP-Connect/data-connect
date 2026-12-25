@@ -14,6 +14,7 @@ import {
 import { isNullish } from "../../lib/nullish.ts";
 import { getDb } from "../db.ts";
 import { fingerprintDeviceAttemptManifest } from "../device-ingest-attempt-context.ts";
+import { type PersonScope, requirePersonScope } from "../person-scope.ts";
 import {
   getStorageBackendKind,
   isPostgresStorageBackend,
