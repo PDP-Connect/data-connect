@@ -92,6 +92,10 @@ export const POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS: readonly string[] = [
   // unexplained skip in a run, which would hide the second.
   "blob publication reports a retryable conflict when reclamation wins the pre-binding window",
   "blob publication reports a retryable conflict when reclamation wins its FK lock",
+  "PostgreSQL device-ingest conformance: a long batch stores what the same records store one by one",
+  "PostgreSQL device-ingest conformance: a long batch that meets a deadlock saves each record once",
+  "PostgreSQL device-ingest conformance: a refused record in a long batch",
+  "PostgreSQL device-ingest conformance: an append-only stream in a long batch",
   "PostgreSQL device-ingest conformance: derived repair and canonical records",
   "PostgreSQL device-ingest conformance: device ack ignores held semantic index capacity",
   "PostgreSQL device-ingest conformance: device/direct writer collision matrix",
@@ -103,6 +107,7 @@ export const POSTGRES_UNNAMED_SKIP_TEST_NAME_ROWS: readonly string[] = [
   "PostgreSQL device-ingest conformance: simultaneous identity matrix",
   "PostgreSQL device-ingest conformance: stranded processing diagnostics",
   "PostgreSQL device-ingest conformance: version-CAS stale-overwrite adversarial matrix",
+  "PostgreSQL device-ingest conformance: words over the limit are found at once and meanings after a sweep",
   "PostgreSQL: a crash before the reconciliation transaction commits leaves scheduler_run_history fully intact for a clean retry",
   "PostgreSQL: an accepted replay of an already-committed batch prefix advances neither the checkpoint nor repair work",
   "PostgreSQL: connector-wide invalidation (deleteAllRecordsForConnector) is detected and repaired by the summary primitive without a per-record dirty hook",
