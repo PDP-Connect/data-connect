@@ -886,6 +886,10 @@ button.rr-g-row {
   gap: var(--gap-check);
   font-size: var(--text-row);
 }
+/* What opens under an answer, in an area that is always there. The gap is on the text, so a closed area has none. */
+.rr-g-check + [aria-live] > * {
+  padding-top: var(--gap-stack);
+}
 /* A radio is drawn, not left to the browser: an unchosen one has an edge that reaches 3:1 on the page in both
    themes, a chosen one is filled with the accent. The size is the one the touch rule gives a bare checkbox. */
 .rr-g-check input[type="radio"] {

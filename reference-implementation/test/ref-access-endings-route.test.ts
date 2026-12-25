@@ -177,7 +177,7 @@ test("receipt uses the committed owner row only, and an identical retry returns 
   }
   const review = await f.request(reviewPath, { query: { action: "revoke", grant_id: ["one", "two"] } });
   const rows = (review.body as { grants: { statements?: readonly string[] }[] }).grants;
-  assert.ok(rows[0]?.statements?.some(line => line.includes("not proof of deletion")));
+  assert.ok(rows[0]?.statements?.some(line => line.includes("not proof that the data is gone")));
   assert.ok(rows[0]?.statements?.some(line => line.includes("no maximum delay")));
   assert.equal(rows[1]?.statements, undefined);
   f.ctx.ownerScope = () => scopeFor("other-fixture-owner");

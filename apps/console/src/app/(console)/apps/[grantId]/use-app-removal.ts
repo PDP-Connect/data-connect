@@ -101,10 +101,11 @@ export function useAppRemoval(
       : { status: "failed", reason: result.failureReason ?? "unknown" }));
   }
 
-  function completeReviewedRemoval() {
+  /** Everything the page showed has ended. It names those permissions, because the app can be approved again meanwhile. */
+  function completeReviewedRemoval(shownGrantIds: readonly string[]) {
     setError(null);
     setAppQuestion(null);
-    setRemoved((previous) => [...previous, "all"]);
+    setRemoved((previous) => [...previous, "all", ...shownGrantIds.map((id) => `grant:${id}`)]);
     router.refresh();
   }
 
