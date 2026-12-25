@@ -143,7 +143,8 @@ export function sourceHold(
   if (credential?.usable === false) {
     return { crashes: 0, reason: "key_missing", runId: null, start: "person" };
   }
-  const telling = runs.filter(tells);
+  // A run that ended in the future was stored before the clock was set back: until the clock passes it, it decides nothing.
+  const telling = runs.filter((run) => tells(run) && !(Date.parse(run.completedAt ?? "") > now));
   const [newest] = telling;
   if (!newest) {
     return { marked: false, start: "now" };
@@ -165,10 +166,8 @@ export function sourceHold(
     if (waitMs === undefined) {
       return waitForPerson("crashed", crashes);
     }
-    const endedAt = Date.parse(newest.completedAt ?? "");
-    const at = endedAt + waitMs;
-    // An end in the future means the clock was set back since: waiting for it to catch up could take hours.
-    return endedAt <= now && now < at
+    const at = Date.parse(newest.completedAt ?? "") + waitMs;
+    return now < at
       ? { at, crashes, marked: true, reason: "crashed", runId, start: "later" }
       : { marked: true, start: "now" };
   }

@@ -106,8 +106,11 @@ test("closing DataConnect during a sync, however often, is not a crash", () => {
   assert.equal(waits([cutBeforeTheUpdate, cutBeforeTheUpdate, cutBeforeTheUpdate]), "start", "runs cut before the update");
 });
 
-test("a crash dated in the future does not make the source wait for the clock to catch up", () => {
-  assert.equal(waits([crash(-120), good]), "start marked");
+test("runs dated in the future, from before the clock was set back, decide nothing until the clock passes them", () => {
+  assert.equal(waits([crash(-120), good]), "start");
+  assert.equal(waits([crash(-120), crash(-150), crash(-180), good]), "start");
+  assert.equal(waits([run({ ...asked, completedAt: ago(-120) }), good]), "start");
+  assert.equal(waits([crash(-120), crash(1), good]), "time", "what ended since still counts");
 });
 
 test("a source that asked and got no answer waits for the person, also when a restart cut it", () => {

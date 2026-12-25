@@ -128,9 +128,6 @@ export function scheduleSentence(name: string | null, schedule: FirstSyncFacts["
     return name ? `DataConnect checks ${name} only when you ask.` : "DataConnect checks for new records only when you ask.";
   }
   if (state.kind === "scheduled") {
-    if (schedule?.hold?.start === "person") {
-      return `Waiting for you. After that, DataConnect checks ${name ?? "for new records"} ${state.every}.`;
-    }
     return name ? `DataConnect checks ${name} ${state.every}.` : `DataConnect checks for new records ${state.every}.`;
   }
   return null;
