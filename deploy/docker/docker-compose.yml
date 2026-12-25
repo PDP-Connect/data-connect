@@ -87,7 +87,8 @@ services:
       # It reads no file from it. Without it the builder skips and says why.
       - pdpp-postgres-data:/var/lib/pdpp-postgres-volume:ro
     ports:
-      - "${PDPP_WEB_PORT:-7662}:3000"
+      # This machine only, unless PDPP_WEB_PORT names another address.
+      - "${PDPP_WEB_PORT:-127.0.0.1:7662}:3000"
     depends_on:
       postgres:
         condition: service_healthy

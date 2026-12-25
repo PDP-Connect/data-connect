@@ -116,7 +116,7 @@ import {
 import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
 import { gapDetailSentences, shareKindsSaid } from "../../lib/not-copied-words.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
-import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canStartSync as sourceCanStartSync, manifestCredentialKind, manualStartWithheld, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canStartSync as sourceCanStartSync, manifestCredentialKind, manualStartWithheld, scheduleArmed, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
 import { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection } from "../connection-id.ts";
@@ -141,7 +141,7 @@ import { ConnectionConfirmation } from "./connection-confirmation.tsx";
 import { DeviceSteps } from "./device-steps.tsx";
 import { ConnectionDangerZone } from "./connection-danger-zone.tsx";
 import { dataHome } from "../add/data-home.ts";
-import { ConnectionDeviceRecoverySteps, ConnectionDiagnostics, ConnectionRecoverySummary, unfinishedHistorySentence } from "./connection-diagnostics.tsx";
+import { ConnectionDeviceRecoverySteps, ConnectionDiagnostics, ConnectionRecoverySummary, historyImportSentence, unfinishedHistorySentence } from "./connection-diagnostics.tsx";
 import { ConnectorInstallPrompt } from "./connector-install-prompt.tsx";
 import { AddAnotherAccount } from "./add-another-account.tsx";
 import { RenameConnection } from "./rename-connection.tsx";
@@ -956,7 +956,7 @@ export function ConnectorPageView({
   // The Schedule section reads this page's own schedule; do not promise cadence when that read failed.
   const answerSource = model.scheduleError ? source : { ...source, schedule: model.schedule };
   // One input for the status words and the sentence above the sections, so both read the same schedule fact.
-  const statusOptions = { language, now: renderedAt, offset, zone, serviceName, updateReady, viewerCanUpdateConnectors, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
+  const statusOptions = { language, now: renderedAt, offset, zone, serviceName, updateReady, viewerCanUpdateConnectors, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[] };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   // The status words decide whether any manual start is offered; this page adds none of its own against them.
   const scheduleSyncAvailable = !restoring && connectionPrimaryAction?.kind === "reattach_schedule" && primaryAction.kind === "sync" && !manualStartWithheld(source);
@@ -978,7 +978,7 @@ export function ConnectorPageView({
       : null;
   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;
   const deviceStepsAvailable = hasDeviceLocalRemediation;
-  const unfinishedHistory = archived || revoked ? null : unfinishedHistorySentence(sourceInstances, language);
+  const unfinishedHistory = archived || revoked ? null : unfinishedHistorySentence(sourceInstances, language) ?? historyImportSentence(source.history_import, scheduleArmed(answerSource, renderedAt), sourceCanStartSync(source));
   const recordTotal = sourceRecordCount(source);
   const hasBrowseableRecords = (recordTotal.count ?? recordTotal.countHint ?? 0) > 0 || Boolean(model.newestRecords?.length);
   const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;
@@ -1331,7 +1331,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
                       <li className="text-sm" key={sync.run_id}>
                         <span>{sourceDateLabel(sync.first_at, zone, language, Date.parse(now)) ?? "Time unavailable"}: </span>
                         {typeof sync.event_count === "number" ? <span>{formatCount(sync.event_count, language)} events. </span> : null}
-                        {sync.failure_reason ? <>{resolveSyncCause({ reason: sync.failure_reason }, displayName).sentence} Code: <code className="break-words font-mono text-xs">{sync.failure_reason}</code></> : null}
+                        {sync.failure_reason ? <>{resolveSyncCause({ reason: sync.failure_reason }, displayName, { credentialKind: model.source.credential_kind }).sentence} Code: <code className="break-words font-mono text-xs">{sync.failure_reason}</code></> : null}
                       </li>
                     ))}
                   </ul> : null}

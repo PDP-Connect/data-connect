@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 #[cfg(windows)]
-mod windows_job;
+pub(super) mod windows_job;
 
 const SUPERVISOR_EVENT: &str = "process-supervisor";
 pub(crate) const READINESS_POLL_INTERVAL: Duration = Duration::from_millis(50);

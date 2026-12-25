@@ -33,8 +33,7 @@ const TOP_LEVEL_REGEX_2 = /owner-agent/i;
  *   - default-account delete (I6): a default-account connection is deletable;
  *     the cascade erases its cursor and browser profile and writes a tombstone
  *     so implicit materialization cannot silently re-create it, while an
- *     explicit owner re-connect clears the tombstone and starts from an empty
- *     cursor;
+ *     explicit owner re-connect starts a new connection with an empty cursor;
  *   - active-run refusal (I7): delete under an active-run lease → 409
  *     connection_run_active, no rows erased;
  *   - grants untouched (I10): a disclosure grant for the connector type is
@@ -1091,7 +1090,7 @@ test("owner-agent delete erases a default-account connection (I6): records, curs
   });
 });
 
-test("an explicit owner re-connect after a default-account delete re-creates the connection with an empty cursor", async () => {
+test("an explicit owner re-connect after a default-account delete starts a new connection with an empty cursor", async () => {
   await withServer(async ({ asUrl, rsUrl }) => {
     const manifest = await registerConnector(asUrl, loadReferenceManifest("github"));
     const connectorKey = canonicalConnectorKey(manifest.connector_id);
@@ -1107,21 +1106,25 @@ test("an explicit owner re-connect after a default-account delete re-creates the
     const del = await deleteConnection(rsUrl, ownerToken, `/v1/owner/connections/${defaultId}`);
     assert.equal(del.status, 200, JSON.stringify(del.body));
 
-    // The explicit connect path (POST /_ref/connectors/:id/run) clears the
-    // tombstone, then materializes the default account again.
+    // The explicit connect path (POST /_ref/connectors/:id/run) lets the
+    // default account come back, then materializes it again.
     assert.equal(
       store.clearDefaultAccountTombstone({ connectorId: connectorKey, ownerSubjectId: OWNER_SUBJECT_ID }),
       true
     );
-    assert.equal(countTombstones(defaultId), 0);
+    assert.equal(countTombstones(defaultId), 1, "the deleted id stays marked");
     const readded = await store.ensureDefaultAccountConnection({
       connectorId: connectorKey,
       now: NOW,
       ownerSubjectId: OWNER_SUBJECT_ID,
     });
-    assert.equal(readded.connectorInstanceId, defaultId, "same deterministic id");
+    assert.notEqual(readded.connectorInstanceId, defaultId, "a new connection");
     assert.equal(readded.status, "active");
-    assert.equal(countRows("connector_state", defaultId), 0, "the re-added source starts with no cursor (full backfill)");
+    assert.equal(
+      countRows("connector_state", readded.connectorInstanceId),
+      0,
+      "the re-added source starts with no cursor (full backfill)"
+    );
     assert.equal(
       store.clearDefaultAccountTombstone({ connectorId: connectorKey, ownerSubjectId: OWNER_SUBJECT_ID }),
       false,

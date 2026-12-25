@@ -453,7 +453,7 @@
     "server/connector-install/manifest-registration.ts#(module)": 1,
     "server/connector-maintenance-sweep.ts#(module)": 1,
     "server/db.ts#buildSqliteSchema": 1,
-    "server/index.ts#(module)": 2,
+    "server/index.ts#(module)": 3,
     "server/index.ts#buildAsApp": 1,
     "server/index.ts#buildAsApp.ownerPersonScope": 2,
     "server/index.ts#buildAsApp.readCurrentAuthority": 1,
@@ -478,7 +478,7 @@
     "server/pairwise-identity.ts#initializePairwiseIdentityRootKey": 1,
     "server/pairwise-identity.ts#lookupPairwiseInstanceMapping.withPostgresTransaction(callback)": 1,
     "server/pairwise-identity.ts#persistTrustedClientSectorMembership.withPostgresTransaction(callback)": 1,
-    "server/pairwise-identity.ts#resolvePairwiseHandle.withPostgresTransaction(callback)": 1,
+    "server/pairwise-identity.ts#resolvePairwiseHandle": 1,
     "server/postgres-storage.ts#bootstrapPostgresSchema.(anonymous)": 1,
     "server/postgres-storage.ts#runPostgresSemanticHnswMaintenance": 1,
     "server/record-live-count-seeding.ts#runRecordLiveCountSeedRound": 1,
@@ -552,6 +552,8 @@
     "runtime/controller.ts#createController.probeForwardEvidenceDebt": 1,
     "server/connector-summary-evidence-engine.ts#repairCandidate": 1,
     "server/index.ts#createReferenceSchedulerManager.restart.getForwardEvidenceDebt": 1,
+    "server/index.ts#createReferenceSchedulerManager.restart.getHistoryImport": 1,
+    "server/index.ts#createReferenceSchedulerManager.restart.getHistoryImport.detachFromRequest(callback)": 1,
     "server/index.ts#startServerOwned.onDeviceSilenceOpened.connectorDisplayName": 1
   },
   "unscopedPersonalSql": {

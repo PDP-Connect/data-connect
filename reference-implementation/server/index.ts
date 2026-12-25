@@ -41,6 +41,7 @@ import {
 } from "../scripts/stream-health-audit/authority.ts";
 import { emitControllerBootedAndStashEpoch, reconcileOrphanedRunsAtBoot } from "../lib/controller-boot.ts";
 import { exec, getOne, referenceQueries, transaction } from "../lib/db.ts";
+import { historyImport } from "../lib/history-import.ts";
 import { checkOrphanedRecords } from "../lib/orphaned-record-check.ts";
 import {
   createTraceContext,
@@ -58,6 +59,7 @@ import {
   type RunKey,
   searchSpine,
 } from "../lib/spine.ts";
+import { displayRecoveryHint } from "../lib/sync-cause.ts";
 import { buildEventPayload } from "../operations/as-client-event-subscriptions/index.ts";
 import type {
   ConnectorIdentityPageBoundary,
@@ -1323,6 +1325,7 @@ interface OwnerDeviceAuthStore {
   ) => Promise<unknown>;
 }
 
+const HISTORY_IMPORT_SCOPE = systemScope("the scheduler continues a source's older history for its owner");
 // The maintenance tick, not a request, names a connection in the device-silence push; it acts as that connection's owner.
 const DEVICE_SILENCE_PUSH_SCOPE = systemScope("device-silence push names the owner's connection");
 const AS_PORT = Number.parseInt(process.env.AS_PORT || "7662", 10);
@@ -11977,6 +11980,10 @@ export function createReferenceSchedulerManager({
             if (typeof terminalData.connector_error_retryable === "boolean") {
               connectorError.retryable = terminalData.connector_error_retryable;
             }
+            const displayHint = displayRecoveryHint(terminalData.connector_error_recovery_hint);
+            if (displayHint) {
+              connectorError.recovery_hint = displayHint;
+            }
           }
           // The runtime reports the checkpoint outcome as the flat
           // `checkpoint_commit_status`; scheduler records read `commit_status`.
@@ -12091,6 +12098,12 @@ export function createReferenceSchedulerManager({
           );
           return null;
         }
+      },
+      // Every run of the connection counts, whoever started it: the page reads the same rows (`history_import`).
+      getHistoryImport: async (connectorInstanceId, scheduledOwnerSubjectId) => {
+        // A schedule changed by a request restarts the scheduler inside that request; its ticks are the server's own work.
+        const owner = detachFromRequest(() => personScopeForConnectionOwner(HISTORY_IMPORT_SCOPE, scheduledOwnerSubjectId));
+        return historyImport((await schedulerStore.listHistoryImportRuns?.(owner, [connectorInstanceId])) ?? []);
       },
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
       getNonPressureRecoverableCount: async (connectorId, connectorInstanceId) => {

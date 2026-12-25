@@ -1824,7 +1824,7 @@ if (POSTGRES_URL) {
 			return await recordsScansOf(sql, params);
 		};
 		// The list read is planned as the server sends it: the statements of a real `queryRecords` call are captured at
-		// the pool, and the one that reads the page is planned.
+		// the pool, and those that read the page are planned: the rows with a cursor value, then the rows without.
 		const planListFilter = async () => {
 			const pool = getPostgresPool();
 			const connect = pool.connect.bind(pool) as (
@@ -1878,14 +1878,16 @@ if (POSTGRES_URL) {
 					(client as { query: unknown }).query = query;
 				}
 			}
-			assert.equal(
-				new Set(captured.map((entry) => entry.text)).size,
-				1,
-				"one statement reads the page",
+			assert.deepEqual(
+				captured.map((entry) => /IS NOT NULL/u.test(entry.text)),
+				[true, false],
+				"one statement reads the rows with a cursor value, the next those without",
 			);
-			const [read] = captured;
-			assert.ok(read);
-			return await recordsScansOf(read.text, read.values);
+			const scans: Awaited<ReturnType<typeof recordsScansOf>> = [];
+			for (const read of captured) {
+				scans.push(...(await recordsScansOf(read.text, read.values)));
+			}
+			return scans;
 		};
 
 		await t.test("without the index both reads plan a walk of the child stream", async () => {

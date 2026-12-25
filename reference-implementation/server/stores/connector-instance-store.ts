@@ -133,6 +133,9 @@ interface ConnectorInstanceStoreLike {
     now?: string;
   }) => ConnectorInstance | Promise<ConnectorInstance>;
   get: (connectorInstanceId: string) => ConnectorInstance | null | Promise<ConnectorInstance | null>;
+  getTombstoneByConnectionId: (
+    connectorInstanceId: string
+  ) => ConnectorInstanceTombstone | null | Promise<ConnectorInstanceTombstone | null>;
   resolveActiveByConnector: (
     ownerSubjectId: string,
     connectorId: string
@@ -510,6 +513,11 @@ export function isOwnerVisibleConnectorInstance(instance: {
 const VALID_SOURCE_KINDS = new Set(["account", "local_device", "browser_collector", "manual"]);
 const DEFAULT_ACCOUNT_SOURCE_BINDING_KEY = "default";
 const DEFAULT_ACCOUNT_SOURCE_BINDING = Object.freeze({ kind: "default_account" });
+/** The half of a default account's binding that is the same for every owner and connector. */
+export const DEFAULT_ACCOUNT_BINDING_KEY = {
+  sourceBindingKey: DEFAULT_ACCOUNT_SOURCE_BINDING_KEY,
+  sourceKind: "account",
+} as const;
 
 export class ConnectorInstanceResolutionError extends Error {
   code: string;
@@ -588,8 +596,9 @@ export class ConnectorInstanceDeleteError extends Error {
 // existence — invariant I5), and refuses an in-flight active run (I7). A
 // default-account binding IS deletable: the tombstone written by the cascade
 // blocks the next implicit `ensureDefaultAccountConnection` from silently
-// re-materializing it, and only an explicit owner connect clears that tombstone
-// (`clearDefaultAccountTombstone`). Returns the resolved instance when the delete may proceed.
+// re-materializing it. Only an explicit owner connect (`clearDefaultAccountTombstone`)
+// lets the source come back, and then as a new connection. Returns the resolved
+// instance when the delete may proceed.
 function assertDeletableConnection(
   instance: ConnectorInstance | null,
   {
@@ -891,6 +900,11 @@ interface ConnectorInstanceBindingIdentity {
   readonly ownerSubjectId: string;
   readonly sourceBindingKey: string;
   readonly sourceKind: string;
+}
+
+/** The id that follows a deleted one: derived, so every caller that asks finds the same next connection. */
+function idAfterDeletedConnection(binding: ConnectorInstanceBindingIdentity, deletedId: string): string {
+  return makeConnectorInstanceId({ ...binding, sourceBindingKey: `${binding.sourceBindingKey}\n${deletedId}` });
 }
 
 interface ConnectorInstanceTombstone {
@@ -1214,6 +1228,11 @@ export async function resolveOwnerConnectorInstanceNamespace({
     if (explicitResult !== FALL_THROUGH_TO_CONNECTOR_ID) {
       return explicitResult;
     }
+    // The id of a deleted default account never stands for the connection that came after it.
+    const deleted = await connectorInstanceStore.getTombstoneByConnectionId(connectorInstanceId);
+    if (deleted) {
+      assertIdentityNotTombstoned(deleted, deleted);
+    }
     // intentional fall-through to the connector_id resolution path
   }
 
@@ -1465,13 +1484,12 @@ export function createSqliteConnectorInstanceStore() {
           connectorInstanceId,
         ]);
         exec(referenceQueries.connectorInstancesDeleteSummaryEvidenceByConnectorInstance, [connectorInstanceId]);
-        // The cursor has no FK to connector_instances, so erase it here: a
-        // re-added connection with the same deterministic id must backfill
-        // from scratch rather than resume the deleted source's cursor.
+        // The cursor has no FK to connector_instances, so erase it here:
+        // nothing of the deleted source may stay behind to be resumed.
         exec(referenceQueries.connectorInstancesDeleteConnectorStateByInstance, [connectorInstanceId]);
         exec(referenceQueries.connectorInstancesDeleteGrantConnectorStateByInstance, [connectorInstanceId]);
         // Same reason for every per-connection table with no FK cascade: the
-        // re-added id must not inherit the deleted source's gap queue,
+        // delete must not leave behind the source's gap queue,
         // cadence anchor, webhook/device replay receipts, derived projection
         // rows, or fragment grouping. Kept by design: spine_events,
         // run_history, grants, tombstones, stream_evidence_run_registry (a
@@ -1560,25 +1578,18 @@ export function createSqliteConnectorInstanceStore() {
       // and never reaches this method, so its reactivation semantics are
       // untouched. See add-owner-agent-control-surface design "Deferred:
       // connection-revoke durability" → Unit 1.
-      const existing = this.getByBinding({
-        connectorId,
-        ownerSubjectId,
-        sourceBindingKey: DEFAULT_ACCOUNT_SOURCE_BINDING_KEY,
-        sourceKind: "account",
-      });
+      const binding = { ...DEFAULT_ACCOUNT_BINDING_KEY, connectorId, ownerSubjectId };
+      const existing = this.getByBinding(binding);
       if (existing && existing.status === "revoked") {
         return existing;
       }
       return assertRow(
         this.upsert({
-          connectorId,
-          connectorInstanceId: makeDefaultAccountConnectorInstanceId(ownerSubjectId, connectorId),
+          ...binding,
+          connectorInstanceId: existing?.connectorInstanceId ?? this.undeletedAccountId(binding),
           createdAt: now,
           displayName: displayName ?? connectorId,
-          ownerSubjectId,
           sourceBinding: { ...DEFAULT_ACCOUNT_SOURCE_BINDING },
-          sourceBindingKey: DEFAULT_ACCOUNT_SOURCE_BINDING_KEY,
-          sourceKind: "account",
           status: "active",
           updatedAt: now,
         }),
@@ -1633,25 +1644,23 @@ export function createSqliteConnectorInstanceStore() {
       );
     },
 
-    // Clears the owner-delete tombstone of this owner's default-account
-    // identity for `connectorId`, so the next materialization re-creates the
-    // connection. Call ONLY from an explicit owner connect; implicit paths
-    // (scheduler, ingest) must keep respecting the tombstone. Returns whether a
-    // tombstone existed.
-    clearDefaultAccountTombstone({ ownerSubjectId, connectorId }: { ownerSubjectId: string; connectorId: string }) {
-      const result = exec(referenceQueries.connectorInstancesDeleteTombstoneByBinding, [
-        ownerSubjectId,
-        connectorId,
-        "account",
-        DEFAULT_ACCOUNT_SOURCE_BINDING_KEY,
-      ]);
-      // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-      return (result?.changes ?? 0) > 0;
+    // Lets this owner's default account for `connectorId` come back after a
+    // delete, as a new connection: the deleted id stays marked. Call ONLY from
+    // an explicit owner connect; implicit paths (scheduler, ingest) must keep
+    // respecting the tombstone. Returns whether a tombstone held the account.
+    clearDefaultAccountTombstone({
+      ownerSubjectId,
+      connectorId,
+    }: {
+      ownerSubjectId: string;
+      connectorId: string;
+    }): boolean {
+      return this.releaseTombstoneBinding({ ...DEFAULT_ACCOUNT_BINDING_KEY, connectorId, ownerSubjectId });
     },
 
     // For one account the owner is adding again by hand: only an explicit owner request may call it. The mark stays
     // for the deleted id, so the account comes back under a new one.
-    releaseTombstoneBinding(binding: ConnectorInstanceBindingIdentity) {
+    releaseTombstoneBinding(binding: ConnectorInstanceBindingIdentity): boolean {
       const result = exec(referenceQueries.connectorInstancesReleaseTombstoneBinding, [
         binding.ownerSubjectId,
         binding.connectorId,
@@ -1662,8 +1671,20 @@ export function createSqliteConnectorInstanceStore() {
       return (result?.changes ?? 0) > 0;
     },
 
-    // Reads the tombstone of one deleted connection id. Used only by the
-    // owner-session browser-profile purge retry.
+    // The id for an account: the usual one for its binding or, after each
+    // deletion, one derived from the deleted id. It is derived, not random, so
+    // adding the account once more meets the live connection instead of making a
+    // second one, also when capture has since stored the connection under the
+    // account's verified identity.
+    undeletedAccountId(binding: ConnectorInstanceBindingIdentity): string {
+      let id = makeConnectorInstanceId(binding);
+      while (this.getTombstoneByConnectionId(id)) {
+        id = idAfterDeletedConnection(binding, id);
+      }
+      return id;
+    },
+
+    // Reads the tombstone of one deleted connection id.
     getTombstoneByConnectionId(connectorInstanceId: string): ConnectorInstanceTombstone | null {
       return mapTombstone(
         getOne<ConnectorInstanceTombstoneRow>(referenceQueries.connectorInstancesGetTombstoneByConnectionId, [
@@ -2572,25 +2593,18 @@ export function createPostgresConnectorInstanceStore() {
       // and never reaches this method, so its reactivation semantics are
       // untouched. See add-owner-agent-control-surface design "Deferred:
       // connection-revoke durability" → Unit 1.
-      const existing = await this.getByBinding({
-        connectorId,
-        ownerSubjectId,
-        sourceBindingKey: DEFAULT_ACCOUNT_SOURCE_BINDING_KEY,
-        sourceKind: "account",
-      });
+      const binding = { ...DEFAULT_ACCOUNT_BINDING_KEY, connectorId, ownerSubjectId };
+      const existing = await this.getByBinding(binding);
       if (existing && existing.status === "revoked") {
         return existing;
       }
       return assertRow(
         await this.upsert({
-          connectorId,
-          connectorInstanceId: makeDefaultAccountConnectorInstanceId(ownerSubjectId, connectorId),
+          ...binding,
+          connectorInstanceId: existing?.connectorInstanceId ?? (await this.undeletedAccountId(binding)),
           createdAt: now,
           displayName: displayName ?? connectorId,
-          ownerSubjectId,
           sourceBinding: { ...DEFAULT_ACCOUNT_SOURCE_BINDING },
-          sourceBindingKey: DEFAULT_ACCOUNT_SOURCE_BINDING_KEY,
-          sourceKind: "account",
           status: "active",
           updatedAt: now,
         }),
@@ -2662,12 +2676,7 @@ export function createPostgresConnectorInstanceStore() {
       ownerSubjectId: string;
       connectorId: string;
     }): Promise<boolean> {
-      const result = await postgresQuery(
-        `DELETE FROM connector_instance_tombstones
-         WHERE owner_subject_id = $1 AND connector_id = $2 AND source_kind = $3 AND source_binding_key = $4`,
-        [ownerSubjectId, connectorId, "account", DEFAULT_ACCOUNT_SOURCE_BINDING_KEY]
-      );
-      return Number(result.rowCount ?? 0) > 0;
+      return await this.releaseTombstoneBinding({ ...DEFAULT_ACCOUNT_BINDING_KEY, connectorId, ownerSubjectId });
     },
 
     // Postgres twin of the SQLite `releaseTombstoneBinding`.
@@ -2679,6 +2688,16 @@ export function createPostgresConnectorInstanceStore() {
         binding.sourceBindingKey,
       ]);
       return Number(result.rowCount ?? 0) > 0;
+    },
+
+    // Postgres twin of the SQLite `undeletedAccountId`.
+    async undeletedAccountId(binding: ConnectorInstanceBindingIdentity): Promise<string> {
+      let id = makeConnectorInstanceId(binding);
+      // biome-ignore lint/performance/noAwaitInLoops: each id depends on the one before it.
+      while (await this.getTombstoneByConnectionId(id)) {
+        id = idAfterDeletedConnection(binding, id);
+      }
+      return id;
     },
 
     // Postgres twin of the SQLite `getTombstoneByConnectionId`.

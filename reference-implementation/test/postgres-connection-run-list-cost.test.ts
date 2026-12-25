@@ -1,0 +1,346 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Opening a source's messages took 13-16 s on a server with a long history. Before it shows a page of records the
+ * server asks when that source last succeeded, failed, was cancelled and was abandoned. For a status the source
+ * rarely or never had, that read summarized its newest 2,000 runs, 200 at a time, and every page after the first
+ * decided the owner again on each of the source's events.
+ *
+ * On PostgreSQL, for one connection:
+ *   - a status it never had is answered by the first page;
+ *   - an old run is found however many newer runs ended another way (it was given up as unknown after 2,020);
+ *   - each status lists exactly the runs the unfiltered list shows with it, whatever their ends look like;
+ *   - a page after a cursor decides the owner once, and another person still gets nothing from it;
+ *   - no read goes through the list of ended runs again for each event, however long that list is;
+ *   - whether a run ended another way is checked once per run, not on each of its events;
+ *   - a run closed unfinished ("abandoned") counts as ended, so many of them do not fill the pages of another status;
+ *   - the newest-first scan is not compiled (PostgreSQL's JIT), which cost half a second per read;
+ *   - a read that takes too long is stopped, and its answer is "unknown": no error, and no older time in its place.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import pg from "pg";
+import { listSpineCorrelations, type SpineCorrelationPage } from "../lib/spine.ts";
+import { getLatestConnectorRunSummaryBefore } from "../server/connector-run-evidence.ts";
+import { buildConnectorAwareFreshness, getConnectorFreshnessEvidence } from "../server/connector-schema-builder.ts";
+import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromOwnerToken } from "../server/person-scope.ts";
+import { closePostgresStorage, initPostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
+import { readRsFreshness } from "../server/rs-freshness.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const OWNER = "owner_local";
+const OTHER_PERSON = "person_other";
+const CONNECTOR = "run-list-cost";
+const BUSY = "cin_run_list_busy";
+const MIXED = "cin_run_list_mixed";
+const ABANDONED = "cin_run_list_abandoned";
+const STREAM = "messages";
+const NOW = "2026-10-01T00:00:00.000Z";
+/** More successes than the 2,020 runs the freshness read looks at before it gives up, and too many to hash in 64 kB. */
+const NEWER_SUCCESSES = 6000;
+
+/** The runs of the mixed connection, newest first: the end events each one has, oldest first. */
+const MIXED_ENDS: readonly (readonly [type: string, status: string][])[] = [
+  ...Array.from({ length: 12 }, () => [["run.completed", "succeeded"]] as [string, string][]),
+  [["run.failed", "failed"], ["run.completed", "succeeded"]],
+  [["run.completed", "succeeded"], ["run.failed", "failed"]],
+  [["run.completed", "succeeded"], ["run.abandoned", "abandoned"]],
+  [["run.completed", "unknown"]],
+  [["run.failed", "failed"], ["run.completed", "unknown"]],
+  [],
+  [["run.abandoned", "abandoned"]],
+  [["run.cancelled", "cancelled"]],
+  ...Array.from({ length: 12 }, () => [["run.failed", "failed"]] as [string, string][]),
+  [["run.completed", "succeeded"]],
+  [["run.cancelled", "cancelled"]],
+];
+
+const at = (minutes: string) =>
+  `to_char(timestamp '2026-01-01' + (${minutes}) * interval '1 minute', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+
+async function insertEvents(select: string, params: unknown[]): Promise<void> {
+  await postgresQuery(
+    `INSERT INTO spine_events(event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+       subject_type, subject_id, object_type, object_id, status, run_id, source_kind, source_id, connector_instance_id,
+       data_json, version)
+     SELECT run || '_' || step, type, ${at("minute")}, ${at("minute")}, 'scn', run, 'runtime', 'runtime',
+            'subject', '${OWNER}', 'run', run, status, run, 'connector', '${CONNECTOR}', connection,
+            CASE WHEN type = 'run.started'
+                 THEN jsonb_build_object('connector_instance_id', connection, 'scope', '{"streams":[{"name":"${STREAM}"}]}'::jsonb)
+                 ELSE jsonb_build_object('connector_instance_id', connection) END, 'reference.spine.v1'
+       FROM (${select}) AS e(connection, run, step, type, status, minute)`,
+    params
+  );
+}
+
+async function seed(): Promise<void> {
+  await createPeopleStore().adoptInstallOwner(OWNER);
+  await postgresQuery("INSERT INTO people(person_id, subject_id, name, created_at) VALUES ($1, $1, 'Other', 1)", [OTHER_PERSON]);
+  await postgresQuery("INSERT INTO connectors(connector_id, manifest, created_at) VALUES ($1, '{}'::jsonb, $2)", [CONNECTOR, NOW]);
+  await postgresQuery(
+    `INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind,
+       source_binding_key, source_binding_json, created_at, updated_at)
+     SELECT id, $2, $3, id, 'active', 'account', id, '{}'::jsonb, $4, $4 FROM unnest($1::text[]) AS id`,
+    [[BUSY, MIXED, ABANDONED], OWNER, CONNECTOR, NOW]
+  );
+  // The busy connection: one failure, then only successes.
+  await insertEvents(
+    `SELECT '${BUSY}', 'busy_' || lpad(run::text, 5, '0'), step,
+            CASE WHEN step = 1 THEN 'run.started' WHEN run = 0 THEN 'run.failed' ELSE 'run.completed' END,
+            CASE WHEN step = 1 THEN 'started' WHEN run = 0 THEN 'failed' ELSE 'succeeded' END, run * 10 + step
+       FROM generate_series(0, $1::int) run CROSS JOIN generate_series(1, 2) step`,
+    [NEWER_SUCCESSES]
+  );
+  const rows = MIXED_ENDS.flatMap((ends, index) => {
+    const run = `mixed_${String(index).padStart(3, "0")}`;
+    const minute = (MIXED_ENDS.length - index) * 10;
+    return [["run.started", "started"] as const, ...ends].map(([type, status], step) => ({ minute: minute + step, run, status, step, type }));
+  });
+  await insertEvents(
+    `SELECT '${MIXED}', run, step, type, status, minute
+       FROM jsonb_to_recordset($1::jsonb) AS r(run text, step int, type text, status text, minute int)`,
+    [JSON.stringify(rows)]
+  );
+  // More runs than one page of 5 looks at (20), all closed unfinished.
+  await insertEvents(
+    `SELECT '${ABANDONED}', 'abandoned_' || run, step, CASE step WHEN 1 THEN 'run.started' ELSE 'run.abandoned' END,
+            CASE step WHEN 1 THEN 'started' ELSE 'abandoned' END, run * 10 + step
+       FROM generate_series(1, 30) run CROSS JOIN generate_series(1, 2) step`,
+    []
+  );
+  await postgresQuery("ANALYZE spine_events");
+}
+
+function runs(connectorInstanceId: string, filters: Record<string, unknown>, subjectId = OWNER): Promise<SpineCorrelationPage> {
+  return listSpineCorrelations("run", { connectorInstanceId, sourceId: CONNECTOR, sourceKind: "connector", subjectId, ...filters });
+}
+
+async function everyRun(connectorInstanceId: string, status?: string): Promise<{ id: string; status: string }[]> {
+  const found: { id: string; status: string }[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 50; page += 1) {
+    const result: SpineCorrelationPage = await runs(connectorInstanceId, { cursor, limit: 3, ...(status ? { status } : {}) });
+    found.push(...result.summaries.map((run) => ({ id: String(run.run_id), status: run.status })));
+    if (!result.hasMore) {
+      return found;
+    }
+    cursor = result.nextCursor;
+  }
+  throw new Error("the list did not end");
+}
+
+interface Sent {
+  readonly jit: string;
+  readonly params: unknown[];
+  readonly text: string;
+}
+
+/** The statements that contain `marker`, each with the JIT setting in force on its connection when it ran. */
+async function capture(marker: string, run: () => Promise<unknown>): Promise<Sent[]> {
+  const sent: Sent[] = [];
+  type Query = (this: unknown, ...args: unknown[]) => Promise<{ rows: { jit: string }[] }>;
+  const proto = pg.Client.prototype as unknown as { query: Query };
+  const original = proto.query;
+  proto.query = function (this: unknown, ...args: unknown[]) {
+    const [text, params] = args;
+    if (typeof text === "string" && text.includes(marker)) {
+      // Queued on the same connection just ahead of the statement, so it reads the setting the statement gets.
+      original
+        .call(this, "SHOW jit")
+        .then((result) => sent.push({ jit: String(result.rows[0]?.jit), params: Array.isArray(params) ? params : [], text }));
+    }
+    return original.apply(this, args);
+  };
+  try {
+    await run();
+  } finally {
+    proto.query = original;
+  }
+  return sent;
+}
+
+/** Runs `run` with a short limit on the reads of one connection's runs; reads that `slow` picks out never finish in it. */
+async function withSlowReads<T>(slow: (text: string, params: unknown[]) => boolean, run: () => Promise<T>): Promise<T> {
+  type Query = (this: unknown, ...args: unknown[]) => unknown;
+  const proto = pg.Client.prototype as unknown as { query: Query };
+  const original = proto.query;
+  const limit = process.env.PDPP_CONNECTION_RUN_READ_TIMEOUT_MS;
+  process.env.PDPP_CONNECTION_RUN_READ_TIMEOUT_MS = "300";
+  let stopped = 0;
+  proto.query = function (this: unknown, ...args: unknown[]) {
+    const [text, params] = args;
+    if (typeof text === "string" && text.includes("FROM spine_events") && Array.isArray(params) && slow(text, params)) {
+      stopped += 1;
+      return original.call(this, "SELECT pg_sleep(20)");
+    }
+    return original.apply(this, args);
+  };
+  try {
+    const result = await run();
+    assert.ok(stopped > 0, "a read was made slow");
+    return result;
+  } finally {
+    proto.query = original;
+    if (limit === undefined) delete process.env.PDPP_CONNECTION_RUN_READ_TIMEOUT_MS;
+    else process.env.PDPP_CONNECTION_RUN_READ_TIMEOUT_MS = limit;
+  }
+}
+
+const skip = configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL is unset; the PostgreSQL profile runs this file";
+
+test("one connection's runs are found by status without reading its whole history", { skip }, async (t) => {
+  await withTemporaryPostgresDatabase(
+    {
+      closeConnections: closePostgresStorage,
+      connectionString: configuredPostgresTestUrl as string,
+      databaseName: `pdpp_test_run_list_${process.pid}_${Date.now().toString(36)}`,
+    },
+    async (databaseUrl) => {
+      initDb(":memory:");
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      try {
+        await seed();
+
+        await t.test("a status the connection never had is answered by the first page", async () => {
+          const page = await runs(BUSY, { limit: 5, status: "cancelled" });
+          assert.deepEqual(page.summaries, []);
+          assert.equal(page.hasMore, false, "every run ended another way, so there is nothing to page through");
+        });
+
+        await t.test("a failure older than 2,020 newer successes is found", async () => {
+          const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER } });
+          const found = await getLatestConnectorRunSummaryBefore(CONNECTOR, person, "failed", BUSY, Number.POSITIVE_INFINITY, {
+            name: STREAM,
+          });
+          assert.deepEqual(found, { last_at: "2026-01-01T00:02:00.000Z", status: "failed" });
+        });
+
+        await t.test("each status lists exactly the runs shown with it", async () => {
+          const all = await everyRun(MIXED);
+          assert.equal(all.length, MIXED_ENDS.length);
+          assert.deepEqual(new Set(all.map((run) => run.status)), new Set(["succeeded", "failed", "abandoned", "cancelled"]));
+          for (const status of ["succeeded", "failed", "abandoned", "cancelled"]) {
+            assert.deepEqual(await everyRun(MIXED, status), all.filter((run) => run.status === status), status);
+          }
+        });
+
+        await t.test("a page after a cursor decides the owner once, and only the owner gets it", async () => {
+          const first = await runs(BUSY, { limit: 5 });
+          assert.ok(first.nextCursor);
+          const [statement] = await capture("HAVING", async () => {
+            const second = await runs(BUSY, { cursor: first.nextCursor, limit: 5 });
+            assert.deepEqual(
+              second.summaries.map((run) => run.run_id),
+              [5, 6, 7, 8, 9].map((back) => `busy_${String(NEWER_SUCCESSES - back).padStart(5, "0")}`)
+            );
+          });
+          assert.ok(statement, "the statement of the second page was captured");
+          const plan = await postgresQuery<{ "QUERY PLAN": string }>(`EXPLAIN ${statement.text}`, statement.params);
+          const text = plan.rows.map((row) => row["QUERY PLAN"]).join("\n");
+          assert.ok(!text.includes("connector_instances"), `the owner is not looked up for the rows\n${text}`);
+          const other = await runs(BUSY, { cursor: first.nextCursor, limit: 5 }, OTHER_PERSON);
+          assert.deepEqual(other.summaries, []);
+        });
+
+        await t.test("no read goes through the ended runs again for each event", async () => {
+          const first = await runs(BUSY, { limit: 5 });
+          const sent = await capture("FROM spine_events", async () => {
+            for (const status of ["succeeded", "failed", "abandoned", "cancelled"]) {
+              await runs(BUSY, { limit: 5, status });
+              await runs(BUSY, { cursor: first.nextCursor, limit: 5, status });
+            }
+          });
+          const reads = sent.filter((statement) => statement.text.includes("spine_events ended"));
+          assert.ok(reads.length >= 8, `each status is read with and without a cursor (${reads.length} reads)`);
+          for (const { params, text } of reads) {
+            // A list too long for this memory cannot be hashed: 6,000 runs here stand for the 150,000 of a real server.
+            const plan = await withPostgresTransaction(async (client) => {
+              await client.query("SET LOCAL work_mem = '64kB'");
+              await client.query("SET LOCAL hash_mem_multiplier = 1");
+              const explained = await client.query<{ "QUERY PLAN": string }>(`EXPLAIN ${text}`, params);
+              return explained.rows.map((row) => row["QUERY PLAN"]).join("\n");
+            });
+            // In an expression a subplan reads "(hashed SubPlan 1)" when it is built once, "(SubPlan 1)" when it is not.
+            assert.doesNotMatch(plan, /(?<!hashed )SubPlan \d+\)/u, `${text}\n${plan}`);
+          }
+        });
+
+        await t.test("whether a run ended another way is checked once per run, not once per event", async () => {
+          const first = await runs(BUSY, { limit: 5 });
+          const sent = await capture("spine_events ended", async () => {
+            await runs(BUSY, { limit: 5, status: "cancelled" });
+            await runs(BUSY, { cursor: first.nextCursor, limit: 5, status: "cancelled" });
+          });
+          assert.ok(sent.length >= 2, "the first page and a page after a cursor were read");
+          const checks: number[] = [];
+          for (const { params, text } of sent) {
+            const plan = await withPostgresTransaction(async (client) => {
+              // Index lookups only, so the plan counts the checks: one loop is one check.
+              await client.query("SET LOCAL enable_hashjoin = off");
+              await client.query("SET LOCAL enable_mergejoin = off");
+              const explained = await client.query<{ "QUERY PLAN": string }>(`EXPLAIN (ANALYZE, TIMING OFF) ${text}`, params);
+              return explained.rows.map((row) => row["QUERY PLAN"]).join("\n");
+            });
+            const loops = [...plan.matchAll(/on spine_events ended .*loops=(\d+)/gu)].map((found) => Number(found[1]));
+            assert.ok(loops.length > 0, `the plan reads the ended runs\n${plan}`);
+            checks.push(...loops);
+          }
+          // Each run has two events, so a check per event would make about 12,000.
+          assert.ok(Math.max(...checks) > 1, "at least one read checks more than one run");
+          assert.ok(Math.max(...checks) <= NEWER_SUCCESSES + 1, `checks per read: ${checks.join(", ")}`);
+        });
+
+        await t.test("runs closed unfinished do not fill the pages of another status", async () => {
+          const page = await runs(ABANDONED, { limit: 5, status: "failed" });
+          assert.deepEqual(page.summaries, []);
+          assert.equal(page.hasMore, false, "every run is known to have ended another way");
+          assert.equal((await everyRun(ABANDONED, "abandoned")).length, 30);
+        });
+
+        await t.test("a failure time is unknown, not an older one, when one of its reads is stopped", async () => {
+          const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER } });
+          const freshness = () =>
+            readRsFreshness({ audience: "owner", connectorId: CONNECTOR, instanceIds: [MIXED], person, stream: { name: STREAM } });
+          const [whole] = await freshness();
+          assert.ok(whole?.last_success_at && whole.last_failure_at);
+          // The newest unsuccessful run failed; the cancelled and abandoned ones are older and are still read.
+          const [stopped] = await withSlowReads((_text, params) => params.includes("failed"), freshness);
+          assert.deepEqual(stopped, { ...whole, last_failure_at: null });
+          const [noSuccess] = await withSlowReads((_text, params) => params.includes("succeeded"), freshness);
+          assert.deepEqual(noSuccess, { ...whole, last_success_at: null });
+        });
+
+        await t.test("the schema says unknown when a run read is stopped, in the scan or in the totals", async () => {
+          const evidence = () =>
+            getConnectorFreshnessEvidence({
+              connectionIds: [MIXED],
+              manifest: { capabilities: { refresh_policy: { maximum_staleness_seconds: 60 } } },
+              ownerSubjectId: OWNER,
+              storageBinding: { connector_id: CONNECTOR },
+            });
+          assert.notEqual(buildConnectorAwareFreshness(await evidence(), NOW).status, "unknown");
+          for (const statement of ["WITH batch AS", "AS event_count"]) {
+            const stopped = await withSlowReads((text) => text.includes(statement), evidence);
+            assert.deepEqual(buildConnectorAwareFreshness(stopped, NOW), { status: "unknown" }, statement);
+          }
+        });
+
+        await t.test("the newest-first scan runs with JIT off, for one connection and for the whole list", async () => {
+          const sent = await capture("WITH batch AS", async () => {
+            await runs(BUSY, { limit: 5 });
+            await listSpineCorrelations("trace", { limit: 6, subjectId: OWNER });
+          });
+          assert.deepEqual(sent.map((statement) => statement.jit), ["off", "off"]);
+        });
+      } finally {
+        await closePostgresStorage();
+        closeDb();
+      }
+    }
+  );
+});

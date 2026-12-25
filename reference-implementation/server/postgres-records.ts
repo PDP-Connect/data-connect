@@ -2773,48 +2773,35 @@ async function queryPostgresRecordPage({
   }
   // The seek selects rows strictly after a position in the ORDER BY below.
   // The null-cursor group comes after present rows in both directions (Core
-  // §8 "Stable sort"), ordered by primary key. `cursor = NULL` is never true,
-  // so a position inside the null group needs its own predicate.
+  // §8 "Stable sort"), ordered by primary key. A page of a stream with a cursor
+  // field reads the two groups one after the other (`readGroups`).
   const cmp = order === "asc" ? ">" : "<";
   // `emitted_at` is NOT NULL, so a stream ordered by it has no null group: the seek is one row comparison and the
-  // order names no NULLS placement. Both read from `idx_pg_records_list_order` and stop after the page; the general
-  // seek below has an OR that no index can bound.
+  // order names no NULLS placement. Both read from `idx_pg_records_list_order` and stop after the page.
   const orderedByEmittedAt = cursorSql === "emitted_at";
   function seekAfter(position: OrderPosition, params: unknown[]): string {
     if (keyOrder) {
       params.push(position.primary_key_text);
       return ` AND ${primarySql} ${cmp} $${params.length}`;
     }
-    const cursorValue = position.cursor_value ?? null;
-    if (orderedByEmittedAt && cursorValue !== null) {
-      params.push(cursorValue, position.primary_key_text);
-      return ` AND (${cursorSql}, ${primarySql}) ${cmp} ($${params.length - 1}, $${params.length})`;
-    }
-    if (cursorValue === null) {
-      params.push(position.primary_key_text);
-      return ` AND (${cursorSql} IS NULL AND ${primarySql} ${cmp} $${params.length})`;
-    }
-    params.push(cursorValue, position.primary_key_text);
-    const cursorParam = `$${params.length - 1}`;
-    const keyParam = `$${params.length}`;
-    return ` AND (
-        (${cursorSql} = ${cursorParam} AND ${primarySql} ${cmp} ${keyParam})
-        OR (${cursorSql} IS NOT NULL AND ${cursorSql} ${cmp} ${cursorParam})
-        OR ${cursorSql} IS NULL
-      )`;
+    params.push(position.cursor_value ?? null, position.primary_key_text);
+    return ` AND (${cursorSql}, ${primarySql}) ${cmp} ($${params.length - 1}, $${params.length})`;
   }
   const dir = order === "asc" ? "ASC" : "DESC";
-  const nulls = orderedByEmittedAt ? "" : " NULLS LAST";
   // Person scope: the connection this read names is chosen by the route before the read runs.
   // `mountRsRecordsList` (server/routes/rs-read.ts) resolves the caller's connections from
   // `personScopeFromBearer(tokenInfo)`, and only the console's own owner bearer (`isTextBrowse`) reaches the
   // placed-time path. test/people-owner-bearer.test.ts lists it as each person on SQLite and PostgreSQL.
-  // Placement order reads the dated rows, then the undated ones, each by its own index. `readOrdered` below is the one
-  // statement for both groups and for a page with no placement; `group` picks the dated or the undated rows.
-  async function readPlacement(client: PgClient, position: OrderPosition | null, rowLimit: number): Promise<{ rows: PgRow[] }> {
+  // A nullable order (placement, or a stream's cursor field) reads the rows that have a value, then the rows that have
+  // none, each by its own index. One statement for both would sort the whole stream for every page: descending with
+  // the nulls last is an order no index here has. `readOrdered` below is the one statement for both groups and for an
+  // order that is never null; `group` picks the rows with a value ("dated") or without ("undated").
+  const readsGroups = Boolean(placementMode) || !(keyOrder || orderedByEmittedAt);
+  const groupKeySql = placementMode ? "record_key" : primarySql;
+  async function readGroups(client: PgClient, position: OrderPosition | null, rowLimit: number): Promise<{ rows: PgRow[] }> {
     const rows: PgRow[] = [];
     for (const dated of [true, false]) {
-      if (dated && position && position.cursor_value === null) continue;
+      if (dated && position && position.cursor_value == null) continue;
       if (!dated && placementMode === "emitted") continue;
       rows.push(...(await readOrdered(client, position, rowLimit - rows.length, dated ? "dated" : "undated")).rows);
       if (rows.length === rowLimit) break;
@@ -2828,31 +2815,33 @@ async function queryPostgresRecordPage({
     rowLimit: number,
     group?: "dated" | "undated"
   ): Promise<{ rows: PgRow[] }> {
-    if (placementMode && group === undefined) return readPlacement(client, position, rowLimit);
+    if (readsGroups && group === undefined) return readGroups(client, position, rowLimit);
     const params: unknown[] = [...(browseParams ?? countParams)];
     let where = countWhere + (browseWhere ? ` AND ${browseWhere}` : "");
     let keySql = primarySql;
-    let orderBy = keyOrder ? `${primarySql} ${dir}` : `${cursorSql} ${dir}${nulls}, ${primarySql} ${dir}`;
+    let orderBy = keyOrder ? `${primarySql} ${dir}` : `${cursorSql} ${dir}, ${primarySql} ${dir}`;
     if (group === undefined) {
       if (position) where += seekAfter(position, params);
     } else {
       const dated = group === "dated";
-      keySql = "record_key";
+      keySql = groupKeySql;
       where += ` AND ${cursorSql} IS ${dated ? "NOT " : ""}NULL`;
       if (dated && position?.cursor_value != null) {
         params.push(position.cursor_value, position.primary_key_text);
-        where += ` AND (${cursorSql}, record_key) ${cmp} ($${params.length - 1}, $${params.length})`;
-      } else if (!dated && position?.cursor_value === null) {
-        where += ` AND record_key ${cmp} $${params.push(position.primary_key_text)}`;
+        where += ` AND (${cursorSql}, ${groupKeySql}) ${cmp} ($${params.length - 1}, $${params.length})`;
+      } else if (!dated && position && position.cursor_value == null) {
+        where += ` AND ${groupKeySql} ${cmp} $${params.push(position.primary_key_text)}`;
       }
-      orderBy = `${dated ? `${cursorSql} ${dir}, ` : ""}record_key ${dir}`;
+      // `idx_pg_records_stream_cursor` serves the rows without a value only when the order names the cursor column too,
+      // though it is NULL on every one of them. The undated rows of a placement have an index of their own on the key.
+      orderBy = `${dated || !placementMode ? `${cursorSql} ${dir}, ` : ""}${groupKeySql} ${dir}`;
     }
     params.push(rowLimit);
     return client.query(
       `SELECT record_key, record_json, emitted_at,
               ${clientFilter ? "record_json::text AS record_json_text," : ""}
               ${cursorSql} AS cursor_value,
-              ${keySql} AS primary_key_text${group === undefined ? "" : ", semantic_time <> '' AS has_event_time"}
+              ${keySql} AS primary_key_text${placementMode === undefined ? "" : ", semantic_time <> '' AS has_event_time"}
        FROM records
        ${where}
        ORDER BY ${orderBy}

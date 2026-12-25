@@ -149,6 +149,7 @@ import {
   SOURCE_PRESSURE_GAP_REASONS,
   type SourcePressureCooldownDecision,
 } from "./scheduler-source-pressure-cooldown.ts";
+import { savedCollectionState } from "./saved-collection-state.ts";
 
 // ─── Path constants ─────────────────────────────────────────────────────────
 
@@ -3437,11 +3438,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
     readonly collectionMode: "full_refresh" | "incremental";
     readonly state: Record<string, unknown> | null;
   } {
-    const rawState = syncState?.state;
-    const state: Record<string, unknown> | null =
-      rawState && typeof rawState === "object" && !Array.isArray(rawState) && Object.keys(rawState).length
-        ? (rawState as Record<string, unknown>)
-        : null;
+    const state = savedCollectionState(syncState?.state);
     return { collectionMode: fullRefresh || !state ? "full_refresh" : "incremental", state };
   }
 

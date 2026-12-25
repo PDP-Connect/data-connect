@@ -4,9 +4,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { sourceWorkForUnknownFailure } from "../server/ref-control.ts";
+import { sourceWorkForFailure } from "../server/ref-control.ts";
 
-type Input = Parameters<typeof sourceWorkForUnknownFailure>[0];
+type Input = Parameters<typeof sourceWorkForFailure>[0];
 
 const NOW = "2026-12-01T12:00:00.000Z";
 const PAST = "2026-12-01T11:00:00.000Z";
@@ -33,7 +33,7 @@ function automaticSchedule(nextDueAt: string | null) {
 }
 
 function classify(schedule: unknown, streak: number | null): string {
-  return sourceWorkForUnknownFailure({
+  return sourceWorkForFailure({
     run: unknownFailedRun,
     schedule,
     streak,

@@ -5,6 +5,7 @@ import { countForm, countWords, formatCount, joinList } from "@pdpp/display/plai
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { TechnicalDisclosure } from "../../components/page-kinds.tsx";
 import { UNKNOWN_GAP_SENTENCE } from "../../lib/gap-reason-sentence.ts";
+import { TRY_AGAIN_AT_NEXT_CHECK } from "../../lib/sync-cause.ts";
 import { IcTimestamp } from "@pdpp/brand-react";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
@@ -323,6 +324,27 @@ export function unfinishedHistorySentence(sourceInstances: readonly DeviceSource
   return unfinished.some((instance) => instance.last_heartbeat_status === "blocked")
     ? `${collector} stopped before the end of a long history.`
     : `${collector} sends a long history in parts. Each run sends the next part.`;
+}
+
+/**
+ * The same for a source DataConnect syncs itself, or null when no older history is on its way. `automatic`: the
+ * schedule is on, so DataConnect starts the next part itself (the scheduler reads the same `history_import`).
+ * `canStart`: the page offers "Sync now". `stopped` covers a saved position that did not move and one that moved while
+ * nothing new was saved, so its words claim neither.
+ */
+export function historyImportSentence(
+  history: { readonly state: "continuing" | "stopped" } | null | undefined,
+  automatic: boolean,
+  canStart: boolean
+): string | null {
+  if (!history) return null;
+  if (history.state === "stopped") {
+    const next = automatic ? ` ${TRY_AGAIN_AT_NEXT_CHECK}` : canStart ? " To try again, choose Sync now." : "";
+    return `There may be more history to copy, but the last syncs made too little progress.${next} The records copied so far are kept.`;
+  }
+  return automatic
+    ? "DataConnect is still importing your older history. It copies one part at a time and starts the next part on its own."
+    : "Your older history comes in parts. Each sync copies the next part.";
 }
 
 function BackgroundLocalDeviceDrainPanel({ language, person, summary }: { language: string; person: PersonDateSettings; summary: BackgroundLocalDeviceDrain }) {

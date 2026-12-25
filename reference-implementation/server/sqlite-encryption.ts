@@ -69,7 +69,7 @@ export function resolveDatabaseEncryptionKey(
   return key.length > 0 ? key : null
 }
 
-function hasPlaintextSqliteHeader(path: string): boolean {
+export function hasPlaintextSqliteHeader(path: string): boolean {
   if (!existsSync(path) || statSync(path).size === 0) {
     return true
   }

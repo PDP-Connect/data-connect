@@ -192,6 +192,15 @@ interface ConnectorInstanceLike {
   updatedAt?: string;
 }
 
+interface ConnectorInstanceTombstoneLike {
+  connectorId: string;
+  connectorInstanceId: string;
+  deletedAt: string;
+  ownerSubjectId: string;
+  sourceBindingKey: string;
+  sourceKind: string;
+}
+
 // Store shape shared by both backends (structurally satisfied by both
 // `createSqliteConnectorInstanceStore()` and `createPostgresConnectorInstanceStore()`
 // return values — each method may return its result synchronously or via a
@@ -219,10 +228,7 @@ interface ConformanceStoreLike {
   get: (connectorInstanceId: string) => (ConnectorInstanceLike | null) | Promise<ConnectorInstanceLike | null>;
   getTombstoneByConnectionId: (
     connectorInstanceId: string
-  ) =>
-    | { connectorId: string; ownerSubjectId: string }
-    | null
-    | Promise<{ connectorId: string; ownerSubjectId: string } | null>;
+  ) => (ConnectorInstanceTombstoneLike | null) | Promise<ConnectorInstanceTombstoneLike | null>;
   getByBinding: (args: {
     ownerSubjectId: string;
     connectorId: string;

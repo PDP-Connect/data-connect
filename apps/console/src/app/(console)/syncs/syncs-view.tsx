@@ -126,22 +126,27 @@ function HealthBandStrip({ band }: { band: SyncsViewModel["band"] }) {
  *   - `view_runs` → neutral link to this connection's runs
  *   - `wait`      → NO button; the next-attempt time stands in for the action
  *
- * The prose is verbatim from the server-owned rendered verdict when available.
+ * The prose is verbatim from the server-owned rendered verdict when available. A card whose work item names a step for the
+ * person shows that item's reason and step instead, linked to the source.
  */
 function FailureCardPanel({ card, connectorIcons }: { card: FailureCard; connectorIcons: ConnectorIconMap }) {
-  const { summary } = card;
+  const { summary, work } = card;
+  // A stop that needs the person says why and what to do in the words of the source's own work item. The summary comes
+  // from the coverage verdict, which can only say that something is missing.
+  const step = work?.group === "needsOwner" && work.actionLabel ? { label: work.actionLabel, what: work.what } : null;
+  const title = step && step.what !== summary.prose ? "What’s wrong?" : summary.triggerLabel;
   const ownerActionLabel = summary.actionLabel ?? (summary.cta === "reconnect" ? "Reconnect" : "Open source");
   // card.work is SourceWorkItem | null; tsc rejects removing this guard.
-  const sourceWorkGroup = card.work?.group ?? "other";
+  const sourceWorkGroup = work?.group ?? "other";
   return (
     <section className="rr-fix" data-cta={summary.cta} data-source-work={sourceWorkGroup}>
       <div className="rr-fix__body">
         <h3 className="rr-fix__title">
           <ConnectorMark spacing="after" connectorId={card.connectorId} icon={connectorIcons[card.connectorId]} name={card.name} />
-          {card.name} — {summary.triggerLabel}
+          {card.name} — {title}
         </h3>
-        <p className="rr-fix__expl">{summary.prose}</p>
-        {summary.cta === "wait" && summary.nextAttemptAt ? (
+        <p className="rr-fix__expl">{step?.what ?? summary.prose}</p>
+        {!step && summary.cta === "wait" && summary.nextAttemptAt ? (
           <p className="rr-fix__meta">
             Tries again <IcTimestamp mode="relative" value={summary.nextAttemptAt} /> · <IcTimestamp mode="absolute" value={summary.nextAttemptAt} />
           </p>
@@ -153,14 +158,14 @@ function FailureCardPanel({ card, connectorIcons }: { card: FailureCard; connect
         ) : null}
       </div>
       <div className="rr-fix__act">
-        {summary.cta === "connection_detail" || summary.cta === "reconnect" ? (
+        {step || summary.cta === "connection_detail" || summary.cta === "reconnect" ? (
           <Link href={dashboardRoutes.connector(card.connectionId)} prefetch={false}>
             <Button tone="filled">
-              {ownerActionLabel}
+              {step?.label ?? ownerActionLabel}
             </Button>
           </Link>
         ) : null}
-        {summary.cta === "view_runs" ? (
+        {!step && summary.cta === "view_runs" ? (
           <Link
             className="rr-link"
             href={`${dashboardRoutes.section.runs}?connector_id=${encodeURIComponent(card.connectorId)}`}
@@ -169,7 +174,7 @@ function FailureCardPanel({ card, connectorIcons }: { card: FailureCard; connect
             View runs →
           </Link>
         ) : null}
-        {summary.cta === "wait" ? (
+        {!step && summary.cta === "wait" ? (
           <Caption className="rr-fix__waiting">{summary.actionLabel ?? "No action needed"}</Caption>
         ) : null}
       </div>

@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { isSavedKey } from "./sync-cause.ts";
 
 /**
  * One name for what a source saved, in every sentence that mentions it. A saved username and
@@ -7,7 +8,7 @@
  * page uses for "Enter the key again").
  */
 export function savedSecretNoun(credentialKind: string | null | undefined): "key" | "sign-in details" {
-  return credentialKind === "username_password" ? "sign-in details" : credentialKind ? "key" : "sign-in details";
+  return isSavedKey(credentialKind) ? "key" : "sign-in details";
 }
 
 /** The button that puts the saved secret in again. */
