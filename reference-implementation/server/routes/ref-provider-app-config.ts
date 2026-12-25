@@ -27,7 +27,9 @@
 //     it does not know which identity groups exist ahead of time.
 //
 //   POST /_ref/provider-app-config
-//     Owner-session only. Body `{ identity_group, values: {logicalKey:value} }`.
+//     Owner-session only. Body `{ identity_group, sign_in_version, values: {logicalKey:value} }`.
+//     `sign_in_version` is the one GET returned beside `sign_in_host`; a save for
+//     an address that the owner did not see is refused with nothing written.
 //     Validates every key against the group's manifest-declared logical keys
 //     BEFORE any write; requires every currently-unconfigured declared key be
 //     present on first setup (partial client-id/secret setup is impossible);
@@ -47,9 +49,12 @@ import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract
  * route only depends on the interface.
  */
 export interface ProviderAppConfigStore {
-  listConfiguredKeys: (identityGroup: string) => Promise<readonly string[]>;
+  /** The names a sign-in can use now, and those whose saved value can no longer be opened. */
+  readKeys: (identityGroup: string) => Promise<{ configured: readonly string[]; unreadable: readonly string[] }>;
+  /** Refuses when `signInVersion` is not the one of the address that would get the values. */
   setMany: (args: {
     identityGroup: string;
+    signInVersion: string | null;
     values: Readonly<Record<string, string>>;
     updatedAt: string;
   }) => Promise<void>;
@@ -70,6 +75,8 @@ export interface ProviderIdentityGroupDescriptor {
   readonly fields: readonly ProviderAppConfigLogicalField[];
   readonly identityGroup: string;
   readonly providerIdentityLabel: string | null;
+  /** Where the values go, or null when the group has no one address: then nothing can be saved. */
+  readonly signIn: { readonly host: string; readonly version: string } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -159,13 +166,15 @@ async function projectGroupResponse(
   descriptor: ProviderIdentityGroupDescriptor
 ): Promise<Record<string, unknown>> {
   const store = ctx.createRequestProviderAppConfigStore();
-  const configuredKeys = new Set(await store.listConfiguredKeys(descriptor.identityGroup));
+  const keys = await store.readKeys(descriptor.identityGroup);
+  const configuredKeys = new Set(keys.configured);
   const logicalKeys = await Promise.all(
     descriptor.fields.map(async (field) => ({
       configured: await fieldIsAlreadyConfigured(ctx, field, configuredKeys),
       label: field.label,
       logical_key: field.logicalKey,
       secret: field.secret,
+      unreadable: keys.unreadable.includes(field.logicalKey),
     }))
   );
   return {
@@ -177,6 +186,9 @@ async function projectGroupResponse(
     logical_keys: logicalKeys,
     object: "provider_app_config_group",
     provider_identity_label: descriptor.providerIdentityLabel,
+    // The connector chooses the label; the host says where the values really go.
+    sign_in_host: descriptor.signIn?.host ?? null,
+    sign_in_version: descriptor.signIn?.version ?? null,
   };
 }
 
@@ -206,7 +218,13 @@ export function mountRefProviderAppConfigGet(app: AppLike, ctx: MountRefProvider
 // POST /_ref/provider-app-config
 // ---------------------------------------------------------------------------
 
-function parseValuesBody(body: unknown): { identityGroup: string; values: Record<string, string> } | null {
+interface ParsedSave {
+  readonly identityGroup: string;
+  readonly signInVersion: string | null;
+  readonly values: Readonly<Record<string, string>>;
+}
+
+function parseValuesBody(body: unknown): ParsedSave | null {
   if (!isPlainObject(body)) {
     return null;
   }
@@ -220,7 +238,8 @@ function parseValuesBody(body: unknown): { identityGroup: string; values: Record
       values[key] = value.trim();
     }
   }
-  return { identityGroup, values };
+  const signInVersion = typeof body.sign_in_version === "string" ? body.sign_in_version : null;
+  return { identityGroup, signInVersion, values };
 }
 
 function unknownLogicalKeys(
@@ -251,7 +270,7 @@ async function validatedPostRequest(
   ctx: MountRefProviderAppConfigContext,
   res: RouteResponse,
   req: RouteRequest
-): Promise<{ identityGroup: string; values: Readonly<Record<string, string>> } | "rejected"> {
+): Promise<ParsedSave | "rejected"> {
   const parsed = parseValuesBody(req.body);
   if (!parsed) {
     ctx.pdppError(
@@ -286,7 +305,7 @@ async function validatedPostRequest(
   // Require every currently-missing declared key on first setup;
   // already-configured (store or env-satisfied) fields may be omitted.
   const store = ctx.createRequestProviderAppConfigStore();
-  const configuredKeys = new Set(await store.listConfiguredKeys(identityGroup));
+  const configuredKeys = new Set((await store.readKeys(identityGroup)).configured);
   const missingRequired = await missingRequiredLogicalKeys(ctx, descriptor, values, configuredKeys);
   if (missingRequired.length > 0) {
     ctx.pdppError(
@@ -298,7 +317,7 @@ async function validatedPostRequest(
     return "rejected";
   }
 
-  return { identityGroup, values };
+  return parsed;
 }
 
 export function mountRefProviderAppConfigPost(app: AppLike, ctx: MountRefProviderAppConfigContext): void {
@@ -308,7 +327,7 @@ export function mountRefProviderAppConfigPost(app: AppLike, ctx: MountRefProvide
       if (validated === "rejected") {
         return;
       }
-      const { identityGroup, values } = validated;
+      const { identityGroup, signInVersion, values } = validated;
 
       if (Object.keys(values).length === 0) {
         // Nothing to write (every declared field was already configured
@@ -322,7 +341,7 @@ export function mountRefProviderAppConfigPost(app: AppLike, ctx: MountRefProvide
       // individual sets, so a mid-write failure can't leave the group
       // half-configured.
       const store = ctx.createRequestProviderAppConfigStore();
-      await store.setMany({ identityGroup, updatedAt: now, values });
+      await store.setMany({ identityGroup, signInVersion, updatedAt: now, values });
 
       res.status(200).json({
         identity_group: identityGroup,

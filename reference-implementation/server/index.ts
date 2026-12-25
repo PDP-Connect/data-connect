@@ -125,6 +125,7 @@ import {
   sameSignInAddresses,
   settingsGroupIsForeign,
   settingsToSave,
+  signInDestination,
   signInAddresses,
   usableSavedSettings,
 } from "./connector-environment-access.ts";
@@ -3337,6 +3338,12 @@ async function collectReleaseManifestsByConnectorKey(): Promise<Map<string, Conn
   return byConnectorKey;
 }
 
+/** The one pair of sign-in addresses all these connectors use, or null when they do not agree. */
+function sharedSignInAddresses(manifests: readonly ConnectorManifest[]): SignInAddresses | null {
+  const [first, ...others] = manifests.map(signInAddresses);
+  return first && others.every((addresses) => sameSignInAddresses(first, addresses)) ? first : null;
+}
+
 function providerIdentityGroupDescriptorFromManifests(
   identityGroup: string,
   manifests: readonly ConnectorManifest[]
@@ -3367,6 +3374,7 @@ function providerIdentityGroupDescriptorFromManifests(
     fields: Array.from(fieldsByLogicalKey.values()),
     identityGroup,
     providerIdentityLabel: providerIdentityLabel ?? connectorName,
+    signIn: signInDestination(sharedSignInAddresses(manifests)),
   };
 }
 
@@ -3468,8 +3476,7 @@ async function releaseManifestsOfGroup(identityGroup: string): Promise<Connector
 
 /** The one pair of sign-in addresses every connector of the group uses, or null when they do not agree. */
 async function groupSignInAddresses(identityGroup: string): Promise<SignInAddresses | null> {
-  const [first, ...others] = (await releaseManifestsOfGroup(identityGroup)).map(signInAddresses);
-  return first && others.every((addresses) => sameSignInAddresses(first, addresses)) ? first : null;
+  return sharedSignInAddresses(await releaseManifestsOfGroup(identityGroup));
 }
 
 /** Every group of app settings that an installed connector uses, each already resolved to its descriptor. */
@@ -3511,7 +3518,7 @@ async function readProviderAppSettings(manifest: ConnectorManifest): Promise<Rea
   const saved = usableSavedSettings(
     identityGroup,
     signInAddresses(manifest),
-    identityGroup ? await createRequestProviderAppConfigStore().readGroup(identityGroup) : new Map()
+    identityGroup ? (await createRequestProviderAppConfigStore().readSaved(identityGroup)).values : new Map()
   );
   const resolver = createDeploymentConfigResolver({
     store: { get: ({ logicalKey }) => Promise.resolve(saved.get(logicalKey) ?? null) },
@@ -7669,15 +7676,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
       const store = createRequestProviderAppConfigStore();
       return {
         // Only what a sign-in of this group can use counts as configured; other values have to be entered again.
-        listConfiguredKeys: async (identityGroup: string) => [
-          ...usableSavedSettings(
-            identityGroup,
-            await groupSignInAddresses(identityGroup),
-            await store.readGroup(identityGroup)
-          ).keys(),
-        ],
+        readKeys: async (identityGroup: string) => {
+          const saved = await store.readSaved(identityGroup);
+          const usable = usableSavedSettings(identityGroup, await groupSignInAddresses(identityGroup), saved.values);
+          return { configured: [...usable.keys()], unreadable: saved.unreadable };
+        },
         setMany: async (args: {
           identityGroup: string;
+          signInVersion: string | null;
           values: Readonly<Record<string, string>>;
           updatedAt: string;
         }) => {
@@ -7689,7 +7695,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
               409
             );
           }
-          const saved = await store.readGroup(args.identityGroup);
+          if (signInDestination(addresses)?.version !== args.signInVersion) {
+            throw new GenericProviderAuthDispatchError(
+              "provider_app_config_address_changed",
+              "The address that would get these values is not the one that was shown, so nothing was saved. Read the settings again, check the address, then enter the values again.",
+              409
+            );
+          }
+          const { values: saved } = await store.readSaved(args.identityGroup);
           await store.setMany({
             identityGroup: args.identityGroup,
             updatedAt: args.updatedAt,

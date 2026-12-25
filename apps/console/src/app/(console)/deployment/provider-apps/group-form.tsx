@@ -20,7 +20,15 @@ import { StateMark } from "../../components/state-mark.tsx";
 function FieldInput({ field }: { field: ProviderAppConfigGroup["logical_keys"][number] }) {
   return (
     <Field
-      help={field.configured ? "Configured" : <StateMark tone="attention">Missing</StateMark>}
+      help={
+        field.configured ? (
+          "Configured"
+        ) : (
+          <StateMark tone="attention">
+            {field.unreadable ? "The saved value can’t be read any more. Enter it again." : "Missing"}
+          </StateMark>
+        )
+      }
       id={`field-${field.logical_key}`}
       label={field.label}
     >
@@ -65,6 +73,19 @@ export function GroupForm({
     <RowGroup label={group.provider_identity_label}>
       <form action={action} className="rr-g-form">
         <input name="identity_group" type="hidden" value={group.identity_group} />
+        <input name="sign_in_version" type="hidden" value={group.sign_in_version ?? ""} />
+        {/* The data source chooses the name above; only the host says where the details really go. */}
+        <p>
+          {group.sign_in_host ? (
+            <>
+              When someone signs in, these details go to <strong>{group.sign_in_host}</strong>.
+            </>
+          ) : (
+            <StateMark tone="attention">
+              These details can’t be saved now, because their data sources do not share one sign-in address. Remove the one you do not trust.
+            </StateMark>
+          )}
+        </p>
         {group.logical_keys.map((field) => (
           <FieldInput field={field} key={field.logical_key} />
         ))}

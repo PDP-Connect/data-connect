@@ -21,6 +21,7 @@ import test from "node:test";
 import { startServer as startServerUntyped } from "../server/index.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { saveAppSettingsThroughRoute } from "./helpers/saved-app-settings.ts";
 import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -29,19 +30,18 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "test saved-provider-app-config credential encryption key";
 
 const OWNER_SUBJECT_ID = "owner_local";
-// Local development owner session with no password set: the empty cookie
-// header is the open session, exactly as the other owner-session tests use it.
-const OPEN_SESSION_COOKIE = "";
-
 interface JsonResult {
   body: unknown;
   status: number;
 }
 
-async function fetchJson(url: string | URL, opts: RequestInit = {}): Promise<JsonResult> {
-  const resp = await fetch(url, opts);
+async function answer(resp: Response): Promise<JsonResult> {
   const text = await resp.text();
   return { body: text ? JSON.parse(text) : null, status: resp.status };
+}
+
+async function fetchJson(url: string | URL, opts: RequestInit = {}): Promise<JsonResult> {
+  return answer(await fetch(url, opts));
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -150,14 +150,7 @@ test("connector templates use the Google sign-in details saved in Settings, not 
     );
 
     // Save the Google sign-in details the way the Settings page does.
-    const configure = await fetchJson(`${asUrl}/_ref/provider-app-config`, {
-      body: JSON.stringify({
-        identity_group: "shared-google-oauth-app",
-        values: { client_id: "console-configured-client-id", client_secret: "console-configured-client-secret" },
-      }),
-      headers: { "Content-Type": "application/json", Cookie: OPEN_SESSION_COOKIE },
-      method: "POST",
-    });
+    const configure = await answer(await saveAppSettingsThroughRoute(asUrl, "shared-google-oauth-app", { client_id: "console-configured-client-id", client_secret: "console-configured-client-secret" }));
     assert.equal(configure.status, 200, JSON.stringify(configure.body));
 
     // After saving, the setup plan no longer reports those details missing.

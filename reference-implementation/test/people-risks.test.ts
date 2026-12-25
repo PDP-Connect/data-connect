@@ -786,11 +786,14 @@ peopleTest("review-8-provider-app-settings-require-admin", async () => {
 	const group = "shared-google-oauth-app";
 	const store = world.backend === "postgres" ? createPostgresProviderAppConfigStore() : createSqliteProviderAppConfigStore();
 	const path = `/_ref/provider-app-config?identity_group=${group}`;
+	let version = "";
 	const post = (client: ReturnType<typeof actAs>, value: string, secret: string) => client.as("/_ref/provider-app-config", {
-		method: "POST", body: { identity_group: group, values: { client_id: value, client_secret: secret } },
+		method: "POST", body: { identity_group: group, sign_in_version: version, values: { client_id: value, client_secret: secret } },
 	});
 	try {
-		assert.equal((await admin.as(path)).status, 200, "control: admin can read provider settings");
+		const shown = await admin.as(path);
+		assert.equal(shown.status, 200, "control: admin can read provider settings");
+		version = (shown.body as { sign_in_version: string }).sign_in_version;
 		const initial = await post(admin, "admin-fixture", "admin-secret");
 		assert.equal(initial.status, 200, `control: admin can write provider settings: ${initial.text}`);
 		const read = await asB().as(path);

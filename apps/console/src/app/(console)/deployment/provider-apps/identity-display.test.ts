@@ -65,6 +65,7 @@ function field(
     label: "Client ID",
     logical_key: "client_id",
     secret: false,
+    unreadable: false,
     ...overrides,
   };
 }
@@ -97,6 +98,8 @@ test("identity_group is present exactly once, as the hidden form input's value",
   const group: ProviderAppConfigGroup = {
     logical_keys: [field()],
     identity_group: "shared-google-oauth-app",
+    sign_in_host: "oauth2.googleapis.com",
+    sign_in_version: "version-1",
     provider_identity_label: "Google account access",
   };
   const html = renderGroup(group);
@@ -108,6 +111,8 @@ test("identity_group never appears as free-standing visible text outside the hid
   const group: ProviderAppConfigGroup = {
     logical_keys: [field()],
     identity_group: "shared-google-oauth-app",
+    sign_in_host: "oauth2.googleapis.com",
+    sign_in_version: "version-1",
     provider_identity_label: "Google account access",
   };
   const html = renderGroup(group);
@@ -119,6 +124,8 @@ test("provider_identity_label IS rendered as visible text", () => {
   const group: ProviderAppConfigGroup = {
     logical_keys: [field()],
     identity_group: "shared-google-oauth-app",
+    sign_in_host: "oauth2.googleapis.com",
+    sign_in_version: "version-1",
     provider_identity_label: "Google account access",
   };
   const html = renderGroup(group);
@@ -134,6 +141,8 @@ test("counterweight: a label that CONTAINS the identity_group token as a substri
   const group: ProviderAppConfigGroup = {
     logical_keys: [field()],
     identity_group: "shared-google-oauth-app",
+    sign_in_host: "oauth2.googleapis.com",
+    sign_in_version: "version-1",
     provider_identity_label: "shared-google-oauth-app (Google account access)",
   };
   const html = renderGroup(group);
@@ -162,6 +171,8 @@ test("counterweight: a label built by aliasing/concatenating identity_group does
   const group: ProviderAppConfigGroup = {
     logical_keys: [field()],
     identity_group: identityGroup,
+    sign_in_host: "oauth2.googleapis.com",
+    sign_in_version: "version-1",
     provider_identity_label: aliasedLabel,
   };
   const html = renderGroup(group);
@@ -180,11 +191,15 @@ test("multiple groups each carry their own distinct identity_group only in their
   const groupA: ProviderAppConfigGroup = {
     logical_keys: [field({ logical_key: "client_id_a" })],
     identity_group: "shared-google-oauth-app",
+    sign_in_host: "oauth2.googleapis.com",
+    sign_in_version: "version-1",
     provider_identity_label: "Google account access",
   };
   const groupB: ProviderAppConfigGroup = {
     logical_keys: [field({ logical_key: "client_id_b" })],
     identity_group: "shared-microsoft-oauth-app",
+    sign_in_host: "oauth2.googleapis.com",
+    sign_in_version: "version-1",
     provider_identity_label: "Microsoft account access",
   };
   const htmlA = renderGroup(groupA);

@@ -30,29 +30,33 @@ const GROUP: ProviderIdentityGroupDescriptor = {
   ],
   identityGroup: "shared-fixture-app",
   providerIdentityLabel: "Fixture account access",
+  signIn: { host: "provider.example", version: "version-1" },
 };
 
 type Handler = (req: { query?: Record<string, string> }, res: unknown) => Promise<unknown>;
 
 /** GET /_ref/provider-app-config (the list) with one group whose keys in `stored` are saved. */
-async function listFromRoute(stored: readonly string[]): Promise<ProviderAppConfigListResponse> {
+async function listFromRoute(
+  stored: readonly string[],
+  { group = GROUP, unreadable = [] }: { group?: typeof GROUP; unreadable?: readonly string[] } = {}
+): Promise<ProviderAppConfigListResponse> {
   const passThrough = (_req: unknown, _res: unknown, next?: unknown) => (typeof next === "function" ? next() : undefined);
   const ctx: MountRefProviderAppConfigContext = {
     createRequestProviderAppConfigStore: () => ({
-      listConfiguredKeys: () => Promise.resolve([...stored]),
+      readKeys: () => Promise.resolve({ configured: [...stored], unreadable }),
       setMany: () => Promise.resolve(),
     }),
     handleError: (_res, err) => {
       throw err;
     },
     isEnvAliasSatisfied: () => false,
-    listProviderIdentityGroups: () => Promise.resolve([GROUP]),
+    listProviderIdentityGroups: () => Promise.resolve([group]),
     pdppError: (_res, _status, _code, message) => {
       throw new Error(message);
     },
     requireOwnerSession: passThrough,
     requireServerAdmin: passThrough,
-    resolveProviderIdentityGroup: () => Promise.resolve(GROUP),
+    resolveProviderIdentityGroup: () => Promise.resolve(group),
   };
   let handler: Handler | null = null;
   const app = {
@@ -102,4 +106,18 @@ test("a saved sign-in app draws as configured, with Update", async () => {
   assert.doesNotMatch(html, />Missing</);
   assert.match(html, />Update</);
   assert.match(html, /Leave blank to keep the current value/);
+});
+
+test("the form says where the details go, and sends back which address it showed", async () => {
+  const html = draw(await listFromRoute([]));
+  assert.match(html, /these details go to <strong>provider\.example<\/strong>/);
+  assert.match(html, /name="sign_in_version"[^>]*value="version-1"/);
+  const none = draw(await listFromRoute([], { group: { ...GROUP, signIn: null } }));
+  assert.match(none, /can’t be saved now/);
+});
+
+test("a saved value that cannot be read any more is not called configured", async () => {
+  const html = draw(await listFromRoute(["client_id"], { unreadable: ["client_secret"] }));
+  assert.match(html, /The saved value can’t be read any more\. Enter it again\./);
+  assert.match(html, />Save</);
 });

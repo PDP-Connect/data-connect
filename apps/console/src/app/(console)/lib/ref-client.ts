@@ -1735,6 +1735,8 @@ export interface ProviderAppConfigField {
   label: string;
   logical_key: string;
   secret: boolean;
+  /** A value was saved, but the present encryption key cannot open it. It has to be entered again. */
+  unreadable: boolean;
 }
 
 export interface ProviderAppConfigGroup {
@@ -1743,6 +1745,10 @@ export interface ProviderAppConfigGroup {
   identity_group: string;
   /** Human-facing label for the group, e.g. "Google account access". Render this, never `identity_group`. */
   provider_identity_label: string;
+  /** The host that gets the values, or null when there is no one address and nothing can be saved. */
+  sign_in_host: string | null;
+  /** Sent back with a save, so that values never go to an address the owner did not see. */
+  sign_in_version: string | null;
 }
 
 export interface ProviderAppConfigListResponse {
@@ -1762,11 +1768,13 @@ export async function getProviderAppConfig(): Promise<ProviderAppConfigListRespo
 // call shape; the only difference is how many keys `values` happens to carry.
 export async function setProviderAppConfig(args: {
   identityGroup: string;
+  signInVersion: string;
   values: Record<string, string>;
 }): Promise<void> {
   await refFetch("/_ref/provider-app-config", undefined, {
     body: JSON.stringify({
       identity_group: args.identityGroup,
+      sign_in_version: args.signInVersion,
       values: args.values,
     }),
     headers: { "content-type": "application/json" },

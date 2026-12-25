@@ -70,6 +70,7 @@ const FIXTURE_GROUP: ProviderIdentityGroupDescriptor = {
   ],
   identityGroup: "shared-fixture-oauth-app",
   providerIdentityLabel: "Shared Fixture OAuth App",
+  signIn: { host: "fixture.example", version: "version-1" },
 };
 
 interface Harness {
@@ -87,10 +88,13 @@ function buildHarness(overrides: Partial<MountRefProviderAppConfigContext> = {})
   const satisfiedEnvAliases = new Set<string>();
 
   const store: ProviderAppConfigStore = {
-    listConfiguredKeys: (identityGroup) =>
-      Promise.resolve(
-        [...storedByKey.keys()].filter((k) => k.startsWith(`${identityGroup}:`)).map((k) => k.split(":")[1] as string)
-      ),
+    readKeys: (identityGroup) =>
+      Promise.resolve({
+        configured: [...storedByKey.keys()]
+          .filter((k) => k.startsWith(`${identityGroup}:`))
+          .map((k) => k.split(":")[1] as string),
+        unreadable: [],
+      }),
     setMany: ({ identityGroup, values, updatedAt }) => {
       setManyCalls.push({ identityGroup, updatedAt, values });
       for (const [logicalKey, value] of Object.entries(values)) {
@@ -162,7 +166,7 @@ test("GET returns the opaque identity_group token plus label + logical field lab
   assert.equal(body.provider_identity_label, "Shared Fixture OAuth App");
   assert.equal(body.logical_keys.length, 2);
   for (const field of body.logical_keys) {
-    assert.deepEqual(Object.keys(field).sort(), ["configured", "label", "logical_key", "secret"]);
+    assert.deepEqual(Object.keys(field).sort(), ["configured", "label", "logical_key", "secret", "unreadable"]);
   }
   const serialized = JSON.stringify(body);
   assert.ok(!serialized.includes("FIXTURE_CLIENT_ID"), "env_alias must never appear in the GET response");

@@ -612,11 +612,11 @@ for (const state of ["demoted", "paused"] as const) {
     await settingsFor(id);
     const [definition, settings, activity] = await Promise.all([
       listConnectorDefinitionFacts(true).then((items) => items.get(id)),
-      providerSettings().readGroup(id),
+      providerSettings().readSaved(id),
       listConnectorDefinitionRemovals({ from: null, before: null }),
     ]);
     assert.ok(definition?.removal, "the unused definition was removable before the actor changed");
-    assert.equal(settings.get("fixture_client"), "fixture-value");
+    assert.equal(settings.values.get("fixture_client"), "fixture-value");
 
     const people = createPeopleStore();
     const actor = await people.createPerson({
@@ -634,7 +634,7 @@ for (const state of ["demoted", "paused"] as const) {
     assert.equal(changed.kind, "changed");
     assert.deepEqual(await removeConnectorDefinition(id, definition.removal.revision, scope), { kind: "not_admin" });
     assert.deepEqual((await listConnectorDefinitionFacts(true)).get(id), definition);
-    assert.deepEqual(await providerSettings().readGroup(id), settings);
+    assert.deepEqual(await providerSettings().readSaved(id), settings);
     assert.deepEqual(await listConnectorDefinitionRemovals({ from: null, before: null }), activity);
   });
 }

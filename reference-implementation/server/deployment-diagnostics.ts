@@ -505,6 +505,9 @@ const STATIC_ENV_ALLOWLIST: ReadonlyArray<{ readonly name: string; readonly secr
   { name: "NODE_ENV" },
 ];
 
+/** A definition is only checked for its shape in part, so one odd entry must not break the whole report. */
+const trimmedText = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+
 const SECRET_NAME_RE = /(SECRET|TOKEN|PASSWORD|KEY|CRED|COOKIE|PRIVATE)/i;
 
 /**
@@ -530,8 +533,8 @@ function manifestDerivedEnvAllowlistEntries(
       // The page shows values, so a manifest's word for a variable is not enough.
       const envAlias = permittedSignInVariable(
         entry.manifest,
-        configEntry.logical_key?.trim() ?? "",
-        configEntry.env_alias?.trim() || null
+        trimmedText(configEntry.logical_key),
+        trimmedText(configEntry.env_alias) || null
       );
       if (!envAlias || byName.has(envAlias)) {
         continue;

@@ -10,6 +10,8 @@
  * settings are given only to a sign-in at the addresses they were saved for. Everything else reads as "not set", and
  * the owner enters the values in Settings.
  */
+import { createHash } from "node:crypto";
+
 import {
   LOCAL_PATH_ENVIRONMENT_OWNERS,
   SERVER_SETTINGS_GROUPS,
@@ -49,6 +51,26 @@ export function sameSignInAddresses(left: SignInAddresses | null, right: SignInA
     left.authorizationUrl === right.authorizationUrl &&
     left.tokenUrl === right.tokenUrl
   );
+}
+
+/** Where a group's values go, as the Settings page shows it and as a save proves that the owner saw it. */
+export interface SignInDestination {
+  /** The host that gets the values; the whole origin when it is not reached over https. */
+  readonly host: string;
+  /** Changes with either address. A save carries the one its form showed. */
+  readonly version: string;
+}
+
+export function signInDestination(addresses: SignInAddresses | null): SignInDestination | null {
+  if (!(addresses && URL.canParse(addresses.tokenUrl))) {
+    return null;
+  }
+  // `host` is the plain form of the name, so letters that only look like another host's are visible.
+  const { host, origin, protocol } = new URL(addresses.tokenUrl);
+  return {
+    host: protocol === "https:" ? host : origin,
+    version: createHash("sha256").update(JSON.stringify([addresses.authorizationUrl, addresses.tokenUrl])).digest("base64url"),
+  };
 }
 
 /** `envName` when this manifest's connector may read it for the setting `logicalKey`, else null. */

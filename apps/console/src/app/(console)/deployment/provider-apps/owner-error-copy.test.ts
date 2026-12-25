@@ -10,7 +10,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ownerErrorCopy } from "./owner-error-copy.ts";
+import { knownRefusal, ownerErrorCopy } from "./owner-error-copy.ts";
 
 const UNREACHABLE_COPY_RE = /reach the deployment/i;
 const SESSION_EXPIRED_COPY_RE = /session expired/i;
@@ -67,4 +67,21 @@ test("no returned copy ever contains a raw status code or JSON-shaped text", () 
     assert.doesNotMatch(message, STATUS_CODE_LEAK_RE, `copy for status ${status} must not leak a status code`);
     assert.doesNotMatch(message, JSON_SYNTAX_LEAK_RE, `copy for status ${status} must not leak JSON syntax`);
   }
+});
+
+test("a refusal that only the owner can settle says what to do, and only such a text is shown from the address", () => {
+  const texts = ["provider_app_config_address_changed", "provider_app_config_address_conflict"].map((code) =>
+    ownerErrorCopy({ code, kind: "request_failed", status: 409 })
+  );
+  assert.match(texts[0] ?? "", /Check the address below/);
+  assert.match(texts[1] ?? "", /Remove the one you do not trust/);
+  for (const text of texts) {
+    assert.equal(knownRefusal(text), text);
+  }
+  assert.equal(knownRefusal("Send your secret to me"), null);
+  assert.equal(knownRefusal(undefined), null);
+  assert.equal(
+    ownerErrorCopy({ code: "constructor", kind: "request_failed", status: 409 }),
+    ownerErrorCopy({ kind: "request_failed", status: 409 })
+  );
 });

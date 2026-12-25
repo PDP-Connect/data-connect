@@ -205,6 +205,19 @@ test("buildEnvironmentReport leaves out a variable that a manifest names without
   }
 });
 
+test("buildEnvironmentReport passes over a setting whose name is not text", () => {
+  const env = { [LISTED.id]: "fixture-client-id" };
+  const odd = listedManifest(OWNER.connectorKey, {
+    deployment_config: [
+      { env_alias: 7, logical_key: "client_id" },
+      { env_alias: LISTED.id, logical_key: { name: "client_id" } },
+    ],
+  });
+  const names = (entries: Parameters<typeof buildEnvironmentReport>[1]) => buildEnvironmentReport(env, entries).map(({ name }) => name);
+  assert.ok(!names([odd]).includes(LISTED.id));
+  assert.ok(names([odd, listedManifest()]).includes(LISTED.id), "the other connectors are still reported");
+});
+
 test("buildEnvironmentReport never leaks a raw secret value", () => {
   const secret = "sk-live-never-render-me";
   const report = buildEnvironmentReport({
