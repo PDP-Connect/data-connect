@@ -9,7 +9,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { spawn, spawnSync } from "node:child_process"
 import { parseArgs as parseVerifyArgs } from "./verify-reference-stack.mjs"
-import { verifyReferenceStackRoot } from "./ensure-reference-stack.js"
+import { SERVER_LOADER_ARGS, verifyReferenceStackRoot } from "./ensure-reference-stack.js"
 import { resolveNodeBinary } from "./resolve-node-binary.mjs"
 
 function freePort() {
@@ -216,12 +216,101 @@ export function checkModelLibrary(root, nodeBinary, { platform = process.platfor
   throw new Error(`The staged onnxruntime did not run a model (${cause}): ${run.stdout}${run.stderr}`)
 }
 
+// Runs in the staged folder. The browser starts with the arguments of the desktop app
+// (browser_command_with_args in src-tauri/src/commands/pdpp_browser.rs), without a window. The connectors' own
+// function attaches to it. The page is made here: no website and no account takes part.
+// Only this check adds --no-sandbox, and only on Linux: newer Ubuntu versions refuse the sandbox to a browser that
+// was not installed as a package. Playwright adds it too when the build of playwright-runner starts this browser.
+const OPEN_SIGN_IN_PAGE = `
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { createInterface } from "node:readline";
+const { acquireIsolatedBrowser } = await import("@pdpp/polyfill-connectors/browser-launch");
+const site = createServer((_request, response) => {
+  response.setHeader("content-type", "text/html");
+  response.end("<title>Sign in</title><form><input type=password></form>");
+}).listen(0, "127.0.0.1");
+await once(site, "listening");
+const browser = spawn(process.env.SMOKE_BROWSER, [
+  "--user-data-dir=" + process.env.SMOKE_BROWSER_PROFILE,
+  "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", "--no-first-run",
+  "--no-default-browser-check", "--password-store=basic", "--use-mock-keychain", "--headless=new",
+  ...(process.platform === "linux" ? ["--no-sandbox"] : []), "about:blank",
+], { stdio: ["ignore", "ignore", "pipe"] });
+// A browser that cannot start gives "error" and perhaps no "close".
+const ended = new Promise(resolve => browser.once("close", resolve).once("error", resolve));
+// However this process ends, the browser must not stay behind.
+process.once("exit", () => browser.kill("SIGKILL"));
+process.once("SIGTERM", () => process.exit(1));
+const failed = new Promise((_resolve, reject) => {
+  browser.once("error", reject);
+  browser.once("exit", code => reject(new Error("the browser ended with " + code)));
+  setTimeout(() => reject(new Error("no page after 45 seconds")), 45_000).unref();
+});
+failed.catch(() => {});
+async function openPage() {
+  const address = await new Promise(resolve => {
+    createInterface({ input: browser.stderr }).on("line", line => {
+      console.error(line);
+      const [, host] = /DevTools listening on ws:\\/\\/([^/]+)/.exec(line) ?? [];
+      if (host) resolve("http://" + host);
+    });
+  });
+  const { context, release } = await acquireIsolatedBrowser({ profileName: "smoke", remoteCdpUrl: address });
+  const page = await context.newPage();
+  await page.goto("http://127.0.0.1:" + site.address().port);
+  await page.locator("input[type=password]").fill("made up");
+  console.log("page opened: " + await page.title());
+  await release();
+}
+try {
+  await Promise.race([openPage(), failed]);
+} finally {
+  browser.kill();
+  const force = setTimeout(() => browser.kill("SIGKILL"), 5_000);
+  await ended;
+  clearTimeout(force);
+  site.closeAllConnections();
+  site.close();
+}
+`
+
+/** Opens a sign-in page in the bundled browser, as a connector does when a data source asks the person to sign in. */
+export function checkSignInBrowser(root, nodeBinary, browser) {
+  const profile = mkdtempSync(join(realpathSync(tmpdir()), "pdpp-browser-smoke-"))
+  try {
+    const run = spawnSync(nodeBinary, [...SERVER_LOADER_ARGS, "--input-type=module", "-e", OPEN_SIGN_IN_PAGE], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, SMOKE_BROWSER: browser, SMOKE_BROWSER_PROFILE: profile },
+      // Longer than the browser may live, so the script above always ends the browser itself.
+      timeout: 180_000,
+    })
+    if (run.status === 0 && run.stdout.includes("page opened: Sign in")) return
+    const cause = run.error?.message ?? `exit ${run.status ?? run.signal}`
+    throw new Error(`The bundled browser did not open a sign-in page (${cause}): ${run.stdout}${run.stderr}`)
+  } finally {
+    // On Windows the browser's files stay in use for a moment after it ends.
+    rmSync(profile, { force: true, maxRetries: 10, recursive: true, retryDelay: 200 })
+  }
+}
+
+async function bundledBrowser() {
+  const { findChromiumDir, findChromiumExecutable } = await import("../playwright-runner/scripts/build.js")
+  const folder = findChromiumDir(fileURLToPath(new URL("../playwright-runner/dist/browsers", import.meta.url)))
+  if (!folder) throw new Error("playwright-runner/dist/browsers has no browser; build playwright-runner first")
+  return findChromiumExecutable(folder)
+}
+
 async function runSmoke(root) {
   verifyReferenceStackRoot(root)
   const nodeBinary = resolveNodeBinary(process.env.PDPP_NODE_BINARY || process.execPath)
   console.log(checkModelLibrary(root, nodeBinary)
     ? "Search by meaning: the staged onnxruntime ran a model"
     : "Search by meaning: not available here, onnxruntime has no file for a Mac with an Intel processor")
+  checkSignInBrowser(root, nodeBinary, await bundledBrowser())
+  console.log("Signing in to a data source: the bundled browser opened a sign-in page")
   const asPort = await freePort()
   const rsPort = await freePort()
   // If shutdown fails, keep this directory outside the verified desktop artifact.

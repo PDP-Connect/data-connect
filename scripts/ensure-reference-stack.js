@@ -824,7 +824,7 @@ function nodeAbi(nodeBinary) {
 // node, and the vendored-import check passes the same ones, so a package
 // that loads in the check loads in the app. tsx strips types under
 // node_modules, which plain Node refuses.
-const SERVER_LOADER_ARGS = ["--import", "tsx"]
+export const SERVER_LOADER_ARGS = ["--import", "tsx"]
 
 export function launchScript() {
   return `#!/usr/bin/env node

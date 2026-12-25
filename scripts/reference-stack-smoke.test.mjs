@@ -17,6 +17,7 @@ import { tmpdir } from "node:os"
 import test from "node:test"
 import {
   checkModelLibrary,
+  checkSignInBrowser,
   createSmokeDataDirectory,
   observeChild,
   smokeEnv,
@@ -249,4 +250,9 @@ test("a missing library file is accepted only on a Mac with an Intel processor, 
   )
   const other = stagedLibrary(t, missing("onnxruntime-web"))
   assert.throws(() => checkModelLibrary(other, process.execPath, intelMac), /did not run a model/)
+})
+
+test("a staged folder that cannot attach to the browser fails the check", t => {
+  const root = stagedLibrary(t, "")
+  assert.throws(() => checkSignInBrowser(root, process.execPath, process.execPath), /did not open a sign-in page/)
 })
