@@ -309,7 +309,8 @@ test("unused registrations grouped under a recent sibling can still be removed",
   assert.equal(dialog.textContent?.includes("recent.example"), false);
   assert.ok(within(dialog).getByText("Shared app keeps its other access."));
   assert.doesNotMatch(dialog.textContent ?? "", /can’t read anything new/, "it still reads through the registration that stays");
-  assert.match(dialog.textContent ?? "", /also data any other access leaves out/);
+  assert.match(dialog.textContent ?? "", /It must delete it, also data any other access leaves out, within 30 days/);
+  assert.match(dialog.textContent ?? "", /can’t check that it did\. It can still read and keep what any other access covers\./);
   assert.equal(calls.length, 0);
 });
 

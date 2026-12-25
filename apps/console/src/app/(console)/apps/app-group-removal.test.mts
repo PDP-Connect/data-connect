@@ -110,6 +110,8 @@ const nextToVerified = groupGrantAccessByApp([...fourteen, verifiedClaude]).find
 assert.ok(nextToVerified);
 
 const QUESTION_RE = /^What happens to the data .+ already has\?$/;
+const lineUnder = (question: HTMLElement, choice: "keep" | "delete") =>
+  document.getElementById(question.querySelector(`[data-ending-choice="${choice}"]`)!.getAttribute("aria-describedby")!.split(" ")[0]!)?.textContent;
 const answerReviewedRemoval = async (question: HTMLElement, label: string) => {
   await within(question).findByText(QUESTION_RE);
   keepData(question);
@@ -198,6 +200,8 @@ test("full access and approval can be removed independently from the same app", 
   fireEvent.click(screen.getByRole("button", { name: "Remove approved access" }));
   const approvalQuestion = screen.getByRole("alertdialog");
   assert.match(approvalQuestion.textContent ?? "", /keeps its full access/);
+  await within(approvalQuestion).findByText(QUESTION_RE);
+  assert.equal(lineUnder(approvalQuestion, "delete"), "It must delete it within 30 days of getting your request. DataConnect can’t check that it did. It can read the same data again through its full access.");
   await answerReviewedRemoval(approvalQuestion, "Remove approved access");
   await waitFor(() => assert.deepEqual(endingCalls, expectedEndings(group.clientIds)));
   assert.deepEqual(fullAccessCalls, []);
@@ -216,6 +220,8 @@ test("removing an approval stays explicit when full access could not be checked"
   fireEvent.click(screen.getByRole("button", { name: "Remove approved access" }));
   const question = screen.getByRole("alertdialog");
   assert.match(question.textContent ?? "", /Any full access stays in place/);
+  await within(question).findByText(QUESTION_RE);
+  assert.equal(lineUnder(question, "delete"), "It must delete it within 30 days of getting your request. DataConnect can’t check that it did. It can read the same data again through any full access it has.");
   await answerReviewedRemoval(question, "Remove approved access");
   await waitFor(() => assert.deepEqual(endingCalls, expectedEndings(group.clientIds)));
   await screen.findByText(/The approval is no longer in place/);
@@ -711,8 +717,6 @@ const stoppedApp = { ...oneApp, state: "stopped" as const, stoppedAt: "2026-11-0
 const submitOf = (question: HTMLElement) => question.querySelector<HTMLButtonElement>("[data-ending-submit]")!;
 const pick = (question: HTMLElement, choice: "keep" | "delete") => fireEvent.click(question.querySelector(`[data-ending-choice="${choice}"]`)!);
 const openTerms = (question: HTMLElement) => [...question.querySelectorAll<HTMLElement>("[data-ending-terms]")];
-const lineUnder = (question: HTMLElement, choice: "keep" | "delete") =>
-  document.getElementById(question.querySelector(`[data-ending-choice="${choice}"]`)!.getAttribute("aria-describedby")!.split(" ")[0]!)?.textContent;
 const askToRemove = async (app: typeof oneApp, name = "Remove access") => {
   render(React.createElement(AppPage, { app }));
   fireEvent.click(screen.getByRole("button", { name }));
@@ -787,6 +791,22 @@ test("condition 2: the question about one source names every approval it ends", 
   fireEvent.click(screen.getByRole("button", { name: "More actions for Gmail" }));
   fireEvent.click(await screen.findByRole("menuitem", { name: /^Remove access to Gmail/ }));
   beforeTheButton(await screen.findByRole("alertdialog"), ["Allowed Nov 1, 2026, Nov 12, 2026 and Dec 9, 2026."]);
+});
+
+test("the question about one source says what the app can still read only when it keeps other sources", async () => {
+  for (const [kinds, whatStays] of [[["gmail", "github"], " It can still read and keep what its other access covers."], [["gmail"], ""]] as const) {
+    const [app] = groupGrantAccessByApp([{ ...registration("cli_two", "claude.ai"), sources: kinds.map((kind) => {
+      const row = grant(`cli_two-${kind}`);
+      return { ...row, source: { ...row.source, id: kind, connector_id: kind, connection_id: kind } };
+    }) }]);
+    assert.ok(app);
+    assert.equal(app.sourceAccess.length, kinds.length);
+    render(React.createElement(AppPage, { app }));
+    fireEvent.click(screen.getByRole("button", { name: "More actions for Gmail" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Remove access to Gmail/ }));
+    assert.equal(lineUnder(await screen.findByRole("alertdialog"), "delete"), `It must delete it within 30 days of getting your request. DataConnect can’t check that it did.${whatStays}`);
+    cleanup();
+  }
 });
 
 test("the place where the terms open is on the page before an answer is picked, so a screen reader reads them", async () => {
@@ -893,8 +913,10 @@ test("condition 5: with narrower access in its place, both answers say they cove
   await within(question).findByText(QUESTION_RE);
   assert.equal(submitOf(question).disabled, true);
   assert.equal(lineUnder(question, "keep"), "It may keep what it has, also data its current access leaves out, and use it only for what you allowed.");
-  assert.equal(lineUnder(question, "delete"), "It must delete it, also data its current access leaves out, within 30 days of getting your request. DataConnect can’t check that it did.");
+  assert.equal(lineUnder(question, "delete"), "It must delete it, also data its current access leaves out, within 30 days of getting your request. DataConnect can’t check that it did. It can still read and keep what its current access covers.");
   assert.doesNotMatch(question.textContent ?? "", /can’t read anything new|Access that ends now/, "its current access stays");
+  pick(question, "keep");
+  assert.match(openTerms(question)[0]!.textContent ?? "", /This covers everything it received under this access, also data that any other access leaves out\./);
   pick(question, "delete");
   fireEvent.click(submitOf(question));
   await waitFor(() => assert.deepEqual(endingCalls, [{ action: "revoke", grant_ids: ["before"], dispositions: { before: "delete" } }]));
@@ -906,6 +928,7 @@ test("removing this page's access says that the app's other registration still r
   const question = await screen.findByRole("alertdialog", { name: "Remove this access? Test Reader keeps its other access." });
   await within(question).findByText(QUESTION_RE);
   assert.equal(lineUnder(question, "keep"), "It may keep what it has, also data its other access leaves out, and use it only for what you allowed.");
+  assert.equal(lineUnder(question, "delete"), "It must delete it, also data its other access leaves out, within 30 days of getting your request. DataConnect can’t check that it did. It can still read and keep what its other access covers.");
   assert.doesNotMatch(question.textContent ?? "", /can’t read anything new/);
   await answerReviewedRemoval(question, "Remove access");
   await waitFor(() => assert.deepEqual(endingCalls, expectedEndings([firstClient])));

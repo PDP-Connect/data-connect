@@ -773,16 +773,24 @@ export const approvalEndingWords = {
  * What each answer does, in one line under it. The full terms of the answer the person picks follow it
  * ({@link approvalEndingTerms}). `reads` says what the app can no longer read; null when it still reads through other
  * access. `leftOutBy` names the narrower access that remains or replaces this one, because the answer also covers what
- * that access leaves out (Core §7, narrowing).
+ * that access leaves out (Core §7, narrowing). `stays` names the approved access the app keeps: it may keep a copy that
+ * access still allows (Core §7 Erasure, scope). `readsAgainThrough` names full access, which is no grant and so allows
+ * no copy to be kept, but lets the app read the same data again.
  */
 export function approvalEndingLines({
   reads = "It can’t read anything new.",
   leftOutBy,
-}: { reads?: string | null; leftOutBy?: string } = {}): { keep: string; delete: string } {
+  stays = leftOutBy,
+  readsAgainThrough,
+}: { reads?: string | null; leftOutBy?: string; stays?: string; readsAgainThrough?: string } = {}): { keep: string; delete: string } {
   const leftOut = leftOutBy ? `, also data ${leftOutBy} leaves out,` : "";
+  const after = [
+    stays ? ` It can still read and keep what ${stays} covers.` : "",
+    readsAgainThrough ? ` It can read the same data again through ${readsAgainThrough}.` : "",
+  ].join("");
   return {
     keep: `${reads ? `${reads} ` : ""}It may keep what it has${leftOut} and use it only for what you allowed.`,
-    delete: `It must delete it${leftOut} within 30 days of getting your request. DataConnect can’t check that it did.`,
+    delete: `It must delete it${leftOut} within 30 days of getting your request. DataConnect can’t check that it did.${after}`,
   };
 }
 
@@ -869,8 +877,9 @@ export function approvalEndingTerms(
   return {
     keep: [
       `${clientName} may keep the data it already has and use it only for the approved purpose. You can ask it to delete that data at any time.`,
-      // Core §7, narrowing: the copy stays under the ended permission's own terms, whatever a later one covers.
-      `This covers everything it received under this access, also data that a new, narrower access leaves out.`,
+      // Core §7, narrowing: the copy stays under the ended permission's own terms, whatever another one covers.
+      // "Any": the server does not know whether the app also has access under another registration.
+      `This covers everything it received under this access, also data that any other access leaves out.`,
       summary[1],
       ...retentionSentences,
     ],

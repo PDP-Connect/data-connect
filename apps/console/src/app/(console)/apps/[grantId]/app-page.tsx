@@ -70,9 +70,9 @@ export function AppPage({
   const keepsOtherAccess = `${app.name} keeps its other access.`;
   // One verb for every removal. An app that also has full access keeps that, so its label says which access goes.
   const removeLabel = approvalOnly ? "Remove approved access" : "Remove access";
-  /** An app that still reads through other access is not said to read nothing new; the answer covers what that access leaves out. */
+  /** An app that still reads through other access is not said to read nothing new; the answers say what that access changes. */
   const linesWhen = (keeps: string | null): EndingLines | undefined =>
-    keeps === null ? undefined : { reads: null, ...(approvalOnly ? {} : { leftOutBy: "its other access" }) };
+    keeps === null ? undefined : { reads: null, ...(approvalOnly ? { readsAgainThrough: fullAccess ? "its full access" : "any full access it has" } : { leftOutBy: "its other access" }) };
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
@@ -385,6 +385,7 @@ export function AppPage({
             const canRead = reading && !local;
             const label = joinList(source.accountNames ?? [], language) || name;
             const sourceLabel = label.includes(" · ") ? <SourceName value={label} /> : label;
+            const otherSources = visibleRows.length > 1;
             const removeSource: Removal = (choice, shown) =>
               void answerAgainIfChanged(removal.remove(key, choice, shown, source.source));
             return (
@@ -412,12 +413,12 @@ export function AppPage({
                 {question(
                   key,
                   `Remove ${app.name}’s ${approvalOnly ? "approved " : ""}access to ${name}?`,
-                  keepsAfterAll ?? (visibleRows.length > 1 ? keepsOtherAccess : null),
+                  keepsAfterAll ?? (otherSources ? keepsOtherAccess : null),
                   removeSource,
                   source.grant_ids,
                   removeLabel,
                   statedLimits(name, source),
-                  keepsAfterAll ? linesWhen(keepsAfterAll) : { reads: `It can’t read anything new from ${name}.` }
+                  keepsAfterAll ? linesWhen(keepsAfterAll) : { reads: `It can’t read anything new from ${name}.`, ...(otherSources && { stays: "its other access" }) }
                 )}
                 {failure(key, retryWith(key, removeSource))}
               </Row>
