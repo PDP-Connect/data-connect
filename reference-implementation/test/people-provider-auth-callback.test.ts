@@ -575,7 +575,9 @@ test("the desktop app takes a provider return through its deep link, with a one-
   await setSavedRemoteAccess(true);
   try {
     // A cancel from a browser with no session does not cancel A's sign-in.
-    const cancelled = await json(`/_ref/provider-auth/callback?error=access_denied&state=${state}`);
+    const cancelled = await json(`/_ref/provider-auth/callback?error=access_denied&state=${state}`, {
+      headers: { "X-Forwarded-For": "203.0.113.7" },
+    });
     assert.equal(cancelled.status, 400);
 
     // The system browser returns with no session. Remote access is on, so it is not proven to be this computer's,
@@ -612,6 +614,25 @@ test("the desktop app takes a provider return through its deep link, with a one-
   } finally {
     delete process.env.PDPP_MANAGED_DESKTOP_HOST;
     await setSavedRemoteAccess(false);
+  }
+});
+
+test("the desktop app still finishes this device's return without the link while remote access is off", async () => {
+  accountFor.tok_codeDesktopHere = "acct_desktop_here_for_A";
+  const state = await authorizationFor("A");
+  process.env.PDPP_MANAGED_DESKTOP_HOST = "1";
+  try {
+    const returned = await json(`/_ref/provider-auth/callback?code=codeDesktopHere&state=${state}`);
+    assert.equal(returned.status, 200, JSON.stringify(returned.body));
+    assert.doesNotMatch(String(returned.body), DEEP_LINK_RE);
+    const done = await json("/_ref/connectors/test-provider/provider-auth-claim", {
+      body: "{}",
+      headers: { "Content-Type": "application/json", Cookie: world.people.A.sessionCookie },
+      method: "POST",
+    });
+    assert.equal(done.status, 201, JSON.stringify(done.body));
+  } finally {
+    delete process.env.PDPP_MANAGED_DESKTOP_HOST;
   }
 });
 

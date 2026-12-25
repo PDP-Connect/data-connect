@@ -903,8 +903,8 @@ export function addressIsOutsideThisDevice(address: string | null | undefined): 
  * - `own`: it is that session (or the install has no sign-in at all);
  * - `absent`: it carries no session but comes from this device, as the system browser a desktop app opens does,
  *   and the install has no public address that a proxy on this device could be using;
- * - `handoff`: it carries no session and the desktop app runs this server, so the system browser's return is held
- *   and the one-time secret goes to the app through its deep link, from wherever the browser is;
+ * - `handoff`: it carries no session, is not proven to come from this device, and the desktop app runs this server,
+ *   so the return is held and the one-time secret goes to the app through its deep link, wherever the browser is;
  * - `remote_access`: it carries no session and is not proven to be this device's, while remote access is on in any
  *   form. It finishes nothing, and its refusal says why and what to do;
  * - `other`: anything else, which finishes nothing. That is another person's session, and also a return with no
@@ -926,13 +926,15 @@ async function relateSession(
 }
 
 async function relateWithoutSession(ctx: MountRefProviderAuthContext, req: RouteRequest): Promise<SessionRelation> {
-  if (ctx.desktopAppRunsServer()) {
-    return "handoff";
-  }
   // A public address means a proxy may stand in front of this server, and one on this machine reaches it from a
   // loopback address with the client's own headers gone, so "from this device" proves nothing there. Hold nothing.
   if (!ctx.publicAddressConfigured() && ctx.requestIsFromThisDevice(req)) {
     return "absent";
+  }
+  // The app takes over only a return that would otherwise be refused: where the link does not open, the sign-ins
+  // that finish without it still do.
+  if (ctx.desktopAppRunsServer()) {
+    return "handoff";
   }
   // Nothing is proven about where the request came from, and the message does not need it: while remote access is
   // on in any form, the refusal says so and says what to do.
