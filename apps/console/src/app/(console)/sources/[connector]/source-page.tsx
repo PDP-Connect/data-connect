@@ -502,8 +502,6 @@ export default async function ConnectorPage({
       }
       throw err;
     }
-    otherAccounts = <Suspense fallback={null}><OtherAccounts formatDate={(date) => personDate(date, zone, language, Date.parse(now))} connectionId={model.connectionId} connectorInstanceId={model.connectorInstanceId} connectorId={model.connectorId} /></Suspense>;
-    addAnotherAccountAction = <Suspense fallback={null}><AddAnotherAccount connectorKey={model.connectorId} /></Suspense>;
   }
 
   // Capture the server render instant so the diagnostics recovery panel can arm
@@ -513,6 +511,8 @@ export default async function ConnectorPage({
   const [{ language, zone: personZone }, offset] = await Promise.all([readPersonDateSettings(), practiceModel ? 0 : readPersonOffset()]);
   const zone = practiceModel ? 0 : personZone;
   if (!practiceModel) {
+    otherAccounts = <Suspense fallback={null}><OtherAccounts formatDate={(date) => personDate(date, zone, language, Date.parse(now))} connectionId={model.connectionId} connectorInstanceId={model.connectorInstanceId} connectorId={model.connectorId} /></Suspense>;
+    addAnotherAccountAction = <Suspense fallback={null}><AddAnotherAccount connectorKey={model.connectorId} /></Suspense>;
     try {
       // Defer the shared assembler until the real route loads; renderer tests
       // and practice models keep their own data boundary.
