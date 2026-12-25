@@ -148,31 +148,40 @@ export function decideCheckpointCommits(input: CheckpointCommitInput): Checkpoin
   return { commit, withheld };
 }
 
-/**
- * Every STATE_STREAM that owns a data stream's checkpoint. Manifest declaration
- * is authoritative: a `parent_streams` stream names every declared parent,
- * whether or not that parent got a live DETAIL_COVERAGE report (an omitting
- * stream's live evidence is incomplete, so trusting only what arrived would
- * under-withhold). Otherwise the static `state_stream`, else the stream itself.
- */
-function stateStreamsOwning(
-  dataStream: string,
-  input: Pick<CheckpointCommitInput, "detailParentsByStream" | "stateStreamByStream">
-): ReadonlySet<string> {
-  const declaredParents = input.detailParentsByStream.get(dataStream);
-  if (declaredParents?.size) {
-    return new Set([...declaredParents].map((parent) => stateStreamOf(parent, input)));
+type StreamParents = Pick<CheckpointCommitInput, "detailParentsByStream" | "stateStreamByStream">;
+
+/** The streams directly above one: its `parent_streams`, else its static `state_stream`, else none. */
+function parentsOf(stream: string, input: StreamParents): ReadonlySet<string> {
+  const declared = input.detailParentsByStream.get(stream);
+  if (declared?.size) {
+    return declared;
   }
-  return new Set([stateStreamOf(dataStream, input)]);
+  const staticParent = input.stateStreamByStream.get(stream);
+  return new Set(staticParent ? [staticParent] : []);
+}
+
+/** These streams and every stream above them. A parent can itself be a child; a circle of parents ends too. */
+function withAllAbove(streams: Iterable<string>, input: StreamParents): ReadonlySet<string> {
+  const found = new Set(streams);
+  // A Set also yields what is added to it while it is walked.
+  for (const stream of found) {
+    for (const parent of parentsOf(stream, input)) {
+      found.add(parent);
+    }
+  }
+  return found;
 }
 
 /**
- * The staged STATE_STREAM key a data stream checkpoints under: its static
- * `state_stream`, else itself. A declared parent can itself be a state_stream
- * child, so raw `parent_streams` names must pass through this too.
+ * Every STATE_STREAM whose cursor may not move past a row of this data stream
+ * that is missing: all streams above it, up to the root (Section 3.6), else
+ * the stream itself. Manifest declaration is authoritative, whether or not a
+ * parent got a live DETAIL_COVERAGE report (an omitting stream's live evidence
+ * is incomplete, so trusting only what arrived would under-withhold).
  */
-function stateStreamOf(stream: string, input: Pick<CheckpointCommitInput, "stateStreamByStream">): string {
-  return input.stateStreamByStream.get(stream) || stream;
+function stateStreamsOwning(dataStream: string, input: StreamParents): ReadonlySet<string> {
+  const parents = parentsOf(dataStream, input);
+  return withAllAbove(parents.size > 0 ? parents : [dataStream], input);
 }
 
 /**
@@ -184,7 +193,7 @@ function stateStreamOf(stream: string, input: Pick<CheckpointCommitInput, "state
 export function streamsCheckpointedBy(
   stateStream: string,
   dataStreams: Iterable<string>,
-  input: Pick<CheckpointCommitInput, "detailParentsByStream" | "stateStreamByStream">
+  input: StreamParents
 ): string[] {
   const owned = [...dataStreams].filter(
     (stream) => stream !== stateStream && stateStreamsOwning(stream, input).has(stateStream)
@@ -192,14 +201,22 @@ export function streamsCheckpointedBy(
   return [stateStream, ...owned];
 }
 
+/**
+ * A report names the declared parent it is about, which can stand between the
+ * detail stream and the staged cursor. A parent outside this run's scope can
+ * not be named in a report, so none is asked for.
+ */
 function missingCoverageReports(input: CheckpointCommitInput, stateStream: string): WithholdReason[] {
-  const reports = input.coverageByStateStream.get(stateStream) || [];
   const reasons: WithholdReason[] = [];
   for (const [stream, parents] of input.detailParentsByStream) {
     if (
       input.inScopeStreams.has(stream) &&
-      [...parents].some((parent) => stateStreamOf(parent, input) === stateStream) &&
-      !reports.some((report) => report.stream === stream)
+      [...parents].some(
+        (parent) =>
+          (parent === stateStream || input.inScopeStreams.has(parent)) &&
+          withAllAbove([parent], input).has(stateStream) &&
+          !(input.coverageByStateStream.get(parent) || []).some((report) => report.stream === stream)
+      )
     ) {
       reasons.push({ kind: "coverage_report_missing", stateStream, stream });
     }
@@ -209,36 +226,41 @@ function missingCoverageReports(input: CheckpointCommitInput, stateStream: strin
 
 function coverageShortfalls(input: CheckpointCommitInput, stateStream: string): WithholdReason[] {
   const reasons: WithholdReason[] = [];
-  for (const report of input.coverageByStateStream.get(stateStream) || []) {
-    const gapKeys = durableGapKeys(input, report.stream, stateStream);
-    const covered = new Set(coveredRequiredKeys(report));
-    const missingKeyCount = report.requiredKeys.filter((key) => !(gapKeys.has(key) || covered.has(key))).length;
-    if (missingKeyCount) {
-      reasons.push({
-        kind: "coverage_shortfall",
-        missingKeyCount,
-        requiredKeyCount: report.requiredKeys.length,
-        stateStream,
-        stream: report.stream,
-      });
+  for (const [parent, reports] of input.coverageByStateStream) {
+    if (!withAllAbove([parent], input).has(stateStream)) {
+      continue;
+    }
+    for (const report of reports) {
+      const gapKeys = durableGapKeys(input, report.stream, parent);
+      const covered = new Set(coveredRequiredKeys(report));
+      const missingKeyCount = report.requiredKeys.filter((key) => !(gapKeys.has(key) || covered.has(key))).length;
+      if (missingKeyCount) {
+        reasons.push({
+          kind: "coverage_shortfall",
+          missingKeyCount,
+          requiredKeyCount: report.requiredKeys.length,
+          stateStream,
+          stream: report.stream,
+        });
+      }
     }
   }
   return reasons;
 }
 
 /**
- * Keys of pending or recovered durable gaps for `stream` under `stateStream`.
+ * Keys of pending or recovered durable gaps for `stream` under its declared `parent`.
  * A gap with no parent can stand for a single-parent stream only; for a
  * multi-parent stream it cannot say which boundary it belongs to.
  */
-function durableGapKeys(input: CheckpointCommitInput, stream: string, stateStream: string): Set<string> {
+function durableGapKeys(input: CheckpointCommitInput, stream: string, parent: string): Set<string> {
   const hasMultipleParents = (input.detailParentsByStream.get(stream)?.size || 0) > 1;
   const keys = new Set<string>();
   for (const gap of input.durableGaps) {
     if (
       gap.stream === stream &&
       (gap.status === "pending" || gap.status === "recovered") &&
-      (gap.parent_stream ? gap.parent_stream === stateStream : !hasMultipleParents) &&
+      (gap.parent_stream ? gap.parent_stream === parent : !hasMultipleParents) &&
       gap.record_key !== null &&
       gap.record_key !== undefined
     ) {
