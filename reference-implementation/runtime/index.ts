@@ -35,6 +35,7 @@ import { createTraceContext, emitSpineEvent, getCurrentBootEpoch } from "../lib/
 import { listInstalledConnectorKeys } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { resolveRunConnectorOptions } from "../server/connector-run-config.ts";
+import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../server/hosted-ingest-limits.ts";
 import { readStoredCollectionScope } from "../server/local-collection-scope.ts";
 import { encodeKey } from "../server/records.ts";
 import { getDefaultCheckpointWithholdStore } from "../server/stores/checkpoint-withhold-store.ts";
@@ -157,6 +158,11 @@ import { redactStderrTail } from "./stderr-redact.ts";
 import type { StderrTail } from "./stderr-tail.ts";
 import { createStderrTailBuffer } from "./stderr-tail.ts";
 import { deriveTerminalReason } from "./terminal-reason.ts";
+import {
+  createUnstorableRecordGaps,
+  UNSTORABLE_RECORD_LOCATOR_KIND,
+  type UnstorableRecordGapStore,
+} from "./unstorable-record-gaps.ts";
 
 const REDACTED_SCHEMA_KEY_RE = /^(?:default|example|examples|const|enum)$/i;
 const SENSITIVE_SCHEMA_KEY_RE = /(?:password|passwd|secret|token|bearer|cookie|credential|otp|qr)/i;
@@ -309,6 +315,7 @@ interface LoadSyncStateObject extends LoadSyncStateOptions {
 /** A durable detail-gap row as returned by the detail-gap store. */
 interface DurableDetailGap {
   attempt_count?: number;
+  created_at?: string;
   detail_locator?: unknown;
   discovered_run_id?: string | null;
   gap_id: string;
@@ -381,6 +388,7 @@ interface RuntimeDetailGapStoreCapabilities {
     limit: number;
     streams?: string[] | null;
   }) => Promise<DurableDetailGap[] | null>;
+  listPendingGapsForConnectorInstance?: UnstorableRecordGapStore<DurableDetailGap>["listPendingGapsForConnectorInstance"];
   markConnectorGapRecovered?: (gapId: string, options: { runId: string }) => Promise<DurableDetailGap | null>;
   markGapQuarantined?: (
     gapId: string,
@@ -475,7 +483,16 @@ interface BufferedRecord {
   data: unknown;
   emitted_at: unknown;
   key: unknown;
+  /** The record as it is sent, one NDJSON line. */
+  line: string;
+  lineBytes: number;
   op: unknown;
+}
+
+/** Whether `next` still fits in one request with `batch`; every line but the first adds one newline. */
+function fitsInOneRequest(batch: readonly BufferedRecord[], next: BufferedRecord): boolean {
+  const bytes = batch.reduce((sum, record) => sum + record.lineBytes + 1, next.lineBytes);
+  return bytes <= HOSTED_INGEST_MAX_REQUEST_BYTES;
 }
 
 /** The interaction-handler response envelope. */
@@ -1026,6 +1043,8 @@ interface AcceptedKeysStore {
   close: () => void;
   /** Exact distinct accepted-key count for `stream`. 0 if the store was never created. */
   distinctCount: (stream: string) => number;
+  /** Whether this run's flush proved a record with this key accepted. */
+  has: (stream: string, key: string) => boolean;
   /**
    * Of `keys` for the (`stream`, `parentStream`) coverage boundary: the keys
    * a record the RS rejected and never accepted answers for.
@@ -1059,6 +1078,7 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
   let dir: string | null = null;
   let insertStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
   let countStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
+  let hasStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
   let insertRefStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
   let rejectedStmt: ReturnType<InstanceType<typeof DatabaseSync>["prepare"]> | null = null;
 
@@ -1096,6 +1116,7 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
     );
     insertStmt = db.prepare("INSERT OR IGNORE INTO accepted_keys (stream, key) VALUES (?, ?)");
     countStmt = db.prepare("SELECT COUNT(*) AS c FROM accepted_keys WHERE stream = ?");
+    hasStmt = db.prepare("SELECT 1 AS hit FROM accepted_keys WHERE stream = ? AND key = ?");
     // Acceptance belongs to this exact (record, parent boundary, FK) reference.
     // A retry for the same primary key but a different FK cannot credit the old FK.
     insertRefStmt = db.prepare(
@@ -1128,6 +1149,7 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
       db = null;
       insertStmt = null;
       countStmt = null;
+      hasStmt = null;
       insertRefStmt = null;
       rejectedStmt = null;
       if (dir) {
@@ -1145,6 +1167,9 @@ function createAcceptedKeysStore(): AcceptedKeysStore {
       }
       const row = countStmt.get(stream) as { c: number } | undefined;
       return row?.c ?? 0;
+    },
+    has(stream: string, key: string): boolean {
+      return Boolean(hasStmt?.get(stream, key));
     },
     record(
       stream: string,
@@ -3914,6 +3939,13 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
 
   // Batch records for ingest
   const recordBatch: Record<string, BufferedRecord[]> = {};
+  // The gaps made by `reportUnstorableRecord`. The connector counts these records as emitted.
+  const unstorableRecordGaps = createUnstorableRecordGaps<DurableDetailGap>({
+    connectorId,
+    connectorInstanceId: normalizedConnectorInstanceId,
+    runId,
+    store: detailGapStore,
+  });
   const BATCH_SIZE = Number(process.env.PDPP_RUNTIME_BATCH_SIZE) || 500;
 
   function countBufferedRecords(): number {
@@ -3963,6 +3995,20 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
 
   function appendKnownGap(gap: Record<string, unknown>): void {
     knownGaps.push(gap);
+  }
+
+  /** Forgets this run's own report of a gap that has closed since. */
+  function dropKnownDetailGap(closed: DurableDetailGap): void {
+    const index = knownGaps.findIndex(
+      (gap) =>
+        gap.kind === "detail_gap" &&
+        gap.stream === closed.stream &&
+        gap.reason === closed.reason &&
+        (gap.scope as { record_key?: unknown } | undefined)?.record_key === closed.record_key
+    );
+    if (index !== -1) {
+      knownGaps.splice(index, 1);
+    }
   }
 
   // Only a gated action reaches the generic gap builder. An explicit unknown
@@ -4962,7 +5008,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     if (!batch?.length) {
       return;
     }
-    const ndjson = batch.map((r) => JSON.stringify(r)).join("\n");
+    const ndjson = batch.map((r) => r.line).join("\n");
     const ingestUrl = new URL(`/v1/ingest/${encodeURIComponent(stream)}`, rsUrl);
     ingestUrl.searchParams.set("connector_id", connectorId);
     if (connectorInstanceEnv.PDPP_CONNECTOR_INSTANCE_ID) {
@@ -5053,12 +5099,20 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     // strictly after the envelope contract check above and read `result` as
     // it stands post-response: inserting before the response is proven would
     // record keys the RS never accepted.
+    const rejectedIndexes = new Set(result.rejections.map((rejection) => rejection.input_index));
     acceptedKeysDb.record(
       stream,
       batch,
-      new Set(result.rejections.map((rejection) => rejection.input_index)),
+      rejectedIndexes,
       (record) => parentRefsOf(stream, record)
     );
+    const acceptedKeys = batch.flatMap((record, index) => (rejectedIndexes.has(index) ? [] : [encodeKey(record.key)]));
+    for (const gap of await unstorableRecordGaps.closeStored(stream, acceptedKeys)) {
+      durableDetailGaps.push(gap);
+      dropKnownDetailGap(gap);
+      // biome-ignore lint/performance/noAwaitInLoops: rare, and the run's events keep their order.
+      await emitDetailGapRecovered(gap);
+    }
     await emitSpineEventTracked({
       actor_id: connectorId,
       actor_type: "runtime",
@@ -5097,6 +5151,30 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       type: "ingest",
     });
     recordBatch[stream] = [];
+  }
+
+  async function emitDetailGapRecovered(gap: DurableDetailGap): Promise<void> {
+    await emitSpineEventTracked({
+      actor_id: connectorId,
+      actor_type: "runtime",
+      data: {
+        gap_id: gap.gap_id,
+        grant_id: grantId,
+        record_key: gap.record_key,
+        reference_only: true,
+        source: runSource,
+        status: gap.status,
+        stream: gap.stream,
+      },
+      event_type: "run.detail_gap_recovered",
+      object_id: runId,
+      object_type: "run",
+      run_id: runId,
+      scenario_id: traceContext.scenario_id,
+      status: "succeeded",
+      stream_id: gap.stream as string,
+      trace_id: traceContext.trace_id,
+    });
   }
 
   async function flushAll(): Promise<void> {
@@ -5779,8 +5857,17 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       const evidenceStream = msg.stream as string;
       const evidenceConsidered = msg.considered as number;
       const outcomes = msg.outcomes as StreamEvidenceOutcomes;
-      const evidenceEmitted = outcomes.emitted;
-      const evidenceGapped = outcomes.gapped;
+      // The connector emitted these records, but the run holds a gap for each instead. One that this run also stored
+      // in an earlier copy counts once, as emitted; its gap stays open for the copy that is missing.
+      const unstorable = [...unstorableRecordGaps.reportedKeys(evidenceStream)];
+      const notStored = unstorable.filter((key) => !acceptedKeysDb.has(evidenceStream, key)).length;
+      const countedAsEmitted = new Set(
+        unstorable
+          .filter((key) => acceptedKeysDb.has(evidenceStream, key))
+          .flatMap((key) => [...unstorableRecordGaps.openGapIds(evidenceStream, key)])
+      );
+      const evidenceEmitted = outcomes.emitted - notStored;
+      const evidenceGapped = outcomes.gapped + notStored;
       const normalizedEvidencePayload = {
         considered: evidenceConsidered,
         grant_id: grantId,
@@ -5831,7 +5918,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
 
       if (!existingClaim) {
         assertStreamEvidenceEmittedMatchesAcceptedKeys(evidenceStream, evidenceEmitted, acceptedKeysDb);
-        assertStreamEvidenceGappedMatchesDurableGaps(evidenceStream, evidenceGapped, durableDetailGaps);
+        assertStreamEvidenceGappedMatchesDurableGaps(
+          evidenceStream,
+          evidenceGapped,
+          durableDetailGaps.filter((gap) => !countedAsEmitted.has(gap.gap_id))
+        );
       }
 
       const claim = await trackStreamEvidence(msg, claimPayload, existingClaim);
@@ -6439,27 +6530,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         allServedGapLeases.delete(recoveredGapId);
       }
       durableDetailGaps.push(recoveredGap);
-      await emitSpineEventTracked({
-        actor_id: connectorId,
-        actor_type: "runtime",
-        data: {
-          gap_id: recoveredGap.gap_id,
-          grant_id: grantId,
-          record_key: recoveredGap.record_key,
-          reference_only: true,
-          source: runSource,
-          status: recoveredGap.status,
-          stream: recoveredGap.stream,
-        },
-        event_type: "run.detail_gap_recovered",
-        object_id: runId,
-        object_type: "run",
-        run_id: runId,
-        scenario_id: traceContext.scenario_id,
-        status: "succeeded",
-        stream_id: recoveredStream,
-        trace_id: traceContext.trace_id,
-      });
+      await emitDetailGapRecovered(recoveredGap);
       onProgress({ ...msg, status: "recovered" });
     }
 
@@ -6596,17 +6667,64 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       // fails and the record is never sent.
       const storedData = await bindHostBlob(msg, stream, data);
 
-      let streamBatch = recordBatch[stream];
-      if (!streamBatch) {
-        streamBatch = [];
-        recordBatch[stream] = streamBatch;
-      }
-      streamBatch.push({ data: storedData, emitted_at, key, op });
+      const line = JSON.stringify({ data: storedData, emitted_at, key, op });
+      const record: BufferedRecord = {
+        data: storedData,
+        emitted_at,
+        key,
+        line,
+        lineBytes: Buffer.byteLength(line, "utf8"),
+        op,
+      };
       totalEmitted += 1;
       emittedByStream.set(stream, (emittedByStream.get(stream) || 0) + 1);
 
+      if (!fitsInOneRequest([], record)) {
+        await reportUnstorableRecord(stream, key, {
+          limit_bytes: HOSTED_INGEST_MAX_REQUEST_BYTES,
+          record_bytes: record.lineBytes,
+        });
+        return;
+      }
+      if (!fitsInOneRequest(recordBatch[stream] ?? [], record)) {
+        await flushBatch(stream);
+      }
+      const streamBatch = recordBatch[stream] ?? [];
+      recordBatch[stream] = streamBatch;
+      streamBatch.push(record);
       if (streamBatch.length >= BATCH_SIZE) {
         await flushBatch(stream);
+      }
+    }
+
+    /**
+     * This record can never be stored, now or on a later sync. A permanent gap
+     * remembers it, so the sync goes on, its position may move, and the owner
+     * sees that this item was not collected. It closes when a later copy of the
+     * record is stored, so a waiting earlier copy is sent first.
+     */
+    async function reportUnstorableRecord(
+      stream: string,
+      key: unknown,
+      detailLocator: Record<string, unknown>
+    ): Promise<void> {
+      const recordKey = encodeKey(key);
+      if (recordBatch[stream]?.some((record) => encodeKey(record.key) === recordKey)) {
+        await flushBatch(stream);
+      }
+      await handleDetailGapMessage({
+        detail_locator: { ...detailLocator, kind: UNSTORABLE_RECORD_LOCATOR_KIND },
+        reason: PERMANENT_DETAIL_GAP_REASON,
+        record_key: recordKey,
+        retryable: false,
+        status: "pending",
+        stream,
+        type: "DETAIL_GAP",
+      });
+      // The handler ends with the stored row as the last of the run's durable gaps.
+      const gap = durableDetailGaps.at(-1);
+      if (gap?.record_key === recordKey) {
+        unstorableRecordGaps.report(stream, recordKey, gap.gap_id);
       }
     }
 
