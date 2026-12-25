@@ -55,7 +55,9 @@ These steps are for the command above. If you installed with Docker Compose, use
 [the Compose steps](#update-a-docker-compose-server).
 
 Allow time for this. The server is off while the backup runs, and the backup needs
-free disk space, up to about the size of your data.
+free disk space, up to about the size of your data. Read the
+[release notes](https://github.com/PDP-Connect/data-connect/releases) of the new version
+first: they say if there is something to do before you update.
 
 1. Note the version you have and the volume that holds your data. You need both:
 
@@ -70,12 +72,13 @@ free disk space, up to about the size of your data.
    BACKUP=pdpp-backup-$(date +%Y%m%d-%H%M%S).tgz
    docker stop pdpp &&
      (umask 077 && docker run --rm --entrypoint tar --volumes-from pdpp:ro \
-       ghcr.io/pdp-connect/data-connect/core:latest -czf - -C /var/lib/pdpp . > "$BACKUP") &&
+       "$(docker inspect pdpp --format '{{.Image}}')" -czf - -C /var/lib/pdpp . > "$BACKUP") &&
      echo "Backup saved: $BACKUP"
    ```
 
-   Continue only if you see "Backup saved". If you don't, `docker start pdpp` starts
-   the server again as it was.
+   Continue only if you see "Backup saved". If you don't, or if you only want a backup,
+   `docker start pdpp` starts the server again as it was. Copy the backup to another
+   computer too: [why, and how to move there](deploy/docker/README.md#back-up-regularly).
 
 3. Get the newest version and remove the old container:
 
@@ -100,8 +103,7 @@ docker run --rm -i --user 0 --entrypoint tar -v "$VOLUME":/var/lib/pdpp \
   docker run --rm -v "$VOLUME":/var/lib/pdpp "$IMAGE" \
     node --import tsx reference-implementation/scripts/mark-storage-restored.ts \
     --db /var/lib/pdpp/pdpp.sqlite &&
-  docker rm -f pdpp &&
-  echo "Restored into the volume $VOLUME"
+  { docker rm -f pdpp; echo "Restored into the volume $VOLUME"; }
 ```
 
 The second command makes your computers send again what the backup does not hold. Don't
@@ -109,6 +111,8 @@ start the server without it: [why](deploy/docker/README.md#after-you-restore-a-b
 If you set `PDPP_DATABASE_ENCRYPTION_KEY` for your server, add it to the second command
 with `-e` too. If you go back to a version before 0.10.0, leave the second command out:
 that version does not have it.
+
+If this stops halfway, run the whole block again: it uses a new volume each time.
 
 When you see "Restored into the volume", run the `docker run` command above with that
 volume instead of `pdpp_data`, the version you noted instead of `latest` (for example
@@ -122,7 +126,8 @@ made it. Remove them again.
 
 These steps are for the PostgreSQL setup in the
 [Docker deployment guide](deploy/docker/README.md#production). Run them in the folder
-that contains `docker-compose.yml` and `.env`.
+that contains `docker-compose.yml` and `.env`. Here too, read the
+[release notes](https://github.com/PDP-Connect/data-connect/releases) first.
 
 1. Note the version you have. You need it to go back:
 
@@ -134,38 +139,55 @@ that contains `docker-compose.yml` and `.env`.
    contains your keys and passwords, so keep it private:
 
    ```sh
+   BACKUP=pdpp-backup-$(date +%Y%m%d-%H%M%S)
    docker compose stop core &&
-     (umask 077 && mkdir pdpp-backup && cp .env docker-compose.yml pdpp-backup/ &&
-       docker compose exec -T postgres pg_dump -U pdpp -Fc pdpp > pdpp-backup/database.dump &&
+     (umask 077 && mkdir "$BACKUP" && cp .env docker-compose.yml "$BACKUP"/ &&
+       docker compose exec -T postgres pg_dump -U pdpp -Fc pdpp > "$BACKUP"/database.dump &&
        docker compose run --rm --no-deps -T --entrypoint tar core \
-         -czf - -C /var/lib/pdpp . > pdpp-backup/files.tgz) &&
-     echo "Backup saved"
+         -czf - -C /var/lib/pdpp . > "$BACKUP"/files.tgz) &&
+     echo "Backup saved: $BACKUP"
    ```
 
-   Continue only if you see "Backup saved". The command stops if a `pdpp-backup`
-   folder exists: rename the old one first. `docker compose start core` starts the
-   server again as it was.
+   Continue only if you see "Backup saved". If you don't, or if you only want a backup,
+   `docker compose start core` starts the server again as it was. Copy the folder to
+   another computer too: [why, and how to move there](deploy/docker/README.md#back-up-regularly).
 
-3. If `.env` names a version in `PDPP_CORE_IMAGE`, change it to the new one. If the name
-   stands there more than once, as after going back, change the last one. Then update:
+3. See which version the update will start:
+
+   ```sh
+   docker compose config --images
+   ```
+
+   The line with `data-connect/core` must end in `:latest` or in the version you want. If it
+   does not, set it in `.env`. A `docker-compose.yml` that you downloaded before
+   24 December 2026 names the old version 0.7.62, so it needs this line:
+
+   ```sh
+   PDPP_CORE_IMAGE=ghcr.io/pdp-connect/data-connect/core:latest
+   ```
+
+   If `PDPP_CORE_IMAGE` stands in `.env` more than once, as after going back, change the
+   last one. Then update:
 
    ```sh
    docker compose pull && docker compose up -d
    ```
 
-**To go back**, restore the backup into new volumes. Change `0.10.0` to the version
-you noted:
+**To go back**, restore the backup into new volumes. Change the first two lines to your
+backup and the version you noted:
 
 ```sh
+BACKUP=pdpp-backup-20261224-201500
+VERSION=0.10.0
 PROJECT=pdpp-restored-$(date +%Y%m%d-%H%M%S)
 docker compose down &&
-  cp pdpp-backup/.env pdpp-backup/docker-compose.yml . &&
+  cp "$BACKUP"/.env "$BACKUP"/docker-compose.yml . &&
   printf '\n%s\n' "COMPOSE_PROJECT_NAME=$PROJECT" \
-    PDPP_CORE_IMAGE=ghcr.io/pdp-connect/data-connect/core:0.10.0 >> .env &&
+    "PDPP_CORE_IMAGE=ghcr.io/pdp-connect/data-connect/core:$VERSION" >> .env &&
   docker compose up -d --wait postgres &&
-  docker compose exec -T postgres pg_restore -U pdpp -d pdpp --exit-on-error < pdpp-backup/database.dump &&
+  docker compose exec -T postgres pg_restore -U pdpp -d pdpp --exit-on-error < "$BACKUP"/database.dump &&
   docker compose run --rm --no-deps -T --user 0 --entrypoint tar core \
-    -xzf - -C /var/lib/pdpp < pdpp-backup/files.tgz &&
+    -xzf - -C /var/lib/pdpp < "$BACKUP"/files.tgz &&
   docker compose run --rm -T core \
     node --import tsx reference-implementation/scripts/mark-storage-restored.ts &&
   docker compose up -d
@@ -181,8 +203,9 @@ If your proxy runs in its own container, connect it to the new network. The upda
 server's volumes stay until you delete them. Here too, app access and data that you
 removed after the backup come back: remove them again.
 
-For access over HTTPS or a PostgreSQL setup, see the
-[Docker deployment guide](deploy/docker/README.md#production).
+For what your server needs, your first data source, access over HTTPS or a PostgreSQL
+setup, see the
+[Docker deployment guide](deploy/docker/README.md).
 
 ## Connect an assistant
 
