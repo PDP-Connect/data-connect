@@ -6,7 +6,9 @@ import { storedConnectorManifestRevision } from "./connector-manifest-write-fenc
 export {
   listConnectorDefinitionFacts,
   listConnectorDefinitionRemovals,
+  lockConnectionsOfConnector,
   lockConnectorDefinitionOwnership,
+  lockConnectorForDefinitionChange,
   markShippedConnectorDefinitionIfEqual,
   recordDefinitionOriginPostgres,
   recordDefinitionOriginSqlite,

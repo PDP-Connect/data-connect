@@ -3066,12 +3066,19 @@
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /schedule/pause, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), so it may call a route the map does not name."
 		},
-		"console action (console)/schedules/actions.ts#resumeScheduleAction": {
+		"console action (console)/schedules/actions.ts#pauseSyncingAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /schedule/resume, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), so it may call a route the map does not name."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /pause, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#pauseConnection), so it may call a route the map does not name."
+		},
+		"console action (console)/schedules/actions.ts#resumeSyncingAction": {
+			"class": "person",
+			"evidence": "graph",
+			"result": "cannot_drive",
+			"code": "console_session_forward",
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /resume, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection), so it may call a route the map does not name."
 		},
 		"console action (console)/schedules/actions.ts#upsertScheduleAction": {
 			"class": "person",
@@ -3271,7 +3278,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /reactivate, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#reactivateConnection), so it may call a route the map does not name."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /reactivate, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#reactivateConnection), so it may call a route the map does not name."
 		},
 		"console action (console)/sources/[connector]/actions.ts#removeConnectionInPlaceAction": {
 			"class": "person",
@@ -3301,26 +3308,12 @@
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /resume, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection), so it may call a route the map does not name."
 		},
-		"console action (console)/sources/[connector]/actions.ts#resumeConnectorScheduleAction": {
-			"class": "person",
-			"evidence": "graph",
-			"result": "cannot_drive",
-			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /schedule/resume, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), so it may call a route the map does not name."
-		},
 		"console action (console)/sources/[connector]/actions.ts#resumeSetupConnectionAction": {
 			"class": "person",
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /reactivate, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#reactivateConnection), so it may call a route the map does not name."
-		},
-		"console action (console)/sources/[connector]/actions.ts#revokeConnectionAction": {
-			"class": "person",
-			"evidence": "graph",
-			"result": "cannot_drive",
-			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#revokeConnection), so it may call a route the map does not name."
 		},
 		"console action (console)/sources/[connector]/actions.ts#runConnectorNowAction": {
 			"class": "person",
@@ -3794,7 +3787,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /schedule, /schedule/pause, /schedule/resume, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnectionSchedule), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnectorSchedule), so it may call a route the map does not name."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow /pause, /resume, /schedule, /schedule/pause, a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnectionSchedule), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnectorSchedule), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#pauseConnection), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection), so it may call a route the map does not name."
 		},
 		"console page /search": {
 			"class": "person",
@@ -3897,7 +3890,7 @@
 			"evidence": "graph",
 			"result": "cannot_drive",
 			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#purgeConnectionBrowserProfile), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#reactivateConnection), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#revokeConnection), so it may call a route the map does not name."
+			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs), a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#purgeConnectionBrowserProfile), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#reactivateConnection), a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection), so it may call a route the map does not name."
 		},
 		"console page /data-sources/:connector": {
 			"class": "person",

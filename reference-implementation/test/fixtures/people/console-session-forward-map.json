@@ -222,7 +222,8 @@
 		],
 		"console action (console)/schedules/actions.ts#deleteScheduleAction": [],
 		"console action (console)/schedules/actions.ts#pauseScheduleAction": [],
-		"console action (console)/schedules/actions.ts#resumeScheduleAction": [],
+		"console action (console)/schedules/actions.ts#pauseSyncingAction": [],
+		"console action (console)/schedules/actions.ts#resumeSyncingAction": [],
 		"console action (console)/schedules/actions.ts#upsertScheduleAction": [],
 		"console action (console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction": [
 			"AS GET /owner/session",
@@ -396,6 +397,8 @@
 			"AS GET /owner/session"
 		],
 		"console action (console)/sources/[connector]/actions.ts#reactivateConnectionAction": [
+			"AS GET /_ref/connections/:connectorInstanceId/setup-status",
+			"AS GET /_ref/connectors",
 			"AS GET /owner/session"
 		],
 		"console action (console)/sources/[connector]/actions.ts#removeConnectionInPlaceAction": [
@@ -412,14 +415,7 @@
 		"console action (console)/sources/[connector]/actions.ts#resumeConnectionAction": [
 			"AS GET /owner/session"
 		],
-		"console action (console)/sources/[connector]/actions.ts#resumeConnectorScheduleAction": [
-			"AS GET /owner/session"
-		],
 		"console action (console)/sources/[connector]/actions.ts#resumeSetupConnectionAction": [
-			"AS GET /_ref/connectors",
-			"AS GET /owner/session"
-		],
-		"console action (console)/sources/[connector]/actions.ts#revokeConnectionAction": [
 			"AS GET /_ref/connectors",
 			"AS GET /owner/session"
 		],
@@ -1099,6 +1095,7 @@
 			"AS POST /oauth/authorize/mcp-package"
 		],
 		"console page /data-sources": [
+			"AS GET /_ref/connections/:connectorInstanceId/setup-status",
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
@@ -1135,6 +1132,7 @@
 			"AS GET /_ref/app-history/last-read",
 			"AS GET /_ref/clients",
 			"AS GET /_ref/connections",
+			"AS GET /_ref/connections/:connectorInstanceId/setup-status",
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/connectors/:connectorId/schedule",
@@ -1953,9 +1951,15 @@
 			"/schedule/pause",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
 		],
-		"console action (console)/schedules/actions.ts#resumeScheduleAction": [
-			"/schedule/resume",
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
+		"console action (console)/schedules/actions.ts#pauseSyncingAction": [
+			"/pause",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#pauseConnection)"
+		],
+		"console action (console)/schedules/actions.ts#resumeSyncingAction": [
+			"/resume",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection)"
 		],
 		"console action (console)/schedules/actions.ts#upsertScheduleAction": [
 			"/schedule",
@@ -2046,6 +2050,7 @@
 		"console action (console)/sources/[connector]/actions.ts#reactivateConnectionAction": [
 			"/reactivate",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#reactivateConnection)"
 		],
 		"console action (console)/sources/[connector]/actions.ts#removeConnectionInPlaceAction": [
@@ -2068,20 +2073,11 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection)"
 		],
-		"console action (console)/sources/[connector]/actions.ts#resumeConnectorScheduleAction": [
-			"/schedule/resume",
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
-		],
 		"console action (console)/sources/[connector]/actions.ts#resumeSetupConnectionAction": [
 			"/reactivate",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#reactivateConnection)"
-		],
-		"console action (console)/sources/[connector]/actions.ts#revokeConnectionAction": [
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
-			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#revokeConnection)"
 		],
 		"console action (console)/sources/[connector]/actions.ts#runConnectorNowAction": [
 			"/run",
@@ -2349,8 +2345,7 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#purgeConnectionBrowserProfile)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#reactivateConnection)",
-			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection)",
-			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#revokeConnection)"
+			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection)"
 		],
 		"console page /data-sources/:connector": [
 			"a dynamic import() the walk does not follow (app/(console)/sources/[connector]/source-page.tsx#ConnectorPage)",
@@ -2436,13 +2431,16 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
 		],
 		"console page /schedules": [
+			"/pause",
+			"/resume",
 			"/schedule",
 			"/schedule/pause",
-			"/schedule/resume",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnectionSchedule)",
-			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnectorSchedule)"
+			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#deleteConnectorSchedule)",
+			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#pauseConnection)",
+			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection)"
 		],
 		"console page /search": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
@@ -2758,7 +2756,10 @@
 		"console action (console)/schedules/actions.ts#pauseScheduleAction": [
 			"app/(console)/lib/operator-runs.ts#fetchAs@1"
 		],
-		"console action (console)/schedules/actions.ts#resumeScheduleAction": [
+		"console action (console)/schedules/actions.ts#pauseSyncingAction": [
+			"app/(console)/lib/operator-runs.ts#fetchAs@1"
+		],
+		"console action (console)/schedules/actions.ts#resumeSyncingAction": [
 			"app/(console)/lib/operator-runs.ts#fetchAs@1"
 		],
 		"console action (console)/schedules/actions.ts#upsertScheduleAction": [
@@ -2919,7 +2920,8 @@
 		],
 		"console action (console)/sources/[connector]/actions.ts#reactivateConnectionAction": [
 			"app/(console)/lib/operator-runs.ts#fetchAs@1",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console action (console)/sources/[connector]/actions.ts#removeConnectionInPlaceAction": [
 			"app/(console)/lib/operator-runs.ts#fetchAs@1",
@@ -2938,16 +2940,7 @@
 			"app/(console)/lib/operator-runs.ts#fetchAs@1",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
-		"console action (console)/sources/[connector]/actions.ts#resumeConnectorScheduleAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs@1",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
-		],
 		"console action (console)/sources/[connector]/actions.ts#resumeSetupConnectionAction": [
-			"app/(console)/lib/operator-runs.ts#fetchAs@1",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
-			"app/(console)/lib/ref-client.ts#refFetch@1"
-		],
-		"console action (console)/sources/[connector]/actions.ts#revokeConnectionAction": [
 			"app/(console)/lib/operator-runs.ts#fetchAs@1",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1"

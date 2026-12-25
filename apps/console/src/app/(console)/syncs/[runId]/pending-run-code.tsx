@@ -8,6 +8,7 @@ import {
   getCurrentRunAssistance,
   type CurrentRunAssistance,
   pendingCodeAssistance,
+  serviceMessage,
 } from "../../lib/run-assistance.ts";
 import { RunInteractionForm } from "./interaction-form.tsx";
 import { isRunHandleActive } from "./run-terminal-status.ts";
@@ -26,7 +27,7 @@ export function RunCodeEntry({ runId, assistance, preview = false, inNeedsRow = 
       interactionId={assistance.id}
       key={assistance.id}
       kind="otp"
-      message={assistance.message}
+      message={inNeedsRow ? serviceMessage(assistance) : assistance.message}
       preview={preview}
       runId={runId}
     />

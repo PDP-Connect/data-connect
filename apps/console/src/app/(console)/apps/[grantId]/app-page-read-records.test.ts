@@ -226,18 +226,44 @@ test("a removed app no longer asks the owner to remove its access", async () => 
   assert.doesNotMatch(html, /remove its access/);
 });
 
-test("an app that can read many data sources lists them all on its page", async () => {
+test("What it can read folds after eight data sources and counts them from six", async () => {
   const base = buildAppPractice("several").apps.find(item => item.state === "reading");
   assert.ok(base);
   const row = base.sourceAccess[0];
   assert.ok(row);
-  const many = Array.from({ length: 31 }, (_, index) => ({
+  const withSources = (count: number) => renderApp({ app: { ...base, sourceAccess: Array.from({ length: count }, (_, index) => ({
     ...structuredClone(row),
     name: `Data source ${index + 1}`,
     source: { ...row.source, connection_id: `many-${index}` },
-  }));
-  const html = await renderApp({ app: { ...base, sourceAccess: many } });
-  assert.equal(html.match(/data-row="source"/g)?.length, 31);
+  })) } });
+  const rows = (html: string) => html.match(/data-row="source"/g)?.length ?? 0;
+  const one = await withSources(1);
+  assert.match(one, />What it can read</);
+  assert.doesNotMatch(one, /Show all/);
+  assert.match(await withSources(6), />What it can read · 6</);
+  const eight = await withSources(8);
+  assert.equal(rows(eight), 8);
+  assert.doesNotMatch(eight, /Show all/);
+  const many = await withSources(34);
+  assert.equal(rows(many), 8);
+  assert.match(many, />What it can read · 34</);
+  assert.match(many, />Show all 34</);
+  // A row with nothing under it gets no padded box, so it is as tall as a row of any other list.
+  assert.doesNotMatch(eight.slice(eight.indexOf('What it can read'), eight.indexOf('</section>', eight.indexOf('What it can read'))), /rr-g-row__more/, eight.slice(eight.indexOf('rr-g-row__more') - 300, eight.indexOf('rr-g-row__more') + 300));
+});
+
+test("when it last read is under the title, once, and leads to its Activity", async () => {
+  const app = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(app);
+  const now = Date.parse("2026-12-03T12:00:00Z");
+  const recent = { language: "en-US", offset: 0, now, rows: [], sources: [] };
+  const read = await renderApp({ app: { ...app, lastRead: "2026-12-03T11:31:00Z" }, recent });
+  assert.match(read, new RegExp(`<a href="/activity\\?app=${encodeURIComponent(app.hrefId)}">Last read 29 minutes ago\\.</a>`));
+  assert.ok(read.indexOf("Last read") < read.indexOf("What it can read"));
+  assert.doesNotMatch(read, /No recent reading to show/);
+  const never = await renderApp({ app: { ...app, lastRead: null, lastLooked: null }, recent });
+  assert.equal(never.split("It has not read anything yet.").length - 1, 1);
+  assert.ok(never.indexOf("It has not read anything yet.") < never.indexOf("What it can read"));
 });
 
 test("when the sources end at different times, each source row says its own end, with its time", async () => {
@@ -292,4 +318,39 @@ test("the app’s page says when access ends with its time, in the reader’s zo
   } finally {
     mock.timers.reset();
   }
+});
+
+test("an app that looked through another registration and got nothing is not said never to have read", async () => {
+  const found = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(found);
+  const app = { ...found, presentationIdentity: "verified-app", lastRead: null, lastLooked: null };
+  const other = { ...app, hrefId: "other-registration", lastLooked: "2026-12-01T10:00:00Z" };
+  const recent = { language: "en-US", offset: 0, now: Date.parse("2026-12-01T12:00:00Z"), rows: [], sources: [] };
+  const html = await renderApp({ app, recent, registrations: [app, other] });
+  assert.match(html, /It has looked at what it can read, but has read no records yet\./);
+  assert.doesNotMatch(html, /It has not read anything yet\./);
+});
+
+test("what an app can read is listed by the name shown", async () => {
+  const app = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(app);
+  const [first] = app.sourceAccess;
+  assert.ok(first);
+  const named = (name: string, id: string) => ({ ...first, name, accountNames: [name], source: { ...first.source, connection_id: id } });
+  const html = await renderApp({ app: { ...app, sourceAccess: [named("Zebra notes", "cin_z"), named("Apple notes", "cin_a")] } });
+  assert.ok(html.indexOf("Apple notes") < html.indexOf("Zebra notes"));
+});
+
+test("the only row says how often the app was approved and when last, and nothing that is higher on the page", async () => {
+  const app = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(app);
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  const recent = { language: "en-US", offset: 0, now, rows: [], sources: [] };
+  const connection = {
+    clientId: "cli_only", grantIds: ["grant_only"], inForce: true, lastRead: "2026-12-10T11:00:00Z", since: "2026-12-04T10:00:00Z", sources: ["Notes"], sourceKeys: ["connection:a"],
+    approvals: ["2026-12-04T10:00:00Z", "2026-12-09T09:00:00Z", "2026-12-09T09:00:00Z"].map((issued_at, index) => ({ id: `only_${index}`, issued_at })),
+  };
+  const html = (await renderApp({ app: { ...app, clientIds: ["cli_only"], returnsToThisComputer: true, localSignIns: true, connections: [connection] }, recent })).replace(/\u00a0/g, " ");
+  assert.match(html, /You approved this app 3 times, last on Dec 9\.</);
+  assert.doesNotMatch(html, /last on Dec 9 (?:at|·)/);
 });

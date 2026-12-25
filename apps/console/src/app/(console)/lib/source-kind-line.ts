@@ -5,6 +5,7 @@ import {sourceStreamRecordCount} from "./source-record-count.ts";
 import {joinHuman} from "./join-human.ts";
 import {recordCountLabel} from "./record-count-label.ts";
 import {savedCount} from "./saved-count.ts";
+import {KIND_NOT_COPIED} from "./not-copied-words.ts";
 /** `count` is null when no count is known (the line says "Nothing yet"); a measured zero is 0 (the line says "None"). A held count is distinct from records copied by one attempt (which may repeat records). */
 export function sourceKindLine(source:Pick<RefConnectorSummary,"stream_records"|"collection_report"|"last_run"> & {connector_display_name?:string|null},kind:string) {
   const record=source.stream_records?.find(row=>row.stream===kind);
@@ -16,7 +17,7 @@ export function sourceKindLine(source:Pick<RefConnectorSummary,"stream_records"|
   if ((knownCount ?? 0) === 0 && copied > 0) { knownCount=copied; }
   const missing=Boolean(report && ["retryable_gap","terminal_gap","gaps","partial"].includes(report.coverage_condition)) || Boolean(source.last_run?.known_gaps?.some(gap=>typeof gap === "object" && gap !== null && "stream" in gap && gap.stream===kind));
   // A row says what is held, never what is missing: a gap is worded once, on the page's main line or in its Details.
-  const line=knownCount === null ? "Nothing yet" : knownCount>0 ? recordCountLabel(knownCount) : "None";
+  const line=knownCount === null ? "Nothing yet" : knownCount>0 ? recordCountLabel(knownCount) : missing ? KIND_NOT_COPIED : "None";
   // `held` is the measured held count alone: a receipt's tally of what one attempt copied is never a share's denominator.
   return {count:knownCount,held:count,copied,line,missing};
 }

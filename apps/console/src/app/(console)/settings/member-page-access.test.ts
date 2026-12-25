@@ -53,6 +53,26 @@ async function openPage(load: typeof pages[number][1]) {
   return Page({ searchParams: Promise.resolve({}) });
 }
 
+type Row = { group: string; connectorKey: string };
+type ListModel = { blocked: Row[]; rows: Row[] };
+type AddSourceList = { completeModel?: Promise<{ kind: string; model?: ListModel }>; model: ListModel };
+
+/** What the Add data page hands its list: the model it shows first, and the one that follows when the install status settles. */
+function addSourceList(page: React.ReactNode, boundary: unknown): AddSourceList {
+  const found: AddSourceList[] = [];
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) { node.forEach(visit); return; }
+    if (!React.isValidElement(node)) return;
+    const props = node.props as { children?: unknown } & Partial<AddSourceList>;
+    if (node.type === boundary && props.model) found.push({ completeModel: props.completeModel, model: props.model });
+    visit(props.children);
+  };
+  visit(page);
+  const [list, ...more] = found;
+  assert.ok(list && more.length === 0, "the page renders one list");
+  return list;
+}
+
 test("each server management page opens for the admin and answers Page not found to the person they invited", async (t) => {
   // Keep the reference server outside the console's TypeScript program, as in
   // owner-token-admission.harness.ts.
@@ -121,8 +141,11 @@ test("each server management page opens for the admin and answers Page not found
   await t.test("Add a data source offers sources set up on this computer to the admin only", async () => {
     const { default: AddSource } = await import("../data-sources/add/page.tsx");
     const { ADD_SOURCE_COPY } = await import("../sources/add/add-source-list-model.ts");
+    const { AddSourceStatusBoundary } = await import("../sources/add/add-source-status-boundary.tsx");
     const draw = async () => {
       const page = await AddSource({ searchParams: Promise.resolve({}) }) as React.ReactElement<{ children?: React.ReactNode }>;
+      // The list is drawn before the install status has settled. Wait for it: its last reads must not end in the next test's recording.
+      await addSourceList(page, AddSourceStatusBoundary).completeModel;
       return renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: { refresh() {} } as never }, page.props.children));
     };
     cookie = admin;
@@ -205,21 +228,9 @@ test("each server management page opens for the admin and answers Page not found
     // between two catalog reads (a bounded read that runs out of time keeps the service offered). The page hands
     // its list to the status boundary: the first read's list, and the list once install status settles, when it
     // is still on its way. Both are checked, as either can be the one shown.
-    type Row = { group: string; connectorKey: string };
-    type ListModel = { blocked: Row[]; rows: Row[] };
     const rowsFor = async (session: string) => {
       cookie = session;
-      const found: { completeModel?: Promise<{ kind: string; model?: ListModel }>; model: ListModel }[] = [];
-      const visit = (node: unknown): void => {
-        if (Array.isArray(node)) { node.forEach(visit); return; }
-        if (!React.isValidElement(node)) return;
-        const props = node.props as { children?: unknown; completeModel?: Promise<{ kind: string; model?: ListModel }>; model?: ListModel };
-        if (node.type === AddSourceStatusBoundary && props.model) found.push({ completeModel: props.completeModel, model: props.model });
-        visit(props.children);
-      };
-      visit(await AddPage({ searchParams: Promise.resolve({}) }));
-      const [list, ...more] = found;
-      assert.ok(list && more.length === 0, "the page renders one list");
+      const list = addSourceList(await AddPage({ searchParams: Promise.resolve({}) }), AddSourceStatusBoundary);
       const settled = await list.completeModel;
       const models = settled?.kind === "ready" && settled.model ? [list.model, settled.model] : [list.model];
       const rows = new Map<string, Row>();

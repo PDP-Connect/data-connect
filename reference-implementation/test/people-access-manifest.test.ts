@@ -447,8 +447,8 @@ test("a green entry names a test that asserts a request to its route", () => {
 			problems.push(`${key}: names ${named.file}, which does not exist`);
 			continue;
 		}
-		// The manifest-driven isolation suite runs the named assertions for
-		// its route keys, without duplicating literal requests in test source.
+		// The manifest-driven isolation suite runs the named assertions for its route keys, without duplicating
+		// literal requests in test source. The named test holds every key to one of the sweep's part files.
 		if (
 			named.file === "test/people-server-isolation.test.ts" &&
 			text.includes(`test("${named.name}"`) &&

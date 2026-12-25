@@ -17,7 +17,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { stripAnsiCsi } from "./report-test-step-buckets.ts";
-import { discoverSelectedTestFiles } from "./run-tests-discovery.ts";
+import { discoverSelectedTestFiles, PRIVATE_NETWORK_TEST_FILES } from "./run-tests-discovery.ts";
 import {
   medianOf,
   parseShardTimingHistory,
@@ -106,6 +106,14 @@ export function parseShardJobLog(log: string): ShardJobTimings {
     }
   }
   return { seconds, workers };
+}
+
+/**
+ * One shard job also runs the private-network files, in a step of its own. They are in no shard's plan
+ * (discovery leaves them out), so their times do not belong in the timings file.
+ */
+export function shardPlanTimings(seconds: ReadonlyMap<string, number>): Map<string, number> {
+  return new Map([...seconds].filter(([file]) => !PRIVATE_NETWORK_TEST_FILES.includes(file)));
 }
 
 /** A successful run must time every discovered file once, with a valid duration. */
@@ -305,7 +313,7 @@ async function readRunTimings(
       shardsWithoutTimings.push(job.index);
       continue;
     }
-    shardTimings.push(parsed.seconds);
+    shardTimings.push(shardPlanTimings(parsed.seconds));
     workers = parsed.workers ?? workers;
   }
   if (shardsWithoutTimings.length === jobs.length) {

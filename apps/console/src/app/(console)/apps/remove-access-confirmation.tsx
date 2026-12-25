@@ -12,7 +12,10 @@ import { NEW_ACCESS_ARRIVED } from "./app-action-words.ts";
 import type { AccessEndingGrant, EndAccessInput, EndAccessResult, EndingDisposition } from "../lib/ref-client.ts";
 import { approvedDays } from "./app-access-words.ts";
 import { EndingChoice, type EndingLines } from "./ending-choice.tsx";
+import "./removal-question.css";
 import { joinEndingTerms, type NamedTerms } from "./ending-disposition.ts";
+
+const CHOOSE_ONE = "Choose one to continue.";
 
 type ReturnFocus = () => HTMLElement | null | undefined;
 
@@ -109,13 +112,14 @@ export function RemoveAccessConfirmation({
           <input name="confirm_revoke" type="hidden" value="yes" />
           <EndingChoice app={app} id={id} retention={retention} onChange={setChoice} value={choice} />
           {error ? <p role="alert">{error}</p> : null}
-          <PendingButton data-ending-submit="" disabled={choice === null} tone="danger" type="submit" pendingLabel="Working…">
+          <PendingButton aria-describedby={choice === null ? `${id}-choose` : undefined} data-ending-submit="" disabled={choice === null} tone="danger" type="submit" pendingLabel="Working…">
             {submitLabel}
           </PendingButton>
         </form>
         <Button tone="outlined" disabled={busy} onClick={cancel} type="button">
           Cancel
         </Button>
+        {choice === null ? <p className="rr-g-second" id={`${id}-choose`}>{CHOOSE_ONE}</p> : null}
       </div>
     </div>
   );
@@ -190,7 +194,7 @@ export function InlineQuestion({ title, onCancel, returnFocus, children }: {
 }) {
   const { sentenceRef, cancel, onKeyDown } = useInlineRemovalFocus(onCancel, NEVER_SUBMITTING, returnFocus);
   return (
-    <div aria-label={title} className="rr-g-stack" onKeyDown={onKeyDown} role="alertdialog">
+    <div aria-label={title} className="rr-g-stack rr-a-question" onKeyDown={onKeyDown} role="alertdialog">
       <p ref={sentenceRef} tabIndex={-1}><strong>{title}</strong></p>
       {children(cancel)}
     </div>
@@ -279,6 +283,8 @@ export function ReviewAppRemoval({
   const lines = recordOnly && allGrants.some(({ effect }) => effect === "end") ? CURRENT_ACCESS_STAYS : givenLines;
   const required = grants.filter((grant) => grant.disposition_required);
   const several = required.length > 1;
+  // The disabled button says what it waits for.
+  const unanswered = required.some(({ grant_id }) => !choices.has(grant_id));
   const ready = (grants.length > 0 || (removesWithoutAccess === true && reviews !== null)) && required.every(({ grant_id }) => choices.has(grant_id));
   function chooseAll(disposition: EndingDisposition) {
     setAll(disposition);
@@ -393,7 +399,7 @@ export function ReviewAppRemoval({
     const Heading = apps ? "h4" : "h3";
     return (
       <section className="rr-g-stack" key={effect} aria-labelledby={`${apps ? `${groupId}-app ` : ""}${groupId}-${effect}`}>
-        <Heading className="pdpp-label" id={`${groupId}-${effect}`}>{effect === "end" ? "Access that ends now" : "Access that already ended"}</Heading>
+        <Heading className="pdpp-label" id={`${groupId}-${effect}`}>{effect === "end" ? "It will no longer read:" : "Access that already ended"}</Heading>
         {listed(ofApp).map(({ key, source, state, allowed: when, grants: [grant] }, index) => {
           const rowId = `${groupId}-${effect}-${index}`;
           return <div className="rr-g-stack" key={key}>
@@ -408,7 +414,7 @@ export function ReviewAppRemoval({
     );
   });
   return (
-    <div aria-labelledby={id} className="rr-g-stack" onKeyDown={onKeyDown} role="alertdialog">
+    <div aria-labelledby={id} className="rr-g-stack rr-a-question" onKeyDown={onKeyDown} role="alertdialog">
       <p id={id} ref={sentenceRef} tabIndex={-1}><strong>{sentence}</strong></p>
       {notice ? <p role="alert">{notice}</p> : null}
       {loadFailed ? <><p role="alert">{REVIEW_FAILED}</p><Button type="button" tone="outlined" onClick={() => readAgain(null)}>Try again</Button></> : null}
@@ -433,8 +439,9 @@ export function ReviewAppRemoval({
         {several ? <Button type="button" tone="outlined" aria-expanded={each} onClick={answerOtherWay}>{each ? "Use one answer for all" : "Choose for each one"}</Button> : null}
       </fieldset>
       <div className="rr-g-buttons">
-        <Button data-ending-submit="" type="button" disabled={busy || !ready} tone="danger" onClick={() => void submit()}>{busy ? "Working…" : submitLabel}</Button>
+        <Button aria-describedby={unanswered ? `${id}-choose` : undefined} data-ending-submit="" type="button" disabled={busy || !ready} tone="danger" onClick={() => void submit()}>{busy ? "Working…" : submitLabel}</Button>
         <Button type="button" tone="outlined" disabled={busy} onClick={cancel}>Cancel</Button>
+        {unanswered ? <p className="rr-g-second" id={`${id}-choose`}>{CHOOSE_ONE}</p> : null}
       </div>
     </div>
   );

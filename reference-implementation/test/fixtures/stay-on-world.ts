@@ -4,6 +4,7 @@
 // A real relay-library world for "staying on": the library's own catalog, consent, `forward` engine
 // and a real detached session controller, with a synthetic provider whose transport and network
 // effects are answered in this process (the library's testing fixtures). Nothing leaves the machine.
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -17,6 +18,15 @@ const engine = (file: string) => import(pathToFileURL(join(packageDir, "packages
 
 /** The provider id the fixture registry names; tests read it from the catalog, never by this constant in app code. */
 export const FIXTURE_WAY = "stay-on-fixture";
+
+/** Whether a process still runs. One that ended and waits for its parent to read its exit code does not. */
+function isRunning(pid: number): boolean {
+  try {
+    return !/^State:\s+Z/mu.test(readFileSync(`/proc/${pid}/status`, "utf8"));
+  } catch {
+    return false;
+  }
+}
 
 export async function stayOnWorld(input: {
   home: string;
@@ -159,6 +169,10 @@ export async function stayOnWorld(input: {
         if (command.includes("--controller\0") && command.includes(`\0${input.home}/`)) {
           try {
             process.kill(Number(pid));
+            // It writes in `home` until it is gone, and the test removes that folder next.
+            for (let waited = 0; waited < 5000 && isRunning(Number(pid)); waited += 10) {
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            }
           } catch {
             /* already gone */
           }

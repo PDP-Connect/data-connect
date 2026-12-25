@@ -56,26 +56,19 @@ test("LocalDeviceClient accepts only the exact canonical terminal receipt", asyn
   assert.equal((await client.commitTerminalRun(request)).envelope_hash, expectedHash);
 });
 
-test("LocalDeviceClient refuses a successful HTTP ingest with rejected records", async () => {
-  const client = new LocalDeviceClient({
-    baseUrl: "http://127.0.0.1:1",
-    deviceId: "device-1",
-    deviceToken: "device-token",
-    fetchImpl: () =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify({
-            accepted_record_count: 0,
-            object: "device_ingest_batch_result",
-            rejected_record_count: 1,
-            status: "accepted",
-          }),
-          { status: 201 }
-        )
-      ),
-  });
-  await assert.rejects(
-    client.ingestBatch({
+test("LocalDeviceClient takes an ingest receipt only when it accounts for every record", async () => {
+  const ingest = (counts: Record<string, unknown>) =>
+    new LocalDeviceClient({
+      baseUrl: "http://127.0.0.1:1",
+      deviceId: "device-1",
+      deviceToken: "device-token",
+      fetchImpl: () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ ...counts, object: "device_ingest_batch_result", status: "accepted" }), {
+            status: 201,
+          })
+        ),
+    }).ingestBatch({
       batch_id: "batch-1",
       batch_seq: 1,
       body_hash: "hash-1",
@@ -83,8 +76,17 @@ test("LocalDeviceClient refuses a successful HTTP ingest with rejected records",
       device_id: "device-1",
       records: [{ data: {}, emitted_at: "2026-04-30T12:00:00.000Z", record_key: "record-1", stream: "messages" }],
       source_instance_id: "source-1",
-    }),
-    /rejected records/u
+    });
+
+  const refused = await ingest({ accepted_record_count: 0, rejected_record_count: 1 });
+  assert.equal(refused.rejected_record_count, 1);
+  await Promise.all(
+    [
+      { accepted_record_count: 0, rejected_record_count: 0 },
+      { accepted_record_count: 1, rejected_record_count: 1 },
+      { accepted_record_count: 2, rejected_record_count: -1 },
+      { accepted_record_count: 1 },
+    ].map((counts) => assert.rejects(ingest(counts), LocalDeviceReceiptValidationError))
   );
 });
 

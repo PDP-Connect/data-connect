@@ -10,7 +10,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { link, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -80,6 +80,19 @@ test("save persists a config without a pinned port as console_port: null", async
     const saved = await store.save(config);
     assert.equal(saved.console_port, null);
     assert.equal((await store.load()).console_port, null);
+  });
+});
+
+test("save replaces the file as a whole, so a stop halfway cannot damage the earlier settings", async () => {
+  await withTempDir(async (dir) => {
+    const store = createRemoteAccessConfigStore(dir);
+    await writeFile(join(dir, "remote-access.json"), "earlier settings");
+    // A second name for the earlier file: a write into that file would show here.
+    await link(join(dir, "remote-access.json"), join(dir, "earlier.json"));
+    await store.save(offRemoteAccessConfig());
+    assert.equal(await readFile(join(dir, "earlier.json"), "utf8"), "earlier settings");
+    assert.deepEqual(await store.load(), offRemoteAccessConfig());
+    assert.deepEqual((await readdir(dir)).sort(), ["earlier.json", "remote-access.json"]);
   });
 });
 

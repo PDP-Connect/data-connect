@@ -10,7 +10,8 @@ import {
 } from "@pdpp/operator-ui/components/views/deployment-diagnostics-view"
 import { retainedBytesFromDatasetSummary } from "@pdpp/operator-ui/lib/storage-footprint"
 import { TechnicalPage } from "../../components/page-kinds.tsx"
-import { RowGroup } from "../../components/row.tsx"
+import { Row, RowGroup } from "../../components/row.tsx"
+import { getProductIdentity } from "../../lib/product-identity.ts"
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
 import { loadConnectorSummaryPage } from "../../components/connector-summary-page.tsx"
 import { LivePoller } from "../../components/live-poller.tsx"
@@ -157,6 +158,9 @@ export default async function DeploymentPage({
       >
         <RowGroup label="Notifications">
           <NotificationDiagnostics />
+        </RowGroup>
+        <RowGroup>
+          <Row name={getProductIdentity().protocolName} second="Protocol" />
         </RowGroup>
         {/* "Recompute now" lives in here and redirects back with ?notice= or
             ?error=; open the fold then, or its result is hidden. */}

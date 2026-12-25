@@ -35,6 +35,7 @@ export async function currentRuns(sources: HistorySource[]) {
     name: sources.find(source => source.id === (run.connector_instance_id ?? run.connection_id ?? run.source?.connection_id))?.name ?? "Data source",
     needs: run.needs_input,
     at: run.first_at,
+    ...(run.connector_id ? { connectorId: run.connector_id } : {}),
   }));
 }
 

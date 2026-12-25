@@ -1796,11 +1796,13 @@ if (POSTGRES_URL) {
 				},
 			};
 		};
+		// The activity view covers the whole server, and other test files build the same indexes in their own databases.
 		const buildsRunning = async () =>
 			(
 				await postgresQuery(
 					`SELECT 1 FROM pg_stat_activity
             WHERE application_name = 'pdpp_relation_key_index_build'
+              AND datname = current_database()
               AND query LIKE 'CREATE INDEX CONCURRENTLY%'`,
 				)
 			).rows.length;
@@ -2036,7 +2038,7 @@ if (POSTGRES_URL) {
 				for (;;) {
 					const dropping = await postgresQuery(
 						`SELECT 1 FROM pg_stat_activity
-              WHERE application_name = 'pdpp_relation_key_index_build' AND query LIKE 'DROP INDEX CONCURRENTLY%'`,
+              WHERE application_name = 'pdpp_relation_key_index_build' AND datname = current_database() AND query LIKE 'DROP INDEX CONCURRENTLY%'`,
 					);
 					if (dropping.rows.length > 0) {
 						break;
@@ -2086,7 +2088,7 @@ if (POSTGRES_URL) {
 				for (;;) {
 					const dropping = await postgresQuery(
 						`SELECT 1 FROM pg_stat_activity
-              WHERE application_name = 'pdpp_relation_key_index_build' AND query LIKE 'DROP INDEX CONCURRENTLY%'`,
+              WHERE application_name = 'pdpp_relation_key_index_build' AND datname = current_database() AND query LIKE 'DROP INDEX CONCURRENTLY%'`,
 					);
 					if (dropping.rows.length > 0) {
 						break;

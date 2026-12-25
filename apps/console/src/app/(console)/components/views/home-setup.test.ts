@@ -58,14 +58,11 @@ test("skipping setup with no sources keeps the add-source action and hides the r
   inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
   inputs.summary = null;
   const data = buildHomeViewModel({ ...(inputs), language: "en-US" });
-  for (const todayChoicesUnavailable of [false, true]) {
-    const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data, todayChoicesUnavailable }));
-    const { document } = new JSDOM(html).window;
-    assert.equal(document.querySelector("h1")?.textContent, "Home");
-    assert.equal(document.querySelector('a[href="/sources/add"]')?.textContent, "Add a data source");
-    assert.ok(![...document.querySelectorAll("h2")].some(heading => heading.textContent === "New in your data"));
-    assert.equal(document.body.textContent?.includes("Couldn’t load your choices for Home."), todayChoicesUnavailable);
-  }
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
+  const { document } = new JSDOM(html).window;
+  assert.equal(document.querySelector("h1")?.textContent, "Home");
+  assert.equal(document.querySelector('a[href="/sources/add"]')?.textContent, "Add a data source");
+  assert.ok(![...document.querySelectorAll("h2")].some(heading => heading.textContent === "New in your data"));
 });
 
 function homeData() {

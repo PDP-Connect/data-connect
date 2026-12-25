@@ -12,6 +12,7 @@ import { Input } from "@pdpp/operator-ui/ui/input";
 import type { RouteSnapshot, RouteStep } from "@tnunamak/gozar";
 import type { HostSettings } from "pdpp-reference-implementation/reachability-host-settings";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { BoundedLoading } from "../components/bounded-loading.tsx";
 import { Button } from "../components/button.tsx";
 import { Field } from "../components/field.tsx";
@@ -48,6 +49,8 @@ import {
   COPY_DETAILS,
   CHOOSE_A_WAY,
   NO_WAYS,
+  SETTINGS_UNREADABLE,
+  SETTINGS_UNREADABLE_LABEL,
   pollDelay,
   STILL_GETTING_READY,
   remoteAccessView,
@@ -152,6 +155,7 @@ export function RemoteAccessSetting({
   openPasswordWindow = requestOwnerPasswordWindowAction,
   frame,
   onCheckStatus,
+  detailsTarget,
 }: {
   assistantName?: string;
   /** Set when the assistant being connected runs on the internet: only ways that give an internet address are offered. */
@@ -169,6 +173,11 @@ export function RemoteAccessSetting({
   canOpenPasswordWindow?: typeof canOpenOwnerPasswordWindowAction;
   openPasswordWindow?: typeof requestOwnerPasswordWindowAction;
   onCheckStatus?: (status: RemoteAccessCheckStatus) => void;
+  /**
+   * Where the technical details are drawn when the page keeps them apart from what went wrong; null until that
+   * place is on the page. Without it they are drawn here.
+   */
+  detailsTarget?: HTMLElement | null;
 }) {
   const dates = usePersonDate();
   const [answer, setAnswer] = useState<StateAnswer | null>(null);
@@ -415,8 +424,8 @@ export function RemoteAccessSetting({
     if (isOpenThroughRoute(window.location.origin, url)) setConfirmStop(true);
     else void turnOff();
   };
-  async function turnOffPausedLan() {
-    if (!host.known || !host.value.lanPaused) return;
+  async function turnOffSavedSetting() {
+    if (!host.known) return;
     const settings = host.value;
     await change(async () => {
       const updated = await send<HostSettings>("/host-settings", {
@@ -472,6 +481,7 @@ export function RemoteAccessSetting({
   const desktopControlsAbsent = !host.known && host.reason === "host-supervisor-unavailable";
   const hostReasonShown = !host.known && host.reason !== "loading" && !desktopControlsAbsent;
   const lanPaused = host.known && Boolean(host.value.lanPaused);
+  const settingsUnreadable = host.known && host.value.unreadable === true;
   const lanPauseReason = readSameWifiPauseReason(host.known ? host.value.lanPaused : undefined);
   const waiting = busy || noAnswer;
   const step = answer?.route?.step ?? null;
@@ -557,17 +567,25 @@ export function RemoteAccessSetting({
       case "off":
         return (
           <section aria-label={stayOn?.state === "checking" ? "Remote access" : "Turn on remote access"} className="grid gap-4">
-            {lanPaused ? (
+            {lanPaused || settingsUnreadable ? (
               <div className="rr-g-stack">
-                <SameWifiPausedNotice reason={lanPauseReason} />
+                {settingsUnreadable ? (
+                  <div className="rr-g-stack" role="status">
+                    <p className="rr-g-text-body font-medium">{SETTINGS_UNREADABLE_LABEL}</p>
+                    <p className="rr-g-text-body text-muted-foreground">{SETTINGS_UNREADABLE}</p>
+                  </div>
+                ) : (
+                  <SameWifiPausedNotice reason={lanPauseReason} />
+                )}
                 <div className="rr-g-buttons">
-                  <Button disabled={busy} onClick={() => void turnOffPausedLan()} tone="outlined" type="button">
+                  <Button disabled={busy} onClick={() => void turnOffSavedSetting()} tone="outlined" type="button">
                     {TURN_OFF}
                   </Button>
                 </div>
               </div>
             ) : null}
-            <OffStatusRow headline={view.headline} possiblyLive={view.possiblyLive} />
+            {/* An address from settings that can't be read may be on, so the page does not say Off. */}
+            {settingsUnreadable && !view.possiblyLive ? null : <OffStatusRow headline={view.headline} possiblyLive={view.possiblyLive} />}
             {view.possiblyLive ? turnOffButton : null}
             {view.notice ? (
               <p className="rr-g-text-body" role="status">
@@ -637,6 +655,62 @@ export function RemoteAccessSetting({
     }
   }
 
+  const details = technical ? (
+    <Diagnostics label="Remote access details">
+      <RemoteAccessFiles request={request} />
+      {Object.entries(capabilities).map(([id, observation]) => {
+        const label = technicalCapabilityLabel(id);
+        if (!label) return null;
+        return (
+          <p key={id}>
+            {label}:{" "}
+            {observation.known ? (enumLabel(observation.value) ?? String(observation.value)) : <>Not known. Code: <code>{observation.reason}</code></>}
+          </p>
+        );
+      })}
+      {host.known ? (
+        <>
+          <p>
+            {host.value.password.known
+              ? technicalPasswordState(host.value.password.value)
+              : <>Password state not known. Code: <code>{host.value.password.reason}</code></>}
+          </p>
+          <p className="break-words">
+            Target: {host.value.target.known ? host.value.target.value : <>Not known. Code: <code>{host.value.target.reason}</code></>}
+          </p>
+          <div className="grid gap-2">
+            <Field id="remote-access-port" label="Port">
+              <Input
+                id="remote-access-port"
+                inputMode="numeric"
+                onChange={(event) => setPort(event.target.value)}
+                placeholder={host.value.port.known ? String(host.value.port.value ?? "Unpinned") : "Unknown"}
+                value={port}
+              />
+            </Field>
+            <div className="flex flex-wrap gap-3">
+              {confirmPortSave ? (
+                <div aria-label="Save port" aria-modal="true" className="grid basis-full gap-3 rounded-lg border border-border p-3" role="alertdialog">
+                  <p className="rr-g-text-body">Saving this port will stop existing remote access addresses while DataConnect applies the change.</p>
+                  <div className="flex flex-wrap gap-3">
+                    <Button disabled={busy} onClick={() => void savePort()} tone="filled" type="button">Save port</Button>
+                    <Button disabled={busy} onClick={() => setConfirmPortSave(false)} tone="outlined" type="button">Cancel</Button>
+                  </div>
+                </div>
+              ) : (
+                <Button disabled={waiting} onClick={() => setConfirmPortSave(true)} tone="outlined" type="button">
+                  Save port
+                </Button>
+              )}
+            </div>
+          </div>
+        </>
+      ) : (
+        <p>Remote access host settings: {host.reason === "read-failed" ? "Could not read." : "Not known on this install."}</p>
+      )}
+    </Diagnostics>
+  ) : null;
+
   const content = (
     <DiagnosticsContext.Provider value={{ ...(appVersion ? { appVersion } : {}), technical }}>
       <section aria-label="Remote access" className="grid gap-4" ref={sectionRef}>
@@ -701,61 +775,7 @@ export function RemoteAccessSetting({
             <a className="underline" href="/settings/remote-access">Open Remote access</a>.
           </p>
         ) : null}
-        {technical ? (
-          <Diagnostics label="Remote access details">
-            <RemoteAccessFiles request={request} />
-            {Object.entries(capabilities).map(([id, observation]) => {
-              const label = technicalCapabilityLabel(id);
-              if (!label) return null;
-              return (
-                <p key={id}>
-                  {label}:{" "}
-                  {observation.known ? (enumLabel(observation.value) ?? String(observation.value)) : <>Not known. Code: <code>{observation.reason}</code></>}
-                </p>
-              );
-            })}
-            {host.known ? (
-              <>
-                <p>
-                  {host.value.password.known
-                    ? technicalPasswordState(host.value.password.value)
-                    : <>Password state not known. Code: <code>{host.value.password.reason}</code></>}
-                </p>
-                <p className="break-words">
-                  Target: {host.value.target.known ? host.value.target.value : <>Not known. Code: <code>{host.value.target.reason}</code></>}
-                </p>
-                <div className="grid gap-2">
-                  <Field id="remote-access-port" label="Port">
-                    <Input
-                      id="remote-access-port"
-                      inputMode="numeric"
-                      onChange={(event) => setPort(event.target.value)}
-                      placeholder={host.value.port.known ? String(host.value.port.value ?? "Unpinned") : "Unknown"}
-                      value={port}
-                    />
-                  </Field>
-                  <div className="flex flex-wrap gap-3">
-                    {confirmPortSave ? (
-                      <div aria-label="Save port" aria-modal="true" className="grid basis-full gap-3 rounded-lg border border-border p-3" role="alertdialog">
-                        <p className="rr-g-text-body">Saving this port will stop existing remote access addresses while DataConnect applies the change.</p>
-                        <div className="flex flex-wrap gap-3">
-                          <Button disabled={busy} onClick={() => void savePort()} tone="filled" type="button">Save port</Button>
-                          <Button disabled={busy} onClick={() => setConfirmPortSave(false)} tone="outlined" type="button">Cancel</Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <Button disabled={waiting} onClick={() => setConfirmPortSave(true)} tone="outlined" type="button">
-                        Save port
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </>
-            ) : (
-              <p>Remote access host settings: {host.reason === "read-failed" ? "Could not read." : "Not known on this install."}</p>
-            )}
-          </Diagnostics>
-        ) : null}
+        {detailsTarget === undefined ? details : detailsTarget ? createPortal(details, detailsTarget) : null}
       </section>
     </DiagnosticsContext.Provider>
   );

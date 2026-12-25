@@ -20,8 +20,9 @@ import type { ComputedLexicalFields } from "./search.ts";
 import type { ComputedSemanticEntries } from "./search-semantic.ts";
 
 // Optional post-commit hook for outbound client event subscriptions. The
-// hook is invoked after a `record_changes` row has been durably committed
-// for an `ingestRecord` call. It is intentionally untyped here so the
+// hook is invoked after the `record_changes` rows of one save have been durably
+// committed, with all of them: one record, or a group of one connection, in
+// version order. It is intentionally untyped here so the
 // records module stays decoupled from the subscriptions store; the host
 // adapter installs the real implementation in `startServer`.
 let __clientEventEnqueueHook: ClientEventEnqueueHook | null = null;
@@ -33,21 +34,22 @@ export function setClientEventEnqueueHook(fn: unknown): void {
 export function __setRecordIngestedObserverForTest(observer: unknown): void {
   __recordIngestedObserverForTest = typeof observer === "function" ? (observer as (change: ClientEventChange) => void) : null;
 }
-function __invokeClientEventEnqueueHook(change: ClientEventChange): void {
+/** Never rejects: hook errors must not retroactively roll back ingest; they are surfaced via the attempt log. */
+async function __invokeClientEventEnqueueHook(changes: readonly ClientEventChange[]): Promise<void> {
   try {
-    __recordIngestedObserverForTest?.(change);
+    for (const change of changes) {
+      __recordIngestedObserverForTest?.(change);
+    }
   } catch {
     /* A test observer must not change the committed ingest result. */
   }
-  if (!__clientEventEnqueueHook) {
+  if (!__clientEventEnqueueHook || changes.length === 0) {
     return;
   }
   try {
-    Promise.resolve(__clientEventEnqueueHook(change)).catch(() => {
-      /* surfaced via attempt log */
-    });
+    await __clientEventEnqueueHook(changes);
   } catch {
-    /* hook errors must not retroactively roll back ingest */
+    /* see above */
   }
 }
 
@@ -105,6 +107,9 @@ import {
   postgresGetDatasetRecordTimeBounds,
   postgresGetRecord,
   postgresGetRecordFieldWindow,
+  POSTGRES_INGEST_GROUP_MAX,
+  postgresIngestDeviceRecordGroup,
+  postgresPrepareDeviceRecordGroup,
   postgresIngestRecord,
   postgresListAllStreams,
   postgresListDatasetTopConnectorCandidates,
@@ -189,6 +194,7 @@ import {
 import { sqliteRecordJsonTextExpression } from "./relation-key-index-declarations.ts";
 import {
   applyRetainedSizeDeltaWithin,
+  lockConnectionRowPostgres,
   applyRetainedSizeRecordDelta,
   markRetainedSizeTopRowsStale,
   markRetainedSizeStreamDirty,
@@ -763,7 +769,7 @@ export interface ClientEventChange {
   stream: string;
   version: number | null;
 }
-type ClientEventEnqueueHook = (change: ClientEventChange) => Promise<void> | void;
+type ClientEventEnqueueHook = (changes: readonly ClientEventChange[]) => Promise<void> | void;
 
 function isClientEventEnqueueHook(value: unknown): value is ClientEventEnqueueHook {
   return typeof value === "function";
@@ -1356,9 +1362,72 @@ export function drainConnectorInstanceIndexWorkForTests(timeoutMs?: number): Pro
  */
 export function enqueueDeviceIndexMaintenance(
   connectorInstanceId: string,
+  recordCount: number,
   operation: () => Promise<void>
 ): Promise<void> {
-  return enqueueConnectorInstanceIndexWork(connectorInstanceId, operation);
+  const waiting = deviceIndexRecordsWaiting.get(connectorInstanceId) ?? 0;
+  if (waiting > 0 && waiting + recordCount > DEVICE_INDEX_BACKLOG_MAX) {
+    catchUpWordsSoon(connectorInstanceId);
+    return Promise.resolve();
+  }
+  deviceIndexRecordsWaiting.set(connectorInstanceId, waiting + recordCount);
+  return enqueueConnectorInstanceIndexWork(connectorInstanceId, operation).finally(() => {
+    const left = (deviceIndexRecordsWaiting.get(connectorInstanceId) ?? 0) - recordCount;
+    if (left > 0) {
+      deviceIndexRecordsWaiting.set(connectorInstanceId, left);
+    } else {
+      deviceIndexRecordsWaiting.delete(connectorInstanceId);
+    }
+  });
+}
+
+/**
+ * The most device records of one connection that wait for search work with their text in memory. Records are saved
+ * faster than their text is embedded, so a long first sync would otherwise keep all of it in memory. A batch over
+ * the limit is not queued: its streams are marked dirty in the transaction that saved it. Its words are read back
+ * from the database at once (`catchUpWordsSoon`), its meanings by the sweep (`search-index-reconcile.ts`).
+ */
+const DEVICE_INDEX_BACKLOG_MAX = 2000;
+const deviceIndexRecordsWaiting = new Map<string, number>();
+
+/** Connections with a words catch-up under way; `true` when more was saved over the limit since its last round began. */
+const wordsOwed = new Map<string, boolean>();
+/** Between rounds, so that a round takes many batches at once. */
+const WORDS_CATCH_UP_PAUSE_MS = 1000;
+
+/** One catch-up per connection. A stop or a failure loses nothing: the mark and the saved position are in the database. */
+function catchUpWordsSoon(connectorInstanceId: string): void {
+  const running = wordsOwed.has(connectorInstanceId);
+  wordsOwed.set(connectorInstanceId, true);
+  if (running) {
+    return;
+  }
+  const generation = currentStorageGeneration();
+  const run = async () => {
+    try {
+      while (wordsOwed.get(connectorInstanceId)) {
+        // biome-ignore lint/performance/noAwaitInLoops: rounds follow each other.
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, WORDS_CATCH_UP_PAUSE_MS).unref();
+        });
+        if (!isCurrentStorageGeneration(generation)) {
+          return;
+        }
+        wordsOwed.set(connectorInstanceId, false);
+        const { catchUpConnectionSearchWords } = await import("./search-index-reconcile.ts");
+        await catchUpConnectionSearchWords(connectorInstanceId, generation);
+      }
+    } catch (err) {
+      if (isCurrentStorageGeneration(generation)) {
+        console.warn(
+          `[records] words catch-up failed for ${connectorInstanceId}, left to the reconcile sweep: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    } finally {
+      wordsOwed.delete(connectorInstanceId);
+    }
+  };
+  run();
 }
 
 /**
@@ -1797,6 +1866,128 @@ export async function ingestRecord(
     options.coordinatorOwnership,
     { phase: "ingest-record", purpose: "record_save" }
   );
+}
+
+/**
+ * Save the next records of a device batch and return one outcome for each saved record, at least one.
+ *
+ * On PostgreSQL a run of plain upserts is saved in one transaction (`postgresIngestDeviceRecordGroup`): a commit
+ * waits for the disk and a round trip takes longer than the write, so one transaction for each record made a first
+ * sync take days. The fence is held for one group, never for the batch, so other writers of this connection still
+ * get in between groups.
+ *
+ * If the group fails for any reason, nothing of it is saved and its records go one by one through `ingestRecord`. The
+ * records before a bad one are then saved and the bad one gives its own error, as without groups.
+ */
+export async function ingestDeviceRecords(
+  storageTarget: RecordStorageTarget,
+  records: readonly RecordEnvelope[],
+  options: RecordIngestOptions & { deviceReservation: DeviceReservation }
+): Promise<RecordIngestOutcome[]> {
+  const first = records[0];
+  if (!first) {
+    return [];
+  }
+  if (isPostgresStorageBackend()) {
+    const outcomes = await ingestPostgresDeviceRecordGroup(storageTarget, records, options).catch((err) => {
+      const code = (err as { code?: unknown } | null)?.code;
+      console.warn(
+        `[records] a group of device records was not saved together; saving them one by one (code=${String(code ?? "unknown")})`
+      );
+      return null;
+    });
+    if (outcomes && outcomes.length > 0) {
+      return outcomes;
+    }
+    if (outcomes === null) {
+      const { inputIndex } = options.deviceReservation;
+      const single: RecordIngestOutcome[] = [];
+      for (const [offset, record] of records.slice(0, POSTGRES_INGEST_GROUP_MAX).entries()) {
+        const deviceReservation = { ...options.deviceReservation, inputIndex: inputIndex + offset };
+        // biome-ignore lint/performance/noAwaitInLoops: versions follow the order of the batch.
+        single.push(await ingestRecord(storageTarget, record, { ...options, deviceReservation }));
+      }
+      return single;
+    }
+  }
+  return [await ingestRecord(storageTarget, first, options)];
+}
+
+/** Empty when `records` does not start with records that can be grouped. */
+async function ingestPostgresDeviceRecordGroup(
+  storageTarget: RecordStorageTarget,
+  records: readonly RecordEnvelope[],
+  options: RecordIngestOptions & { deviceReservation: DeviceReservation }
+): Promise<RecordIngestOutcome[]> {
+  const connectorId = connectorIdForStorageTarget(storageTarget);
+  const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
+  const ingestOptions = { ...toPostgresIngestOptions(options), deviceReservation: options.deviceReservation };
+  const group = await postgresPrepareDeviceRecordGroup(
+    storageTarget,
+    records.slice(0, POSTGRES_INGEST_GROUP_MAX).map(toPostgresRecordInput),
+    ingestOptions
+  );
+  if (group.length === 0) {
+    return [];
+  }
+  const stored = await withConnectorInstanceWrite(
+    connectorInstanceId,
+    async () => {
+      if (options.requireConnectionAdmission) {
+        await assertConnectorInstanceWritable(connectorInstanceId);
+        await maybeAfterAdmissionPreCheckPhase("after-admission-pre-check", { connectorInstanceId });
+      }
+      return postgresIngestDeviceRecordGroup(storageTarget, group, ingestOptions);
+    },
+    undefined,
+    { phase: "ingest-record-group", purpose: "record_save" }
+  );
+  if (stored.some((outcome) => outcome.changed)) {
+    // The same marks as after one record, once for the group.
+    await markRetainedSizeTopRowsStale("record delta changed retained-size ordering");
+    await markConnectorSummaryEvidenceDirty({
+      connectorInstanceId,
+      reason: "record ingest changed connection count/stream evidence",
+    });
+  }
+  const outcomes = stored.map(toRecordIngestOutcome);
+  // The next group waits for these announcements, so they never pile up behind a long sync.
+  await __invokeClientEventEnqueueHook(
+    outcomes.flatMap((outcome, index) =>
+      isChangedRecordIngestOutcome(outcome)
+        ? [
+            postgresRecordChange(
+              connectorId,
+              connectorInstanceId,
+              records[index] as RecordEnvelope,
+              outcome.version,
+              stored[index]?.previousData
+            ),
+          ]
+        : []
+    )
+  );
+  return outcomes;
+}
+
+function postgresRecordChange(
+  connectorId: string,
+  connectorInstanceId: string,
+  record: RecordEnvelope,
+  version: number | undefined,
+  previousData: Record<string, unknown> | null | undefined
+): ClientEventChange {
+  return {
+    connectionId: connectorInstanceId,
+    connectorId,
+    connectorInstanceId,
+    data: record.op !== "delete" && isRecordData(record.data) ? record.data : null,
+    emittedAt: record.emitted_at ?? nowIso(),
+    previousData: previousData ?? null,
+    recordKey: encodeKey(record.key),
+    stream: record.stream,
+    version: version ?? null,
+  };
 }
 
 /**
@@ -2284,17 +2475,9 @@ async function ingestPostgresRecord(
     if (!options.deferIndexes && typeof outcome.version === "number") {
       scheduleRecordIndexMaintenance(connectorInstanceId, stream, storageTarget, record, outcome.version, options);
     }
-    __invokeClientEventEnqueueHook({
-      connectionId: connectorInstanceId,
-      connectorId,
-      connectorInstanceId,
-      data: record.op !== "delete" && isRecordData(record.data) ? record.data : null,
-      emittedAt: record.emitted_at ?? nowIso(),
-      previousData: stored.previousData ?? null,
-      recordKey: encodeKey(record.key),
-      stream,
-      version: outcome.version ?? null,
-    });
+    __invokeClientEventEnqueueHook([
+      postgresRecordChange(connectorId, connectorInstanceId, record, outcome.version, stored.previousData),
+    ]);
   }
   return outcome;
 }
@@ -2664,17 +2847,19 @@ async function ingestSqliteRecord(
 
   // After-commit notification for client event subscriptions. Failures
   // here MUST NOT retroactively roll back the durable record mutation.
-  __invokeClientEventEnqueueHook({
-    connectionId: connectorInstanceId,
-    connectorId,
-    connectorInstanceId,
-    data: op !== "delete" && isRecordData(data) ? data : null,
-    emittedAt: effectiveEmittedAt,
-    previousData: previousRecordData(outcome.previousJson),
-    recordKey,
-    stream,
-    version: outcome.version,
-  });
+  __invokeClientEventEnqueueHook([
+    {
+      connectionId: connectorInstanceId,
+      connectorId,
+      connectorInstanceId,
+      data: op !== "delete" && isRecordData(data) ? data : null,
+      emittedAt: effectiveEmittedAt,
+      previousData: previousRecordData(outcome.previousJson),
+      recordKey,
+      stream,
+      version: outcome.version,
+    },
+  ]);
 
   // `self_healed` flags the case where the incoming payload was unchanged
   // but the current row's provenance anchor was missing and had to be
@@ -2999,6 +3184,23 @@ async function maintainRecordIndexesWithinPermit(
   options: RecordIngestOptions,
   generation: number
 ): Promise<void> {
+  const computed = await computeRecordIndexes(storageTarget, record, options, generation);
+  await publishRecordIndexes(storageTarget, record, expectedVersion, computed, generation);
+}
+
+interface ComputedRecordIndexes {
+  lexical: ComputedLexicalFields | null;
+  semantic: ComputedSemanticEntries | null;
+}
+
+/** The expensive, unlocked half: reads the declaration and embeds the text, and writes nothing. */
+async function computeRecordIndexes(
+  storageTarget: RecordStorageTarget,
+  record: RecordEnvelope,
+  options: RecordIngestOptions,
+  generation: number,
+  storedManifest?: Record<string, unknown> | null
+): Promise<ComputedRecordIndexes> {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
   const { stream, key, data, op = "upsert" } = record;
@@ -3035,6 +3237,7 @@ async function maintainRecordIndexesWithinPermit(
       connectorId,
       data,
       declaredFields: options.attemptContext ? (attemptFacts?.lexicalFields ?? []) : undefined,
+      storedManifest,
       stream,
     });
     maybeRecordIndexFault("after-lexical-index", {
@@ -3051,6 +3254,7 @@ async function maintainRecordIndexesWithinPermit(
       declaredFields: options.attemptContext ? (attemptFacts?.semanticFields ?? []) : undefined,
       generation,
       recordKey,
+      storedManifest,
       stream,
     });
     maybeRecordIndexFault("after-semantic-index", {
@@ -3061,6 +3265,23 @@ async function maintainRecordIndexesWithinPermit(
       stream,
     });
   }
+  return { lexical: computedLexical, semantic: computedSemantic };
+}
+
+/** The short half: one transaction that checks the version and writes both kinds of entries. */
+async function publishRecordIndexes(
+  storageTarget: RecordStorageTarget,
+  record: RecordEnvelope,
+  expectedVersion: number,
+  { lexical: computedLexical, semantic: computedSemantic }: ComputedRecordIndexes,
+  generation: number
+): Promise<void> {
+  const connectorId = connectorIdForStorageTarget(storageTarget);
+  const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
+  const { stream, op = "upsert" } = record;
+  const recordKey = encodeKey(record.key);
+  const lexicalModule = await import(LEXICAL_INDEX_MODULE);
+  const semanticModule = await import(SEMANTIC_INDEX_MODULE);
 
   await maybeIndexPublishPhase("before-publish-transaction", {
     connectorInstanceId,
@@ -3152,6 +3373,151 @@ async function maintainRecordIndexesWithinPermit(
       });
     }
   });
+}
+
+interface RecordIndexGroupEntry {
+  /** Position in the device batch, for the fault points. */
+  inputIndex: number;
+  record: RecordEnvelope;
+  version: number;
+}
+
+/** The most records whose search entries are published in one transaction, so a save never waits for more. */
+const INDEX_GROUP_MAX = 50;
+
+/**
+ * `maintainRecordIndexes` for the records of one device batch. On PostgreSQL the entries of up to `INDEX_GROUP_MAX`
+ * records go into one transaction, because a save of the same connection waits for each of these transactions. The
+ * version check stays per record. A record whose entries cannot be computed does not hold back the others, and a
+ * group that cannot be published is published one record at a time. The first error is thrown at the end; the dirty
+ * mark of the stream stays, so the sweep repairs what is missing.
+ */
+export async function maintainDeviceRecordIndexes(
+  storageTarget: RecordStorageTarget,
+  entries: readonly RecordIndexGroupEntry[],
+  options: RecordIngestOptions & { concurrency: number }
+): Promise<void> {
+  const generation = currentStorageGeneration();
+  const { concurrency, ...ingestOptions } = options;
+  const grouped = isPostgresStorageBackend() ? entries.filter((entry) => entry.record.op !== "delete") : [];
+  const failures: unknown[] = [];
+  const noteFailure = (err: unknown) => {
+    failures.push(err);
+  };
+  for (let start = 0; start < grouped.length; start += INDEX_GROUP_MAX) {
+    const chunk = grouped.slice(start, start + INDEX_GROUP_MAX);
+    // Reading and checking the declaration takes longer than finding one record's words, so a group shares it.
+    // biome-ignore lint/performance/noAwaitInLoops: one connection's search work is ordered and must not take every slot.
+    const storedManifest = await (await import("./auth.ts")).getConnectorManifest(connectorIdForStorageTarget(storageTarget));
+    const computed = await mapWithConcurrency(chunk, concurrency, (entry) =>
+      withIndexWork(async () => {
+        const indexes = await computeRecordIndexes(
+          storageTarget,
+          entry.record,
+          { ...ingestOptions, deviceFinalInputIndex: entry.inputIndex },
+          generation,
+          storedManifest
+        );
+        return { ...entry, indexes };
+      }, generation).catch((err) => {
+        noteFailure(err);
+        return null;
+      })
+    );
+    const ready = computed.filter((entry) => entry !== null);
+    const byStream = new Map<string, typeof ready>();
+    for (const entry of ready) {
+      byStream.set(entry.record.stream, [...(byStream.get(entry.record.stream) ?? []), entry]);
+    }
+    for (const [stream, streamEntries] of byStream) {
+      try {
+        await withIndexWork(() => publishRecordIndexGroup(storageTarget, stream, streamEntries, generation), generation);
+      } catch {
+        await mapWithConcurrency(streamEntries, concurrency, (entry) =>
+          withIndexWork(
+            () => publishRecordIndexes(storageTarget, entry.record, entry.version, entry.indexes, generation),
+            generation
+          ).catch(noteFailure)
+        );
+      }
+    }
+  }
+  const rest = isPostgresStorageBackend() ? entries.filter((entry) => entry.record.op === "delete") : entries;
+  await mapWithConcurrency(rest, concurrency, (entry) =>
+    maintainRecordIndexes(
+      storageTarget,
+      entry.record,
+      entry.version,
+      { ...ingestOptions, deviceFinalInputIndex: entry.inputIndex },
+      generation
+    ).catch(noteFailure)
+  );
+  if (failures.length > 0) {
+    throw failures[0];
+  }
+}
+
+/** Publish the computed entries of one stream's live records in one transaction. PostgreSQL only. */
+async function publishRecordIndexGroup(
+  storageTarget: RecordStorageTarget,
+  stream: string,
+  entries: readonly (RecordIndexGroupEntry & { indexes: ComputedRecordIndexes })[],
+  generation: number
+): Promise<void> {
+  const connectorId = connectorIdForStorageTarget(storageTarget);
+  const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
+  const { applyLexicalFieldsGroupWithClient, lexicalGroupEntries } = await import("./search.ts");
+  const { applySemanticEntriesGroupWithClient } = await import("./search-semantic.ts");
+  const planned = entries.map((entry) => ({ ...entry, recordKey: encodeKey(entry.record.key) }));
+  for (const { recordKey, version } of planned) {
+    // biome-ignore lint/performance/noAwaitInLoops: a test may hold the publication of one record.
+    await maybeIndexPublishPhase("before-publish-transaction", {
+      connectorInstanceId,
+      expectedVersion: version,
+      op: "upsert",
+      recordKey,
+      stream,
+    });
+  }
+  // The words of each text take time to find, so this is done before the transaction.
+  const lexical = await lexicalGroupEntries(
+    planned.flatMap(({ indexes, recordKey, version }) =>
+      indexes.lexical ? [{ computed: indexes.lexical, recordKey, version }] : []
+    )
+  );
+  await withPostgresTransaction(
+    async (client) => {
+      assertCurrentStorageGeneration(generation);
+      // The same order as for one record: instance, publication, derived rows.
+      await lockConnectorManifestPublication(client, connectorId);
+      const { rows } = await client.query<{ deleted: boolean; record_key: string; version: string }>(
+        `SELECT record_key, version::text AS version, deleted FROM records
+          WHERE connector_instance_id = $1 AND stream = $2 AND record_key = ANY($3::text[])
+          FOR UPDATE`,
+        [connectorInstanceId, stream, planned.map((entry) => entry.recordKey)]
+      );
+      const stored = new Map(rows.map((row) => [row.record_key, row]));
+      const current = planned.filter((entry) =>
+        isRecordStillCurrent(stored.get(entry.recordKey), entry.version, "upsert")
+      );
+      const currentKeys = new Set(current.map((entry) => entry.recordKey));
+      await applyLexicalFieldsGroupWithClient(client, {
+        connectorId,
+        connectorInstanceId,
+        records: lexical.filter((entry) => currentKeys.has(entry.recordKey)),
+        stream,
+      });
+      await applySemanticEntriesGroupWithClient(client, {
+        connectorId,
+        connectorInstanceId,
+        records: current.flatMap(({ indexes, recordKey }) =>
+          indexes.semantic ? [{ computed: indexes.semantic, recordKey }] : []
+        ),
+        stream,
+      });
+    },
+    { lockConnectorInstanceId: connectorInstanceId }
+  );
 }
 
 /**
@@ -7085,6 +7451,7 @@ async function applyStoredByDeltasPostgres(client: PostgresClient, deltas: Store
       const { connectorId, bytes } = deltas.get(connectorInstanceId) ?? { connectorId: "", bytes: 0 };
       if (bytes !== 0) {
         // biome-ignore lint/performance/noAwaitInLoops: one transaction client; each figure in order.
+        await lockConnectionRowPostgres(client as unknown as Parameters<typeof applyRetainedSizeDeltaWithin>[0], connectorInstanceId);
         await applyRetainedSizeDeltaWithin(client as unknown as Parameters<typeof applyRetainedSizeDeltaWithin>[0], {
           blobOwnedBytesDelta: bytes,
           connectorId,

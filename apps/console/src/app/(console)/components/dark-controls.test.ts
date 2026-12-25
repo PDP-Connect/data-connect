@@ -20,7 +20,7 @@ const CONTROLS = `
 	<button class="rr-g-switch" role="switch" aria-checked="false"></button>
 	<button class="rr-g-switch" role="switch" aria-checked="true"></button>
 	<button class="pdpp-btn" disabled>Allow</button>
-	<button class="pdpp-btn pdpp-btn--destructive" disabled>Delete the records and remove</button>
+	<button class="pdpp-btn pdpp-btn--destructive" disabled>Remove and delete records</button>
 	<button class="pdpp-btn pdpp-btn--ghost" disabled>Remove from this list</button>
 	<button class="pdpp-btn pdpp-btn--ghost">Cancel</button>
 	<span class="pdpp-monogram pdpp-monogram--tinted" data-initials="PA" style="--pdpp-monogram-hue: 153"></span>

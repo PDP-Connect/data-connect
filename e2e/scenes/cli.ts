@@ -15,7 +15,7 @@ import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 // @ts-expect-error: plain JavaScript module without types.
 import { runOwnedHarness } from "../harness.mjs"
-import { ciScenes, ciScope, ciScopeProblems } from "./ci-scope.ts"
+import { ciScenes, ciScope, ciScopeProblems, parseSlice, sceneSlice } from "./ci-scope.ts"
 import { coverage, routesWithoutScene } from "./coverage.ts"
 import { writeJudgeSet } from "./judge-set.ts"
 import type { Finding } from "./checks.ts"
@@ -125,7 +125,19 @@ function faultScenes(root: string): Scene[] {
   })
 }
 
+/** The scenes this run was asked for, or its part of them with `--slice 1/3`. */
 function pickScenes(): Scene[] {
+  const picked = pickAllScenes()
+  const asked = flag("slice")
+  if (asked === undefined) return picked
+  const slice = parseSlice(asked)
+  if (!slice) fail("usage", `Not a slice: ${asked}`, "Use --slice 1/3, from 1/3 to 3/3")
+  const part = sceneSlice(picked, slice.index, slice.count)
+  if (part.length === 0) fail("usage", `Slice ${asked} holds no scene`, "Use fewer slices")
+  return part
+}
+
+function pickAllScenes(): Scene[] {
   const wanted = flags.get("scene")
   if (flags.has("ci") && !wanted) {
     const problems = ciScopeProblems(scenes)

@@ -33,7 +33,7 @@ import { OWNER_PASSWORD_MIN_LENGTH } from "../../../server/owner-password-verifi
 import { isPostgresStorageBackend } from "../../../server/postgres-storage.ts";
 import { personScopeFromCheckedSubject } from "../../../server/person-scope.ts";
 import { drainConnectorInstanceIndexWorkForTests } from "../../../server/records.ts";
-import { settleSearchIndexSelfHealForTests } from "../../../server/search-index-reconcile.ts";
+import { runSearchIndexDirtyReconcileRound, settleSearchIndexSelfHealForTests } from "../../../server/search-index-reconcile.ts";
 import { reconcilePersonalRetainedSize, rebuildPersonalRetainedSize } from "../../../server/retained-size-read-model.ts";
 import { buildStreamDiscoveryCapabilities } from "../../../server/schema-capabilities.ts";
 import { createPeopleStore, sqlAll } from "../../../server/stores/people-store.ts";
@@ -1236,6 +1236,10 @@ async function seedTargets(
 	const knownIds = new Set([...idsA.ids.keys(), ...idsB.ids.keys()]);
 	const markedA = await markPerson(db, schema, roles, knownIds, world.people.A.subject, "A");
 	const markedB = await markPerson(db, schema, roles, knownIds, world.people.B.subject, "B");
+	// The marks change the stored text of an index entry, not its words. The repair that a search starts gives it the
+	// words, but ends after 250 ms: a search on a busy machine could come first and find nothing.
+	await drainConnectorInstanceIndexWorkForTests();
+	while ((await runSearchIndexDirtyReconcileRound()).succeeded > 0);
 	// Marking rewrote the rows the stored dataset figures are measured from, and the figure rows themselves. The
 	// figures are derived, so they are measured again from the marked rows: the answers the replay compares
 	// against what the seeded rows give then agree with them.

@@ -42,3 +42,16 @@ test("only a measured zero is empty; an unknown count makes no claim of emptines
   assert.equal(kindPlacement({ count: null, missing: true }), "row");
   assert.equal(kindPlacement({ count: 3, missing: false }), "row");
 });
+
+test("a kind that was not copied and holds nothing says Not copied, never None", () => {
+  const source = (stream_records: unknown[], coverage_condition: string) => ({
+    stream_records,
+    collection_report: [{ stream: "friends", coverage_condition }],
+    last_run: null,
+  }) as never;
+  const none = [{ stream: "friends", record_count: 0, retained_record_count: 0, count_state: "known" }];
+  const one = [{ stream: "friends", record_count: 1, retained_record_count: 1, count_state: "known" }];
+  assert.equal(sourceKindLine(source(none, "partial"), "friends").line, "Not copied");
+  assert.equal(sourceKindLine(source(none, "complete"), "friends").line, "None");
+  assert.equal(sourceKindLine(source(one, "partial"), "friends").line, "1 record");
+});

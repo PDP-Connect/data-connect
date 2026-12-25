@@ -4,8 +4,10 @@
 /** The pull-request job's scope names real scenes, and leaves none out without a reason. */
 
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { test } from "node:test"
-import { ciScenes, ciScope, ciScopeProblems, sweptScenes } from "./ci-scope.ts"
+import { load } from "js-yaml"
+import { ciScenes, ciScope, ciScopeProblems, parseSlice, sceneSlice, sweptScenes } from "./ci-scope.ts"
 import { scenes } from "./scenes/index.ts"
 
 test("the scope names real scenes and every skip has a reason", () => {
@@ -34,4 +36,23 @@ test("a stale or unexplained skip is reported", () => {
   const scope = { match: [/^a-/], skip: { "a-gone": "a reason long enough to count", "b-out": "a reason long enough to count", "a-two": "" } }
   const problems = ciScopeProblems([{ id: "a-one" }, { id: "a-two" }, { id: "b-out" }], scope)
   assert.deepEqual(problems, ['Skipped scene "a-gone" does not exist', 'Skipped scene "b-out" is not in the scope', 'Skipped scene "a-two" needs a reason'])
+})
+
+test("the workflow's slices together run every scene of the scope once", () => {
+  const workflow = load(readFileSync(new URL("../../.github/workflows/scene-checks.yml", import.meta.url), "utf8")) as {
+    jobs: { scenes: { strategy: { matrix: { part: string[] } } } }
+  }
+  const slices = workflow.jobs.scenes.strategy.matrix.part.filter(part => part.startsWith("scenes ")).map(part => parseSlice(part.slice("scenes ".length)))
+  assert.ok(slices.length > 0)
+  assert.deepEqual(slices, slices.map((_, index) => ({ count: slices.length, index: index + 1 })))
+  for (const selected of [ciScenes(scenes), scenes]) {
+    const parts = slices.map(slice => sceneSlice(selected, slice?.index ?? 0, slice?.count ?? 0))
+    assert.ok(parts.every(part => part.length > 0))
+    assert.deepEqual(parts.flat().map(scene => scene.id).sort(), selected.map(scene => scene.id).sort())
+  }
+})
+
+test("only n/m with n from 1 to m is a slice", () => {
+  assert.deepEqual(parseSlice("2/3"), { count: 3, index: 2 })
+  for (const text of ["", "true", "0/3", "4/3", "1", "1/3/3", "-1/3", "1/0"]) assert.equal(parseSlice(text), null, text)
 })

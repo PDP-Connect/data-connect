@@ -66,7 +66,9 @@ import {
   validateConnectorManifest,
 } from "./connector-manifest-validation.ts";
 import {
+  lockConnectionsOfConnector,
   lockConnectorDefinitionOwnership,
+  lockConnectorForDefinitionChange,
   recordDefinitionOriginPostgres,
   recordDefinitionOriginSqlite,
 } from "./connector-definition-store.ts";
@@ -124,7 +126,7 @@ import { getOwnerSessionStore } from "./stores/owner-session-store.ts";
 import { CONNECTOR_RUNTIME_OWNER_CLIENT_ID, CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
 import { connectionEvidenceLagsPostgres, connectionEvidenceLagsSqlite } from "./evidence-generation-lag.ts";
 import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
-import { lexicalIndexFingerprint } from "./search-words.ts";
+import { lexicalIndexFingerprint, onlyWordsAreOld } from "./search-words.ts";
 import { getSemanticBackend, semanticStreamsBehindBackend } from "./search-semantic.ts";
 import {
   lockOwnerPasswordVerifierRevision,
@@ -4535,7 +4537,9 @@ function derivedInputsByStream(manifest: unknown): Map<string, DerivedInputs> {
  * semantic metadata row is missing, or its `fields_fingerprint` differs from the declared fields. That is the state
  * a failed or lost index build leaves, and the state the search repairs act on (they rebuild when the row is missing
  * or its fingerprint differs). A version-only publication must not skip such a stream. Semantic metadata is only
- * expected when a semantic backend is configured. Reads no records; the caller drops streams with no records.
+ * expected when a semantic backend is configured. An index whose fields match and whose words alone are old is no gap:
+ * every start replaces such words (search-words-upgrade.ts), and a full check here would read each record again.
+ * Reads no records; the caller drops streams with no records.
  */
 function streamsMissingSearchMeta(
   manifestJson: string,
@@ -4546,7 +4550,11 @@ function streamsMissingSearchMeta(
   }
 ): string[] {
   return [...derivedInputsByStream(manifestJson)].flatMap(([name, inputs]) => {
-    const lexicalGap = inputs.lexicalFingerprint !== null && stored.lexical.get(name) !== inputs.lexicalFingerprint;
+    const storedLexical = stored.lexical.get(name);
+    const lexicalGap =
+      inputs.lexicalFingerprint !== null &&
+      storedLexical !== inputs.lexicalFingerprint &&
+      !onlyWordsAreOld(storedLexical, inputs.lexicalFingerprint);
     const semanticGap =
       stored.semanticConfigured && inputs.semanticFingerprint !== null && stored.semantic.get(name) !== inputs.semanticFingerprint;
     return lexicalGap || semanticGap ? [name] : [];
@@ -4657,11 +4665,7 @@ async function persistManifestAndAdvanceGenerations(
       if (activation.rows[0]?.state === "active") {
         assertActiveConnectorStreamShape(activation.rows[0].canonical_manifest_json, manifestJson);
       }
-      const previous = (
-        await client.query<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id = $1 FOR UPDATE", [
-          connectorId,
-        ])
-      ).rows[0]?.manifest;
+      const previous = await lockConnectorForDefinitionChange(client, connectorId);
       // A boot refresh of a device-only profile cannot recreate an owner-removed row.
       if (options.requireExistingManifest && previous === undefined) {
         throw new Error("Connector manifest no longer exists");
@@ -4676,6 +4680,7 @@ async function persistManifestAndAdvanceGenerations(
         if (options.replaceAcceptedDigest) await recordDefinitionOriginPostgres(client, connectorId, "shipped");
         return false;
       }
+      const connectorInstanceIds = await lockConnectionsOfConnector(client, connectorId);
       if (identityMove) {
         await moveSourceIdentityPostgres(client, identityMove);
       }
@@ -4711,11 +4716,7 @@ async function persistManifestAndAdvanceGenerations(
       }
       if (options.queueDerivedRepair) {
         const planFor = derivedRepairPlanner(previous, persistedManifestJson);
-        const instances = await client.query<{ connector_instance_id: string }>(
-          "SELECT connector_instance_id FROM connector_instances WHERE connector_id = $1 ORDER BY connector_instance_id",
-          [connectorId]
-        );
-        for (const { connector_instance_id: connectorInstanceId } of instances.rows) {
+        for (const connectorInstanceId of connectorInstanceIds) {
           const meta = await client.query<{
             stream: string;
             fields_fingerprint: string;

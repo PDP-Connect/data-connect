@@ -82,6 +82,6 @@ export default async function AppDetailPage({ params, searchParams }: { params: 
   const connectionRows = projectAppConnections(app, apps, { demo, zone, language, now: loaded.now, deletionByGrant });
   return <RecordroomShellWithPalette>
     <DayCut />
-    <AppPage app={app} demo={demo} deletionStatusUnavailable={deletionStatusUnavailable} endings={endings} connectionRows={connectionRows} fullAccess={fullAccess ? <FullAccessControls name={app.name} tokens={fullAccess.tokens} /> : undefined} fullAccessUnknown={full.incomplete} recent={recent} />
+    <AppPage app={app} registrations={related} demo={demo} deletionStatusUnavailable={deletionStatusUnavailable} endings={endings} connectionRows={connectionRows} fullAccess={fullAccess ? <FullAccessControls name={app.name} tokens={fullAccess.tokens} /> : undefined} fullAccessUnknown={full.incomplete} recent={recent} />
   </RecordroomShellWithPalette>;
 }

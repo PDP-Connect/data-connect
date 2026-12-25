@@ -16,7 +16,7 @@ test("provider authorization has the account action and shared service heading",
   assert.equal((page.match(/Back to Data sources/g) ?? []).length, 0);
   // The setup status message is specific to the provider authorization page.
   assert.match(page, /supportsProviderAuth\(/);
-  assert.match(page, /notFound\(\)/);
+  assert.match(page, /<CannotBeAddedHere/);
 });
 
 test("provider authorization start and failure copy avoid banned words outside Details", () => {

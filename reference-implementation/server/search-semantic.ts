@@ -66,6 +66,7 @@ import {
   resolveDisplayNamesForBindings,
   resolveFanInBindings,
 } from "./connection-identity.ts";
+import { mapWithConcurrency } from "./concurrency.ts";
 import { withConnectorInstanceWrite, type WriteOptions } from "./connector-instance-write-coordinator.ts";
 import {
   assertConnectorManifestStreamAbsentSync,
@@ -73,6 +74,7 @@ import {
   assertConnectorManifestStreamSubsetNow,
   assertConnectorManifestStreamSubsetSync,
   assertConnectorManifestStreamSubsetWithClient,
+  assertPublicationManifestsWithClient,
 } from "./connector-manifest-write-fence.ts";
 import { getDb } from "./db.ts";
 import { classifySearchIndexHealth, type SearchIndexHealth } from "./search-index-health.ts";
@@ -103,6 +105,7 @@ import {
   postgresSemanticIndexDeleteByConnectorStream,
   postgresSemanticIndexDeleteWithClient,
   postgresSemanticIndexInsertManyGuarded,
+  postgresSemanticIndexPublishGroupWithClient,
   postgresSemanticIndexPublishWithClient,
   postgresSemanticRecordsPage,
   postgresSemanticSearch,
@@ -699,8 +702,12 @@ export function semanticWorkLimitStepForCpuCount(cpuCount: number): number {
   return selected;
 }
 
+let machineSemanticWorkLimit: number | null = null;
+
+/** Read once: it comes from files under /proc and /sys, and every embedded text asks for it. */
 function defaultSemanticWorkLimit(): number {
-  return semanticWorkLimitStepForCpuCount(resolveEmbeddingConcurrency().workLimit);
+  machineSemanticWorkLimit ??= semanticWorkLimitStepForCpuCount(resolveEmbeddingConcurrency().workLimit);
+  return machineSemanticWorkLimit;
 }
 
 function configuredSemanticWorkLimit() {
@@ -2247,6 +2254,7 @@ export async function computeSemanticEntries({
   data,
   declaredFields,
   generation,
+  storedManifest,
 }: {
   connectorId: string;
   connectorInstanceId: string;
@@ -2254,13 +2262,15 @@ export async function computeSemanticEntries({
   recordKey: string;
   data?: SemanticRecordData | null;
   declaredFields?: string[];
+  /** The stored manifest, when the caller has read it for several records. The publish checks that it still holds. */
+  storedManifest?: SemanticSearchManifest | null;
   /** Storage generation the caller captured; re-checked before the lazy vector-index init. */
   generation?: number;
 }): Promise<ComputedSemanticEntries | null> {
   if (!backend) {
     return null;
   }
-  const manifest = await getConnectorManifest(connectorId);
+  const manifest = storedManifest === undefined ? await getConnectorManifest(connectorId) : storedManifest;
   const manifestStream = manifest?.streams.find((candidate) => candidate.name === stream) as
     | SemanticManifestStream
     | undefined;
@@ -2439,6 +2449,60 @@ export async function applySemanticEntriesWithClient(
     });
   }
   assertSemanticRepairBackend(computed);
+}
+
+/**
+ * `applySemanticEntriesWithClient` for several current records of one stream. New vectors go together; a record that
+ * keeps a stored vector goes alone, because that vector must be checked first.
+ */
+export async function applySemanticEntriesGroupWithClient(
+  client: PostgresTransactionClient,
+  {
+    connectorId,
+    connectorInstanceId,
+    records,
+    stream,
+  }: {
+    connectorId: string;
+    connectorInstanceId: string;
+    records: readonly { computed: ComputedSemanticEntries; recordKey: string }[];
+    stream: string;
+  }
+): Promise<void> {
+  const alone = records.filter(({ computed }) => computed.retained.length > 0);
+  const together = records.filter(({ computed }) => computed.retained.length === 0);
+  for (const { computed, recordKey } of alone) {
+    // biome-ignore lint/performance/noAwaitInLoops: one transaction client runs one statement at a time.
+    await applySemanticEntriesWithClient(client, { computed, connectorId, connectorInstanceId, recordKey, stream });
+  }
+  if (together.length === 0) {
+    return;
+  }
+  for (const { computed } of together) {
+    assertSemanticRepairBackend(computed);
+  }
+  await assertPublicationManifestsWithClient(client, connectorId, together);
+  await postgresSemanticIndexPublishGroupWithClient(client, {
+    connectorId,
+    connectorInstanceId,
+    records: together.map(({ computed, recordKey }) => ({ entries: computed.entries, recordKey })),
+    stream,
+  });
+  const withEntries = together.find(({ computed }) => computed.entries.length > 0)?.computed;
+  if (withEntries) {
+    await postgresUpsertSemanticMetaWithClient(client, {
+      connectorId,
+      connectorInstanceId,
+      dimensions: withEntries.frozenBackend.dimensions(),
+      distanceMetric: withEntries.frozenBackend.distanceMetric(),
+      fieldsFingerprint: fingerprintSearchFields(withEntries.declared),
+      modelId: withEntries.frozenBackendIdentity,
+      stream,
+    });
+  }
+  for (const { computed } of together) {
+    assertSemanticRepairBackend(computed);
+  }
 }
 
 /** Postgres client-scoped semantic delete — see `applySemanticEntriesWithClient`'s header. */
@@ -2691,6 +2755,9 @@ export function semanticStreamsBehindBackend(
   ];
 }
 
+/** As many texts at once as the search work of a device batch. */
+const REPAIR_EMBEDDING_CONCURRENCY = 4;
+
 /** What a page of records needs in the index: the entries to write, and those that must go. */
 async function buildSemanticIndexEntries(
   rows: readonly SemanticDbRow[],
@@ -2699,9 +2766,8 @@ async function buildSemanticIndexEntries(
   existingIdentities: ReadonlyMap<string, string | null> | null
 ): Promise<{ entries: SemanticIndexEntry[]; obsolete: SemanticObsoleteEntry[] }> {
   const { connectorId, connectorInstanceId, declaredFields, frozenBackend, frozenBackendIdentity, stream } = scope;
-  const entries: SemanticIndexEntry[] = [];
+  const wanted: { inputIdentity: string; recordKey: string; scopeKey: string; text: string; version: number }[] = [];
   const obsolete: SemanticObsoleteEntry[] = [];
-  let embeddingChain = Promise.resolve();
   for (const row of rows) {
     let data: SemanticRecordData | null = null;
     try {
@@ -2731,20 +2797,28 @@ async function buildSemanticIndexEntries(
       if (existing === inputIdentity || !(declaredFields.includes(field) || existing !== undefined)) {
         continue;
       }
-      embeddingChain = embeddingChain.then(async () => {
-        entries.push({
-          connectorId,
-          connectorInstanceId,
-          recordKey: row.record_key,
-          scopeKey,
-          inputIdentity,
-          vector: await embedDocumentWithAdmission(text, frozenBackend),
-          version,
-        });
-      });
+      wanted.push({ inputIdentity, recordKey: row.record_key, scopeKey, text, version });
     }
   }
-  await embeddingChain;
+  // The machine's threads are divided over the places for embedding work: one text at a time would use one share.
+  // The first failure ends the page: a model that is down is not asked for each of its texts.
+  let failure: { err: unknown } | undefined;
+  const entries = await mapWithConcurrency(
+    wanted,
+    Math.min(REPAIR_EMBEDDING_CONCURRENCY, configuredSemanticWorkLimit()),
+    async ({ text, ...entry }) => {
+      if (failure) {
+        throw failure.err;
+      }
+      try {
+        const vector = await embedDocumentWithAdmission(text, frozenBackend);
+        return { ...entry, connectorId, connectorInstanceId, vector };
+      } catch (err) {
+        failure ??= { err };
+        throw err;
+      }
+    }
+  );
   return { entries, obsolete };
 }
 
@@ -3055,6 +3129,7 @@ function pagesWhileManifestCurrent(
 ): PageTurns {
   let nextCheckAt = 0;
   return {
+    pause: pages.pause,
     next: async () => {
       await pages.next();
       if (performance.now() < nextCheckAt) {

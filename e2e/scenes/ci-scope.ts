@@ -55,11 +55,13 @@ export const sweptScenes: readonly string[] = [
   "provider-failed",
   "routes-one-source-detail",
   "routes-tools",
+  "row-10-paused",
   "row-16-some-did-not-come",
   "row-6-first-sync-zero",
   "schedules-member",
   "settings-sections",
   "signin-several-forgot",
+  "source-remove-confirm",
   "sync-detail-stopped",
   "today-member",
   "unknown-first-scheduled",
@@ -93,4 +95,48 @@ export function ciScopeProblems(all: readonly { readonly id: string }[], scope: 
     if (why.trim().length < 20) problems.push(`Skipped scene "${id}" needs a reason`)
   }
   return problems
+}
+
+/** Seconds a scene took in the pull-request job (phone and desktop, light) in December 2026; the others take about 12. */
+const heavySceneSeconds: Readonly<Record<string, number>> = {
+  "settings-sections": 214,
+  "approval-order-picker-large": 134,
+  "large-account": 89,
+  "routes-tools": 56,
+  "first-records": 45,
+  "routes-one-source-detail": 44,
+  "home-one-source-no-apps": 41,
+  "row-6-first-sync-zero": 29,
+  "row-16-some-did-not-come": 29,
+  "home-nothing-connected": 29,
+  "add-signin-form-submitted": 29,
+  "helper-waiting-for-security-code": 27,
+  "helper-waiting-for-password": 26,
+  "connect-member": 26,
+  "connect-member-provider": 26,
+  "explore-member": 26,
+  "notifications-member": 25,
+}
+const USUAL_SCENE_SECONDS = 12
+
+/**
+ * The scenes of one of `count` jobs (`shoot --slice 1/3`), in gallery order. The longest scenes are dealt first, each to
+ * the job with the least work, so the jobs end at about the same time. Every scene is in exactly one slice.
+ */
+export function sceneSlice<S extends { readonly id: string }>(all: readonly S[], index: number, count: number): S[] {
+  const seconds = (scene: S) => heavySceneSeconds[scene.id] ?? USUAL_SCENE_SECONDS
+  const loads = Array.from({ length: count }, () => 0)
+  const chosen = new Set<S>()
+  for (const scene of [...all].sort((a, b) => seconds(b) - seconds(a))) {
+    const least = loads.indexOf(Math.min(...loads))
+    loads[least] += seconds(scene)
+    if (least === index - 1) chosen.add(scene)
+  }
+  return all.filter(scene => chosen.has(scene))
+}
+
+/** Reads `--slice 1/3`; null when it is not a slice. */
+export function parseSlice(text: string): { index: number; count: number } | null {
+  const [, index, count] = (/^([1-9]\d?)\/([1-9]\d?)$/.exec(text) ?? []).map(Number)
+  return index && count && index <= count ? { count, index } : null
 }

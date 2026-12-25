@@ -10,11 +10,16 @@ import test from "node:test";
 import { respondToConsoleProof } from "../server/reachability/console-proof.ts";
 import { startDesktopReachability } from "../server/reachability/desktop-host.ts";
 import { projectHostSettings } from "../server/reachability/host-settings.ts";
+import { settleDesktopGozarHome } from "../server/reachability/socket-home.ts";
 import { parseDesktopLanPauseReason, readPausedSameWifiAddress } from "../server/reachability/lan-pause.ts";
+import { CHOSEN_WAY_FILE } from "../server/reachability/host.ts";
+import { ownerPasswordOwnerSetMarkerPath } from "../server/owner-password-owner-set.ts";
 import { offRemoteAccessConfig } from "../server/remote-access-config.ts";
+import { mountOwnerReachability } from "../server/routes/owner-reachability.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "../server/reachability/secret-backend.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { privateTempRoot } from "./helpers/private-temp-root.ts";
+import { scriptedRouteLibrary, snapshotOf } from "./helpers/scripted-route-library.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
 const scratch = () => privateTempRoot("rhd-");
@@ -175,6 +180,173 @@ test("the supervised LAN pause reasons reach the host-settings read without beco
       await host.service.release(0);
     }
   }
+});
+
+test("remote access settings that cannot be read count as on until the owner turns them off", async (t) => {
+  const root = await scratch();
+  const dataDir = join(root, "unified");
+  const leases = join(root, "run");
+  const env = {
+    HOME: root,
+    USERPROFILE: root,
+    XDG_STATE_HOME: join(root, "state"),
+    PDPP_DATA_DIR: dataDir,
+    PDPP_MANAGED_DESKTOP_HOST: "1",
+    PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
+  };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(async () => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  await Promise.all([mkdir(dataDir), mkdir(leases)]);
+  await writeFile(join(leases, "reference-implementation.json"), JSON.stringify({
+    label: "reference-implementation", pid: process.ppid, owner_pid: process.pid, owner_started_at_ticks: 123, port: 12345,
+  }));
+  const configPath = join(dataDir, "remote-access.json");
+  const host = await startDesktopReachability({
+    dataDir, bindHost: "127.0.0.1", owner: "unreadable-fixture", passwordConfigured: false,
+  });
+  assert.ok(host?.service);
+  try {
+    for (const damaged of ["", '{"posture":"public_u', '{"posture":"public_url"}']) {
+      await writeFile(configPath, damaged);
+      const settings = projectHostSettings(await host.hostSettings!.read());
+      assert.equal(settings.unreadable, true);
+      assert.notEqual(settings.mode, "off");
+      const off = projectHostSettings(await host.hostSettings!.apply({ expectedRevision: settings.revision, mode: "off", port: null }));
+      assert.equal(off.mode, "off");
+      assert.equal(Object.hasOwn(off, "unreadable"), false);
+      assert.notEqual(off.revision, settings.revision);
+      assert.equal((JSON.parse(await readFile(configPath, "utf8")) as { posture: string }).posture, "off");
+      const kept = (await readdir(dataDir)).filter((name) => name.startsWith("remote-access.json.unreadable-"));
+      assert.equal(kept.length, 1);
+      assert.equal(await readFile(join(dataDir, kept[0]!), "utf8"), damaged, "Turn off keeps the file it replaces");
+      await rm(join(dataDir, kept[0]!));
+    }
+  } finally {
+    await host.service.release(0);
+  }
+});
+
+test("settings that cannot be read at a start close the route and keep the owner's way, until Turn off forgets it", async (t) => {
+  const root = await scratch();
+  const dataDir = join(root, "unified");
+  const leases = join(root, "run");
+  const env = {
+    HOME: root,
+    USERPROFILE: root,
+    XDG_STATE_HOME: join(root, "state"),
+    PDPP_DATA_DIR: dataDir,
+    PDPP_MANAGED_DESKTOP_HOST: "1",
+    PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
+    HOSTNAME: "127.0.0.1",
+    PORT: "",
+  };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(async () => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  const console = createServer((request, response) => {
+    const headers = new Headers();
+    for (const [key, value] of Object.entries(request.headers)) if (typeof value === "string") headers.set(key, value);
+    const answer = respondToConsoleProof(new Request("http://127.0.0.1", { headers }));
+    response.writeHead(answer.status, Object.fromEntries(answer.headers)).end();
+  }).listen(0, "127.0.0.1");
+  await once(console, "listening");
+  t.after(() => console[Symbol.asyncDispose]());
+  const address = console.address();
+  assert.ok(address && typeof address === "object");
+  process.env.PORT = String(address.port);
+  await Promise.all([mkdir(join(dataDir, "reachability"), { recursive: true, mode: 0o700 }), mkdir(leases)]);
+  for (const label of ["console", "reference-implementation"]) {
+    await writeFile(join(leases, `${label}.json`), JSON.stringify({
+      label, pid: process.ppid, owner_pid: process.pid, owner_started_at_ticks: 123, port: address.port,
+    }));
+  }
+  await writeFile(ownerPasswordOwnerSetMarkerPath(dataDir), "{}");
+  const configPath = join(dataDir, "remote-access.json");
+  const wayPath = join(dataDir, "reachability", CHOSEN_WAY_FILE);
+  const way = { address: "https://first.example", need: "internet", way: "fixture-way:session" };
+  // An install that has a saved way has started before, so it has recorded where remote access keeps its files.
+  await settleDesktopGozarHome(dataDir);
+  await writeFile(wayPath, JSON.stringify(way));
+
+  // One start of the desktop's own host, gate and settings. Only the relay library is a stand-in; it remembers,
+  // as the library does, whether the route was left on.
+  let leftOn = true;
+  const start = async () => {
+    const host = await startDesktopReachability({ dataDir, bindHost: "127.0.0.1", owner: "held-fixture", passwordConfigured: true });
+    assert.ok(host?.service);
+    const scripted = scriptedRouteLibrary({ settle: async () => snapshotOf(leftOn ? { exposure: "unknown", intent: "on" } : {}) });
+    Reflect.set(host.service, "library", scripted.library);
+    await host.service.boot();
+    leftOn = host.service.snapshot()?.intent === "on";
+    return { host, routes: scripted.routes, service: host.service };
+  };
+
+  // (a) The file cannot be read at one start.
+  await writeFile(configPath, '{"posture":"of');
+  const failed = await start();
+  assert.equal(failed.routes.length, 0, "no route opens");
+  assert.equal(failed.service.exposure(), "none");
+  const status = failed.service.stayOn();
+  if (status.state !== "off-since") {
+    const [settings, savedWay, refusal] = await Promise.all([
+      failed.host.hostSettings!.read(),
+      readFile(wayPath, "utf8").catch(String),
+      failed.service.start(way).then(() => "none, it opened", (error) => (error as { code?: string }).code ?? String(error)),
+    ]);
+    assert.fail(`the settings do not read as "off since": ${JSON.stringify({ refusal, savedWay, settings, snapshot: failed.service.snapshot(), status })}`);
+  }
+  assert.equal(status.cause, "host_settings_unreadable");
+  assert.deepEqual(JSON.parse(await readFile(wayPath, "utf8")), { ...way, held: true }, "the owner's way and address are kept");
+  await assert.rejects(failed.service.start(way), { code: "host_settings_unreadable" }, "no route can be opened while they count as on");
+  await failed.service.release(0);
+
+  // The next start reads it: the same way and address are back.
+  await writeFile(configPath, JSON.stringify(offRemoteAccessConfig()));
+  const good = await start();
+  assert.equal(good.routes.length, 1);
+  assert.equal(good.routes[0]!.request.way, way.way);
+  assert.deepEqual(JSON.parse(await readFile(wayPath, "utf8")), way);
+  await good.service.release(0);
+
+  // (b) Unreadable again, and the owner presses Turn off on the notice.
+  await writeFile(configPath, '{"posture":"of');
+  const again = await start();
+  type Answer = { json(value: unknown): void; setHeader(): void; status(code: number): Answer };
+  const handlers = new Map<string, (request: unknown, response: Answer) => Promise<void>>();
+  const register = (method: string) => (path: string, ...rest: unknown[]) => void handlers.set(`${method} ${path}`, rest.at(-1) as never);
+  const allow = () => undefined;
+  mountOwnerReachability({ get: register("GET"), post: register("POST") } as never, {
+    hostSettings: again.host.hostSettings!, hostSettingsDisconnect: true, service: again.service,
+    requireAdmin: allow, requireAdminBearer: allow, requireOwner: allow, requireToken: allow,
+  });
+  const settings = await again.host.hostSettings!.read();
+  assert.equal(settings.unreadable, true);
+  let code = 200;
+  let sent: unknown;
+  const response: Answer = { json: (value) => void (sent = value), setHeader() {}, status: (value) => ((code = value), response) };
+  await handlers.get("POST /v1/owner/reachability/host-settings")!(
+    { body: { acknowledgeDisconnect: true, expectedRevision: settings.revision, mode: "off", port: null } }, response);
+  assert.equal(code, 200, JSON.stringify(sent));
+  assert.equal((sent as { data: { mode: string } }).data.mode, "off");
+  await again.service.release(0);
+  leftOn = false;
+  const after = await start();
+  assert.equal(after.routes.length, 0, "Turn off holds over a restart");
+  assert.equal(after.service.stayOn().state, "off");
+  await after.service.release(0);
 });
 
 test("an unrelated Connect address has no paused LAN reason", async () => {

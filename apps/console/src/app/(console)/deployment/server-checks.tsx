@@ -5,10 +5,10 @@
 
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { Section } from "@pdpp/operator-ui/components/primitives";
-import { CHECKING_DATACONNECT, checksHeadline, observedServerAddress, plainServerChecks, type PlainCheck } from "./plain-checks.ts";
+import { CHECKING_DATACONNECT, checksHeadline, checkWord, observedServerAddress, plainServerChecks, type PlainCheck } from "./plain-checks.ts";
 import { Row, RowGroup } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import {
   embeddingCacheRow,
   ownerPasswordRow,
@@ -28,31 +28,37 @@ type PlainServerChecksProps = {
   desktop?: boolean;
   practice?: { address: string | null; probe: RefreshTokenProbe };
   remoteAccessCheck?: RemoteAccessCheckStatus;
+  /** What stands between the headline and the checks. */
+  underHeadline?: ReactNode;
 };
 
 export function ServerChecks({ technical = false, ...plain }: PlainServerChecksProps & { technical?: boolean }) {
   if (technical) return <TechnicalServerChecks inputs={plain.inputs} />;
   return <PlainServerChecks {...plain} />;
 }
-function PlainServerChecks({ inputs, practice, desktop = false, remoteAccessCheck }: PlainServerChecksProps) {
+function PlainServerChecks({ inputs, practice, desktop = false, remoteAccessCheck, underHeadline }: PlainServerChecksProps) {
   const { language } = usePersonDate();
   const address = useBrowserOrigin();
   const probe = useRefreshTokenProbe(Boolean(practice));
-  return <ServerChecksView remoteAccessCheck={remoteAccessCheck} rows={plainServerChecks(inputs, practice ? practice.address : address, practice ? practice.probe : probe, desktop, language)} />;
+  return <ServerChecksView remoteAccessCheck={remoteAccessCheck} underHeadline={underHeadline} rows={plainServerChecks(inputs, practice ? practice.address : address, practice ? practice.probe : probe, desktop, language)} />;
 }
-export function ServerChecksView({ rows, remoteAccessCheck }: { rows: PlainCheck[]; remoteAccessCheck?: RemoteAccessCheckStatus }) {
+export function ServerChecksView({ rows, remoteAccessCheck, underHeadline }: { rows: PlainCheck[]; remoteAccessCheck?: RemoteAccessCheckStatus; underHeadline?: ReactNode }) {
   const { language } = usePersonDate();
   const [restart, setRestart] = useState(false);
   const headline = checksHeadline(rows, language, { otherCheckStatus: remoteAccessCheck });
   const checking = headline === CHECKING_DATACONNECT;
   const waitingForPageChecks = checking && remoteAccessCheck !== "checking";
+  // What failed, then what could not run, then the rest: the headline counts them, so the list shows them first.
+  const rank = (row: PlainCheck) => row.couldNotRun ? 1 : row.status === "error" || row.status === "warn" ? 0 : 2;
+  const ordered = [...rows].sort((a, b) => rank(a) - rank(b));
   return (
     <>
       <p className="rr-g-verdict" role="status">
         {waitingForPageChecks ? <BoundedLoading inline>{headline}</BoundedLoading> : headline}
       </p>
+      {underHeadline}
       <RowGroup label="Checks">
-        {rows.map((row) => {
+        {ordered.map((row) => {
           if (row.status === "unknown") {
             return <Row key={row.id ?? row.name} label="check" name={row.name} second={
               checking ? undefined : <BoundedLoading inline><span role="status">{row.sentence}</span></BoundedLoading>
@@ -60,18 +66,19 @@ export function ServerChecksView({ rows, remoteAccessCheck }: { rows: PlainCheck
           }
           const needsYou = row.status === "error" || row.status === "warn";
           const second = needsYou ? <StateMark tone="attention">{row.sentence}</StateMark> : row.sentence;
+          const word = checkWord(row);
           // GRAMMAR.md 3: a check's fix is the row itself (a link to where it is done, or the
           // instruction it opens), never a button on a line of its own.
-          if (row.action && row.href) return <Row href={row.href} key={row.id ?? row.name} label="check" name={row.name} second={second} />;
+          if (row.action && row.href) return <Row href={row.href} key={row.id ?? row.name} label="check" name={row.name} second={second} time={word} />;
           if (row.action === "Restart DataConnect.") {
             return (
-              <Row expanded={restart} key={row.id ?? row.name} label="check" name={row.name} onClick={() => setRestart(!restart)} second={second}>
+              <Row expanded={restart} key={row.id ?? row.name} label="check" name={row.name} onClick={() => setRestart(!restart)} second={second} time={word}>
                 {restart ? <p role="status">On the computer that runs DataConnect, quit and reopen the app. If it runs as a service, restart that service.</p> : null}
               </Row>
             );
           }
           return (
-            <Row key={row.id ?? row.name} label="check" name={row.name} second={second}>
+            <Row key={row.id ?? row.name} label="check" name={row.name} second={second} time={word}>
               {row.action ? <p className="rr-g-second">{row.action}</p> : null}
             </Row>
           );

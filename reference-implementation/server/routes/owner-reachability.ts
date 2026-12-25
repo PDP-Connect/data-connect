@@ -49,6 +49,7 @@ const safeCodes = new Set([
   "step_changed",
   "busy",
   "host_policy_denied",
+  "host_settings_unreadable",
   "artifact_integrity_failed",
   "verification_failed",
   "requirements_unsatisfied",
@@ -201,6 +202,9 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
     const settings = validateHostSettingsInput({ expectedRevision: input.expectedRevision, mode: input.mode, port: input.port });
     const before = await bridge.read();
     if (before.revision !== settings.expectedRevision) throw new ReachabilityError("configuration_stale");
+    // Settings that could not be read held the owner's way back for the next start. Turn off means that way too, and
+    // first: saving the settings can restart this server, and a way still saved then would open again.
+    if (before.unreadable && settings.mode === "off") await ctx.service?.stop();
     const applied = await bridge.apply(settings);
     // The route served the listener being replaced: it is turned off with the settings.
     if (ctx.service && ctx.service.snapshot()?.intent === "on") await ctx.service.stop();
