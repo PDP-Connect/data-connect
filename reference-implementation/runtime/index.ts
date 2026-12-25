@@ -1712,6 +1712,9 @@ function buildStartScope(
   const manifestByStream = new Map<string, ManifestStream>(
     (manifest?.streams || []).map((stream) => [stream.name, stream])
   );
+  const ownerSince = isNullish(declaredCollectionScopeSince)
+    ? null
+    : parseOwnerWindowSince(declaredCollectionScopeSince);
 
   if (!isNullish(providedScope)) {
     const scope = providedScope;
@@ -1719,9 +1722,18 @@ function buildStartScope(
       throw new Error("START.scope must include a non-empty streams array");
     }
     return {
-      streams: scope.streams.map((streamScope: StreamScope) =>
-        validateStartScopeStream(streamScope, manifestByStream.get(streamScope.name))
-      ),
+      streams: scope.streams.map((streamScope: StreamScope) => {
+        const manifestStream = manifestByStream.get(streamScope.name);
+        // Choosing what to sync does not lift the owner's start date. A caller's own time range stands.
+        const timeRange =
+          ownerSince && manifestStream && isNullish(streamScope.time_range)
+            ? ownerWindowTimeRange(manifestStream, ownerSince)
+            : null;
+        return validateStartScopeStream(
+          timeRange ? { ...streamScope, time_range: timeRange } : streamScope,
+          manifestStream
+        );
+      }),
     };
   }
 
@@ -1729,11 +1741,10 @@ function buildStartScope(
   // `collection_scope.since` (owner-set via
   // `PUT /v1/owner/connections/:id/collection-scope`) as the default
   // `time_range.since` for streams the MANIFEST itself declares as temporal
-  // (a non-empty `consent_time_field`). This is the only place a hosted (non
-  // local-device) run's scope reaches the connector: `runNow` never builds an
-  // explicit `providedScope` for an ordinary sync, so without this the owner's
-  // declared boundary would be persisted but never delivered. Gating by
-  // `consent_time_field` matters: a stream with no such field has no
+  // (a non-empty `consent_time_field`). This function is the only place a
+  // hosted (non local-device) run's scope reaches the connector, so without
+  // this the owner's declared boundary would be persisted but never delivered.
+  // Gating by `consent_time_field` matters: a stream with no such field has no
   // manifest-declared notion of "when" a row happened, so attaching a
   // `time_range` to it would assert a temporal scope the stream can neither
   // define nor enforce (and the emission gate, `passesTimeRange`, only ever
@@ -1748,9 +1759,6 @@ function buildStartScope(
   // mean. A stored value that is not RFC 3339 at all (accepted by an older
   // route) gets no bound rather than failing the owner's run: that collects
   // more than the window, never less.
-  const ownerSince = isNullish(declaredCollectionScopeSince)
-    ? null
-    : parseOwnerWindowSince(declaredCollectionScopeSince);
   const streams = (manifest?.streams || [])
     .filter((stream) => !streamUnsupportedInDefaultScope(stream))
     .map((stream) => {
