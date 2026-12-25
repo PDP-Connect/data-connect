@@ -245,7 +245,7 @@ function buildLiveOnlyQuickActions(basePath: string, segments: DashboardSegments
       title: "Failed activity",
     },
     {
-      description: "Syncs that did not finish.",
+      description: "Syncs that had a problem.",
       href: `${basePath}/${segments.runs}?only_problems=true`,
       id: "quick-failed-runs",
       keywords: ["sync", "syncs", "run", "failure", "failed", "connector"],
