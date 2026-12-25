@@ -690,6 +690,21 @@ test("a saved same-Wi-Fi setting that is no longer offered says so, and Turn off
   });
 });
 
+test("remote access settings that can't be read say so, and Turn off replaces them", async () => {
+  let saved: Record<string, unknown> = { revision: "r1", mode: "route", unreadable: true, password: { known: true, value: true }, port: { known: true, value: null }, target: { known: true, value: "x" } };
+  const answer = (call: { body?: unknown }) => {
+    if (!call.body) return ok({ known: true, value: saved });
+    saved = { ...saved, mode: "off", unreadable: undefined };
+    return ok(saved);
+  };
+  await withScreen({ "/state": stateOf(null), "/host-settings": answer }, async ({ calls, press, text }) => {
+    assert.match(text(), /DataConnect couldn’t read its remote access settings/u);
+    await press("Turn off");
+    assert.deepEqual(calls.find((call) => call.url === "/host-settings" && call.body)?.body, { expectedRevision: "r1", mode: "off", port: null, acknowledgeDisconnect: true });
+    assert.doesNotMatch(text(), /couldn’t read its remote access settings/u);
+  });
+});
+
 test("the technical page saves a port after asking, and shows the remote access folder", async () => {
   const host = { known: true, value: { revision: "r1", mode: "lan", password: { known: true, value: true }, port: { known: true, value: 7662 }, target: { known: true, value: "10.0.0.2:7662" } } };
   await withScreen(

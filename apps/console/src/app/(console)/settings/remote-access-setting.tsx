@@ -48,6 +48,8 @@ import {
   COPY_DETAILS,
   CHOOSE_A_WAY,
   NO_WAYS,
+  SETTINGS_UNREADABLE,
+  SETTINGS_UNREADABLE_LABEL,
   pollDelay,
   STILL_GETTING_READY,
   remoteAccessView,
@@ -415,8 +417,8 @@ export function RemoteAccessSetting({
     if (isOpenThroughRoute(window.location.origin, url)) setConfirmStop(true);
     else void turnOff();
   };
-  async function turnOffPausedLan() {
-    if (!host.known || !host.value.lanPaused) return;
+  async function turnOffSavedSetting() {
+    if (!host.known) return;
     const settings = host.value;
     await change(async () => {
       const updated = await send<HostSettings>("/host-settings", {
@@ -472,6 +474,7 @@ export function RemoteAccessSetting({
   const desktopControlsAbsent = !host.known && host.reason === "host-supervisor-unavailable";
   const hostReasonShown = !host.known && host.reason !== "loading" && !desktopControlsAbsent;
   const lanPaused = host.known && Boolean(host.value.lanPaused);
+  const settingsUnreadable = host.known && host.value.unreadable === true;
   const lanPauseReason = readSameWifiPauseReason(host.known ? host.value.lanPaused : undefined);
   const waiting = busy || noAnswer;
   const step = answer?.route?.step ?? null;
@@ -557,11 +560,18 @@ export function RemoteAccessSetting({
       case "off":
         return (
           <section aria-label={stayOn?.state === "checking" ? "Remote access" : "Turn on remote access"} className="grid gap-4">
-            {lanPaused ? (
+            {lanPaused || settingsUnreadable ? (
               <div className="rr-g-stack">
-                <SameWifiPausedNotice reason={lanPauseReason} />
+                {settingsUnreadable ? (
+                  <div className="rr-g-stack" role="status">
+                    <p className="rr-g-text-body font-medium">{SETTINGS_UNREADABLE_LABEL}</p>
+                    <p className="rr-g-text-body text-muted-foreground">{SETTINGS_UNREADABLE}</p>
+                  </div>
+                ) : (
+                  <SameWifiPausedNotice reason={lanPauseReason} />
+                )}
                 <div className="rr-g-buttons">
-                  <Button disabled={busy} onClick={() => void turnOffPausedLan()} tone="outlined" type="button">
+                  <Button disabled={busy} onClick={() => void turnOffSavedSetting()} tone="outlined" type="button">
                     {TURN_OFF}
                   </Button>
                 </div>

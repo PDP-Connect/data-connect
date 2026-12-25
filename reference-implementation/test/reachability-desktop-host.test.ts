@@ -177,6 +177,53 @@ test("the supervised LAN pause reasons reach the host-settings read without beco
   }
 });
 
+test("remote access settings that cannot be read count as on until the owner turns them off", async (t) => {
+  const root = await scratch();
+  const dataDir = join(root, "unified");
+  const leases = join(root, "run");
+  const env = {
+    HOME: root,
+    USERPROFILE: root,
+    XDG_STATE_HOME: join(root, "state"),
+    PDPP_DATA_DIR: dataDir,
+    PDPP_MANAGED_DESKTOP_HOST: "1",
+    PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: randomBytes(32).toString("hex"),
+  };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(async () => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  await Promise.all([mkdir(dataDir), mkdir(leases)]);
+  await writeFile(join(leases, "reference-implementation.json"), JSON.stringify({
+    label: "reference-implementation", pid: process.ppid, owner_pid: process.pid, owner_started_at_ticks: 123, port: 12345,
+  }));
+  const configPath = join(dataDir, "remote-access.json");
+  const host = await startDesktopReachability({
+    dataDir, bindHost: "127.0.0.1", owner: "unreadable-fixture", passwordConfigured: false,
+  });
+  assert.ok(host?.service);
+  try {
+    for (const damaged of ["", '{"posture":"public_u', '{"posture":"public_url"}']) {
+      await writeFile(configPath, damaged);
+      const settings = projectHostSettings(await host.hostSettings!.read());
+      assert.equal(settings.unreadable, true);
+      assert.notEqual(settings.mode, "off");
+      const off = projectHostSettings(await host.hostSettings!.apply({ expectedRevision: settings.revision, mode: "off", port: null }));
+      assert.equal(off.mode, "off");
+      assert.equal(Object.hasOwn(off, "unreadable"), false);
+      assert.notEqual(off.revision, settings.revision);
+      assert.equal((JSON.parse(await readFile(configPath, "utf8")) as { posture: string }).posture, "off");
+    }
+  } finally {
+    await host.service.release(0);
+  }
+});
+
 test("an unrelated Connect address has no paused LAN reason", async () => {
   for (const invalid of [undefined, "1", "0", "private", "no_network "]) {
     assert.equal(parseDesktopLanPauseReason(invalid), undefined);
