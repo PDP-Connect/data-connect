@@ -26,9 +26,9 @@ import { Button, buttonClass } from "../../components/button.tsx";
 import type { EndingDisposition } from "../../lib/ref-client.ts";
 import { EndingChoice, type EndingLines } from "../ending-choice.tsx";
 import { practiceEnding, practiceEndingReview } from "../practice-ending.ts";
-import { CURRENT_ACCESS_STAYS, ReviewAppRemoval } from "../remove-access-confirmation.tsx";
+import { CURRENT_ACCESS_STAYS, InlineQuestion, ReviewAppRemoval } from "../remove-access-confirmation.tsx";
 import { endAppAccessAction, reviewAppEndingAction } from "../remove-app-action.ts";
-import { statedEndingTerms, type StatedLimit, statedLimits } from "../ending-disposition.ts";
+import { approvalMoments, statedEndingTerms, type StatedLimit, statedLimits } from "../ending-disposition.ts";
 import { type AppConnectionRow, type AppEnding, appEndingLine, unansweredServerEndingLines, unknownAppEndingLines } from "../app-presentation.ts";
 import { EarlierConnections } from "./earlier-connections.tsx";
 // The source rows' "…" menu is drawn by the sources stylesheet; a page opened directly (not from Data sources) must load it too.
@@ -117,6 +117,7 @@ export function AppPage({
   // Only one confirmation is open at a time. The answer belongs to the question it was given for, and to the
   // permissions the page showed when it was given: a second try sends those, never ones that arrived since.
   const [ending, setEnding] = useState<{ key: string; choice: EndingDisposition; shown: readonly string[] } | null>(null);
+  const menuId = (key: string) => `${endingId}-menu-${key}`;
   const confirmation = (
     key: string,
     title: string,
@@ -129,12 +130,12 @@ export function AppPage({
     lines?: EndingLines,
   ) => {
     const choice = ending?.key === key ? ending.choice : null;
-    const moments = [...new Set(limits.map(({ issuedAt }) => issuedAt))];
+    const moments = [...approvalMoments(limits).values()];
     // A question that ends several approvals names them all.
     const effect = [allowedDaysLine(moments, approvedAt, language), sentence].filter(Boolean).join(" ");
     return (
-    <div aria-label={title} className="rr-g-stack" role="alertdialog">
-      <p><strong>{title}</strong></p>
+    <InlineQuestion title={title} onCancel={() => { setEnding(null); cancel(); }} returnFocus={() => document.getElementById(menuId(key))}>
+      {(close) => <>
       {effect ? <p className="rr-g-second">{effect}</p> : null}
       <EndingChoice
         app={app.name}
@@ -153,11 +154,12 @@ export function AppPage({
         >
           {label}
         </Button>
-        <Button tone="outlined" onClick={() => { setEnding(null); cancel(); }}>
+        <Button tone="outlined" onClick={close}>
           Cancel
         </Button>
       </div>
-    </div>
+      </>}
+    </InlineQuestion>
     );
   };
   // A new permission arrived: nothing ended, and the person answers again for what the refreshed page shows.
@@ -392,8 +394,8 @@ export function AppPage({
               <Row
                 action={canRead ? (
                   <Menu.Root>
-                    <Menu.Trigger aria-label={`More actions for ${name}`} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
-                    <Menu.Portal><Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}><Menu.Popup className="rr-s-menu">
+                    <Menu.Trigger aria-label={`More actions for ${name}`} id={menuId(key)} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
+                    <Menu.Portal><Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}><Menu.Popup className="rr-s-menu" finalFocus={() => removal.question !== key}>
                       <Menu.Item className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>{removeLabel} to {name}</Menu.Item>
                     </Menu.Popup></Menu.Positioner></Menu.Portal>
                   </Menu.Root>
@@ -441,8 +443,8 @@ export function AppPage({
               <Row
                 action={
                   <Menu.Root>
-                    <Menu.Trigger aria-label={`More actions for ${name}`} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
-                    <Menu.Portal><Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}><Menu.Popup className="rr-s-menu">
+                    <Menu.Trigger aria-label={`More actions for ${name}`} id={menuId(key)} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
+                    <Menu.Portal><Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}><Menu.Popup className="rr-s-menu" finalFocus={() => removal.question !== key}>
                       <Menu.Item aria-label={`${removeLabel}: ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>{removeLabel}</Menu.Item>
                     </Menu.Popup></Menu.Positioner></Menu.Portal>
                   </Menu.Root>

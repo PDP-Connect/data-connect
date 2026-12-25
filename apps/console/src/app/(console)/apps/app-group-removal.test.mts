@@ -793,6 +793,52 @@ test("condition 2: the question about one source names every approval it ends", 
   beforeTheButton(await screen.findByRole("alertdialog"), ["Allowed Nov 1, 2026, Nov 12, 2026 and Dec 9, 2026."]);
 });
 
+test("condition 2: one approval of several sources is one approval, though the server writes each source at its own moment", async () => {
+  const covers = (kind: string, approvals: readonly (readonly [string, string])[]) => {
+    const row = grant(`cli_first-${kind}`);
+    return { ...row, source: { ...row.source, id: kind, connector_id: kind, connection_id: kind }, active_approvals: approvals.map(([id, issued_at]) => ({ id, issued_at })) };
+  };
+  const app = (gmail: readonly (readonly [string, string])[]) => {
+    const joined = groupGrantAccessByApp([
+      { ...registration("cli_first", "claude.ai"), sources: [
+        covers("gmail", gmail), covers("notes", [["package", "2026-12-20T12:00:01Z"]]), covers("github", [["package", "2026-12-20T12:00:02Z"]]),
+      ] },
+      registration("cli_second", "claude.ai"),
+    ]).find((one) => one.clientIds.length === 2);
+    assert.ok(joined);
+    return joined;
+  };
+  const ask = async (approvals: Parameters<typeof app>[0]) => {
+    render(React.createElement(AppPage, { app: app(approvals) }));
+    fireEvent.click(screen.getAllByRole("button", { name: /^More actions for .*Dec.20/ })[0]!);
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Remove access: / }));
+    return await screen.findByRole("alertdialog");
+  };
+  const one = await ask([["package", "2026-12-20T12:00:00Z"]]);
+  assert.doesNotMatch(one.textContent ?? "", /Allowed/, "the title already names its one day");
+  cleanup();
+
+  const two = await ask([["package", "2026-12-20T12:00:00Z"], ["older", "2026-11-12T12:00:00Z"]]);
+  beforeTheButton(two, ["Allowed Nov 12, 2026 and Dec 20, 2026."]);
+});
+
+test("the question about one source takes the focus, and Escape closes it and returns to its menu", async () => {
+  render(React.createElement(AppPage, { app: oneApp }));
+  const menu = screen.getByRole("button", { name: "More actions for Gmail" });
+  menu.focus();
+  fireEvent.click(menu);
+  fireEvent.click(await screen.findByRole("menuitem", { name: /^Remove access to Gmail/ }));
+  const question = await screen.findByRole("alertdialog");
+  await waitFor(() => assert.equal(screen.queryByRole("menu"), null));
+  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+  const title = within(question).getByText("Remove Claude’s access to Gmail?").closest("p")!;
+  assertFocused(title);
+  fireEvent.keyDown(title, { key: "Escape" });
+  await waitFor(() => assertFocused(screen.getByRole("button", { name: "More actions for Gmail" })));
+  assert.equal(screen.queryByRole("alertdialog"), null);
+  assert.deepEqual(calls, []);
+});
+
 test("the question about one source says what the app can still read only when it keeps other sources", async () => {
   for (const [kinds, whatStays] of [[["gmail", "github"], " It can still read and keep what its other access covers."], [["gmail"], ""]] as const) {
     const [app] = groupGrantAccessByApp([{ ...registration("cli_two", "claude.ai"), sources: kinds.map((kind) => {
@@ -855,7 +901,7 @@ test("condition 3: approvals with different time limits say which limit is whose
   cleanup();
 
   // The source alone does not tell these two apart, so the day does.
-  serverReview = () => [serverGrant("a", "gmail", { limit: THIRTY_DAYS }), serverGrant("b", "gmail", { issued_at: "2026-11-03T00:00:00Z" })];
+  serverReview = () => [serverGrant("a", "gmail", { issued_at: "2026-11-01T12:00:00Z", limit: THIRTY_DAYS }), serverGrant("b", "gmail", { issued_at: "2026-11-03T12:00:00Z" })];
   const sameSource = timeLines(await askToRemove(oneApp), "keep").map((line) => line.replaceAll("\u00a0", " "));
   assert.match(sameSource[0]!, /^Gmail · allowed Nov 1, 2026: Claude promises to delete/);
   assert.match(sameSource[1]!, /^Gmail · allowed Nov 3, 2026: Claude states no limit/);

@@ -18,15 +18,27 @@ type SourceApprovals = Pick<AppAccessSource, "active_approvals" | "first_issued_
 /** What one approval says about how long the app keeps the data of one source. Null: it states no limit. */
 export interface StatedLimit {
   source: string;
+  /** The approval it belongs to. One approval of several sources is written source by source, each at its own moment. */
+  approvalId: string;
   issuedAt: string;
   limit: Parameters<typeof approvalRetention>[1];
 }
 
 export function statedLimits(source: string, row: SourceApprovals): StatedLimit[] {
   const approvals: NonNullable<SourceApprovals["active_approvals"]> = row.active_approvals?.length
-    ? row.active_approvals : [{ id: "", issued_at: row.first_issued_at }];
-  return approvals.flatMap(({ issued_at, retention_limits }) =>
-    (retention_limits ?? [null]).map((limit) => ({ source, issuedAt: issued_at, limit })));
+    ? row.active_approvals : [{ id: row.first_issued_at, issued_at: row.first_issued_at }];
+  return approvals.flatMap(({ id, issued_at, retention_limits }) =>
+    (retention_limits ?? [null]).map((limit) => ({ source, approvalId: id, issuedAt: issued_at, limit })));
+}
+
+/** When each approval behind these limits was given: its earliest moment, by approval id. */
+export function approvalMoments(limits: readonly StatedLimit[]): Map<string, string> {
+  const moments = new Map<string, string>();
+  for (const { approvalId, issuedAt } of limits) {
+    const known = moments.get(approvalId);
+    if (known === undefined || Date.parse(issuedAt) < Date.parse(known)) moments.set(approvalId, issuedAt);
+  }
+  return moments;
 }
 
 /** What this app said about how long it keeps data, for the access in these sources that is still active. */
@@ -74,8 +86,9 @@ function joinSentences(named: readonly NamedTerms[], answer: EndingDisposition):
 /** The terms of the access one question ends. `allowed` says when an approval was given: "allowed Nov 1". */
 export function statedEndingTerms(app: string, limits: readonly StatedLimit[], allowed: (issuedAt: string) => string): EndingTerms {
   if (!limits.length) return approvalEndingTerms(app, []);
-  return joinEndingTerms(limits.map(({ source, issuedAt, limit }) => ({
-    names: [source, `${source} · ${allowed(issuedAt)}`],
+  const moments = approvalMoments(limits);
+  return joinEndingTerms(limits.map(({ source, approvalId, issuedAt, limit }) => ({
+    names: [source, `${source} · ${allowed(moments.get(approvalId) ?? issuedAt)}`],
     terms: approvalEndingTerms(app, [approvalRetention(app, limit)], limit ?? null),
   })));
 }

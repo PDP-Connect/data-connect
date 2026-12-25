@@ -395,6 +395,40 @@ test("when one app could not be removed, the question stays, reads the list agai
   assert.equal(view.queryByRole("alertdialog"), null);
 });
 
+test("an app that was removed here and approved again is listed as reading, also after another app is removed", async () => {
+  const { apps } = buildAppPractice("one");
+  const app = (name: string, grantId: string, since: string) => ({
+    ...apps[0]!, since, lastRead: null, hrefId: name, name: `${name} app`, place: `${name.toLowerCase()}.example`,
+    presentationIdentity: `fixture.${name}`, clientIds: [name],
+    sourceAccess: apps[0]!.sourceAccess.map((source) => ({ ...source, in_force: true, active_grant_ids: [grantId] })),
+  });
+  const now = Date.parse("2026-12-06T18:00:00Z");
+  const list = (first: ReturnType<typeof app>) => {
+    const listed = [first, app("Second", "second", "2026-10-01"), app("Third", "third", "2026-10-01")];
+    review = reviewOf(listed);
+    return React.createElement(AppsGroups, { now, apps: listed });
+  };
+  const remove = async (name: string) => {
+    if (!view.queryAllByRole("checkbox").length) fireEvent.click(view.getByRole("button", { name: "Remove access for several apps" }));
+    fireEvent.click(view.getByRole("checkbox", { name: `Remove access for ${name} app` }));
+    const question = await openQuestion(view, 1);
+    pick(question, "keep");
+    await React.act(async () => fireEvent.click(submitOf(question)));
+    assert.equal(view.queryByRole("alertdialog"), null);
+  };
+  const reads = (name: string) => view.queryAllByRole("link", { name: new RegExp(`^${name} app`) }).length > 0;
+  const old = app("First", "old", "2026-10-01");
+  const view = render(list(old));
+  await remove("First");
+  view.rerender(list(old));
+  assert.equal(view.queryByRole("checkbox", { name: "Remove access for First app" }), null, "a page that is not refreshed yet does not bring the ended access back");
+  view.rerender(list(app("First", "new", "2026-12-06")));
+  assert.ok(reads("First"), "approved again");
+  if (view.queryAllByRole("button", { name: NOT_READ_LATELY_RE }).length && !view.queryAllByRole("checkbox").length) fireEvent.click(view.getByRole("button", { name: NOT_READ_LATELY_RE }));
+  await remove("Second");
+  assert.ok(reads("First"), "still listed after another app was removed");
+});
+
 test("when the second of three apps fails, the first shows as ended and only the other two are asked about again", async () => {
   const { apps } = buildAppPractice("one");
   const three = ["First", "Second", "Third"].map((name) => ({
@@ -423,6 +457,8 @@ test("when the second of three apps fails, the first shows as ended and only the
   assert.deepEqual(calls.map(({ client_id }) => client_id), ["First", "Second"], "nothing is sent after the one that failed");
   assert.equal(view.getByRole("alert").textContent, "Access could not be removed completely. Check the list again.");
   const listOf = (name: string) => within(within(question).getByRole("region", { name: `${name} app · ${name.toLowerCase()}.example` }));
+  assert.ok(within(question).getByText("Remove access for 2 apps?"), "the title counts the apps that still have access");
+  assert.equal(submitOf(question).textContent, "Remove access for 2 apps");
   assert.ok(listOf("First").getByText("Access that already ended"));
   assert.ok(listOf("First").getByText(/Removed · You let it keep the data/));
   assert.equal(listOf("First").queryByText("Access that ends now"), null);

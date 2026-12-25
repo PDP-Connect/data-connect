@@ -69,6 +69,8 @@ function ConnectAppEmptyState() {
 
 const appLabel = (app: AppAccess) => `${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`;
 
+const activeGrants = (app: AppAccess) => app.sourceAccess.flatMap((source) => source.active_grant_ids);
+
 /** Made-up apps have no server to list their access, so the practice page lists what it shows. */
 const practiceReview = (apps: readonly AppAccess[]) => async (clientId: string) => {
   const app = apps.find(({ clientIds }) => clientIds.includes(clientId));
@@ -108,8 +110,13 @@ export function AppsGroups({
   const removing = useRef(false);
   const removeButton = useRef<HTMLButtonElement>(null);
   const { language: dateLanguage, zone } = usePersonDate();
-  const [removed, setRemoved] = useState<string[]>([]);
-  const reading = apps.filter((app) => app.state === "reading" && !removed.includes(app.hrefId));
+  // What was removed here, by app, with the permissions that ended: an app approved again since then reads again.
+  const [removed, setRemoved] = useState<ReadonlyMap<string, readonly string[]>>(new Map());
+  const removedHere = (app: AppAccess) => {
+    const ended = removed.get(app.hrefId);
+    return ended !== undefined && activeGrants(app).every((id) => ended.includes(id));
+  };
+  const reading = apps.filter((app) => app.state === "reading" && !removedHere(app));
   const unused = showUnused ? unusedApps(reading, now) : [];
   const view = presentAppRegistrations(reading);
   const displayById = new Map(view.map((entry) => [entry.hrefId, entry]));
@@ -126,7 +133,8 @@ export function AppsGroups({
   const matches = (app: AppAccess, filter: string) => `${app.name} ${app.place}`.toLowerCase().includes(filter.trim().toLowerCase());
   const visibleUnused = sortedUnused.filter((app) => matches(app, query));
   const chosen = visibleUnused.filter((app) => selected.includes(app.hrefId)).sort((a,b) => (a.since || "").localeCompare(b.since || ""));
-  const removeChosen = `Remove access for ${countWords(chosen.length, { one: "app", other: "apps" }, language)}`;
+  const removeLabel = (count: number) => `Remove access for ${countWords(count, { one: "app", other: "apps" }, language)}`;
+  const removeChosen = removeLabel(chosen.length);
   /** The chosen apps that still read through another registration, one that is not chosen. */
   const keepingAccess = (ending: readonly AppAccess[]) => new Set(ending
     .filter(({ presentationIdentity }) => presentationIdentity && reading.some((other) => other.presentationIdentity === presentationIdentity && !ending.includes(other)))
@@ -154,7 +162,7 @@ export function AppsGroups({
   }
   const activeIdentities = new Set(reading.flatMap((app) => app.presentationIdentity ? [app.presentationIdentity] : []));
   const stoppedCandidates = apps.filter((app) =>
-    (app.state === "stopped" || removed.includes(app.hrefId)) &&
+    (app.state === "stopped" || removedHere(app)) &&
     (!app.presentationIdentity || !activeIdentities.has(app.presentationIdentity))
   );
   const stoppedView = presentAppRegistrations(stoppedCandidates);
@@ -215,6 +223,7 @@ export function AppsGroups({
                       id="remove-unused"
                       sentence={`${asked.label}?`}
                       submitLabel={asked.label}
+                      countedLabel={removeLabel}
                       review={asked.review}
                       end={end}
                       sourceName={(grant, clientId) => endingSourceName(asked.apps.find((app) => app.clientIds.includes(clientId)), grant)}
@@ -224,7 +233,7 @@ export function AppsGroups({
                       })}
                       onCancel={closeQuestion}
                       onComplete={() => {
-                        setRemoved((previous) => [...previous, ...asked.apps.map((app) => app.hrefId)]);
+                        setRemoved((previous) => new Map([...previous, ...asked.apps.map((app) => [app.hrefId, activeGrants(app)] as const)]));
                         setAsked(null);
                         if (!demo) router.refresh();
                       }}

@@ -6,7 +6,7 @@
 import { Caption } from "@pdpp/brand-react";
 import { approvalEachApp, approvalEndingTerms, approvalRetention } from "@pdpp/display";
 import { PendingButton } from "../components/pending-button.tsx";
-import { Fragment, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "../components/button.tsx";
 import { NEW_ACCESS_ARRIVED } from "./app-action-words.ts";
 import type { AccessEndingGrant, EndAccessInput, EndAccessResult, EndingDisposition } from "../lib/ref-client.ts";
@@ -179,6 +179,24 @@ export function TechnicalRemovePackage({ action, app, retention, packageId, chil
   </form>;
 }
 
+const NEVER_SUBMITTING = { current: false };
+
+/** A question that opens in its row: its title takes the focus, and Escape or Cancel gives it back. */
+export function InlineQuestion({ title, onCancel, returnFocus, children }: {
+  title: string;
+  onCancel: () => void;
+  returnFocus: ReturnFocus;
+  children: (close: () => void) => ReactNode;
+}) {
+  const { sentenceRef, cancel, onKeyDown } = useInlineRemovalFocus(onCancel, NEVER_SUBMITTING, returnFocus);
+  return (
+    <div aria-label={title} className="rr-g-stack" onKeyDown={onKeyDown} role="alertdialog">
+      <p ref={sentenceRef} tabIndex={-1}><strong>{title}</strong></p>
+      {children(cancel)}
+    </div>
+  );
+}
+
 type EndingReview = { clientId: string; grants: readonly AccessEndingGrant[] };
 type EndingSelections = ReadonlyMap<string, EndingDisposition>;
 /** One of the apps in a question about several. The label tells apps with the same name apart. */
@@ -188,7 +206,7 @@ export const CURRENT_ACCESS_STAYS: EndingLines = { reads: null, leftOutBy: "its 
 const REVIEW_FAILED = "The access list could not be read. Try again.";
 
 export function ReviewAppRemoval({
-  app, apps, id, sentence, submitLabel, clientIds, review, end, deleteKept, answerEnded, removesWithoutAccess, sourceName, date, lines: givenLines, onCancel, onComplete, returnFocus,
+  app, apps, id, sentence: givenSentence, submitLabel: givenLabel, countedLabel, clientIds, review, end, deleteKept, answerEnded, removesWithoutAccess, sourceName, date, lines: givenLines, onCancel, onComplete, returnFocus,
 }: {
   app: string;
   /** Several apps in one question: each has its own lists, under its own name. */
@@ -196,6 +214,8 @@ export function ReviewAppRemoval({
   id: string;
   sentence: string;
   submitLabel: string;
+  /** Several apps in one question: the label for the number that still has access, which is less after some of them ended. */
+  countedLabel?: (apps: number) => string;
   clientIds: readonly string[];
   review: (clientId: string) => Promise<{ grants: readonly AccessEndingGrant[] }>;
   end: (input: EndAccessInput) => Promise<EndAccessResult>;
@@ -329,6 +349,10 @@ export function ReviewAppRemoval({
   const groups = (apps ?? [{ name: app, label: "", clientIds }])
     .map((entry) => ({ ...entry, grants: grants.filter(({ grant_id }) => entry.clientIds.includes(clientOf.get(grant_id) ?? "")) }))
     .filter((entry) => entry.grants.length > 0);
+  const stillReading = groups.filter((group) => group.grants.some(({ effect }) => effect === "end")).length;
+  const counted = countedLabel && stillReading > 0 ? countedLabel(stillReading) : null;
+  const sentence = counted ? `${counted}?` : givenSentence;
+  const submitLabel = counted ?? givenLabel;
   /** The terms of one permission, with the names that can say whose they are when others differ. */
   const named = (grant: AccessEndingGrant): NamedTerms => {
     const source = sourceOf(grant);

@@ -27,7 +27,7 @@ test("every record keeps its filtered subscription and package links on the tech
 });
 test("the app page asks before removing all registrations or one source", () => {
   const source = read("./app-page.tsx");
-  assert.match(source, /role="alertdialog"/); assert.doesNotMatch(source, /It keeps anything it already read/, "the person chooses that, so the page does not say it for them");
+  assert.match(source, /<InlineQuestion /); assert.doesNotMatch(source, /It keeps anything it already read/, "the person chooses that, so the page does not say it for them");
   assert.match(source, /removal.remove\(key, choice, shown, source.source\)/);
   assert.match(source, /source.name \|\| appSourceName\(source.source\)/);
 });
