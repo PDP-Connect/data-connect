@@ -44,7 +44,7 @@ import {
   approvalFootWords,
   approvalLimitLabels,
   approvalMoreLabels,
-  approvalAlsoChosen,
+  approvalChosenUnlisted,
   approvalNotInSelectAll,
   approvalOpenToChoose,
   approvalPickerAfter,
@@ -363,10 +363,11 @@ function SourceRow({ account, active, choices, formId, hidden, initiallyOpen, sc
   const count = approvalRowTypeCount(chosen, total, language);
   const countLabel = `${count.count} ${count.noun}${limited ? `, ${approvalSomeLimited}` : ""}`;
   const rowName = [source.name, shownAccount].filter(Boolean).join(", ");
-  // The closed row's own line leaves out the types no bulk choice reaches, so a ticked one is named beside it.
-  const alsoChosen = source.streams.some(stream => !stream.inventoryOnly)
+  // The closed row's own line leaves out the types no bulk choice reaches, so a ticked one is named beside it. Where a source holds
+  // no others, its line lists them all, and naming the ticked ones helps only while some are not.
+  const alsoChosen = chosen < total || source.streams.some(stream => !stream.inventoryOnly)
     ? source.streams.filter(stream => stream.inventoryOnly && selection[source.id]?.[stream.name]).map(stream => stream.label) : [];
-  const alsoChosenLine = alsoChosen.length ? `${approvalAlsoChosen} ${alsoChosen.join(", ")}` : "";
+  const alsoChosenLine = alsoChosen.length ? `${alsoChosen.length < chosen ? approvalChosenUnlisted.also : approvalChosenUnlisted.only} ${alsoChosen.join(", ")}` : "";
   // The types no bulk choice reaches stand last, each with its own tick.
   const types = [...source.streams].sort((a, b) => Number(Boolean(a.inventoryOnly)) - Number(Boolean(b.inventoryOnly)));
 
@@ -1088,10 +1089,12 @@ function TechnicalLine({ href, hydrated, model, parts, source }: {
           <Button tone="link" aria-controls="approval-technical" aria-expanded={open} onClick={toggle}>{approvalLabels.technical}</Button>
         ) : href ? <a href={href}>{approvalLabels.technical}</a> : null}
       </p>
+      {/* Always in the page and outside the part that is loading, so a screen reader hears its words change. */}
+      <span className="sr-only" role="status" data-approval-technical-status>{!open || !source ? "" : read === null ? "Loading technical details" : read === "failed" ? "Technical details could not load here" : ""}</span>
       <div aria-busy={open && Boolean(source) && read === null} hidden={!open} id="approval-technical">
         {!open ? null : !source ? <TechnicalRequest value={model} />
-          : read === "failed" ? <p role="status"><a href={href}>Open technical details</a></p>
-            : read ? <TechnicalRequest value={read.value} /> : <p className={styles.note} role="status">Loading…</p>}
+          : read === "failed" ? <p><a href={href}>Open technical details</a></p>
+            : read ? <TechnicalRequest value={read.value} /> : <p aria-hidden="true" className={styles.note}>Loading…</p>}
       </div>
     </div>
   );

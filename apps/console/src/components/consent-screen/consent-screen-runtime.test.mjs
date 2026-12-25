@@ -81,7 +81,7 @@ function pressAllow(view) {
 
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 /** A source row's box is named by its service and account, then how many types: find it by either. */
-const rowName = (label) => new RegExp(`(^${escapeRe(label)}(, .*)?|, ${escapeRe(label)}), (\\d+ of )?\\d+ types?(, some limited)?(\\. Also chosen: .*)?$`, "u");
+const rowName = (label) => new RegExp(`(^${escapeRe(label)}(, .*)?|, ${escapeRe(label)}), (\\d+ of )?\\d+ types?(, some limited)?(\\. (Also c|C)hosen: .*)?$`, "u");
 const sourceBox = (view, label) => view.getByRole("checkbox", { name: rowName(label) });
 /** The control that opens a source's types, open already or not. */
 const opener = (view, label = "") => view.getByRole("button", { name: new RegExp(`types of data for .*${escapeRe(label)}`, "u") });
@@ -351,8 +351,14 @@ test("a closed source names a ticked type that its own line leaves out", () => {
   assert.equal(said(), undefined);
   fireEvent.click(view.getAllByRole("checkbox", { name: "Archive notes" })[0]);
   fireEvent.click(row.querySelector("[data-approval-disclosure]"));
+  assert.equal(said(), "Chosen: Archive notes", "the listed types are not chosen, so nothing says also");
+  fireEvent.click(row.querySelector("[data-approval-source-label] input"));
   assert.equal(said(), "Also chosen: Archive notes");
-  assert.match(row.querySelector("[data-approval-source-label] input").getAttribute("aria-label"), /Also chosen: Archive notes$/);
+  const box = row.querySelector("[data-approval-source-label] input");
+  assert.match(box.getAttribute("aria-label"), /Also chosen: Archive notes$/);
+  fireEvent.click(view.getByRole("button", { name: "Clear" }));
+  assert.equal(said(), undefined);
+  assert.doesNotMatch(box.getAttribute("aria-label"), /hosen:/);
 });
 
 test("a search opens a source only as far as the match lies", () => {
@@ -1428,6 +1434,7 @@ test("after the session ends, opening technical details shows nothing read befor
     await page.press();
     assert.doesNotMatch(page.shown(), /read while signed in/u);
     assert.ok(page.view.getByRole("link", { name: "Open technical details" }));
+    assert.equal(page.view.container.querySelector("[data-approval-technical-status]").textContent, "Technical details could not load here");
   } finally {
     page.restore();
   }
@@ -1441,7 +1448,9 @@ test("a late answer to an earlier opening or an earlier request is ignored", asy
     await page.press();
     await page.press();
     await page.press();
+    assert.equal(page.view.container.querySelector("[data-approval-technical-status]").textContent, "Loading technical details");
     await act(async () => waiting[1]({ reading: "the current one" }));
+    assert.equal(page.view.container.querySelector("[data-approval-technical-status]").textContent, "");
     await act(async () => waiting[0]({ reading: "the earlier one" }));
     assert.match(page.shown(), /the current one/u);
     assert.doesNotMatch(page.shown(), /the earlier one/u);
