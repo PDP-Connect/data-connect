@@ -45,6 +45,9 @@ import { askFullIndexCheck } from "./helpers/ask-full-index-check.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
+// Index writes wait until a source was not saved to for a while. No test here is about that wait.
+process.env.PDPP_INGEST_BACKGROUND_QUIET_MS = "1";
+
 function target(connectorInstanceId: string) {
   return {
     connector_id: "crash-gap",
