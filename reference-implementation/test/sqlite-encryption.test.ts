@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import {
   existsSync,
   mkdtempSync,
@@ -12,7 +13,12 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
+import { fileURLToPath } from "node:url"
 import { closeDb, initDb } from "../server/db.ts"
+import {
+  DATABASE_KEY_REFUSED_EXIT_CODE,
+  DatabaseKeyRefusedError,
+} from "../server/sqlite-encryption.ts"
 import Database from "./helpers/sqlite-driver.ts"
 
 const DATABASE_KEY = "sqlite-encryption-test-key"
@@ -62,6 +68,68 @@ test("fresh keyed SQLite databases are encrypted and reject the wrong key", () =
       /Could not open the encrypted SQLite vault/
     )
   } finally {
+    closeAndRemove(directory)
+  }
+})
+
+/** Runs the real server until it exits by itself. */
+function serverExitCode(dataDir: string, extra: Record<string, string>): number | null {
+  const root = fileURLToPath(new URL("..", import.meta.url))
+  const result = spawnSync(process.execPath, ["--import", "tsx", "server/index.ts"], {
+    cwd: root,
+    env: {
+      ...process.env,
+      NODE_TEST_CONTEXT: undefined,
+      AS_PORT: "0",
+      PDPP_DATA_DIR: dataDir,
+      PDPP_DB_PATH: join(dataDir, "pdpp.sqlite"),
+      RS_PORT: "0",
+      ...extra,
+    },
+    timeout: 60_000,
+  })
+  return result.status
+}
+
+test("the server's exit code tells a refused key from any other failed start", () => {
+  const { directory, path } = temporaryDatabase("pdpp-sqlite-exit-code-")
+  try {
+    initDb(path, { encryptionKey: DATABASE_KEY })
+    closeDb()
+    assert.equal(
+      serverExitCode(directory, { PDPP_DATABASE_ENCRYPTION_KEY: WRONG_DATABASE_KEY }),
+      DATABASE_KEY_REFUSED_EXIT_CODE
+    )
+    // The right key, and a server that cannot start for another reason.
+    assert.equal(
+      serverExitCode(directory, { AS_PORT: "1", PDPP_BIND_HOST: "192.0.2.1", PDPP_DATABASE_ENCRYPTION_KEY: DATABASE_KEY }),
+      1
+    )
+  } finally {
+    closeAndRemove(directory)
+  }
+})
+
+test("a locked database is not reported as a refused key", () => {
+  const { directory, path } = temporaryDatabase("pdpp-sqlite-locked-")
+  const holder = (() => {
+    initDb(path, { encryptionKey: DATABASE_KEY })
+    closeDb()
+    const database = new Database(path)
+    // The driver's types leave out `key`.
+    const keyed = database as unknown as { key: (key: Buffer) => void }
+    keyed.key(Buffer.from(DATABASE_KEY, "utf8"))
+    database.pragma("locking_mode = EXCLUSIVE")
+    database.exec("BEGIN EXCLUSIVE; CREATE TABLE holder (value TEXT)")
+    return database
+  })()
+  try {
+    assert.throws(
+      () => initDb(path, { busyTimeoutMs: 1, encryptionKey: DATABASE_KEY }),
+      (error: unknown) => error instanceof Error && !(error instanceof DatabaseKeyRefusedError)
+    )
+  } finally {
+    holder.close()
     closeAndRemove(directory)
   }
 })

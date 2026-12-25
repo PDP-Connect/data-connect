@@ -407,6 +407,7 @@ import {
   type SqliteIndexDatabase,
   settleSqliteRelationKeyIndexes,
 } from "./sqlite-relation-key-indexes.ts";
+import { DATABASE_KEY_REFUSED_EXIT_CODE, DatabaseKeyRefusedError } from "./sqlite-encryption.ts";
 import {
   aggregateRecordsAcrossBindings,
   assertSqliteConnectorInstanceWritableWithinTransaction,
@@ -12811,7 +12812,8 @@ if (isMainModule(import.meta.url, process.argv[1])) {
         { closeErr: closeOutcome.closed ? undefined : closeOutcome.err, err, storageClosed: closeOutcome.closed },
         "startup failed"
       );
-      process.nextTick(() => process.exit(1));
+      const exitCode = err instanceof DatabaseKeyRefusedError ? DATABASE_KEY_REFUSED_EXIT_CODE : 1;
+      process.nextTick(() => process.exit(exitCode));
     },
     onStarted: (result) => {
       server.asServer = result.asServer;

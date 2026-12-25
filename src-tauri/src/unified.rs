@@ -1620,6 +1620,32 @@ fn consume_startup_identity(path: &Path) -> Result<InstallOwnerIdentity, String>
     })
 }
 
+/// The exit code with which the RI says that the database refused its key
+/// (`DATABASE_KEY_REFUSED_EXIT_CODE` in `sqlite-encryption.ts`).
+const DATABASE_KEY_REFUSED_EXIT_CODE: i32 = 77;
+const DATABASE_KEY_REFUSED_MESSAGE: &str = "The database encryption key does not open the database.";
+
+fn ri_start_failure(error: SupervisorError) -> String {
+    match error {
+        SupervisorError::ExitedBeforeReadiness { status, .. }
+            if status.code() == Some(DATABASE_KEY_REFUSED_EXIT_CODE) =>
+        {
+            DATABASE_KEY_REFUSED_MESSAGE.to_string()
+        }
+        error => format!("Failed to start staged RI: {error}"),
+    }
+}
+
+/// What the recovery window says when the start with the entered code failed.
+/// Only a key that the database refused is a reason to doubt the code.
+fn failed_recovery_start_message(error: &str) -> &'static str {
+    if error == DATABASE_KEY_REFUSED_MESSAGE {
+        "That code did not open your vault. Check for a typo and try again."
+    } else {
+        "DataConnect couldn’t start. Your code is not the reason. Try again, or show the log."
+    }
+}
+
 fn start_managed_stack(
     app: &AppHandle,
     owner_password: &str,
@@ -1728,7 +1754,7 @@ fn start_managed_stack(
     )
     .with_observer(lease_observer())
     .start_on_port(preferred_ri_port)
-    .map_err(|error| format!("Failed to start staged RI: {error}"))?;
+    .map_err(ri_start_failure)?;
     let ri_origin = format!("http://127.0.0.1:{}", ri.port());
     let rs_origin = format!("http://127.0.0.1:{}", ri.port().saturating_add(1));
     let install_owner_identity = match consume_startup_identity(&startup_identity_path) {
@@ -4009,14 +4035,14 @@ async fn import_database_encryption_recovery_code_with_stack_guard(
             Ok(origins)
         }
         Err(error) => {
-            log::info!("Recovery import: candidate code failed to start the managed stack");
+            log::error!("Recovery import: the start with the candidate code failed: {error}");
             Err(error)
         }
     };
 
     let (ri_origin, console_url, install_owner_identity) = match result {
         Ok(value) => value,
-        Err(_) => {
+        Err(error) => {
             // A marker the RI did not consume must not reach a later normal
             // start, which would reject every connector credential.
             if let Ok(path) = credential_recovery_state_path(&app) {
@@ -4030,9 +4056,7 @@ async fn import_database_encryption_recovery_code_with_stack_guard(
             // call unconditionally: it is exactly what every other bootstrap
             // failure path in this file already does.
             teardown_managed_on_error(&app, true, StopReason::VaultKeyRejected);
-            return Err(
-                "That code did not open your vault. Check for a typo and try again.".to_string(),
-            );
+            return Err(failed_recovery_start_message(&error).to_string());
         }
     };
 
@@ -8944,6 +8968,41 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
             }
             Err(error) => error.to_string(),
         }
+    }
+
+    /// The number crosses from TypeScript to Rust.
+    #[test]
+    fn the_refused_key_exit_code_is_the_one_the_ri_uses() {
+        let source = include_str!("../../reference-implementation/server/sqlite-encryption.ts");
+        assert!(source.contains(&format!(
+            "DATABASE_KEY_REFUSED_EXIT_CODE = {DATABASE_KEY_REFUSED_EXIT_CODE}\n"
+        )));
+    }
+
+    #[test]
+    fn only_a_refused_key_blames_the_recovery_code() {
+        let message_after_exit = |code: i32| {
+            let script = write_script(format!("process.exit({code});"));
+            let spec = fake_spec(
+                "reference-implementation",
+                script.path(),
+                BTreeMap::new(),
+                Readiness::StdoutMarker {
+                    marker: "READY".to_string(),
+                    deadline: Duration::from_secs(20),
+                },
+                RestartPolicy::Never,
+            );
+            let error = Supervisor::new(spec, DiscardingSink)
+                .start()
+                .err()
+                .expect("the fake RI must fail to start");
+            failed_recovery_start_message(&ri_start_failure(error))
+        };
+
+        assert!(message_after_exit(DATABASE_KEY_REFUSED_EXIT_CODE).contains("typo"));
+        let other = message_after_exit(1);
+        assert!(!other.contains("typo") && other.contains("not the reason"), "{other}");
     }
 
     #[test]

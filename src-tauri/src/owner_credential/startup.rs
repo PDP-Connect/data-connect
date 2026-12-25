@@ -351,9 +351,26 @@ fn open_storage(pending: &Path, keychain: &mut impl StartupKeychain) -> Result<S
             secrets,
             migration: sync_verified_migration(pending),
         }),
-        (invalid, Verified | Cleaned) => Err(invalid
-            .err()
-            .unwrap_or_else(|| "Verified startup secrets are missing from the OS keychain".into())),
+        (Err(error), Verified | Cleaned) => Err(error),
+        // The keychain answered that it has no entry, for the combined item
+        // and for every item it replaced: the secrets are gone, as on a new
+        // keychain. Nothing older is left that could be mistaken for them, so
+        // drop the record and load as if the keychain had never held any. An
+        // encrypted database then asks for its recovery code.
+        (Ok(None), Verified | Cleaned) => match read_legacy_items(keychain)? {
+            [None, None, None] => {
+                fs::remove_file(pending).map_err(|error| {
+                    format!("Could not remove startup keychain migration record: {error}")
+                })?;
+                log::warn!("The startup secrets are gone from the OS keychain");
+                Ok(Storage::Legacy {
+                    healthy: true,
+                    recovered: None,
+                })
+            }
+            // Written before the combined item, so they may be out of date.
+            _ => Err("Verified startup secrets are missing from the OS keychain".into()),
+        },
         (Ok(Some(secrets)), Pending(_) | Invalid) if secrets.updated => Ok(Storage::Combined {
             secrets,
             migration: record_verified_migration(pending),
@@ -557,8 +574,8 @@ fn cleanup_legacy_items(pending: &Path, keychain: &mut impl StartupKeychain) {
 }
 
 fn record_cleaned_migration(pending: &Path) {
-    // Keep the authority marker after cleanup so a missing combined item
-    // cannot make startup fall back to legacy loading and create new secrets.
+    // Keep the authority marker after cleanup, so that a legacy item that
+    // reappears is not taken for the secrets of a missing combined item.
     if let Err(error) = crate::atomic_write::write_json_atomically(
         pending,
         &CLEANED_MIGRATION,
