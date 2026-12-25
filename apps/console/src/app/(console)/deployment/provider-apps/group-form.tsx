@@ -3,6 +3,7 @@
 
 import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput } from "@pdpp/brand-react";
+import { joinList } from "@pdpp/display/plain-words";
 import type { ProviderAppConfigGroup } from "../../lib/ref-client.ts";
 import { Field } from "../../components/field.tsx";
 import { RowGroup } from "../../components/row.tsx";
@@ -52,8 +53,8 @@ function FieldInput({ field }: { field: ProviderAppConfigGroup["logical_keys"][n
 // the hidden input's `value` — required so the server action can address
 // which group to write — and as the React `key` on the outer list item in
 // page.tsx. It must never appear in this component's visible text content.
-// `group.provider_identity_label` is the only group-level copy ever
-// rendered. See identity-display.test.ts for the rendered-DOM proof.
+// `group.provider_identity_label` and the names in `group.connectors` are the
+// only group-level copy ever rendered. See identity-display.test.ts for the rendered-DOM proof.
 //
 // `action` is injected rather than importing `setProviderAppConfigAction`
 // directly: that action lives in a `"use server"` module which transitively
@@ -74,6 +75,7 @@ export function GroupForm({
       <form action={action} className="rr-g-form">
         <input name="identity_group" type="hidden" value={group.identity_group} />
         <input name="sign_in_version" type="hidden" value={group.sign_in_version ?? ""} />
+        <p>Used by {joinList(group.connectors, "en")}.</p>
         {/* The data source chooses the name above; only the host says where the details really go. */}
         <p>
           {group.sign_in_host ? (

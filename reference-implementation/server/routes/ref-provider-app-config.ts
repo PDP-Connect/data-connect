@@ -76,6 +76,8 @@ export interface ProviderAppConfigLogicalField {
 }
 
 export interface ProviderIdentityGroupDescriptor {
+  /** The installed connectors that use these values, by name. */
+  readonly connectors: readonly string[];
   readonly fields: readonly ProviderAppConfigLogicalField[];
   readonly identityGroup: string;
   readonly providerIdentityLabel: string | null;
@@ -163,6 +165,7 @@ async function projectGroupResponse(
     unreadable: keys.unreadable.includes(field.logicalKey),
   }));
   return {
+    connectors: descriptor.connectors,
     // The opaque identity_group token itself is returned as a hidden
     // addressing value (so the client can make the matching POST call) —
     // never rendered as UI copy. `provider_identity_label` is the only

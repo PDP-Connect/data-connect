@@ -64,6 +64,7 @@ function fakeResponse(): FakeResponse {
 }
 
 const FIXTURE_GROUP: ProviderIdentityGroupDescriptor = {
+  connectors: ["Fixture One", "Fixture Two"],
   fields: [
     { label: "Client ID", logicalKey: "client_id", secret: false },
     { label: "Client Secret", logicalKey: "client_secret", secret: true },
@@ -161,6 +162,7 @@ test("GET returns the opaque identity_group token plus label + logical field lab
     "identity_group is returned as a hidden addressing token"
   );
   assert.equal(body.provider_identity_label, "Shared Fixture OAuth App");
+  assert.deepEqual((res.body as { connectors: string[] }).connectors, ["Fixture One", "Fixture Two"]);
   assert.equal(body.logical_keys.length, 2);
   for (const field of body.logical_keys) {
     assert.deepEqual(Object.keys(field).sort(), ["configured", "label", "logical_key", "secret", "unreadable"]);

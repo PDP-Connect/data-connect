@@ -98,6 +98,7 @@ test("identity_group is present exactly once, as the hidden form input's value",
   const group: ProviderAppConfigGroup = {
     logical_keys: [field()],
     identity_group: "shared-google-oauth-app",
+    connectors: ["Google Calendar", "Google Contacts"],
     sign_in_host: "oauth2.googleapis.com",
     sign_in_version: "version-1",
     provider_identity_label: "Google account access",
@@ -111,6 +112,7 @@ test("identity_group never appears as free-standing visible text outside the hid
   const group: ProviderAppConfigGroup = {
     logical_keys: [field()],
     identity_group: "shared-google-oauth-app",
+    connectors: ["Google Calendar", "Google Contacts"],
     sign_in_host: "oauth2.googleapis.com",
     sign_in_version: "version-1",
     provider_identity_label: "Google account access",
@@ -124,12 +126,14 @@ test("provider_identity_label IS rendered as visible text", () => {
   const group: ProviderAppConfigGroup = {
     logical_keys: [field()],
     identity_group: "shared-google-oauth-app",
+    connectors: ["Google Calendar", "Google Contacts"],
     sign_in_host: "oauth2.googleapis.com",
     sign_in_version: "version-1",
     provider_identity_label: "Google account access",
   };
   const html = renderGroup(group);
   assert.match(html, GOOGLE_LABEL_TEXT_RE);
+  assert.ok(html.includes("Used by Google Calendar and Google Contacts."), "the owner sees which data sources use the details");
 });
 
 test("counterweight: a label that CONTAINS the identity_group token as a substring is still fine in the label position, but the bare token must not appear standalone", () => {
@@ -141,6 +145,7 @@ test("counterweight: a label that CONTAINS the identity_group token as a substri
   const group: ProviderAppConfigGroup = {
     logical_keys: [field()],
     identity_group: "shared-google-oauth-app",
+    connectors: ["Google Calendar", "Google Contacts"],
     sign_in_host: "oauth2.googleapis.com",
     sign_in_version: "version-1",
     provider_identity_label: "shared-google-oauth-app (Google account access)",
@@ -171,6 +176,7 @@ test("counterweight: a label built by aliasing/concatenating identity_group does
   const group: ProviderAppConfigGroup = {
     logical_keys: [field()],
     identity_group: identityGroup,
+    connectors: ["Google Calendar", "Google Contacts"],
     sign_in_host: "oauth2.googleapis.com",
     sign_in_version: "version-1",
     provider_identity_label: aliasedLabel,
@@ -191,6 +197,7 @@ test("multiple groups each carry their own distinct identity_group only in their
   const groupA: ProviderAppConfigGroup = {
     logical_keys: [field({ logical_key: "client_id_a" })],
     identity_group: "shared-google-oauth-app",
+    connectors: ["Google Calendar", "Google Contacts"],
     sign_in_host: "oauth2.googleapis.com",
     sign_in_version: "version-1",
     provider_identity_label: "Google account access",
@@ -198,6 +205,7 @@ test("multiple groups each carry their own distinct identity_group only in their
   const groupB: ProviderAppConfigGroup = {
     logical_keys: [field({ logical_key: "client_id_b" })],
     identity_group: "shared-microsoft-oauth-app",
+    connectors: ["Google Calendar", "Google Contacts"],
     sign_in_host: "oauth2.googleapis.com",
     sign_in_version: "version-1",
     provider_identity_label: "Microsoft account access",

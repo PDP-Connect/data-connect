@@ -24,9 +24,10 @@ import { GroupForm } from "./group-form.tsx";
 (globalThis as { React?: typeof React }).React = React;
 
 const GROUP: ProviderIdentityGroupDescriptor = {
+  connectors: ["Fixture One", "Fixture Two"],
   fields: [
-    { envAlias: null, label: "Client ID", logicalKey: "client_id", secret: false },
-    { envAlias: null, label: "Client secret", logicalKey: "client_secret", secret: true },
+    { label: "Client ID", logicalKey: "client_id", secret: false },
+    { label: "Client secret", logicalKey: "client_secret", secret: true },
   ],
   identityGroup: "shared-fixture-app",
   providerIdentityLabel: "Fixture account access",
@@ -49,7 +50,6 @@ async function listFromRoute(
     handleError: (_res, err) => {
       throw err;
     },
-    isEnvAliasSatisfied: () => false,
     listProviderIdentityGroups: () => Promise.resolve([group]),
     pdppError: (_res, _status, _code, message) => {
       throw new Error(message);
@@ -112,6 +112,7 @@ test("the form says where the details go, and sends back which address it showed
   const html = draw(await listFromRoute([]));
   assert.match(html, /these details go to <strong>provider\.example<\/strong>/);
   assert.match(html, /name="sign_in_version"[^>]*value="version-1"/);
+  assert.match(html, /Used by Fixture One and Fixture Two\./);
   const none = draw(await listFromRoute([], { group: { ...GROUP, signIn: null } }));
   assert.match(none, /can’t be saved now/);
 });

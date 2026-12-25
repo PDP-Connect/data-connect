@@ -265,7 +265,7 @@ import {
   withConnectorInstanceWrite,
 } from "./connector-instance-write-coordinator.ts";
 import { isLocalDeviceConnection } from "./connector-instance-placement.ts";
-import { canonicalConnectorKey, isConnectorKey, isInternalConnectorId } from "./connector-key.ts";
+import { canonicalConnectorKey, canonicalConnectorKeyFromManifest, isConnectorKey, isInternalConnectorId } from "./connector-key.ts";
 import {
   CONNECTOR_MAINTENANCE_SWEEP_INTERVAL_MS,
   createRecordDerivedRepairSweep,
@@ -3368,7 +3368,11 @@ function providerIdentityGroupDescriptorFromManifests(
 ): ProviderIdentityGroupDescriptor {
   const fieldsByLogicalKey = new Map<string, ProviderIdentityGroupDescriptor["fields"][number]>();
   let providerIdentityLabel: string | null = null;
-  let connectorName: string | null = null;
+  const names = manifests.map((manifest) => {
+    const { display_name: displayName } = manifest as { display_name?: unknown };
+    const key = canonicalConnectorKeyFromManifest(manifest) ?? "";
+    return { key, name: (typeof displayName === "string" ? displayName.trim() : "") || key };
+  });
   for (const manifest of manifests) {
     const auth = (
       manifest as unknown as {
@@ -3378,8 +3382,6 @@ function providerIdentityGroupDescriptorFromManifests(
     if (!providerIdentityLabel && typeof auth?.provider_identity_label === "string") {
       providerIdentityLabel = auth.provider_identity_label.trim() || null;
     }
-    const { display_name: displayName } = manifest as { display_name?: unknown };
-    connectorName ??= typeof displayName === "string" ? displayName.trim() || null : null;
     for (const { label, logicalKey, secret } of connectionConfigDeploymentFieldsFromManifest(manifest)) {
       if (!fieldsByLogicalKey.has(logicalKey)) {
         fieldsByLogicalKey.set(logicalKey, { label, logicalKey, secret });
@@ -3387,9 +3389,13 @@ function providerIdentityGroupDescriptorFromManifests(
     }
   }
   return {
+    // A connector chooses its own name, so two that share one are told apart by their keys.
+    connectors: names
+      .map(({ key, name }) => (names.filter((other) => other.name === name).length > 1 ? `${name} (${key})` : name))
+      .sort(),
     fields: Array.from(fieldsByLogicalKey.values()),
     identityGroup,
-    providerIdentityLabel: providerIdentityLabel ?? connectorName,
+    providerIdentityLabel: providerIdentityLabel ?? names[0]?.name ?? null,
     signIn: signInDestination(sharedSignInAddresses(manifests)),
   };
 }

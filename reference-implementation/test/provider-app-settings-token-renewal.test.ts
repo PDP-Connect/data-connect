@@ -35,10 +35,12 @@ process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "test token renewal credential en
 
 const OWNER = "owner_local";
 const KEY = "acme-renewal";
+const GROUP = "acme-shared-app";
 const NAMES = ["ACME_CLIENT_ID", "ACME_CLIENT_SECRET", "ACME_REFRESH_TOKEN", "ACME_ACCESS_TOKEN"];
 const DETAILS = { client_id: "saved-id", client_secret: "saved-secret" };
 
-function manifest(changes: { fields?: string[]; tokenUrl?: string; version?: string } = {}): Record<string, unknown> {
+function manifest(changes: { fields?: string[]; key?: string; tokenUrl?: string; version?: string } = {}): Record<string, unknown> {
+  const key = changes.key ?? KEY;
   return withFixtureSourceDeclaration(
     {
       capabilities: {
@@ -53,14 +55,15 @@ function manifest(changes: { fields?: string[]; tokenUrl?: string; version?: str
             { env_alias: "ACME_CLIENT_SECRET", label: "Client secret", logical_key: "client_secret", secret: true },
           ],
           kind: "oauth",
+          provider_identity_group: GROUP,
           token_url: changes.tokenUrl ?? "https://provider.example/token",
         },
         proven: { provider_auth_lifecycle: true },
       },
-      connector_id: KEY,
-      connector_key: KEY,
+      connector_id: key,
+      connector_key: key,
       display_name: "Acme",
-      manifest_uri: `https://sources.example/${KEY}`,
+      manifest_uri: `https://sources.example/${key}`,
       protocol_version: "0.1.0",
       runtime_requirements: { bindings: { network: { required: true } } },
       setup: { modality: "provider_authorization" },
@@ -75,7 +78,7 @@ function manifest(changes: { fields?: string[]; tokenUrl?: string; version?: str
       ],
       version: changes.version ?? "1.0.0",
     },
-    { sourceId: `https://sources.example/${KEY}` }
+    { sourceId: `https://sources.example/${key}` }
   ) as Record<string, unknown>;
 }
 
@@ -84,7 +87,8 @@ interface Fixture {
   connection: () => Promise<{ connectorInstanceId: string; status: string }>;
   forgetSettings: (rows?: Record<string, string>) => Promise<void>;
   signIns: () => number;
-  sync: () => Promise<Record<string, string | null>>;
+  signIn: (key: string) => Promise<void>;
+  sync: (other?: { connectorInstanceId: string; manifest: Record<string, unknown> }) => Promise<Record<string, string | null>>;
 }
 
 async function withConnectedSource(fixture: Record<string, unknown>, run: (source: Fixture) => Promise<void>): Promise<void> {
@@ -155,30 +159,37 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     });
     assert.equal(registered.status, 201, await registered.text());
     await saveAppSettings(fixture, DETAILS);
-    const started = await fetch(`${asUrl}/_ref/connectors/${KEY}/provider-auth-initiate`, { method: "POST" });
-    assert.equal(started.status, 201, await started.text());
-    const finished = await fetch(`${asUrl}/_ref/provider-auth/callback?code=c&state=${encodeURIComponent(states[0] ?? "")}`);
-    assert.equal(finished.status, 201, await finished.text());
+    const signIn = async (key: string) => {
+      const started = await fetch(`${asUrl}/_ref/connectors/${key}/provider-auth-initiate`, { method: "POST" });
+      assert.equal(started.status, 201, await started.text());
+      const finished = await fetch(`${asUrl}/_ref/provider-auth/callback?code=c&state=${encodeURIComponent(states.at(-1) ?? "")}`);
+      assert.equal(finished.status, 201, await finished.text());
+    };
+    await signIn(KEY);
     await run({
       asUrl,
       connection,
       // Puts the store back to what an earlier server left: nothing, or values with no address beside them.
       forgetSettings: async (rows = {}) => {
         const { getDb } = await import("../server/db.ts");
-        getDb().prepare("DELETE FROM provider_app_config WHERE identity_group = ?").run(KEY);
+        getDb().prepare("DELETE FROM provider_app_config WHERE identity_group = ?").run(GROUP);
         if (Object.keys(rows).length > 0) {
           await createRequestProviderAppConfigStore().setMany({
-            identityGroup: KEY,
+            identityGroup: GROUP,
             updatedAt: new Date().toISOString(),
             values: Object.entries(rows).map(([logicalKey, value]) => ({ logicalKey, value })),
           });
         }
       },
+      signIn,
       signIns: () => states.length,
-      sync: async () => {
+      sync: async (other) => {
         rmSync(seenPath, { force: true });
-        const { connectorInstanceId } = await connection();
-        const { run_id: runId } = await server.controller.runNow(KEY, { connectorInstanceId, manifest: fixture });
+        const connectorInstanceId = other?.connectorInstanceId ?? (await connection()).connectorInstanceId;
+        const { run_id: runId } = await server.controller.runNow(other ? String(other.manifest.connector_key) : KEY, {
+          connectorInstanceId,
+          manifest: other?.manifest ?? fixture,
+        });
         await server.controller.awaitRun(runId);
         return JSON.parse(readFileSync(seenPath, "utf8")) as Record<string, string | null>;
       },
@@ -220,7 +231,7 @@ for (const [name, rows] of [
       assert.deepEqual(await source.connection(), before, "the connection is as it was");
       assert.equal((await credentials.getMetadata(before.connectorInstanceId))?.fingerprint, token, "its token is kept");
 
-      const saved = await saveAppSettingsThroughRoute(source.asUrl, KEY, DETAILS);
+      const saved = await saveAppSettingsThroughRoute(source.asUrl, GROUP, DETAILS);
       assert.equal(saved.status, 200, await saved.text());
       assert.deepEqual(await source.sync(), RENEWED);
       assert.equal(source.signIns(), 1);
@@ -233,6 +244,50 @@ test("a new version that signs in at another address does not get the saved app 
     assert.deepEqual(await source.sync(), RENEWED);
     await reinstallReleasesForServer([manifest({ tokenUrl: "https://elsewhere.example/token", version: "2.0.0" })]);
     await assert.rejects(source.sync(), isMissing);
+  });
+});
+
+test("another connector that shares the app gets its details only once the owner has signed in with that source", async () => {
+  await withConnectedSource(manifest(), async (source) => {
+    const other = manifest({ key: "acme-other" });
+    await reinstallReleasesForServer([manifest(), other]);
+    const registered = await fetch(`${source.asUrl}/connectors`, {
+      body: JSON.stringify(other),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registered.status, 201, await registered.text());
+    const shown = (await (await fetch(`${source.asUrl}/_ref/provider-app-config?identity_group=${GROUP}`)).json()) as {
+      connectors: string[];
+    };
+    assert.deepEqual(shown.connectors, ["Acme (acme-other)", "Acme (acme-renewal)"], "the owner sees who uses the app");
+
+    // Installed, and with a connection that nobody signed in with: the program gets nothing.
+    const at = new Date().toISOString();
+    await createRequestConnectorInstanceStore().upsert({
+      connectorId: "acme-other",
+      connectorInstanceId: "cin_acme_other",
+      createdAt: at,
+      displayName: "Acme",
+      ownerSubjectId: OWNER,
+      sourceBinding: { kind: "test_no_sign_in" },
+      sourceBindingKey: "cin_acme_other_binding",
+      sourceKind: "account",
+      updatedAt: at,
+    });
+    const nothing = Object.fromEntries(NAMES.map((name) => [name, null]));
+    assert.deepEqual(await source.sync({ connectorInstanceId: "cin_acme_other", manifest: other }), nothing);
+
+    await source.signIn("acme-other");
+    const signedIn = (await createRequestConnectorInstanceStore().listByOwner(OWNER)).find(
+      (one: { connectorId: string; connectorInstanceId: string }) =>
+        one.connectorId === "acme-other" && one.connectorInstanceId !== "cin_acme_other"
+    );
+    assert.ok(signedIn, "the sign-in made its own connection");
+    const { connectorInstanceId } = signedIn as { connectorInstanceId: string };
+    assert.deepEqual(await source.sync({ connectorInstanceId, manifest: other }), RENEWED);
+    // The other connection of the same connector still has no sign-in of its own.
+    assert.deepEqual(await source.sync({ connectorInstanceId: "cin_acme_other", manifest: other }), nothing);
   });
 });
 

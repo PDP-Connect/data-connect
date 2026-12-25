@@ -1745,6 +1745,8 @@ export interface ProviderAppConfigField {
 }
 
 export interface ProviderAppConfigGroup {
+  /** The installed data sources that use these details, by name. */
+  connectors: string[];
   /** The group's fields, under the name GET /_ref/provider-app-config sends them. */
   logical_keys: ProviderAppConfigField[];
   identity_group: string;
