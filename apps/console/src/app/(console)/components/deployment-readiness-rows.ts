@@ -10,6 +10,10 @@
  */
 import type { DeploymentDiagnostics } from "../lib/ref-client.ts";
 
+/** Said on this row and in the plain list of the status page. */
+export const INTEL_MAC_SEARCH_SENTENCE =
+  "Search by meaning does not work on Macs with an Intel chip. Search by words works.";
+
 export type ReadinessStatus = "ok" | "warn" | "error" | "info" | "unknown";
 
 export interface ReadinessRow {
@@ -206,7 +210,7 @@ export function embeddingCacheRow(inputs: ServerInputs): ReadinessRow {
   if (warmStatus?.reason === "intel_mac_unsupported") {
     return {
       check: "Embedding cache",
-      detail: "Search by meaning does not work on Macs with an Intel chip. Search by words works.",
+      detail: INTEL_MAC_SEARCH_SENTENCE,
       status: "info",
     };
   }

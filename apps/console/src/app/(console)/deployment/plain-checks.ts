@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { countWords, joinList } from "@pdpp/display/plain-words";
+import { INTEL_MAC_SEARCH_SENTENCE } from "../components/deployment-readiness-rows.ts";
 import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
 import type {
   RefreshTokenProbe,
@@ -196,7 +197,7 @@ export function plainServerChecks(
       status: searchStatus,
       ...(searchUnchecked ? { couldNotRun: true } : {}),
       sentence: unsupportedIntelMac
-        ? "Search by meaning does not work on Macs with an Intel chip. Search by words works."
+        ? INTEL_MAC_SEARCH_SENTENCE
         : searchOff
           ? "Search by words works. Search by meaning is off."
           : inputs.embeddingBackendAvailable && inputs.embeddingModelCachePresent
