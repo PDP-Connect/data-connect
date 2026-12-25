@@ -428,8 +428,16 @@ test("a v6 outbox upgrades, trusts no earlier delivery, and keeps the order of b
     assert.equal(status("back", "a"), "same");
     assert.equal(status("back", "b"), "changed_after_delete");
 
-    const bind = (connectorInstanceId: string | null, storageEpoch: number | null | "unread") =>
-      upgraded.bindDeliveredRecords({ connectorInstanceId, sourceInstanceId: "source-1", storageEpoch });
+    let runs = 0;
+    const bind = (connectorInstanceId: string | null, storageEpoch: number | "unread") => {
+      runs += 1;
+      return upgraded.bindDeliveredRecords({
+        connectorInstanceId,
+        runId: `run-${runs}`,
+        sourceInstanceId: "source-1",
+        start: storageEpoch === "unread" ? storageEpoch : { runSequence: runs, storageEpoch },
+      });
+    };
     assert.equal(bind("connection-1", "unread"), "unverified");
     assert.equal(status("back", "a"), "same", "a server that could not be asked changes nothing");
     bind("connection-1", 1);
@@ -448,6 +456,41 @@ test("a v6 outbox upgrades, trusts no earlier delivery, and keeps the order of b
   } finally {
     upgraded.close();
   }
+});
+
+test("a run number the server gives a second time means that the server was restored", async (t) => {
+  const path = await tempOutboxPath(t);
+  let outbox = new LocalDeviceOutbox({ path });
+  const bind = (runId: string, runSequence: number | null | "unread") =>
+    outbox.bindDeliveredRecords({
+      connectorInstanceId: "connection-1",
+      runId,
+      sourceInstanceId: "source-1",
+      start: typeof runSequence === "number" ? { runSequence, storageEpoch: 1 } : runSequence,
+    });
+  assert.equal(bind("run-a", 4), "same");
+  assert.equal(bind("run-a", 4), "same", "the same run asked again");
+  assert.equal(bind("run-b", 7), "same", "other computers had runs in between");
+  assert.equal(bind("run-c", "unread"), "unverified");
+  assert.equal(bind("run-d", 7), "moved", "the number of run-b, also after a start that was not answered");
+  assert.equal(bind("run-e", 5), "moved");
+  assert.equal(bind("run-f", 6), "same", "the restored server counts on from there");
+  assert.equal(bind("run-g", null), "moved", "an older server names no storage");
+  assert.equal(bind("run-h", null), "same");
+  assert.equal(bind("run-i", 3), "moved");
+  outbox.close();
+
+  // A queue file from before the number was kept.
+  const raw = new DatabaseSync(path);
+  raw.exec(`
+    ALTER TABLE local_device_delivery_destination DROP COLUMN run_id;
+    ALTER TABLE local_device_delivery_destination DROP COLUMN run_sequence;
+  `);
+  raw.close();
+  outbox = new LocalDeviceOutbox({ path });
+  assert.equal(bind("run-j", 1), "same", "there is no number to compare with yet");
+  assert.equal(bind("run-k", 1), "moved");
+  outbox.close();
 });
 
 test("schema v3 migration failure rolls back, closes, and reopens with v2 bytes and metadata intact", async (t) => {

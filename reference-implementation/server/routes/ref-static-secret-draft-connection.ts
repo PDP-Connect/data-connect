@@ -18,6 +18,7 @@
 
 import { randomBytes } from "node:crypto";
 
+import { makeConnectorInstanceId } from "../connector-instance-utils.ts";
 import { credentialValidationMode } from "../polyfill-connectors-runtime.ts";
 import {
   type ConnectorManifestLike,
@@ -75,29 +76,28 @@ interface ConnectorInstance {
   readonly status: string;
 }
 
+interface AccountBinding {
+  readonly connectorId: string;
+  readonly ownerSubjectId: string;
+  readonly sourceBindingKey: string;
+  readonly sourceKind: string;
+}
+
 interface ConnectorInstanceStore {
-  clearTombstoneByBinding: (input: {
-    connectorId: string;
-    ownerSubjectId: string;
-    sourceBindingKey: string;
-    sourceKind: string;
-  }) => Promise<boolean> | boolean;
-  getByBinding: (input: {
-    ownerSubjectId: string;
-    connectorId: string;
-    sourceKind: string;
-    sourceBindingKey: string;
-  }) => Promise<ConnectorInstance | null> | ConnectorInstance | null;
+  getByBinding: (binding: AccountBinding) => Promise<ConnectorInstance | null> | ConnectorInstance | null;
+  getTombstoneByConnectionId: (connectorInstanceId: string) => unknown;
   listActiveByConnector: (
     ownerSubjectId: string,
     connectorId: string,
     options?: { limit?: number }
   ) => Promise<ConnectorInstance[]> | ConnectorInstance[];
+  releaseTombstoneBinding: (binding: AccountBinding) => Promise<boolean> | boolean;
   updateStatus: (
     connectorInstanceId: string,
     options: { revokedAt?: string | null; status: string; updatedAt: string }
   ) => Promise<ConnectorInstance | null> | ConnectorInstance | null;
   upsert: (record: {
+    connectorInstanceId: string;
     ownerSubjectId: string;
     connectorId: string;
     displayName: string;
@@ -384,6 +384,21 @@ async function emitDraftAudit(
   });
 }
 
+/**
+ * The id for an account: the usual one for its binding or, after each deletion, one derived from the deleted id. It
+ * is derived, not random, so adding the account once more meets the live connection instead of making a second one,
+ * also when capture has since stored the connection under the account's verified identity.
+ */
+async function undeletedAccountId(store: ConnectorInstanceStore, binding: AccountBinding): Promise<string> {
+  const { connectorId, ownerSubjectId, sourceBindingKey, sourceKind } = binding;
+  let id = makeConnectorInstanceId(ownerSubjectId, connectorId, sourceKind, sourceBindingKey);
+  // biome-ignore lint/performance/noAwaitInLoops: each id depends on the one before it.
+  while (await store.getTombstoneByConnectionId(id)) {
+    id = makeConnectorInstanceId(ownerSubjectId, connectorId, sourceKind, `${sourceBindingKey}\n${id}`);
+  }
+  return id;
+}
+
 async function createDraftConnection(
   ctx: MountRefStaticSecretDraftConnectionContext,
   input: {
@@ -406,21 +421,21 @@ async function createDraftConnection(
     ? `${displayNameForConnector(input.connectorId, input.manifest)} · ${idValue}`
     : displayNameForConnector(input.connectorId, input.manifest);
   const displayName = input.displayName ?? fallbackDisplayName;
-  // The owner asks for this account by hand, which is what the mark a deletion leaves waits for.
-  await store.clearTombstoneByBinding({
+  const binding: AccountBinding = {
     connectorId: input.connectorId,
     ownerSubjectId: input.ownerSubjectId,
     sourceBindingKey,
     sourceKind: "account",
-  });
+  };
+  // The owner asks for this account by hand, so a mark that a deletion left no longer holds the account. It still
+  // holds the deleted connection's id: an account that is deleted and added again starts as a new one.
+  await store.releaseTombstoneBinding(binding);
   const instance = await store.upsert({
-    connectorId: input.connectorId,
+    ...binding,
+    connectorInstanceId: await undeletedAccountId(store, binding),
     createdAt: now,
     displayName,
-    ownerSubjectId: input.ownerSubjectId,
     sourceBinding: { kind: "static_secret_draft", setup_fields: input.setupFields },
-    sourceBindingKey,
-    sourceKind: "account",
     status: "draft",
     updatedAt: now,
   });

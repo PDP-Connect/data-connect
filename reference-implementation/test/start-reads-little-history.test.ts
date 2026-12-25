@@ -16,6 +16,7 @@ import { emitControllerBootedAndStashEpoch, reconcileOrphanedRunsAtBoot } from "
 import { clearCurrentBootEpoch, emitSpineEvent } from "../lib/spine.ts";
 import { getDb } from "../server/db.ts";
 import {
+  BOOTED_EVENT_INDEXES,
   closePostgresStorage,
   postgresQuery,
   RUN_STARTED_INDEXES,
@@ -40,16 +41,23 @@ const scenario = createScenario({
 
 afterEach(clearCurrentBootEpoch);
 
-/** Enough other events that PostgreSQL has a reason to prefer an index. */
+/**
+ * Enough other events that PostgreSQL has a reason to prefer an index. Their rows are not stored in event order, as
+ * after an update that rewrote the history: that makes a read in event order look expensive to its planner.
+ */
 async function addOtherEvents(spec: StorageSpec): Promise<void> {
   const columns = `event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id, object_type, object_id,
     status, data_json, version`;
   const values = `'query.received', '2026-05-10T12:00:00.000Z', '2026-05-10T12:00:00.000Z', 'default', 'trc_other', 'client',
-    'app', 'query', 'qry', 'succeeded', '{"note":"other"}', 'v1'`;
+    'app', 'query', 'qry', 'succeeded', '{"note":"${"other ".repeat(50)}"}', 'v1'`;
   if (spec.backend === "postgres") {
     await postgresQuery(
       `INSERT INTO spine_events (event_id, ${columns}) SELECT 'evt_other_' || n, ${values} FROM generate_series(1, 5000) AS n`,
     );
+    for (const part of [0, 1, 2, 3]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each part is stored after the one before it.
+      await postgresQuery(`UPDATE spine_events SET version = version WHERE abs(hashtext(event_id)) % 4 = ${part}`);
+    }
     await postgresQuery("ANALYZE spine_events");
     return;
   }
@@ -58,40 +66,41 @@ async function addOtherEvents(spec: StorageSpec): Promise<void> {
      INSERT INTO spine_events (event_id, event_seq, ${columns})
      SELECT 'evt_other_' || n, n + (SELECT COALESCE(MAX(event_seq), 0) FROM spine_events), ${values} FROM numbers`,
   );
+  getDb().exec("ANALYZE");
 }
 
 /** The plan of the statement that contains `text`, as `run` sends it. */
 async function planOf(spec: StorageSpec, text: string, run: () => Promise<unknown>): Promise<string> {
-  const sent: { params: unknown[]; sql: string }[] = [];
   if (spec.backend === "postgres") {
+    const plans: Promise<{ rows: { "QUERY PLAN": string }[] }>[] = [];
     const original = Client.prototype.query as (...args: unknown[]) => unknown;
     const spy = mock.method(Client.prototype, "query", function capture(this: Client, ...args: unknown[]) {
-      if (typeof args[0] === "string") {
-        sent.push({ params: Array.isArray(args[1]) ? args[1] : [], sql: args[0] });
+      if (typeof args[0] === "string" && args[0].includes(text)) {
+        // Asked on the same connection just before the statement, so the settings of its transaction count.
+        const params = Array.isArray(args[1]) ? args[1] : [];
+        plans.push(original.call(this, `EXPLAIN ${args[0]}`, params) as (typeof plans)[number]);
       }
       return original.apply(this, args);
     } as never);
     await run();
     spy.mock.restore();
-  } else {
-    const prototype = Object.getPrototypeOf(getDb()) as { prepare: (sql: string) => unknown };
-    const original = prototype.prepare;
-    const spy = mock.method(prototype, "prepare", function capture(this: unknown, sql: string) {
-      sent.push({ params: [], sql });
-      return original.call(this, sql);
-    });
-    await run();
-    spy.mock.restore();
+    assert.ok(plans[0], `a statement with ${text}`);
+    return (await plans[0]).rows.map((row) => row["QUERY PLAN"]).join("\n");
   }
-  const [statement] = sent.filter(({ sql }) => sql.includes(text));
+  const sent: string[] = [];
+  const prototype = Object.getPrototypeOf(getDb()) as { prepare: (sql: string) => unknown };
+  const original = prototype.prepare;
+  const spy = mock.method(prototype, "prepare", function capture(this: unknown, sql: string) {
+    sent.push(sql);
+    return original.call(this, sql);
+  });
+  await run();
+  spy.mock.restore();
+  const statement = sent.find((sql) => sql.includes(text));
   assert.ok(statement, `a statement with ${text}`);
-  if (spec.backend === "postgres") {
-    const plan = await postgresQuery<{ "QUERY PLAN": string }>(`EXPLAIN ${statement.sql}`, statement.params);
-    return plan.rows.map((row) => row["QUERY PLAN"]).join("\n");
-  }
-  const marks = (statement.sql.match(/\?/g) ?? []).map(() => "x");
+  const marks = (statement.match(/\?/g) ?? []).map(() => "x");
   return getDb()
-    .prepare(`EXPLAIN QUERY PLAN ${statement.sql}`)
+    .prepare(`EXPLAIN QUERY PLAN ${statement}`)
     .all<{ detail: string }>(...marks)
     .map((row) => row.detail)
     .join("\n");
@@ -115,16 +124,18 @@ scenario("each server counts its own starts", async () => {
 
 scenario("a start finds its number and the open runs without reading the whole history", async (spec) => {
   await addOtherEvents(spec);
-  const bootPlan = await planOf(spec, "next_seq", () => boot("server-a"));
-  assert.match(
-    bootPlan,
-    spec.backend === "postgres" ? /Index Scan Backward using spine_events_event_seq_key/ : /USING INDEX idx_spine_events_seq/,
-    bootPlan,
-  );
-  assert.doesNotMatch(bootPlan, /Seq Scan|Sort|TEMP B-TREE/, bootPlan);
-
+  const assertBootReads = async (controllerId: string, index: string) => {
+    const plan = await planOf(spec, "next_seq", () => boot(controllerId));
+    assert.ok(plan.includes(index), plan);
+    assert.doesNotMatch(plan, /Seq Scan|Sort|TEMP B-TREE/, plan);
+  };
+  const walk = spec.backend === "postgres" ? "Index Scan Backward using spine_events_event_seq_key" : "INDEX idx_spine_events_seq";
+  await assertBootReads("server-a", walk);
   if (spec.backend === "postgres") {
+    // The first start after an update has walked; the index is built while the server runs.
     await runPostgresRunHistoryIndexMaintenance();
+    await assertBootReads("server-a", BOOTED_EVENT_INDEXES[0].name);
+    await assertBootReads("never-started-here", BOOTED_EVENT_INDEXES[0].name);
   }
   const epoch = await boot("server-a");
   const runsPlan = await planOf(spec, "AS awaiting_interaction", () => reconcileOrphanedRunsAtBoot(epoch));

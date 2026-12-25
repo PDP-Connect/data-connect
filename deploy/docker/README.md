@@ -408,9 +408,35 @@ after a restart, the history continues where it was, but the index of a source t
 was not finished starts again.
 
 If the background work disturbs you too much, go back: stop the server,
-restore the backup you made before the upgrade, and start the version you had. What
-was synced after that backup is not in it. Access you ended and data you deleted after that backup come back too: end or
-delete them again.
+restore the backup you made before the upgrade,
+[mark the data as restored](#after-you-restore-a-backup), and start the version you had.
+What was synced after that backup is not in it. Access you ended and data you deleted after
+that backup come back too: end or delete them again.
+
+### After you restore a backup
+
+Your computers remember what they already sent to the server. A restored server no longer
+has what they sent after the backup. Tell it that it was restored, so that they send it
+again. Do this each time you restore a backup, **before the server starts**. If the server
+starts first, a computer can sync at once and leave those records out.
+
+Use the version that you will start, here `0.10.0`. A newer version would upgrade the
+restored database. Versions before 0.10.0 do not have this command and do not need it.
+
+```sh
+# docker run (the volume and the version from your own command):
+docker run --rm -v pdpp_data:/var/lib/pdpp ghcr.io/pdp-connect/data-connect/core:0.10.0 \
+  node --import tsx reference-implementation/scripts/mark-storage-restored.ts --db /var/lib/pdpp/pdpp.sqlite
+
+# or, compose, after you set PDPP_CORE_IMAGE in .env to that version:
+docker compose run --rm core \
+  node --import tsx reference-implementation/scripts/mark-storage-restored.ts
+```
+
+If your `docker run` command sets `PDPP_DATABASE_ENCRYPTION_KEY`, set it here too. The
+command ends with `storage epoch advanced for N connection(s)`. `N` counts the accounts and
+computers in the backup; if it is 0 although you had some, the volume or the path is wrong.
+Invitations and sign-in help links that nobody used yet stop working: make new ones.
 
 After an upgrade from a version before v0.11.0, an app that asks for only some of
 the fields you allowed also gets the fields that its approval lists as required.
@@ -647,6 +673,9 @@ The old container and the `backup` and `backup-scan` folders stay until you remo
      ```
 
    Keep `backup` until the new server has run correctly for as long as you need to be sure.
+   If you go back to it, or to the old container, after a computer has synced to the new server,
+   [mark the data as restored](#after-you-restore-a-backup) first, with the image and the database
+   path of the server you go back to.
 
 ## Revision drift monitoring
 
