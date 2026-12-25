@@ -14,6 +14,8 @@ export const FULL_ACCESS = "Full access";
 export const FULL_ACCESS_UNKNOWN = "Couldn’t check all full-access apps.";
 export const CAN_READ_EVERYTHING = "Can read everything";
 export const SCRIPT_OR_TOOL = "Script or tool";
+export const OWN_PAGES = "DataConnect’s own pages";
+export const OWN_PAGES_EXPLAINED = "Part of DataConnect, so they can’t be removed here";
 /** What a request to sign in a script or tool as the owner asks for. It names no data source, because it covers them all. */
 export const OWNER_DEVICE_READS = "read and manage all your data";
 /** Requests that wait behind the one a page shows. */

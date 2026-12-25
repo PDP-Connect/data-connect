@@ -3,7 +3,7 @@
 import { productPageNames } from "@pdpp/display/product-words";
 import { buttonClass } from "../components/button.tsx";
 import { ListPage } from "../components/page-kinds.tsx";
-import { RowGroup, type ListGroupData } from "../components/row.tsx";
+import { Row, RowGroup, type ListGroupData } from "../components/row.tsx";
 import Link from "next/link";
 import { DayCut } from "../history/day-cut-client.tsx";
 import { StateMark } from "../components/state-mark.tsx";
@@ -18,7 +18,7 @@ import { loadApps, loadRefusedApp } from "./load-apps.ts";
 import { RefusalStatus } from "./refusal-status.tsx";
 import { PendingApprovalRow } from "./pending-approval-row.tsx";
 import { fullAccessDetailId, groupFullAccess, loadFullAccess } from "./full-access.ts";
-import { CAN_READ_EVERYTHING, FULL_ACCESS, FULL_ACCESS_UNKNOWN, NO_APP_CAN_READ_YET, SCRIPT_OR_TOOL } from "./app-access-words.ts";
+import { CAN_READ_EVERYTHING, FULL_ACCESS, FULL_ACCESS_UNKNOWN, NO_APP_CAN_READ_YET, OWN_PAGES, OWN_PAGES_EXPLAINED, SCRIPT_OR_TOOL } from "./app-access-words.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export const dynamic = "force-dynamic";
 export const metadata = { title: productPageNames.apps };
@@ -127,6 +127,11 @@ export default async function AppsPage({
               };
             })}
           />
+        ) : null}
+        {!forSource && full.ownPages ? (
+          <RowGroup>
+            <Row name={OWN_PAGES} second={`${CAN_READ_EVERYTHING} · ${OWN_PAGES_EXPLAINED}`} />
+          </RowGroup>
         ) : null}
       </ListPage>
     </RecordroomShellWithPalette>
