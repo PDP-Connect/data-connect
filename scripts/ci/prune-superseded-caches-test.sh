@@ -13,7 +13,7 @@ a=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 b=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 c=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 d=dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-next=next-build-cache-v1-Linux-node24.22.1-workers1-ask-e2e-empty
+next=next-build-cache-v1-Linux-node24.24.0-workers1-ask-e2e-empty
 int=refs/heads/integration
 now=2026-12-08T20:00:00Z
 entry() { printf '{"id":%s,"key":"%s","ref":"%s","version":"%s","created_at":"%s","last_accessed_at":"%s"},\n' "$@"; }
@@ -32,8 +32,8 @@ entry() { printf '{"id":%s,"key":"%s","ref":"%s","version":"%s","created_at":"%s
   entry 7 "node-cache-Linux-x64-npm-$new" $int v1 2026-12-08T13:00:00Z 2026-12-08T13:00:00Z
   # Older lockfile saved late by a slow run (newer by save time): both stay. The current
   # lockfile's entry 8 was read an hour ago, so it is the most recently used.
-  entry 8 "node-modules-v6-Linux-ubuntu24.04-node24.22.1-$new" $int v1 2026-12-08T12:00:00Z 2026-12-08T19:00:00Z
-  entry 9 "node-modules-v6-Linux-ubuntu24.04-node24.22.1-$old" $int v1 2026-12-08T12:30:00Z 2026-12-08T12:30:00Z
+  entry 8 "node-modules-v6-Linux-ubuntu24.04-node24.24.0-$new" $int v1 2026-12-08T12:00:00Z 2026-12-08T19:00:00Z
+  entry 9 "node-modules-v6-Linux-ubuntu24.04-node24.24.0-$old" $int v1 2026-12-08T12:30:00Z 2026-12-08T12:30:00Z
   # pnpm store downloads follow the same rule as the npm downloads they replace.
   entry 18 "pnpm-store-v1-Linux-x64-$old" $int v1 2026-12-08T09:00:00Z 2026-12-08T09:00:00Z
   entry 19 "pnpm-store-v1-Linux-x64-$new" $int v1 2026-12-08T13:00:00Z 2026-12-08T13:00:00Z

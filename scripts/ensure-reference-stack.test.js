@@ -1326,7 +1326,7 @@ if (process.argv[2] === "rebuild") {
     const previous = { npm: process.env.npm_execpath, cache: process.env.NATIVE_REBUILD_CACHE_DIR, node: process.env.PDPP_NODE_VERSION }
     process.env.npm_execpath = recorderPath
     process.env.NATIVE_REBUILD_CACHE_DIR = cacheRoot
-    process.env.PDPP_NODE_VERSION = "24.22.1"
+    process.env.PDPP_NODE_VERSION = "24.24.0"
     try {
       installStagedDependencies(project, stage, process.execPath)
     } finally {
@@ -1368,12 +1368,12 @@ if (process.argv[2] === "rebuild") {
     const cacheRoot = mkdtempSync(join(tmpdir(), "reference-stack-native-"))
     temporaryRoots.push(cacheRoot)
     const { stage } = stagedInstall(cacheRoot)
-    const key = rebuiltPackagesKey(stage, "24.22.1")
+    const key = rebuiltPackagesKey(stage, "24.24.0")
     expect(rebuiltPackagesKey(stage, "24.23.0")).not.toBe(key)
     writeFileSync(
       join(stage, "node_modules", "better-sqlite3", "package.json"),
       JSON.stringify({ name: "better-sqlite3", version: "12.0.1" })
     )
-    expect(rebuiltPackagesKey(stage, "24.22.1")).not.toBe(key)
+    expect(rebuiltPackagesKey(stage, "24.24.0")).not.toBe(key)
   })
 })
