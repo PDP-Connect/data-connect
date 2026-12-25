@@ -1292,10 +1292,11 @@ function hasOnlyFirstPageRecentFilters(filters: SpineCorrelationFilters): boolea
 }
 
 interface RecentCorrelationScanRow {
-  readonly id: string;
-  readonly last_at: string;
+  /** Null on the one row that says rows were read and no id among them is wanted. */
+  readonly id: string | null;
+  readonly last_at: string | null;
   readonly scanned: number;
-  readonly oldest_at: string;
+  readonly oldest_at: string | null;
   readonly boundary: string | null;
 }
 
@@ -1324,30 +1325,34 @@ async function scanRecentCorrelationRows(
 ): Promise<string[]> {
   let found: string[] = [];
   for (const width of recentCorrelationScanWidths(limit, base)) {
-    const result = await postgresQuery<RecentCorrelationScanRow>(
+    // The planner prices this read of at most `width` index entries as a read of the whole table, which is past the
+    // point where PostgreSQL compiles a plan: half a second of compiling for a read of a few milliseconds.
+    const result = await postgresQueryWithoutJit<RecentCorrelationScanRow>(
       `WITH batch AS (
          SELECT ${column} AS id, occurred_at
          FROM spine_events
          WHERE ${column} IS NOT NULL${scope.sql}
          ORDER BY occurred_at DESC, event_seq DESC
          LIMIT $1
-       ), newest AS (
+       ), ids AS (
          SELECT id, MAX(occurred_at) AS last_at FROM batch GROUP BY id
+       ), newest AS (
+         SELECT id, last_at FROM ids${scope.idSql ? ` WHERE ${scope.idSql("ids.id")}` : ""}
        ), cutoff AS (
          SELECT last_at FROM newest ORDER BY last_at DESC OFFSET $2 LIMIT 1
        ), span AS (
          SELECT COUNT(*)::int AS scanned, MIN(occurred_at) AS oldest_at FROM batch
        )
        SELECT newest.id, newest.last_at, span.scanned, span.oldest_at, (SELECT last_at FROM cutoff) AS boundary
-       FROM newest CROSS JOIN span
-       WHERE newest.last_at >= COALESCE((SELECT last_at FROM cutoff), newest.last_at)`,
-      [width, limit, ...scope.params]
+       FROM span LEFT JOIN newest ON newest.last_at >= COALESCE((SELECT last_at FROM cutoff), newest.last_at)`,
+      [width, limit, ...scope.params],
+      scope.timeoutMs
     );
     const first = result.rows[0];
     if (!first) {
       return [];
     }
-    found = result.rows.map((row) => row.id);
+    found = result.rows.flatMap((row) => row.id ?? []);
     // Every row was read, or fewer rows exist than the width: nothing older can change the answer.
     if (width === null || first.scanned < width) {
       return found;
@@ -1387,20 +1392,29 @@ async function recentCorrelationAggregates(
   column: CorrelationColumn,
   limit: number,
   scope: RecentScanScope,
-  base?: number
+  base?: number,
+  after: SummaryCursor | null = null
 ): Promise<CorrelationAggregateRow[]> {
-  const candidates = await scanRecentCorrelationRows(column, limit, scope, base);
-  if (candidates.length === 0) {
+  // A page after a cursor totals every row of the scope, from an index alone; the first page only its candidates.
+  const candidates = after ? null : await scanRecentCorrelationRows(column, limit, scope, base);
+  if (candidates?.length === 0) {
     return [];
   }
-  const aggregate = await postgresQuery<CorrelationAggregateRow>(
-    `SELECT ${column} AS id, MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at, COUNT(*)::int AS event_count
-     FROM spine_events
-     WHERE ${column} = ANY($1::text[])${scope.sql}
-     GROUP BY ${column}
+  const read = (sql: string, params: unknown[]) =>
+    scope.timeoutMs
+      ? postgresQueryWithoutJit<CorrelationAggregateRow>(sql, params, scope.timeoutMs)
+      : postgresQuery<CorrelationAggregateRow>(sql, params);
+  const aggregate = await read(
+    `SELECT id, first_at, last_at, event_count
+     FROM (
+       SELECT ${column} AS id, MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at, COUNT(*)::int AS event_count
+       FROM spine_events
+       WHERE ${column} ${after ? "IS NOT NULL" : "= ANY($1::text[])"}${scope.sql}
+       GROUP BY ${column}${after ? ` HAVING ${afterCursorPredicate(column, `$${scope.params.length + 3}`, "$1")}` : ""}
+     ) AS ids${scope.idSql ? ` WHERE ${scope.idSql("ids.id")}` : ""}
      ORDER BY last_at DESC, id ASC
      LIMIT $2`,
-    [candidates, limit + 1, ...scope.params]
+    [after ? after.id : candidates, limit + 1, ...scope.params, ...(after ? [after.lastAt] : [])]
   );
   return aggregate.rows;
 }
@@ -1410,8 +1424,27 @@ async function recentCorrelationAggregates(
  * values of their own first).
  */
 interface RecentScanScope {
+  /**
+   * A condition on an id, checked once per id after its rows are grouped. In `sql` it would be checked on every event:
+   * 1.3 million times, 20 s, on a connection with 66,000 runs.
+   */
+  readonly idSql?: (id: string) => string;
   readonly sql: string;
   readonly params: QueryParameter[];
+  /** The most one statement may take; past it the read throws `PostgresStatementTimeoutError`. Absent: no limit. */
+  readonly timeoutMs?: number;
+}
+
+const DEFAULT_CONNECTION_RUN_READ_TIMEOUT_MS = 15_000;
+
+/**
+ * The most one statement may take when it reads one connection's runs, so that a few slow ones cannot hold every
+ * database connection the pages need. Its callers answer "unknown" past it. Well above the 2 to 3 s such a read takes
+ * at 100,000 runs. Read per call, so a test can lower it.
+ */
+function connectionRunReadTimeoutMs(): number {
+  const configured = Number(process.env.PDPP_CONNECTION_RUN_READ_TIMEOUT_MS);
+  return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_CONNECTION_RUN_READ_TIMEOUT_MS;
 }
 
 /**
@@ -1423,14 +1456,13 @@ interface RecentScanScope {
  * source index. With the per-row form the planner reads the connection's whole history, which costs seconds per call
  * on a connection with a few hundred thousand events, and the scheduler asks for every scheduled connection on every
  * tick. A connection with no recorded owner keeps the full aggregate, as does a list with any filter that decides
- * which ids come first. A status other than in-progress does not count: it is applied after summarizing
- * (postgresListSpineCorrelations), as on the full path.
+ * which ids come first. A status other than in-progress is still decided after summarizing
+ * (postgresListSpineCorrelations); here it only leaves out the runs that cannot have it (endedOtherwisePredicate).
  */
 async function connectionScanScope(column: CorrelationColumn, filters: SpineCorrelationFilters): Promise<RecentScanScope | "empty" | null> {
   const connectorInstanceId = filters.connectorInstanceId;
   if (
     !connectorInstanceId ||
-    filters.cursor ||
     filters.since ||
     filters.until ||
     filters.clientId ||
@@ -1465,7 +1497,33 @@ async function connectionScanScope(column: CorrelationColumn, filters: SpineCorr
     params.push(filters.sourceId);
     parts.push(`source_id = $${params.length + 2}`);
   }
-  return { params, sql: parts.map((part) => ` AND ${part}`).join("") };
+  const sql = parts.map((part) => ` AND ${part}`).join("");
+  const timeoutMs = connectionRunReadTimeoutMs();
+  if (column === "run_id" && filters.status) {
+    const statusParam = `$${params.push(String(filters.status)) + 2}`;
+    return { idSql: (id) => endedOtherwisePredicate(id, "$3", statusParam), params, sql, timeoutMs };
+  }
+  return { params, sql, timeoutMs };
+}
+
+/**
+ * Leaves out the runs of one connection that ended, and never with the wanted status. Without it, asking for a status
+ * a connection rarely or never had summarizes its whole history, window by window, to find nothing.
+ *
+ * It only narrows: a run with no end event, an unknown end status or several ends of which one matches stays in, and
+ * its summary decides (projectSummaryStatus).
+ */
+function endedOtherwisePredicate(runId: string, instanceParam: string, statusParam: string): string {
+  // NOT EXISTS, not NOT IN: PostgreSQL reads a NOT IN list too long for its memory again for every run.
+  return `NOT EXISTS (
+    SELECT 1 FROM spine_events ended
+    WHERE ended.run_id = ${runId} AND ended.connector_instance_id = ${instanceParam}
+      AND ended.event_type = ANY (ARRAY['run.completed', 'run.failed', 'run.cancelled', 'run.abandoned'])
+      AND ended.status NOT IN ('', 'unknown', ${statusParam})
+      AND NOT EXISTS (
+        SELECT 1 FROM spine_events other
+        WHERE other.run_id = ended.run_id AND other.status = ${statusParam}
+          AND other.event_type = ANY (ARRAY['run.completed', 'run.failed', 'run.cancelled', 'run.abandoned'])))`;
 }
 
 const SPINE_INSERT_EVENT_SQL = `INSERT INTO spine_events (
@@ -1742,6 +1800,23 @@ function inProgressRunPredicate(terminalTypesParam: string, subjectBinding: stri
         WHERE terminal.run_id = lease.run_id AND terminal.event_type = ANY(${terminalTypesParam}) AND terminal.status <> 'unknown'))`;
 }
 
+interface SummaryCursor {
+  readonly id: string;
+  readonly lastAt: string;
+}
+
+/** Reads the keyset cursor `<last_at>::<id>` (encodeSummaryCursor); null when there is none. */
+function parseSummaryCursor(value: unknown): SummaryCursor | null {
+  const cursor = typeof value === "string" ? value : "";
+  const separator = cursor.indexOf("::");
+  return separator > 0 ? { id: cursor.slice(separator + 2), lastAt: cursor.slice(0, separator) } : null;
+}
+
+/** The groups after a cursor in the lists' `last_at DESC, id ASC` order. */
+function afterCursorPredicate(column: CorrelationColumn, lastAtParam: string, idParam: string): string {
+  return `(MAX(occurred_at) < ${lastAtParam} OR (MAX(occurred_at) = ${lastAtParam} AND ${column} > ${idParam}))`;
+}
+
 function buildCorrelationAggregateQuery(
   column: CorrelationColumn,
   filters: SpineCorrelationFilters,
@@ -1787,16 +1862,10 @@ function buildCorrelationAggregateQuery(
     params.push(filters.until);
     havingParts.push(`MIN(occurred_at) <= $${params.length}`);
   }
-  // Keyset cursor `<last_at>::<id>`, matching the `last_at DESC, id ASC` order below.
-  const cursor = typeof filters.cursor === "string" ? filters.cursor : "";
-  const cursorSeparator = cursor.indexOf("::");
-  if (cursorSeparator > 0) {
-    params.push(cursor.slice(0, cursorSeparator), cursor.slice(cursorSeparator + 2));
-    const lastAtPlaceholder = `$${params.length - 1}`;
-    const idPlaceholder = `$${params.length}`;
-    havingParts.push(
-      `(MAX(occurred_at) < ${lastAtPlaceholder} OR (MAX(occurred_at) = ${lastAtPlaceholder} AND ${column} > ${idPlaceholder}))`
-    );
+  const after = parseSummaryCursor(filters.cursor);
+  if (after) {
+    params.push(after.lastAt, after.id);
+    havingParts.push(afterCursorPredicate(column, `$${params.length - 1}`, `$${params.length}`));
   }
   const havingSql = havingParts.length > 0 ? ` HAVING ${havingParts.join(" AND ")}` : "";
   params.push(limit + 1);
@@ -1825,7 +1894,7 @@ async function loadCorrelationAggregates(
     return [];
   }
   if (connection) {
-    return recentCorrelationAggregates(column, limit, connection);
+    return recentCorrelationAggregates(column, limit, connection, undefined, parseSummaryCursor(filters.cursor));
   }
   const query = buildCorrelationAggregateQuery(column, filters, limit);
   const result = await postgresQuery<CorrelationAggregateRow>(query.sql, query.params);

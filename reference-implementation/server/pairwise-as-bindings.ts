@@ -349,13 +349,21 @@ export function createPairwiseBindingProducer(
     const clientSector = context.resolveClientSector(OWNER_READ_CLIENT_ID);
     const bindings: PairwiseInstanceBinding[] = [];
     const missingSources = new Set<string>();
+    // Reading a connector's source checks its installed files byte by byte: once per connector in one answer, however
+    // many connections use it. Nothing is kept for the next answer.
+    const declaredByConnector = new Map<string, ReturnType<typeof declaredFor>>();
+    const declaredOnce = (connectorId: string) => {
+      const declared = declaredByConnector.get(connectorId) ?? declaredFor(connectorId);
+      declaredByConnector.set(connectorId, declared);
+      return declared;
+    };
     for (const instance of await sources.listOwnerInstances(info)) {
       if (instance.status !== "active" || instance.revokedAt !== null) {
         continue;
       }
       let stage: PairwiseAttachFailure["stage"] = "owner_source";
       try {
-        const declared = await declaredFor(instance.connectorId);
+        const declared = await declaredOnce(instance.connectorId);
         if (!declared) {
           if (!missingSources.has(instance.connectorId)) {
             missingSources.add(instance.connectorId);

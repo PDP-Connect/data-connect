@@ -478,7 +478,7 @@
     "server/pairwise-identity.ts#initializePairwiseIdentityRootKey": 1,
     "server/pairwise-identity.ts#lookupPairwiseInstanceMapping.withPostgresTransaction(callback)": 1,
     "server/pairwise-identity.ts#persistTrustedClientSectorMembership.withPostgresTransaction(callback)": 1,
-    "server/pairwise-identity.ts#resolvePairwiseHandle.withPostgresTransaction(callback)": 1,
+    "server/pairwise-identity.ts#resolvePairwiseHandle": 1,
     "server/postgres-storage.ts#bootstrapPostgresSchema.(anonymous)": 1,
     "server/postgres-storage.ts#runPostgresSemanticHnswMaintenance": 1,
     "server/record-live-count-seeding.ts#runRecordLiveCountSeedRound": 1,

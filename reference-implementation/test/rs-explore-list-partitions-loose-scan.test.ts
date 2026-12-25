@@ -33,7 +33,7 @@ import {
   buildPostgresExploreTimelineDeps,
   buildSqliteExploreTimelineDeps,
 } from "../server/explore-timeline-substrate.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import { personScopeFromOwnerToken } from "../server/person-scope.ts";
@@ -399,6 +399,67 @@ if (POSTGRES_URL) {
       await postgresQuery("DELETE FROM records WHERE connector_instance_id = ANY($1::text[])", [
         [`lp_cin_a_${SUFFIX}`, `lp_cin_b_${SUFFIX}`, `lp_cin_c_${SUFFIX}`],
       ]);
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+
+  test("listPartitions (postgres): a kind the caller did not ask for is stepped over, not read", async () => {
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    const big = `lp_big_${SUFFIX}`;
+    const small = `lp_small_${SUFFIX}`;
+    try {
+      // "attachments" sorts before "messages", so the walk meets it first; the whole "big" connection sorts before "small".
+      await postgresQuery(
+        `INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, semantic_time, primary_key_text)
+         SELECT 'ctype_a', $1, 'attachments', 'k' || g, '{}', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'k' || g
+           FROM generate_series(1, 20000) g`,
+        [big]
+      );
+      for (const connectorInstanceId of [big, small]) {
+        // biome-ignore lint/performance/noAwaitInLoops: two rows.
+        await rawInsertPostgres({ connectorId: "ctype_a", connectorInstanceId, deleted: false, recordKey: "m1", stream: "messages" });
+      }
+      await postgresQuery("ANALYZE records");
+
+      const deps = buildPostgresExploreTimelineDeps(INSTALL_OWNER);
+      const connectionIds = [big, small];
+      const pool = getPostgresPool() as unknown as { query: (text: string, params: unknown[]) => Promise<unknown> };
+      const send = pool.query;
+      for (const [scope, expected] of [
+        [{ connectionIds, streams: ["messages"] }, [big, small]],
+        [{ connectionIds, excludeStreams: ["attachments"] }, [big, small]],
+        [{ connectionIds, excludeConnectionIds: [big] }, [small]],
+      ] as const) {
+        const sent: { params: unknown[]; text: string }[] = [];
+        pool.query = (text, params) => {
+          sent.push({ params, text });
+          return send.call(pool, text, params);
+        };
+        try {
+          // biome-ignore lint/performance/noAwaitInLoops: one read at a time while its statement is captured.
+          const found = await deps.listPartitions(scope);
+          assertSameOrderedSet(
+            found,
+            expected.map((connectorId) => ({ connectorId, connectorType: "ctype_a", stream: "messages" })),
+            Object.keys(scope).join(" + ")
+          );
+        } finally {
+          pool.query = send;
+        }
+        const walk = sent.find((statement) => statement.text.includes("WITH RECURSIVE"));
+        assert.ok(walk, "the walk's statement was captured");
+        const plan = await postgresQuery<{ "QUERY PLAN": string }>(`EXPLAIN (ANALYZE, BUFFERS, TIMING OFF) ${walk.text}`, walk.params);
+        const text = plan.rows.map((row) => row["QUERY PLAN"]).join("\n");
+        const skipped = [...text.matchAll(/Rows Removed by Filter: (\d+)/gu)].reduce((sum, match) => sum + Number(match[1]), 0);
+        assert.ok(skipped < 100, `${text}\n${Object.keys(scope).join(" + ")}: read and dropped ${skipped} rows`);
+        // Every step goes straight to the next kind: the 20,000 entries between two kinds fill well over 100 index pages.
+        const [hit = 0, read = 0] = [/Buffers: shared.*?hit=(\d+)/u, /Buffers: shared.*?read=(\d+)/u].map((count) => Number(count.exec(text)?.[1] ?? 0));
+        assert.ok(hit + read > 0 && hit + read < 100, `${text}\n${Object.keys(scope).join(" + ")}: read ${hit + read} pages`);
+      }
+    } finally {
+      await postgresQuery("DELETE FROM records WHERE connector_instance_id = ANY($1::text[])", [[big, small]]);
       await closePostgresStorage();
       closeDb();
     }
