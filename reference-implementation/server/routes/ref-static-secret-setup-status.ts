@@ -36,7 +36,6 @@ import {
 } from "../../runtime/static-secret-setup-status.ts";
 import {
   type ConnectorManifestLike,
-  signInReturnsToConnection,
   staticSecretCredentialCaptureFromManifest,
 } from "../connection-setup-plan.ts";
 import { readCollectionFactsFromTerminalData } from "../runtime-collection-facts.ts";
@@ -664,9 +663,7 @@ async function handleRefStaticSecretSetupStatus(
       setupKind
     );
 
-    res
-      .status(200)
-      .json({ ...status, sign_in_returns_to_this_connection: signInReturnsToConnection(instance.sourceBinding, manifest) });
+    res.status(200).json(status);
   } catch (err) {
     ctx.handleError(res, err);
   }

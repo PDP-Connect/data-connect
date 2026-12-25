@@ -88,3 +88,10 @@ test("the fold opens in place to the day's rows", () => {
   assert.equal(document.querySelectorAll('[data-row="sync"]').length, 0)
   cleanup()
 })
+
+test("a folded day that is not complete keeps the way to all of a source's syncs outside the fold", () => {
+  const rows = [...finished(6), ...Array.from({ length: 2 }, (_, i) => sync(30 + i, { connection_id: "quiet", records: 0 }))]
+  const doc = page(rows, [{ day: DAY, connection_id: "quiet" }])
+  assert.equal(fold(doc)?.getAttribute("aria-expanded"), "false")
+  assert.match(doc.body.textContent ?? "", /All .+ syncs/)
+})

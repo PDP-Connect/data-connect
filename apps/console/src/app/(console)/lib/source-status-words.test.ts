@@ -1722,7 +1722,8 @@ test("other stops keep the trigger rule: a manual stop with a schedule armed sti
   assert.equal(answer.action?.label, "Sync again");
 });
 
-// A schedule that is off reads "Only when you choose Sync now"; the newest stop never takes the ordinary sync away.
+// A schedule that is off reads "Only when you choose Sync now" while nothing is wrong. A newest sync that stopped is
+// said as for any other source.
 function pausedWithStop(connector_error: unknown, run: Record<string, unknown> = {}): RefConnectorSummary {
   const base = failedAfterSource(connector_error);
   // The schedule is paused (an owner state), not the whole source: its status is still active.
@@ -1730,13 +1731,13 @@ function pausedWithStop(connector_error: unknown, run: Record<string, unknown> =
   return { ...paused, last_run: { ...(base.last_run as object), ...run } as never, rendered_verdict: base.rendered_verdict };
 }
 
-test("a schedule that is off keeps its words, and a run-now follows the server’s answer whatever the newest stop suggests", () => {
+test("a schedule that is off reports a stopped sync, and a run-now follows the server’s answer whatever the stop suggests", () => {
   for (const recovery_hint of ["not_retriable", "retry_by_runtime", "update_selector", "retry_on_connector_upgrade"]) {
     const stopped = pausedWithStop({ code: "some_new_source_code", retryable: false, recovery_hint });
     const answer = sourceAnswer(stopped, { now: NOW });
-    assert.equal(answer.row, 20, recovery_hint);
+    assert.deepEqual([answer.row, answer.problem], [16, true], recovery_hint);
     const refusedSummary = { ...stopped, manual_start: { admitted: false as const, reason: "run_already_active", until: null } };
-    assert.equal(sourceAnswer(refusedSummary, { now: NOW }).row, 20, recovery_hint);
+    assert.equal(sourceAnswer(refusedSummary, { now: NOW }).row, 16, recovery_hint);
     assert.equal(canStartSync(stopped), true, recovery_hint);
     assert.equal(canStartSync(refusedSummary), false, recovery_hint);
   }
@@ -1744,7 +1745,7 @@ test("a schedule that is off keeps its words, and a run-now follows the server�
 
 test("a schedule that is off still allows a run-now after an ordinary stop or a finished sync", () => {
   const ordinary = sourceAnswer(pausedWithStop({ code: "some_new_source_code", retryable: false }), { now: NOW });
-  assert.equal(ordinary.row, 20);
+  assert.deepEqual([ordinary.row, ordinary.problem], [16, true]);
   const finishedSummary = pausedWithStop({ code: "x", recovery_hint: { action: "not_retriable" } }, { status: "succeeded" });
   assert.equal(canStartSync(finishedSummary), true, "a finished sync with no refusal still allows a run-now");
 });
@@ -2324,8 +2325,50 @@ test("each problem with no step of its own says what happened and asks for the l
     ["Some records stuck", "Some records couldn’t be saved yet"],
   ];
   for (const [label, words] of cases) {
-    const value = source({ owner_state: null as never, rendered_verdict: verdict(label), connection_health: health({ last_success_at: null }), last_successful_run: null, last_run: null });
+    const value = source({ owner_state: null as never, rendered_verdict: verdict(label), connection_health: health({ last_success_at: null }), last_successful_run: null, last_run: { run_id: "run-1", status: "succeeded" } as never });
     const answer = sourceStatusWords(value, { now: NOW, serviceName: "Northwind" });
     assert.deepEqual([answer.words, answer.seeLastSync, answer.needsYou], [words, true, false], label);
+    // With no sync at all there is nothing to explain: it says so, with the ordinary first step.
+    const never = sourceAnswer({ ...value, last_run: null, manual_start: { admitted: true } }, { now: NOW, serviceName: "Northwind" });
+    assert.deepEqual([never.words, never.problem, never.action?.label], ["Not synced yet", false, "Sync now"], label);
   }
+});
+
+// A switched-off schedule says how often a source syncs, never how it is doing.
+function handSynced(run: Record<string, unknown>, verdictFor: RefRenderedVerdict = verdict("Healthy"), status = "active"): RefConnectorSummary {
+  const schedule = fixture(12).schedule!;
+  return source({
+    status: status as never,
+    schedule: { ...schedule, enabled: false, scheduler_backoff: null },
+    manual_start: { admitted: true },
+    owner_state: { ...healthyState, owner_of_state: "owner", resolver: "owner_paused" },
+    last_run: { ...(failedAfterSource({ code: "some_new_source_code", retryable: false }).last_run as object), ...run } as never,
+    rendered_verdict: { ...verdictFor, required_actions: [requiredAction({ kind: "reattach_schedule", cta: "Resume schedule", surface: { kind: "schedule" } })] },
+  });
+}
+
+test("a source the person paused stays under Paused, whatever its newest sync did", () => {
+  assert.equal(sourceAnswer(handSynced({}, verdict("Healthy"), "paused"), { now: NOW }).row, 10);
+});
+
+test("a source synced by hand reports a failed sync like any other source", () => {
+  const byHand = handSynced({});
+  const ordinary = { ...byHand, owner_state: { ...healthyState }, rendered_verdict: verdict("Healthy") };
+  const answer = sourceAnswer(byHand, { now: NOW });
+  assert.equal(answer.problem, true);
+  assert.deepEqual(answer, sourceAnswer(ordinary, { now: NOW }));
+});
+
+test("a source synced by hand with records missing says so, and reads calm only when nothing is missing", () => {
+  const finished = { status: "succeeded", connector_error: null, failure_reason: null, terminal_reason: null };
+  const missing = sourceAnswer(handSynced(finished, verdict("Some records stuck")), { now: NOW });
+  assert.deepEqual([missing.row, missing.problem], [15, true]);
+  const calm = sourceAnswer(handSynced(finished), { now: NOW });
+  assert.deepEqual([calm.row, calm.problem, calm.words], [20, false, "Only when you choose Sync now · last synced 2 hours ago"]);
+});
+
+test("a switched-off schedule is not the step a half-set-up source asks for", () => {
+  const value = source({ terminal_setup_disposition: "unverified_missing_counts", manual_start: { admitted: true },
+    rendered_verdict: verdict("Healthy", [requiredAction({ kind: "reattach_schedule", cta: "Resume schedule", surface: { kind: "schedule" } })]) });
+  assert.equal(sourceStatusWords(value, { now: NOW }).action?.label, "Try again");
 });

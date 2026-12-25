@@ -2050,7 +2050,9 @@ test("a source that is fine says so before it says it is an early data source", 
   const base = buildRecoveryDemoModel(16, false);
   const early = { ...base, manifest: { ...base.manifest, capabilities: { ...base.manifest.capabilities, public_listing: { tier: "preview" as const } } } } as typeof base;
   const healthy = { ...early, connectionPrimaryAction: null, source: { ...early.source, owner_state: { evidence_as_of: null, owner_of_state: "owner", posture: "observed", resolver: "healthy" }, last_run: null, manual_start: { admitted: true }, rendered_verdict: { ...early.source.rendered_verdict!, required_actions: [], pill: { label: "Healthy", tone: "green", code: "healthy" } } } } as typeof base;
-  for (const [model, statusFirst] of [[healthy, true], [early, false]] as const) {
+  // A source that reads "Synced" and says its last sync stopped is not fine.
+  const stopped = { ...healthy, source: { ...healthy.source, owner_state: { ...healthy.source.owner_state!, resolver: "blocked_maintainer" }, last_run: { ...base.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: null } } } as typeof base;
+  for (const [model, statusFirst] of [[healthy, true], [early, false], [stopped, false]] as const) {
     const { document } = await renderModelPage(model);
     const status = document.querySelector('[data-testid="source-state-sentence"]')!;
     const notice = [...document.querySelectorAll("p")].find((node) => /is an early data source/.test(node.textContent ?? ""));
@@ -2089,7 +2091,8 @@ test("a switched-off schedule the server asks to resume still offers Sync now on
   const action = { affects: [], audience: "owner", cta: "Resume schedule", kind: "reattach_schedule", satisfied_when: { kind: "schedule_attached_and_enabled" }, surface: { kind: "schedule" }, terminal: false, urgency: "soon" };
   const schedule = { ...base.source.schedule, enabled: false, effective_mode: "paused", scheduler_backoff: null, next_due_at: null };
   const rendered_verdict = { ...base.source.rendered_verdict!, required_actions: [action] };
-  const source = { ...base.source, source_kind: "account", status: "active", schedule, manual_start: { admitted: true }, owner_state: { ...base.source.owner_state, owner_of_state: "owner", resolver: "owner_paused" }, rendered_verdict } as never;
+  const last_run = { ...base.source.last_run!, status: "succeeded", failure_reason: null, terminal_reason: null, connector_error: null };
+  const source = { ...base.source, source_kind: "account", status: "active", last_run, schedule, manual_start: { admitted: true }, owner_state: { ...base.source.owner_state, owner_of_state: "owner", resolver: "owner_paused" }, rendered_verdict } as never;
   // The page's primary action comes from the shared classifier, which drops this one.
   const dom = await sourcePage({ ...base, schedule, source, connectionRenderedVerdict: rendered_verdict, connectionPrimaryAction: primaryRequiredAction(rendered_verdict as never) } as typeof base);
   const labels = [...dom.window.document.querySelectorAll("button, a")].map((node) => node.textContent?.trim());

@@ -173,7 +173,7 @@ function action(kind: SourceStatusActionKind, label: string, filled: boolean): S
 }
 
 function ownerAction(source: RefConnectorSummary): RefRequiredAction | null {
-  return source.rendered_verdict?.required_actions.find((item) => item.audience === "owner") ?? null;
+  return source.rendered_verdict?.required_actions.find((item) => item.audience === "owner" && item.kind !== "reattach_schedule") ?? null;
 }
 
 function pendingProviderCodeRunId(source: RefConnectorSummary): string | null {
@@ -1008,6 +1008,20 @@ function lastSyncedStatus(source: RefConnectorSummary, options: SourceStatusOpti
   return { row: 20, words: text.slice(0, -1), tone: "plain", action: null, sentence: { text, slot: null }, problem: false };
 }
 
+/** The verdict codes that say records are missing: the server's own word for a source that is not fine. */
+const RECORDS_MISSING_CODES: ReadonlySet<string> = new Set(["missing_optional_data", "records_stuck", "missing_data", "cannot_collect"]);
+
+/** How a source with its schedule off is doing: the answer any other source with these syncs and records would get. */
+function withoutSwitchedOffSchedule(source: RefConnectorSummary, options: SourceStatusOptions, code: string | undefined): MatchedStatus {
+  const verdict = source.rendered_verdict;
+  const answer = matchSourceStatus({
+    ...source,
+    owner_state: { ...source.owner_state!, resolver: code && RECORDS_MISSING_CODES.has(code) ? "system_degraded" : "healthy" },
+    rendered_verdict: verdict && { ...verdict, required_actions: verdict.required_actions.filter((item) => item.kind !== "reattach_schedule") },
+  }, options);
+  return newestSyncFinished(source) && answer.stop ? finishedAnswer(source, options, answer) : answer;
+}
+
 function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
   const name = serviceNameOf(source, options);
   const projection = projectSourceActionability(source);
@@ -1022,8 +1036,10 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
   const withWhen = (prefix: string) => when ? `${prefix} · last synced ${when}` : prefix;
 
   if (resolver === "owner_paused") {
-    // A schedule that is off while the connection is active is the person's choice to sync by hand, not a pause:
-    // row 10 is Paused, so this one reads as a synced source and offers the ordinary sync.
+    // A schedule that is off while the connection is active is the person's choice to sync by hand, not a pause
+    // (row 10 is Paused). It says how often the source syncs, never how it is doing: ask that without it.
+    const answer = withoutSwitchedOffSchedule(source, options, code);
+    if (answer.problem || (source.last_run && !newestSyncFinished(source))) return answer;
     const text = `${MANUAL_SCHEDULE_WORDS}.${when ? ` Last synced ${when}.` : ""}`;
     return { row: 20, words: withWhen(MANUAL_SCHEDULE_WORDS), tone: "plain", action: syncAction(source), sentence: { text, slot: null }, problem: false };
   }
@@ -1159,6 +1175,16 @@ export function cutOffWords(offersStep: boolean, manual: boolean): string {
   if (manual) return "Import the file again to copy the rest.";
   return offersStep ? "Sync again to copy the rest." : CUT_OFF_BY_CLOSE;
 }
+/** A problem that points at the last sync needs one to open. Without it there is another step, or no problem yet. */
+function withAStep(source: RefConnectorSummary, matched: MatchedStatus): MatchedStatus {
+  if (!matched.seeLastSync || !matched.problem || source.last_run?.run_id) return matched;
+  if (!source.last_run && !sourceHasSynced(source)) {
+    const words = source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet";
+    return { row: 23, words, tone: "plain", action: syncAction(source), sentence: { text: `${words}.`, slot: null }, problem: false };
+  }
+  return source.source_kind === "local_device" && !matched.action ? { ...matched, action: syncAction(source) } : matched;
+}
+
 export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusOptions): SourceAnswer {
   const settled = (value: RefConnectorSummary): MatchedStatus => {
     const matchedStatus = matchSourceStatus(options.scheduleConfirmed === false ? { ...value, schedule: null } : value, options);
@@ -1166,7 +1192,7 @@ export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusO
     // whether it does (`saysSyncStopped`) before any wording is chosen, so a new branch or new words cannot get past this.
     return newestSyncFinished(value) && matchedStatus.stop ? finishedAnswer(value, options, matchedStatus) : matchedStatus;
   };
-  const matched = settled(source);
+  const matched = withAStep(source, settled(source));
   const { needsOwner, stop, keepsOwnerStep, ...rest } = matched;
   void keepsOwnerStep; // presentation-only: it never reaches the answer
   // Whether a manual start works is the server's answer alone (`manual_start`): whatever the newest run was, while it

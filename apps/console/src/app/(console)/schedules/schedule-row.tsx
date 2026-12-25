@@ -23,7 +23,7 @@ import { deleteScheduleAction, pauseSyncingAction, resumeSyncingAction, upsertSc
 import { recordsKept } from "@pdpp/display/standing-words";
 import { visibleTimeout } from "./visible-timeout.ts";
 import { SourceCadenceControl } from "../components/source-cadence-control.tsx";
-import { Button } from "../components/button.tsx";
+import { Button, buttonClass } from "../components/button.tsx";
 
 interface ScheduleRowProps {
   waitRecommendation?: React.ReactNode | undefined;
@@ -152,7 +152,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   const initialJitterSeconds = scheduleIntervalSeconds(summary.schedule?.jitter_seconds);
   const [every, setEvery] = useState(() => formatIntervalForInput(initialIntervalSeconds));
   const [jitter, setJitter] = useState(() => formatIntervalForInput(initialJitterSeconds));
-  const [toast, setToast] = useState<{ kind: "error" | "warning"; message: string; turnsOn?: boolean } | null>(null);
+  const [toast, setToast] = useState<{ kind: "error" | "warning"; message: string; turnsOn?: boolean; text?: string } | null>(null);
 
   const showToast = useCallback((kind: "error" | "warning", message: string, turnsOn = false) => {
     setToast({ kind, message, turnsOn });
@@ -195,17 +195,17 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
     });
   }, [summary.connection_id, summary.connector_id, summary.connector_instance_id, every, jitter, router, showToast]);
 
-  const changeSyncing = useCallback((action: typeof pauseSyncingAction) => {
+  const changeSyncing = useCallback((action: typeof pauseSyncingAction, failed: string) => {
     startTransition(async () => {
       // connection_id is non-optional in the current contract; connector_instance_id
       // is a real legacy-server fallback (see recordsHrefForSummary above).
       const res = await action(summary.connection_id ?? summary.connector_instance_id ?? summary.connector_id);
       if (!res.ok) {
-        showToast("error", res.message);
+        setToast({ kind: "error", message: res.message, text: failed });
       }
       router.refresh();
     });
-  }, [summary.connection_id, summary.connector_id, summary.connector_instance_id, router, showToast]);
+  }, [summary.connection_id, summary.connector_id, summary.connector_instance_id, router]);
 
   const handleDelete = useCallback(() => {
     startTransition(async () => {
@@ -275,7 +275,12 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   const paused = summary.status === "paused";
   const syncingButton = localDevice || summary.status === "draft" || summary.status === "revoked" || !(paused || schedule)
     ? null
-    : { label: paused ? "Resume" : "Pause", press: () => changeSyncing(paused ? resumeSyncingAction : pauseSyncingAction) };
+    : {
+        label: paused ? "Resume" : "Pause",
+        press: () => changeSyncing(paused ? resumeSyncingAction : pauseSyncingAction, `${displayName} could not be ${paused ? "resumed" : "paused"}. Try again.`),
+      };
+  // The same step the list and the source's page give: a recovered archive resumes by signing in, on its page.
+  const resumesBySigningIn = paused && sourceStatus.action?.kind === "repair_credential";
   // A paused source's menu shows the frequency it goes back to. A schedule that is off is the "Only when you choose" choice.
   const chosenSeconds = schedule && enabled === false ? null : intervalSeconds;
   const secondLine = () => {
@@ -306,7 +311,9 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
                 else handleSave(`${seconds}s`);
               }}
             />
-            {syncingButton ? <Button tone="outlined" aria-label={`${syncingButton.label} syncing ${displayName}`} disabled={isPending || practice} onClick={syncingButton.press}>{syncingButton.label}</Button> : null}
+            {resumesBySigningIn && syncingButton
+              ? <Link aria-label={`Resume syncing ${displayName}`} className={buttonClass({ tone: "outlined" })} href={recordsHref}>Resume</Link>
+              : syncingButton ? <Button tone="outlined" aria-label={`${syncingButton.label} syncing ${displayName}`} disabled={isPending || practice} onClick={syncingButton.press}>{syncingButton.label}</Button> : null}
           </div>
         ) : undefined}
         label="schedule"
@@ -315,7 +322,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
         second={secondLine()}
       >
         {schedule?.enabled && !paused ? waitRecommendation : null}
-        {toast ? <div className="rr-g-stack" role="status"><p>{toast.kind === "warning" ? "The schedule changed with a warning." : scheduleRefusalReason(summary, displayName, toast.turnsOn === true) ?? "This change could not be saved. Try again."}</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(toast.message)}>Copy details for support</Button></div></div> : null}
+        {toast ? <div className="rr-g-stack" role="status"><p>{toast.text ?? (toast.kind === "warning" ? "The schedule changed with a warning." : scheduleRefusalReason(summary, displayName, toast.turnsOn === true) ?? "This change could not be saved. Try again.")}</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(toast.message)}>Copy details for support</Button></div></div> : null}
       </Row>
     </li>
   );

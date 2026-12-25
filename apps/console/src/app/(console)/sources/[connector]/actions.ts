@@ -445,7 +445,7 @@ export async function reactivateConnectionAction(formData: FormData) {
     const result = await reactivateConnection(connectionId);
     reactivated = result.status === "reactivated";
     if (result.status === "reactivated") {
-      message = "This data source is back. It syncs as it did before.";
+      message = "This data source is back.";
     } else if (result.status === "not_revoked") {
       message = "This connection was already active — no change was made.";
     } else {
@@ -489,10 +489,15 @@ async function signInFirstWhereNeeded(connectionId: string): Promise<void> {
   }
   // Loaded here: the resource-server client is server-only, and only this branch needs it.
   const { listConnectorManifests, listOwnerConnectorTemplates } = await import("../../lib/rs-client.ts");
-  const [manifests, templates] = await Promise.all([listConnectorManifests(), listOwnerConnectorTemplates()]);
+  let catalog: Parameters<typeof buildOwnerConnectorCatalog> | undefined;
+  try {
+    catalog = await Promise.all([listConnectorManifests(), listOwnerConnectorTemplates()]);
+  } catch (err) {
+    redirect(recordsListHref(undefined, errorMessage(err)));
+  }
   // Where the sign-in page cannot be used, the add page says why.
   redirect(
-    supportsProviderAuth(buildOwnerConnectorCatalog(manifests, templates), source.connector_id)
+    supportsProviderAuth(buildOwnerConnectorCatalog(...catalog), source.connector_id)
       ? `/connect/provider-auth/${encodeURIComponent(source.connector_id)}`
       : `/data-sources/add?source_q=${encodeURIComponent(source.connector_id)}`
   );

@@ -648,12 +648,6 @@ export function listKindForDisplayName(displayName: string, kind: string): strin
   return kind;
 }
 
-/**
- * Project one `RefConnectorSummary` into a `SourceInstanceView`. Pure; takes no
- * I/O. Per-stream retained record counts come from the owner-only
- * `stream_records` projection; collection facts stay separate because they
- * describe the latest run, not the durable records currently retained.
- */
 /** A stop the person asked for is not a sync that failed. */
 function isStoppedByPerson(run: RefConnectorSummary["last_run"]): boolean {
   const reason = run?.failure_reason ?? run?.terminal_reason;
@@ -685,6 +679,12 @@ function sourceScopeForSummary(summary: RefConnectorSummary, revoked: boolean): 
   return "unknown";
 }
 
+/**
+ * Project one `RefConnectorSummary` into a `SourceInstanceView`. Pure; takes no
+ * I/O. Per-stream retained record counts come from the owner-only
+ * `stream_records` projection; collection facts stay separate because they
+ * describe the latest run, not the durable records currently retained.
+ */
 export function toSourceInstanceView(
   summary: RefConnectorSummary,
   options: {

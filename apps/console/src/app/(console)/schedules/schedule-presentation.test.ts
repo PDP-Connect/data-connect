@@ -58,7 +58,7 @@ test("a refused schedule change names what to do first, and only when that is th
   const source = { ...buildSchedulePractice("mixed")![3]!, status: "active" as const };
   assert.equal(scheduleRefusalReason(source, "Example source", true), null);
   assert.match(scheduleRefusalReason({ ...source, status: "draft" as never }, "Example source", true)!, /not set up yet\. Finish setting it up/);
-  assert.match(scheduleRefusalReason({ ...source, status: "revoked" }, "Example source", true)!, /disconnected\. Set it up again/);
+  assert.match(scheduleRefusalReason({ ...source, status: "revoked" }, "Example source", true)!, /is removed\. Bring it back on its page/);
   assert.match(scheduleRefusalReason({ ...source, status: "paused" as const }, "Example source", true)!, /is paused\. It won’t sync until you resume it\./);
   // Only turning automatic syncs on is refused for a source that needs the person there; a failed Pause has another cause.
   const attended = { ...source, refresh_policy: { background_safe: false, recommended_mode: "manual" as const } };
@@ -109,4 +109,9 @@ test("a schedule that is off reads as the person’s own choice", () => {
   const source = buildSchedulePractice("mixed")![0]!;
   const off = { ...source, owner_state: { resolver: "owner_paused" } as typeof source.owner_state, schedule: { ...source.schedule!, enabled: false } };
   assert.equal(scheduleSentence(off), "Only when you choose Sync now");
+});
+
+test("a removed source is not counted as syncing on a schedule", () => {
+  const removed = { source_kind: "account", status: "revoked", schedule: { enabled: true } } as never;
+  assert.equal(syncingOnSchedule([removed]), 0);
 });

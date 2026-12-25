@@ -64,7 +64,7 @@ export function pausedScheduleReason(source: RefConnectorSummary, deviceName?: s
  */
 export function scheduleRefusalReason(source: RefConnectorSummary, name: string, turnsOn: boolean): string | null {
   if (source.status === "draft") return `${name} is not set up yet. Finish setting it up, then choose how often it syncs.`;
-  if (source.status === "revoked") return `${name} is disconnected. Set it up again, then choose how often it syncs.`;
+  if (source.status === "revoked") return `${name} is removed. Bring it back on its page, then choose how often it syncs.`;
   if (source.status === "paused") return `${name} is paused. It won’t sync until you resume it.`;
   const policy = source.refresh_policy;
   if (turnsOn && (policy?.recommended_mode === "paused" || policy?.background_safe === false || (policy?.recommended_mode === "manual" && policy.background_safe !== true))) {
@@ -81,7 +81,7 @@ export function scheduledSources(summaries: readonly RefConnectorSummary[]): Ref
 const dataSources = (count: number) => `${count} data ${countForm(count, { one: "source", other: "sources" })}`;
 /** How many sources run on their own: a paused one does not, whatever its schedule says. */
 export function syncingOnSchedule(summaries: readonly RefConnectorSummary[]): number {
-  return summaries.filter((source) => source.source_kind !== "local_device" && source.status !== "paused" && source.schedule?.enabled).length;
+  return summaries.filter((source) => source.source_kind !== "local_device" && source.status !== "paused" && source.status !== "revoked" && source.schedule?.enabled).length;
 }
 export function scheduleSummaryLine(total: number, scheduled: number, partial: boolean): string {
   return `${dataSources(total)} · ${scheduled} syncing on a schedule${partial ? " on this page" : ""}.`;

@@ -4062,3 +4062,25 @@ test("bulk cleanup revokes an unused device and refuses a device that checked in
     assert.equal((await heartbeat()).status, 200);
   });
 });
+
+test("a removed device source takes its computer's records again after it is brought back, with the same device sign-in", async () => {
+  await withServer(async ({ asUrl }) => {
+    const device = await enrollDevice(asUrl, "laptop-removed-then-back");
+    const connection = `${asUrl}/_ref/connections/${encodeURIComponent(device.connector_instance_id)}`;
+    const send = (batchId: string) =>
+      postJson(
+        `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/ingest-batches`,
+        makeBatch(device, batchId, batchId),
+        authHeaders(device.device_token)
+      );
+    assert.equal((await send("before-removal")).status, 201);
+
+    assert.equal((await postJson(`${connection}/revoke`, {})).status, 200);
+    assert.equal((await send("while-removed")).status, 403);
+
+    assert.equal((await postJson(`${connection}/reactivate`, {})).status, 200);
+    const again = await send("after-return");
+    assert.equal(again.status, 201);
+    assert.equal(bodyOf(again).connector_instance_id, device.connector_instance_id);
+  });
+});

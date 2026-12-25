@@ -118,7 +118,7 @@ export function AppsGroups({
   };
   const reading = apps.filter((app) => app.state === "reading" && !removedHere(app));
   const unused = showUnused ? unusedApps(reading, now) : [];
-  const view = presentAppRegistrations(reading);
+  const view = presentAppRegistrations(reading, apps);
   const displayById = new Map(view.map((entry) => [entry.hrefId, entry]));
   const unusedIds = new Set(unused.map((app) => app.hrefId));
   const activeView = reading.filter((app) => displayById.has(app.hrefId));

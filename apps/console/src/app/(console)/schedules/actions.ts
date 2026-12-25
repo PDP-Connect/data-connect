@@ -63,7 +63,8 @@ async function changeSyncing(
     revalidatePath("/schedules");
     revalidatePath("/data-sources");
     revalidatePath(`/data-sources/${encodeURIComponent(connectionId)}`);
-    return status === done ? { ok: true } : { message: status, ok: false };
+    // Resumed somewhere else already: the source is what the person asked for.
+    return status === done || (done === "resumed" && status === "not_paused") ? { ok: true } : { message: status, ok: false };
   } catch (err) {
     return { message: err instanceof Error ? err.message : String(err), ok: false };
   }

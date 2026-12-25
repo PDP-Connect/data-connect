@@ -25,7 +25,8 @@ mock.module("../../lib/ref-client.ts", { namedExports: {
     return { data: listed ? [{ connection_id: "cin_1", connector_id: "northwind", ...listed }] : [] };
   },
 } });
-mock.module("../../lib/rs-client.ts", { namedExports: { listConnectorManifests: async () => [], listOwnerConnectorTemplates: async () => [] } });
+let catalogFails = false;
+mock.module("../../lib/rs-client.ts", { namedExports: { listConnectorManifests: async () => { if (catalogFails) throw new Error("the catalog could not be read"); return []; }, listOwnerConnectorTemplates: async () => [] } });
 mock.module("../../lib/connection-catalog.ts", { namedExports: { buildOwnerConnectorCatalog: () => [] } });
 mock.module("../../lib/source-status-words.ts", { namedExports: {
   signInReturns: (source: { sign_in_returns_to_this_connection?: boolean; source_binding_kind?: string }) =>
@@ -63,7 +64,9 @@ test("a source with nothing to sign in to goes to its own page", async () => {
 });
 
 test("when the set-up cannot be read, the person lands on the source's page", async () => {
-  assert.match(await destination(null), /^\/data-sources\/cin_1\?message=/);
+  const href = await destination(null);
+  assert.match(href, /^\/data-sources\/cin_1\?message=/);
+  assert.equal(new URL(href, "http://x").searchParams.get("message"), "This data source is back.");
 });
 
 const provider = { source_binding_kind: "provider_auth_account" };
@@ -99,4 +102,15 @@ test("when the list cannot be read, nothing is turned on", async () => {
   const { href, turnedOn: count } = await providerDestination("unreadable");
   assert.match(href, /^\/sources\?|^\/data-sources\?/);
   assert.equal(count, 0);
+});
+
+test("when the catalog cannot be read, the person is told on the list and nothing is turned on", async () => {
+  catalogFails = true;
+  try {
+    const { href, turnedOn: count } = await providerDestination({ ...provider, sign_in_returns_to_this_connection: true });
+    assert.match(href, /^\/sources\?|^\/data-sources\?/);
+    assert.equal(count, 0);
+  } finally {
+    catalogFails = false;
+  }
 });

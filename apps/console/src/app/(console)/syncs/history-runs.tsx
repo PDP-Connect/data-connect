@@ -213,7 +213,7 @@ export function HistoryRuns({
         return (
           <RowGroup key={day} label={dayLabel(day, zone, language, now)}>
             {(fold ? visible.filter(row => !clean(row)) : visible).map(draw)}
-            {[...partial].filter(connection => !folded.has(connection)).map(connection => (
+            {[...partial].filter(connection => fold || !folded.has(connection)).map(connection => (
               <Row
                 key={connection}
                 name={`All ${sourceName(sources, connection)} syncs`}

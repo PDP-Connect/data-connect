@@ -115,7 +115,7 @@ import {
 import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
 import { gapDetailSentences, shareKindsSaid } from "../../lib/not-copied-words.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
-import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canStartSync as sourceCanStartSync, manifestCredentialKind, scheduleArmed, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canStartSync as sourceCanStartSync, manifestCredentialKind, scheduleArmed, sourceAnswer, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
 import { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection } from "../connection-id.ts";
@@ -1012,6 +1012,7 @@ export function ConnectorPageView({
             sourceInstances,
             storedCredentialUpdateHref,
             statusAction: pageStatusAction,
+            sourceKind: source.source_kind,
             totalRecords: source.total_records,
             totalRecordsState: source.total_records_state,
           })
@@ -1022,7 +1023,7 @@ export function ConnectorPageView({
   </Suspense> : fallbackHeaderAction;
 
   // A source that is fine says so first; what is early about it can wait a line.
-  const healthy = !installedFilesInvalid && HEALTHY_ROWS.has(sourceStatus.row);
+  const healthy = !installedFilesInvalid && !sourceAnswer(answerSource, statusOptions).problem;
 
   // Words that name a problem and no step lead to the sync that explains it.
   const lastSyncHref = sourceStatus.seeLastSync && !archived && lastRun?.run_id ? `/sync-history/${encodeURIComponent(lastRun.run_id)}` : null;
@@ -1167,7 +1168,6 @@ export function ConnectorPageView({
 }
 
 /** The status rows that report nothing wrong: synced, imported, up to date. */
-const HEALTHY_ROWS: ReadonlySet<number> = new Set([13, 18, 19, 20, 21]);
 
 function SourceManage({ neverConnected, children }: { neverConnected: boolean; children: ReactNode }) {
   return neverConnected ? children : <RowGroup label="Manage">{children}</RowGroup>;
@@ -1455,9 +1455,11 @@ function renderConnectorHeaderAction({
   sourceInstances,
   routeConnectionId,
   statusAction,
+  sourceKind,
   totalRecords,
   totalRecordsState,
 }: {
+  sourceKind: RefConnectorSummary["source_kind"];
   totalRecords: number;
   totalRecordsState?: RefConnectorSummary["total_records_state"] | undefined;
   browserSessionRepairHref: string | null;
@@ -1517,7 +1519,7 @@ function renderConnectorHeaderAction({
     return <Link className={buttonClass({ tone: "filled" })} href={addSourceHrefForConnector(connectorId)}>Set up again</Link>;
   }
   if (statusAction?.kind === "sync_again") {
-    return <SyncAgain action={reactivateConnectionAction} connectionId={connectionId ?? routeConnectionId} totalRecords={totalRecords} totalRecordsState={totalRecordsState} />;
+    return <SyncAgain action={reactivateConnectionAction} connectionId={connectionId ?? routeConnectionId} sourceKind={sourceKind} totalRecords={totalRecords} totalRecordsState={totalRecordsState} />;
   }
   if (statusAction?.kind === "resume") {
     return <ResumeConnectionButton connectionId={connectionId} filled={statusAction.filled} label={statusAction.label} />;

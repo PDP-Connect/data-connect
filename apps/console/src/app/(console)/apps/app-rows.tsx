@@ -73,7 +73,7 @@ export function appRowData(
     : "";
   const detail = [
     identity,
-    appLastReadPhrase(grouped ?? app, now, person, !identity),
+    appLastReadPhrase(presentation ?? app, now, person, !identity),
     sources ? (sources.length > 2 ? countWords(sources.length, { one: "data source", other: "data sources" }, language) : joinList(sources, language) || "No data sources") : readsPhrase(app, language),
     grouped ? "" : appAccessNextEnd(app, clock, now, language),
     allowed,

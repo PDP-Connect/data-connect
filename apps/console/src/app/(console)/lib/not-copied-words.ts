@@ -8,10 +8,10 @@ import type { RefCollectionReportEntry, RefConnectorSummary } from "./ref-client
 import { sourceKindLine } from "./source-kind-line.ts";
 import { midSentenceKind, singularNoun, sourceRecordLabel } from "./source-record-label.ts";
 
-/** Coverage conditions that say some of a kind did not come. */
 /** A kind with nothing saved because it was not copied: "None" would say the service holds none. */
 export const KIND_NOT_COPIED = "Not copied";
 
+/** Coverage conditions that say some of a kind did not come. */
 export const GAP_CONDITIONS = ["retryable_gap", "terminal_gap", "gaps", "partial"];
 
 /** A kind is a real share missing when more than 1 in 100 of it is. */

@@ -141,10 +141,16 @@ function timestamp(value: string | null): number {
   return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY;
 }
 
-export function presentAppRegistrations(entries: readonly AppPresentationInput[]): AppPresentationRow[] {
+const groupKey = (entry: AppPresentationInput) => entry.presentationIdentity ? `verified:${entry.presentationIdentity}` : `registration:${entry.hrefId}`;
+
+/**
+ * `everyRegistration` is what the row's times are read from. A list that draws only the registrations in one state
+ * still says when the app last read through any of them, so the list and the app's page agree.
+ */
+export function presentAppRegistrations(entries: readonly AppPresentationInput[], everyRegistration: readonly AppPresentationInput[] = entries): AppPresentationRow[] {
   const groups = new Map<string, AppPresentationInput[]>();
   for (const entry of entries) {
-    const key = entry.presentationIdentity ? `verified:${entry.presentationIdentity}` : `registration:${entry.hrefId}`;
+    const key = groupKey(entry);
     const previous = groups.get(key);
     if (previous) previous.push(entry);
     else groups.set(key, [entry]);
@@ -157,12 +163,12 @@ export function presentAppRegistrations(entries: readonly AppPresentationInput[]
     );
     const [primary, ...earlier] = ordered;
     if (!primary) return [];
-    const used = ordered.filter(({ lastRead }) => Number.isFinite(timestamp(lastRead))).sort((a, b) => timestamp(b.lastRead) - timestamp(a.lastRead));
-    const looked = ordered.filter(({ lastLooked }) => Number.isFinite(timestamp(lastLooked ?? null))).sort((a, b) => timestamp(b.lastLooked ?? null) - timestamp(a.lastLooked ?? null));
+    const members = everyRegistration.filter((entry) => groupKey(entry) === groupKey(primary));
+    const newest = (values: readonly (string | null)[]) => values.filter((value) => Number.isFinite(timestamp(value))).sort((a, b) => timestamp(b) - timestamp(a))[0] ?? null;
     return [{
       hrefId: primary.hrefId,
-      lastRead: used[0]?.lastRead ?? null,
-      lastLooked: looked[0]?.lastLooked ?? null,
+      lastRead: newest(members.map((entry) => entry.lastRead)),
+      lastLooked: newest(members.map((entry) => entry.lastLooked ?? null)),
       searchText: ordered.map(({ name, place }) => `${name ?? ""} ${place ?? ""}`).join(" ").trim(),
       sources: [...new Set(ordered.filter(({ state }) => state === "reading").flatMap(({ sources }) => sources))],
       earlier: earlier.map(({ hrefId, lastRead }) => ({ hrefId, lastRead })),

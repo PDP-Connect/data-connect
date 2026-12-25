@@ -43,7 +43,7 @@ const CONNECTION_TARGET = /summary\.connection_id \?\? summary\.connector_instan
 const UPSERT_RECEIVES_CONNECTION =
   /upsertScheduleAction\(summary\.connector_id,[\s\S]*connectionId: summary\.connection_id \?\? summary\.connector_instance_id \?\? null/;
 const PAUSE_RECEIVES_CONNECTION = /action\(summary\.connection_id \?\? summary\.connector_instance_id \?\? summary\.connector_id\)/;
-const PAUSE_AND_RESUME_ARE_THE_SOURCE_PAGES = /changeSyncing\(paused \? resumeSyncingAction : pauseSyncingAction\)/;
+const PAUSE_AND_RESUME_ARE_THE_SOURCE_PAGES = /changeSyncing\(paused \? resumeSyncingAction : pauseSyncingAction, /;
 const DELETE_RECEIVES_CONNECTION =
   /deleteScheduleAction\([\s\S]*?summary\.connector_id,[\s\S]*?summary\.connection_id \?\? summary\.connector_instance_id \?\? null[\s\S]*?\)/;
 const ONLY_WHEN_YOU_ASK_RE = /Only when you ask/;
@@ -394,4 +394,13 @@ test("a scheduled row that is turned off or waiting for a sign-in says so instea
     rendered_verdict: { annotations: [], channel: "calm", detail: {}, forward_statement: "Sign in again.", pill: { label: "Can’t collect", tone: "amber" }, progress: { gaps_drained_last_run: null, headline: "Sign in again.", last_refreshed_at: null, mode: "scheduled", records_committed_last_run: null, retained_records: null }, required_actions: [{ affects: [], audience: "owner", cta: "Sign in again", kind: "reauth", satisfied_when: { kind: "credential_present_and_unrejected" }, surface: { kind: "browser_session" }, terminal: false, urgency: "now" }], streams: [], trace: {} },
   } as unknown as RefConnectorSummary;
   assert.match(text(signIn), /Needs you to sign in again/);
+});
+
+test("Resume goes where the list sends it, and a failed Pause or Resume says which one failed", async () => {
+  const row = await readFile(new URL("./schedule-row.tsx", import.meta.url), "utf8");
+  assert.match(row, /const resumesBySigningIn = paused && sourceStatus\.action\?\.kind === "repair_credential";/);
+  assert.match(row, /\{resumesBySigningIn && syncingButton\s*\? <Link[^\n]*href=\{recordsHref\}>Resume<\/Link>/);
+  assert.match(row, /could not be \$\{paused \? "resumed" : "paused"\}\. Try again\./);
+  const actions = await readFile(new URL("./actions.ts", import.meta.url), "utf8");
+  assert.match(actions, /done === "resumed" && status === "not_paused"/);
 });

@@ -2961,8 +2961,6 @@ export type StaticSecretSetupStateValue =
 export type ConnectionSetupKind = "browser_session" | "manual_upload" | "static_secret" | "unknown";
 
 export interface ConnectionSetupStatus {
-  /** Whether signing in again returns to this same connection. Absent from an older reference. */
-  sign_in_returns_to_this_connection?: boolean;
   account_identity: string | null;
   connection_id: string;
   connector_id: string;

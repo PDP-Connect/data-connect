@@ -188,7 +188,7 @@ export function SourcesView({
 
       <SourceGroup {...rowProps} instances={setupAttempts} label="Setup unfinished" note="Continue setting up these data sources." continueSetup />
       {/* Sources the person removed, and entries holding records from removed ones: after every data source, never among them. */}
-      <SourceGroup {...rowProps} instances={[...disconnected, ...archived]} label="Removed" note={`These no longer sync. ${recordsKept(language)}`} />
+      <SourceGroup {...rowProps} counted={!pagingInPlay} instances={[...disconnected, ...archived]} label="Removed" note={`These no longer sync. ${recordsKept(language)}`} />
       </section>
     </>
   );
@@ -350,7 +350,7 @@ function SourceRow({
         onSyncAgain={() => setConfirmingReactivate(true)}
       />
       {confirmingReactivate && instance.connectionId ? (
-        <ReactivateCeremony action={reactivateAction} connectionId={instance.connectionId} totalRecords={instance.totalRecords} totalRecordsState={instance.totalRecordsState} onCancel={() => setConfirmingReactivate(false)} />
+        <ReactivateCeremony action={reactivateAction} connectionId={instance.connectionId} totalRecords={instance.totalRecords} totalRecordsState={instance.totalRecordsState} sourceKind={instance.sourceKind} onCancel={() => setConfirmingReactivate(false)} />
       ) : null}
       {toast.kind !== "none" ? (
         <p aria-live="polite" className="rr-s-row__toast" data-tone={toast.kind} role="status">
@@ -467,16 +467,18 @@ function SourceRowMenu({ instance, interactive, manualStartShown, rowActionShown
   );
 }
 
-function SourceGroup({ instances, label, note, continueSetup = false, ...rowProps }: RowProps & {
+function SourceGroup({ instances, label, note, continueSetup = false, counted = true, ...rowProps }: RowProps & {
   instances: SourceInstanceView[];
   label: string;
   note?: string;
   continueSetup?: boolean;
+  /** False where the rows are only one page of the group, so their number is not the group's. */
+  counted?: boolean;
 }) {
   const { language } = usePersonDate();
   if (instances.length === 0) return null;
   return (
-    <RowGroup label={`${label} · ${formatCount(instances.length, language)}`} note={note}>
+    <RowGroup label={counted ? `${label} · ${formatCount(instances.length, language)}` : label} note={note}>
       <LastSyncHeading instances={instances} />
       <ul className="rr-s-folded__list">
         {instances.map((instance) => (

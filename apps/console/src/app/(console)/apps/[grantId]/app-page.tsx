@@ -29,7 +29,7 @@ import { practiceEnding, practiceEndingReview } from "../practice-ending.ts";
 import { CURRENT_ACCESS_STAYS, InlineQuestion, ReviewAppRemoval } from "../remove-access-confirmation.tsx";
 import { endAppAccessAction, reviewAppEndingAction } from "../remove-app-action.ts";
 import { approvalMoments, statedEndingTerms, type StatedLimit, statedLimits } from "../ending-disposition.ts";
-import { type AppConnectionRow, type AppEnding, appEndingLine, unansweredServerEndingLines, unknownAppEndingLines } from "../app-presentation.ts";
+import { type AppConnectionRow, type AppEnding, appEndingLine, unansweredServerEndingLines, unknownAppEndingLines, presentAppRegistrations } from "../app-presentation.ts";
 import { EarlierConnections } from "./earlier-connections.tsx";
 // The source rows' "…" menu is drawn by the sources stylesheet; a page opened directly (not from Data sources) must load it too.
 import "../../sources/sources-view.css";
@@ -50,6 +50,7 @@ type Removal = (choice: EndingDisposition, shown: readonly string[]) => void;
 
 export function AppPage({
   app,
+  registrations = [app],
   demo,
   connectionRows = [],
   deletionStatusUnavailable = false,
@@ -59,6 +60,8 @@ export function AppPage({
   fullAccessUnknown = false,
 }: {
   app: AppAccess;
+  /** Every registration shown as this app, its own included: "Last read" is the newest over all of them. */
+  registrations?: readonly AppAccess[];
   demo?: string;
   connectionRows?: readonly AppConnectionRow[];
   deletionStatusUnavailable?: boolean;
@@ -270,8 +273,10 @@ export function AppPage({
       </span>
     );
   // When the app last read stands right under the title and leads to what it did.
-  const lastReadWords = app.state === "waiting" ? null : app.lastRead ? (
-    <> <Link href={`/activity?app=${encodeURIComponent(app.hrefId)}${demo ? "&demo=app" : ""}`}>Last read {relativeWhen(app.lastRead)}.</Link></>
+  const lastRead = presentAppRegistrations(registrations)[0]?.lastRead ?? null;
+  const lastReader = registrations.find((item) => item.lastRead === lastRead) ?? app;
+  const lastReadWords = app.state === "waiting" ? null : lastRead ? (
+    <> <Link href={`/activity?app=${encodeURIComponent(lastReader.hrefId)}${demo ? "&demo=app" : ""}`}>Last read {relativeWhen(lastRead)}.</Link></>
   ) : recent && !hasRecentReading ? <> <span>{recentReadingEmptyLine(app)}</span></> : null;
   const connections = reading ? appActiveConnections(app).filter((connection) => !removal.removed.includes(`connection:${connection.clientId}`)) : [];
   // A row that joins several registrations lists them, and removes them one by one or all at once.

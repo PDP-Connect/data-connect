@@ -479,10 +479,6 @@ test("a removed provider source stays removed until a sign-in is finished, and t
       data: { sign_in_returns_to_this_connection?: boolean }[];
     };
     assert.equal(listed.data[0]?.sign_in_returns_to_this_connection, true, "the mark is still there after removal");
-    const setup = (await (await fetch(`${asUrl}/_ref/connections/${id}/setup-status`)).json()) as {
-      sign_in_returns_to_this_connection?: boolean;
-    };
-    assert.equal(setup.sign_in_returns_to_this_connection, true);
 
     // Started and left unfinished.
     const started = await fetch(`${asUrl}/_ref/connectors/${connectorKey}/provider-auth-initiate`, { method: "POST" });

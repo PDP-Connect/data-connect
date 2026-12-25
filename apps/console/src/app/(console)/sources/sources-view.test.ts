@@ -409,6 +409,8 @@ test("only disconnected data sources: they are the list, with no sentence saying
   assert.match(one, /Your records are kept\./);
   // message-order-3: removed rows are visible in a plain group.
   assert.match(one, /<h2[^>]*>Removed · 1<\/h2>/);
+  // One page of a longer list cannot count the group.
+  assert.match(renderSourcesView([{ ...gone, id: "gone" }], true), /<h2[^>]*>Removed<\/h2>/);
   assert.match(one, /These no longer sync\. Your records are kept\./);
   assert.doesNotMatch(one, /<details/);
   // The group says "Removed"; its row does not say "Disconnected", and it offers the way back.
@@ -776,10 +778,10 @@ test("the list keeps Try again through a failure back-off and under a paused sch
   assert.equal(unknown.manualStartWithheld, true);
   assert.deepEqual(manualStarts(unknown).controls, []);
   assert.deepEqual(sourceRowMenuItems(unknown).filter((item) => item.kind === "sync"), []);
-  // A schedule that is off after a not_retriable stop is not a pause (row 20, not 10): the server decides the run-now.
+  // A schedule that is off after a not_retriable stop is not a pause (not row 10): the server decides the run-now.
   const paused = { ...base, schedule: { ...backoff, enabled: false, effective_mode: "paused", scheduler_backoff: null }, owner_state: { ...base.owner_state!, resolver: "owner_paused" }, last_run: failedRun({ code: "some_new_source_code", retryable: false, recovery_hint: { action: "not_retriable" } }) };
   const pausedView = toSourcesView([paused as never], { now: NOW })[0]!;
-  assert.equal(pausedView.statusWords.row, 20);
+  assert.equal(pausedView.statusWords.row, 16);
   assert.equal(pausedView.manualStartWithheld, false);
   assert.deepEqual(manualStarts(pausedView).controls, ["Try again"]);
   const pausedRefused = toSourcesView([{ ...paused, manual_start: { admitted: false, reason: "run_already_active", until: null } } as never], { now: NOW })[0]!;
@@ -976,4 +978,15 @@ test("a switched-off schedule the server asks to resume still offers Sync now on
   const html = renderSourcesView([instance], false, true);
   assert.doesNotMatch(html, /Resume schedule/);
   assert.ok(/<button\b[^>]*>Sync now<\/button>/.test(html) || sourceRowMenuItems(instance).some((item) => item.kind === "sync"), "Sync now is on the row or in its menu");
+});
+
+test("Sync again promises only what each kind of source does", async () => {
+  const { ReactivateCeremony } = await import("./sync-again.tsx");
+  const says = (sourceKind: "account" | "manual" | "local_device") => new JSDOM(renderToStaticMarkup(createElement(PersonDateProvider, {
+    settings: { language: "en-US", zone: 0 },
+    children: createElement(ReactivateCeremony, { action: noopFormAction, connectionId: "c", onCancel() {}, sourceKind, totalRecords: 2 }),
+  }))).window.document.querySelector("p")?.textContent ?? "";
+  assert.match(says("account"), /^You may need to sign in again\. After that, this data source syncs as it did before\. Your .*kept\.$/);
+  assert.match(says("manual"), /^You can add a new file on its page\. Your .*kept\.$/);
+  assert.match(says("local_device"), /^It starts again when that computer next sends records\. Your .*kept\.$/);
 });
