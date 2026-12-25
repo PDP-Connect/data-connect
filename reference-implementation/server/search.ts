@@ -104,6 +104,7 @@ import {
 import { compileRequestFilters, passesGrantRecordConstraints, passesRequestFilters } from "./record-filters.ts";
 import { mapSearchFanout } from "./search-fanout.ts";
 import { type PageTurns, searchStarted, wordPages } from "./search-priority.ts";
+import { searchRecordUrl } from "./search-record-url.ts";
 import { assertCurrentStorageGeneration, currentStorageGeneration } from "./storage-generation.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
 import { setSqliteLexicalSecureDelete } from "./stores/lexical-index-settings-store.ts";
@@ -2287,10 +2288,7 @@ function createLexicalSearchNativeDependencies({
     },
     buildSnapshot: (args) =>
       buildSnapshot(args as { q: string; perConnectorPlans: LexicalConnectorPlan[]; isOwner: boolean }),
-    formatRecordUrl: ({ stream, recordKey, connectorId, isOwner: ownerActor }) => {
-      const recordPath = `/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordKey)}`;
-      return ownerActor ? `${recordPath}?connector_id=${encodeURIComponent(connectorId)}` : recordPath;
-    },
+    formatRecordUrl: searchRecordUrl,
     getAdvertisement: () => advertisement,
     listOwnerVisibleBindings: async () => {
       const connectorIds = await resolveOwnerVisibleConnectorIds();
