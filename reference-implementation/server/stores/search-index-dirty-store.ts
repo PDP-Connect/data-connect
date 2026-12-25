@@ -296,7 +296,7 @@ export async function isSearchIndexScopeDirty(key: SearchIndexScopeKey): Promise
  * `postgresLexicalStreamGaps`.
  */
 export function isSearchIndexScopeUnproven(key: SearchIndexScopeKey): boolean {
-  const row = getOne<{ unproven: number }>(referenceQueries.searchIndexDirtyIsUnproven, [
+  const row = getOne<{ unproven: number }>(referenceQueries.searchIndexDirtyGetByScope, [
     key.connectorInstanceId,
     key.stream,
   ]);

@@ -525,7 +525,6 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchIndexDirtyClear: MutationQuery;
   readonly searchIndexDirtyCountDirty: ReadOneQuery;
   readonly searchIndexDirtyGetByScope: ReadOneQuery;
-  readonly searchIndexDirtyIsUnproven: ReadOneQuery;
   readonly searchIndexDirtyListDirty: IterateQuery;
   readonly searchIndexDirtyMarkDirty: MutationQuery;
   readonly searchIndexDirtyMarkStartupFailure: MutationQuery;

@@ -11,7 +11,6 @@
  * Spec: openspec/changes/add-postgres-runtime-storage/
  */
 
-import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { semanticScopeByteBounds, SEMANTIC_KEY_CONFLICT_TARGET } from "./postgres-semantic-key-index.ts";
 import type { PostgresTransactionClient } from "./postgres-storage.ts";
@@ -33,6 +32,7 @@ import {
   searchExcerpt,
   withPostgresSearchDocuments,
 } from "./search-words.ts";
+import { setImmediate as yieldImmediate } from "node:timers/promises";
 
 export { semanticScopeByteBounds } from "./postgres-semantic-key-index.ts";
 

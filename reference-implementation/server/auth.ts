@@ -123,7 +123,8 @@ import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
 import { getOwnerSessionStore } from "./stores/owner-session-store.ts";
 import { CONNECTOR_RUNTIME_OWNER_CLIENT_ID, CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
 import { connectionEvidenceLagsPostgres, connectionEvidenceLagsSqlite } from "./evidence-generation-lag.ts";
-import { fingerprintSearchFields, lexicalIndexFingerprint } from "./search-field-fingerprint.ts";
+import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
+import { lexicalIndexFingerprint } from "./search-words.ts";
 import { getSemanticBackend, semanticStreamsBehindBackend } from "./search-semantic.ts";
 import {
   lockOwnerPasswordVerifierRevision,

@@ -930,7 +930,6 @@
     "server/queries/search/index-dirty/clear.sql#(file)": 1,
     "server/queries/search/index-dirty/count-dirty.sql#(file)": 1,
     "server/queries/search/index-dirty/get-by-scope.sql#(file)": 1,
-    "server/queries/search/index-dirty/is-unproven.sql#(file)": 1,
     "server/queries/search/index-dirty/list-dirty.sql#(file)": 1,
     "server/queries/search/index-dirty/mark-dirty.sql#(file)": 1,
     "server/queries/search/index-dirty/mark-startup-failure.sql#(file)": 1,

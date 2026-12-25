@@ -14,10 +14,22 @@
  */
 
 import { setImmediate as yieldImmediate } from "node:timers/promises";
+import { isPostgresStorageBackend } from "./postgres-storage.ts";
+import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import { SqliteDriver } from "./sqlite-driver.ts";
 
 /** Part of the saved index fingerprint: change it when the words of an unchanged text change. */
-export const POSTGRES_WORDS_VERSION = "words:fts5-unicode61";
+const POSTGRES_WORDS_VERSION = "words:fts5-unicode61";
+
+/**
+ * The fingerprint `lexical_search_meta` stores: the declared fields and, on
+ * PostgreSQL, how their text was split into words, because there the server
+ * writes the words. SQLite's index splits the text itself, so nothing is added.
+ */
+export function lexicalIndexFingerprint(declaredFields: readonly string[]): string {
+  const fields = fingerprintSearchFields(declaredFields);
+  return isPostgresStorageBackend() ? `${fields}|${POSTGRES_WORDS_VERSION}` : fields;
+}
 
 /**
  * Markers among the words of a document. No word contains "#".

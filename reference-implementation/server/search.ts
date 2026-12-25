@@ -66,8 +66,8 @@ import {
 } from "./connector-manifest-write-fence.ts";
 import { assertOwnerSearchFilterAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { fingerprintSearchFields, lexicalIndexFingerprint } from "./search-field-fingerprint.ts";
-import { ftsUserTextQuery, withPostgresSearchDocuments } from "./search-words.ts";
+import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
+import { ftsUserTextQuery, lexicalIndexFingerprint, withPostgresSearchDocuments } from "./search-words.ts";
 import {
   postgresLexicalCandidateLimit,
   postgresLexicalIndexCountByStream,

@@ -12,7 +12,8 @@ import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-e
 import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
-import { fingerprintSearchFields, lexicalIndexFingerprint } from "../server/search-field-fingerprint.ts";
+import { fingerprintSearchFields } from "../server/search-field-fingerprint.ts";
+import { lexicalIndexFingerprint } from "../server/search-words.ts";
 import { backendStorageIdentity, configureSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
