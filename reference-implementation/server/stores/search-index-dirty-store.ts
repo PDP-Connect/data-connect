@@ -314,7 +314,7 @@ export function isSearchIndexScopeUnproven(key: SearchIndexScopeKey): boolean {
  */
 export async function listDirtySearchIndexScopes(
   limit: number,
-  filter: { readonly connectorId?: string } = {}
+  filter: { readonly connectorId?: string; readonly connectorInstanceId?: string } = {}
 ): Promise<DirtySearchIndexScope[]> {
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery<{
@@ -331,9 +331,10 @@ export async function listDirtySearchIndexScopes(
          AND operator_parked = 0
          AND (next_attempt_at IS NULL OR next_attempt_at <= $2)
          AND ($3::text IS NULL OR connector_id = $3)
+         AND ($4::text IS NULL OR connector_instance_id = $4)
        ORDER BY marked_at ASC, connector_instance_id ASC, stream ASC
        LIMIT $1`,
-      [limit, new Date().toISOString(), filter.connectorId ?? null]
+      [limit, new Date().toISOString(), filter.connectorId ?? null, filter.connectorInstanceId ?? null]
     );
     return result.rows.map((row) => ({
       connectorId: row.connector_id,
@@ -354,6 +355,9 @@ export async function listDirtySearchIndexScopes(
     stream: string;
   }>(referenceQueries.searchIndexDirtyListDirty, [new Date().toISOString()])) {
     if (filter.connectorId !== undefined && row.connector_id !== filter.connectorId) {
+      continue;
+    }
+    if (filter.connectorInstanceId !== undefined && row.connector_instance_id !== filter.connectorInstanceId) {
       continue;
     }
     scopes.push({

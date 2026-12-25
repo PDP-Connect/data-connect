@@ -1365,6 +1365,7 @@ export function enqueueDeviceIndexMaintenance(
 ): Promise<void> {
   const waiting = deviceIndexRecordsWaiting.get(connectorInstanceId) ?? 0;
   if (waiting > 0 && waiting + recordCount > DEVICE_INDEX_BACKLOG_MAX) {
+    catchUpWordsSoon(connectorInstanceId);
     return Promise.resolve();
   }
   deviceIndexRecordsWaiting.set(connectorInstanceId, waiting + recordCount);
@@ -1381,11 +1382,51 @@ export function enqueueDeviceIndexMaintenance(
 /**
  * The most device records of one connection that wait for search work with their text in memory. Records are saved
  * faster than their text is embedded, so a long first sync would otherwise keep all of it in memory. A batch over
- * the limit is not queued: its streams are marked dirty in the transaction that saved it, and the sweep
- * (`search-index-reconcile.ts`) reads the records after the saved position from the database.
+ * the limit is not queued: its streams are marked dirty in the transaction that saved it. Its words are read back
+ * from the database at once (`catchUpWordsSoon`), its meanings by the sweep (`search-index-reconcile.ts`).
  */
 const DEVICE_INDEX_BACKLOG_MAX = 2000;
 const deviceIndexRecordsWaiting = new Map<string, number>();
+
+/** Connections with a words catch-up under way; `true` when more was saved over the limit since its last round began. */
+const wordsOwed = new Map<string, boolean>();
+/** Between rounds, so that a round takes many batches at once. */
+const WORDS_CATCH_UP_PAUSE_MS = 1000;
+
+/** One catch-up per connection. A stop or a failure loses nothing: the mark and the saved position are in the database. */
+function catchUpWordsSoon(connectorInstanceId: string): void {
+  const running = wordsOwed.has(connectorInstanceId);
+  wordsOwed.set(connectorInstanceId, true);
+  if (running) {
+    return;
+  }
+  const generation = currentStorageGeneration();
+  const run = async () => {
+    try {
+      while (wordsOwed.get(connectorInstanceId)) {
+        // biome-ignore lint/performance/noAwaitInLoops: rounds follow each other.
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, WORDS_CATCH_UP_PAUSE_MS).unref();
+        });
+        if (!isCurrentStorageGeneration(generation)) {
+          return;
+        }
+        wordsOwed.set(connectorInstanceId, false);
+        const { catchUpConnectionSearchWords } = await import("./search-index-reconcile.ts");
+        await catchUpConnectionSearchWords(connectorInstanceId, generation);
+      }
+    } catch (err) {
+      if (isCurrentStorageGeneration(generation)) {
+        console.warn(
+          `[records] words catch-up failed for ${connectorInstanceId}, left to the reconcile sweep: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    } finally {
+      wordsOwed.delete(connectorInstanceId);
+    }
+  };
+  run();
+}
 
 /**
  * Test-only: enqueue an arbitrary operation onto the SAME per-connector-

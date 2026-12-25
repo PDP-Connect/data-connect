@@ -4120,12 +4120,17 @@ async function runGroupAppendOnlyOracle(driver: Driver): Promise<void> {
   assert.equal((await driver.record(device.connector_instance_id, "key-0"))?.record_json.content, "text 0");
 }
 
-/** Search work that cannot keep up is left to the sweep instead of kept in memory, and nothing stays unsearchable. */
+/**
+ * Search work that cannot keep up is not kept in memory, and nothing stays unsearchable: words follow at once, also
+ * while the model is busy, and the sweep adds the meanings.
+ */
 async function runSearchBacklogOracle(driver: Driver): Promise<void> {
   const device = await enrollConfiguredDevice(driver, "search-backlog");
   const held = deferred();
   driver.setEmbeddingHook(() => held.promise);
   const total = 2300;
+  const last = `key-${total - 1}`;
+  const lastWords = [{ field: "content", text: `text ${total - 1}` }];
   try {
     for (let start = 0; start < total; start += 100) {
       const records = Array.from({ length: 100 }, (_, index) =>
@@ -4135,25 +4140,27 @@ async function runSearchBacklogOracle(driver: Driver): Promise<void> {
       const response = await driver.ingest(device, batch(device, nextId("backlog"), records, start / 100));
       assert.equal(response.status, 201, "a save does not wait for search work");
     }
+    // The model still holds the first record, so neither the queue nor a sweep can have come this far.
+    const until = Date.now() + 20_000;
+    while ((await driver.lexical(device.connector_instance_id, last)).length === 0 && Date.now() < until) {
+      // biome-ignore lint/performance/noAwaitInLoops: polls until the words are there.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.deepEqual(await driver.lexical(device.connector_instance_id, last), lastWords, "words do not wait");
+    assert.equal((await driver.semantic(device.connector_instance_id, last)).length, 0);
   } finally {
     driver.setEmbeddingHook(null);
     held.resolve();
   }
   await within(waitForDeferredIndexWorkToDrain(30_000), "index work", 30_000);
   const scope = { connectorInstanceId: device.connector_instance_id, stream: "messages" };
-  const last = `key-${total - 1}`;
-  if (driver.kind === "postgres") {
-    assert.deepEqual(await driver.lexical(device.connector_instance_id, last), [], "the work over the limit is dropped");
-  }
   assert.equal(await isSearchIndexScopeDirty(scope), true);
   for (let round = 0; round < 20 && (await isSearchIndexScopeDirty(scope)); round += 1) {
     // biome-ignore lint/performance/noAwaitInLoops: each round continues where the last one stopped.
     await runSearchIndexDirtyReconcileRound({ maxDurationMs: 10_000, pageSize: 100 });
   }
   assert.equal(await isSearchIndexScopeDirty(scope), false);
-  assert.deepEqual(await driver.lexical(device.connector_instance_id, last), [
-    { field: "content", text: `text ${total - 1}` },
-  ]);
+  assert.deepEqual(await driver.lexical(device.connector_instance_id, last), lastWords);
   assert.equal((await driver.semantic(device.connector_instance_id, last)).length, 1);
 }
 
@@ -4171,7 +4178,7 @@ const ORACLES: [string, (driver: Driver) => Promise<void>][] = [
   ["version-CAS stale-overwrite adversarial matrix", runVersionCasOracle],
   ["a refused record in a long batch", runGroupRefusedRecordOracle],
   ["an append-only stream in a long batch", runGroupAppendOnlyOracle],
-  ["search work over the limit is left to the sweep", runSearchBacklogOracle],
+  ["words over the limit are found at once and meanings after a sweep", runSearchBacklogOracle],
 ];
 
 for (const [name, oracle] of ORACLES) {
