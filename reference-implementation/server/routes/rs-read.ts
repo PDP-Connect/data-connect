@@ -118,6 +118,7 @@ import { parsePageOrder, rejectListOnlyParamsForChangesFeed, validateCountKind, 
 import { normalizeProjectionFields } from "../../operations/read-projection.ts";
 import { SYNTAX_BEFORE_GRANT_LOCAL } from "../syntax-before-grant.ts";
 import { isClientEventToken, openClientEventToken } from "../client-event-tokens.ts";
+import { clampRecordsPageLimit } from "../connection-id-request.ts";
 import { listLiveGrantedSchemaSources, listOwnerStreamInstanceIds, withOwnerSemanticFields } from "../connector-schema-builder.ts";
 import { grantReadScope, type RsFreshnessEntry, readRsFreshness } from "../rs-freshness.ts";
 import { rejectExpandWithChangesFeed } from "../record-expand-helpers.ts";
@@ -236,6 +237,7 @@ function rejectMalformedListQuery(query: Record<string, unknown>, client: boolea
   validateCountKind(query.count);
   validateWindowKind(query.window);
   parsePageOrder(query.order);
+  clampRecordsPageLimit(query.limit);
 }
 
 /**
