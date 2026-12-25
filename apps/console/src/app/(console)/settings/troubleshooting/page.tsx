@@ -16,7 +16,6 @@ import { getProductIdentity } from "../../lib/product-identity.ts";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { loadStorage } from "../people/people-data.ts";
 import { desktopRestartOffer } from "../desktop-restart.ts";
-import { RemoteAccessSetting } from "../remote-access-setting.tsx";
 import { TroubleshootingChecks } from "./troubleshooting-checks.tsx";
 import { spaceUsedWords } from "../space-used-words.ts";
 import { personDateWithYear } from "@pdpp/display/date-words";
@@ -82,39 +81,37 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
   if (unreachable || !report) {
     return (
       <RecordroomShellWithPalette>
-        <CheckPage title="Troubleshooting" trail={settingsTrail("Troubleshooting")}>
-          <p>The checks couldn’t load. <a href="/settings/troubleshooting">Check again</a>.</p>
-          <RowGroup label="Remote access"><RemoteAccessSetting appVersion={identity.version} restart={restart} technical /></RowGroup>
+        <TroubleshootingChecks appVersion={identity.version} desktop={false} inputs={null} restart={restart} trail={settingsTrail("Troubleshooting")}
+          before={<p>The checks couldn’t load. <a href="/settings/troubleshooting">Check again</a>.</p>}
+          support={<SupportCopy kind="load_failed" />}>
           {measurements}
           {running}
-          <SupportCopy kind="load_failed" />
-        </CheckPage>
+        </TroubleshootingChecks>
       </RecordroomShellWithPalette>
     );
   }
 
   return (
     <RecordroomShellWithPalette>
-      <CheckPage
-        technical="/server-checks/technical"
-        title="Troubleshooting"
-        trail={settingsTrail("Troubleshooting")}
-      >
-        {params.error ? (
-          <p role="status">
-            The stored data list couldn’t be rebuilt.{" "}
-            <Link href="/server-checks/technical#server-diagnostics">See server diagnostics</Link>.
-          </p>
-        ) : null}
-        {params.notice === "dataset_summary_rebuilt" ? <p role="status">The stored data list was rebuilt.</p> : null}
-        {params.error ? <SupportCopy kind="load_failed" /> : null}
-        <TroubleshootingChecks appVersion={identity.version} desktop={process.env.PDPP_MANAGED_DESKTOP_HOST === "1"} inputs={extractReadinessInputs(report)} restart={restart}>
-          {measurements}
-          {running}
-          {/* The error's support button replaces the general one. */}
-          {params.error ? null : <SupportCopy kind="technical_details" />}
-        </TroubleshootingChecks>
-      </CheckPage>
+      <TroubleshootingChecks appVersion={identity.version} desktop={process.env.PDPP_MANAGED_DESKTOP_HOST === "1"} inputs={extractReadinessInputs(report)} restart={restart} trail={settingsTrail("Troubleshooting")}
+        before={<>
+          {params.error ? (
+            <p role="status">
+              The stored data list couldn’t be rebuilt.{" "}
+              <Link href="/server-checks/technical#server-diagnostics">See server diagnostics</Link>.
+            </p>
+          ) : null}
+          {params.notice === "dataset_summary_rebuilt" ? <p role="status">The stored data list was rebuilt.</p> : null}
+          {params.error ? <SupportCopy kind="load_failed" /> : null}
+        </>}
+        // The error's support button replaces the general one.
+        support={params.error ? null : <SupportCopy kind="technical_details" />}>
+        {measurements}
+        {running}
+        <RowGroup>
+          <Row href="/server-checks/technical" name="Server diagnostics" />
+        </RowGroup>
+      </TroubleshootingChecks>
     </RecordroomShellWithPalette>
   );
 }

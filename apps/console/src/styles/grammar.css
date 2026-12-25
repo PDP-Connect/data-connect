@@ -1521,3 +1521,8 @@ html[data-loading-clock] [data-loading-deadline]:not([data-loading-expired]) > .
   /* The menu takes what Pause leaves, so the two stay on one line. */
   .rr-g-row--schedule .pdpp-select { flex: 1; min-inline-size: 0; }
 }
+
+/* Troubleshooting says only what went wrong with remote access. */
+#troubleshooting-remote-access:has(section:empty) {
+  display: none;
+}
