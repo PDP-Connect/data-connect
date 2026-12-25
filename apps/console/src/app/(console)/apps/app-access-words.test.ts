@@ -136,7 +136,7 @@ test("the question before removing one approval is a sentence, with the day it w
   assert.equal(removeConnectionQuestion("Concert Finder", ["Dec 9"]), "Remove the access you gave Concert Finder on Dec 9?");
   assert.equal(removeConnectionQuestion("Concert Finder", ["Dec 9, 2025"]), "Remove the access you gave Concert Finder on Dec 9, 2025?");
   assert.equal(removeConnectionQuestion("Concert Finder", []), "Remove this access?");
-  assert.equal(removeConnectionEffect(["Gmail"], null), "This ends its access to Gmail.");
+  assert.equal(removeConnectionEffect(["Gmail"], null), "It can no longer read Gmail through this access.");
   const page = await readFile(new URL("./[grantId]/app-page.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(page, /name\.toLowerCase\(\)/);
 });
@@ -147,7 +147,17 @@ test("a row that holds several approvals names them all, before and in the quest
   const plain = (words: string) => words.replace(/\u00a0/g, " ");
   assert.equal(plain(connectionName(days)), "3 approvals, the latest on Dec 9");
   assert.equal(plain(removeConnectionQuestion("Concert Finder", days)), "Remove the access you gave Concert Finder in 3 approvals?");
-  assert.equal(removeConnectionEffect(["Gmail", "Notes"], "Concert Finder keeps its other access."), "This ends its access to Gmail and Notes. Concert Finder keeps its other access.");
+  assert.equal(removeConnectionEffect(["Gmail", "Notes"], "Concert Finder keeps its other access."), "It can no longer read Gmail and Notes through this access. Concert Finder keeps its other access.");
+});
+
+test("a list of approvals names every day, oldest first, and counts those of one day", async () => {
+  const { approvedDays } = await import("./app-access-words.ts");
+  const days: Record<string, string> = { "2026-11-01": "Nov 1", "2026-11-12": "Nov 12", "2026-12-09": "Dec 9" };
+  const write = (at: string) => days[at.slice(0, 10)] ?? "on an unknown date";
+  assert.equal(approvedDays(["2026-12-09T12:00:00Z", "2026-11-01T12:00:00Z", "2026-11-12T12:00:00Z"], write), "Nov 1, Nov 12 and Dec 9");
+  assert.equal(approvedDays(["2026-11-12T12:00:00Z", "2026-11-12T15:00:00Z"], write), "2 on Nov 12");
+  assert.equal(approvedDays(["2026-11-01T12:00:00Z", "2026-11-12T12:00:00Z", "2026-11-12T15:00:00Z"], write), "Nov 1 and 2 on Nov 12");
+  assert.equal(approvedDays(["", "?"], write), "2 on an unknown date");
 });
 
 test("an approval says the time only beside another one of the same day", async () => {

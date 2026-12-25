@@ -71,7 +71,7 @@ function joinSentences(named: readonly NamedTerms[], answer: EndingDisposition):
   }).flat();
 }
 
-/** The terms of the access one question ends. `allowed` says when an approval was given: "Allowed Nov 1". */
+/** The terms of the access one question ends. `allowed` says when an approval was given: "allowed Nov 1". */
 export function statedEndingTerms(app: string, limits: readonly StatedLimit[], allowed: (issuedAt: string) => string): EndingTerms {
   if (!limits.length) return approvalEndingTerms(app, []);
   return joinEndingTerms(limits.map(({ source, issuedAt, limit }) => ({

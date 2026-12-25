@@ -338,6 +338,20 @@ test("each source has its own native radio group and source-specific legend", as
   });
 });
 
+test("changing the way of answering moves the focus to the first question of that way", async () => {
+  await withRemoval({
+    review: async () => ({ grants: [reviewGrant("one", "Calendar"), reviewGrant("two", "Photos")] }),
+    end: async () => assert.fail("nothing is answered yet"),
+  }, async (doc) => {
+    const otherWay = () => act(async () => doc.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+    await otherWay();
+    assert.equal((doc.activeElement as HTMLInputElement).name, "full-end-0");
+    await otherWay();
+    assert.equal((doc.activeElement as HTMLInputElement).name, "full-all");
+    assert.equal(doc.querySelectorAll("input:checked").length, 0, "the focus answers nothing");
+  });
+});
+
 test("one access or several, the question is the same, and only several can be answered one by one", async () => {
   for (const sources of [["Calendar"], ["Calendar", "Photos"]]) {
     await withRemoval({
@@ -392,6 +406,8 @@ for (const [name, props, sent] of [
     }, async (doc) => {
       assert.doesNotMatch(doc.body.textContent!, /Calendar|Access that ends now/);
       if ("answerEnded" in props) {
+        assert.match(doc.body.textContent!, /It may keep what it has, also data its current access leaves out,/);
+        assert.doesNotMatch(doc.body.textContent!, /can’t read anything new/);
         assert.equal(submitRemoval(doc).disabled, true, "nothing is chosen for the person");
         await act(async () => allKeep(doc).click());
       }

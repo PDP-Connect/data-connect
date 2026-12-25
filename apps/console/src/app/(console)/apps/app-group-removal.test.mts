@@ -27,6 +27,7 @@ let calls: { client_ids: string[]; shown_grant_ids: readonly string[]; pdpp_disp
 let reviewCalls: string[] = [];
 let endingCalls: { action: string; client_id?: string; dispositions: Record<string, string> }[] = [];
 let failRemoval = false;
+let failClient: string | undefined;
 let failMessage = "No.";
 let failureReason: "changed" | "unknown" | undefined;
 let removalGate: Promise<void> | undefined;
@@ -44,7 +45,7 @@ mock.module("./remove-app-action.ts", {
     },
     endAppAccessAction: async (input: (typeof endingCalls)[number]) => {
       endingCalls.push(input);
-      if (failRemoval && failureReason !== "changed") throw new Error(failMessage);
+      if ((failRemoval && failureReason !== "changed") || (failClient && input.client_id === failClient)) throw new Error(failMessage);
       return { complete: !failRemoval, grants: [] };
     },
     removeAppAction: (input: (typeof calls)[number]) => {
@@ -72,6 +73,7 @@ afterEach(() => {
   reviewCalls = [];
   endingCalls = [];
   failRemoval = false;
+  failClient = undefined;
   failMessage = "No.";
   failureReason = undefined;
   removalGate = undefined;
@@ -477,10 +479,10 @@ const peer = storedGrant("https://reader.example/peer", peerGrant, "11");
 const readEvent = (id: string, at: string) => ({
   grant_id: id, connector_instance_id: null, last_read_at: at, revoked_at: null, reads_last_7_days: 1,
 });
-function detail(grants = originalGrants, earlierRead = originalRead, otherReads: readonly ReturnType<typeof readEvent>[] = []) {
+function detail(grants = originalGrants, earlierRead = originalRead, otherReads: readonly ReturnType<typeof readEvent>[] = [], current = currentGrant) {
   const events = [readEvent(firstGrant, "2026-12-06T10:00:00Z"), ...otherReads];
   if (grants[0]) events.push(readEvent(grants[0].grant_id, earlierRead));
-  const data = projectAppAccess([currentGrant, inactiveGrant, ...grants], events, [], [], transitionNow);
+  const data = projectAppAccess([current, inactiveGrant, ...grants], events, [], [], transitionNow);
   const now = Date.parse(transitionNow);
   const apps = groupGrantAccessByApp(data, now);
   const app = apps.find((candidate) => candidate.grantIds.includes(firstGrant));
@@ -504,7 +506,7 @@ function openConfirmation() {
 test("earlier removal says when a different approval still lets the app read", () => {
   render(detail());
   const question = openConfirmation();
-  assert.match(question.textContent ?? "", /This ends its access to .+\. Test Reader keeps its other access\./);
+  assert.match(question.textContent ?? "", /It can no longer read .+ through this access\. Test Reader keeps its other access\./);
   assert.doesNotMatch(question.textContent ?? "", /can’t read anything new/);
 });
 
@@ -739,14 +741,61 @@ test("condition 2: what ends, and apart from it what already ended, is listed be
   const question = await askToRemove(group, "Remove all access");
   const ends = within(question).getByRole("region", { name: "Access that ends now" });
   const ended = within(question).getByRole("region", { name: "Access that already ended" });
-  assert.match(ends.textContent ?? "", /Gmail · Allowed/);
+  assert.match(ends.textContent ?? "", /Gmail · allowed/);
   assert.doesNotMatch(ends.textContent ?? "", /Removed|Notes/i);
-  assert.match(ended.textContent ?? "", /Notes · Allowed .+ · Removed/i);
+  assert.match(ended.textContent ?? "", /Notes · allowed .+ · Removed/);
   for (const list of [ends, ended]) {
     for (const after of [question.querySelector("input")!, submitOf(question)]) {
       assert.ok(list.compareDocumentPosition(after) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
     }
   }
+});
+
+/** Each of these stands on the page before the button that ends the access. */
+const beforeTheButton = (question: HTMLElement, parts: readonly string[]) => {
+  const before = [...question.querySelectorAll("p, label, legend")]
+    .filter((node) => node.compareDocumentPosition(submitOf(question)) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING)
+    .map((node) => node.textContent ?? "").join("\n").replaceAll("\u00a0", " ");
+  for (const part of parts) assert.ok(before.includes(part), `"${part}" is before the button`);
+};
+
+test("condition 2: every approval of a source is named on its one line, before the button", async () => {
+  const onDay = (id: string, at: string, limit: typeof THIRTY_DAYS | null = null) => serverGrant(id, "gmail", { issued_at: at, limit });
+  serverReview = () => [onDay("c", "2026-12-09T12:00:00Z"), onDay("a", "2026-11-01T12:00:00Z", THIRTY_DAYS), onDay("b", "2026-11-12T12:00:00Z")];
+  const three = await askToRemove(oneApp);
+  assert.equal(within(three).getAllByText(/^Gmail/).length, 1, "one line for one source");
+  beforeTheButton(three, ["Gmail · allowed Nov 1, 2026, Nov 12, 2026 and Dec 9, 2026"]);
+  assert.equal(three.querySelector("details, [hidden]"), null, "no part of it is folded away");
+  const limits = timeLines(three, "keep").map((line) => line.replaceAll("\u00a0", " "));
+  assert.equal(limits.length, 2);
+  assert.ok(limits.some((line) => line.startsWith("Gmail · allowed Nov 1, 2026: Claude promises to delete")));
+  const none = limits.find((line) => line.includes("Claude states no limit")) ?? "";
+  for (const day of ["Nov 12, 2026", "Dec 9, 2026"]) assert.ok(none.includes(`Gmail · allowed ${day}`), `the limit of ${day} says whose it is`);
+  cleanup();
+
+  serverReview = () => [onDay("a", "2026-11-12T12:00:00Z"), onDay("b", "2026-11-12T15:00:00Z")];
+  beforeTheButton(await askToRemove(oneApp), ["Gmail · allowed 2 on Nov 12, 2026"]);
+});
+
+test("condition 2: the question about one source names every approval it ends", async () => {
+  const row = grant("cli_many-grant");
+  const [app] = groupGrantAccessByApp([{ ...registration("cli_many", "claude.ai"), sources: [{
+    ...row, active_approvals: ["2026-11-01", "2026-11-12", "2026-12-09"].map((day) => ({ id: day, issued_at: `${day}T12:00:00Z` })),
+  }] }]);
+  assert.ok(app);
+  render(React.createElement(AppPage, { app }));
+  fireEvent.click(screen.getByRole("button", { name: "More actions for Gmail" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: /^Remove access to Gmail/ }));
+  beforeTheButton(await screen.findByRole("alertdialog"), ["Allowed Nov 1, 2026, Nov 12, 2026 and Dec 9, 2026."]);
+});
+
+test("the place where the terms open is on the page before an answer is picked, so a screen reader reads them", async () => {
+  serverReview = () => [serverGrant("a", "gmail")];
+  const question = await askToRemove(oneApp);
+  const places = [...question.querySelectorAll('[aria-live="polite"]')];
+  assert.deepEqual(places.map((place) => place.textContent), ["", ""]);
+  pick(question, "delete");
+  assert.ok(places[1]!.contains(openTerms(question)[0]!), "the terms open in the place that was already there");
 });
 
 test("condition 3: keeping says what the app may still do, and its terms say the time limit or that there is none", async () => {
@@ -788,8 +837,8 @@ test("condition 3: approvals with different time limits say which limit is whose
   // The source alone does not tell these two apart, so the day does.
   serverReview = () => [serverGrant("a", "gmail", { limit: THIRTY_DAYS }), serverGrant("b", "gmail", { issued_at: "2026-11-03T00:00:00Z" })];
   const sameSource = timeLines(await askToRemove(oneApp), "keep").map((line) => line.replaceAll("\u00a0", " "));
-  assert.match(sameSource[0]!, /^Gmail · Allowed Nov 1, 2026: Claude promises to delete/);
-  assert.match(sameSource[1]!, /^Gmail · Allowed Nov 3, 2026: Claude states no limit/);
+  assert.match(sameSource[0]!, /^Gmail · allowed Nov 1, 2026: Claude promises to delete/);
+  assert.match(sameSource[1]!, /^Gmail · allowed Nov 3, 2026: Claude states no limit/);
 });
 
 test("condition 3: the question about one source or one approval keeps every limit, also when two sign-ins read the same source", async () => {
@@ -809,8 +858,8 @@ test("condition 3: the question about one source or one approval keeps every lim
   fireEvent.click(await screen.findByRole("menuitem", { name: /^Remove access to Gmail/ }));
   const both = timeLines(await screen.findByRole("alertdialog"), "keep");
   assert.equal(both.length, 2);
-  assert.match(both[0]!, /^Gmail · Allowed .+: Claude promises to delete its copy after 30 days/);
-  assert.match(both[1]!, /^Gmail · Allowed .+: Claude states no limit/);
+  assert.match(both[0]!, /^Gmail · allowed .+: Claude promises to delete its copy after 30 days/);
+  assert.match(both[1]!, /^Gmail · allowed .+: Claude states no limit/);
   cleanup();
 
   render(React.createElement(AppPage, { app }));
@@ -843,12 +892,76 @@ test("condition 5: with narrower access in its place, both answers say they cove
   const question = await screen.findByRole("alertdialog");
   await within(question).findByText(QUESTION_RE);
   assert.equal(submitOf(question).disabled, true);
-  assert.equal(lineUnder(question, "keep"), "It may keep what it has, also data the new access leaves out, and use it only for what you allowed.");
-  assert.equal(lineUnder(question, "delete"), "It must delete it, also data the new access leaves out, within 30 days of getting your request. DataConnect can’t check that it did.");
-  assert.doesNotMatch(question.textContent ?? "", /can’t read anything new|Access that ends now/, "the new access stays");
+  assert.equal(lineUnder(question, "keep"), "It may keep what it has, also data its current access leaves out, and use it only for what you allowed.");
+  assert.equal(lineUnder(question, "delete"), "It must delete it, also data its current access leaves out, within 30 days of getting your request. DataConnect can’t check that it did.");
+  assert.doesNotMatch(question.textContent ?? "", /can’t read anything new|Access that ends now/, "its current access stays");
   pick(question, "delete");
   fireEvent.click(submitOf(question));
   await waitFor(() => assert.deepEqual(endingCalls, [{ action: "revoke", grant_ids: ["before"], dispositions: { before: "delete" } }]));
+});
+
+test("removing this page's access says that the app's other registration still reads, and keeps that one on the page", async () => {
+  const view = render(detail());
+  fireEvent.click(screen.getByRole("button", { name: "Remove access" }));
+  const question = await screen.findByRole("alertdialog", { name: "Remove this access? Test Reader keeps its other access." });
+  await within(question).findByText(QUESTION_RE);
+  assert.equal(lineUnder(question, "keep"), "It may keep what it has, also data its other access leaves out, and use it only for what you allowed.");
+  assert.doesNotMatch(question.textContent ?? "", /can’t read anything new/);
+  await answerReviewedRemoval(question, "Remove access");
+  await waitFor(() => assert.deepEqual(endingCalls, expectedEndings([firstClient])));
+  const saysWhatStays = () => {
+    const text = document.body.textContent ?? "";
+    assert.match(text, /Test Reader can’t read your data through this access any more\..* Test Reader keeps its other access\./);
+    assert.doesNotMatch(text, /can’t read your data any more|can’t read anything new|To let it read again/);
+    assert.ok(view.container.querySelector(`a[href="/apps/${urlGrant}"]`), "the registration that still reads is listed");
+  };
+  await waitFor(saysWhatStays);
+  assert.match(document.body.textContent ?? "", /You ended this access/);
+  view.rerender(detail(originalGrants, originalRead, [], { ...currentGrant, status: "revoked" }));
+  saysWhatStays();
+});
+
+test("an answer given on an old page ends nothing that was approved since", async () => {
+  serverReview = () => [serverGrant("now", "gmail"), endedGrant("before", "gmail")];
+  render(React.createElement(AppPage, { app: stoppedApp, endings: [{ at: stoppedApp.stoppedAt, cause: "owner", deletionAsked: false }] }));
+  fireEvent.click(screen.getByRole("button", { name: "Choose what happens to it" }));
+  const question = await screen.findByRole("alertdialog");
+  await within(question).findByText(QUESTION_RE);
+  assert.equal(lineUnder(question, "keep"), "It may keep what it has, also data its current access leaves out, and use it only for what you allowed.");
+  assert.doesNotMatch(question.textContent ?? "", /can’t read anything new|Access that ends now/);
+  await answerReviewedRemoval(question, "Save answer");
+  await waitFor(() => assert.deepEqual(endingCalls, [{ action: "revoke", grant_ids: ["before"], dispositions: { before: "keep" } }]));
+});
+
+test("a sign-in approved while all access was being removed is shown as soon as the page has it", async () => {
+  const view = render(React.createElement(AppPage, { app: group }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove all access" }));
+  await answerReviewedRemoval(await screen.findByRole("alertdialog"), "Remove all access");
+  await screen.findByText(/^Claude can’t read your data any more\./);
+  const [arrived] = groupGrantAccessByApp([registration("cli_new", "claude.ai")]);
+  assert.ok(arrived);
+  view.rerender(React.createElement(AppPage, { app: arrived }));
+  assert.ok(screen.getByText(/^Can read your data/));
+  assert.ok(screen.getByRole("button", { name: "Remove access" }));
+  assert.doesNotMatch(document.body.textContent ?? "", /can’t read your data/);
+});
+
+test("when the second of two sign-ins on this computer fails, the message stays after the page has only that one", async () => {
+  const signIns = ["cli_first", "cli_second"].map((id) => ({
+    ...registration(id, "127.0.0.1"), returns_to_this_computer: true, loopback_return_path: "/callback",
+  }));
+  const [both] = groupGrantAccessByApp(signIns);
+  const [left] = groupGrantAccessByApp(signIns.slice(1));
+  assert.deepEqual(both?.clientIds, ["cli_first", "cli_second"]);
+  assert.ok(both && left);
+  failClient = "cli_second";
+  const view = render(React.createElement(AppPage, { app: both }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove all access" }));
+  await answerReviewedRemoval(await screen.findByRole("alertdialog"), "Remove all access");
+  const message = "Access could not be removed completely. Check the list again.";
+  await screen.findByText(message);
+  view.rerender(React.createElement(AppPage, { app: left }));
+  assert.ok(within(screen.getByRole("alertdialog")).getByText(message));
 });
 
 test("condition 6: after removal the page says what is true now: the request's latest stage, or that deletion can still be asked", () => {

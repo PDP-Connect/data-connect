@@ -10,7 +10,7 @@ import { Fragment, type KeyboardEvent, useEffect, useRef, useState } from "react
 import { Button } from "../components/button.tsx";
 import { NEW_ACCESS_ARRIVED } from "./app-action-words.ts";
 import type { AccessEndingGrant, EndAccessInput, EndAccessResult, EndingDisposition } from "../lib/ref-client.ts";
-import { connectionName } from "./app-access-words.ts";
+import { approvedDays } from "./app-access-words.ts";
 import { EndingChoice, type EndingLines } from "./ending-choice.tsx";
 import { joinEndingTerms, type NamedTerms } from "./ending-disposition.ts";
 
@@ -182,11 +182,13 @@ export function TechnicalRemovePackage({ action, app, retention, packageId, chil
 type EndingReview = { clientId: string; grants: readonly AccessEndingGrant[] };
 type EndingSelections = ReadonlyMap<string, EndingDisposition>;
 /** One of the apps in a question about several. The label tells apps with the same name apart. */
-export type AskedApp = { name: string; label: string; clientIds: readonly string[] };
+export type AskedApp = { name: string; label: string; clientIds: readonly string[]; /** What this app can still use afterwards, when it can. */ keeps?: string };
+/** An answer about earlier access, while the app reads through access it has now. */
+export const CURRENT_ACCESS_STAYS: EndingLines = { reads: null, leftOutBy: "its current access" };
 const REVIEW_FAILED = "The access list could not be read. Try again.";
 
 export function ReviewAppRemoval({
-  app, apps, id, sentence, submitLabel, clientIds, review, end, deleteKept, answerEnded, removesWithoutAccess, sourceName, date, lines, onCancel, onComplete, returnFocus,
+  app, apps, id, sentence, submitLabel, clientIds, review, end, deleteKept, answerEnded, removesWithoutAccess, sourceName, date, lines: givenLines, onCancel, onComplete, returnFocus,
 }: {
   app: string;
   /** Several apps in one question: each has its own lists, under its own name. */
@@ -220,7 +222,15 @@ export function ReviewAppRemoval({
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
+  const answers = useRef<HTMLFieldSetElement>(null);
+  const otherWay = useRef(false);
   const { sentenceRef, cancel, onKeyDown } = useInlineRemovalFocus(onCancel, submitting, returnFocus);
+  // The questions of the other way are above the button that opens them, where Tab would not come to them.
+  useEffect(() => {
+    if (!otherWay.current) return;
+    otherWay.current = false;
+    answers.current?.querySelector<HTMLElement>("[data-ending-choice]")?.focus();
+  }, [each]);
   const clientKey = JSON.stringify([...new Set(clientIds)]);
   useEffect(() => {
     let current = true;
@@ -245,6 +255,8 @@ export function ReviewAppRemoval({
   const grants = recordOnly
     ? allGrants.filter(grant => grant.effect === "record" && (deleteKept ? grant.disposition === "keep" : grant.disposition_required))
     : allGrants;
+  // The page can be older than this list: access given since then stays, so the answers do not say that nothing is left.
+  const lines = recordOnly && allGrants.some(({ effect }) => effect === "end") ? CURRENT_ACCESS_STAYS : givenLines;
   const required = grants.filter((grant) => grant.disposition_required);
   const several = required.length > 1;
   const ready = (grants.length > 0 || (removesWithoutAccess === true && reviews !== null)) && required.every(({ grant_id }) => choices.has(grant_id));
@@ -258,6 +270,7 @@ export function ReviewAppRemoval({
   }
   /** One answer for all, or one for each. An answer given the other way would not be on the page any more, so it goes. */
   function answerOtherWay() {
+    otherWay.current = true;
     setEach(!each);
     setAll(null);
     setChoices(new Map());
@@ -309,9 +322,9 @@ export function ReviewAppRemoval({
   }
   const clientOf = new Map((reviews ?? []).flatMap((entry) => entry.grants.map(({ grant_id }) => [grant_id, entry.clientId] as const)));
   const sourceOf = (grant: AccessEndingGrant) => sourceName(grant, clientOf.get(grant.grant_id) ?? "");
-  const allowed = (moments: readonly string[]) => connectionName(
-    [...moments].sort((a, b) => Date.parse(a) - Date.parse(b)).map((at) => date(at, grants.map(({ issued_at }) => issued_at))),
-  );
+  const allowed = (source: string, ofRow: readonly AccessEndingGrant[]) => `allowed ${approvedDays(
+    ofRow.map(({ issued_at }) => issued_at), date, grants.filter((grant) => sourceOf(grant) === source).map(({ issued_at }) => issued_at),
+  )}`;
   // One entry for a question about one app, which needs no heading of its own.
   const groups = (apps ?? [{ name: app, label: "", clientIds }])
     .map((entry) => ({ ...entry, grants: grants.filter(({ grant_id }) => entry.clientIds.includes(clientOf.get(grant_id) ?? "")) }))
@@ -319,7 +332,7 @@ export function ReviewAppRemoval({
   /** The terms of one permission, with the names that can say whose they are when others differ. */
   const named = (grant: AccessEndingGrant): NamedTerms => {
     const source = sourceOf(grant);
-    const names = [source, `${source} · ${allowed([grant.issued_at])}`];
+    const names = [source, `${source} · ${allowed(source, [grant])}`];
     const { keep, delete: erase } = grant.options;
     const terms = { keep: keep.statements, delete: erase.statements };
     const owner = groups.length > 1 ? groups.find((entry) => entry.grants.includes(grant)) : undefined;
@@ -334,7 +347,7 @@ export function ReviewAppRemoval({
   const terms = joinEndingTerms((deleteKept ? grants : required).map(named));
   const states = { active: null, expired: "Expired", revoked: "Removed", unknown: "State unknown" };
   const stages = { offered: "Delete request already recorded", recorded: "Delete request recorded", sent: "Delete request already sent", receipt_reported: "App reported receiving the delete request" };
-  // One line for each source and state, however many approvals it came from. Answered one by one, each has its own.
+  // One line for each source and state, with the day of every approval behind it. Answered one by one, each has its own.
   const listed = (ofApp: readonly AccessEndingGrant[]) => {
     const rows = new Map<string, { source: string; state: string | null; grants: AccessEndingGrant[] }>();
     for (const grant of ofApp) {
@@ -346,7 +359,7 @@ export function ReviewAppRemoval({
       if (row) row.grants.push(grant);
       else rows.set(key, { source, state, grants: [grant] });
     }
-    return [...rows].map(([key, row]) => ({ ...row, key, allowed: allowed(row.grants.map(({ issued_at }) => issued_at)) }));
+    return [...rows].map(([key, row]) => ({ ...row, key, allowed: allowed(row.source, row.grants) }));
   };
   /** What the server says about a delete request the app has not received yet, once for the whole list. */
   const warnings = (ofApp: readonly AccessEndingGrant[]) => [...new Set(ofApp.flatMap(({ warning }) => warning ? [warning] : []))];
@@ -377,10 +390,11 @@ export function ReviewAppRemoval({
       {loadFailed ? <><p role="alert">{REVIEW_FAILED}</p><Button type="button" tone="outlined" onClick={() => readAgain(null)}>Try again</Button></> : null}
       {!reviews && !loadFailed ? <p role="status">Reading access…</p> : null}
       {reviews && !grants.length ? <p>{recordOnly ? "Nothing is left to answer." : "No access to remove."}</p> : null}
-      <fieldset disabled={busy} className="rr-g-stack">
+      <fieldset disabled={busy} className="rr-g-stack" ref={answers}>
         {groups.map((group, index) => apps ? (
           <section className="rr-g-stack" key={group.clientIds.join()} aria-labelledby={`${id}-${index}-app`}>
             <h3 className="rr-g-text-body font-semibold text-foreground" id={`${id}-${index}-app`}>{group.label}</h3>
+            {group.keeps ? <p className="rr-g-second">{group.keeps}</p> : null}
             {lists(group, `${id}-${index}`)}
           </section>
         ) : <Fragment key={id}>{lists(group, id)}</Fragment>)}

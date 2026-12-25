@@ -77,6 +77,14 @@ test("removing the last active source switches to the stopped app view immediate
   assert.equal(deriveAppReadingView(app, ["all"]).lastSourceRemoved, false);
 });
 
+test("removing all access hides what the page showed then, and access approved since is shown", () => {
+  const removed = ["all", "grant:one"];
+  const [ended] = groupGrantAccessByApp([ofOneApp("one")]) as [AppAccess];
+  assert.equal(deriveAppReadingView(ended, removed).reading, false);
+  const [again] = groupGrantAccessByApp([ofOneApp("two")]) as [AppAccess];
+  assert.equal(deriveAppReadingView(again, removed).reading, true);
+});
+
 test("removing one of two active sources leaves only the other readable", () => {
   const first = registration();
   const [mail] = first.sources as [(typeof first.sources)[number]];

@@ -250,7 +250,7 @@ test("several apps: each shows what ends and what already ended, and the answer 
   const first = within(question).getByRole("region", { name: "First app · first.example" });
   const second = within(question).getByRole("region", { name: "Second app · second.example" });
   assert.ok(within(first).getByText("Access that ends now"));
-  assert.match(within(first).getByText("Access that already ended").closest("section")!.textContent ?? "", /Notes · Allowed .+ · Removed/);
+  assert.match(within(first).getByText("Access that already ended").closest("section")!.textContent ?? "", /Notes · allowed .+ · Removed/);
   assert.ok(within(second).getByText("Access that ends now"));
   assert.equal(within(second).queryByText("Access that already ended"), null);
 
@@ -307,6 +307,9 @@ test("unused registrations grouped under a recent sibling can still be removed",
   const dialog = await openQuestion(view, 1);
   assert.ok(dialog.textContent?.includes("dormant.example"));
   assert.equal(dialog.textContent?.includes("recent.example"), false);
+  assert.ok(within(dialog).getByText("Shared app keeps its other access."));
+  assert.doesNotMatch(dialog.textContent ?? "", /can’t read anything new/, "it still reads through the registration that stays");
+  assert.match(dialog.textContent ?? "", /also data any other access leaves out/);
   assert.equal(calls.length, 0);
 });
 
@@ -389,6 +392,49 @@ test("when one app could not be removed, the question stays, reads the list agai
   assert.equal(calls.length, 3);
   assert.equal(calls[2]?.client_id, calls[1]?.client_id);
   assert.equal(view.queryByRole("alertdialog"), null);
+});
+
+test("when the second of three apps fails, the first shows as ended and only the other two are asked about again", async () => {
+  const { apps } = buildAppPractice("one");
+  const three = ["First", "Second", "Third"].map((name) => ({
+    ...apps[0]!, since: "2026-10-01", lastRead: null, hrefId: name, name: `${name} app`, place: `${name.toLowerCase()}.example`,
+    presentationIdentity: `fixture.${name}`, clientIds: [name],
+  }));
+  const ended = new Set<string>();
+  review = async (clientId) => {
+    const terms = approvalEndingTerms(`${clientId} app`, [approvalRetention(`${clientId} app`, null)], null);
+    const over = ended.has(clientId);
+    return { grants: [{
+      grant_id: `${clientId}-grant`, source_id: "gmail", issued_at: "2026-10-01T12:00:00Z", access_mode: "continuous",
+      read_state: over ? "revoked" : "active", ended_at: over ? "2026-12-06T12:00:00Z" : null, effect: over ? "record" : "end",
+      disposition_required: !over, ...(over && { disposition: "keep" as const }), stage: "offered",
+      options: { keep: { statements: terms.keep, retention_limit: null }, delete: { statements: terms.delete } },
+    }] };
+  };
+  failEnding = (clientId) => { if (clientId === "Second") return true; ended.add(clientId); return false; };
+  const view = render(React.createElement(AppsGroups, { now: Date.parse("2026-12-06T18:00:00Z"), apps: three }));
+  fireEvent.click(view.getByRole("button", { name: "Remove access for several apps" }));
+  fireEvent.click(view.getByRole("button", { name: "Tick all" }));
+  const question = await openQuestion(view, 3);
+  pick(question, "keep");
+  await React.act(async () => fireEvent.click(submitOf(question)));
+  await settle();
+  assert.deepEqual(calls.map(({ client_id }) => client_id), ["First", "Second"], "nothing is sent after the one that failed");
+  assert.equal(view.getByRole("alert").textContent, "Access could not be removed completely. Check the list again.");
+  const listOf = (name: string) => within(within(question).getByRole("region", { name: `${name} app · ${name.toLowerCase()}.example` }));
+  assert.ok(listOf("First").getByText("Access that already ended"));
+  assert.ok(listOf("First").getByText(/Removed · You let it keep the data/));
+  assert.equal(listOf("First").queryByText("Access that ends now"), null);
+  for (const name of ["Second", "Third"]) {
+    assert.ok(listOf(name).getByText("Access that ends now"));
+    assert.equal(listOf(name).queryByText(/Removed/), null, `${name} is not shown as removed`);
+  }
+  assert.equal(submitOf(question).disabled, true, "the old answer is not sent again");
+  fireEvent.click(within(question).getByRole("button", { name: "Choose for each one" }));
+  assert.deepEqual([...question.querySelectorAll("legend")].map((legend) => legend.textContent), [
+    "What happens to the data Second app · second.example has from Gmail?",
+    "What happens to the data Third app · third.example has from Gmail?",
+  ]);
 });
 
 test("one filter box sits above Full access and searches it as well as the apps", () => {

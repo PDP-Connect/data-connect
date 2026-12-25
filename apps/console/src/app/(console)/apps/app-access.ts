@@ -266,7 +266,10 @@ export function appSourceNames(app: Pick<AppAccess, "sourceAccess" | "state">): 
     .flatMap(row => row.accountNames?.length ? row.accountNames : [row.name || "Data source"]))];
 }
 
-/** Current app access with successful local removals applied before refresh. */
+/**
+ * Current app access with successful local removals applied before refresh. "all" goes with a `grant:` entry for each
+ * permission the page showed then, so access given since then is shown as soon as the page has it.
+ */
 export function deriveAppReadingView(app: Pick<AppAccess, "connections" | "state" | "sourceAccess">, removed: readonly string[]) {
   const removals = new Set(removed);
   const waiting = app.state === "waiting";
@@ -285,8 +288,10 @@ export function deriveAppReadingView(app: Pick<AppAccess, "connections" | "state
         appSourceKeys(row).some((key) => connection.sourceKeys.includes(key)) &&
         row.active_grant_ids.some((grantId) => connection.grantIds.includes(grantId))
     );
-  const currentRows = app.state === "reading" && !removals.has("all")
-    ? app.sourceAccess.filter(row => row.in_force && !removals.has(JSON.stringify(row.source)) && stillProvided(row))
+  const endedWithAll = (row: AppAccess["sourceAccess"][number]) =>
+    removals.has("all") && row.active_grant_ids.every((id) => removals.has(`grant:${id}`));
+  const currentRows = app.state === "reading"
+    ? app.sourceAccess.filter(row => row.in_force && !endedWithAll(row) && !removals.has(JSON.stringify(row.source)) && stillProvided(row))
     : [];
   const reading = currentRows.length > 0;
   const stopped = !waiting && !reading;

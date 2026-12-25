@@ -210,6 +210,8 @@ export function earlierConnectionWords(
 export interface AppConnectionRow {
   readonly clientId: string | null;
   readonly earlier: boolean;
+  /** Another registration of the app this page is about, and it can read now. Ending this page's access does not end it. */
+  readonly otherReading?: boolean;
   readonly href: string;
   readonly technicalHref: string;
   readonly words: string;
@@ -246,10 +248,12 @@ export function projectAppConnections(
     const isEarlier = earlier.has(hrefId);
     const single = registration.connections?.length === 1 ? registration.connections[0] : undefined;
     const connections = isEarlier ? [single] : (registration.connections ?? []);
+    const otherReading = hrefId !== app.hrefId && related.includes(registration) && registration.state === "reading";
     const removableEarlierClient = isEarlier ? earlierRemovalClientId(registration) : null;
     return connections.map((connection) => ({
       clientId: connection?.clientId ?? null,
       earlier: isEarlier,
+      otherReading: otherReading && connection?.inForce !== false,
       href: earlierConnectionHref(hrefId, demo),
       technicalHref: earlierConnectionTechnicalHref(hrefId, demo),
       words: earlierConnectionWords({

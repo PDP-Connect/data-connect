@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { approvalHeadlineName, approvalIdentity, connectedAppIdentity } from "@pdpp/display";
-import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { countWords, formatCount, joinList, joinListWithoutSerialComma } from "@pdpp/display/plain-words";
 import { dayAtTime, personDate, personDay, personOffsetAt, personTime, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
@@ -40,6 +40,23 @@ export function approvedOn(at: string, beside: readonly string[], write: { date:
   return `${when} (${sameTime.indexOf(at) + 1} of ${sameTime.length})`;
 }
 
+/**
+ * Every day approvals were given, oldest first: "Nov 1, Nov 12 and Dec 9". Several of one day are counted: "2 on Nov 12".
+ * A question names them all, because it ends them all. `beside` are the moments `write` must tell a single one apart from.
+ */
+export function approvedDays(moments: readonly string[], write: (at: string, beside: readonly string[]) => string, beside = moments, language = "en-US"): string {
+  const time = (at: string) => Date.parse(at) || 0;
+  const days = new Map<string, string[]>();
+  for (const at of [...moments].sort((a, b) => time(a) - time(b))) {
+    const day = write(at, []);
+    days.set(day, [...(days.get(day) ?? []), at]);
+  }
+  return joinListWithoutSerialComma([...days].map(([day, [first = "", ...more]]) => more.length
+    // An unknown day is already "on an unknown date".
+    ? `${formatCount(more.length + 1, language)} ${day.startsWith("on ") ? day : `on ${day}`}`
+    : write(first, beside)), language);
+}
+
 /** One removable row: a single approval, or several that only end together. `days` are theirs, oldest first. */
 export function connectionName(days: readonly string[], language = "en-US"): string {
   if (!days.length) return "Approval";
@@ -54,9 +71,9 @@ export function removeConnectionQuestion(appName: string, days: readonly string[
   return `Remove the access you gave ${appName} in ${countWords(days.length, APPROVALS, language)}?`;
 }
 
-/** What that removal ends, source by source, and what the app can still read afterwards. */
+/** What that removal ends, source by source, and what the app keeps. Other access may cover the same sources, so it speaks of this one only. */
 export function removeConnectionEffect(sources: readonly string[], keeps: string | null, language = "en-US"): string {
-  return [sources.length ? `This ends its access to ${joinList(sources, language)}.` : "", keeps ?? ""].filter(Boolean).join(" ");
+  return [sources.length ? `It can no longer read ${joinList(sources, language)} through this access.` : "", keeps ?? ""].filter(Boolean).join(" ");
 }
 
 /** The kinds of record one source row lets the app read, as the app's own page lists them. */

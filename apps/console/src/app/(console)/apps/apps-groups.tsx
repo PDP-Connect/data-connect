@@ -104,7 +104,7 @@ export function AppsGroups({
   const [choosing, setChoosing] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   // The question keeps the apps it was opened for: a refresh of the list does not change what the person answers about.
-  const [asked, setAsked] = useState<{ apps: AppAccess[]; label: string; review: typeof reviewAppEndingAction } | null>(null);
+  const [asked, setAsked] = useState<{ apps: AppAccess[]; keeping: ReadonlySet<string>; label: string; review: typeof reviewAppEndingAction } | null>(null);
   const removing = useRef(false);
   const removeButton = useRef<HTMLButtonElement>(null);
   const { language: dateLanguage, zone } = usePersonDate();
@@ -127,6 +127,10 @@ export function AppsGroups({
   const visibleUnused = sortedUnused.filter((app) => matches(app, query));
   const chosen = visibleUnused.filter((app) => selected.includes(app.hrefId)).sort((a,b) => (a.since || "").localeCompare(b.since || ""));
   const removeChosen = `Remove access for ${countWords(chosen.length, { one: "app", other: "apps" }, language)}`;
+  /** The chosen apps that still read through another registration, one that is not chosen. */
+  const keepingAccess = (ending: readonly AppAccess[]) => new Set(ending
+    .filter(({ presentationIdentity }) => presentationIdentity && reading.some((other) => other.presentationIdentity === presentationIdentity && !ending.includes(other)))
+    .map(({ hrefId }) => hrefId));
   /** Another choice of apps closes the question, but not while access is ending: the person must see how that went. */
   function closeQuestion() {
     if (!removing.current) setAsked(null);
@@ -200,12 +204,13 @@ export function AppsGroups({
                   {choosing ? <div className="rr-g-buttons">
                     <Button tone="outlined" onClick={() => select(() => visibleUnused.map(app=>app.hrefId))}>Tick all</Button>
                     <Button tone="outlined" onClick={() => {setChoosing(false);select(() => []);}}>Cancel</Button>
-                    <Button tone="danger" ref={removeButton} disabled={!chosen.length || asked !== null} onClick={() => setAsked({ apps: chosen, label: removeChosen, review: demo ? practiceReview(chosen) : reviewAppEndingAction })}>{removeChosen}</Button>
+                    <Button tone="danger" ref={removeButton} disabled={!chosen.length || asked !== null} onClick={() => setAsked({ apps: chosen, keeping: keepingAccess(chosen), label: removeChosen, review: demo ? practiceReview(chosen) : reviewAppEndingAction })}>{removeChosen}</Button>
                   </div> : <Button tone="outlined" onClick={() => { setChoosing(true); select(() => []); }}>Remove access for several apps</Button>}
                   {asked ? (
                     <ReviewAppRemoval
                       app={asked.apps.length === 1 && asked.apps[0] ? asked.apps[0].name : approvalEachApp}
-                      apps={asked.apps.map((app) => ({ name: app.name, label: appLabel(app), clientIds: app.clientIds }))}
+                      apps={asked.apps.map((app) => ({ name: app.name, label: appLabel(app), clientIds: app.clientIds, ...(asked.keeping.has(app.hrefId) && { keeps: `${app.name} keeps its other access.` }) }))}
+                      lines={asked.keeping.size ? { reads: null, leftOutBy: "any other access" } : undefined}
                       clientIds={asked.apps.flatMap((app) => app.clientIds)}
                       id="remove-unused"
                       sentence={`${asked.label}?`}
