@@ -1,15 +1,18 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 
 export const consoleProofPath = "/api/reachability/console-proof";
 export const consoleChallengeHeader = "x-pdpp-console-challenge";
 export const consoleProofHeader = "x-pdpp-console-proof";
+/** A new value at each start of the console: a process number can come back, this cannot. */
+export const consoleRunHeader = "x-pdpp-console-run";
+const CONSOLE_RUN = randomUUID();
 
 // Bind the response to a one-use challenge and the supervised console process.
 // The desktop session's key never travels over this listener.
-export function consoleProof(key: string, challenge: string, pid: number, port: number): string {
-  return createHmac("sha256", key).update(`pdpp.console-proof.v1:${pid}:${port}:${challenge}`).digest("hex");
+export function consoleProof(key: string, challenge: string, pid: number, port: number, run: string): string {
+  return createHmac("sha256", key).update(`pdpp.console-proof.v2:${pid}:${port}:${run}:${challenge}`).digest("hex");
 }
 
 // The desktop launcher records its own pid here before it execs into the server
@@ -31,6 +34,6 @@ export function respondToConsoleProof(request: Request): Response {
   }
   return new Response(null, {
     status: 204,
-    headers: { "cache-control": "no-store", [consoleProofHeader]: consoleProof(key, challenge, launcherPid(), port) },
+    headers: { "cache-control": "no-store", [consoleRunHeader]: CONSOLE_RUN, [consoleProofHeader]: consoleProof(key, challenge, launcherPid(), port, CONSOLE_RUN) },
   });
 }

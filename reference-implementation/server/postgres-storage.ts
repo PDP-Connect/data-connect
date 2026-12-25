@@ -5748,6 +5748,11 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         PRIMARY KEY(connector_instance_id, stream)
       );
     `);
+    // The job_id again when every stored sort value of the stream is of one field
+    // (server/stores/record-derived-repair-store.ts). A row from before this column has none.
+    await ensurePostgresColumns(client, "record_derived_repair_pending", [
+      { definition: "TEXT", name: "one_sort_field_job_id" },
+    ]);
     await ensurePostgresColumns(client, "search_index_dirty", [
       { definition: "INTEGER NOT NULL DEFAULT 0", name: "attempts" },
       { definition: "TEXT", name: "next_attempt_at" },
@@ -6164,6 +6169,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     await client.query(`CREATE INDEX IF NOT EXISTS idx_blobs_instance_blob_id
       ON blobs(connector_instance_id, blob_id)`);
     await migratePostgresClientEventSubscriptionAuthority(scope, client, log);
+    await removePostgresStoredIdsFromQueuedAppNotices(scope, client);
     // Install the ledger BEFORE the first data migration that consults it.
     // A migration that reads a missing ledger table would have to guess its
     // own completion, which is the defect the ledger exists to remove.
@@ -8185,6 +8191,18 @@ async function hasPostgresColumnOnResolvedTable(
     [table, column]
   );
   return (result.rowCount ?? 0) > 0;
+}
+
+/** `removeStoredIdsFromQueuedAppNotices` in db.ts, on this database. */
+async function removePostgresStoredIdsFromQueuedAppNotices(scope: SystemScope, client: PoolClient): Promise<void> {
+  requireSystemScope(scope);
+  await client.query(
+    `UPDATE client_event_queue
+        SET payload_json = payload_json #- '{data,connection_id}'
+      WHERE status = 'pending'
+        AND subscription_id IN (SELECT subscription_id FROM client_event_subscriptions WHERE authority_kind = 'client_grant')
+        AND left(payload_json #>> '{data,connection_id}', 8) <> 'inst_v1_'`
+  );
 }
 
 async function hasPostgresColumn(client: PoolClient, table: string, column: string): Promise<boolean> {

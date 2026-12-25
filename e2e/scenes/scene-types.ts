@@ -82,7 +82,7 @@ export type SceneStep =
    */
   | { readonly dial: string }
   /** Turn on one switch under Settings > Early features, named by its visible title. */
-  | { readonly enableEarlyFeature: "Chat" | "Data sources still in development" | "Data sources that copy from your own devices" }
+  | { readonly enableEarlyFeature: "Chat" | "Data sources still in development" | "Data sources that copy from your own devices" | "Claude app on this computer" }
   /** Make these connectors known to the server (the catalog lists them) without adding a source. */
   | { readonly register: readonly ConnectorKey[] }
   /** Delete one seeded record through the normal owner route in a local disposable scene. */
@@ -203,6 +203,8 @@ export interface ScenePage {
   readonly absent?: readonly string[]
   /** Supply healthy host status, optionally with an empty list of available ways to connect. */
   readonly healthyReachability?: true | "no-ways"
+  /** Show the page as in the desktop app's own window, where links the app handles itself take the place of downloads. */
+  readonly desktopWindow?: true
   /** Show a non-redeemable recovery code in this invitation capture. */
   readonly practiceRecoveryCode?: true
   /**

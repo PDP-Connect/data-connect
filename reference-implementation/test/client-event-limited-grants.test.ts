@@ -2,23 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A grant can limit an app to a time range or to named records. These tests take real writes, on both databases,
- * through the notice hook to the decision which subscriptions hear about the change.
+ * A grant can limit an app to a time range, to named records or to some fields. These tests take real writes, on both
+ * databases, through the notice hook to the decision whether the app may learn of the change.
  */
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { deriveClientEventsFromRecordChange, type SubscriptionScopeStream } from "../operations/rs-client-event-derive/index.ts";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
-import { type ClientEventChange, ingestRecord, setClientEventEnqueueHook } from "../server/records.ts";
+import { type ClientEventChange, clientLearnsOfChange, ingestRecord, setClientEventEnqueueHook } from "../server/records.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type Manifest = Parameters<typeof registerConnector>[0];
 
-const SINCE_2026: NonNullable<SubscriptionScopeStream["time_constraint"]> = { field: "sent_at", since: "2026-01-01T00:00:00Z" };
+type StreamGrant = Parameters<typeof clientLearnsOfChange>[0]["streams"][number];
+
+const SINCE_2026 = { field: "sent_at", since: "2026-01-01T00:00:00Z" };
 
 function manifestFor(connectorId: string): Manifest {
   return withFixtureSourceDeclaration(
@@ -62,30 +63,15 @@ async function exerciseLimitedNotices(connectorId: string): Promise<void> {
   /** Writes one record and tells whether an app with these limits hears about it. */
   async function isNoticed(
     record: { data?: Record<string, unknown>; key: string; op?: "delete" },
-    limits: Pick<SubscriptionScopeStream, "resources" | "time_constraint">
+    limits: Pick<StreamGrant, "fields" | "resources" | "time_constraint">
   ): Promise<boolean> {
     changes.length = 0;
     await ingestRecord(target, { data: { id: record.key }, ...record, stream: "messages" });
     assert.equal(changes.length, 1, "each write in this test is one change");
     const [change] = changes;
     assert.ok(change);
-    const events = deriveClientEventsFromRecordChange(
-      { ...change, version: Number(change.version) },
-      [
-        {
-          clientId: "app",
-          grantId: "grant",
-          scope: {
-            source: { connector_id: change.connectorId },
-            streams: [{ instance_ids: [change.connectorInstanceId], name: "messages", ...limits }],
-          },
-          status: "active",
-          subscriptionId: "sub",
-        },
-      ],
-      () => "token"
-    );
-    return events.length === 1;
+    const stream = { instance_ids: [change.connectorInstanceId], name: "messages", required_fields: ["id"], ...limits };
+    return await clientLearnsOfChange({ streams: [stream] }, change);
   }
   const inRange = { time_constraint: SINCE_2026 };
   const message = (id: string, sentAt: string, text = "hello") => ({
@@ -107,6 +93,15 @@ async function exerciseLimitedNotices(connectorId: string): Promise<void> {
   assert.equal(await isNoticed(message("listed", "2026-05-01T00:00:00Z"), listed), true, "a listed record");
   assert.equal(await isNoticed(message("other", "2026-05-01T00:00:00Z"), listed), false, "a record that is not listed");
   assert.equal(await isNoticed({ key: "listed", op: "delete" }, listed), true, "a delete of a listed record");
+
+  const noText = { fields: ["id", "sent_at"] };
+  assert.equal(await isNoticed(message("part", "2026-05-01T00:00:00Z"), noText), true, "a new record");
+  assert.equal(await isNoticed(message("part", "2026-05-01T00:00:00Z", "edited"), noText), false, "an edit of a hidden field");
+  assert.equal(await isNoticed(message("part", "2026-05-02T00:00:00Z", "again"), noText), true, "an edit of a granted field");
+  assert.equal(await isNoticed({ key: "part", op: "delete" }, noText), true, "a delete");
+
+  const malformed = { time_constraint: { field: "sent_at", since: "soon" } };
+  await assert.rejects(isNoticed(message("bad", "2026-05-01T00:00:00Z"), malformed), "a limit that no read accepts");
 }
 
 async function runScenario(backend: "sqlite" | "postgres"): Promise<void> {

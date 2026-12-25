@@ -142,6 +142,8 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   connector_instance_storage_stalled: 503,
   // A storage lock that is not the writer gate stayed taken past its wait.
   storage_lock_timeout: 503,
+  // A list that PostgreSQL cannot read from an index took too long (postgres-records.ts, `listTookTooLong`).
+  record_list_timeout: 503,
   // A revision exists but is not in a state the requested transition allows
   // (e.g. confirming an already-active or superseded revision).
   connector_instance_config_not_proposed: 409,

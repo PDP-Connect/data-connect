@@ -162,6 +162,12 @@
   font-size: var(--text-small);
 }
 
+/* Why a source needs attention is read no smaller than when it last synced. */
+.rr-s-row__status,
+.rr-s-row__status .rr-s-row__status-part {
+  font-size: var(--text-second);
+}
+
 /* A status with a time: the time is one unbreakable item. When it wraps to its
    own line its dot sits in the clipped left margin, so no line ends or begins
    with " ·". */
@@ -351,27 +357,11 @@
   margin: 0;
 }
 
-.rr-s-confirm label {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--scale-8);
-}
-
-/* The confirmation box is a real 44 px target on touch: the label is the press area for its checkbox. */
 @media (pointer: coarse) {
   .rr-s-menu-trigger {
     width: var(--scale-44);
     height: var(--scale-44);
     margin-top: 0;
-  }
-  .rr-s-confirm label {
-    align-items: center;
-    min-height: var(--scale-44);
-  }
-  .rr-s-confirm input[type="checkbox"] {
-    flex: none;
-    height: var(--scale-22);
-    width: var(--scale-22);
   }
 }
 
@@ -525,6 +515,9 @@
 
 .rr-s-banner { margin: 0 0 var(--pad-block); }
 
+/* The box is not a row group, so the group after it asks for the gap every other group has. */
+.rr-s > .rr-g-needs + .rr-g-group { margin-top: var(--group-gap); }
+
 .rr-s-last-sync-heading + :is(.rr-s-list, .rr-s-folded__list, .rr-g-needs-list) {
   border-top: 0;
 }
@@ -534,8 +527,14 @@
     --rr-s-action-space: 0px;
   }
 
-  .rr-s .rr-g-group__body:has(.rr-s-count-row ~ .rr-g-need-action) {
+  /* One action column for the whole list, so "Last synced" stands in one place down the page. */
+  .rr-s:has(.rr-s-count-row ~ .rr-g-need-action) .rr-g-group__body {
     --rr-s-action-space: calc(10rem + var(--gap-tight));
+  }
+
+  /* The Needs you box insets its rows, so it takes that inset out of its own action column. */
+  .rr-s:has(.rr-s-count-row ~ .rr-g-need-action) .rr-g-needs .rr-g-group__body {
+    --rr-s-action-space: calc(10rem + var(--gap-tight) - var(--pad-block) - var(--hairline));
   }
 
   .rr-s-last-sync-heading {
@@ -647,5 +646,24 @@
     display: block;
     width: fit-content;
     margin-top: var(--scale-4);
+  }
+}
+
+.rr-s-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--scale-8);
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  /* A list row's button keeps its own width, under the words. Only the Needs you box draws full-width buttons. */
+  .rr-s .rr-g-need-row:not(.rr-g-needs *) > .rr-g-need-action,
+  .rr-s .rr-g-need-row:not(.rr-g-needs *) > .rr-g-need-action > button {
+    width: auto;
+  }
+
+  .rr-s .rr-g-need-row:not(.rr-g-needs *) > .rr-g-need-action {
+    margin-inline-start: calc(var(--row-mark) + var(--row-gap));
   }
 }

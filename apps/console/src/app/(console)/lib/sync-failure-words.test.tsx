@@ -276,7 +276,9 @@ const LIST_LINES: Array<[string, SyncEntry["outcome"], string]> = [
 ];
 
 test("the recent-syncs list gives each worded code its one line, never the code", () => {
-  for (const [code, outcome, line] of LIST_LINES) {
+  for (const [code, outcome, sourceLine] of LIST_LINES) {
+    // A row of past syncs is one sync, not the last one.
+    const line = sourceLine.replace("The last sync", "This sync");
     for (const trigger of ["scheduled", "manual"]) {
       const html = listHtml(entry(code, outcome, trigger));
       assert.ok(html.includes(line), `${code}: ${line}`);

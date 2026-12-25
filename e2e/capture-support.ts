@@ -123,6 +123,27 @@ async function referenceEndpoints(): Promise<{ asUrl: string; rsUrl: string }> {
   )
 }
 
+/** The page of one past sync, as a person finds it: Sync history folds a day's finished syncs into one line. */
+export async function finishedSyncHref(
+  page: Page,
+  source: RegExp
+): Promise<string | null> {
+  await page.goto(`${BASE_URL}/sync-history`, { waitUntil: "domcontentloaded" })
+  const link = page
+    .locator('a[href^="/sync-history/run_"]')
+    .filter({ hasText: source })
+    .first()
+  const folded = page
+    .getByRole("button", { name: /syncs? finished/i, expanded: false })
+    .first()
+  await expect(async () => {
+    if (!(await link.isVisible()) && (await folded.isVisible()))
+      await folded.click({ timeout: 1_000 })
+    await expect(link).toBeVisible({ timeout: 1_000 })
+  }).toPass({ timeout: 20_000 })
+  return link.getAttribute("href")
+}
+
 /** Mint a session-bound Console bearer in the owner browser, then run the seed connector. */
 export async function seedConnector(
   page: Page,
@@ -206,15 +227,7 @@ export async function resolveBaselineRoutes<T extends { path: string }>(
       )
     recordHref =
       recordLinks.find(href => href && !href.endsWith("/health")) ?? undefined
-    await page.goto(`${BASE_URL}/sync-history`, {
-      waitUntil: "domcontentloaded",
-    })
-    runHref =
-      (await page
-        .locator('a[href^="/sync-history/run_"]')
-        .filter({ hasText: /spotify/i })
-        .first()
-        .getAttribute("href")) ?? undefined
+    runHref = (await finishedSyncHref(page, /spotify/i)) ?? undefined
   }
   await page.goto(`${BASE_URL}/activity`, { waitUntil: "domcontentloaded" })
   const traceLinks = page.locator('a[href^="/activity/"]')

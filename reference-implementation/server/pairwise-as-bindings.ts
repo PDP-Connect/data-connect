@@ -89,6 +89,11 @@ export interface PairwiseBindingProducer {
    */
   clientGrant(info: IntrospectionInfo): Promise<ResolvedGrant | null>;
   /**
+   * The handle by which the app of a stored grant knows one instance the grant covers, the same as in `clientGrant` and
+   * on the records it reads. The grant says which app, person and source. For what the server sends an app outside a token check. Throws when the handle cannot be made.
+   */
+  clientInstanceHandle(grant: Omit<PairwiseGrant, "streams">, connectorInstanceId: string): Promise<string>;
+  /**
    * Record the instance authority every existing instance needs. Each owner and each instance is tried on its own, so
    * one that fails does not stop the rest. Recording is idempotent, so a caller may run it again to retry. When
    * `signal` aborts, it stops before the next owner and the next instance, so nothing is read or written after the
@@ -401,6 +406,18 @@ export function createPairwiseBindingProducer(
   }
 
   return {
+    async clientInstanceHandle({ client: { client_id: clientId }, source, subject }, connectorInstanceId) {
+      await context.ensureClientSector(clientId);
+      return await getPairwiseV1Handle({
+        clientId,
+        clientSector: context.resolveClientSector(clientId),
+        internalId: connectorInstanceId,
+        issuer: context.issuer,
+        kind: "instance",
+        sourceId: source.id,
+        subjectId: subject.id,
+      });
+    },
     async clientGrant(info) {
       if (info.active !== true || info.pdpp_token_kind !== "client") {
         return null;

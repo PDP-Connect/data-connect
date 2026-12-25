@@ -43,3 +43,14 @@ test("a joined app holds every registration in it and never a same-name app that
   assert.deepEqual([...verified[0]!.clientIds].sort(), ["cli_a", "cli_b"]);
   assert.equal(apps.find((app) => app.clientIds.includes("cli_lookalike"))?.clientIds.includes("cli_a"), false);
 });
+
+test("an app whose earlier registration read lately is not under not read lately", () => {
+  const now = Date.parse("2026-11-26T12:00:00Z");
+  const base = buildAppPractice("one").apps[0]!;
+  const current = { ...base, hrefId: "current", state: "reading" as const, presentationIdentity: "verified-app", since: "2026-09-01T00:00:00Z", lastRead: "2026-09-02T00:00:00Z" };
+  const earlier = { ...current, hrefId: "earlier", state: "stopped" as const, lastRead: "2026-11-25T12:00:00Z" };
+  assert.deepEqual(unusedApps([current], now, [current, earlier]), []);
+  assert.deepEqual(unusedApps([current], now, [current, { ...earlier, lastRead: "2026-09-03T00:00:00Z" }]), [current]);
+  // A registration that still reads is one the person may remove by itself: its sibling's read does not hide it.
+  assert.deepEqual(unusedApps([current], now, [current, { ...earlier, state: "reading" }]), [current]);
+});

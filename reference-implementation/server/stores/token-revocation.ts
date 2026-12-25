@@ -49,6 +49,10 @@ interface Ending {
 
 const DONE = { status: 200 } as const;
 const NOT_THIS_CLIENT = refuseRevocation("invalid_grant", "The token was not issued to this client");
+const DELETE_NEEDS_REFRESH_TOKEN = refuseRevocation(
+  "invalid_request",
+  "The access token has ended, but its grants have not; send pdpp_disposition=delete with the refresh token"
+);
 const CLIENT_NOT_AUTHENTICATED = refuseRevocation("invalid_client", "Client authentication failed");
 
 /** The app this request speaks for, or null when it did not identify or authenticate itself as registered. */
@@ -96,11 +100,9 @@ function* plan(
       row.subject_id, row.client_id, new Date(now).toISOString(), row.grant_id, row.package_id, row.grant_id,
     ]);
     if (family) {
-      if (request.disposition?.kind === "delete") {
-        return refuseRevocation("invalid_request", "This access token does not end its grants; send pdpp_disposition with the refresh token");
-      }
       yield* run(referenceQueries.authGrantLifecycleEndAccessToken, [tokenId, row.subject_id, row.client_id]);
-      return DONE;
+      // Returning commits, so the token has ended when the app reads this. A repeat finds the same family and answers the same.
+      return request.disposition?.kind === "delete" ? DELETE_NEEDS_REFRESH_TOKEN : DONE;
     }
   }
   return {

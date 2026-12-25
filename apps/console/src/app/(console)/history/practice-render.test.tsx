@@ -7,8 +7,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
 import { SyncsView } from "../syncs/syncs-view.tsx";
 import { DEMO_SYNCS_MODEL } from "../syncs/syncs-demo.ts";
-import { DailySyncsView } from "../syncs/daily-syncs-view.tsx";
-import { SyncDayView } from "../syncs/day/sync-day-view.tsx";
 import { ACTIVITY_STATES, READ_STATES, readPractice, historyPracticeSources, SYNC_DETAIL_STATES, SYNC_STATES, SYNC_DAY_STATES, syncPractice, syncDayPractice } from "./practice.ts";
 import { oneSyncPractice } from "../syncs/[runId]/one-sync-model.ts";
 import { ActivityView } from "../activity/activity-view.tsx";
@@ -18,6 +16,8 @@ import { historyDayCount, personDay, visibleDays } from "./day-cut.ts";
 import { guardTechnicalDetails } from "./technical-details-guard.ts";
 mock.module(new URL("../syncs/[runId]/actions.ts",import.meta.url).href, { exports: { cancelRunAction: async () => ({ok:true}), submitRunInteractionAction: async () => ({error:null,status:"success"}) } });
 mock.module("server-only", { namedExports: {} });
+// These tests read every row of a day, so the fold of finished syncs is drawn open here (history-fold.test.mts covers it).
+mock.module(new URL("../syncs/finished-syncs-fold.tsx", import.meta.url).href, { namedExports: { FinishedSyncsFold: ({ children }: { children: React.ReactNode }) => children } });
 mock.module("next/navigation", { exports: { useRouter: () => ({ refresh() {}, replace() {} }) } });
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
 const banned = /\b(run|trace|grant|stream|checkpoint|gap|rejected|surface|skipped|abandoned|succeeded|collected|Peek|events|Duration|Details|active|Waiting|PDPP|install|package|connector|manifest|digest|registered|operator|instance|dashboard|modality|credential|seal|coverage|fetched|retryable|outbox|heartbeat|backoff|configuration|revision|client|scope|OAuth|bearer|token|registration|consent|revoke|revoked|issued)\b|\d{2}:\d{2}:\d{2}|\b[a-z]+_[a-z]+_/i;
@@ -32,6 +32,7 @@ export function assertPlain(node: React.ReactElement) {
 }
 for (const state of SYNC_STATES) test(`sync history practice ${state} uses plain words and truthful counts`, async () => {
   const { loadHistoryRuns } = await import("../syncs/load-history-runs.ts");
+  const { DailySyncsView } = await import("../syncs/daily-syncs-view.tsx");
   const model = syncPractice(state, 120);
   assert.equal(model.history.mode, "days");
   const days = visibleDays(model.history.data, historyDayCount());
@@ -76,7 +77,8 @@ test("only problems keeps the syncs that failed, and no day without one", async 
   assert.ok(problems.days.length > 0 && problems.days.length < all.days.length);
   assert.deepEqual(new Set(problems.days.map((day) => day.connection_id)), new Set(problems.runs.map((run) => run.connection_id)));
 });
-for (const state of SYNC_DAY_STATES) test(`one data source day practice ${state} renders real sync rows`, () => {
+for (const state of SYNC_DAY_STATES) test(`one data source day practice ${state} renders real sync rows`, async () => {
+  const { SyncDayView } = await import("../syncs/day/sync-day-view.tsx");
   const history = syncDayPractice(state,120); if (history.mode !== "syncs") return;
   assertPlain(<SyncDayView language="en-US" name="Amazon" day={personDay(Date.now(),120)} offset={120} rows={history.data.slice(0,50)} moreHref={history.data.length > 50 ? "?more=1" : undefined} />);
 });

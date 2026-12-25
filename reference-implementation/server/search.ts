@@ -114,6 +114,7 @@ import {
   withPostgresTransaction,
 } from "./postgres-storage.ts";
 import { compileRequestFilters, passesGrantRecordConstraints, passesRequestFilters } from "./record-filters.ts";
+import { authoredTime, readerFieldsOf } from "./search-authored-time.ts";
 import { mapSearchFanout } from "./search-fanout.ts";
 import { type PageTurns, searchStarted, waitToRetryPage, wordPages } from "./search-priority.ts";
 import { searchRecordUrl } from "./search-record-url.ts";
@@ -3083,16 +3084,9 @@ async function buildSnapshot({
   const allowsSnippets = true; // reference always supports snippets in v1
   const perConnectorResults = await mapSearchFanout(
     perConnectorPlans,
-    async ({
-      connectorId,
-      planEntries,
-      manifest,
-    }: {
-      connectorId: string | null;
-      planEntries: LexicalQueryPlanEntry[];
-      manifest: LexicalManifest;
-    }) =>
+    async ({ connectorId, grant, planEntries, manifest }: LexicalConnectorPlan) =>
       runFtsQueryForConnector({
+        appGrant: isOwner ? null : grant,
         allowsSnippets,
         connectorId: (connectorId || manifest.connector_id) as string,
         ...(planEntries[0]?.connectorInstanceId ||
@@ -3106,7 +3100,7 @@ async function buildSnapshot({
             }
           : {}),
         manifest,
-        planEntries: planEntries as LexicalQueryPlanEntry[],
+        planEntries,
         q,
       }),
     { isPostgres: isPostgresStorageBackend() }
@@ -3281,6 +3275,7 @@ function computeSnapshotRecallMeta(perConnectorResults: LexicalSearchResult[]): 
  * truncated" even if post-filtering then drops some of those rows.
  */
 async function runFtsQueryForConnector({
+  appGrant,
   connectorId,
   connectorInstanceId,
   manifest,
@@ -3288,6 +3283,8 @@ async function runFtsQueryForConnector({
   q,
   allowsSnippets,
 }: {
+  /** The grant when an app asks: its hits depend only on what the grant shows. Null for the owner. */
+  appGrant: LexicalGrant | null;
   connectorId: string;
   connectorInstanceId?: string | null;
   manifest: LexicalManifest;
@@ -3298,7 +3295,7 @@ async function runFtsQueryForConnector({
   const resolvedConnectorInstanceId = resolveLexicalConnectorInstanceId(connectorId, connectorInstanceId);
   // Read before the search: a rebuild that ends in between then only makes the answer more careful.
   const gaps = await lexicalStreamGaps({ connectorInstanceId: resolvedConnectorInstanceId, manifest, planEntries });
-  const branchArgs = { allowsSnippets, connectorId, planEntries, q, resolvedConnectorInstanceId };
+  const branchArgs = { allowsSnippets, appGrant, connectorId, planEntries, q, resolvedConnectorInstanceId };
   const result = await (isPostgresStorageBackend()
     ? runFtsQueryForConnectorPostgres({ ...branchArgs, gaps })
     : runFtsQueryForConnectorSqlite(branchArgs));
@@ -3343,6 +3340,7 @@ async function lexicalStreamGaps({
 // collapse decision in one explicit mutation seam so backend query adapters
 // only supply their raw row values and score convention.
 function applyFtsHitMatch({
+  appGrant,
   collapsed,
   connectorId,
   connectorInstanceId,
@@ -3355,6 +3353,7 @@ function applyFtsHitMatch({
   snippetText,
   allowsSnippets,
 }: {
+  appGrant: LexicalGrant | null;
   collapsed: Map<string, LexicalCollapsedHit>;
   connectorId: string;
   connectorInstanceId: string;
@@ -3377,6 +3376,7 @@ function applyFtsHitMatch({
     key,
     makeCollapsedFtsHit({
       allowsSnippets,
+      appGrant,
       connectorId,
       connectorInstanceId,
       emittedAt,
@@ -3412,6 +3412,7 @@ function updateCollapsedFtsHit(
 }
 
 function makeCollapsedFtsHit({
+  appGrant,
   connectorId,
   connectorInstanceId,
   stream,
@@ -3423,6 +3424,7 @@ function makeCollapsedFtsHit({
   snippetText,
   allowsSnippets,
 }: {
+  appGrant: LexicalGrant | null;
   connectorId: string;
   connectorInstanceId: string;
   stream: string;
@@ -3435,7 +3437,7 @@ function makeCollapsedFtsHit({
   allowsSnippets: boolean;
 }): LexicalCollapsedHit {
   return {
-    authoredAt: authoredTimestampFromRecordJson(recordJson),
+    authoredAt: authoredTimestampFromRecordJson(recordJson, readerFieldsOf(appGrant, stream)),
     connectorId,
     connectorInstanceId,
     emittedAt,
@@ -3509,6 +3511,7 @@ async function queryPostgresFtsPlanEntry({
 // are computed upstream) and returns the same
 // `{ hits, rankedCandidateCount, truncated, candidateWindowLimit }` shape.
 async function runFtsQueryForConnectorPostgres({
+  appGrant,
   connectorId,
   resolvedConnectorInstanceId,
   gaps,
@@ -3516,6 +3519,7 @@ async function runFtsQueryForConnectorPostgres({
   q,
   allowsSnippets,
 }: {
+  appGrant: LexicalGrant | null;
   connectorId: string;
   gaps: ReadonlyMap<string, LexicalStreamGap>;
   resolvedConnectorInstanceId: string;
@@ -3548,6 +3552,7 @@ async function runFtsQueryForConnectorPostgres({
     for (const row of queryResult.rows) {
       applyFtsHitMatch({
         allowsSnippets,
+        appGrant,
         collapsed,
         connectorId,
         connectorInstanceId: resolvedConnectorInstanceId,
@@ -3565,7 +3570,16 @@ async function runFtsQueryForConnectorPostgres({
   return { candidateWindowLimit, hits, rankedCandidateCount: hits.length, truncated };
 }
 
+/**
+ * A match by its own text alone: how often it holds the words, against its length. bm25() weighs a word by how rare it is
+ * in the whole index, hidden fields and other sources included, so its value would tell an app about data it may not
+ * see. Like bm25(), smaller is better. char(1) marks each place that matches; counting the marks counts the places.
+ */
+const SQLITE_OWN_TEXT_SCORE = `-1.0 / (1.0 + (0.3 + length(lsi.text) / 600.0)
+            / max(1, length(highlight(lexical_search_index, 5, char(1), '')) - length(lsi.text)))`;
+
 function querySqliteFtsPlanEntry({
+  appGrant,
   connectorInstanceId,
   entry,
   field,
@@ -3577,6 +3591,7 @@ function querySqliteFtsPlanEntry({
   field: string;
   ftsQuery: string;
   allowsSnippets: boolean;
+  appGrant: LexicalGrant | null;
 }): LexicalIndexRow[] {
   // bm25(lexical_search_index) returns smaller values for better matches
   // (negative-leaning). The public score exposes that implementation-relative
@@ -3593,7 +3608,7 @@ function querySqliteFtsPlanEntry({
         SELECT
           lsi.record_key                          AS record_key,
           ${snippetExpr}                          AS snippet_text,
-          bm25(lexical_search_index)              AS score,
+          ${appGrant ? SQLITE_OWN_TEXT_SCORE : "bm25(lexical_search_index)"} AS score,
           r.emitted_at                            AS emitted_at,
           r.record_json                           AS record_json,
           r.deleted                               AS deleted
@@ -3608,7 +3623,7 @@ function querySqliteFtsPlanEntry({
           AND lsi.text MATCH   ?
           AND r.deleted = 0
           ${recordKeyConstraint}
-        ORDER BY score ASC
+        ORDER BY score ASC${appGrant ? ", lsi.record_key ASC" : ""}
         LIMIT ${SQLITE_LEXICAL_CANDIDATE_WINDOW_LIMIT}
       `;
   const rows: LexicalIndexRow[] = [];
@@ -3628,12 +3643,14 @@ function querySqliteFtsPlanEntry({
 // grant-scoped plan entries and returns the same
 // `{ hits, rankedCandidateCount, truncated, candidateWindowLimit }` shape.
 function runFtsQueryForConnectorSqlite({
+  appGrant,
   connectorId,
   resolvedConnectorInstanceId,
   planEntries,
   q,
   allowsSnippets,
 }: {
+  appGrant: LexicalGrant | null;
   connectorId: string;
   resolvedConnectorInstanceId: string;
   planEntries: LexicalQueryPlanEntry[];
@@ -3661,6 +3678,7 @@ function runFtsQueryForConnectorSqlite({
     for (const field of entry.searchableFields) {
       const rows = querySqliteFtsPlanEntry({
         allowsSnippets,
+        appGrant,
         connectorInstanceId: resolvedConnectorInstanceId,
         entry,
         field,
@@ -3672,6 +3690,7 @@ function runFtsQueryForConnectorSqlite({
       for (const row of rows) {
         applyFtsHitMatch({
           allowsSnippets,
+          appGrant,
           collapsed,
           connectorId,
           connectorInstanceId: resolvedConnectorInstanceId,
@@ -3692,7 +3711,7 @@ function runFtsQueryForConnectorSqlite({
   return { candidateWindowLimit, hits, rankedCandidateCount: hits.length, truncated };
 }
 
-function authoredTimestampFromRecordJson(recordJson: unknown): string | null {
+function authoredTimestampFromRecordJson(recordJson: unknown, readerFields: readonly string[] | null): string | null {
   if (!recordJson) {
     return null;
   }
@@ -3704,30 +3723,7 @@ function authoredTimestampFromRecordJson(recordJson: unknown): string | null {
       return null;
     }
   }
-  if (!data || typeof data !== "object") {
-    return null;
-  }
-  const record = data as JsonObject;
-  for (const key of [
-    "sent_at",
-    "sentAt",
-    "authored_at",
-    "authoredAt",
-    "created_at",
-    "createdAt",
-    "source_created_at",
-    "sourceCreatedAt",
-    "occurred_at",
-    "occurredAt",
-    "updated_at",
-    "updatedAt",
-  ]) {
-    const value = record[key];
-    if (typeof value === "string" && value.length > 0) {
-      return value;
-    }
-  }
-  return null;
+  return authoredTime(data, readerFields);
 }
 
 function roundRobinMerge(perConnectorHits: LexicalHit[][]): LexicalHit[] {

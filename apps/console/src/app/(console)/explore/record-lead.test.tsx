@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
@@ -22,11 +23,18 @@ const slackMessage = (id: string, data: Record<string, unknown>) => ({
 const NOW = Date.parse("2026-12-05T12:00:00Z");
 const noLookups = { listConnectorManifests: async () => [manifestOf("slack")] } as never;
 
-test("a shown Slack bot row with no text shows its time, then a grey 'No text', and reads no children", async () => {
+test("a shown Slack bot row with no text says whose it is, then a grey 'No text', and reads no children", async () => {
   const [entry] = await presentTimelineRecords([slackMessage("m1", { attachment_count: 1 })], [slackSource], noLookups);
   assert.equal(entry!.hasOwnContent, false);
   const html = renderToStaticMarkup(React.createElement(RecordRow, { language: "en-US", entry: entry!, now: NOW, zone: 0 }));
-  assert.match(html, /class="rr-g-record-second text-muted-foreground"[^>]*>No text</);
+  const second = new JSDOM(html).window.document.querySelector(".rr-g-row__text")?.textContent ?? "";
+  assert.match(second, /Slack.* · No text$/);
+  assert.match(html, /class="rr-g-record-second text-muted-foreground"/);
+  const draw = (props: { account?: string; hideSource?: boolean; hideKind?: boolean }) =>
+    new JSDOM(renderToStaticMarkup(React.createElement(RecordRow, { language: "en-US", entry: entry!, now: NOW, zone: 0, ...props }))).window.document.querySelector(".rr-g-row__text")?.textContent ?? "";
+  assert.match(draw({ account: "Slack · Cedar Studio" }), /Slack · Cedar Studio · No text$/);
+  // The list already says the source and the kind: only the name stands before "No text".
+  assert.match(draw({ hideKind: true, hideSource: true }), /Dec\s5No text$/);
   const list = renderToStaticMarkup(React.createElement(StreamRecordRow, {
     connectionDisplayName: "Slack", displayAt: "2026-12-05T10:00:00Z", href: "/x", lead: recordLead({ hasOwnContent: false }), now: NOW, preview: undefined, stream: "messages", zone: 0,
   }));

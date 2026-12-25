@@ -29,6 +29,7 @@
 //   operations/as-grant-revoke/index.ts  → owns envelope, trace_id surface
 //   operations/as-client-event-subscriptions/index.ts → owns side-effect
 
+import { bearerToken } from "../../lib/bearer-token.ts";
 import { executeApplyGrantRevoke } from "../../operations/as-client-event-subscriptions/index.ts";
 import type { AsGrantRevokeOutput } from "../../operations/as-grant-revoke/index.ts";
 import { executeAsGrantRevoke } from "../../operations/as-grant-revoke/index.ts";
@@ -151,12 +152,11 @@ function buildRequireRevokeAuth(ctx: MountAsGrantRevokeContext): MiddlewareFn {
   //      token itself is revoked/expired).
   // Rejects everything else with 401/403.
   return async (req, res, next) => {
-    const auth = req.headers.authorization;
-    if (typeof auth !== "string" || !auth.startsWith("Bearer ")) {
+    const token = bearerToken(req.headers.authorization);
+    if (!token) {
       ctx.pdppError(res, 401, "authentication_error", "Missing Bearer token");
       return;
     }
-    const token = auth.slice(7);
     let info: IntrospectInfo;
     try {
       info = await ctx.introspect(token);

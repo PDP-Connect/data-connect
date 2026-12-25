@@ -185,3 +185,11 @@ test("limits from two approvals read as two parts, not as one narrower limit", a
     "Messages: 2 of 10 fields \u00b7 from Dec 1, 2026, and also 5 of 10 fields \u00b7 through Dec 12, 2026",
   ]);
 });
+
+test("an app's only approval row is a sentence about the app", async () => {
+  const { approvedThisApp } = await import("./app-access-words.ts");
+  const plain = (words: string) => words.replace(/\u00a0/g, " ");
+  assert.equal(approvedThisApp(["Dec 24"]), "You approved this app on Dec 24");
+  assert.equal(plain(approvedThisApp(["Nov 20", "Dec 1", "Dec 24"])), "You approved this app 3 times, last on Dec 24");
+  assert.equal(approvedThisApp(["on an unknown date"]), "You approved this app on an unknown date");
+});

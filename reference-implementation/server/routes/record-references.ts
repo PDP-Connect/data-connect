@@ -12,7 +12,7 @@ import { clientGrantForPairwiseDetail, type PairwiseReadToken } from "../pairwis
 import { clientListReadMap } from "../pairwise-rs-list.ts";
 import { ownerConnectionReadHandles } from "../owner-connection-read-handles.ts";
 import { clientReadableFieldNames } from "../readable-fields.ts";
-import { collectResourceRefs, type RefTargetRule, resolveResourceRefs } from "../resource-ref-resolution.ts";
+import { collectResourceRefs, holdsMisshapenRef, type RefTargetRule, resolveResourceRefs } from "../resource-ref-resolution.ts";
 
 const TARGET_READS_AT_ONCE = 8;
 
@@ -85,13 +85,15 @@ export async function serveRecordReferences(
   access: RecordReferenceAccess,
   selectedInstanceId: string | null = null
 ): Promise<void> {
-  const referring = withExpansions(records, selectedInstanceId).filter(({ row }) => collectResourceRefs(row.data).length > 0);
+  const { manifest, tokenInfo } = access;
+  const client = tokenInfo.pdpp_token_kind !== "owner";
+  const referring = withExpansions(records, selectedInstanceId).filter(
+    ({ row }) => collectResourceRefs(row.data).length > 0 || (client && holdsMisshapenRef(row.data))
+  );
   if (referring.length === 0) {
     return;
   }
-  const { manifest, tokenInfo } = access;
   const tokenGrant = (tokenInfo.grant ?? {}) as Grant;
-  const client = tokenInfo.pdpp_token_kind !== "owner";
   const ownerHandles = client ? null : ownerConnectionReadHandles(tokenInfo);
   const ownerSources = new Map(
     (client ? [] : ((tokenInfo.pdpp_instance_bindings ?? []) as readonly { rs_instance: string; source_id: string }[])).map(
@@ -143,7 +145,7 @@ export async function serveRecordReferences(
     // biome-ignore lint/performance/noAwaitInLoops: a reply holds records of one source; the loop keeps a mixed one correct.
     const served = await resolveResourceRefs(
       group.map(({ row, storedInstanceId }) => ({ data: row.data, handle: handleOf(storedInstanceId), storedInstanceId })),
-      { sourceId, targetFor },
+      { redactMisshapen: client, sourceId, targetFor },
       lookup
     );
     group.forEach(({ row }, index) => {

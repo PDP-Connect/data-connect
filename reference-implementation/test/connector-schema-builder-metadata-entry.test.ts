@@ -53,8 +53,8 @@ test("buildStreamMetadataEntry: tags, primary-key normalization, and views/relat
   assert.deepEqual(entry.relationships, []);
   assert.deepEqual(entry.query, {});
 
-  // A freshness envelope is always present (the ?? fallback), even with no input.
-  assert.equal(typeof entry.freshness, "object", "freshness must default to an object");
+  // No freshness supplied (an app reads the entry) -> the key is absent entirely.
+  assert.ok(!("freshness" in entry), "freshness must be omitted when none is supplied");
 
   // No grantedConnections supplied -> the key is absent entirely.
   assert.ok(!("granted_connections" in entry), "granted_connections must be omitted when not an array");
@@ -73,7 +73,7 @@ test("buildStreamMetadataEntry: passes through declared views/relationships/quer
   assert.deepEqual(entry.views, [{ name: "recent" }]);
   assert.deepEqual(entry.relationships, [{ cardinality: "one_to_many", name: "thread", stream: "threads" }]);
   assert.deepEqual(entry.query, { search: { lexical_fields: ["body"] } });
-  // Explicit freshness wins over the fallback.
+  // Explicit freshness is carried as it is.
   assert.deepEqual(entry.freshness, freshness);
 
   // field_capabilities / expand_capabilities are always computed.

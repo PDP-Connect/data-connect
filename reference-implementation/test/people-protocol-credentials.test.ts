@@ -7,6 +7,7 @@ import test, { after, before } from "node:test";
 
 import { approveOwnerDeviceAuthorization, initiateOwnerDeviceAuthorization } from "../server/auth.ts";
 import { basicIntrospectionAuthorization } from "../server/introspection-http.ts";
+import { isPostgresStorageBackend } from "../server/postgres-storage.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "./helpers/introspection-test-credentials.ts";
 import { openPersonalDb, readSchema } from "./helpers/people/personal-data.ts";
@@ -215,10 +216,29 @@ test("an app that disconnects ends its grant and passes on whether to delete the
   const access = await issue();
   const lost = await revokeCredential({ client_id: client.client_id, pdpp_disposition: "delete", token: access.access_token });
   assert.deepEqual([lost.status, lost.body.error], [400, "invalid_request"], "a request to delete is never dropped silently");
-  assert.equal((await introspectToken(access.access_token)).body.active, true);
-  assert.equal((await revokeCredential({ client_id: client.client_id, token: access.access_token, token_type_hint: "refresh_token" })).status, 200);
-  assert.equal((await introspectToken(access.access_token)).body.active, false);
+  assert.equal((await introspectToken(access.access_token)).body.active, false, "the token the app gave back has ended");
+  const again = await revokeCredential({ client_id: client.client_id, pdpp_disposition: "delete", token: access.access_token });
+  assert.deepEqual([again.status, again.body], [lost.status, lost.body], "the same request gets the same answer");
+  for (const choice of [{}, { pdpp_disposition: "keep" }]) {
+    const { access_token } = await issue();
+    assert.equal((await revokeCredential({ client_id: client.client_id, token: access_token, token_type_hint: "refresh_token", ...choice })).status, 200);
+    assert.equal((await introspectToken(access_token)).body.active, false);
+  }
   assert.equal((await refreshWith(client, access.refresh_token)).status, 200, "the grant goes on");
+
+  // Once its refresh tokens have ended another way, here by the reuse of a replaced one, the dead access token is all the
+  // app has left. The same request then ends the grant. It does not prove who asks, so no request to delete is recorded.
+  const stranded = await issue();
+  const giveBack = { client_id: client.client_id, pdpp_disposition: "delete", token: stranded.access_token };
+  assert.equal((await revokeCredential(giveBack)).status, 400);
+  const renewed = await refreshWith(client, stranded.refresh_token);
+  assert.equal(renewed.status, 200);
+  assert.equal((await refreshWith(client, stranded.refresh_token)).body.error, "invalid_grant");
+  assert.equal((await refreshWith(client, renewed.body.refresh_token)).body.error, "invalid_grant", "no refresh token is left");
+  assert.equal((await historyOf(stranded)).read_state, "active", "the grant itself has not ended");
+  assert.equal((await revokeCredential(giveBack)).status, 200);
+  const ended = await historyOf(stranded);
+  assert.deepEqual([ended.read_state, ended.held_data], ["revoked", "permitted"]);
 
   // The current refresh token ends the grant and records the request to delete; repeating it changes nothing.
   const deleted = await issue();
@@ -238,6 +258,31 @@ test("an app that disconnects ends its grant and passes on whether to delete the
   assert.equal((await revokeCredential({ client_id: client.client_id, pdpp_disposition: "delete", token: replaced.refresh_token })).status, 200);
   const unproven = await historyOf(replaced);
   assert.deepEqual([unproven.read_state, unproven.held_data], ["revoked", "permitted"]);
+});
+
+test("a token that could not be ended in the store is answered 503 and stays active", async () => {
+  const client = await registerClient();
+  const { access_token } = (await exchange(client, await approveFor("A", client))).body;
+  const db = openPersonalDb(world.backend);
+  const refuse = isPostgresStorageBackend()
+    ? [
+        "CREATE FUNCTION refuse_token_ending() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$",
+        "CREATE TRIGGER refuse_token_ending BEFORE UPDATE OF revoked ON tokens FOR EACH ROW EXECUTE FUNCTION refuse_token_ending()",
+      ]
+    : ["CREATE TRIGGER refuse_token_ending BEFORE UPDATE OF revoked ON tokens BEGIN SELECT RAISE(ABORT, 'injected'); END"];
+  const allow = isPostgresStorageBackend() ? "DROP FUNCTION refuse_token_ending() CASCADE" : "DROP TRIGGER refuse_token_ending";
+  const request = { client_id: client.client_id, pdpp_disposition: "delete", token: access_token };
+  for (const statement of refuse) await db.run(statement);
+  try {
+    const failed = await revokeCredential(request);
+    assert.deepEqual([failed.status, failed.body.error], [503, "temporarily_unavailable"], failed.text);
+    assert.ok(Number(failed.headers.get("retry-after")) > 0);
+    assert.equal((await introspectToken(access_token)).body.active, true);
+  } finally {
+    await db.run(allow);
+  }
+  assert.equal((await revokeCredential(request)).status, 400);
+  assert.equal((await introspectToken(access_token)).body.active, false);
 });
 
 /** The app asks for its lost lifecycle access back, in the browser of the signed-in person. */

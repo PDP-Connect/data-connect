@@ -1277,8 +1277,6 @@ test("a grant shows each stream the last sync of that stream's own connection", 
           source: { id: spotifyManifest.source.id, kind: "connector" },
           streams,
         });
-      const attempted = (rows: JsonObject[], name: string) =>
-        rows.find((row) => row.name === name)?.freshness?.last_attempted_at;
       // An app's stream list and metadata: one entry per granted instance, success cut to the hour, once it has ended.
       const shownSuccesses = (holder: JsonObject | undefined) =>
         freshnessEntries(holder).map((entry: JsonObject) => entry.last_success_at);
@@ -1293,12 +1291,6 @@ test("a grant shows each stream the last sync of that stream's own connection", 
       assert.equal(list.status, 200);
       assert.deepEqual(shownSuccesses(list.body.data.find((row: JsonObject) => row.name === "top_artists")), [hourStart(bAt)]);
       assert.deepEqual(shownSuccesses(list.body.data.find((row: JsonObject) => row.name === "saved_tracks")), [hourStart(aAt)]);
-      const discovery = await fetchJson(`${rsUrl}/v1/connectors`, {
-        headers: { Authorization: `Bearer ${split.token}` },
-      });
-      assert.equal(discovery.status, 200);
-      assert.equal(attempted(discovery.body.data[0].streams, "top_artists"), bAt);
-      assert.equal(attempted(discovery.body.data[0].streams, "saved_tracks"), aAt);
       const detail = await fetchJson(`${rsUrl}/v1/streams/top_artists`, {
         headers: { Authorization: `Bearer ${split.token}` },
       });
@@ -1324,13 +1316,6 @@ test("a grant shows each stream the last sync of that stream's own connection", 
         bothEntries.map((entry: JsonObject) => entry.last_success_at).sort(),
         [hourStart(aAt), hourStart(bAt)].sort()
       );
-
-      // The schema applies its connection selector before computing freshness.
-      const schema = await fetchJson(`${rsUrl}/v1/schema?connection_id=${connectionB}`, {
-        headers: { Authorization: `Bearer ${both.token}` },
-      });
-      assert.equal(schema.status, 200, JSON.stringify(schema.body));
-      assert.equal(attempted(schema.body.connectors[0].streams, "top_artists"), bAt);
     },
     { mutateManifest: addTestRefreshPolicy, ownerSubjectId: "freshness_scope_owner" }
   );

@@ -22,7 +22,7 @@ import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
  * without a browser harness.
  */
 
-import { CONNECTOR_INSTALL_INVALID_CODE, connectorReinstallWords, manualStartNeedsInstall } from "./connector-implementation.ts";
+import { connectorReinstallWords, manualStartNeedsInstall } from "./connector-implementation.ts";
 import { enumLabel } from "./enum-labels.ts";
 import type { AxisChip, EvidenceTone } from "@pdpp/display";
 import { formatAttentionAxis, formatCoverageAxis, formatFreshnessAxis, formatOutboxAxis, formatRelative } from "@pdpp/display";
@@ -819,20 +819,6 @@ export type PrimaryRowAction =
   | { kind: "reinstall_needed"; detail: string }
   | { kind: "device_wait"; detail: string; label: string };
 
-export type SyncActionIdleLabel = "Retry sync" | "Sync now";
-
-/**
- * Owner-facing label for the owner-triggered sync action while no run is
- * active. A failed/cancelled last attempt should read as recovery, not as a
- * fresh first-time action; the underlying endpoint is the same.
- */
-export function syncActionIdleLabel(lastRunStatus: string | null | undefined): SyncActionIdleLabel {
-  if (lastRunStatus === "failed" || isCancelledRunStatus(lastRunStatus)) {
-    return "Retry sync";
-  }
-  return "Sync now";
-}
-
 /**
  * Owner-facing lead sentence for a failed `Sync now`, keyed on whether the
  * run-start request reached the reference server.
@@ -1100,7 +1086,7 @@ export function manualStartRefusalSentence(answer: RefManualStartAdmission | nul
   if (answer?.admitted !== false) return null;
   if (answer.reason === "run_already_active") return "A sync is already running.";
   if (manualStartNeedsInstall(answer)) {
-    return connectorReinstallWords(name ?? "This data source", answer.reason === CONNECTOR_INSTALL_INVALID_CODE);
+    return connectorReinstallWords(name ?? "This data source");
   }
   if (answer.reason !== PROVIDER_PRESSURE_REFUSAL) return null;
   const until = answer.until ? new Date(answer.until) : null;

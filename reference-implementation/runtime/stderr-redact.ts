@@ -216,7 +216,7 @@ function matchableSecrets(secrets: Iterable<string>): string[] {
  * intact. Blanking the line would remove exactly the evidence the excerpt is
  * retained for.
  */
-function redactKnownSecrets(text: string, secrets: Iterable<string>): string {
+export function redactKnownSecrets(text: string, secrets: Iterable<string>): string {
   let out = text;
   for (const secret of matchableSecrets(secrets)) {
     out = out.split(secret).join("[REDACTED]");

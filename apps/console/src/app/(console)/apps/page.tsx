@@ -87,7 +87,7 @@ export default async function AppsPage({
         {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
         {full.incomplete ? <p role="alert"><StateMark tone="attention">{FULL_ACCESS_UNKNOWN}</StateMark> <TryAgain /></p> : null}
         {forSource ? (
-          <AppsForSource apps={forSource.apps.filter((app) => !promoted.has(app.hrefId))} clock={clock} demo={demo} fullAccess={fullAccess} fullAccessKnown={!full.incomplete} language={language} now={now} sourceName={forSource.name} />
+          <AppsForSource apps={forSource.apps.filter((app) => !promoted.has(app.hrefId))} registrations={forSource.apps} clock={clock} demo={demo} fullAccess={fullAccess} fullAccessKnown={!full.incomplete} language={language} now={now} sourceName={forSource.name} />
         ) : null}
         {!forSource && empty ? (
           <RowGroup>
@@ -100,6 +100,7 @@ export default async function AppsPage({
         {!forSource && !empty && (shownApps.length > 0 || waiting.size > 0 || rows.length > 0) ? (
           <AppsGroups
             apps={shownApps}
+            registrations={apps}
             clock={clock}
             language={language}
             fullAccess={fullAccess}

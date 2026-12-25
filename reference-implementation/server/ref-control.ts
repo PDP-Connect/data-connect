@@ -153,6 +153,7 @@ import {
   expectedStaticSecretCredentialKind,
   manualUploadSetupFromManifest,
   staticSecretCredentialCaptureFromManifest,
+  signInReturnsToConnection,
 } from "./connection-setup-plan.ts";
 import {
   type CoverageEvidenceStrategy,
@@ -1183,6 +1184,8 @@ export interface ConnectorSummary {
   readonly revoked_at: string | null;
   readonly schedule: unknown;
   readonly source_binding_kind: string | null;
+  /** Whether signing in again returns to this same connection. See {@link signInReturnsToConnection}. */
+  readonly sign_in_returns_to_this_connection: boolean;
   /** What the connection saved to sign in with, as its connector declares it ("api_key", "username_password"). Null when it saved nothing. */
   readonly credential_kind: string | null;
   /**
@@ -6855,7 +6858,9 @@ export function shouldHydrateRunSummariesForInstance(
   // connectors and render them as indefinitely "checking". Drafts are also
   // hydrated so owner surfaces can reuse the same terminal setup disposition
   // without making a second lifecycle projection.
-  return instance.status === "active" || instance.status === "draft";
+  // A paused source says on the list what its own page says, so it reads the same runs. A removed one reads only its
+  // last successful run (see `hydrateLastSuccess`): no verdict of its own consults the others.
+  return instance.status === "active" || instance.status === "draft" || instance.status === "paused";
 }
 
 function groupRetainedSizeRowsByInstance(
@@ -7692,6 +7697,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     revoked_at: instance.revokedAt ?? null,
     schedule: localDeviceBacked ? null : schedule,
     source_binding_kind: connectionBindingKind(instance),
+    sign_in_returns_to_this_connection: signInReturnsToConnection(instance.sourceBinding, manifest),
     credential_kind: connectionBindingKind(instance) === "static_secret" ? expectedStaticSecretCredentialKind(instance.connectorId, manifest) : null,
     source_kind: instance.sourceKind,
     source_visibility: sourceVisibility,
@@ -8288,6 +8294,9 @@ async function projectConnectorSummaryForInstance(
     instance,
     activeVisibleConnectionCount
   );
+  // "Last synced" is one fact for the list and the source's own page, whatever the source's status. A page reads run
+  // history for all its connections in one batch, so asking for this one costs no query.
+  const hydrateLastSuccess = deps.includeRunSummaries !== false;
   const live = await getConnectorRecordProjection(
     recordStorageConnectorIdForConnection(instance),
     connectorInstanceId,
@@ -8350,7 +8359,7 @@ async function projectConnectorSummaryForInstance(
   ] = await Promise.all([
     schedulePromise,
     hydrateRunSummaries ? getLatestRunSummaryForConnectionId(connectorInstanceId) : Promise.resolve(null),
-    hydrateRunSummaries ? getLatestRunSummaryForConnectionId(connectorInstanceId, "succeeded") : Promise.resolve(null),
+    hydrateLastSuccess ? getLatestRunSummaryForConnectionId(connectorInstanceId, "succeeded") : Promise.resolve(null),
     // P1-1: the health/failure classification authority — the newest
     // TERMINAL run, independent of whether `lastRun` above is a still-
     // active/pending retry.

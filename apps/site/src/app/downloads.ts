@@ -60,7 +60,7 @@ export function offerFor(device: Device | null, intel: boolean, files: Downloads
   if (device === "Mac") {
     const [main, other] = intel ? [files.macIntel, files.macApple] : [files.macApple, files.macIntel];
     const line: (string | Link)[] = [];
-    if (main) line.push(intel ? "For Macs with an Intel chip." : "For Macs with an Apple chip (M1 or later).");
+    if (main) line.push(intel ? "For Macs with an Intel chip, macOS 13.5 or later." : "For Macs with an Apple chip (M1 or later), macOS 13.5 or later.");
     if (other) {
       const label = intel ? "Download for Apple chip" : "Download for Intel";
       line.push({ href: other.url, label: main?.signed && !other.signed ? `${label} (not signed yet)` : label });

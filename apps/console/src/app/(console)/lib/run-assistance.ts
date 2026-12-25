@@ -35,6 +35,14 @@ export interface CurrentRunAssistance {
   timeoutLabel: string | null;
 }
 
+const WAITING_FOR_ASSISTANCE = "Waiting for the requested run assistance.";
+const AWAITING_RESPONSE = "Awaiting operator response.";
+
+/** What the service itself asked for, or nothing when the message is only this app's stand-in for a missing one. */
+export function serviceMessage(assistance: Pick<CurrentRunAssistance, "message">): string {
+  return assistance.message === WAITING_FOR_ASSISTANCE || assistance.message === AWAITING_RESPONSE ? "" : assistance.message;
+}
+
 /** Only a current value prompt belongs in the inline code form, not a browser step or passive approval. */
 export function pendingCodeAssistance(assistance: CurrentRunAssistance | null | undefined): CurrentRunAssistance | null {
   return assistance?.kind === "otp" && assistance.progressPosture === "blocked" &&
@@ -244,7 +252,7 @@ function assistanceFromEvent(event: SpineEvent, id: string): CurrentRunAssistanc
     id,
     isLegacyInteraction: false,
     kind: stringField(data.kind) ?? "assistance",
-    message: stringField(data.message) ? interactionDisplayMessage(data.message) : "Waiting for the requested run assistance.",
+    message: stringField(data.message) ? interactionDisplayMessage(data.message) : WAITING_FOR_ASSISTANCE,
     ownerAction: ownerActionField(data.owner_action) ?? "provide_value",
     progressPosture: progressPostureField(data.progress_posture) ?? "blocked",
     responseContract: responseContractField(data.response_contract) ?? "response_required",
@@ -262,7 +270,7 @@ function assistanceFromLegacyInteraction(event: SpineEvent, id: string): Current
     id,
     isLegacyInteraction: true,
     kind,
-    message: stringField(data.message) ? interactionDisplayMessage(data.message) : "Awaiting operator response.",
+    message: stringField(data.message) ? interactionDisplayMessage(data.message) : AWAITING_RESPONSE,
     ownerAction: isManualAction ? "operate_attachment" : "provide_value",
     progressPosture: "blocked",
     responseContract: "response_required",

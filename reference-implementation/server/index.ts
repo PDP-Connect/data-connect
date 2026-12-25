@@ -1,5 +1,7 @@
+import { bearerToken } from "../lib/bearer-token.ts";
 import { syntaxRefusal } from "./syntax-before-grant.ts";
 import { blobFetchUrl } from "./blob-fetch-url.ts";
+import { CORE_API_VERSION, refusalBeforeCoreRoute, selectsCoreVersion } from "./core-data-operations.ts";
 import { isThisDeviceHost } from "./this-device-host.ts";
 import { formatConnectionDisplayName } from "@pdpp/display";
 import { resolvePersistentWebPushConfig } from "./web-push-key-config.ts";
@@ -65,13 +67,17 @@ import {
   searchSpine,
 } from "../lib/spine.ts";
 import { displayRecoveryHint } from "../lib/sync-cause.ts";
-import { buildEventPayload } from "../operations/as-client-event-subscriptions/index.ts";
+import { buildEventPayload, newEventId } from "../operations/as-client-event-subscriptions/index.ts";
 import type {
   ConnectorIdentityPageBoundary,
   ConnectorSummaryPageProfile,
 } from "../operations/ref-connectors-list/pagination.ts";
 import { SourceWebhookError } from "../operations/ref-source-webhook-ingest/index.ts";
-import { deriveClientEventsFromRecordChange } from "../operations/rs-client-event-derive/index.ts";
+import {
+  type DerivedEvent,
+  deriveClientEventsFromRecordChange,
+  type SubscriptionScope,
+} from "../operations/rs-client-event-derive/index.ts";
 import { isHealthRelevant as isAttentionHealthRelevant } from "../runtime/attention.ts";
 import { attentionIdFor } from "../runtime/attention-writer.ts";
 import { checkBrowserExecutableAtBoot } from "../runtime/browser-executable.ts";
@@ -204,6 +210,7 @@ import {
   normalizeConnectorManifestForStorage,
   registerConnector,
   registerDynamicClient,
+  readLiveGrant,
   readSourceDeclarationForOwner,
   requireGrantContractAgainstManifest,
   requireResolvedPersistedGrantState,
@@ -248,6 +255,7 @@ import { isLocalDeviceConnection } from "./connector-instance-placement.ts";
 import { canonicalConnectorKey, isConnectorKey, isInternalConnectorId } from "./connector-key.ts";
 import {
   CONNECTOR_MAINTENANCE_SWEEP_INTERVAL_MS,
+  createRecordDerivedRepairSweep,
   createResumableConnectorMaintenanceSweep,
 } from "./connector-maintenance-sweep.ts";
 import { notifyDeviceSilenceOpened } from "./device-silence-notifier.ts";
@@ -283,7 +291,7 @@ import {
   getConnectorFreshnessEvidence,
   listOwnerStreamInstanceIds,
 } from "./connector-schema-builder.ts";
-import { grantReadScope, readRsFreshness } from "./rs-freshness.ts";
+import { grantReadScope, openIntervalStartMs, readRsFreshness } from "./rs-freshness.ts";
 import {
   encodeHostedMcpSelection,
   encodeHostedMcpStreamSelection,
@@ -418,6 +426,7 @@ import {
 import {
   aggregateRecordsAcrossBindings,
   type ClientEventChange,
+  clientLearnsOfChange,
   assertSqliteConnectorInstanceWritableWithinTransaction,
   classifyIngestFailure,
   deleteAllRecords,
@@ -521,6 +530,8 @@ import { mountOwnerConnectorTemplates, parseUatConnectorAllowlist } from "./rout
 import { mountOwnerConnectorInstall } from "./routes/owner-connector-install.ts";
 import { mountOwnerControl } from "./routes/owner-control.ts";
 import { mountOwnerRemoteAccess } from "./routes/owner-remote-access.ts";
+import { createEarlyFeatureStore } from "./early-feature-store.ts";
+import { observeConsole } from "./reachability/desktop-host.ts";
 import { type StartedReachability, startHostReachability, unhostedRouteMayRemain } from "./reachability/host.ts";
 import { type DesktopLanPauseReason, readPausedSameWifiAddress } from "./reachability/lan-pause.ts";
 import { mountServiceChallenge } from "./reachability/service-challenge.ts";
@@ -717,6 +728,7 @@ import {
   semanticIndexBackfillForManifest,
   supportsDeviceSemanticAttemptDeadline,
 } from "./search-semantic.ts";
+import type { PairwiseGrant } from "./pairwise-identity.ts";
 import {
   bootPairwiseIdentity,
   createPairwiseBindingProducer,
@@ -1087,6 +1099,8 @@ interface ServerOpts {
   onPersonAccessChanged?: import("./owner-auth.ts").OwnerAuthPlaceholderOptions["onPersonAccessChanged"];
   /** The server's identity; `startServer` passes the one it has checked against the database. */
   instanceIdentity?: () => import("./instance-identity.ts").InstanceIdentity;
+  /** The server's own console as it answers now. Defaults to the one the desktop app runs. */
+  observeConsole?: () => Promise<import("./instance-identity.ts").ObservedConsole | null>;
 
   cimdEnabled?: boolean;
   cimdFetchDependencies?: CimdFetchDependencies;
@@ -2120,6 +2134,9 @@ function isOwnSentence(err: ApiError): boolean {
 function answerOf(res: ResLike, err: ApiError): { code: string; message: string; status: number } {
   const own = typeof err.code === "string" && OWN_ERROR_CODE.test(err.code) ? err.code : undefined;
   const status = (own && codeToStatus[own]) || 500;
+  if (typeof err.retry_after_seconds === "number") {
+    res.setHeader("Retry-After", String(err.retry_after_seconds));
+  }
   if (status === 500) {
     res.log?.error?.(
       { ...describeErrorForLog(err), request_id: ensureRequestId(res), thrownAt: codeLocations(err) },
@@ -2381,8 +2398,7 @@ async function emitQueryRejected(context: QueryContext, req: ReqLike, err: ApiEr
   if (Object.hasOwn(context, "sourceDescriptor")) {
     data.source = context.sourceDescriptor ?? null;
   }
-  const authHeader = req.headers?.authorization;
-  const tokenId = typeof authHeader === "string" ? authHeader.slice(7) : null;
+  const tokenId = bearerToken(req.headers?.authorization);
   await emitSpineEvent({
     actor_id: context.actorId ?? null,
     actor_type: context.actorType ?? null,
@@ -2416,8 +2432,7 @@ async function emitQueryReceived(context: QueryContext, req: ReqLike) {
   if (Object.hasOwn(context, "sourceDescriptor")) {
     data.source = context.sourceDescriptor ?? null;
   }
-  const authHeader = req.headers?.authorization;
-  const tokenId = typeof authHeader === "string" ? authHeader.slice(7) : null;
+  const tokenId = bearerToken(req.headers?.authorization);
   await emitSpineEvent({
     actor_id: context.actorId ?? null,
     actor_type: context.actorType ?? null,
@@ -2495,8 +2510,7 @@ async function emitStateEvent(
   status: string,
   data: Record<string, unknown> = {}
 ) {
-  const authHeader = req.headers?.authorization;
-  const tokenId = typeof authHeader === "string" ? authHeader.slice(7) : null;
+  const tokenId = bearerToken(req.headers?.authorization);
   await emitSpineEvent({
     actor_id: context.actorId ?? null,
     actor_type: context.actorType ?? null,
@@ -2591,8 +2605,7 @@ async function emitMutationEvent(
   status: string,
   data: Record<string, unknown> = {}
 ) {
-  const authHeader = req.headers?.authorization;
-  const tokenId = typeof authHeader === "string" ? authHeader.slice(7) : null;
+  const tokenId = bearerToken(req.headers?.authorization);
   await emitSpineEvent({
     actor_id: context.actorId ?? null,
     actor_type: context.actorType ?? null,
@@ -2663,12 +2676,11 @@ async function requireTokenWithIntrospection(
   next: () => void,
   introspectToken: (token: string) => Promise<TokenInfo>
 ) {
-  const auth = req.headers?.authorization;
-  if (!auth || typeof auth !== "string" || !auth.startsWith("Bearer ")) {
+  const token = bearerToken(req.headers?.authorization);
+  if (!token) {
     setProtectedResourceMetadataChallenge(res, { tokenRejected: false });
     return pdppError(res, 401, "authentication_error", "Missing Bearer token");
   }
-  const token = auth.slice(7);
   const info = await introspectOncePerScope(token, introspectToken);
   if (info.active && info.pdpp_token_kind === "client" && req.params?.stream) {
     const requestedConnection = resolveRequestConnectionId(req.query ?? {}).connectionId;
@@ -2846,7 +2858,6 @@ function requireClient(req: ReqLike, res: ResLike, next: () => void) {
 }
 
 const CORE_VERSION_REFUSAL_LOCAL = "pdpp.coreVersionRefusal";
-const CORE_API_VERSION = "0.1";
 // RFC 9110 5.6.2 token: Core's PDPP-Version value must be one.
 const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
@@ -2861,7 +2872,7 @@ function negotiateCoreVersion(req: ReqLike, res: ResLike, next: () => void) {
   const requestedVersion = req.headers?.["pdpp-version"];
   // Core: `0.1.0`, `v0.1` and the earlier date `2026-04-06` are not aliases
   // for `0.1`, so they are refused like any other unsupported identifier.
-  if (requestedVersion === undefined || requestedVersion === CORE_API_VERSION) {
+  if (selectsCoreVersion(requestedVersion)) {
     res.setHeader("PDPP-Version", CORE_API_VERSION);
     return next();
   }
@@ -5155,6 +5166,7 @@ function requestIsFromThisDevice(req: unknown): boolean {
 }
 
 export function buildAsApp(opts: ServerOpts = {}) {
+  const earlyFeatures = createEarlyFeatureStore();
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
     ...(testStartupPhaseProfilingEnabled() ? { __startupProfileNameForTest: "as" as const } : {}),
@@ -5281,6 +5293,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
       return `/oauth/authorize?${params}`;
     },
     instanceIdentity,
+    observeConsole: opts.observeConsole,
+    offersClaudeDesktop: async () => (await earlyFeatures.read()).claudeDesktop,
   });
   opts.onOwnerAuthReady?.(ownerAuth);
   const tokenIntrospectionOptions = { requireConsoleOwnerSessionBinding: ownerAuth.enabled };
@@ -5491,12 +5505,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
       if (enforceCollectorProtocolVersion(req, res)) {
         return;
       }
-      const rawAuth = req.headers?.authorization;
-      const auth = typeof rawAuth === "string" ? rawAuth : null;
-      if (!auth?.startsWith("Bearer ")) {
+      const token = bearerToken(req.headers?.authorization);
+      if (!token) {
         return pdppError(res, 401, "authentication_error", "Missing device exporter bearer token");
       }
-      const token = auth.slice(7);
       const tokenInfo = await introspect(token);
       if (tokenInfo.active) {
         return pdppError(
@@ -5932,11 +5944,19 @@ export function buildAsApp(opts: ServerOpts = {}) {
   };
   mountAsDeviceAuthorization(app, asDeviceAuthContext as unknown as Parameters<typeof mountAsDeviceAuthorization>[1]);
 
+  // Every token answer shows the app its grant with its own identifiers.
+  const clientGrantProjection = (): Pick<Parameters<typeof exchangeGrantScopedDeviceCode>[0], "projectClientGrant"> =>
+    opts.pairwiseBindingProducer
+      ? { projectClientGrant: (info) => opts.pairwiseBindingProducer?.clientGrant(info) ?? Promise.resolve(null) }
+      : {};
   const asTokenContext = {
     exchangeDeviceCode: (args: { clientId: string; deviceCode: string }) =>
       typeof args.deviceCode === "string" && args.deviceCode.startsWith("dc_owner_")
         ? ownerDeviceAuthStore.exchangeDeviceCode(args)
-        : exchangeGrantScopedDeviceCode(args),
+        : exchangeGrantScopedDeviceCode({
+            ...args,
+            ...clientGrantProjection(),
+          }),
     authenticateOAuthTokenClient: (args: Parameters<typeof authenticateOAuthTokenClient>[0]) =>
       authenticateOAuthTokenClient({
         ...args,
@@ -5946,17 +5966,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
       exchangeOAuthAuthorizationCode({
         ...args,
         ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
-        ...(opts.pairwiseBindingProducer
-          ? { projectClientGrant: (info) => opts.pairwiseBindingProducer?.clientGrant(info) ?? Promise.resolve(null) }
-          : {}),
+        ...clientGrantProjection(),
       }),
     exchangeOAuthRefreshToken: (args: Parameters<typeof exchangeOAuthRefreshToken>[0]) =>
       exchangeOAuthRefreshToken({
         ...args,
         ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
-        ...(opts.pairwiseBindingProducer
-          ? { projectClientGrant: (info) => opts.pairwiseBindingProducer?.clientGrant(info) ?? Promise.resolve(null) }
-          : {}),
+        ...clientGrantProjection(),
       }),
     oauthError,
     resolveBaseUrl: (req: unknown) => {
@@ -6474,10 +6490,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
         if (req.readAuthority?.access !== "own_data") {
           return pdppError(res, 403, "permission_error", "Owner session required");
         }
-        const bearer = req.headers?.authorization;
-        if (bearer !== undefined) {
-          if (typeof bearer !== "string" || !bearer.startsWith("Bearer ")) return pdppError(res, 403, "permission_error", "Owner token required");
-          const identity = await introspect(bearer.slice(7), tokenIntrospectionOptions);
+        if (req.headers?.authorization !== undefined) {
+          const token = bearerToken(req.headers.authorization);
+          if (!token) return pdppError(res, 403, "permission_error", "Owner token required");
+          const identity = await introspect(token, tokenIntrospectionOptions);
           if (!identity.active || identity.pdpp_token_kind !== "owner" || identity.subject_id !== ownDataOwner(req)) {
             return pdppError(res, 403, "permission_error", "Owner token required");
           }
@@ -7847,8 +7863,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // for the register route. A one-person install keeps the route open to
     // requests from this device, so `pnpm dev` and the test harness can
     // register manifests.
-    // GET /connectors/:id (manifest read) is unchanged — it exposes no user
-    // data and is needed by the unauthenticated client-side connect flow.
+    // GET /connectors/:id always needs an owner session: it tells which connectors this server holds.
     // Registering a connector is an install-wide change. A one-person install on the open posture keeps an
     // open registry (`whenShared`) for this device only; otherwise an admin's session must register.
     const requireRegisterAdmin = (whenShared: boolean) => (req: ReqLike, res: ResLike, next: () => void) => {
@@ -7876,6 +7891,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       normalizeManifestForStorage: normalizeConnectorManifestForStorage,
       pdppError,
       registerConnector,
+      requireOwnerSession: ownerAuth.requireOwnerSession,
       requireOwnerSessionForRegister: lockConnectorRegistry ? requireRegisterAdmin(false) : requireRegisterAdmin(true),
       validateManifest: (manifest: Record<string, unknown>) => validateConnectorManifest(manifest),
     };
@@ -8204,6 +8220,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   const rsPurgeBrowserProfile = createOwnerBrowserProfilePurger(opts);
   const app = createApp({
     ...(opts.logger === null ? {} : { logger: opts.logger }),
+    refusalBeforeRoute: refusalBeforeCoreRoute,
     ...(testStartupPhaseProfilingEnabled() ? { __startupProfileNameForTest: "rs" as const } : {}),
   });
   const reachabilityContract = opts.reachabilityContract ?? parseReachabilityContract();
@@ -8273,8 +8290,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   // recognised only here; every other route authenticates through
   // `requireToken`, where it is an unknown bearer and gets 401.
   const requireBlobUploadAuth = async (req: ReqLike, res: ResLike, next: () => void) => {
-    const auth = req.headers?.authorization;
-    const presented = typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7) : null;
+    const presented = bearerToken(req.headers?.authorization);
     const binding = presented ? (opts.blobUploadCredentials?.verify(presented) ?? null) : null;
     if (!binding) {
       return requireToken(req, res, () => requireOwner(req, res, next));
@@ -10365,8 +10381,19 @@ async function startServerOwned(
       });
     },
   });
+  // On its own timer: it works for most of a minute, and the maintenance sweep must not wait for it.
+  const recordDerivedRepairSweep = createRecordDerivedRepairSweep();
+  const recordDerivedRepairTimer = createBrowserSurfaceLeaseSweepTimer({
+    intervalMs: CONNECTOR_MAINTENANCE_SWEEP_INTERVAL_MS,
+    onSweepError: (err: unknown) => {
+      logger.warn?.({ err: err instanceof Error ? err.message : String(err) }, "record column repair tick failed");
+    },
+    sweep: recordDerivedRepairSweep.run,
+  });
   function stopConnectorMaintenanceSweep() {
     connectorMaintenanceSweepTimer.stop();
+    recordDerivedRepairTimer.stop();
+    recordDerivedRepairSweep.stop();
   }
   // Database-reclaiming maintenance defaults to a UTC off-peak window. The
   // operator can override or disable it; the runner owns the non-transactional
@@ -10471,6 +10498,7 @@ async function startServerOwned(
   // records.js and start the delivery worker. The hook synchronously
   // enqueues envelopes after a record_changes row has committed; the
   // worker handles signing, HTTP delivery, and retry.
+  type AppGrant = Parameters<typeof clientLearnsOfChange>[0] & PairwiseGrant;
   const clientEventEnqueueTasks = new Set<Promise<void>>();
   /**
    * Queues the notices of one save: one change, or a group of one connection. The subscriptions are read once for the
@@ -10499,11 +10527,58 @@ async function startServerOwned(
         authorityKind: row.authority_kind,
         clientId: row.client_id,
         grantId: row.grant_id,
-        scope: JSON.parse(row.scope_json),
+        scope: JSON.parse(row.scope_json) as SubscriptionScope,
         status: "active" as const,
         subjectId: row.subject_id,
         subscriptionId: row.subscription_id,
       }));
+      // Read once for a save, like the subscriptions: an app's grant, and the app's own handle for the account.
+      const grants = new Map<string, AppGrant>();
+      const handles = new Map<string, string>();
+      // What the subscriber may hear of the event, or null. The owner's own agent hears it as it is. An app hears only
+      // of a change that its own sync would show, and, as a client read never tells when a record was emitted, no time
+      // finer than the interval in which Core lets it learn of a sync.
+      const forSubscriber = async (event: DerivedEvent, change: ClientEventChange, nowMs: number): Promise<DerivedEvent | null> => {
+        const sub = subscriptions.find((candidate) => candidate.subscriptionId === event.subscriptionId);
+        if (sub?.authorityKind !== "client_grant") {
+          return event;
+        }
+        if (!sub.grantId) {
+          return null;
+        }
+        let grant: AppGrant | null;
+        try {
+          grant = grants.get(sub.grantId) ?? ((await readLiveGrant(sub.grantId)) as unknown as AppGrant | null);
+          if (!grant) {
+            return null;
+          }
+          grants.set(sub.grantId, grant);
+          if (!(await clientLearnsOfChange(grant, change))) {
+            return null;
+          }
+        } catch (err) {
+          // Every read refuses a grant that cannot be read, so there is nothing to tell this app. The others still hear.
+          logger.warn?.(
+            { err: err instanceof Error ? err.message : String(err), subscription_id: sub.subscriptionId },
+            "client-event-subscriptions: no notice, because the change could not be checked against the grant"
+          );
+          return null;
+        }
+        const heard = { ...event, occurredAt: new Date(openIntervalStartMs(nowMs)).toISOString() };
+        // The notice names the account by the app's own handle, as its records do. Without one it names none.
+        try {
+          const handle =
+            handles.get(sub.grantId) ?? (await pairwiseBindingProducer.clientInstanceHandle(grant, connectorInstanceId));
+          handles.set(sub.grantId, handle);
+          return { ...heard, data: { ...heard.data, connection_id: handle } };
+        } catch (err) {
+          logger.warn?.(
+            { err: err instanceof Error ? err.message : String(err), subscription_id: sub.subscriptionId },
+            "client-event-subscriptions: notice sent without its account"
+          );
+          return heard;
+        }
+      };
       let enqueued = false;
       for (const change of changes) {
         try {
@@ -10512,11 +10587,8 @@ async function startServerOwned(
               connectionId: change.connectionId ?? null,
               connectorId: change.connectorId,
               connectorInstanceId: change.connectorInstanceId,
-              data: change.data,
               emittedAt: change.emittedAt,
               ownerSubjectId: changedInstanceOwner,
-              previousData: change.previousData,
-              recordKey: change.recordKey,
               stream: change.stream,
               version: Number(change.version) || 0,
             },
@@ -10528,17 +10600,22 @@ async function startServerOwned(
                 version
               )
           );
-          const now = new Date().toISOString();
-          for (const ev of events) {
-            const eventId = `evt_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+          const nowMs = Date.now();
+          const now = new Date(nowMs).toISOString();
+          for (const event of events) {
             // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
+            const heard = await forSubscriber(event, change, nowMs);
+            if (!heard) {
+              continue;
+            }
+            const eventId = newEventId();
             await store.enqueueEvent({
               enqueuedAt: now,
               eventId,
-              eventType: ev.type,
+              eventType: heard.type,
               nextAttemptAt: now,
-              payloadJson: buildEventPayload(eventId, ev),
-              subscriptionId: ev.subscriptionId,
+              payloadJson: buildEventPayload(eventId, heard),
+              subscriptionId: heard.subscriptionId,
             });
             enqueued = true;
           }
@@ -10628,6 +10705,7 @@ async function startServerOwned(
       }));
   const asApp = buildAsApp({
     instanceIdentity,
+    observeConsole: opts.observeConsole ?? (() => observeConsole(runtimeDataDir)),
     publishedOrigins,
     reachableFromOutside,
     configuredPublicAddress: opts.configuredPublicAddress,
@@ -11303,6 +11381,8 @@ async function startServerOwned(
   // every deployment.
   connectorMaintenanceSweepTimer.stopWhenAllClosed([asServer, rsServer]);
   connectorMaintenanceSweepTimer.start();
+  recordDerivedRepairTimer.stopWhenAllClosed([asServer, rsServer]);
+  recordDerivedRepairTimer.start();
   postgresDerivedIndexMaintenanceTimer?.stopWhenAllClosed([asServer, rsServer]);
   postgresDerivedIndexMaintenanceTimer?.start();
   relationKeyIndexManifestTimer?.stopWhenAllClosed([asServer, rsServer]);

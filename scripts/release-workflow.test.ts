@@ -713,7 +713,7 @@ describe("release workflow", () => {
       "verification_args=(--platform macos --expected-arch"
     )
     expect(workflow).toContain("pnpm install --frozen-lockfile")
-    expect(workflow).toContain('node-version: "24.22.1"')
+    expect(workflow).toContain('node-version: "24.24.0"')
     expect(workflow).toContain("Stage Node.js runtime sidecar")
     expect(workflow).toContain(
       'node scripts/stage-pdpp-node.mjs --target "${{ matrix.target }}"'

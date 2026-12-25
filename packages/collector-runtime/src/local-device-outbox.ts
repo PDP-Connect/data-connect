@@ -153,6 +153,8 @@ export interface TerminalCoverageReceiptAsOf {
 }
 
 export interface LocalDeviceOutboxFailInput extends LocalDeviceOutboxLeaseInput {
+  /** False when the refusal says nothing about the row, so it is no failed attempt. Default true. */
+  countsAttempt?: boolean;
   error: string;
   retryBackoffMs: number;
 }
@@ -817,7 +819,7 @@ export class LocalDeviceOutbox {
       .prepare(
         `UPDATE local_device_outbox
            SET status = 'ready',
-               attempt_count = attempt_count + 1,
+               attempt_count = attempt_count + ?,
                next_attempt_at = ?,
                lease_holder = NULL,
                lease_until = NULL,
@@ -829,7 +831,16 @@ export class LocalDeviceOutbox {
            AND lease_epoch = ?
            AND lease_until > ?`
       )
-      .run(nextAttemptAt, input.error, now, input.id, input.holder, input.leaseEpoch, now);
+      .run(
+        input.countsAttempt === false ? 0 : 1,
+        nextAttemptAt,
+        input.error,
+        now,
+        input.id,
+        input.holder,
+        input.leaseEpoch,
+        now
+      );
     assertOneChange(Number(result.changes), `local outbox lease not current for retry: ${input.id}`);
   }
 

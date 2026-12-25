@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { NOT_FULLY_UP_TO_DATE } from "../../lib/source-status-words.ts";
 import { formatCount } from "@pdpp/display/plain-words";
 
 export const ADD_SOURCE_INTRO =
@@ -11,8 +12,9 @@ export const INVITED_ADD_SOURCE_INTRO = "DataConnect keeps a copy of your own da
 
 export const HOME_REVIEW = "Review";
 
-export function homeOldestLine(when: string): string {
-  return `Oldest: ${when}`;
+/** A group's one date. Its sources stopped at different times and some never synced, so it says whose date it is. */
+export function homeOldestSyncLine(when: string): string {
+  return `Oldest last sync: ${when}`;
 }
 
 export function homeMoreNeeds(count: number, language = "en-US"): string {
@@ -73,9 +75,12 @@ export function homeLastSyncedLine(when: string): string {
   return `Last synced ${when}`;
 }
 
-export function homeSourcesSummary(total: number, syncedToday: number | null, language = "en-US"): string {
-  const sources = `${formatCount(total, language)} data source${total === 1 ? "" : "s"}`;
-  return syncedToday ? `${sources} · ${formatCount(syncedToday, language)} synced today` : sources;
+export function homeSourcesSummary(total: number, syncedToday: number | null, language = "en-US", behind = 0): string {
+  return [
+    `${formatCount(total, language)} data source${total === 1 ? "" : "s"}`,
+    syncedToday ? `${formatCount(syncedToday, language)} synced today` : null,
+    behind > 0 ? `${formatCount(behind, language)} ${NOT_FULLY_UP_TO_DATE.toLowerCase()}` : null,
+  ].filter(Boolean).join(" · ");
 }
 
 export function homeFullAccessLine(count: number): string {

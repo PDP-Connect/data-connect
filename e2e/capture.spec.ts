@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto"
 import { fileURLToPath } from "node:url"
 import {
   doctor,
+  finishedSyncHref,
   seedConnector,
   resolveBaselineRoutes,
   BASE_URL,
@@ -246,15 +247,7 @@ async function resolveJourneyPath(page: Page, path: string): Promise<string> {
   resolved = resolved.replace(connectionMarker, connectionId!)
 
   if (path.includes(runMarker)) {
-    // Sync history is where a person opens one past sync.
-    await page.goto(`${BASE_URL}/sync-history`, {
-      waitUntil: "domcontentloaded",
-    })
-    const runHref = await page
-      .locator('a[href^="/sync-history/run_"]')
-      .filter({ hasText: /spotify/i })
-      .first()
-      .getAttribute("href")
+    const runHref = await finishedSyncHref(page, /spotify/i)
     expect(
       runHref,
       "seeded Spotify source must expose a sync detail link"

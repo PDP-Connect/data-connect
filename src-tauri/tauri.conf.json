@@ -44,6 +44,9 @@
       "target/release/reference-stack/console/": "reference-stack/console/",
       "binaries/pdpp-node-LICENSE": "licenses/pdpp-node-LICENSE"
     },
+    "macOS": {
+      "minimumSystemVersion": "13.5"
+    },
     "linux": {
       "deb": {
         "depends": [

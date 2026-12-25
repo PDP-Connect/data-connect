@@ -440,7 +440,7 @@ test("a busy catalog without saved results keeps known services and shows a fail
     const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never },
       createElement(EarlyFeaturesProvider, {
         children: createElement(AddSourceList, { model, query: "" }),
-        flags: { chat: false, developmentSources: false, deviceSources: true },
+        flags: { chat: false, developmentSources: false, deviceSources: true, claudeDesktop: false },
       }),
     ));
     assert.match(html, /data-testid="add-source-row-claude-code"/);

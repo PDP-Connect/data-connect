@@ -11,6 +11,7 @@ import {
   CHECK_OWNER_PASSWORD_GATE,
   CHECK_REFERENCE_ORIGIN_ALIGNMENT,
   CHECK_STORAGE_BACKEND,
+  SEARCH_INDEX_CHECK_NAME,
   STORAGE_CHECK_NAME,
 } from "./check-names.ts";
 
@@ -60,8 +61,8 @@ for (const [name, text, readinessCount] of names) {
   });
 }
 
-test("source: Storage is the name in all six plain check rows, the list fallback, and the mapped case", () => {
-  assert.equal(occurrences("./plain-checks.ts", STORAGE_CHECK_NAME, "name"), 6);
-  assert.equal(occurrences("./plain-checks.ts", STORAGE_CHECK_NAME, "name-fallback"), 1);
+test("source: the plain check rows and the list fallback name the search index; the technical case names storage", () => {
+  assert.equal(occurrences("./plain-checks.ts", SEARCH_INDEX_CHECK_NAME, "name"), 6);
+  assert.equal(occurrences("./plain-checks.ts", SEARCH_INDEX_CHECK_NAME, "name-fallback"), 1);
   assert.equal(occurrences("./server-checks.tsx", STORAGE_CHECK_NAME, "storage-case-return"), 1);
 });

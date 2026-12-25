@@ -83,7 +83,7 @@ export function SyncNowButton({
   // Set when the reference refused the run because the connector needs
   // reinstalling. Unlike a toast it does not expire: the blocker stays until the
   // owner installs, and the page re-renders after that.
-  const [repair, setRepair] = useState<{ connectorKey: string; installedFilesInvalid: boolean } | null>(null);
+  const [repair, setRepair] = useState<{ connectorKey: string } | null>(null);
   const running = initialRunning;
   const busy = running || isPending;
   const buttonTone = variant === "default" ? "filled" : variant === "destructive" ? "danger" : "outlined";
@@ -159,12 +159,11 @@ export function SyncNowButton({
         return;
       }
       if (res.reason === "connector_not_installed" || res.reason === "connector_install_invalid") {
-        const installedFilesInvalid = res.reason === "connector_install_invalid";
         if (installPromptShown) {
-          setToast({ message: connectorReinstallWords(displayName, installedFilesInvalid), tone: "warning" });
+          setToast({ message: connectorReinstallWords(displayName), tone: "warning" });
           return;
         }
-        setRepair({ connectorKey: res.connector_id, installedFilesInvalid });
+        setRepair({ connectorKey: res.connector_id });
         return;
       }
       // Stay on this connection and say whether the request reached the server.
@@ -188,7 +187,6 @@ export function SyncNowButton({
             actionTone={row || buttonTone === "danger" ? "outlined" : buttonTone}
             connectorKey={repair.connectorKey}
             displayName={displayName}
-            installedFilesInvalid={repair.installedFilesInvalid}
             onInstalled={() => setRepair(null)}
             routeId={syncToastScopeId}
             showSentence

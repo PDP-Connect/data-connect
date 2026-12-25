@@ -255,12 +255,17 @@ export async function endOwnerAccess(
   return {
     object: "access_ending_result" as const,
     complete,
-    grants: grants.map((grant) => ({
-      grant_id: grant.grant_id,
-      state: "recorded" as const,
-      ...receipt(grant.grant_id),
-      ended: grant.effect === "end",
-      disposition: stored?.get(grant.grant_id)?.disposition ?? chosen(grant),
-    })),
+    grants: grants.map((grant) => {
+      const disposition = stored?.get(grant.grant_id)?.disposition ?? chosen(grant);
+      return {
+        grant_id: grant.grant_id,
+        state: "recorded" as const,
+        ...receipt(grant.grant_id),
+        ended: grant.effect === "end",
+        disposition,
+        // What the review says of a delete, for a caller that chose it without reading the review.
+        ...(disposition === "delete" && { statements: grant.options.delete.statements }),
+      };
+    }),
   };
 }

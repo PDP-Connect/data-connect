@@ -131,7 +131,7 @@ export interface SearchHybridSourceResult {
    * label.
    */
   display_name?: string;
-  emitted_at: string | null;
+  emitted_at?: string | null;
   matched_fields: string[];
   object: "search_result";
   record_key: string;
@@ -223,7 +223,7 @@ export interface SearchHybridResultItem {
    * tuple. Absent when neither source captured a non-placeholder label.
    */
   display_name?: string;
-  emitted_at: string | null;
+  emitted_at?: string | null;
   matched_fields: string[];
   object: "search_result";
   record_key: string;
@@ -514,7 +514,7 @@ interface MergeEntry {
     record_key: string;
     connector_id: string;
     record_url: string;
-    emitted_at: string | null;
+    emitted_at?: string | null;
   };
   connectionId: string | null;
   displayName: string | null;
@@ -574,7 +574,7 @@ function addHit(merged: Map<string, MergeEntry>, hit: SearchHybridSourceResult, 
   merged.set(key, {
     base: {
       connector_id: hit.connector_id,
-      emitted_at: hit.emitted_at,
+      ...(hit.emitted_at === undefined ? {} : { emitted_at: hit.emitted_at }),
       object: hit.object,
       record_key: hit.record_key,
       record_url: hit.record_url,

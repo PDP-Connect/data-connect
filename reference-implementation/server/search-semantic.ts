@@ -125,6 +125,7 @@ import {
 } from "./postgres-storage.ts";
 import type { CompiledFilter } from "./record-filters.ts";
 import { compileRequestFilters, passesGrantRecordConstraints, passesRequestFilters } from "./record-filters.ts";
+import { authoredTime, readerFieldsOf } from "./search-authored-time.ts";
 import { mapSearchFanout } from "./search-fanout.ts";
 import { meaningPages, type PageTurns, searchStarted } from "./search-priority.ts";
 import { searchRecordUrl } from "./search-record-url.ts";
@@ -5319,7 +5320,10 @@ export async function runSemanticSearch({
     getAdvertisement: () => advertisement,
     getCurrentBackendIdentity: () => hashBackendIdentity(backend),
     hydrateResult: ({ hit }) =>
-      hydrateSemanticSearchResult({ hit: hit as SearchSemanticSnapshotResult & { topField: string } }),
+      hydrateSemanticSearchResult({
+        hit: hit as SearchSemanticSnapshotResult & { topField: string },
+        readerFields: actor.kind === "client" ? readerFieldsOf(actor.grant, hit.stream) : null,
+      }),
     listOwnerVisibleBindings: async () => {
       const connectorIds = await resolveOwnerVisibleConnectorIds();
       const bindings = await listReadableOwnerBindingsForConnectors({
@@ -5776,8 +5780,10 @@ function getSemanticSearchStore(): SemanticSearchStore {
  */
 async function hydrateSemanticSearchResult({
   hit,
+  readerFields,
 }: {
   hit: SearchSemanticSnapshotResult & { topField: string };
+  readerFields: readonly string[] | null;
 }): Promise<{ authoredAt: string | null; emittedAt: string | null; snippet: { field: string; text: string } | null }> {
   const recordRow = await getSemanticSearchStore().getRecordRow({
     connectorId: hit.connectorId,
@@ -5793,7 +5799,7 @@ async function hydrateSemanticSearchResult({
     try {
       const data =
         typeof recordRow.record_json === "string" ? JSON.parse(recordRow.record_json) : recordRow.record_json;
-      authoredAt = authoredTimestampFromRecordData(data);
+      authoredAt = authoredTime(data, readerFields);
       const value = data?.[hit.topField];
       if (typeof value === "string" && value.length > 0) {
         snippet = { field: hit.topField, text: pickVerbatimExcerpt(value) };
@@ -5803,33 +5809,6 @@ async function hydrateSemanticSearchResult({
     }
   }
   return { authoredAt, emittedAt, snippet };
-}
-
-function authoredTimestampFromRecordData(data: unknown): string | null {
-  if (!data || typeof data !== "object") {
-    return null;
-  }
-  const record = data as SemanticRecordData;
-  for (const key of [
-    "sent_at",
-    "sentAt",
-    "authored_at",
-    "authoredAt",
-    "created_at",
-    "createdAt",
-    "source_created_at",
-    "sourceCreatedAt",
-    "occurred_at",
-    "occurredAt",
-    "updated_at",
-    "updatedAt",
-  ]) {
-    const value = record[key];
-    if (typeof value === "string" && value.length > 0) {
-      return value;
-    }
-  }
-  return null;
 }
 
 /**

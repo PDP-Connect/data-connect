@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Sweep D row 40: the greyed "Delete the records and remove" button says, on the line under it,
- * what turns it on. The real component renders in jsdom; only the server action is replaced.
+ * The greyed "Remove and delete records" button is named, for a screen reader, by the field label that
+ * says what turns it on; no second line repeats it. The real component renders in jsdom; only the server action is replaced.
  */
 
 import assert from "node:assert/strict";
@@ -69,24 +69,24 @@ async function mounted(run: (container: HTMLElement) => Promise<void>, props: { 
 }
 
 function deleteButton(container: HTMLElement): HTMLButtonElement {
-  const found = [...container.querySelectorAll("button")].find((button) => button.textContent === "Delete the records and remove");
+  const found = [...container.querySelectorAll("button")].find((button) => button.textContent === "Remove and delete records");
   assert.ok(found, "expected the delete button");
   return found;
 }
 
-test("the greyed delete button says what turns it on, in one line under it", async () => {
+test("the greyed delete button is described by the confirm label, said once", async () => {
   await mounted(async (container) => {
     const button = deleteButton(container);
     assert.equal(button.disabled, true);
     const reasonId = button.getAttribute("aria-describedby");
     assert.ok(reasonId, "the button points at its reason");
     const reason = dom.window.document.getElementById(reasonId);
-    assert.equal(reason?.textContent, "Type Pocket Notes above to turn this on.");
-    assert.equal(reason?.children.length, 0, "one plain line");
+    assert.equal(reason?.textContent, "Type Pocket Notes to confirm.");
+    assert.doesNotMatch(container.textContent ?? "", /to turn this on/);
   });
 });
 
-test("the reason is gone once the name is typed, and the button is live", async () => {
+test("the description is gone once the name is typed, and the button is live", async () => {
   await mounted(async (container) => {
     const input = container.querySelector<HTMLInputElement>("#confirm-delete-input");
     assert.ok(input);

@@ -961,7 +961,7 @@ function QueryInput(props: QueryInputProps) {
           aria-autocomplete="list"
           aria-controls="rr-x-typeahead-listbox"
           aria-expanded={menuOpen && suggestions.length > 0}
-          aria-label="Search or filter"
+          aria-label="Search your records"
           className="rr-x-search"
           onBlur={() => setMenuOpen(false)}
           onChange={(e: ChangeEvent<HTMLInputElement>) => {
@@ -973,7 +973,7 @@ function QueryInput(props: QueryInputProps) {
           }}
           onFocus={() => setMenuOpen(true)}
           onKeyDown={onKeyDown}
-          placeholder="Search or filter…"
+          placeholder="Search your records"
           role="combobox"
           type="text"
           value={props.draft}
@@ -3564,12 +3564,8 @@ export function ExploreCanvas({
   const dataSourcesControl = phoneFilters ? (
     <IcDialogTrigger className="rr-x-toolbar-button" type="button">Data sources</IcDialogTrigger>
   ) : (
-    <button
-      aria-controls="explore-data-sources"
-      className="rr-x-toolbar-button"
-      onClick={() => document.getElementById("explore-data-sources")?.scrollIntoView({ block: "nearest" })}
-      type="button"
-    >
+    // Stands in until the browser has said how wide it is; the style sheet does not draw it where the list is showing.
+    <button aria-controls="explore-data-sources" className="rr-x-toolbar-button rr-x-sources-button" type="button">
       Data sources
     </button>
   );

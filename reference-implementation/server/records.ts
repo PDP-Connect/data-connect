@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { frozenSortField, usesRecordKeyOrder } from "./record-query-helpers.ts";
+import { frozenSortField, orderedByGrant, usesRecordKeyOrder } from "./record-query-helpers.ts";
 import { appendSqliteBrowsePredicate, browsePlacementRequested, browseTextRequested } from "./browse-content.ts";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
@@ -120,6 +120,7 @@ import {
   postgresRankFanInKeys,
   postgresReadFanInChangesWindow,
   postgresReadFanInRecordsPage,
+  postgresReadShowsChange,
 } from "./postgres-records.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import {
@@ -327,7 +328,7 @@ interface VersionAllocationRow {
 type DurableIngestOutcome =
   | { kind: "noop" }
   | { kind: "conflict" }
-  | { kind: "changed"; op: "delete" | "upsert"; previousJson: string | null; selfHeal: boolean; version: number };
+  | { kind: "changed"; op: "delete" | "upsert"; selfHeal: boolean; version: number };
 interface RecordIngestOutcome {
   accepted: boolean;
   changed: boolean;
@@ -612,6 +613,9 @@ interface FanInOptions {
   streamStore?: { listStreams: typeof listStreams };
   concurrency?: unknown;
   extraWarnings?: ReadWarning[];
+  // The connections whose stored sort values are of one field (stores/record-derived-repair-store.ts). An app's list
+  // of any other connection, also when this is absent, takes the order from the value in each record.
+  oneSortField?: ReadonlySet<string>;
   onInFlightChange?: unknown;
   resolveBindingsForStream?: (streamGrant: StreamGrant & { name: string }) => Promise<ReadBinding[]>;
 }
@@ -757,11 +761,7 @@ export interface ClientEventChange {
   connectionId: string;
   connectorId: string;
   connectorInstanceId: string;
-  /** The record after the change; null for a delete. */
-  data: RecordData | null;
   emittedAt: string;
-  /** The live record before the change; null when there was none. */
-  previousData: RecordData | null;
   recordKey: string;
   stream: string;
   version: number | null;
@@ -839,15 +839,6 @@ function parseStoredRecordData(recordJson: string): RecordData {
     throw new Error("[records] stored record_json must contain an object");
   }
   return parsed;
-}
-
-/** For the change notice after a committed write: unreadable stored JSON must not turn that write into an error. */
-function previousRecordData(recordJson: string | null): RecordData | null {
-  try {
-    return recordJson === null ? null : parseStoredRecordData(recordJson);
-  } catch {
-    return null;
-  }
 }
 
 function asSqliteBindValue(value: unknown): BindValue {
@@ -1952,15 +1943,7 @@ async function ingestPostgresDeviceRecordGroup(
   await __invokeClientEventEnqueueHook(
     outcomes.flatMap((outcome, index) =>
       isChangedRecordIngestOutcome(outcome)
-        ? [
-            postgresRecordChange(
-              connectorId,
-              connectorInstanceId,
-              records[index] as RecordEnvelope,
-              outcome.version,
-              stored[index]?.previousData
-            ),
-          ]
+        ? [postgresRecordChange(connectorId, connectorInstanceId, records[index] as RecordEnvelope, outcome.version)]
         : []
     )
   );
@@ -1971,16 +1954,13 @@ function postgresRecordChange(
   connectorId: string,
   connectorInstanceId: string,
   record: RecordEnvelope,
-  version: number | undefined,
-  previousData: Record<string, unknown> | null | undefined
+  version: number | undefined
 ): ClientEventChange {
   return {
     connectionId: connectorInstanceId,
     connectorId,
     connectorInstanceId,
-    data: record.op !== "delete" && isRecordData(record.data) ? record.data : null,
     emittedAt: record.emitted_at ?? nowIso(),
-    previousData: previousData ?? null,
     recordKey: encodeKey(record.key),
     stream: record.stream,
     version: version ?? null,
@@ -2472,9 +2452,7 @@ async function ingestPostgresRecord(
     if (!options.deferIndexes && typeof outcome.version === "number") {
       scheduleRecordIndexMaintenance(connectorInstanceId, stream, storageTarget, record, outcome.version, options);
     }
-    __invokeClientEventEnqueueHook([
-      postgresRecordChange(connectorId, connectorInstanceId, record, outcome.version, stored.previousData),
-    ]);
+    __invokeClientEventEnqueueHook([postgresRecordChange(connectorId, connectorInstanceId, record, outcome.version)]);
   }
   return outcome;
 }
@@ -2806,7 +2784,6 @@ async function ingestSqliteRecord(
     return finishDurableOutcome({
       kind: "changed",
       op,
-      previousJson: current && !current.deleted ? current.record_json : null,
       selfHeal,
       version: nextVersion,
     });
@@ -2849,9 +2826,7 @@ async function ingestSqliteRecord(
       connectionId: connectorInstanceId,
       connectorId,
       connectorInstanceId,
-      data: op !== "delete" && isRecordData(data) ? data : null,
       emittedAt: effectiveEmittedAt,
-      previousData: previousRecordData(outcome.previousJson),
       recordKey,
       stream,
       version: outcome.version,
@@ -5475,7 +5450,11 @@ function resolveChangedRecord(
   connectorInstanceId: string,
   stream: string,
   since: number,
-  { compiledFilters, effective, recordIdentity }: ValidatedQueryContext & { recordIdentity: RecordIdentity | null }
+  {
+    compiledFilters,
+    effective,
+    recordIdentity,
+  }: Pick<ValidatedQueryContext, "compiledFilters" | "effective"> & { recordIdentity: RecordIdentity | null }
 ): ResponseRecord | null {
   const previous = getSnapshotAtVersion(connectorInstanceId, stream, candidate.key, since);
   const current = getSnapshotAtVersion(connectorInstanceId, stream, candidate.key, candidate.version);
@@ -5540,6 +5519,33 @@ function resolveChangedRecord(
   };
   decorateRecordWithConnectionIdentity(changeRecord, recordIdentity);
   return changeRecord;
+}
+
+/**
+ * Whether an app with this grant would find the committed change in a changes read that starts just before it. The
+ * answer is that read's own decision, so a notice never tells an app of a change that its sync would not show.
+ */
+export async function clientLearnsOfChange(
+  grant: ReadGrant,
+  { connectorInstanceId, recordKey, stream, version }: Pick<ClientEventChange, "connectorInstanceId" | "recordKey" | "stream" | "version">
+): Promise<boolean> {
+  const streamGrant = grant.streams.find((entry) => entry.name === stream);
+  if (!(streamGrant && version)) {
+    return false;
+  }
+  const effective = buildEffectiveReadScope(streamGrant, {});
+  const candidate = { key: recordKey, retell: false, version };
+  if (isPostgresStorageBackend()) {
+    return await postgresReadShowsChange(connectorInstanceId, stream, candidate, effective);
+  }
+  return transaction(
+    () =>
+      resolveChangedRecord(candidate, connectorInstanceId, stream, version - 1, {
+        compiledFilters: [],
+        effective,
+        recordIdentity: null,
+      }) !== null
+  );
 }
 
 interface PagedRecordsArgs {
@@ -5753,7 +5759,7 @@ async function validateQueryRecordsRequest(
     expansions,
     limit,
     keyOrder,
-    mStream,
+    mStream: orderedByGrant(mStream, streamGrant),
     order,
     paginationCursor,
     recordIdentity,
@@ -5833,7 +5839,8 @@ export async function queryRecords(
   stream: string,
   grant: ReadGrant,
   requestParams: RequestParams = {},
-  manifest: ReadManifest | null = null
+  manifest: ReadManifest | null = null,
+  oneSortField?: ReadonlySet<string>
 ): Promise<ListResponse> {
   assertManifestReadAuthority(manifest?.streams ? { streams: manifest.streams } : null, stream, { actor: "internal" });
   if (isChangesRequest(requestParams)) {
@@ -5847,6 +5854,7 @@ export async function queryRecords(
         grant,
         requestParams,
         manifest?.streams ? { streams: manifest.streams } : null,
+        oneSortField,
       ])
     );
   }
@@ -7982,7 +7990,8 @@ const postgresFanInRecordsPage = postgresReadFanInRecordsPage as unknown as (
   grant: ReadGrant,
   params: RequestParams,
   manifest: ReadManifest | null,
-  after: unknown
+  after: unknown,
+  oneSortField?: ReadonlySet<string>
 ) => Promise<FanInLocalRecordsPage>;
 const postgresFanInChangesWindow = postgresReadFanInChangesWindow as unknown as (
   target: RecordStorageTarget,
@@ -8015,7 +8024,8 @@ const POSTGRES_FAN_IN_ENGINE: FanInEngine = {
       read.grant,
       { ...read.params, limit: read.limit },
       read.manifest,
-      after
+      after,
+      read.opts.oneSortField
     ),
 };
 
@@ -8769,7 +8779,8 @@ export async function queryRecordsAcrossBindings(
       stream,
       grant,
       requestParams,
-      manifest
+      manifest,
+      opts.oneSortField
     );
     applyExtraWarningsToSingleResponse(single, extraWarnings);
     return single;
@@ -8777,15 +8788,9 @@ export async function queryRecordsAcrossBindings(
 
   const rawCursor = nonEmptyStringParam(requestParams.cursor);
   const changesSince = nonEmptyStringParam(requestParams.changes_since);
-  const manifestStream = manifest?.streams?.find((entry) => entry.name === stream) ?? null;
-  const order = resolveListOrder(
-    requestParams.order,
-    validateCanonicalSort(
-      requestParams.sort,
-      manifestStream,
-      grant.streams.find((entry) => entry.name === stream) ?? null
-    )
-  );
+  const streamGrant = grant.streams.find((entry) => entry.name === stream) ?? null;
+  const manifestStream = orderedByGrant(manifest?.streams?.find((entry) => entry.name === stream) ?? null, streamGrant);
+  const order = resolveListOrder(requestParams.order, validateCanonicalSort(requestParams.sort, manifestStream, streamGrant));
   const scope = fanInTokenScope(ordered, grant, stream, opts);
   const pub: FanInPublicRead = {
     extraWarnings,
@@ -8801,7 +8806,7 @@ export async function queryRecordsAcrossBindings(
       grant,
       // One global limit: it bounds the combined page and each buffer.
       limit: clampRecordsPageLimit(requestParams.limit).limit,
-      keyOrder: usesRecordKeyOrder(manifestStream, grant.streams.find((entry) => entry.name === stream)),
+      keyOrder: usesRecordKeyOrder(manifestStream, streamGrant),
       manifest,
       manifestStream,
       opts,
