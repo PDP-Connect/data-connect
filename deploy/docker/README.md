@@ -25,10 +25,13 @@ identity contract described below.
 
 - A 64-bit Linux server, x86-64 or ARM, with Docker Engine. Production also needs the
   Docker Compose plugin (`docker compose version` shows it), `curl` and OpenSSL.
-- Memory: the production database settings are made for a server with 4 GB. On a smaller
-  one, use the quickstart.
-- Disk: about 4 GB for the images, and room for your data and for a backup of it.
-  DataConnect warns under Settings > Troubleshooting when less than 5 GB is free.
+- Memory: 4 GB. With little data the server uses less than 1 GB, but data sources that sign
+  in through a browser and a long history need more. The production database settings are
+  made for a server with 4 GB.
+- Disk: about 4 GB for the images, up to 3 GB more for the newer image during an update, and
+  room for your data and for a backup of it. The production database can use about 8 GB
+  more for a while when it writes a lot. DataConnect warns under Settings >
+  Troubleshooting when less than 5 GB is free.
 - Outgoing internet access: to `ghcr.io` for DataConnect and the support for each service,
   to Docker Hub for PostgreSQL, to `huggingface.co` for the model that searches by meaning,
   and to the services you connect.
@@ -175,15 +178,14 @@ plus Postgres with pgvector. No repository clone required:
 Download the Compose file, example configuration, and secret helper into an empty directory. The commands need `curl`, OpenSSL and Docker Compose.
 
 ```sh
-mkdir pdpp && cd pdpp
-for file in docker-compose.yml .env.example generate-secrets.sh; do
-  curl -fsSLO "https://raw.githubusercontent.com/PDP-Connect/data-connect/main/deploy/docker/$file"
-done
-umask 077
-cp .env.example .env
-bash generate-secrets.sh --write .env
-docker compose --env-file .env pull
-docker compose --env-file .env up -d
+FROM=https://raw.githubusercontent.com/PDP-Connect/data-connect/main/deploy/docker
+mkdir pdpp && cd pdpp &&
+  curl -fsSL --fail-early --remote-name-all \
+    "$FROM/docker-compose.yml" "$FROM/.env.example" "$FROM/generate-secrets.sh" &&
+  (umask 077 && cp .env.example .env) &&
+  bash generate-secrets.sh --write .env &&
+  docker compose pull &&
+  docker compose up -d
 ```
 
 The helper fills the credential encryption key and Postgres password without printing their values. It preserves any value already set. Both values are used by `docker-compose.yml`; the credential encryption key is required for Core to boot. The Postgres password otherwise defaults to `pdpp`, so generate it before starting a production node. Keep `.env` with your backups and out of version control.

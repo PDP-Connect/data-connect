@@ -72,7 +72,7 @@ first: they say if there is something to do before you update.
    BACKUP=pdpp-backup-$(date +%Y%m%d-%H%M%S).tgz
    docker stop pdpp &&
      (umask 077 && docker run --rm --entrypoint tar --volumes-from pdpp:ro \
-       ghcr.io/pdp-connect/data-connect/core:latest -czf - -C /var/lib/pdpp . > "$BACKUP") &&
+       "$(docker inspect pdpp --format '{{.Image}}')" -czf - -C /var/lib/pdpp . > "$BACKUP") &&
      echo "Backup saved: $BACKUP"
    ```
 
@@ -103,8 +103,7 @@ docker run --rm -i --user 0 --entrypoint tar -v "$VOLUME":/var/lib/pdpp \
   docker run --rm -v "$VOLUME":/var/lib/pdpp "$IMAGE" \
     node --import tsx reference-implementation/scripts/mark-storage-restored.ts \
     --db /var/lib/pdpp/pdpp.sqlite &&
-  docker rm -f pdpp &&
-  echo "Restored into the volume $VOLUME"
+  { docker rm -f pdpp; echo "Restored into the volume $VOLUME"; }
 ```
 
 The second command makes your computers send again what the backup does not hold. Don't
