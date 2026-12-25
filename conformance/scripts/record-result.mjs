@@ -72,12 +72,13 @@ const heldReason = new Map(
 // A test ID can name its registry ("legacy:") and a result can name its rule ("@4.2-3"); the case is what they share.
 const caseOf = (id) => id.replace(/^(legacy|family):/u, "").replace(/@[^@/]*$/u, "");
 const declared = new Set(declarations.flatMap(({ testIds }) => testIds.map(caseOf)));
-const open = new Map();
-for (const { caseId, outcome, reason, requirement } of [...report.required, ...report.should, ...report.may]) {
-  if (!["not-run", "inconclusive"].includes(outcome) || closed.has(requirement.id) || open.has(requirement.id)) continue;
-  const why = heldReason.get(requirement.id) ?? (declared.has(caseOf(caseId)) ? "DataConnect does not offer this feature (see below)." : reason.text);
-  open.set(requirement.id, `| ${requirement.id} | ${requirement.coreLine} | ${cell(why)} |`);
-}
+const open = report.records
+  .filter(({ record, state, verdict }) => state === "selected" && ["not-run", "inconclusive", "error"].includes(verdict) && !closed.has(record.id))
+  .map(({ caseIds, reasons, record }) => {
+    const notOffered = caseIds.length > 0 && caseIds.every((id) => declared.has(caseOf(id)));
+    const why = heldReason.get(record.id) ?? (notOffered ? "DataConnect does not offer this feature (see above)." : reasons.map(({ text }) => text).join(" "));
+    return `| ${record.id} | ${record.coreLine} | ${cell(why)} |`;
+  });
 // The suite's full text is too long for GitHub to show. Its summary opens this page; assessment.json holds every result.
 const [summary] = renderAssessmentMarkdown(screened, { public: true }).split("\n## What keeps the rest unmeasured\n");
 const markdown = [
@@ -92,9 +93,9 @@ const markdown = [
   "## Not offered",
   "DataConnect does not have these optional features, so the tests for them do not apply. The same signer declares this. The counts above still list these rules as not run.",
   declarations.map(({ feature, testIds }) => `- ${feature} (${plural(testIds.length)})`).join("\n"),
-  "## Open: neither measured nor attested",
-  "These rules have no answer. That is not a pass and not a found failure: the test setup cannot show them yet, or the statement did not hold in every case.",
-  ["| Rule | Core line | Why |", "| --- | ---: | --- |", ...[...open.values()].sort()].join("\n"),
+  `## Open: ${open.length} rules neither measured nor attested`,
+  "These rules have no answer. That is not a pass and not a found failure: the test setup cannot show them yet, the statement did not hold in every case, or DataConnect does not offer the feature.",
+  ["| Rule | Core line | Why |", "| --- | ---: | --- |", ...open.sort()].join("\n"),
 ].join("\n\n");
 mkdirSync(join(conformance, "reports"), { recursive: true });
 writeFileSync(join(conformance, "reports", "assessment.json"), `${JSON.stringify(report)}\n`);

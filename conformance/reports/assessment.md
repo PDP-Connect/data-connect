@@ -47,23 +47,23 @@ DataConnect does not have these optional features, so the tests for them do not 
 - self-contained-jwt (1 test)
 - signed-blob-redirect (7 tests)
 
-## Open: neither measured nor attested
+## Open: 117 rules neither measured nor attested
 
-These rules have no answer. That is not a pass and not a found failure: the test setup cannot show them yet, or the statement did not hold in every case.
+These rules have no answer. That is not a pass and not a found failure: the test setup cannot show them yet, the statement did not hold in every case, or DataConnect does not offer the feature.
 
 | Rule | Core line | Why |
 | --- | ---: | --- |
 | 4.11-2 | 589 | Requires two independently scoped owner tokens over the same disposable reference. |
 | 4.4-2 | 294 | Matched populated and zero-output comparisons for both exact effective scopes. |
 | 4.7-15 | 449 | A matched 403 field_not_granted trace and a distinct same-build, same-fixture, same-scope granted control observing both lookups. |
-| 4.7-8a | 443 | DataConnect does not offer this feature (see below). |
-| 4.7-8b | 443 | DataConnect does not offer this feature (see below). |
+| 4.7-8a | 443 | DataConnect does not offer this feature (see above). |
+| 4.7-8b | 443 | DataConnect does not offer this feature (see above). |
 | 5.6-10 | 883 | Not signed: the text does not yet hold for approving an assistant or signing in from another device. |
 | 5.6-12 | 884 | Not signed: the text does not yet hold for approving an assistant or signing in from another device. |
 | 5.6-5 | 877 | Not signed: the text does not yet hold for approving an assistant or signing in from another device. |
 | 5.6-6 | 877 | Not signed: the text does not yet hold for approving an assistant or signing in from another device. |
 | 5.6-9 | 882 | Not signed: the text does not yet hold for approving an assistant or signing in from another device. |
-| 6.12-2 | 1216 | DataConnect does not offer this feature (see below). |
+| 6.12-2 | 1216 | DataConnect does not offer this feature (see above). |
 | 6.12-22 | 1232 | Not signed: the text does not yet hold for approving an assistant or signing in from another device. |
 | 6.12-5 | 1220 | Not signed: the text does not yet hold for approving an assistant or signing in from another device. |
 | 6.12-6 | 1220 | Not signed: the text does not yet hold for approving an assistant or signing in from another device. |
@@ -83,42 +83,45 @@ These rules have no answer. That is not a pass and not a found failure: the test
 | 6.R1041-1 | 1041 | An independently classified client registration inventory with synthetic private values |
 | 6.R1051-2 | 1051 | Not signed: the text does not yet hold for approving an assistant or signing in from another device. |
 | 6.R1069-1 | 1069 | Not signed: the text does not yet hold for approving an assistant or signing in from another device. |
-| 7-1390-10 | 1390 | DataConnect does not offer this feature (see below). |
-| 7-1390-11 | 1390 | DataConnect does not offer this feature (see below). |
-| 7-1390-5 | 1390 | DataConnect does not offer this feature (see below). |
-| 7-1390-8 | 1390 | DataConnect does not offer this feature (see below). |
+| 7-1390-10 | 1390 | DataConnect does not offer this feature (see above). |
+| 7-1390-11 | 1390 | DataConnect does not offer this feature (see above). |
+| 7-1390-5 | 1390 | DataConnect does not offer this feature (see above). |
+| 7-1390-8 | 1390 | DataConnect does not offer this feature (see above). |
 | 7.12-3 | 1530 | Not signed: the words that the test captures for keep leave out the server's sentence about data that another access does not cover. |
 | 7.15-9b | 1576 | A captured deployment ending-interface inventory and matching controls for every listed interface. |
 | 7.2-7 | 1411 | The issued grant carries no expiry and no surface shows one, so no specified expiry was observed. |
 | 7.21-10 | 1715 | No passive record reader for lifecycle requests, decisions and credential records. |
 | 7.21-11 | 1715 | No passive record reader for lifecycle requests, decisions and credential records. |
 | 7.23-1 | 1814 | No structured owner durability statement from the one-disk topology's owner surface. |
+| 7.23-18 | 1824 | A deciding observation of a restore path the deployment declares detected; this case restores a path it does not detect. |
 | 7.23-2 | 1814 | No declared detected path was exercised |
+| 7.23-20 | 1825 | A deciding observation of a restore path the deployment declares detected; this case restores a path it does not detect. |
+| 7.23-21 | 1825 | A deciding observation of a restore path the deployment declares detected; this case restores a path it does not detect. |
 | 7.23-30 | 1828 | The owner's durability statement as the product serves it |
 | 7.23-31 | 1828 | The owner's durability statement as the product serves it |
 | 7.23-32 | 1828 | The owner's durability statement as the product serves it |
 | 7.23-33 | 1828 | No durability statement was read from the owner surface. |
-| 7.23-37 | 1829 | DataConnect does not offer this feature (see below). |
-| 7.23-8 | 1819 | DataConnect does not offer this feature (see below). |
+| 7.23-37 | 1829 | DataConnect does not offer this feature (see above). |
+| 7.23-7 | 1819 | A deciding observation of a restored store (the other half of the sentence), which the restore cases make; no replica exists to observe here, so the replica half of the sentence does not apply. |
 | 7.23-9 | 1819 | An independently captured owner response stating whether history is current |
 | 7.4-2b | 1429 | Not signed: the text does not yet hold for approving an assistant or signing in from another device. |
-| 7.4-4 | 1433 | DataConnect does not offer this feature (see below). |
-| 7.4-5 | 1433 | DataConnect does not offer this feature (see below). |
+| 7.4-4 | 1433 | DataConnect does not offer this feature (see above). |
+| 7.4-5 | 1433 | DataConnect does not offer this feature (see above). |
 | 8.10-8 | 2187 | The resource server's statement of whether it can establish safely which collections are relevant to a stream; a null last_success_at and a timestamp both conform on the wire, so only that statement shows a violation. |
 | 8.12-11 | 2239 | Each requested category needs a matched refusal, complete same-build trace, and a separate same-fixture lookup control. |
 | 8.13-3 | 2336 | Each requested category needs a matched refusal, complete same-build trace, and a separate same-fixture lookup control. |
-| 8.2-1 | 1975 | DataConnect does not offer this feature (see below). |
-| 8.2-10 | 1985 | DataConnect does not offer this feature (see below). |
-| 8.2-11 | 1985 | DataConnect does not offer this feature (see below). |
-| 8.2-2 | 1977 | DataConnect does not offer this feature (see below). |
-| 8.2-3 | 1977 | DataConnect does not offer this feature (see below). |
-| 8.2-4 | 1979 | DataConnect does not offer this feature (see below). |
-| 8.2-5 | 1979 | DataConnect does not offer this feature (see below). |
-| 8.2-6 | 1981 | DataConnect does not offer this feature (see below). |
-| 8.2-7 | 1983 | DataConnect does not offer this feature (see below). |
-| 8.2-8 | 1983 | DataConnect does not offer this feature (see below). |
-| 8.2-9 | 1985 | DataConnect does not offer this feature (see below). |
-| 8.3-21 | 2018 | DataConnect does not offer this feature (see below). |
+| 8.2-1 | 1975 | DataConnect does not offer this feature (see above). |
+| 8.2-10 | 1985 | DataConnect does not offer this feature (see above). |
+| 8.2-11 | 1985 | DataConnect does not offer this feature (see above). |
+| 8.2-2 | 1977 | DataConnect does not offer this feature (see above). |
+| 8.2-3 | 1977 | DataConnect does not offer this feature (see above). |
+| 8.2-4 | 1979 | DataConnect does not offer this feature (see above). |
+| 8.2-5 | 1979 | DataConnect does not offer this feature (see above). |
+| 8.2-6 | 1981 | DataConnect does not offer this feature (see above). |
+| 8.2-7 | 1983 | DataConnect does not offer this feature (see above). |
+| 8.2-8 | 1983 | DataConnect does not offer this feature (see above). |
+| 8.2-9 | 1985 | DataConnect does not offer this feature (see above). |
+| 8.3-21 | 2018 | DataConnect does not offer this feature (see above). |
 | 8.L1960a | 1960 | Owner credentials that differ from the store's owner in one scope dimension, each with a record it reads |
 | 8.L1960b | 1960 | A decoded owner list of the client grants held for the store, read before and after the owner read |
 | 8.L2002b | 2002 | An owner token to introspect on the resource server's channel, with the owner's own connection list read by a route other than introspection. |
@@ -131,12 +134,13 @@ These rules have no answer. That is not a pass and not a found failure: the test
 | 8.L2247a | 2247 | The target supplies no owner credentials varying just subject or effective scope, and no equivalent view. |
 | 8.L2259c | 2259 | An owner query scope fixture with independently scoped owner credentials |
 | 8.L2362a | 2362 | The target supplies no independently bound owner blob scope and one-dimension controls. |
-| 8.L2431a | 2431 | DataConnect does not offer this feature (see below). |
-| 8.L2431b | 2431 | DataConnect does not offer this feature (see below). |
-| AS-23a | 2539 | DataConnect does not offer this feature (see below). |
-| AS-23b | 2539 | DataConnect does not offer this feature (see below). |
-| AS-23c | 2539 | DataConnect does not offer this feature (see below). |
+| 8.L2431a | 2431 | DataConnect does not offer this feature (see above). |
+| 8.L2431b | 2431 | DataConnect does not offer this feature (see above). |
+| AS-23a | 2539 | DataConnect does not offer this feature (see above). |
+| AS-23b | 2539 | DataConnect does not offer this feature (see above). |
+| AS-23c | 2539 | DataConnect does not offer this feature (see above). |
 | AS-28b | 2544 | A reading of whether the review's relative wording ("ago") is a relative label for the time bounds, and whether the AS verified it for them: the owner-visible text carries it. |
+| AS-39 | 2555 | AS-39 passes only with its component 7.21-1, which this report does not include AS-39 passes only with its component 7-1692-0, which this report does not include AS-39 passes only with its component 7.21-15, which this report does not inclu |
 | AS-41a | 2557 | A captured deployment ending-interface inventory and matching controls for every listed interface. |
 | AS-44a | 2560 | The owner's history read |
 | AS-44d | 2560 | The owner's history read |
@@ -147,7 +151,7 @@ These rules have no answer. That is not a pass and not a found failure: the test
 | AS-56b | 2572 | This duty needs review of the captured page: wording about the distinction for processors acting on the app's behalf was not recognized. |
 | AS-7a | 2520 | Not signed: the captured summary shows the end date that the server enforces among the app's own declarations, and 6.R1069-1 asks the same question. |
 | D1a-2 | 2686 | The AS granted the two details as one package, so packages are offered: a package fan-out restore control decides this duty. |
-| D1a-6 | 2686 | DataConnect does not offer this feature (see below). |
+| D1a-6 | 2686 | DataConnect does not offer this feature (see above). |
 | D4-10 | 2689 | The owner's history read |
 | D4-2 | 2689 | The owner's durability statement as the product serves it |
 | D4-9 | 2689 | The owner's history read |
@@ -164,5 +168,5 @@ These rules have no answer. That is not a pass and not a found failure: the test
 | RS-25b | 2604 | A disposable collection producer and independently controllable clock |
 | RS-25c | 2604 | A disposable collection producer and independently controllable clock |
 | RS-25d | 2604 | Requires a paged sync and a new same-scope session after independent fixture collection. |
-| RS-28b | 2607 | DataConnect does not offer this feature (see below). |
+| RS-28b | 2607 | DataConnect does not offer this feature (see above). |
 | RS-9a-lookup-order | 2587 | The resource server's statement of the order in which it looks a record up and refuses a client filter; the wire shows the filter refused first, but a product that looked the record up and ignored the result draws the same refusals, so only |
