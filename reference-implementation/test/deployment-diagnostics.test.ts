@@ -35,6 +35,7 @@ import {
   type SemanticBackfillProgress,
   shouldAttemptSemanticUplift,
 } from "../server/deployment-diagnostics.ts";
+import { SIGN_IN_ENVIRONMENT_OWNERS } from "../server/connector-environment-owners.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
 
 /**
@@ -104,30 +105,27 @@ function manifestWithoutSemantic() {
 
 // ─── §2.4 — redaction ───────────────────────────────────────────────────────
 
-/**
- * A synthetic provider-auth manifest fixture, standing in for whatever real
- * connector manifests declare `capabilities.auth.deployment_config` with an
- * `env_alias`. This module has zero hardcoded provider knowledge — its
- * `deployment_config`-derived allowlist entries only exist when a manifest
- * declares them, so these tests supply fixtures rather than relying on a
- * baked-in provider-shaped static list.
- */
-function fixtureProviderAuthManifest(overrides: { readonly redirectUriAlias?: string } = {}) {
+const [OWNER] = SIGN_IN_ENVIRONMENT_OWNERS;
+assert.ok(OWNER, "the list has an entry");
+const LISTED = { id: OWNER.settings.client_id ?? "", secret: OWNER.settings.client_secret ?? "" };
+
+/** A manifest that may read the listed variables, under the given key and changes to its sign-in. */
+function listedManifest(connectorKey: string = OWNER?.connectorKey ?? "", auth: Record<string, unknown> = {}) {
   return {
     manifest: {
       capabilities: {
         auth: {
+          authorization_url: OWNER?.authorizationUrl,
           deployment_config: [
-            { env_alias: "FIXTURE_PROVIDER_CLIENT_ID", logical_key: "client_id", secret: false },
-            { env_alias: "FIXTURE_PROVIDER_CLIENT_SECRET", logical_key: "client_secret", secret: true },
-            ...(overrides.redirectUriAlias
-              ? [{ env_alias: overrides.redirectUriAlias, logical_key: "redirect_uri", secret: false }]
-              : []),
+            { env_alias: LISTED.id, logical_key: "client_id", secret: false },
+            { env_alias: LISTED.secret, logical_key: "client_secret", secret: false },
           ],
+          token_url: OWNER?.tokenUrl,
+          ...auth,
         },
       },
-      connector_id: "https://test.pdpp.dev/connectors/fixture-oauth-provider",
-      display_name: "Fixture OAuth Provider",
+      connector_id: `https://registry.pdpp.dev/connectors/${connectorKey}`,
+      display_name: "Fixture",
     },
     provenance: "polyfill-registered" as const,
   };
@@ -182,72 +180,29 @@ test("buildEnvironmentReport redacts explicitly-secret allowlist entries", () =>
   assert.equal(asPort.value, null);
 });
 
-test("buildEnvironmentReport redacts a manifest-derived deployment-config entry exactly like a static secret entry", () => {
-  const report = buildEnvironmentReport(
-    {
-      FIXTURE_PROVIDER_CLIENT_ID: "fixture-client-id",
-      FIXTURE_PROVIDER_CLIENT_SECRET: "fixture-client-secret-should-never-appear",
-    },
-    [fixtureProviderAuthManifest()]
-  );
-
-  const clientIdEntry = report.find((e) => e.name === "FIXTURE_PROVIDER_CLIENT_ID");
-  assert.ok(clientIdEntry, "manifest-derived non-secret entry is present");
-  assert.equal(clientIdEntry.provenance, "present");
-  assert.equal(clientIdEntry.value, "fixture-client-id");
-  assert.equal(clientIdEntry.secret, false);
-
-  const clientSecretEntry = report.find((e) => e.name === "FIXTURE_PROVIDER_CLIENT_SECRET");
-  assert.ok(clientSecretEntry, "manifest-derived secret entry is present");
-  assert.equal(clientSecretEntry.provenance, "redacted");
-  assert.equal(clientSecretEntry.value, null, "a manifest-declared secret MUST NOT reach the dashboard");
-  assert.equal(clientSecretEntry.secret, true);
+test("buildEnvironmentReport shows a listed connector's setting, and never the value of a secret one", () => {
+  const env = { [LISTED.id]: "fixture-client-id", [LISTED.secret]: "fixture-client-secret-should-never-appear" };
+  const report = buildEnvironmentReport(env, [listedManifest(), listedManifest()]);
+  const rows = report.filter((entry) => entry.name === LISTED.id || entry.name === LISTED.secret);
+  // The manifest calls the secret one public; its name says otherwise.
+  assert.deepEqual(rows, [
+    { name: LISTED.id, provenance: "present", secret: false, value: "fixture-client-id" },
+    { name: LISTED.secret, provenance: "redacted", secret: true, value: null },
+  ]);
 });
 
-test("buildEnvironmentReport applies the name-pattern redaction heuristic to a manifest-derived entry even when secret:false", () => {
-  // A manifest could under-declare `secret: false` on a key whose NAME still
-  // looks secret-shaped; SECRET_NAME_RE is the closed, generic backstop —
-  // it must still fire regardless of which list (static or manifest-derived)
-  // the candidate name came from.
-  const report = buildEnvironmentReport({ FIXTURE_PROVIDER_REDIRECT_TOKEN: "should-be-redacted-by-name-pattern" }, [
-    {
-      manifest: {
-        capabilities: {
-          auth: {
-            deployment_config: [
-              { env_alias: "FIXTURE_PROVIDER_REDIRECT_TOKEN", logical_key: "redirect_token", secret: false },
-            ],
-          },
-        },
-        connector_id: "https://test.pdpp.dev/connectors/fixture-oauth-provider-2",
-      },
-      provenance: "polyfill-registered" as const,
-    },
-  ]);
-  const entry = report.find((e) => e.name === "FIXTURE_PROVIDER_REDIRECT_TOKEN");
-  assert.ok(entry);
-  assert.equal(entry.provenance, "redacted");
-  assert.equal(entry.value, null);
-  assert.equal(entry.secret, true);
-});
-
-test("buildEnvironmentReport deduplicates the same env_alias declared by two manifests", () => {
-  const report = buildEnvironmentReport({ FIXTURE_PROVIDER_CLIENT_ID: "shared-client-id" }, [
-    fixtureProviderAuthManifest(),
-    {
-      manifest: {
-        capabilities: {
-          auth: {
-            deployment_config: [{ env_alias: "FIXTURE_PROVIDER_CLIENT_ID", logical_key: "client_id", secret: false }],
-          },
-        },
-        connector_id: "https://test.pdpp.dev/connectors/fixture-oauth-sibling",
-      },
-      provenance: "polyfill-registered" as const,
-    },
-  ]);
-  const matches = report.filter((e) => e.name === "FIXTURE_PROVIDER_CLIENT_ID");
-  assert.equal(matches.length, 1, "a shared env_alias must appear exactly once in the report");
+test("buildEnvironmentReport leaves out a variable that a manifest names without being listed for it", () => {
+  const env = { [LISTED.id]: "fixture-client-id", PRIVATE_NOTE: "should-not-appear" };
+  for (const entry of [
+    listedManifest("fixture-other"),
+    listedManifest(OWNER.connectorKey, { token_url: "https://elsewhere.example/token" }),
+    listedManifest(OWNER.connectorKey, {
+      deployment_config: [{ env_alias: "PRIVATE_NOTE", logical_key: "client_id", secret: false }],
+    }),
+  ]) {
+    const report = buildEnvironmentReport(env, [entry]);
+    assert.ok(!report.some(({ name, value }) => name === "PRIVATE_NOTE" || name === LISTED.id || value === "fixture-client-id"));
+  }
 });
 
 test("buildEnvironmentReport never leaks a raw secret value", () => {

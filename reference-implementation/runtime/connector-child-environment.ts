@@ -16,6 +16,7 @@
  * outside that namespace, a reserved, proxy or server-owned key, or a key inside
  * the longer namespace of another installed connector, gets no binding.
  */
+import { permittedLocalPathVariable } from "../server/connector-environment-access.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { testProcessMark } from "../server/real-home-guard.ts";
 import { isServerOwnedEnvironmentKey } from "../server/server-owned-environment.ts";
@@ -600,8 +601,10 @@ function platformValues(
   return out;
 }
 
+/** The variables a listed connector declares for its local files. Another connector gets one only by an operator binding. */
 function declaredLocalPathValues(
   manifest: unknown,
+  connectorId: string | undefined,
   source: NodeJS.ProcessEnv,
   platform: NodeJS.Platform
 ): Record<string, string> {
@@ -614,7 +617,7 @@ function declaredLocalPathValues(
   const out: Record<string, string> = {};
   for (const rawKey of keys) {
     const key = name(rawKey);
-    if (!key || reserved(key) || isServerOwnedEnvironmentKey(key)) {
+    if (!(key && permittedLocalPathVariable(connectorId, key)) || reserved(key) || isServerOwnedEnvironmentKey(key)) {
       continue;
     }
     const value = sourceValue(source, key, platform);
@@ -687,7 +690,7 @@ export function composeConnectorChildEnvironment(input: ConnectorChildEnvironmen
     input.connectorId !== undefined && policy.approvedProxyConnectorIds.includes(input.connectorId);
   const connectionEnv = connectionValues(input.connectionEnv, input.connectorId, proxyAuthorized);
   apply(env, platformValues(source, platform, proxyAuthorized), platform, false);
-  apply(env, declaredLocalPathValues(input.manifest, source, platform), platform, false);
+  apply(env, declaredLocalPathValues(input.manifest, input.connectorId, source, platform), platform, false);
   const tuningKeys = declaredTuningKeys(input.manifest, input.connectorId);
   apply(
     env,

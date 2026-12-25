@@ -4779,6 +4779,7 @@ test("scheduler default readiness checker applies local-source checks declared b
           capabilities: {
             refresh_policy: { background_safe: true },
           },
+          connector_key: "codex",
           runtime_requirements: {
             bindings: { filesystem: { required: true }, network: { required: true } },
             local_paths: {

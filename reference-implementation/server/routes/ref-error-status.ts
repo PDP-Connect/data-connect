@@ -216,6 +216,10 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   provider_auth_accounts_incomplete: 500,
   // A provider sign-in whose release or app settings changed before the provider returned (ref-provider-auth.ts).
   provider_auth_release_changed: 409,
+  // A connector asks for app settings that belong to a different sign-in (connector-environment-access.ts).
+  provider_auth_settings_foreign: 409,
+  // Connectors that share app settings sign in at different addresses, so a save could reach the wrong one.
+  provider_app_config_address_conflict: 409,
   // A provider sign-in needs the connector's release (index.ts `resolveProviderSignInRelease`).
   provider_auth_release_required: 409,
   // A provider sign-in could not read its release or app settings when the provider returned (ref-provider-auth.ts).

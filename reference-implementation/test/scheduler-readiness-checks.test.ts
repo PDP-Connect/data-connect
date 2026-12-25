@@ -15,8 +15,8 @@
  *   - browser opt-in env (PDPP_ALLOW_UNMANAGED_BROWSER_SCHEDULES=1) -> ready
  *   - managed in-image browser (PDPP_RUNTIME_BROWSER=1 + DISPLAY set) -> ready
  *   - manifest-declared local_paths with a missing required path -> not ready
- *     (proven both with real codex/claude-code shapes and a synthetic
- *     made-up connector id + env var, so the check is generic-by-declaration)
+ *     (with the listed variables of codex/claude-code, and for another
+ *     connector at the declared default path, never at a variable it names)
  *   - filesystem binding not required, or no local_paths declared -> local-source check is skipped
  *
  * The tool-detect branches use portable `exit N` shell commands; every test
@@ -39,7 +39,7 @@ const TOP_LEVEL_REGEX_4 = /projects directory=.*projects-xyz/;
 const TOP_LEVEL_REGEX_5 = /slackdump is not available/;
 const TOP_LEVEL_REGEX_6 = /sessions-xyz/;
 const TOP_LEVEL_REGEX_7 = /required local source path\(s\) are missing or unreadable/;
-const TOP_LEVEL_REGEX_8 = /data directory=\/nonexistent\/pdpp-test\/acme-data-xyz/;
+const TOP_LEVEL_REGEX_8 = /data directory=.*\.acme-widget\/data/;
 
 const BROWSER_ENV_KEYS = [
   "PDPP_BROWSER_SURFACE_HOST_ENDPOINT",
@@ -93,7 +93,7 @@ function schedule(connectorId: string, runtimeRequirements: Record<string, unkno
     connectorId,
     connectorPath: `/tmp/${connectorId}`,
     intervalMs: 60_000,
-    manifest: { runtime_requirements: runtimeRequirements },
+    manifest: { connector_key: connectorId, runtime_requirements: runtimeRequirements },
     ownerSubjectId: "owner-readiness",
     ownerToken: `owner-token-${connectorId}`,
   };
@@ -385,11 +385,9 @@ test("defaultReadinessChecker returns ready when the manifest declares no local_
     assert.deepEqual(result, { ready: true });
   }));
 
-test("defaultReadinessChecker enforces a synthetic non-first-party connector's declared local_paths identically to codex/claude-code", () =>
+test("defaultReadinessChecker checks another connector's declared local_paths, and never reads the variable it names", () =>
   withEnv({ ACME_CONNECTOR_DATA_DIR: "/nonexistent/pdpp-test/acme-data-xyz" }, async () => {
-    // A made-up connector id with its own made-up env var name — proves the
-    // checker is driven purely by the manifest, not by a hardcoded id/env-var
-    // allowlist that happens to include codex/claude-code.
+    // The paths come from the manifest alone; the server's environment only from connector-environment-owners.ts.
     const result = await defaultReadinessChecker(
       schedule("acme-widget-connector", {
         bindings: { filesystem: { required: true } },
@@ -408,4 +406,6 @@ test("defaultReadinessChecker enforces a synthetic non-first-party connector's d
     );
     assert.equal(result.ready, false);
     assertReasonMatches(result.reason, TOP_LEVEL_REGEX_8);
+    assert.doesNotMatch(result.reason ?? "", /acme-data-xyz/);
+    assert.match(result.reason ?? "", /does not read ACME_CONNECTOR_DATA_DIR for this connector; keep the files at the path above/);
   }));

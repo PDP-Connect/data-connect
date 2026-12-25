@@ -18,6 +18,7 @@ import test, { after, before } from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { createRemoteAccessConfigStore, remoteAccessConfigPath } from "../server/remote-access-store.ts";
 import { createInProcessPendingAuthStore } from "../server/routes/ref-provider-auth.ts";
+import { saveAppSettings } from "./helpers/saved-app-settings.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
 import { openPersonalDb, readSchema } from "./helpers/people/personal-data.ts";
@@ -30,7 +31,12 @@ export const PROVIDER_CALLBACK_PROOF =
 const MANIFEST = withFixtureSourceDeclaration(
   {
     capabilities: {
-      auth: { deployment_config: ["TEST_PROVIDER_CLIENT_ID", "TEST_PROVIDER_CLIENT_SECRET"], kind: "oauth" },
+      auth: {
+        authorization_url: "https://provider.example/oauth/authorize",
+        deployment_config: ["TEST_PROVIDER_CLIENT_ID", "TEST_PROVIDER_CLIENT_SECRET"],
+        kind: "oauth",
+        token_url: "https://provider.example/oauth/token",
+      },
       proven: { provider_auth_lifecycle: true },
       refresh_policy: {
         background_safe: true,
@@ -86,8 +92,7 @@ const exchanger = {
   },
 };
 
-const ENV = { TEST_PROVIDER_CLIENT_ID: "test-provider-client-id", TEST_PROVIDER_CLIENT_SECRET: "test-provider-client-secret" };
-const previousEnv = new Map(Object.keys(ENV).map((key) => [key, process.env[key]]));
+const SETTINGS = { TEST_PROVIDER_CLIENT_ID: "test-provider-client-id", TEST_PROVIDER_CLIENT_SECRET: "test-provider-client-secret" };
 let world: PeopleWorld;
 // What the desktop configures for its own console, whatever the owner's remote-access setting: not remote access.
 const DESKTOP_ADDRESS = "http://127.0.0.1:7664";
@@ -115,7 +120,6 @@ async function setSavedRemoteAccess(on: boolean): Promise<void> {
 }
 let uninstall: () => void = () => undefined;
 before(async () => {
-  Object.assign(process.env, ENV);
   // A provider sign-in reads the connector's installed release.
   uninstall = await installReleasesForServer([MANIFEST as Record<string, unknown>]);
   world = await startPeopleWorld({
@@ -124,14 +128,11 @@ before(async () => {
     reachability: { service: reachabilityService as never },
   });
   await registerConnector(MANIFEST);
+  await saveAppSettings(MANIFEST, SETTINGS);
 });
 after(async () => {
   await world?.close();
   uninstall();
-  for (const [key, value] of previousEnv) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
 });
 
 async function json(path: string, init: RequestInit = {}) {

@@ -480,14 +480,15 @@ const REMOVE_DEFINITION = "definitions/remove";
 const ORIGIN = "/v1/owner/connector-templates";
 type DefinitionTemplate = { connector_id: string; definition_origin?: string; definition_removal?: string; definition_revision?: string; display_name?: string };
 
-function definitionManifest(id: string, group = id) {
+/** `group` null: the definition declares no group, so its settings are kept under its own key. */
+function definitionManifest(id: string, group: string | null = id) {
   return withFixtureSourceDeclaration({
     connector_id: id,
     connector_key: id,
     display_name: id,
     manifest_uri: `https://sources.example/${id}`,
     protocol_version: "0.1.0",
-    capabilities: { auth: { kind: "oauth", provider_identity_group: group, deployment_config: ["fixture_client"] } },
+    capabilities: { auth: { kind: "oauth", ...(group === null ? {} : { provider_identity_group: group }), deployment_config: ["fixture_client"] } },
     runtime_requirements: { bindings: { network: { required: true } } },
     setup: { modality: "provider_authorization" },
     streams: [{
@@ -501,7 +502,7 @@ function definitionManifest(id: string, group = id) {
   });
 }
 
-async function added(id: string, group?: string) {
+async function added(id: string, group?: string | null) {
   const manifest = definitionManifest(id, group);
   await registerConnector(manifest, { skipDerivedRepair: true });
   return manifest;
@@ -567,6 +568,11 @@ test("an admin can remove an unused data source definition without changing save
   assert.equal(await definitionTemplate("A", id), undefined);
   assert.deepEqual(await population(), before);
   assert.deepEqual(await providerSettings().listConfiguredKeys(id), [], "the removed definition's own settings are gone");
+  const alone = "fixture-added-no-group";
+  await added(alone, null);
+  await settingsFor(alone);
+  assert.equal((await post("A", REMOVE_DEFINITION, true, await removalForm(alone))).status, 200);
+  assert.deepEqual(await providerSettings().listConfiguredKeys(alone), [], "settings kept under its own key are gone too");
   assert.equal((await post("A", REMOVE_DEFINITION, true, await removalForm("fixture-shared-a"))).status, 200);
   assert.deepEqual(await providerSettings().listConfiguredKeys(shared), ["fixture_client"], "a shared setting stays available");
   const activity = (person: PersonId) => fetch(world.rsUrl + "/v1/owner/connector-install/definitions/activity", {

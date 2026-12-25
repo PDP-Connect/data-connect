@@ -685,11 +685,31 @@ test("manifest-declared local path overrides cross the child boundary without am
         },
       },
     },
-    { CLAUDE_CODE_HOME: "/fixture/home", CLAUDE_CODE_PROJECTS_DIR: "/fixture/projects", SECRET: "hidden" }
+    { CLAUDE_CODE_HOME: "/fixture/home", CLAUDE_CODE_PROJECTS_DIR: "/fixture/projects", SECRET: "hidden" },
+    { connectorId: "claude-code" }
   );
   assert.equal(env.CLAUDE_CODE_HOME, "/fixture/home");
   assert.equal(env.CLAUDE_CODE_PROJECTS_DIR, "/fixture/projects");
   assert.equal(env.SECRET, undefined);
+});
+
+test("a local path override gives a connector no variable that it is not listed for", () => {
+  const manifest = {
+    runtime_requirements: {
+      local_paths: { home_env_override: "MAIL_PROVIDER_TOKEN", paths: [{ env_override: "CLAUDE_CODE_HOME" }] },
+    },
+  };
+  const source = { CLAUDE_CODE_HOME: "/fixture/home", MAIL_PROVIDER_TOKEN: "secret" };
+  assert.deepEqual(compose(manifest, source, { connectorId: "acme" }), {});
+  assert.deepEqual(compose(manifest, source, { connectorId: "claude-code" }), { CLAUDE_CODE_HOME: "/fixture/home" });
+  assert.deepEqual(
+    compose(manifest, source, {
+      approvedBindings: [processBinding("CLAUDE_CODE_HOME", "CLAUDE_CODE_HOME", "CLAUDE_CODE_HOME", "acme")],
+      connectorId: "acme",
+    }),
+    { CLAUDE_CODE_HOME: "/fixture/home" },
+    "an operator can still allow it"
+  );
 });
 
 test("a local path override naming a server-owned variable never carries the server's value", () => {

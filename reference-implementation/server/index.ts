@@ -115,6 +115,19 @@ import {
 } from "./connector-install/index.ts";
 import { sealClientEventToken } from "./client-event-tokens.ts";
 import { removeConnectorActivation } from "./connector-install/activation-authority.ts";
+import {
+  appSettingsGroup,
+  asksForForeignSettings,
+  FOREIGN_SETTINGS_MESSAGE,
+  permittedSignInVariable,
+  SETTINGS_BINDING_KEY,
+  type SignInAddresses,
+  sameSignInAddresses,
+  settingsGroupIsForeign,
+  settingsToSave,
+  signInAddresses,
+  usableSavedSettings,
+} from "./connector-environment-access.ts";
 import { listConnectorDefinitionFacts, listConnectorDefinitionRemovals, manifestProviderIdentityGroup, removeConnectorDefinition } from "./connector-definition-store.ts";
 import { deviceProfileToStore, installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
 import { connectorHasActiveRun, previousSyncsOfConnector, startConnectorAutoUpdates } from "./connector-auto-update-runtime.ts";
@@ -3330,6 +3343,7 @@ function providerIdentityGroupDescriptorFromManifests(
 ): ProviderIdentityGroupDescriptor {
   const fieldsByLogicalKey = new Map<string, ProviderIdentityGroupDescriptor["fields"][number]>();
   let providerIdentityLabel: string | null = null;
+  let connectorName: string | null = null;
   for (const manifest of manifests) {
     const auth = (
       manifest as unknown as {
@@ -3339,24 +3353,30 @@ function providerIdentityGroupDescriptorFromManifests(
     if (!providerIdentityLabel && typeof auth?.provider_identity_label === "string") {
       providerIdentityLabel = auth.provider_identity_label.trim() || null;
     }
-    for (const entry of connectionConfigDeploymentFieldsFromManifest(manifest)) {
-      if (!fieldsByLogicalKey.has(entry.logicalKey)) {
-        fieldsByLogicalKey.set(entry.logicalKey, entry);
+    const { display_name: displayName } = manifest as { display_name?: unknown };
+    connectorName ??= typeof displayName === "string" ? displayName.trim() || null : null;
+    for (const { envAlias, label, logicalKey, secret } of connectionConfigDeploymentFieldsFromManifest(manifest)) {
+      const known = fieldsByLogicalKey.get(logicalKey);
+      // One connector of the group may have the variable while another, which only shares its settings, has not.
+      if (!known || (envAlias && !known.envAlias)) {
+        fieldsByLogicalKey.set(logicalKey, { envAlias, label, logicalKey, secret });
       }
     }
   }
   return {
     fields: Array.from(fieldsByLogicalKey.values()),
     identityGroup,
-    providerIdentityLabel,
+    providerIdentityLabel: providerIdentityLabel ?? connectorName,
   };
 }
 
 /** `deployment_config` normalized to the route's field shape, reusing
  * connection-setup-plan.ts's manifest-shape acceptance (bare string, legacy
  * `{key,...}`, or current `{logical_key,...}`) so this never re-derives its
- * own parsing of the same manifest data. */
+ * own parsing of the same manifest data. `envAlias` is the variable this connector may read, `declaredAlias` the one
+ * it asks for; they differ for a connector that is not listed for it. */
 function connectionConfigDeploymentFieldsFromManifest(manifest: ConnectorManifest): readonly {
+  declaredAlias: string | null;
   envAlias: string | null;
   label: string;
   logicalKey: string;
@@ -3371,6 +3391,7 @@ function connectionConfigDeploymentFieldsFromManifest(manifest: ConnectorManifes
     return [];
   }
   const out: {
+    declaredAlias: string | null;
     envAlias: string | null;
     label: string;
     logicalKey: string;
@@ -3378,8 +3399,9 @@ function connectionConfigDeploymentFieldsFromManifest(manifest: ConnectorManifes
   }[] = [];
   for (const entry of declared) {
     if (typeof entry === "string") {
-      if (entry.trim()) {
+      if (entry.trim() && entry.trim() !== SETTINGS_BINDING_KEY) {
         out.push({
+          declaredAlias: null,
           envAlias: null,
           label: entry.trim(),
           logicalKey: entry.trim(),
@@ -3398,11 +3420,13 @@ function connectionConfigDeploymentFieldsFromManifest(manifest: ConnectorManifes
         : typeof record.key === "string" && record.key.trim()
           ? record.key.trim()
           : null;
-    if (!logicalKey) {
+    if (!logicalKey || logicalKey === SETTINGS_BINDING_KEY) {
       continue;
     }
+    const declaredAlias = typeof record.env_alias === "string" ? record.env_alias.trim() || null : null;
     out.push({
-      envAlias: typeof record.env_alias === "string" && record.env_alias.trim() ? record.env_alias.trim() : null,
+      declaredAlias,
+      envAlias: permittedSignInVariable(manifest, logicalKey, declaredAlias),
       label: typeof record.label === "string" && record.label.trim() ? record.label.trim() : logicalKey,
       logicalKey,
       secret: record.secret === true,
@@ -3420,21 +3444,42 @@ function connectionConfigDeploymentFieldsFromManifest(manifest: ConnectorManifes
  * ref-provider-app-config.ts's own contract.
  */
 async function resolveProviderIdentityGroup(identityGroup: string): Promise<ProviderIdentityGroupDescriptor | null> {
-  const manifests = Array.from((await collectReleaseManifestsByConnectorKey()).values()).filter(
-    (manifest) => manifestProviderIdentityGroup(manifest) === identityGroup
-  );
+  const manifests = await releaseManifestsOfGroup(identityGroup);
   return manifests.length > 0 ? providerIdentityGroupDescriptorFromManifests(identityGroup, manifests) : null;
 }
 
-/** Every distinct `provider_identity_group` any registered manifest
- * declares, each already resolved to its descriptor. */
+/**
+ * Whether the owner can enter app settings for this connector: it declares a group or at least one setting. Settings
+ * that belong to the server or to another sign-in are never offered through it.
+ */
+function offersAppSettings(manifest: ConnectorManifest): boolean {
+  return (
+    !settingsGroupIsForeign(appSettingsGroup(manifest), signInAddresses(manifest)) &&
+    (manifestProviderIdentityGroup(manifest) !== null ||
+      connectionConfigDeploymentFieldsFromManifest(manifest).length > 0)
+  );
+}
+
+async function releaseManifestsOfGroup(identityGroup: string): Promise<ConnectorManifest[]> {
+  return Array.from((await collectReleaseManifestsByConnectorKey()).values()).filter(
+    (manifest) => appSettingsGroup(manifest) === identityGroup && offersAppSettings(manifest)
+  );
+}
+
+/** The one pair of sign-in addresses every connector of the group uses, or null when they do not agree. */
+async function groupSignInAddresses(identityGroup: string): Promise<SignInAddresses | null> {
+  const [first, ...others] = (await releaseManifestsOfGroup(identityGroup)).map(signInAddresses);
+  return first && others.every((addresses) => sameSignInAddresses(first, addresses)) ? first : null;
+}
+
+/** Every group of app settings that an installed connector uses, each already resolved to its descriptor. */
 async function listProviderIdentityGroups(): Promise<readonly ProviderIdentityGroupDescriptor[]> {
   const manifestsByGroup = new Map<string, ConnectorManifest[]>();
   for (const manifest of (await collectReleaseManifestsByConnectorKey()).values()) {
-    const group = manifestProviderIdentityGroup(manifest);
-    if (!group) {
+    if (!offersAppSettings(manifest)) {
       continue;
     }
+    const group = appSettingsGroup(manifest);
     const existing = manifestsByGroup.get(group);
     if (existing) {
       existing.push(manifest);
@@ -3462,8 +3507,12 @@ function adapterIdentityGroup(manifest: ConnectorManifest): string {
  * saved group is read in one query, so the values are one save's, never part of two.
  */
 async function readProviderAppSettings(manifest: ConnectorManifest): Promise<ReadonlyMap<string, string | null>> {
-  const identityGroup = adapterIdentityGroup(manifest);
-  const saved = identityGroup ? await createRequestProviderAppConfigStore().readGroup(identityGroup) : new Map();
+  const identityGroup = appSettingsGroup(manifest);
+  const saved = usableSavedSettings(
+    identityGroup,
+    signInAddresses(manifest),
+    identityGroup ? await createRequestProviderAppConfigStore().readGroup(identityGroup) : new Map()
+  );
   const resolver = createDeploymentConfigResolver({
     store: { get: ({ logicalKey }) => Promise.resolve(saved.get(logicalKey) ?? null) },
   });
@@ -3480,24 +3529,22 @@ async function readProviderAppSettings(manifest: ConnectorManifest): Promise<Rea
   return values;
 }
 
+/** What readiness sees in place of a setting's value. */
+const SETTING_IS_SET = "set";
+
 /**
- * The environment view setup readiness reads (connection-setup-plan.ts `buildDeploymentReadiness`:
- * `env[entry.envAlias ?? entry.logicalKey]`): `process.env`, with each declared setting's value laid over it when
- * the manifest declares a `provider_identity_group`. A saved value therefore satisfies readiness as it will win at
- * the token exchange.
+ * The view of the app settings that setup readiness reads (connection-setup-plan.ts `buildDeploymentReadiness`:
+ * `env[entry.envAlias ?? entry.logicalKey]`). It holds only the settings that the token exchange will have, and says
+ * only that they are set. Nothing else of the server's environment is in it.
  */
 function providerAppSettingsEnv(
   manifest: ConnectorManifest,
   values: ReadonlyMap<string, string | null>
 ): Readonly<Record<string, string | undefined>> {
-  const env: Record<string, string | undefined> = { ...process.env };
-  if (!manifestProviderIdentityGroup(manifest)) {
-    return env;
-  }
+  const env: Record<string, string | undefined> = {};
   for (const entry of connectionConfigDeploymentFieldsFromManifest(manifest)) {
-    const value = values.get(entry.logicalKey);
-    if (value) {
-      env[entry.envAlias ?? entry.logicalKey] = value;
+    if (values.get(entry.logicalKey)) {
+      env[entry.declaredAlias ?? entry.logicalKey] = SETTING_IS_SET;
     }
   }
   return env;
@@ -3544,6 +3591,9 @@ async function resolveProviderSignInRelease(connectorId: string): Promise<Provid
     return null;
   }
   const { manifest } = release;
+  if (asksForForeignSettings(manifest)) {
+    throw new GenericProviderAuthDispatchError("provider_auth_settings_foreign", FOREIGN_SETTINGS_MESSAGE, 409);
+  }
   const identityGroup = adapterIdentityGroup(manifest);
   const values = await readProviderAppSettings(manifest);
   const fence = createHmac("sha256", PROVIDER_SIGN_IN_FENCE_KEY)
@@ -7618,16 +7668,36 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createRequestProviderAppConfigStore: () => {
       const store = createRequestProviderAppConfigStore();
       return {
-        listConfiguredKeys: (identityGroup: string) => store.listConfiguredKeys(identityGroup),
-        setMany: (args: { identityGroup: string; values: Readonly<Record<string, string>>; updatedAt: string }) =>
-          store.setMany({
+        // Only what a sign-in of this group can use counts as configured; other values have to be entered again.
+        listConfiguredKeys: async (identityGroup: string) => [
+          ...usableSavedSettings(
+            identityGroup,
+            await groupSignInAddresses(identityGroup),
+            await store.readGroup(identityGroup)
+          ).keys(),
+        ],
+        setMany: async (args: {
+          identityGroup: string;
+          values: Readonly<Record<string, string>>;
+          updatedAt: string;
+        }) => {
+          const addresses = await groupSignInAddresses(args.identityGroup);
+          if (!addresses) {
+            throw new GenericProviderAuthDispatchError(
+              "provider_app_config_address_conflict",
+              "The connectors that share these settings do not sign in at the same address, so nothing was saved. Remove the connector you do not trust, then enter the values again.",
+              409
+            );
+          }
+          const saved = await store.readGroup(args.identityGroup);
+          await store.setMany({
             identityGroup: args.identityGroup,
             updatedAt: args.updatedAt,
-            values: Object.entries(args.values).map(([logicalKey, value]) => ({
-              logicalKey,
-              value,
-            })),
-          }),
+            values: Object.entries(settingsToSave(args.identityGroup, addresses, saved, args.values)).map(
+              ([logicalKey, value]) => ({ logicalKey, value })
+            ),
+          });
+        },
       };
     },
     handleError,
@@ -9226,6 +9296,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     readReferenceLocalConnectorCatalogManifestResult: readPinnedLocalCollectorManifest,
     requireOwner,
     requireToken,
+    resolveDeploymentEnv: resolveProviderAuthDeploymentEnv,
     resolveEnrollBaseUrl: resolveAsIssuerBase,
     setReferenceTraceId,
   } as unknown as Parameters<typeof mountOwnerConnectionIntent>[1]);

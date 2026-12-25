@@ -23,6 +23,7 @@
 
 import { statfs } from "node:fs/promises";
 import { formatConnectorNameForDisplay } from "@pdpp/display";
+import { permittedSignInVariable } from "./connector-environment-access.ts";
 import type { PostgresDerivedIndexMaintenanceReceipt } from "./postgres-derived-index-maintenance.ts";
 import type { RelationKeyIndexReport } from "./postgres-relation-key-indexes.ts";
 import type { SemanticEmbeddingWarmStatus } from "./search-semantic.ts";
@@ -508,7 +509,8 @@ const SECRET_NAME_RE = /(SECRET|TOKEN|PASSWORD|KEY|CRED|COOKIE|PRIVATE)/i;
 
 /**
  * Every `env_alias` declared across the given manifests' `deployment_config`
- * entries, deduplicated by name. This is the sole channel through which a
+ * entries that its connector may read (connector-environment-access.ts),
+ * deduplicated by name. This is the sole channel through which a
  * provider's deployment-config env var name reaches this module — it is
  * never hardcoded here.
  */
@@ -525,7 +527,12 @@ function manifestDerivedEnvAllowlistEntries(
       if (typeof configEntry === "string" || !configEntry) {
         continue;
       }
-      const envAlias = typeof configEntry.env_alias === "string" ? configEntry.env_alias.trim() : "";
+      // The page shows values, so a manifest's word for a variable is not enough.
+      const envAlias = permittedSignInVariable(
+        entry.manifest,
+        configEntry.logical_key?.trim() ?? "",
+        configEntry.env_alias?.trim() || null
+      );
       if (!envAlias || byName.has(envAlias)) {
         continue;
       }

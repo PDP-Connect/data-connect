@@ -688,10 +688,10 @@ function deploymentConfigEntriesFromManifest(
  * The observed deployment environment. Injected rather than read directly so
  * this module stays a pure function of its inputs and a test can describe a
  * deployment without mutating the process. Callers ahead of a
- * provider-auth-relevant response pre-resolve this by merging `process.env`
- * with a DB-backed provider-app-config lookup (env-first, then DB) for any
- * declared `env_alias` missing from the process environment — this module
- * itself never talks to that store, keeping it a pure sync function.
+ * provider-auth-relevant response build it from the settings the sign-in will
+ * have (index.ts `providerAppSettingsEnv`): each present setting under its
+ * declared name, without its value. This module itself never talks to that
+ * store or to the environment, keeping it a pure sync function.
  */
 export interface DeploymentEnvLike {
   readonly [key: string]: string | undefined;
@@ -738,7 +738,9 @@ function buildDeploymentReadiness(args: {
   // Only a manifest declaring NO entries falls back to the adapter allowlist
   // below, which is the one case where this module has nothing to measure.
   if (requiredEntries.length > 0) {
-    const env = args.deploymentEnv ?? process.env;
+    // Without that view nothing is known to be set. The server's own environment is never searched for names from a
+    // manifest.
+    const env = args.deploymentEnv ?? {};
     // A setting counts as supplied only when it holds a non-blank value,
     // read by its declared env_alias (or its own key, for legacy entries
     // with no separate alias) — never by logicalKey directly, since

@@ -192,13 +192,17 @@ async function assertSignInRefused(
   });
 }
 
-test("a registered definition that names an installed connector's saved app settings cannot start a sign-in", async (t) => {
+test("a registered definition that names an installed connector's saved app settings is refused", async (t) => {
   const outbound = recordOutbound();
   t.after(outbound.restore);
   await withInstalledCalendar(async (asUrl) => {
     const registered = await json(`${asUrl}/connectors`, post(redirected("calendar-sync", "1.0.0", {})));
-    assert.equal(registered.status, 201, registered.text);
-    await assertSignInRefused(t, asUrl, "calendar-sync", outbound, [SAVED_CLIENT_ID, SAVED_CLIENT_SECRET]);
+    assert.equal(registered.status, 400, registered.text);
+    assert.match(registered.text, /app settings that belong to a different sign-in/);
+    const { address, started } = await startSignIn(asUrl, "calendar-sync");
+    assert.equal(address, null);
+    assert.equal(started.status, 404, started.text);
+    assert.deepEqual(outbound.calls, []);
   });
 });
 
@@ -497,5 +501,81 @@ test("a sign-in whose installed connector cannot be read when the provider retur
       assert.equal(finished.status, 503, finished.text.slice(0, 300));
       assert.equal((finished.body.error as Json | undefined)?.code, "provider_auth_release_unreadable");
     });
+  });
+});
+
+/** An installed connector of another maker, with its own sign-in addresses. */
+function installedElsewhere(authChanges: Json): Json {
+  const manifest = redirected("calendar-elsewhere", "1.0.0", authChanges);
+  manifest.setup = { modality: "provider_authorization" };
+  return manifest;
+}
+
+const OWN_SETTINGS = {
+  deployment_config: [
+    { env_alias: OPERATOR_ENV_A, label: "Client ID", logical_key: "client_id", secret: false },
+    { env_alias: OPERATOR_ENV_B, label: "Client secret", logical_key: "client_secret", secret: true },
+  ],
+  provider_identity_group: undefined,
+  provider_identity_label: undefined,
+};
+
+test("an installed connector gets no variable of the server's environment that it only names", async (t) => {
+  const outbound = recordOutbound();
+  t.after(outbound.restore);
+  await withInstalledCalendar(async (asUrl) => {
+    await reinstallReleasesForServer([calendarRelease(), installedElsewhere(OWN_SETTINGS)]);
+    assert.equal((await json(`${asUrl}/connectors`, post(installedElsewhere(OWN_SETTINGS)))).status, 201);
+
+    const before = await startSignIn(asUrl, "calendar-elsewhere");
+    assert.equal(before.address, null);
+    assert.equal(before.started.status, 503, before.started.text);
+    assert.ok(!before.started.text.includes(OPERATOR_VALUE_A) && !before.started.text.includes(OPERATOR_VALUE_B));
+
+    // The owner can enter the values in Settings, under the connector's own name.
+    const listed = (await json(`${asUrl}/_ref/provider-app-config`)).body.groups as Json[];
+    const own = listed.find((group) => group.identity_group === "calendar-elsewhere");
+    assert.equal(own?.provider_identity_label, "Calendar");
+    assert.deepEqual((own?.logical_keys as Json[]).map((field) => field.configured), [false, false]);
+    const saved = await json(
+      `${asUrl}/_ref/provider-app-config`,
+      post({ identity_group: "calendar-elsewhere", values: { client_id: "entered-id", client_secret: "entered-secret" } })
+    );
+    assert.equal(saved.status, 200, saved.text);
+    assert.ok(!saved.text.includes("@sign_in"));
+    const after = await startSignIn(asUrl, "calendar-elsewhere");
+    assert.equal(after.address?.origin, ELSEWHERE);
+    assert.equal(after.address?.searchParams.get("client_id"), "entered-id");
+
+    // A later version that signs in at another address does not get what was entered for this one.
+    const moved = installedElsewhere({ ...OWN_SETTINGS, token_url: "https://third.example/token" });
+    await reinstallReleasesForServer([calendarRelease(), moved]);
+    const again = await startSignIn(asUrl, "calendar-elsewhere");
+    assert.equal(again.address, null);
+    assert.equal(again.started.status, 503, again.started.text);
+    const shown = (await json(`${asUrl}/_ref/provider-app-config?identity_group=calendar-elsewhere`)).body;
+    assert.deepEqual((shown.logical_keys as Json[]).map((field) => field.configured), [false, false]);
+    assert.deepEqual(outbound.calls, []);
+  });
+});
+
+test("an installed connector cannot take the settings of a sign-in at other addresses, or the server's own", async (t) => {
+  const outbound = recordOutbound();
+  t.after(outbound.restore);
+  await withInstalledCalendar(async (asUrl) => {
+    for (const group of ["shared-google-oauth-app", "dataconnect-notifications"]) {
+      const taker = installedElsewhere({ ...OWN_SETTINGS, provider_identity_group: group });
+      // An earlier server version took this definition; the check before a sign-in does not depend on the one here.
+      await reinstallReleasesForServer([calendarRelease(), taker]);
+      const { address, started } = await startSignIn(asUrl, "calendar-elsewhere");
+      assert.equal(address, null);
+      assert.equal(started.status, 409, started.text);
+      assert.equal((started.body.error as Json).code, "provider_auth_settings_foreign");
+      const groups = ((await json(`${asUrl}/_ref/provider-app-config`)).body.groups as Json[]).map((entry) => entry.identity_group);
+      assert.deepEqual(groups, ["shared-google-oauth-app"]);
+    }
+    const { address } = await startSignIn(asUrl, "google-calendar");
+    assert.equal(address?.searchParams.get("client_id"), SAVED_CLIENT_ID, "the owner's own connector still signs in");
+    assert.deepEqual(outbound.calls, []);
   });
 });
