@@ -204,7 +204,6 @@
 
   /* The icon is a block, and its drawing stops a quarter short of its own box. */
   .explore-page .rr-x-source-disclosure__chevron {
-    display: block;
     margin-inline: auto -0.25em;
   }
 

@@ -494,3 +494,17 @@ test("a source that cannot sync gives its reason above its last sync, and a devi
   }))).body.textContent ?? "";
   assert.match(device, /Syncs when .* sends records · Last synced 3 days ago/);
 });
+
+test("a reason that already names the last sync leaves the date to the row's own line", async () => {
+  const { withoutLastSync } = await import("../sources/source-row-status.tsx");
+  assert.equal(withoutLastSync("Not copied: photos. Last synced 3 days ago"), "Not copied: photos.");
+  assert.equal(withoutLastSync("Example has not synced since Dec 9, 3:04 p.m. The last 3 checks did not finish."), "The last 3 checks did not finish.");
+  assert.equal(withoutLastSync("Example has not synced yet. The last 3 checks did not finish."), "Example has not synced yet. The last 3 checks did not finish.");
+  const at = new Date(Date.now() - 3 * 86_400_000).toISOString();
+  const text = (await plainRow(makeSummary({
+    last_run: { failure_reason: "unclassified_failure", run_id: "r", status: "failed" } as never, last_successful_run: { last_at: at } as never,
+    schedule: { ...makeSchedule(), next_due_at: new Date(Date.now() + 3_600_000).toISOString() }, scheduled_failure_streak: 3, source_kind: "account" as never,
+  } as never))).body.textContent ?? "";
+  assert.match(text, /The last 3 checks did not finish\./);
+  assert.equal(text.match(/synced/giu)?.length, 1, text);
+});

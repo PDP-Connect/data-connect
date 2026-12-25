@@ -29,6 +29,12 @@ test("a shown Slack bot row with no text says whose it is, then a grey 'No text'
   const html = renderToStaticMarkup(React.createElement(RecordRow, { language: "en-US", entry: entry!, now: NOW, zone: 0 }));
   const second = new JSDOM(html).window.document.querySelector(".rr-g-row__text")?.textContent ?? "";
   assert.match(second, /Slack.* · No text$/);
+  assert.match(html, /class="rr-g-record-second text-muted-foreground"/);
+  const draw = (props: { account?: string; hideSource?: boolean; hideKind?: boolean }) =>
+    new JSDOM(renderToStaticMarkup(React.createElement(RecordRow, { language: "en-US", entry: entry!, now: NOW, zone: 0, ...props }))).window.document.querySelector(".rr-g-row__text")?.textContent ?? "";
+  assert.match(draw({ account: "Slack · Cedar Studio" }), /Slack · Cedar Studio · No text$/);
+  // The list already says the source and the kind: only the name stands before "No text".
+  assert.match(draw({ hideKind: true, hideSource: true }), /Dec\s5No text$/);
   const list = renderToStaticMarkup(React.createElement(StreamRecordRow, {
     connectionDisplayName: "Slack", displayAt: "2026-12-05T10:00:00Z", href: "/x", lead: recordLead({ hasOwnContent: false }), now: NOW, preview: undefined, stream: "messages", zone: 0,
   }));
