@@ -208,6 +208,7 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
   const bodyParagraphs = section ? [...section.querySelectorAll("p")].filter(element => visible(element) && element.getAttribute("role") !== "alert") : []
   let bodyDuration = bodyParagraphs.length ? read(bodyParagraphs[bodyParagraphs.length - 1]!) : ""
   let pickedDay = section?.querySelector<HTMLInputElement>('input[type="date"]')?.value ?? ""
+  let dateNarrow = false
   // The console's picker says the length once, in the foot's sentence ("N data sources until [date]"), and its
   // list of lengths is inside that sentence: read the words drawn, not the list's options.
   if (bar.matches("[data-picker-foot]") && summary) {
@@ -215,9 +216,14 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
     const date = summary.querySelector<HTMLInputElement>('input[type="date"]')
     const shown = date ? `until the end of ${read(date.nextElementSibling ?? date)}` : drawn ? `until ${read(drawn)}` : ""
     pickedDay = date?.value ?? ""
+    // The day's words are drawn over the field by its frame: a narrower field has its calendar button under them.
+    const box = date?.parentElement
+    if (date && box && Math.abs(box.getBoundingClientRect().right - date.getBoundingClientRect().right) > 1) dateNarrow = true
     bodyDuration = date ? customEnd : shown ? `${shown.replace(/^u/u, "U")}.` : ""
     summaryText = `${read(summary.querySelector("b") ?? summary)} · ${shown}`
   }
+
+  if (dateNarrow) problems.push("The end date's field is narrower than its frame, so its calendar button is covered")
 
   // An error belongs to the page, never to the bar; check it wherever the page renders it.
   for (const alert of [...document.querySelectorAll('[role="alert"]')].filter(visible)) {

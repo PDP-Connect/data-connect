@@ -785,6 +785,8 @@
 /* The date a person reads is drawn over the field, in the page's own way of writing a date. */
 .picker.picker :has(> .dateInput) > [aria-hidden="true"] { font-size: var(--approval-row-size); white-space: nowrap; }
 .until > :has(> .dateInput) { flex: 0 1 164px; min-width: 0; }
+/* The words are placed by the frame, so a field narrower than it would lose its calendar button under them. */
+.picker.picker.picker .until input.dateInput { width: 100%; }
 .keeps a { color: var(--primary); }
 
 /* Who is asking and what happens afterwards stay in view beside the list. */
@@ -794,7 +796,7 @@
   .who { grid-column: 1; grid-row: 2; }
   .after { grid-column: 1; grid-row: 3; }
   .choose { grid-column: 2; grid-row: 2 / span 3; }
-  .technical { grid-column: 2; grid-row: 5; margin-top: calc(-1 * 28px); }
+  .technical { grid-column: 2; grid-row: 5; margin-top: calc(var(--scale-12) - 28px); }
   .footInner { max-width: 1040px; }
   /* Measured once the scripts run: the two left parts stack and stay, the lower one scrolling by itself if it
      is taller than the window leaves. The --stick-* lengths come from left-column.ts, which decides data-stick. */
