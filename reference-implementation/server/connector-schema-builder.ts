@@ -27,7 +27,7 @@ import { type MoneyFields, readGrantedMoneyFields } from "./granted-money-fields
 import type { PersonScope } from "./person-scope.ts";
 import { PostgresStatementTimeoutError } from "./postgres-storage.ts";
 import { declaredGrantedStreams } from "./manifest-read-authority.ts";
-import { declaresSemanticFields, listSemanticScopeKeys, withSearchableSemanticFields } from "./search-semantic.ts";
+import { declaresSemanticFields, listSearchableScopeKeys, withSearchableSemanticFields } from "./search-semantic.ts";
 import { listStreamsByResolvedBindings, resolveReadRequestBindings } from "./records.ts";
 import {
   buildExpandCapabilities,
@@ -64,7 +64,7 @@ export async function withOwnerSemanticFields<S extends { name?: unknown }>(
 ): Promise<S> {
   if (typeof stream.name !== "string" || !declaresSemanticFields(stream)) return stream;
   const ids = await listOwnerStreamInstanceIds({ person, storageBinding, streamName: stream.name });
-  return withSearchableSemanticFields(stream, await listSemanticScopeKeys(ids), ids);
+  return withSearchableSemanticFields(stream, await listSearchableScopeKeys(ids), ids);
 }
 
 function normalizePrimaryKey(primaryKey: unknown): string[] {
@@ -593,7 +593,7 @@ export async function buildConnectorSchemaItem({
       };
     })
   );
-  const scopeKeys = await listSemanticScopeKeys(
+  const scopeKeys = await listSearchableScopeKeys(
     readable.flatMap(({ instanceIds, manifestStream }) => (declaresSemanticFields(manifestStream) ? instanceIds : []))
   );
   const streams = readable.map(({ grantedConnections, instanceIds, manifestStream, streamGrant, streamName }) => {

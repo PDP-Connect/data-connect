@@ -241,13 +241,15 @@ async function runScopeBackfills(
     return { connectorId, connectorInstanceId, outcome: "failed", stream };
   }
   if (semanticBackend) {
-    // The lexical sentinel names only the removed stream. Semantic orphan
-    // cleanup treats every stream the manifest does not name as an orphan, so
-    // it must see the full declared stream list or it drops healthy siblings.
+    // The lexical sentinel names only the removed stream. The semantic pass gets
+    // the full declared list, to check that the manifest is still the stored one,
+    // and the removed stream's name, so that it reads no declared stream: a source
+    // can keep sending a removed stream, and each such sync comes here.
     await semanticIndexBackfillForManifest({
       generation,
       manifest: removedStream ? { ...pinnedManifest, streams: manifest.streams as unknown[] } : pinnedManifest,
       orphanStreamCleanup: removedStream,
+      removedStream: removedStream ? stream : null,
       signal,
     } as unknown as SemanticBackfillOptions);
     assertStorageGenerationCurrent(generation);

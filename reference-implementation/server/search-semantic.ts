@@ -70,6 +70,7 @@ import { withConnectorInstanceWrite } from "./connector-instance-write-coordinat
 import {
   assertConnectorManifestStreamAbsentSync,
   assertConnectorManifestStreamAbsentWithClient,
+  assertConnectorManifestStreamSubsetNow,
   assertConnectorManifestStreamSubsetSync,
   assertConnectorManifestStreamSubsetWithClient,
 } from "./connector-manifest-write-fence.ts";
@@ -77,6 +78,7 @@ import { getDb } from "./db.ts";
 import { classifySearchIndexHealth, type SearchIndexHealth } from "./search-index-health.ts";
 import { listSearchIndexBacklog, type SearchIndexBacklogRow } from "./stores/search-index-dirty-store.ts";
 import { intraOpNumThreadsForWorkLimit, resolveEmbeddingConcurrency } from "./embedding-concurrency.ts";
+import { createLastKnownList } from "./last-known-list.ts";
 import { LocalTransformerExecutor } from "./local-transformer-executor.ts";
 import { assertOwnerSearchFilterAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
@@ -224,6 +226,8 @@ interface SemanticBackfillOptions {
   manifest?: SemanticBackfillManifest;
   /** Drop stored streams the manifest does not name; `false` for scope-pinned manifests. See lexical twin in search.ts. */
   orphanStreamCleanup?: boolean;
+  /** Only remove what is left of this stream, which the manifest no longer names; its declared streams are not read. */
+  removedStream?: string | null;
   signal?: AbortSignal | null;
 }
 
@@ -3076,6 +3080,31 @@ async function assertSemanticBackfillManifestCurrent(
   assertConnectorManifestStreamSubsetSync(connectorId, manifest);
 }
 
+const MANIFEST_CHECK_INTERVAL_MS = 5000;
+
+/**
+ * Page turns that end a pass whose manifest was replaced. Its writes and its end
+ * check the same manifest, but a pass that only reads would go on for hours beside
+ * the pass for the new manifest, and count for nothing.
+ */
+function pagesWhileManifestCurrent(
+  pages: PageTurns,
+  connectorId: string,
+  manifest: SemanticBackfillManifest
+): PageTurns {
+  let nextCheckAt = 0;
+  return {
+    next: async () => {
+      await pages.next();
+      if (performance.now() < nextCheckAt) {
+        return;
+      }
+      await assertConnectorManifestStreamSubsetNow(connectorId, manifest);
+      nextCheckAt = performance.now() + MANIFEST_CHECK_INTERVAL_MS;
+    },
+  };
+}
+
 interface SemanticBackfillContext {
   frozenBackend: SemanticEmbeddingBackend;
   connectorId: string;
@@ -3321,6 +3350,27 @@ export async function listSemanticScopeKeys(
        ) SELECT connector_instance_id, scope_key FROM scopes WHERE scope_key IS NOT NULL`
     )
     .all(JSON.stringify(ids)) as SemanticScopeKeyRow[];
+}
+
+const lastKnownScopeKeys = createLastKnownList<SemanticScopeKeyRow>({
+  // Of the eight interactive connections (POSTGRES_INTERACTIVE_POOL_MAX).
+  maxReads: 3,
+  patienceMs: 1000,
+  read: (connectorInstanceId) => listSemanticScopeKeys([connectorInstanceId]),
+});
+
+/**
+ * The scope keys for a search and for the answers that name searchable fields.
+ *
+ * PostgreSQL steps over every entry that was removed and not yet vacuumed, so
+ * this list can take minutes while a rebuild removes many. The last known list
+ * then decides: a removed field in it finds nothing, and the grant still limits
+ * what is searched. A rebuild itself reads `listSemanticScopeKeys`.
+ */
+export function listSearchableScopeKeys(
+  connectorInstanceIds: readonly string[]
+): Promise<readonly SemanticScopeKeyRow[]> {
+  return isPostgresStorageBackend() ? lastKnownScopeKeys(connectorInstanceIds) : listSemanticScopeKeys(connectorInstanceIds);
 }
 
 /** Fields of one stream that have an entry in one of these connections. */
@@ -4432,6 +4482,7 @@ export async function semanticIndexBackfillForManifest({
   },
   signal = null,
   orphanStreamCleanup = true,
+  removedStream = null,
   useStartupProof = false,
   generation = currentStorageGeneration(),
 }: SemanticBackfillOptions = {}): Promise<void> {
@@ -4458,6 +4509,7 @@ export async function semanticIndexBackfillForManifest({
       log,
       manifest,
       orphanStreamCleanup,
+      removedStream,
       signal,
       useStartupProof,
     });
@@ -4474,11 +4526,13 @@ async function backfillSemanticIndexForConnectorInstance({
   fencedConnectorInstanceId,
   generation,
   orphanStreamCleanup,
+  removedStream,
   useStartupProof,
 }: {
   manifest: SemanticBackfillManifest;
   generation: number;
   orphanStreamCleanup: boolean;
+  removedStream: string | null;
   useStartupProof: boolean;
   log: (message: string) => void;
   signal: AbortSignal | null;
@@ -4533,7 +4587,7 @@ async function backfillSemanticIndexForConnectorInstance({
       target: JSON.stringify([generation, currentModel, target]),
     });
 
-    await runSequential(manifest.streams, async (mStream) => {
+    await runSequential(removedStream === null ? manifest.streams : [], async (mStream) => {
       assertSemanticBackfillNotAborted({ signal });
       const stream = mStream?.name;
       if (typeof stream !== "string" || stream.length === 0) {
@@ -4557,7 +4611,7 @@ async function backfillSemanticIndexForConnectorInstance({
             index,
             log,
             manifest,
-            pages,
+            pages: pagesWhileManifestCurrent(pages, connectorId, manifest),
             physicalVecInventory,
             signal,
             usePostgres,
@@ -4585,7 +4639,9 @@ async function backfillSemanticIndexForConnectorInstance({
       // and the stream count per connector is bounded by the manifest, well
       // below the @max_rows=1024 declared on each artifact.
       const orphanStreams = new Set<string>();
-      if (usePostgres) {
+      if (removedStream !== null) {
+        orphanStreams.add(removedStream);
+      } else if (usePostgres) {
         for (const stream of await postgresListSemanticStreamsForConnector({
           connectorId,
         })) {
@@ -4615,15 +4671,9 @@ async function backfillSemanticIndexForConnectorInstance({
           `[PDPP] Semantic index: stream='${orphanStream}' connector='${connectorId}' ` +
             "no longer in manifest — dropping stale index + meta/progress"
         );
-        const connectorInstanceIds = usePostgres
-          ? await postgresListSemanticConnectorInstanceIds({
-              connectorId,
-              stream: orphanStream,
-            })
-          : listSemanticConnectorInstanceIds({
-              connectorId,
-              stream: orphanStream,
-            });
+        const listed = usePostgres ? postgresListSemanticConnectorInstanceIds : listSemanticConnectorInstanceIds;
+        const connectorInstanceIds =
+          removedStream === null ? await listed({ connectorId, stream: orphanStream }) : [fencedConnectorInstanceId];
         await runSequential(
           connectorInstanceIds.filter((id) => id === fencedConnectorInstanceId),
           // Fenced ONLY for this bounded per-stream cleanup delete, not for
@@ -5288,7 +5338,7 @@ export async function runSemanticSearch({
         connectorIds,
         ownerSubjectId,
       });
-      scopeKeys = await listSemanticScopeKeys(bindings.map((binding) => binding.connectorInstanceId));
+      scopeKeys = await listSearchableScopeKeys(bindings.map((binding) => binding.connectorInstanceId));
       return bindings;
     },
     listOwnerVisibleConnectorIds: () => resolveOwnerVisibleConnectorIds(),
@@ -5323,7 +5373,7 @@ export async function runSemanticSearch({
         ownerSubjectId: ownerSubjectIdForGrant,
         requestConnectionId: connectionId,
       });
-      scopeKeys = await listSemanticScopeKeys(bindings.map((binding) => binding.connectorInstanceId));
+      scopeKeys = await listSearchableScopeKeys(bindings.map((binding) => binding.connectorInstanceId));
       return bindings.map((b) => ({
         connectorInstanceId: b.connectorInstanceId,
         manifest: {
