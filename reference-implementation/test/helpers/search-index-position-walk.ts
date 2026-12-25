@@ -3,13 +3,13 @@
 
 /**
  * Generated orders of what happens to a source while its index by meaning is
- * made: saves, changes, deletes, resets, new descriptions, full checks, stops
- * and passes, also in the middle of a pass. The rules that each walk checks:
+ * made: saves, changes, deletes, resets, new descriptions, full checks, another
+ * model, stops and passes, also in the middle of a pass. The rules that each walk checks:
  *
  * - The entries are the ones that the records and the declared fields ask for,
  *   or the source is queued.
- * - A stop costs at most one page. Only a new description, a full check, a
- *   reset or the first pass makes the server read all records.
+ * - A stop costs at most one page. Only a new description, another model, a
+ *   full check, a reset or the first pass makes the server read all records.
  * - When everything is quiet, a full check finds nothing to change.
  *
  * A failure prints the seed and the steps; run that seed alone to repeat it.
@@ -22,6 +22,9 @@ import { reconcileSearchIndexDirtyScope } from "../../server/search-index-reconc
 import {
   __setSemanticRepairPageSizeForTest,
   __setSemanticRepairPhaseHookForTest,
+  configureSemanticBackend,
+  getSemanticBackend,
+  makeStubBackend,
   semanticIndexBackfillForManifest,
 } from "../../server/search-semantic.ts";
 import {
@@ -115,7 +118,25 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
   const steps: string[] = [];
   const records = new Map<string, Record<string, string>>();
   const identityOfText = new Map<string, string>();
+  const identitiesOfOlderModels = new Set<string | null>();
+  const givenBackend = getSemanticBackend();
+  const startModel = () => {
+    const stub = makeStubBackend({ dimensions: 8 });
+    const name = model;
+    configureSemanticBackend({
+      ...stub,
+      embedDocument: async (text: string) => {
+        await whileEmbedding();
+        return stub.embedDocument(text);
+      },
+      model: () => name,
+    });
+  };
   let declared: readonly string[] = random.pick(FIELD_SETS);
+  let model = "model 0";
+  let models = 0;
+  /** What happens while the model makes an entry. */
+  let whileEmbedding: () => Promise<void> | void = () => undefined;
   let saves = 0;
   let passes = 0;
   let reasonsToReadAll = 1;
@@ -187,6 +208,7 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
       const data = records.get(recordKey);
       const text = data?.[field];
       assert.ok(data && text, `${field} of ${recordKey} has an entry without a text`);
+      assert.ok(!identitiesOfOlderModels.has(identity), `${field} of ${recordKey} has the entry of an older model`);
       const known = identityOfText.get(text) ?? identity;
       assert.equal(identity, known, `${field} of ${recordKey} has the entry of another text`);
       assert.ok(identity && [...identityOfText].every(([other, its]) => other === text || its !== identity));
@@ -204,12 +226,10 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
   /** One pass, from the queue or from a start of the server; in it, one stop or one change at a random place. */
   const pass = async (disturb: boolean) => {
     passes += 1;
-    let at = disturb ? random.below(7) : -1;
+    let at = disturb ? random.below(9) : -1;
     const stop = random.chance(0.5);
     let stopped = false;
-    __setSemanticRepairPhaseHookForTest(async (phase, scope) => {
-      if (scope.connectorInstanceId !== instance) return;
-      if (phase === "after-page-publish") pagesRead += 1;
+    const moment = async (phase: string) => {
       at -= 1;
       if (at === -1 || (disturb && at === -2 && !stop)) {
         steps.push(`  at ${phase}: ${stop ? "stop" : "change"}`);
@@ -219,6 +239,12 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
         }
         await change();
       }
+    };
+    whileEmbedding = () => moment("the model");
+    __setSemanticRepairPhaseHookForTest(async (phase, scope) => {
+      if (scope.connectorInstanceId !== instance) return;
+      if (phase === "after-page-publish") pagesRead += 1;
+      await moment(phase);
       if (phase === "before-progress-upsert") begun += 1;
     });
     try {
@@ -236,8 +262,27 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
       // A change in the middle may end a pass; nothing else may.
       if (!(stopped || disturb)) throw error;
     } finally {
+      whileEmbedding = () => undefined;
       __setSemanticRepairPhaseHookForTest(null);
     }
+  };
+
+  /** An update brings another model or description. Nothing marks the source for it: the start has to see it. */
+  const startAfterUpdate = async () => {
+    reasonsToReadAll += 1;
+    if (random.chance(0.5)) {
+      models += 1;
+      model = `model ${models}`;
+      steps.push(`update to ${model}`);
+      for (const identity of identityOfText.values()) identitiesOfOlderModels.add(identity);
+      identityOfText.clear();
+      startModel();
+    } else {
+      declared = random.pick(FIELD_SETS);
+      steps.push(`update that describes ${declared}`);
+      await registerConnector(positionManifest(connector, declared), { backfillRetrievalIndexes: false });
+    }
+    await pass(false);
   };
 
   const settle = async () => {
@@ -259,12 +304,14 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
   };
 
   try {
+    startModel();
     // One or a few records to a page, so that every walk has many pages.
     __setSemanticRepairPageSizeForTest(1 + random.below(4));
     await registerConnector(positionManifest(connector, declared), { backfillRetrievalIndexes: false });
     const length = 8 + random.below(12);
     for (let step = 0; step < length; step += 1) {
-      if (random.chance(0.45)) await pass(random.chance(0.75));
+      if (random.chance(0.06)) await startAfterUpdate();
+      else if (random.chance(0.45)) await pass(random.chance(0.75));
       else await change();
       await drainConnectorInstanceIndexWorkForTests();
       if (!(await queued())) await checkEntries();
@@ -286,5 +333,6 @@ export async function walkSearchIndexPosition(seed: number, store: PositionStore
   } finally {
     __setSemanticRepairPhaseHookForTest(null);
     __setSemanticRepairPageSizeForTest(null);
+    configureSemanticBackend(givenBackend);
   }
 }

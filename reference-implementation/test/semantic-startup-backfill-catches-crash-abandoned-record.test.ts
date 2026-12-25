@@ -1026,7 +1026,8 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
               });
               resume();
               let waited = false;
-              for (let attempt = 0; attempt < 100; attempt++) {
+              // Upkeep first gives way to record saves for a moment (PDPP_INGEST_BACKGROUND_QUIET_MS), then asks.
+              for (let attempt = 0; attempt < 1000; attempt++) {
                 const locks = await peer.query(
                   "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
                 );
