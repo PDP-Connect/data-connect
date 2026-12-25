@@ -15,8 +15,7 @@ interface PublishedPort {
   readonly published: string;
 }
 
-function publishedPorts(webPort?: string): readonly PublishedPort[] {
-  const { PDPP_WEB_PORT: _inherited, ...env } = process.env;
+function publishedPorts(webPort = ""): readonly PublishedPort[] {
   const result = spawnSync(
     "docker",
     ["compose", "--env-file", "/dev/null", "-f", "deploy/docker/docker-compose.yml", "config", "--format", "json"],
@@ -24,10 +23,11 @@ function publishedPorts(webPort?: string): readonly PublishedPort[] {
       cwd: REPO_ROOT,
       encoding: "utf8",
       env: {
-        ...env,
+        ...process.env,
         DOCKER_HOST: "unix:///nonexistent.sock",
         PDPP_CREDENTIAL_ENCRYPTION_KEY: "placeholder",
-        ...(webPort ? { PDPP_WEB_PORT: webPort } : {}),
+        // Empty means "not set" to Compose, whatever this shell exports.
+        PDPP_WEB_PORT: webPort,
       },
     }
   );
