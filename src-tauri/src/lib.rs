@@ -11,6 +11,7 @@ mod attach_identity;
 mod attach_window;
 #[cfg(desktop)]
 mod console_port;
+mod launch_args;
 #[cfg(desktop)]
 mod main_thread_watchdog;
 #[cfg(desktop)]
@@ -104,6 +105,22 @@ fn desktop_log_builder() -> tauri_plugin_log::Builder {
         .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(
             LOG_ROTATED_FILES_KEPT,
         ))
+}
+
+/// The configuration built into this binary. The macro embeds data in the
+/// binary on every use, so the app expands it once, here.
+fn app_context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
+
+/// Answers `--help` and `--version` in the terminal. True means it did, and
+/// the app must not start.
+pub fn answered_in_terminal() -> bool {
+    let Some(question) = launch_args::question(std::env::args_os().skip(1)) else {
+        return false;
+    };
+    launch_args::print(&question.answer(app_context().package_info()));
+    true
 }
 
 pub fn run() {
@@ -259,7 +276,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(app_invoke_handler())
-        .build(tauri::generate_context!())
+        .build(app_context())
         .expect("error while building tauri application")
         .run(|app, event| match event {
             tauri::RunEvent::ExitRequested { code, api, .. } => {

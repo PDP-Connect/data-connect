@@ -4,5 +4,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    if dataconnect_lib::answered_in_terminal() {
+        return;
+    }
     dataconnect_lib::run();
 }
