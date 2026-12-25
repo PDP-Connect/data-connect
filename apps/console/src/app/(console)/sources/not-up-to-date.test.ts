@@ -101,21 +101,17 @@ test("the filter narrows the group, and a paged list claims no count", () => {
   assert.equal(heading(render(rows, true)), "Not fully up to date");
 });
 
-test("on a phone the everyday Sync now is in the menu; a repair button is still drawn", async () => {
+test("a source the person syncs has its Sync now drawn at every width, and the list has one action column", async () => {
   const sync = { kind: "sync_now" as const, label: "Sync now", filled: false };
   const doc = render([row("Mine", {}, { action: sync }), failed("Late")]);
   const button = (id: string) => doc.querySelector(`[data-source-row="${id}"] button.rr-g-need-action`)!;
   assert.equal(button("Mine").textContent, "Sync now");
-  assert.ok(button("Mine").classList.contains("rr-s-wide-only"));
+  assert.equal(button("Mine").className.includes("wide-only"), false);
   assert.equal(button("Late").textContent, "Try again");
-  assert.ok(!button("Late").classList.contains("rr-s-wide-only"));
-  const [css, view] = await Promise.all(["./sources-view.css", "./sources-view.tsx"].map((path) => readFile(new URL(path, import.meta.url), "utf8")));
-  // The menu is closed in static markup, so its phone item is read from the source.
-  assert.match(view!, /phoneSync \? <Menu\.Item className="rr-s-menu__item rr-s-phone-only"/);
-  const phone = css!.slice(css!.lastIndexOf("@media (max-width: 600px)"));
-  assert.match(css!, /\.rr-s-menu__item\.rr-s-phone-only \{\s*display: none;/);
-  assert.match(phone, /\.rr-s-phone-only \{\s*display: block;/);
-  assert.match(phone, /\.rr-s-wide-only \{\s*display: none;/);
+  const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  assert.doesNotMatch(css, /wide-only|phone-only/, "no rule takes the button off a phone");
+  assert.match(css, /\.rr-s:has\(\.rr-s-count-row ~ \.rr-g-need-action\) \.rr-g-group__body \{/);
+  assert.match(css, /\.rr-s > \.rr-g-needs \+ \.rr-g-group \{ margin-top: var\(--group-gap\); \}/);
 });
 
 test("Sort is offered from eight scheduled sources", () => {

@@ -139,7 +139,6 @@ import { ConnectionConfiguration, ConnectionSettingsHistory } from "./connection
 import { ConnectionConfirmation } from "./connection-confirmation.tsx";
 import { DeviceSteps } from "./device-steps.tsx";
 import { ConnectionDangerZone } from "./connection-danger-zone.tsx";
-import { dataHome } from "../add/data-home.ts";
 import { ConnectionDeviceRecoverySteps, ConnectionDiagnostics, ConnectionRecoverySummary, historyImportSentence, unfinishedHistorySentence } from "./connection-diagnostics.tsx";
 import { ConnectorInstallPrompt } from "./connector-install-prompt.tsx";
 import { AddAnotherAccount } from "./add-another-account.tsx";
@@ -1025,6 +1024,11 @@ export function ConnectorPageView({
   // A source that is fine says so first; what is early about it can wait a line.
   const healthy = !installedFilesInvalid && !sourceAnswer(answerSource, statusOptions).problem;
 
+  // A page with a problem still says when the source last synced, unless its sentence already does.
+  const problemSyncedAt = healthy || installedFilesInvalid || archived || revoked || neverConnected || running || /last synced|not synced/i.test(stateSentence.text)
+    ? null
+    : sourceDateLabel(lastSuccessfulSync(source), zone, language, renderedAt.getTime());
+
   // Words that name a problem and no step lead to the sync that explains it.
   const lastSyncHref = sourceStatus.seeLastSync && !archived && lastRun?.run_id ? `/sync-history/${encodeURIComponent(lastRun.run_id)}` : null;
 
@@ -1036,19 +1040,20 @@ export function ConnectorPageView({
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}
         sourceHeading={{ under: header.account }}
-        intro={installedFilesInvalid || healthy ? undefined : earlyNotice}
         mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} tileSize="subject" />}
         state={
           <>
             {installedFilesInvalid ? (
               <>
-                <ConnectorInstallPrompt connectorKey={installKey} displayName={serviceName} installedFilesInvalid routeId={connectionId} variant="notice" />
+                <ConnectorInstallPrompt connectorKey={installKey} displayName={serviceName} routeId={connectionId} variant="notice" />
                 {lastSynced && lastSynced !== TIME_NOT_AVAILABLE ? <p className="rr-g-second">{LAST_SYNCED_LABEL} {lastSynced}.</p> : null}
                 {sourceStatus.row === 8 && running ? <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} /> : null}
               </>
             ) : <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />}
-            {healthy && earlyNotice ? <p className="rr-g-page__intro">{earlyNotice}</p> : null}
+            {problemSyncedAt && problemSyncedAt !== TIME_NOT_AVAILABLE ? <p className="rr-g-second">{LAST_SYNCED_LABEL} {problemSyncedAt}.</p> : null}
             {headerAction || lastSyncHref || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{lastSyncHref ? <Link className={buttonClass({ tone: "outlined" })} href={lastSyncHref}>See the last sync</Link> : null}{headerAction}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
+            {/* What is early about a source comes after what it says and what the person can do. */}
+            {earlyNotice ? <p className="rr-g-page__intro">{earlyNotice}</p> : null}
           </>
         }
         technicalFold={gapDetails.length > 0 ? <ul data-testid="gap-details">{gapDetails.map((sentence) => <li key={sentence}>{sentence}</li>)}</ul> : undefined}
@@ -1135,7 +1140,6 @@ export function ConnectorPageView({
           {<ConnectionDangerZone
             section="remove"
             appNames={removalAppNames}
-            dataHome={dataHome()}
             removeName={deviceSource ? serviceName : displayName}
             connectorNotInstalled={connectorNotInstalled}
             activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
@@ -1152,8 +1156,7 @@ export function ConnectorPageView({
             uploaded={source.source_kind === "manual"}
           />}
 
-      {!archived && (originNote || (installedFilesInvalid && earlyNotice)) ? <RowGroup label="About">
-        {installedFilesInvalid && earlyNotice ? <p className="rr-g-second">{earlyNotice}</p> : null}
+      {!archived && originNote ? <RowGroup label="About">
         {originNote ? <p className="rr-g-second" data-testid="definition-origin" role="note">{originNote}</p> : null}
       </RowGroup> : null}
 
@@ -2111,7 +2114,7 @@ export function ScheduleSummary({ displayName, lastSuccessfulAt = null, overdueS
   asLink?: boolean; displayName: string; lastSuccessfulAt?: string | null; schedule: RefSchedule | null; scheduleError: string | null; sourceInstances: DeviceSourceInstance[]; now?: Date; disconnected?: boolean; paused?: boolean; showDeviceLink?:boolean; person: PersonDateSettings;
 }) {
   const notInstalled = isConnectorNotInstalled({ connector_implementation: connectorImplementation });
-  let installText = `Not checked until ${displayName} is installed again.`;
+  let installText = `Not checked until ${displayName} is repaired.`;
   if (connectorImplementation?.state === "restoring") {
     installText = "Not checked while DataConnect restores this connection.";
   } else if (connectorImplementation?.state === "not_published") {

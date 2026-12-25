@@ -103,7 +103,7 @@ test("the removal form replaces its row and keeps its fields and keyboard focus"
 		assert.ok(![...container.querySelectorAll("button .rr-g-row__name")].some(name => name.textContent === "Remove Northwind, work"));
 		const form = container.querySelector("form");
 		assert.ok(form);
-		assert.match(form.textContent ?? "", /Your records are kept\. Apps that can read them still can\./);
+		assert.match(form.textContent ?? "", /Your records stay here\./);
 		const fields = new dom.window.FormData(form);
 		assert.equal(fields.get("connection_id"), "cin_test");
 		assert.equal(fields.get("confirm_revoke"), "yes");
@@ -125,10 +125,9 @@ function keptRecordsDescription(container: HTMLElement): HTMLElement {
 }
 
 for (const [names, consequence] of [
-  [[], "Apps can no longer read them from DataConnect."],
-  [["Archive Reader"], "Archive Reader can still read them. You can end that under Apps."],
-  [["Archive Reader", "Claude"], "Archive Reader and Claude can still read them. You can end that under Apps."],
-  [["Archive Reader", "Claude", "Calendar Reader"], "3 apps can still read them. You can end that under Apps."],
+  [[], "Your records stay here."],
+  [["Archive Reader"], "Your records stay here, and apps you approved can still read them."],
+  [["Archive Reader", "Claude", "Calendar Reader"], "Your records stay here, and apps you approved can still read them."],
 ] as const) {
   test(`keeping records describes ${names.length} reading apps and leaves the delete choice unchanged`, async () => {
     const appNames = Promise.resolve(names);
@@ -138,13 +137,10 @@ for (const [names, consequence] of [
         await appNames;
       });
       const description = keptRecordsDescription(container);
-      assert.equal(description.textContent, `Stops syncing and signs DataConnect out of Northwind, work. Your records are kept. ${consequence}`);
-      const link = description.querySelector("a");
-      assert.equal(link?.getAttribute("href"), names.length ? "/apps" : undefined);
-      assert.equal(link?.textContent, names.length ? "Apps" : undefined);
-      assert.equal(link?.closest("label"), names.length ? null : undefined);
+      assert.equal(description.textContent, `Stops syncing and signs DataConnect out of Northwind, work. ${consequence}`);
+      assert.equal(description.querySelector("a"), null);
       assert.equal(container.querySelector('input[value="erase"] + span .rr-g-second')?.textContent,
-        "Deletes DataConnect’s saved copy for Northwind, work on your server. This cannot be undone. Apps keep any copies they already took, but stop receiving future records from this account.");
+        "Deletes your Northwind, work records from DataConnect. This cannot be undone. Apps keep any copies they already took.");
     }, null, appNames);
   });
 }
@@ -155,7 +151,7 @@ test("a pending or failed Apps read keeps the general consequence without a link
     await click(container, "Remove Northwind, work");
     const verifyFallback = () => {
       const description = keptRecordsDescription(container);
-      assert.equal(description.textContent, "Stops syncing and signs DataConnect out of Northwind, work. Your records are kept. Apps that can read them still can.");
+      assert.equal(description.textContent, "Stops syncing and signs DataConnect out of Northwind, work. Your records stay here.");
       assert.equal(description.querySelector("a"), null);
     };
     verifyFallback();
@@ -220,12 +216,10 @@ test("the desktop confirmation says where the records will be erased", async () 
   const { renderToStaticMarkup } = await import("react-dom/server");
   const html = renderToStaticMarkup(createElement(ConnectionDangerZone, {
     connectionId: "personal",
-    dataHome: "desktop",
     displayName: "Practice source",
     initialDialog: "delete",
   }));
-  assert.match(html, /Deletes DataConnect’s saved copy for Practice source on the computer running DataConnect/);
-  assert.doesNotMatch(html, /on your server/);
+  assert.match(html, /Deletes your Practice source records from DataConnect\./);
 });
 
 test("two accounts keep deletion and active-run cancellation scoped to the selected account", async () => {
@@ -256,9 +250,9 @@ test("two accounts keep deletion and active-run cancellation scoped to the selec
     assert.equal(fields.get("connection_id"), "personal");
     assert.equal(fields.get("cancel_run_id"), "personal-run");
     assert.doesNotMatch(container.textContent ?? "", /other.*(account|connection).*session/i);
-    assert.match(container.textContent ?? "", /Deletes DataConnect’s saved copy for Personal on your server/);
+    assert.match(container.textContent ?? "", /Deletes your Personal records from DataConnect\./);
     assert.match(container.textContent ?? "", /copies they already took/i);
-    assert.match(container.textContent ?? "", /future|stop.*receiv|no longer.*read/i);
+    assert.doesNotMatch(container.textContent ?? "", /to turn this on/);
   } finally {
     await act(async () => root.unmount());
     container.remove();

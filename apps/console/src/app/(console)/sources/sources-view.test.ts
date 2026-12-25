@@ -597,7 +597,7 @@ test("the first status action is filled when the first source has no action", ()
       ...status, action: { kind: "repair_sign_in", label: "Sign in again", filled: true },
     } },
     { ...base, id: "install", needKind: "install", statusWords: {
-      ...status, action: { kind: "install", label: "Reinstall", filled: true },
+      ...status, action: { kind: "install", label: "Repair", filled: true },
     } },
   ]);
   const actionlessRow = html.indexOf('data-source-row="waiting"');
@@ -605,7 +605,7 @@ test("the first status action is filled when the first source has no action", ()
   const actions = [...html.matchAll(/<a class="([^"]*) rr-g-need-action"[^>]*>([^<]+)<\/a>/g)];
   assert.deepEqual(actions.map(([, style, label]) => [label, style]), [
     ["Sign in again", buttonClass({ tone: "filled" })],
-    ["Reinstall", buttonClass({ tone: "outlined" })],
+    ["Repair", buttonClass({ tone: "outlined" })],
   ]);
 });
 
@@ -950,7 +950,7 @@ test("at 390px the status and last-synced boxes do not intersect", async () => {
   }
 });
 
-test("sources that need installing again are in Needs you, with no Waiting more than a week box", () => {
+test("sources that need a repair are in Needs you, with no Waiting more than a week box", () => {
   const [base] = seededViews("healthy").instances;
   assert.ok(base);
   const need = (id: string, olderNeed: boolean) => ({
@@ -959,12 +959,12 @@ test("sources that need installing again are in Needs you, with no Waiting more 
     displayName: id,
     needKind: "install" as const,
     listSync: { at: new Date(NOW.getTime() - 30 * 86_400_000).toISOString(), scheduled: false, overdue: false, olderNeed },
-    statusWords: { row: 4 as const, words: "Needs installing again", tone: "attention" as const, needsYou: true, action: { kind: "install" as const, label: "Reinstall", filled: true } },
+    statusWords: { row: 4 as const, words: "Amazon needs a repair.", tone: "attention" as const, needsYou: true, action: { kind: "install" as const, label: "Repair", filled: true } },
   });
   const html = renderSourcesView([need("recent-install", false), need("old-install", true)]);
   assert.match(html, /Needs you · 2/);
   assert.doesNotMatch(html, /Waiting more than a week/);
-  assert.match(html, /2 data sources need installing again\./);
+  assert.match(html, /2 data sources need a repair\./);
 });
 
 const RESUME_SCHEDULE_VERDICT = { channel: "calm", forward_statement: "", annotations: [], streams: [], pill: { label: "Healthy", tone: "green" }, required_actions: [{ affects: [], audience: "owner", cta: "Resume schedule", kind: "reattach_schedule", satisfied_when: { kind: "schedule_attached_and_enabled" }, surface: { kind: "schedule" }, terminal: false, urgency: "soon" }] };

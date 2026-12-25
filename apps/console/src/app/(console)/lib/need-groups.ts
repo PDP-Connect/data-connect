@@ -13,8 +13,6 @@ import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
 import type { RefConnectorSummary } from "./ref-client.ts";
 import type { SourceStatusWords } from "./source-status-words.ts";
 
-export const INSTALL_NEED_LINK = "?need=install#older-source-needs";
-
 export type NeedKind = "waiting" | "sign_in" | "install" | "stopped" | "collector";
 
 /** The order the lines run in: a step to finish first, then sign in, install, stopped, collector. */
@@ -23,7 +21,7 @@ export const NEED_ORDER = ["waiting", "sign_in", "install", "stopped", "collecto
 const GROUP_SENTENCE: Record<NeedKind, string> = {
   waiting: "are waiting for you to finish a step",
   sign_in: "need a new sign-in",
-  install: "need installing again",
+  install: "need a repair",
   stopped: "stopped syncing",
   collector: "couldn’t copy records from your devices",
 };

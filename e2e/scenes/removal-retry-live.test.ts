@@ -67,7 +67,7 @@ for (const mode of ["keep", "erase"] as const) {
           await page.goto(`${stack.baseUrl}/data-sources`, { waitUntil: "networkidle" })
           const nameInput = page.getByRole("textbox", { name: "Type the data source name to confirm deletion" })
           const confirmation = page.getByRole("radio", { name: mode === "keep" ? /Keep its saved records/ : /Also delete its saved records/ })
-          const submit = page.getByRole("button", { name: mode === "keep" ? "Remove and keep records" : "Delete the records and remove", exact: true })
+          const submit = page.getByRole("button", { name: mode === "keep" ? "Remove and keep records" : "Remove and delete records", exact: true })
           // The list's "Remove…" opens the removal section of the source's own page, where both choices are.
           if (mode === "keep") {
             await page.getByRole("button", { name: /^More actions for Steam/ }).first().click()

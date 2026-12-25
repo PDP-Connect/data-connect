@@ -188,7 +188,7 @@ test("row 4 asks the owner to wait during an automatic restore", () => {
   assert.deepEqual(sourceStateSentence(value, { now: NOW, name: "Example source" }), { text: copy, slot: null });
   assert.ok(!sourceRowMenuItems(toSourceInstanceView(value, { now: NOW })).some((item) => item.kind === "sync"));
 });
-test("row 4 offers Reinstall for a missing or deliberately uninstalled connector", () => assertRow(4, "Example source needs to be installed again before it can sync.", "attention", { kind: "install", label: "Reinstall", filled: true }));
+test("row 4 offers Repair for a missing or deliberately uninstalled connector", () => assertRow(4, "Example source needs a repair.", "attention", { kind: "install", label: "Repair", filled: true }));
 test("row 5 uses the server action or starts a sync when no server action exists", () => {
   const status = sourceStatusWords(fixture(5), { now: NOW });
   // DIRECTION.md, one status table row 5: the needs-you status has one next action.
@@ -278,7 +278,7 @@ test("a paused archive sentence mentions sign-in only when repair is available",
   );
   assert.match(
     sourceStateSentence({ ...archive, credential_kind: "api_key" }, { now: NOW, name: "Example source", signInRepairAvailable: true }).text,
-    /^Paused\. Your records are kept\. The saved key stays available\./,
+    /^Paused\. Your records are kept\.(?! The saved key)/,
   );
 });
 test("row 11 words an active sync", () => assertRow(11, "Syncing now", "plain"));
@@ -532,7 +532,7 @@ test("coming times are relative, and a late schedule is said plainly", () => {
       last_successful_run: successfulRun,
       schedule: { ...scheduleOf, scheduler_backoff: { ...schedulerBackoff, consecutive_failures: 0, reason_class: "source_pressure", next_run_at: inTwentyMinutes } },
     })),
-    "Example source asked DataConnect to slow down. It will try again on its own in 20 minutes."
+    "Example source asked DataConnect to slow down. DataConnect will try again on its own in 20 minutes."
   );
   assert.equal(
     sentence(source({
@@ -540,7 +540,7 @@ test("coming times are relative, and a late schedule is said plainly", () => {
       last_successful_run: successfulRun,
       schedule: { ...scheduleOf, scheduler_backoff: { ...schedulerBackoff, consecutive_failures: 0, reason_class: "retry", next_run_at: inTwentyMinutes } },
     })),
-    "Example source asked DataConnect to slow down. It will try again on its own in 20 minutes."
+    "Example source asked DataConnect to slow down. DataConnect will try again on its own in 20 minutes."
   );
   assert.equal(sentence(fixture(12)), "The last sync did not finish. DataConnect will try again on its own.");
 });
@@ -954,7 +954,7 @@ test("a degraded partial slow-down with no automatic retry shows the slow-down c
     schedule: automaticSchedule,
   });
   const result = sourceStatusWords(slow, { now: NOW });
-  assert.equal(result.words, "Not copied: friends. Steam asked DataConnect to slow down.");
+  assert.equal(result.words, "Not copied: friends. Steam asked DataConnect to slow down. Wait a while, then try again.");
   assert.deepEqual(result.action, { kind: "sync_now", label: "Try again", filled: false });
   assert.equal(result.needsYou, false);
 });
@@ -2373,4 +2373,16 @@ test("a switched-off schedule is not the step a half-set-up source asks for", ()
   const value = source({ terminal_setup_disposition: "unverified_missing_counts", manual_start: { admitted: true },
     rendered_verdict: verdict("Healthy", [requiredAction({ kind: "reattach_schedule", cta: "Resume schedule", surface: { kind: "schedule" } })]) });
   assert.equal(sourceStatusWords(value, { now: NOW }).action?.label, "Try again");
+});
+
+test("a limit at the service: with a sync coming there is no retry to press, with none the line says to wait", () => {
+  const rateLimited = { code: "rate_limited", message: "x", origin: null, retryable: true };
+  const failed = (next: string | null) => sourceStatusWords(source({ connector_display_name: "Steam", last_run: failedRun(rateLimited),
+    schedule: Object.assign({}, automaticSchedule, { next_due_at: next }) }), { now: NOW });
+  const coming = failed(new Date(NOW.getTime() + 60 * 60 * 1000).toISOString());
+  assert.equal(coming.words, "Steam asked DataConnect to slow down. DataConnect will try again on its own.");
+  assert.equal(coming.action, null);
+  const waiting = failed(null);
+  assert.equal(waiting.words, "Steam asked DataConnect to slow down. Wait a while, then try again.");
+  assert.equal(waiting.action?.label, "Try again");
 });

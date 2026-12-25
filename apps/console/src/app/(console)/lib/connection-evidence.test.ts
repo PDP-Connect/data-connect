@@ -856,11 +856,11 @@ test("derivePrimaryRowAction words the cooldown's time in the person's own langu
 
 test("derivePrimaryRowAction words an install the server refuses to run: what stopped this attempt and what to do", () => {
   const invalid = derivePrimaryRowAction({ connectorId: "steam", hasLocalDeviceProgress: false, manualStart: { admitted: false, reason: "connector_install_invalid", until: null }, displayName: "Steam" });
-  assert.deepEqual(invalid, { kind: "reinstall_needed", detail: "DataConnect couldn’t check Steam’s files, so it can’t sync. Install it again." });
+  assert.deepEqual(invalid, { kind: "reinstall_needed", detail: "Steam needs a repair." });
   const missing = derivePrimaryRowAction({ connectorId: "steam", hasLocalDeviceProgress: false, manualStart: { admitted: false, reason: "connector_not_installed", until: null }, displayName: "Steam" });
-  assert.deepEqual(missing, { kind: "reinstall_needed", detail: "Steam needs to be installed again before it can sync." });
+  assert.deepEqual(missing, { kind: "reinstall_needed", detail: "Steam needs a repair." });
   const unnamed = derivePrimaryRowAction({ connectorId: "steam", hasLocalDeviceProgress: false, manualStart: { admitted: false, reason: "connector_install_invalid", until: null } });
-  assert.equal(unnamed.kind === "reinstall_needed" && unnamed.detail.startsWith("DataConnect couldn’t check This data source’s files, so it can’t sync. Install it again."), true);
+  assert.equal(unnamed.kind === "reinstall_needed" && unnamed.detail.startsWith("This data source needs a repair."), true);
 });
 
 test("derivePrimaryRowAction keeps local-device push mode non-clickable even for a browser-bound key", () => {

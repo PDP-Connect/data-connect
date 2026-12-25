@@ -22,7 +22,7 @@ import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
  * without a browser harness.
  */
 
-import { CONNECTOR_INSTALL_INVALID_CODE, connectorReinstallWords, manualStartNeedsInstall } from "./connector-implementation.ts";
+import { connectorReinstallWords, manualStartNeedsInstall } from "./connector-implementation.ts";
 import { enumLabel } from "./enum-labels.ts";
 import type { AxisChip, EvidenceTone } from "@pdpp/display";
 import { formatAttentionAxis, formatCoverageAxis, formatFreshnessAxis, formatOutboxAxis, formatRelative } from "@pdpp/display";
@@ -1086,7 +1086,7 @@ export function manualStartRefusalSentence(answer: RefManualStartAdmission | nul
   if (answer?.admitted !== false) return null;
   if (answer.reason === "run_already_active") return "A sync is already running.";
   if (manualStartNeedsInstall(answer)) {
-    return connectorReinstallWords(name ?? "This data source", answer.reason === CONNECTOR_INSTALL_INVALID_CODE);
+    return connectorReinstallWords(name ?? "This data source");
   }
   if (answer.reason !== PROVIDER_PRESSURE_REFUSAL) return null;
   const until = answer.until ? new Date(answer.until) : null;

@@ -509,6 +509,9 @@
 
 .rr-s-banner { margin: 0 0 var(--pad-block); }
 
+/* The box is not a row group, so the group after it asks for the gap every other group has. */
+.rr-s > .rr-g-needs + .rr-g-group { margin-top: var(--group-gap); }
+
 .rr-s-last-sync-heading + :is(.rr-s-list, .rr-s-folded__list, .rr-g-needs-list) {
   border-top: 0;
 }
@@ -518,8 +521,14 @@
     --rr-s-action-space: 0px;
   }
 
-  .rr-s .rr-g-group__body:has(.rr-s-count-row ~ .rr-g-need-action) {
+  /* One action column for the whole list, so "Last synced" stands in one place down the page. */
+  .rr-s:has(.rr-s-count-row ~ .rr-g-need-action) .rr-g-group__body {
     --rr-s-action-space: calc(10rem + var(--gap-tight));
+  }
+
+  /* The Needs you box insets its rows, so it takes that inset out of its own action column. */
+  .rr-s:has(.rr-s-count-row ~ .rr-g-need-action) .rr-g-needs .rr-g-group__body {
+    --rr-s-action-space: calc(10rem + var(--gap-tight) - var(--pad-block) - var(--hairline));
   }
 
   .rr-s-last-sync-heading {
@@ -610,6 +619,11 @@
     min-width: 0;
   }
 
+  /* Why a source needs attention is read no smaller than when it last synced. */
+  .rr-s-row__status {
+    font-size: var(--text-second);
+  }
+
   .rr-g-need-row .rr-s-row__status-when {
     white-space: normal;
     overflow-wrap: anywhere;
@@ -641,20 +655,7 @@
   white-space: nowrap;
 }
 
-/* One act drawn two ways: a button on a wide screen, a menu item on a phone. */
-.rr-s-menu__item.rr-s-phone-only {
-  display: none;
-}
-
 @media (max-width: 600px) {
-  .rr-s-menu__item.rr-s-phone-only {
-    display: block;
-  }
-
-  .rr-g-need-row > .rr-s-wide-only {
-    display: none;
-  }
-
   /* A list row's button keeps its own width, under the words. Only the Needs you box draws full-width buttons. */
   .rr-s .rr-g-need-row:not(.rr-g-needs *) > .rr-g-need-action,
   .rr-s .rr-g-need-row:not(.rr-g-needs *) > .rr-g-need-action > button {

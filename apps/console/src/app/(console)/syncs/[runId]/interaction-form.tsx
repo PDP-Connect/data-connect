@@ -104,7 +104,7 @@ export function RunInteractionForm({ runId, interactionId, kind, message, fields
           {effectiveFields.map((field) => {
             const fieldId = `interaction-${interactionId}-${field.name}`;
             return (
-              <Field id={fieldId} key={field.name} label={<>{field.label || field.name}{field.required ? <span aria-hidden="true"> *</span> : null}</>}>
+              <Field id={fieldId} key={field.name} label={<>{field.label || field.name}{field.required && effectiveFields.length > 1 ? <span aria-hidden="true"> *</span> : null}</>}>
                 <IcInput
                   autoComplete={field.autocomplete ?? "off"}
                   id={fieldId}
@@ -119,14 +119,13 @@ export function RunInteractionForm({ runId, interactionId, kind, message, fields
         </>
       ) : null}
       <p className="rr-g-second">
-        {kind === "credentials" ? `DataConnect passes these to ${serviceName ?? "the service"} for this sign-in only. It does not keep them.` : "Your answer is used only for this sync. DataConnect does not save it with the data source."}
+        {kind === "credentials" ? `DataConnect passes these to ${serviceName ?? "the service"} for this sign-in only. It does not keep them.` : kind === "otp" ? "DataConnect uses this code only for this sync." : "Your answer is used only for this sync. DataConnect does not save it with the data source."}
       </p>
       {state.error ? (
         <p role="alert">
           <StateMark tone="attention">{state.error}</StateMark>
         </p>
       ) : null}
-      {kind === "otp" ? <p className="rr-g-second" id={`cancel-code-${interactionId}`}>Cancel skips this code request. The sync may continue without it.</p> : null}
       {confirmingCancel ? (
         <fieldset className="rr-g-stack">
           <legend>Cancel this request? DataConnect stops waiting for your answer.</legend>
@@ -144,8 +143,8 @@ export function RunInteractionForm({ runId, interactionId, kind, message, fields
           <Button tone={submitTone} disabled={isPending} type="submit">
             {isPending ? "Submitting…" : effectiveSubmitLabel}
           </Button>
-          {kind !== "credentials" ? <Button aria-describedby={kind === "otp" ? `cancel-code-${interactionId}` : undefined} tone="outlined" disabled={isPending} onClick={handleCancel} type="button">
-            Cancel
+          {kind !== "credentials" ? <Button tone="outlined" disabled={isPending} onClick={handleCancel} type="button">
+            {kind === "otp" ? "Skip" : "Cancel"}
           </Button> : null}
         </div>
       )}

@@ -702,7 +702,7 @@ test("needs-you rows contain their source or request details and follow the requ
   assert.equal(data.needs[0]?.detail, "Calendar and Browser");
   assert.equal(data.needs[0]?.syncNote, null);
   // Lead decision (home-pictures 1): status words sit on their own line, capital first, as the wording function gives them.
-  assert.equal(data.needs.filter((need) => need.kind !== "group").find((need) => need.name === "Amazon")?.status?.words, "Amazon needs to be installed again before it can sync.");
+  assert.equal(data.needs.filter((need) => need.kind !== "group").find((need) => need.name === "Amazon")?.status?.words, "Amazon needs a repair.");
   // Each waiting request opens its own review page, never the Apps list.
   assert.deepEqual(
     data.needs.flatMap((need) => need.kind === "approval" ? [need.actionHref] : []),
@@ -1477,14 +1477,14 @@ test("Home groups multiple sources with the same action and keeps links to each 
   })];
   const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
   assert.equal(data.needs.length, 1);
-  assert.equal(data.needs[0]?.name, "2 data sources need installing again.");
+  assert.equal(data.needs[0]?.name, "2 data sources need a repair.");
   const [group] = data.needs;
   assert.ok(group?.kind === "group");
   assert.deepEqual(group.items.map((item) => item.actionHref), [
     HREFS.source(sources[1]!.connection_id), HREFS.source(sources[0]!.connection_id),
   ]);
   assert.equal(data.needs[0]?.detail, "Old books and Ava’s messages");
-  assert.ok(data.needs[0]?.syncNote?.startsWith("Oldest: "));
+  assert.equal(data.needs[0]?.syncNote, "Not synced since Sep 1");
 });
 
 test("Home caps Sources at five and orders syncing, retrying and last synced", () => {
@@ -1620,7 +1620,7 @@ test("Home keeps device names and the oldest copy date while sync totals are ref
     const group = model(sources);
     assert.ok(group?.kind === "group");
     assert.deepEqual(group.items.map((item) => item.name), ["Travel laptop", "Office computer", "Home computer"]);
-    assert.equal(group.syncNote, "Oldest: Nov 9");
+    assert.equal(group.syncNote, "Not synced since Nov 9");
     assert.equal(group.items[0]?.syncNote, "Last synced Nov 9");
   }
 });
@@ -1774,30 +1774,24 @@ test("a need from 3 days ago leads Home as a row, and the quiet line stays away"
   assert.equal(home.olderNeeds, null);
 });
 
-test("older reinstall needs link to the Data sources group and count recent members too", () => {
+test("a source that needs a repair leads Home however long it has waited", () => {
   const home = homeOf([needSince(ago(3), "Library"), needSince(ago(20), "Orders"), needSince(ago(95), "Photos")]);
-  assert.deepEqual(home.needs.map((need) => need.name), ["Library"], "only this week’s need is a row");
-  assert.deepEqual(home.olderNeeds, [{ href: "/sources?need=install#older-source-needs", line: "3 data sources need installing again." }]);
+  assert.deepEqual(home.needs.map((need) => need.name), ["3 data sources need a repair."]);
+  assert.equal(home.olderNeeds, null);
 
   const onlyOld = homeOf([needSince(ago(95), "Photos")]);
-  assert.equal(onlyOld.needsVisible, false, "no recent need: Needs you is not shown");
-  assert.equal(onlyOld.olderNeeds?.[0]?.line, "1 data source has been waiting more than a week");
-  assert.equal(onlyOld.needingSources.length, 1, "the full group stays counted for the Data sources list");
+  assert.equal(onlyOld.needsVisible, true);
+  assert.deepEqual(onlyOld.needs.map((need) => need.name), ["Photos"]);
+  assert.equal(onlyOld.olderNeeds, null);
 });
 
-test("the reinstall heading counts only sources that belong to the destination group", () => {
+test("the repair group counts only what Data sources lists in it", () => {
   const active = [needSince(ago(20), "Orders"), needSince(ago(95), "Photos")];
   const unfinished = needSince(ago(25), "Library", { total_records: 0, total_records_state: "known_zero" });
   const home = homeOf([...active, unfinished]);
 
-  assert.equal(home.needingSources.length, 3, "Home can see the unfinished source");
-  assert.deepEqual(home.olderNeeds, [
-    { href: "/sources?need=install#older-source-needs", line: "2 data sources need installing again." },
-    { href: "/sources#older-source-needs", line: "1 data source has been waiting more than a week" },
-  ]);
-  assert.deepEqual(homeOf([active[0]!, unfinished]).olderNeeds, [
-    { href: "/sources#older-source-needs", line: "2 data sources have been waiting more than a week" },
-  ], "a single eligible source cannot open a group");
+  assert.deepEqual(home.needs.map((need) => need.name), ["2 data sources need a repair."]);
+  assert.deepEqual(home.olderNeeds, [{ href: "/sources#older-source-needs", line: "1 data source has been waiting more than a week" }]);
 });
 
 test("a need is recent for exactly seven days, and a request is dated by when it was made", () => {
@@ -1940,14 +1934,13 @@ test("a read dated in the future is not the newest activity, in either clock mod
   );
 });
 
-test("phone order: subtitle, recent needs, new records, apps, the quiet line, then the Data sources line", () => {
+test("phone order: subtitle, needs with the repair group, new records, apps, then the Data sources line", () => {
   const home = homeOf([needSince(ago(2), "Library"), needSince(ago(40), "Orders"), statusSource(20, "Spotify")]);
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", activitySlot: "ChatGPT read your Slack 34 minutes ago.", data: home, now: NOW.getTime(), timezoneOffset: 0 }));
-  const places = ["ChatGPT read your Slack 34 minutes ago.", "Needs you", "New in your data", "Apps that can read your data", "2 data sources need installing again.", "Data sources"].map((text) => html.indexOf(text));
+  const places = ["ChatGPT read your Slack 34 minutes ago.", "Needs you", "2 data sources need a repair.", "New in your data", "Apps that can read your data", "Data sources"].map((text) => html.indexOf(text));
   assert.ok(places.every((at) => at >= 0), `every part is on the page: ${places.join(",")}`);
   assert.deepEqual([...places].sort((left, right) => left - right), places, "the page is one column on a phone, so this document order is the phone order");
   assert.equal(html.match(/>Data sources</g)?.length, 1, "one Data sources line, since needs are listed on its page");
-  assert.ok(!html.includes(">Orders<"), "the 40-day-old need is not a row on Home");
 });
 
 test("source: on a wide screen the apps stay in the second column while the lead and the rest share the first", async () => {

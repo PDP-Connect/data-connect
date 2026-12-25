@@ -40,8 +40,11 @@ test("a code card says the service's own words once and never this app's stand-i
     assert.equal(serviceMessage({ message: stand_in }), "");
   }
   assert.match(source, /\{message \? <p className="rr-g-second">\{message\}<\/p> : null\}/);
-  // The words about Cancel stay directly above the buttons.
-  assert.ok(source.indexOf("Cancel skips this code request") > source.indexOf("state.error ?"));
+  // One line says how the code is used; the button says what skipping is, so no line explains it.
+  assert.match(source, /DataConnect uses this code only for this sync\./);
+  assert.doesNotMatch(source, /Cancel skips this code request/);
+  assert.match(source, /kind === "otp" \? "Skip" : "Cancel"/);
+  assert.match(source, /field\.required && effectiveFields\.length > 1/);
   const css = readFileSync(new URL("../../../../styles/grammar.css", import.meta.url), "utf8");
   assert.match(css, /\.rr-g-need-row:has\(> \.rr-g-need-action form\) \{ padding-bottom: var\(--pad-block\); \}/);
 });

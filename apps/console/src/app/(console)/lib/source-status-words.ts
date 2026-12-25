@@ -21,7 +21,7 @@ import type { StreamManifestEntry } from "@pdpp/display";
 import { midSentenceKind, sourceRecordLabelInSentence } from "./source-record-label.ts";
 import { allGapKinds, GAP_CONDITIONS, mainLineKinds, shareSentence } from "./not-copied-words.ts";
 import { manualStartRefusalSentence, summarizeOutboxStallRemediation } from "./connection-evidence.ts";
-import { connectorReinstallWords, isConnectorNotInstalled } from "./connector-implementation.ts";
+import { connectorReinstallWords, isConnectorNotInstalled, REPAIR_LABEL } from "./connector-implementation.ts";
 import { projectSourceActionability } from "./source-actionability.ts";
 import { sourceRecordCount } from "./source-record-count.ts";
 import { LAST_SYNCED_LABEL } from "../sources/sources-copy.ts";
@@ -355,7 +355,7 @@ function refreshRow(source: RefConnectorSummary, name: string, when: string | nu
   return { row: 17, words: lastSynced ?? "Hasn’t synced yet", tone: "plain", action: syncAction(source), sentence: { text: `${when ? `${syncedClause} ` : ""}${cadenceClause}`.trim() || "Hasn’t synced yet.", slot: null }, problem: false };
 }
 
-export const REINSTALL_SOURCE = "Reinstall";
+export const REINSTALL_SOURCE = REPAIR_LABEL;
 
 export { connectorReinstallWords };
 
@@ -391,10 +391,7 @@ function pausedSentence(source: RefConnectorSummary, options: SourceStatusOption
   }
   const lastSync = when ? ` Last synced ${when}.` : "";
   const language = options.language ?? DEFAULT_LANGUAGE;
-  if (options.signInRepairAvailable) {
-    if (keptSecretWord(source.credential_kind) === "key") {
-      return `Paused. ${recordsKept(language)} The saved key stays available.${lastSync}`;
-    }
+  if (options.signInRepairAvailable && keptSecretWord(source.credential_kind) !== "key") {
     return `Paused. ${recordsKept(language, ["records", "sign-in"])}${lastSync}`;
   }
   return `Paused. ${recordsKept(language)}${lastSync}`;
@@ -850,7 +847,9 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   }
   // A stop that is fixed by a sync and has none to offer, because the server refused one, says what the server said.
   const shown = cause.needsPerson ? sentence : `${sentence}${refusalTail(source, options)}`;
-  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: shown, tone: repairsSignIn(cause) ? "attention" : "plain", action: label && (repairsSignIn(cause) ? canActOnSource(source) : canStartSync(source)) ? action(repairsSignIn(cause) ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: shown, slot: null }, problem: true };
+  const offered = label && (repairsSignIn(cause) ? canActOnSource(source) : canStartSync(source)) ? action(repairsSignIn(cause) ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null;
+  const answered = atTheServiceAnswer(source, options, cause, shown, offered);
+  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: answered.text, tone: repairsSignIn(cause) ? "attention" : "plain", action: answered.action, sentence: { text: answered.text, slot: null }, problem: true };
 }
 
 export type SourceGapClass = "needs_person" | "automatic_retry" | "not_retried" | "informational";
@@ -947,7 +946,8 @@ function didNotComeRow(source: RefConnectorSummary, options: SourceStatusOptions
   if (automaticRetry(source)) {
     return retryingStatus(source, options, name, false, known?.sentence);
   }
-  return { row: 16, words, tone: "plain", action: retryAfterFailure(source, !known?.slowDown), sentence: { text: words, slot: null }, problem: true };
+  const answered = atTheServiceAnswer(source, options, known, words, retryAfterFailure(source, !known?.slowDown));
+  return { row: 16, words: answered.text, tone: "plain", action: answered.action, sentence: { text: answered.text, slot: null }, problem: true };
 }
 
 function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOptions, name: string): MatchedStatus | null {
@@ -1239,7 +1239,23 @@ export function slowDownCause(name: string): string {
 
 /** Describes a source slowdown when another attempt is pending. */
 export function slowDownSentence(name: string, when = ""): string {
-  return `${slowDownCause(name)} It will try again on its own${when}.`;
+  return `${slowDownCause(name)} ${tryAgainOnItsOwn(when)}`;
+}
+
+/** Said beside the retry when the service asked for fewer requests and no sync is coming by itself. */
+export const WAIT_THEN_TRY_AGAIN = "Wait a while, then try again.";
+
+/**
+ * A limit or an outage at the service: with a schedule armed the next sync comes by itself, and the line says so. After
+ * a limit the row then offers no retry, which would ask more of a service that asked for less; with nothing coming it
+ * says to wait. Every other cause is returned as it was.
+ */
+function atTheServiceAnswer(source: RefConnectorSummary, options: SourceStatusOptions, cause: SyncCause | null, text: string, offered: SourceStatusAction | null): { text: string; action: SourceStatusAction | null } {
+  if (!cause || cause.needsPerson || !(cause.slowDown || cause.unavailable)) return { text, action: offered };
+  if (options.scheduleConfirmed !== false && scheduleArmed(source, options.now)) {
+    return { text: `${text} ${tryAgainOnItsOwn()}`, action: cause.slowDown ? null : offered };
+  }
+  return { text: cause.slowDown && offered && !manualStartWithheld(source) ? `${text} ${WAIT_THEN_TRY_AGAIN}` : text, action: offered };
 }
 export interface SourceStateSentenceOptions extends SourceStatusOptions {
   name: string;

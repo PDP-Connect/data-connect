@@ -132,7 +132,7 @@ test("delete and revoke surface a failed browser-session purge and offer the ret
 
 test("delete copy erases this connection, discloses grants, and offers cancel-run for an in-flight run", async () => {
   const src = await read(DANGER_ZONE_FILE);
-  assert.match(src, /Deletes DataConnect’s saved copy for/);
+  assert.match(src, /Deletes your \$\{name\} records from DataConnect\./);
   assert.match(src, /This cannot be undone/);
   assert.match(src, /Apps keep any copies they already took/);
   assert.match(src, /Stop the sync and delete/);
@@ -149,8 +149,8 @@ test("delete requires reproducing the connection id before the destructive submi
 
 test("lifecycle actions use their group title without a bordered red box", async () => {
   const src = await read(DANGER_ZONE_FILE);
-  // GRAMMAR.md 4: Remove is its own group, labelled, last.
-  assert.match(src, /<RowGroup id="danger-zone" label="Remove">/);
+  // GRAMMAR.md 4: Remove is its own group, last. Its one row says Remove, so the group has no heading.
+  assert.match(src, /<RowGroup id="danger-zone">/);
   assert.doesNotMatch(src, /<details|<summary/);
 });
 
@@ -217,7 +217,7 @@ test("on a rejected key the Manage section does not repeat the top button", asyn
 test("Copy everything again is replaced by its reason while the connector is not installed", async () => {
   const zone = await readFile(fileURLToPath(new URL("./connection-danger-zone.tsx", import.meta.url)), "utf8");
   assert.match(zone, /connectorNotInstalled \?/);
-  assert.match(zone, /needs \{serviceName\} to be installed again/);
+  assert.match(zone, /needs \{serviceName\} to be repaired/);
   const page = await readFile(fileURLToPath(new URL("./source-page.tsx", import.meta.url)), "utf8");
   assert.match(page, /<ConnectionDangerZone[^>]*connectorNotInstalled=\{connectorNotInstalled\}/);
 });

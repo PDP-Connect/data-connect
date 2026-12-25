@@ -27,11 +27,16 @@ export function manualStartNeedsInstall(answer: { readonly admitted: boolean; re
   return answer?.admitted === false && (answer.reason === CONNECTOR_NOT_INSTALLED_CODE || answer.reason === CONNECTOR_INSTALL_INVALID_CODE);
 }
 
-/** What to tell the person when the connector cannot run until it is installed again. */
-export function connectorReinstallWords(name: string, installedFilesInvalid = false): string {
-  const installAgain = `${name} needs to be installed again before it can sync.`;
-  return installedFilesInvalid ? `DataConnect couldn’t check ${name}’s files, so it can’t sync. Install it again.` : installAgain;
+/**
+ * What a person reads when the connector cannot run until it is installed again, whether it is missing or its files no
+ * longer verify. The person's word for that is "repair"; code and technical pages keep "install".
+ */
+export function connectorReinstallWords(name: string): string {
+  return `${name} needs a repair.`;
 }
+/** The one button for it, and what it says while it works. */
+export const REPAIR_LABEL = "Repair";
+export const REPAIR_PENDING_LABEL = "Repairing…";
 
 /**
  * True when the reference confirms there is no runnable install, including

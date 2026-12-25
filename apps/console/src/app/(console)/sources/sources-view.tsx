@@ -153,7 +153,7 @@ export function SourcesView({
         {groups.manual.length > 0 ? <RowGroup label="You sync these yourself">
           <LastSyncHeading instances={groups.manual} />
           <ul className="rr-s-list">
-            {groups.manual.map((instance) => <SourceRow manual phoneSyncInMenu instance={instance} key={instance.id} {...rowProps} />)}
+            {groups.manual.map((instance) => <SourceRow manual instance={instance} key={instance.id} {...rowProps} />)}
           </ul>
         </RowGroup> : null}
         {groups.scheduled.length > 0 ? <RowGroup label="Syncing on a schedule" action={groups.scheduled.length >= SORT_FROM ? (
@@ -249,12 +249,9 @@ function SourceRow({
   manual = false,
   inSyncingGroup = false,
   inPausedGroup = false,
-  phoneSyncInMenu = false,
 }: {
   continueSetup?: boolean;
   manual?: boolean;
-  /** On a phone the everyday "Sync now" is the first item of the row menu instead of a button. */
-  phoneSyncInMenu?: boolean;
   inSyncingGroup?: boolean;
   inPausedGroup?: boolean;
   /** False where the group's own label already says the state (the Removed group). */
@@ -290,7 +287,7 @@ function SourceRow({
         router.refresh();
       } else {
         setToast(result.reason === "connector_not_installed" || result.reason === "connector_install_invalid"
-          ? { kind: "error", message: connectorReinstallWords(instance.displayName, result.reason === "connector_install_invalid"), setupHref: instance.detailHref }
+          ? { kind: "error", message: connectorReinstallWords(instance.displayName), setupHref: instance.detailHref }
           : { kind: "error", message: result.message });
       }
     });
@@ -314,7 +311,6 @@ function SourceRow({
   const syncAge = last ? <time className="rr-s-row__last-sync" dateTime={last.at}><span className="rr-s-row__last-sync-label">{last.label} </span>{last.age}</time> : undefined;
   // The page's button says the status's own word, so the list does too.
   const syncLabel = statusAction?.kind === "sync_now" || statusAction?.kind === "retry_first_sync" ? statusAction.label : sourceRowSyncLabel(instance);
-  const onPhoneInMenu = manualStartShown && phoneSyncInMenu && syncLabel === "Sync now";
   return (
     <NeedListRow menu sourceId={instance.id}>
       <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} timeInDetails name={<SourceName value={instance.rowTitle} />}
@@ -324,7 +320,7 @@ function SourceRow({
           : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus inPausedGroup={inPausedGroup} inSyncingGroup={inSyncingGroup} instance={instance} lastSyncShown={Boolean(syncAge)} /> : null}{manualStartNote && !instance.statusWords.words.includes(manualStartNote) ? <span className="rr-s-row__label">{manualStartNote}</span> : null}</>}
         time={syncAge} />
       {manualStartShown ?
-        <Button className={onPhoneInMenu ? "rr-g-need-action rr-s-wide-only" : "rr-g-need-action"} disabled={!interactive || pending} onClick={() => startSync(false, statusAction?.retryOlderItems)} tone="outlined" type="button">{pending ? "Starting…" : syncLabel}</Button> : null}
+        <Button className="rr-g-need-action" disabled={!interactive || pending} onClick={() => startSync(false, statusAction?.retryOlderItems)} tone="outlined" type="button">{pending ? "Starting…" : syncLabel}</Button> : null}
       {syncAgainShown ? <Button className="rr-g-need-action" disabled={!interactive} onClick={() => setConfirmingReactivate(true)} tone="outlined" type="button">Sync again</Button> : null}
       {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-g-need-action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : rowActionShown ? <RowAction
         instance={instance}
@@ -339,7 +335,6 @@ function SourceRow({
         manualStartShown={manualStartShown}
         rowActionShown={rowActionShown || syncAgainShown}
         syncAgainShown={syncAgainShown}
-        phoneSync={onPhoneInMenu ? syncLabel : null}
         interactive={interactive}
         pending={pending}
         onSync={() => startSync()}
@@ -420,14 +415,12 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction }: {
   );
 }
 
-function SourceRowMenu({ instance, interactive, manualStartShown, rowActionShown, syncAgainShown, phoneSync, pending, onSync, onReprocess, resumeAction, onSyncAgain }: {
+function SourceRowMenu({ instance, interactive, manualStartShown, rowActionShown, syncAgainShown, pending, onSync, onReprocess, resumeAction, onSyncAgain }: {
   instance: SourceInstanceView;
   interactive: boolean;
   manualStartShown: boolean;
   rowActionShown: boolean;
   syncAgainShown: boolean;
-  /** The row's own sync button, repeated here for the width where the button is not drawn. */
-  phoneSync: string | null;
   pending: boolean;
   onSync: () => void;
   onReprocess: () => void;
@@ -443,7 +436,6 @@ function SourceRowMenu({ instance, interactive, manualStartShown, rowActionShown
       <Menu.Portal>
         <Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}>
           <Menu.Popup className="rr-s-menu">
-            {phoneSync ? <Menu.Item className="rr-s-menu__item rr-s-phone-only" disabled={!interactive || pending} onClick={onSync}>{phoneSync}</Menu.Item> : null}
             {rowActionShown || manualStartShown ? null : <RowAction instance={instance} interactive={interactive} pending={pending} onSync={onSync} resumeAction={resumeAction} />}
             {menuItems.slice(0, -1).map((item) => {
               if (item.kind === "sync") {

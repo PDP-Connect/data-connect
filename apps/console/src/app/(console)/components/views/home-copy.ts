@@ -12,8 +12,8 @@ export const INVITED_ADD_SOURCE_INTRO = "DataConnect keeps a copy of your own da
 
 export const HOME_REVIEW = "Review";
 
-export function homeOldestLine(when: string): string {
-  return `Oldest: ${when}`;
+export function homeNotSyncedSinceLine(when: string): string {
+  return `Not synced since ${when}`;
 }
 
 export function homeMoreNeeds(count: number, language = "en-US"): string {
