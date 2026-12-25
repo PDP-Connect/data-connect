@@ -5843,9 +5843,9 @@ function rejectMixedCurrencies(
     return;
   }
   const currencyField = currencyFieldOf(fieldSchema);
-  // The codes are values of the currency field: name them only to a reader who may read that field.
+  // An app that may not read the currency field is told nothing about it, not even that currencies are the reason.
   if (!currencyField || (streamGrant?.fields && !streamGrant.fields.includes(currencyField))) {
-    throw invalidQueryError(`${metric} is not available: the matching records are in more than one currency`);
+    throw invalidQueryError(`${metric} is not available for these records: their values cannot be combined`);
   }
   const codes = [...currencies].sort();
   throw invalidQueryError(

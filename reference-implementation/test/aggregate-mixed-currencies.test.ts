@@ -125,11 +125,11 @@ for (const [where, rows] of [
       assert.equal(await ask({ field: "fee", metric: "sum" }), 20, "one declared currency for every record");
     }));
 
-  test(`the refusal names no currency to an app that may not read it: ${where}`, () =>
+  test(`the refusal says nothing about currencies to an app that may not read them: ${where}`, () =>
     withReceipts(rows, async (ask) => {
       await assert.rejects(ask({ field: "amount", metric: "sum" }, ["id", "amount"]), (error: Error) => {
-        refusal(/more than one currency$/)(error);
-        assert.doesNotMatch(error.message, /EUR|USD|'currency'/);
+        refusal(/values cannot be combined$/)(error);
+        assert.doesNotMatch(error.message, /EUR|USD|currenc/i);
         return true;
       });
     }));
