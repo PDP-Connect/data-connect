@@ -76,25 +76,22 @@ interface ConnectorInstance {
   readonly status: string;
 }
 
+interface AccountBinding {
+  readonly connectorId: string;
+  readonly ownerSubjectId: string;
+  readonly sourceBindingKey: string;
+  readonly sourceKind: string;
+}
+
 interface ConnectorInstanceStore {
-  getByBinding: (input: {
-    ownerSubjectId: string;
-    connectorId: string;
-    sourceKind: string;
-    sourceBindingKey: string;
-  }) => Promise<ConnectorInstance | null> | ConnectorInstance | null;
+  getByBinding: (binding: AccountBinding) => Promise<ConnectorInstance | null> | ConnectorInstance | null;
   getTombstoneByConnectionId: (connectorInstanceId: string) => unknown;
   listActiveByConnector: (
     ownerSubjectId: string,
     connectorId: string,
     options?: { limit?: number }
   ) => Promise<ConnectorInstance[]> | ConnectorInstance[];
-  releaseTombstoneBinding: (input: {
-    connectorId: string;
-    ownerSubjectId: string;
-    sourceBindingKey: string;
-    sourceKind: string;
-  }) => Promise<boolean> | boolean;
+  releaseTombstoneBinding: (binding: AccountBinding) => Promise<boolean> | boolean;
   updateStatus: (
     connectorInstanceId: string,
     options: { revokedAt?: string | null; status: string; updatedAt: string }
@@ -392,16 +389,12 @@ async function emitDraftAudit(
  * is derived, not random, so adding the account once more meets the live connection instead of making a second one,
  * also when capture has since stored the connection under the account's verified identity.
  */
-async function undeletedAccountId(
-  store: ConnectorInstanceStore,
-  ownerSubjectId: string,
-  connectorId: string,
-  sourceBindingKey: string
-): Promise<string> {
-  let id = makeConnectorInstanceId(ownerSubjectId, connectorId, "account", sourceBindingKey);
+async function undeletedAccountId(store: ConnectorInstanceStore, binding: AccountBinding): Promise<string> {
+  const { connectorId, ownerSubjectId, sourceBindingKey, sourceKind } = binding;
+  let id = makeConnectorInstanceId(ownerSubjectId, connectorId, sourceKind, sourceBindingKey);
   // biome-ignore lint/performance/noAwaitInLoops: each id depends on the one before it.
   while (await store.getTombstoneByConnectionId(id)) {
-    id = makeConnectorInstanceId(ownerSubjectId, connectorId, "account", `${sourceBindingKey}\n${id}`);
+    id = makeConnectorInstanceId(ownerSubjectId, connectorId, sourceKind, `${sourceBindingKey}\n${id}`);
   }
   return id;
 }
@@ -428,23 +421,21 @@ async function createDraftConnection(
     ? `${displayNameForConnector(input.connectorId, input.manifest)} · ${idValue}`
     : displayNameForConnector(input.connectorId, input.manifest);
   const displayName = input.displayName ?? fallbackDisplayName;
+  const binding: AccountBinding = {
+    connectorId: input.connectorId,
+    ownerSubjectId: input.ownerSubjectId,
+    sourceBindingKey,
+    sourceKind: "account",
+  };
   // The owner asks for this account by hand, so a mark that a deletion left no longer holds the account. It still
   // holds the deleted connection's id: an account that is deleted and added again starts as a new one.
-  await store.releaseTombstoneBinding({
-    connectorId: input.connectorId,
-    ownerSubjectId: input.ownerSubjectId,
-    sourceBindingKey,
-    sourceKind: "account",
-  });
+  await store.releaseTombstoneBinding(binding);
   const instance = await store.upsert({
-    connectorId: input.connectorId,
-    connectorInstanceId: await undeletedAccountId(store, input.ownerSubjectId, input.connectorId, sourceBindingKey),
+    ...binding,
+    connectorInstanceId: await undeletedAccountId(store, binding),
     createdAt: now,
     displayName,
-    ownerSubjectId: input.ownerSubjectId,
     sourceBinding: { kind: "static_secret_draft", setup_fields: input.setupFields },
-    sourceBindingKey,
-    sourceKind: "account",
     status: "draft",
     updatedAt: now,
   });
