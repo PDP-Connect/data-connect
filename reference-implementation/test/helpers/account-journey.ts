@@ -133,6 +133,9 @@ async function ownerToken(asUrl: string): Promise<string> {
   return String(token.body.access_token);
 }
 
+const shippedManifest = (account: Account): Json =>
+  readShippedManifests().find((entry) => entry.file === account.file)?.manifest as Json;
+
 /** One server, one account of `account.connector` with one record, and one app the owner approved for it. */
 export class Journey {
   readonly #account: Account;
@@ -182,6 +185,13 @@ export class Journey {
     const signedIn = await this.signIn("first-sign-in");
     assert.equal(signedIn.status, 201, JSON.stringify(signedIn.body));
     this.#ownerToken = await ownerToken(this.#asUrl);
+    await this.saveRecord();
+    assert.equal(await this.status(), "active");
+    await this.approveApp(manifest);
+  }
+
+  /** Saves the one record of the source. */
+  async saveRecord(): Promise<void> {
     const record = { id: "kept", name: "kept", url: "https://example.com/kept" };
     const saved = await request(
       `${this.#rsUrl}/v1/ingest/${this.#account.stream}?connector_id=${this.#account.connector}` +
@@ -193,11 +203,10 @@ export class Journey {
       }
     );
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
-    assert.equal(await this.status(), "active");
-    await this.#approveApp(manifest);
   }
 
-  async #approveApp(manifest: Json): Promise<void> {
+  /** The owner approves the app for the source as it is now; the app reads with this approval from here on. */
+  async approveApp(manifest = shippedManifest(this.#account)): Promise<void> {
     const pushed = await post(`${this.#asUrl}/oauth/par`, {
       authorization_details: [
         {
@@ -226,6 +235,11 @@ export class Journey {
 
   async status(): Promise<string | undefined> {
     return (await createRequestConnectorInstanceStore().get(this.connectionId))?.status;
+  }
+
+  /** Whether the server keeps the mark that this id was deleted. */
+  async markedDeleted(connectionId: string): Promise<boolean> {
+    return (await createRequestConnectorInstanceStore().getTombstoneByConnectionId(connectionId)) !== null;
   }
 
   async storedSecret(): Promise<string> {
@@ -360,7 +374,7 @@ export async function withJourney(
   /** `keep` leaves the source in the file at `dbPath`; `resume` opens that file again with this source in it. */
   options: { readonly dbPath?: string; readonly keep?: boolean; readonly resume?: string } = {}
 ): Promise<void> {
-  const manifest = readShippedManifests().find((entry) => entry.file === account.file)?.manifest as Json;
+  const manifest = shippedManifest(account);
   const server = await startServer({
     asPort: 0,
     autoEnrollEligibleSchedules: false,

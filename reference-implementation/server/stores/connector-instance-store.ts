@@ -925,6 +925,11 @@ function mapTombstone(row: ConnectorInstanceTombstoneRow | null | undefined): Co
   };
 }
 
+// Postgres twin of `release-tombstone-binding.sql`.
+const POSTGRES_RELEASE_TOMBSTONE_BINDING = `UPDATE connector_instance_tombstones
+   SET source_binding_key = 'released_' || connector_instance_id
+   WHERE owner_subject_id = $1 AND connector_id = $2 AND source_kind = $3 AND source_binding_key = $4`;
+
 // Throws `connection_tombstoned` when `normalized`'s identity
 // (owner/connector/source_kind/source_binding_key) was previously
 // owner-deleted. `tombstone` is the already-fetched tombstone row (or null),
@@ -1491,6 +1496,12 @@ export function createSqliteConnectorInstanceStore() {
         // durable fact that this identity was owner-deleted must survive even
         // though the row itself is about to be erased. See
         // openspec/changes/fix-owner-delete-resurrection.
+        exec(referenceQueries.connectorInstancesReleaseTombstoneBinding, [
+          instance.ownerSubjectId,
+          instance.connectorId,
+          instance.sourceKind,
+          instance.sourceBindingKey,
+        ]);
         exec(referenceQueries.connectorInstancesInsertTombstone, [
           instance.connectorInstanceId,
           instance.ownerSubjectId,
@@ -1638,10 +1649,10 @@ export function createSqliteConnectorInstanceStore() {
       return (result?.changes ?? 0) > 0;
     },
 
-    // The same for one account the owner is adding again by hand. The same rule applies: only an explicit owner
-    // request may call it.
-    clearTombstoneByBinding(binding: ConnectorInstanceBindingIdentity) {
-      const result = exec(referenceQueries.connectorInstancesDeleteTombstoneByBinding, [
+    // For one account the owner is adding again by hand: only an explicit owner request may call it. The mark stays
+    // for the deleted id, so the account comes back under a new one.
+    releaseTombstoneBinding(binding: ConnectorInstanceBindingIdentity) {
+      const result = exec(referenceQueries.connectorInstancesReleaseTombstoneBinding, [
         binding.ownerSubjectId,
         binding.connectorId,
         binding.sourceKind,
@@ -2102,17 +2113,18 @@ export function createSqliteConnectorInstanceStore() {
       // Tombstone guard: only relevant when no LIVE row exists for this
       // identity yet — an `ON CONFLICT DO UPDATE` hit against an existing row
       // (revoke, pause, reactivate-by-re-enroll) is untouched by this check.
-      // A missing row for a tombstoned identity means the identity was
-      // owner-deleted; refuse to silently re-materialize it. See
+      // A missing row for a tombstoned identity (its id or its binding) means
+      // it was owner-deleted; refuse to silently re-materialize it. See
       // openspec/changes/fix-owner-delete-resurrection.
       if (!this.get(normalized.connectorInstanceId)) {
         assertIdentityNotTombstoned(
-          this.getTombstoneByBinding({
-            connectorId: normalized.connectorId,
-            ownerSubjectId: normalized.ownerSubjectId,
-            sourceBindingKey: normalized.sourceBindingKey,
-            sourceKind: normalized.sourceKind,
-          }),
+          this.getTombstoneByConnectionId(normalized.connectorInstanceId) ??
+            this.getTombstoneByBinding({
+              connectorId: normalized.connectorId,
+              ownerSubjectId: normalized.ownerSubjectId,
+              sourceBindingKey: normalized.sourceBindingKey,
+              sourceKind: normalized.sourceKind,
+            }),
           normalized
         );
       }
@@ -2488,10 +2500,21 @@ export function createPostgresConnectorInstanceStore() {
           // durable fact that this identity was owner-deleted must survive even
           // though the row itself is about to be erased. See
           // openspec/changes/fix-owner-delete-resurrection.
+          await client.query(POSTGRES_RELEASE_TOMBSTONE_BINDING, [
+            instance.ownerSubjectId,
+            instance.connectorId,
+            instance.sourceKind,
+            instance.sourceBindingKey,
+          ]);
           await client.query(
             `INSERT INTO connector_instance_tombstones(connector_instance_id, owner_subject_id, connector_id, source_kind, source_binding_key, deleted_at)
            VALUES($1, $2, $3, $4, $5, $6)
-           ON CONFLICT(owner_subject_id, connector_id, source_kind, source_binding_key) DO NOTHING`,
+           ON CONFLICT(connector_instance_id) DO UPDATE SET
+             owner_subject_id = excluded.owner_subject_id,
+             connector_id = excluded.connector_id,
+             source_kind = excluded.source_kind,
+             source_binding_key = excluded.source_binding_key,
+             deleted_at = excluded.deleted_at`,
             [
               instance.connectorInstanceId,
               instance.ownerSubjectId,
@@ -2647,13 +2670,14 @@ export function createPostgresConnectorInstanceStore() {
       return Number(result.rowCount ?? 0) > 0;
     },
 
-    // Postgres twin of the SQLite `clearTombstoneByBinding`.
-    async clearTombstoneByBinding(binding: ConnectorInstanceBindingIdentity): Promise<boolean> {
-      const result = await postgresQuery(
-        `DELETE FROM connector_instance_tombstones
-         WHERE owner_subject_id = $1 AND connector_id = $2 AND source_kind = $3 AND source_binding_key = $4`,
-        [binding.ownerSubjectId, binding.connectorId, binding.sourceKind, binding.sourceBindingKey]
-      );
+    // Postgres twin of the SQLite `releaseTombstoneBinding`.
+    async releaseTombstoneBinding(binding: ConnectorInstanceBindingIdentity): Promise<boolean> {
+      const result = await postgresQuery(POSTGRES_RELEASE_TOMBSTONE_BINDING, [
+        binding.ownerSubjectId,
+        binding.connectorId,
+        binding.sourceKind,
+        binding.sourceBindingKey,
+      ]);
       return Number(result.rowCount ?? 0) > 0;
     },
 
@@ -3139,8 +3163,16 @@ export function createPostgresConnectorInstanceStore() {
             const tombstoneResult = await client.query<ConnectorInstanceTombstoneRow>(
               `SELECT connector_instance_id, owner_subject_id, connector_id, source_kind, source_binding_key, deleted_at
                FROM connector_instance_tombstones
-               WHERE owner_subject_id = $1 AND connector_id = $2 AND source_kind = $3 AND source_binding_key = $4`,
-              [normalized.ownerSubjectId, normalized.connectorId, normalized.sourceKind, normalized.sourceBindingKey]
+               WHERE connector_instance_id = $5
+                  OR (owner_subject_id = $1 AND connector_id = $2 AND source_kind = $3 AND source_binding_key = $4)
+               LIMIT 1`,
+              [
+                normalized.ownerSubjectId,
+                normalized.connectorId,
+                normalized.sourceKind,
+                normalized.sourceBindingKey,
+                normalized.connectorInstanceId,
+              ]
             );
             assertIdentityNotTombstoned(mapTombstone(tombstoneResult.rows[0]), normalized);
           }

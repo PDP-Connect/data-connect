@@ -50,11 +50,16 @@ interface SentRecord extends SourceRecord {
 const CONNECTOR_SCRIPT = `
 import { readFileSync } from "node:fs";
 const [, , sourcePath, killAfter, coverage] = process.argv;
+// The driver names itself. Once it is dead, ppid is whatever adopted this process: never kill that.
+const driver = Number(process.env.TEST_COLLECTOR_DRIVER_PID);
+const killDriver = () => {
+  if (driver > 1 && process.ppid === driver) process.kill(driver, "SIGKILL");
+};
 const write = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
 process.stdin.once("data", () => {
   const records = JSON.parse(readFileSync(sourcePath, "utf8"));
   records.forEach((record, index) => {
-    if (String(index) === killAfter) process.kill(process.ppid, "SIGKILL");
+    if (String(index) === killAfter) killDriver();
     const data = { ...record.data };
     if (data.read_at === "$now") data.read_at = process.hrtime.bigint().toString();
     write({
@@ -74,6 +79,7 @@ process.stdin.once("data", () => {
 
 const DRIVER_SCRIPT = `
 import { runCollectorConnector } from ${JSON.stringify(join(import.meta.dirname, "collector-runner.ts"))};
+process.env.TEST_COLLECTOR_DRIVER_PID = String(process.pid);
 await runCollectorConnector(JSON.parse(process.argv[2]));
 `;
 
@@ -131,6 +137,8 @@ async function startFixture(t: TestContext) {
     refusePosition: false,
     /** Answers the start of a run with a server error. */
     refuseRunStart: false,
+    /** Each run it has registered, with the number it gave the run. */
+    runNumbers: new Map<string, number>(),
     sent: [] as SentRecord[],
     state: {} as Record<string, unknown>,
     storageEpoch: null as number | null,
@@ -234,10 +242,13 @@ async function startFixture(t: TestContext) {
     } else if (server.refuseRunStart && body.run_id) {
       answer(503, { error: { code: "synthetic" } });
     } else if (server.storageEpoch !== null && body.run_id) {
+      if (!server.runNumbers.has(String(body.run_id))) {
+        server.runNumbers.set(String(body.run_id), server.runNumbers.size + 1);
+      }
       answer(200, {
         object: "device_run_start",
         run_id: body.run_id,
-        run_sequence: 1,
+        run_sequence: server.runNumbers.get(String(body.run_id)),
         storage_epoch: server.storageEpoch,
       });
     } else {
@@ -665,19 +676,39 @@ for (const [moment, connectorArgs, killOn] of [
   });
 }
 
-test("a server restored from a backup gets the records it may have lost again", async (t) => {
+for (const marked of [true, false]) {
+  test(`a server restored from a backup gets the records it may have lost again, ${marked ? "marked" : "not marked"} as restored`, async (t) => {
+    const { run, runToEnd, server, setSource } = await startFixture(t);
+    const source = history(8);
+    await setSource(source);
+    server.storageEpoch = 1;
+    await run();
+    assert.equal(server.records.size, LIMIT);
+
+    server.records.clear();
+    server.runNumbers.clear();
+    if (marked) {
+      server.storageEpoch = 2;
+    }
+    await runToEnd();
+
+    assert.deepEqual(server.records, sourceContent(source));
+  });
+}
+
+test("runs of another computer on the same source do not make this one send its records again", async (t) => {
   const { run, runToEnd, server, setSource } = await startFixture(t);
-  const source = history(8);
-  await setSource(source);
+  await setSource(history(8));
   server.storageEpoch = 1;
   await run();
-  assert.equal(server.records.size, LIMIT);
+  server.runNumbers.set("other-computer-1", 2).set("other-computer-2", 3);
 
-  server.records.clear();
-  server.storageEpoch = 2;
   await runToEnd();
 
-  assert.deepEqual(server.records, sourceContent(source));
+  assert.deepEqual(
+    keysOf(server.sent),
+    history(8).map((record) => record.key)
+  );
 });
 
 /** Two batches in each drain pass; a scan is never stopped at the run limit. */
