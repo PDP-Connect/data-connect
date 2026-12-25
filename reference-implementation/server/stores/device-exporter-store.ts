@@ -15,6 +15,7 @@ import { isNullish } from "../../lib/nullish.ts";
 import { getDb } from "../db.ts";
 import { fingerprintDeviceAttemptManifest } from "../device-ingest-attempt-context.ts";
 import { type PersonScope, requirePersonScope } from "../person-scope.ts";
+import type { StateWriteClaim } from "./connector-state-store.ts";
 import {
   getStorageBackendKind,
   isPostgresStorageBackend,
@@ -607,6 +608,18 @@ export async function advancePostgresDeviceIngestPrefix(
   await requirePostgresCollectionRevisionInTransaction(client, record.connectorInstanceId, batchRecordRevision());
 }
 
+const POSTGRES_CONSUME_ENROLLMENT_CODE = `UPDATE device_enrollment_codes SET status = 'consumed', device_id = $1, consumed_at = $2
+         WHERE enrollment_code_id = $3 AND status = 'pending'`;
+
+/** Spends a code once, inside the transaction of what the code allows: only the winner's write counts. */
+function enrollmentCodeClaim(enrollmentCodeId: string, deviceId: string, consumedAt: string): StateWriteClaim {
+  const params = [deviceId, consumedAt, enrollmentCodeId];
+  return {
+    postgres: async (client) => (await client.query(POSTGRES_CONSUME_ENROLLMENT_CODE, params)).rowCount === 1,
+    sqlite: () => exec(referenceQueries.deviceExportersConsumeEnrollmentCode, params).changes === 1,
+  };
+}
+
 export function createSqliteDeviceExporterStore() {
   return {
     completeProcessingBatch(record: Row) {
@@ -640,13 +653,10 @@ export function createSqliteDeviceExporterStore() {
     },
 
     consumeEnrollmentCode(enrollmentCodeId: string, deviceId: string, consumedAt: string) {
-      const result = exec(referenceQueries.deviceExportersConsumeEnrollmentCode, [
-        deviceId,
-        consumedAt,
-        enrollmentCodeId,
-      ]);
-      return result.changes === 1;
+      return enrollmentCodeClaim(enrollmentCodeId, deviceId, consumedAt).sqlite();
     },
+
+    enrollmentCodeClaim,
 
     createCredential(record: Row) {
       exec(referenceQueries.deviceExportersInsertCredential, [
@@ -1108,12 +1118,13 @@ export function createPostgresDeviceExporterStore() {
 
     async consumeEnrollmentCode(enrollmentCodeId: string, deviceId: string, consumedAt: string) {
       const result = await postgresQuery(
-        `UPDATE device_enrollment_codes SET status = 'consumed', device_id = $1, consumed_at = $2
-         WHERE enrollment_code_id = $3 AND status = 'pending'`,
+        POSTGRES_CONSUME_ENROLLMENT_CODE,
         [deviceId, consumedAt, enrollmentCodeId]
       );
       return result.rowCount === 1;
     },
+
+    enrollmentCodeClaim,
 
     async createCredential(record: Row) {
       await postgresQuery(

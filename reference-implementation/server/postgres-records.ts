@@ -4634,18 +4634,22 @@ export async function postgresLoadBlobSize(blobId: string): Promise<number | nul
 
 export async function postgresListBlobBindings(
   blobId: string,
-  { limit = 1024 }: { limit?: number } = {}
+  connectorInstanceId: string,
+  after: { record_key: string; stream: string } | null,
+  limit: number
 ): Promise<PgRow[]> {
   const result = await postgresQuery(
     `SELECT connector_id, connector_instance_id, stream, record_key
      FROM (
-       SELECT connector_id, connector_instance_id, stream, record_key FROM blobs WHERE blob_id = $1
+       SELECT connector_id, connector_instance_id, stream, record_key FROM blobs
+        WHERE blob_id = $1 AND connector_instance_id = $2 AND (stream, record_key) > ($3, $4)
        UNION
-       SELECT connector_id, connector_instance_id, stream, record_key FROM blob_bindings WHERE blob_id = $1
+       SELECT connector_id, connector_instance_id, stream, record_key FROM blob_bindings
+        WHERE blob_id = $1 AND connector_instance_id = $2 AND (stream, record_key) > ($3, $4)
      ) bindings
-     ORDER BY connector_id, connector_instance_id, stream, record_key
-     LIMIT $2`,
-    [blobId, limit]
+     ORDER BY stream, record_key, connector_id
+     LIMIT $5`,
+    [blobId, connectorInstanceId, after?.stream ?? "", after?.record_key ?? "", limit]
   );
   return result.rows;
 }

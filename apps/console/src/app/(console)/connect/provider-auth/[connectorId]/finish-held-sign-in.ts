@@ -6,7 +6,9 @@ import type { ProviderAuthClaimResponse } from "../../../lib/ref-client.ts";
 export type HeldSignInOutcome =
   | { kind: "connected" }
   | { kind: "failed"; message: string }
-  | { kind: "nothing_waiting" };
+  | { kind: "nothing_waiting" }
+  /** The sign-in is kept and can still finish, so the page says so and stays as it is. */
+  | { kind: "waiting"; message: string };
 
 /**
  * A provider sign-in finishes in the browser the provider sends the person back to. On the desktop app that is the
@@ -27,6 +29,9 @@ export async function finishHeldSignIn(
   try {
     const answer = await deps.claim(connectorId, secret);
     if (answer.claimed === false) {
+      if (answer.waiting && answer.message) {
+        return { kind: "waiting", message: answer.message };
+      }
       return answer.blocked && answer.message
         ? { kind: "failed", message: answer.message }
         : { kind: "nothing_waiting" };

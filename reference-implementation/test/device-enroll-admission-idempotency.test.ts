@@ -15,8 +15,9 @@ import test from "node:test";
 
 import { COLLECTOR_PROTOCOL_VERSION } from "../server/collector-protocol.ts";
 import { __setConnectorInstanceWritePhaseHookForTest } from "../server/connector-instance-write-coordinator.ts";
+import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
-import { mountRefDeviceExporterEnroll } from "../server/routes/ref-device-exporters.ts";
+import { __setEnrollPhaseFaultHookForTest, mountRefDeviceExporterEnroll } from "../server/routes/ref-device-exporters.ts";
 
 const PROTOCOL_HEADERS = { "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION };
 const RE_CONNECTOR_INSTANCE_PREFIX = /^cin_/;
@@ -265,6 +266,7 @@ test("D2: a successful re-enroll emits a credential-rotation audit receipt", asy
   const ctx = {
     readSignedInPerson: async () => null,
     canonicalConnectorKey: (k: string | null | undefined) => k ?? null,
+    createRequestConnectorInstanceStore: () => ({ get: async () => ({ status: "active" }) }),
     // The retry path reads the pin once, before it rotates a credential.
     readReferenceLocalConnectorCatalogManifestResult: () => ({ kind: "not_local" }),
     deviceExporterStore: {
@@ -522,5 +524,49 @@ test("D5: concurrent FIRST attempts for the same still-pending code converge on 
       1,
       "exactly one of the concurrently-issued tokens must be the current active credential"
     );
+  });
+});
+
+async function enrollFrom(asUrl: string, code: string, since: string) {
+  return await postJson(
+    `${asUrl}/_ref/device-exporters/enroll`,
+    { collection_scope: { since }, enrollment_code: code },
+    PROTOCOL_HEADERS
+  );
+}
+
+test("of two computers that use one code at once, only the one that gets the source says how far back it collects", async () => {
+  await withServer(async ({ asUrl }) => {
+    const code = await mintCode(asUrl, "codex-two-computers");
+    let other: Awaited<ReturnType<typeof enrollFrom>> | undefined;
+    __setEnrollPhaseFaultHookForTest(async (phase) => {
+      if (phase !== "after_identity_before_consume" || other) return;
+      __setEnrollPhaseFaultHookForTest(null);
+      other = await enrollFrom(asUrl, code, "2026-06-01");
+    });
+    try {
+      await enrollFrom(asUrl, code, "2026-01-01");
+    } finally {
+      __setEnrollPhaseFaultHookForTest(null);
+    }
+    assert.equal(other?.status, 201, "the second computer finished first and got the source");
+    const row = getDb()
+      .prepare("SELECT state_json FROM connector_state WHERE connector_instance_id = ? AND stream = '$collection_scope'")
+      .get(other.body?.connector_instance_id) as { state_json: string };
+    assert.match(row.state_json, /2026-06-01/);
+    assert.doesNotMatch(row.state_json, /2026-01-01/);
+  });
+});
+
+test("a used code does not say connected again after its connection was ended", async () => {
+  await withServer(async ({ asUrl }) => {
+    const code = await mintCode(asUrl, "codex-ended");
+    const first = await enroll(asUrl, code);
+    assert.equal(first.status, 201);
+    assert.equal((await enroll(asUrl, code)).status, 201, "a lost answer can be asked for again");
+    getDb()
+      .prepare("UPDATE connector_instances SET status = 'revoked' WHERE connector_instance_id = ?")
+      .run(first.body?.connector_instance_id);
+    assert.equal((await enroll(asUrl, code)).status, 400);
   });
 });

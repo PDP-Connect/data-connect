@@ -1700,6 +1700,8 @@ export interface ProviderAuthClaimResponse {
   connections?: { connection_id: string }[];
   connector_id: string;
   message?: string;
+  /** Set with `message` when the provider's return is kept, but the browser has not opened the desktop app with it. */
+  waiting?: string;
 }
 
 /**

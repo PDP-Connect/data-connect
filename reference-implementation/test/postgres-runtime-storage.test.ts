@@ -1278,7 +1278,7 @@ if (POSTGRES_URL) {
       const blobRow = await blobStore.loadContentAddressedBlob(blob.blob_id);
       assert.ok(blobRow, "blob must be persisted");
       assert.equal(blobRow.sha256, blob.sha256);
-      const bindings = await blobStore.listBlobBindings(blob.blob_id);
+      const bindings = await blobStore.listBlobBindings(blob.blob_id, String(blobRow.connector_instance_id));
       assert.ok(bindings.some((binding) => binding.connector_id === connectorId && binding.record_key === "a"));
       const accountBlob = await postgresPersistContentAddressedBlob({
         connectorId,
@@ -1288,7 +1288,7 @@ if (POSTGRES_URL) {
         recordKey: "shared",
         stream,
       });
-      const accountBindings = await blobStore.listBlobBindings(accountBlob.blob_id);
+      const accountBindings = await blobStore.listBlobBindings(accountBlob.blob_id, accountA.connector_instance_id);
       assert.ok(
         accountBindings.some(
           (binding) =>

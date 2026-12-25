@@ -43,6 +43,16 @@ test("a return refused because remote access is on tells the person what to do",
   assert.deepEqual(outcome, { kind: "failed", message });
 });
 
+test("a sign-in the browser has not handed to the app says what to do, and the page stays able to finish it", async () => {
+  const message = "Your browser has not opened DataConnect yet.";
+  const outcome = await finishHeldSignIn("test-provider", {
+    claim: (connectorId) => Promise.resolve({ claimed: false, connector_id: connectorId, message, waiting: "app_not_opened" }),
+    rethrowControlFlow: noControlFlow,
+  });
+  assert.deepEqual(outcome, { kind: "waiting", message });
+  assert.match(await readFile(PAGE_FILE, "utf8"), /error=\{held\.kind === "waiting" \? held\.message : query\.error\}/);
+});
+
 test("a sign-in that could not be finished says why instead of loading the page as if nothing happened", async () => {
   const outcome = await finishHeldSignIn("test-provider", {
     claim: () => Promise.reject(new Error("The provider refused the code.")),

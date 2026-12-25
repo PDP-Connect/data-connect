@@ -46,6 +46,8 @@ const SIBLING_ID = makeDefaultAccountConnectorInstanceId(OWNER, SIBLING_CONNECTO
 type Row = Record<string, string | number | Buffer>;
 
 interface OrphanTable {
+  /** The table names its connection inside this column's text, not in a column of its own. */
+  readonly namedIn?: string;
   readonly row: (connectionId: string, connectorId: string, tag: string) => Row;
   readonly table: string;
 }
@@ -198,6 +200,17 @@ function searchTables(backend: "postgres" | "sqlite"): OrphanTable[] {
       row: (id, connectorId) => ({ ...base(id, connectorId), ...identity }),
       table: "semantic_search_backfill_progress",
     },
+    ...["lexical_search_snapshots", "semantic_search_snapshots"].map((table) => ({
+      namedIn: "results_json",
+      row: (id: string, _connectorId: string, tag: string) => ({
+        created_at: NOW,
+        plan_hash: "plan",
+        query_digest: "digest",
+        results_json: JSON.stringify({ results: [{ connectorInstanceId: id, snippet: `private words ${tag}` }] }),
+        snapshot_id: `snap_${tag}`,
+      }),
+      table,
+    })),
   ];
   if (backend === "sqlite") {
     tables.push(
@@ -228,17 +241,19 @@ const stubPurge = {
 };
 
 interface Backend {
-  readonly count: (table: string, connectionId: string) => Promise<number>;
+  readonly count: (table: string, connectionId: string, namedIn?: string) => Promise<number>;
   readonly insert: (table: string, row: Row) => Promise<void>;
 }
 
 const sqliteBackend: Backend = {
-  count: (table, connectionId) =>
+  count: (table, connectionId, namedIn) =>
     Promise.resolve(
       (
-        getDb().prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE connector_instance_id = ?`).get(connectionId) as {
-          n: number;
-        }
+        getDb()
+          .prepare(
+            `SELECT COUNT(*) AS n FROM ${table} WHERE ${namedIn ? `instr(${namedIn}, ?) > 0` : "connector_instance_id = ?"}`
+          )
+          .get(connectionId) as { n: number }
       ).n
     ),
   insert: (table, row) => {
@@ -251,9 +266,9 @@ const sqliteBackend: Backend = {
 };
 
 const postgresBackend: Backend = {
-  count: async (table, connectionId) => {
+  count: async (table, connectionId, namedIn) => {
     const result = await postgresQuery<{ n: string }>(
-      `SELECT COUNT(*)::text AS n FROM ${table} WHERE connector_instance_id = $1`,
+      `SELECT COUNT(*)::text AS n FROM ${table} WHERE ${namedIn ? `position($1 in ${namedIn}::text) > 0` : "connector_instance_id = $1"}`,
       [connectionId]
     );
     return Number(result.rows[0]?.n ?? 0);
@@ -306,12 +321,12 @@ async function deleteAndRecreate(store: StoreLike): Promise<void> {
 async function assertNoOrphans(backend: Backend, tables: readonly OrphanTable[]): Promise<void> {
   const leftovers: string[] = [];
   const siblingLosses: string[] = [];
-  for (const { table } of tables) {
+  for (const { namedIn, table } of tables) {
     // biome-ignore lint/performance/noAwaitInLoops: sequential count reads.
-    if ((await backend.count(table, TARGET_ID)) !== 0) {
+    if ((await backend.count(table, TARGET_ID, namedIn)) !== 0) {
       leftovers.push(table);
     }
-    if ((await backend.count(table, SIBLING_ID)) !== 1) {
+    if ((await backend.count(table, SIBLING_ID, namedIn)) !== 1) {
       siblingLosses.push(table);
     }
   }

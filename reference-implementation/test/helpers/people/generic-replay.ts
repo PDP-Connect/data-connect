@@ -1085,7 +1085,7 @@ async function mintAuthorizationCode(
 				purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
 				purpose_description: `code of ${P.id}`,
 				source: { id: gmailManifest().source.id, kind: "connector" },
-				streams: [{ instance_ids: [P.connectionId], name: "messages" }],
+				streams: [{ fields: ["id"], instance_ids: [P.connectionId], name: "messages" }],
 				type: "https://pdpp.dev/data-access",
 			},
 		]),

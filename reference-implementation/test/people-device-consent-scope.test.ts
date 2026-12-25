@@ -24,6 +24,7 @@ import {
 import { getConsentRequestOutcome, getPendingApprovalDetail, listPendingApprovals } from "../server/ref-control.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 import { startPeopleWorld } from "./helpers/people/world.ts";
+import { getDb } from "../server/db.ts";
 
 test("a device authorization or consent request for one person is invisible and undecidable to the other", async () => {
   const world = await startPeopleWorld();
@@ -60,6 +61,23 @@ test("a device authorization or consent request for one person is invisible and 
 
     assert.ok(await getPendingConsent(deviceCode, { finalizeReview: true, personalScope: { allowUnbound: true, scope: A }, subjectId: A.personId }));
     assert.equal(await denyGrant(deviceCode, { scope: B }), false, "B denied the request A reviewed");
+    // Many open requests of other people neither break this person's list nor push anything out of it.
+    const waiting = (await listPendingApprovals(A, both.allowUnbound)).map((approval) => approval.approval_id);
+    assert.ok(waiting.includes(approvalId), "A's reviewed request waits for A");
+    assert.equal(waiting.length, 2, "beside the device sign-in A started");
+    const later = new Date(Date.now() + 60_000).toISOString();
+    const consent = getDb().prepare(
+      "INSERT INTO pending_consents(device_code, user_code, params_json, status, subject_id, created_at, expires_at, approval_id) VALUES(?, ?, ?, 'pending', ?, ?, ?, ?)"
+    );
+    const device = getDb().prepare(
+      "INSERT INTO owner_device_auth(device_code, user_code, client_id, status, subject_id, created_at, expires_at, approval_id) VALUES(?, ?, 'pdpp_cli', 'pending', ?, ?, ?, ?)"
+    );
+    for (let i = 0; i < 300; i += 1) {
+      consent.run(`flood-c-${i}`, `FC-${i}`, "{}", i % 2 ? B.personId : null, later, later, `flood_c_${i}`);
+      device.run(`flood-d-${i}`, `FD-${i}`, i % 2 ? B.personId : null, later, later, `flood_d_${i}`);
+    }
+    const flooded = (await listPendingApprovals(A, both.allowUnbound)).map((approval) => approval.approval_id);
+    assert.deepEqual(flooded, waiting);
   } finally {
     await world.close();
   }

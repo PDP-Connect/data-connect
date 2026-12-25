@@ -43,6 +43,7 @@ import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../hosted-ingest-limits.ts";
 import type { PinnedLocalCollectorManifestResult } from "../local-collector-profiles.ts";
 import { buildStoredCollectionScope, COLLECTION_SCOPE_STATE_KEY } from "../local-collection-scope.ts";
 import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
+import { type StateWriteClaim, StateWriteNotClaimedError } from "../stores/connector-state-store.ts";
 import { normalizePrimaryKey, recordIdentityError } from "../record-expand-helpers.ts";
 import {
   type CollectionRevisionEventInput,
@@ -289,6 +290,7 @@ interface DeviceExporterStore {
     getCurrentSemanticCapabilityIdentity: () => string;
   }) => Promise<BatchOutcomeRow>;
   consumeEnrollmentCode: (enrollmentCodeId: string, deviceId: string, at: string) => Promise<boolean>;
+  enrollmentCodeClaim: (enrollmentCodeId: string, deviceId: string, at: string) => StateWriteClaim;
   createCredential: (params: {
     credentialId: string;
     deviceId: string;
@@ -598,7 +600,7 @@ export interface MountRefDeviceExportersContext {
   putSyncState: (
     storageTarget: StorageTarget,
     stateMap: Record<string, unknown>,
-    options: { grantId: null; person?: PersonScope }
+    options: { claim?: StateWriteClaim; grantId: null; person?: PersonScope }
   ) => Promise<SyncStateProjection>;
   readCollectorProtocolHeader: (headers: unknown) => string | null;
   // Resolves a local-collector catalog manifest (claude-code, codex) by key, or
@@ -758,6 +760,12 @@ async function handleIdempotentReEnroll(
   });
   if (!sourceInstance?.connectorInstanceId) {
     // No live source instance for this binding: cannot prove same-binding retry.
+    return "not_handled";
+  }
+
+  // A connection that its owner ended stays ended: the spent code does not say "connected" for it again.
+  const connection = await ctx.createRequestConnectorInstanceStore().get(sourceInstance.connectorInstanceId);
+  if (!connection || connection.status === "revoked") {
     return "not_handled";
   }
 
@@ -973,25 +981,6 @@ async function performFirstEnrollment(
     updatedAt: now.toISOString(),
   });
 
-  // Apply the EFFECTIVE boundary the route already resolved (server-declared
-  // narrowed-or-honored by the device's request, or the honest recent-history
-  // default when neither side declared anything — see
-  // `enrollment-scope-narrowing.ts`/`resolveEffectiveEnrollmentScope`). This
-  // is the FIRST write to `connector_state.$collection_scope` for this
-  // connection, so there is no prior proof to declassify — unlike
-  // `owner-connection-collection-scope.ts`'s PUT handler, which changes an
-  // already-declared boundary. `effectiveScope: null` is itself a real,
-  // deliberate declaration (an explicit full pass), written the same way as
-  // any other boundary — never left unwritten, which is why this call is
-  // unconditional rather than gated on truthiness.
-  const scopeTarget = referenceLocalDeviceStorageTarget(ctx, enrollConnectorKey, connectorInstance.connectorInstanceId);
-  const storedScope = buildStoredCollectionScope(effectiveScope, now.toISOString());
-  await ctx.putSyncState(scopeTarget, { [COLLECTION_SCOPE_STATE_KEY]: storedScope }, {
-    grantId: null,
-    // The person who made the enrollment code this device presented.
-    person: personScopeFromCheckedSubject(enrollment.ownerSubjectId, "connection_owner"),
-  });
-
   // Test-only interruption point: identity (device, connector instance,
   // source instance) is now fully durable; the code is still pending. This is
   // the exact partial state a live writer-pressure failure or transport drop
@@ -1031,10 +1020,33 @@ async function performFirstEnrollment(
   // never installs this hook.
   await maybeEnrollPhaseFault("after_rotation_before_consume");
 
-  const consumed = await ctx.deviceExporterStore.consumeEnrollmentCode(
-    enrollment.enrollmentCodeId,
-    deviceId,
-    now.toISOString()
+  // Apply the EFFECTIVE boundary the route already resolved (server-declared
+  // narrowed-or-honored by the device's request, or the honest recent-history
+  // default when neither side declared anything — see
+  // `enrollment-scope-narrowing.ts`/`resolveEffectiveEnrollmentScope`). This
+  // is the FIRST write to `connector_state.$collection_scope` for this
+  // connection, so there is no prior proof to declassify — unlike
+  // `owner-connection-collection-scope.ts`'s PUT handler, which changes an
+  // already-declared boundary. `effectiveScope: null` is itself a real,
+  // deliberate declaration (an explicit full pass), written the same way as
+  // any other boundary — never left unwritten, which is why this call is
+  // unconditional rather than gated on truthiness.
+  const scopeTarget = referenceLocalDeviceStorageTarget(ctx, enrollConnectorKey, connectorInstance.connectorInstanceId);
+  const storedScope = buildStoredCollectionScope(effectiveScope, now.toISOString());
+  //
+  // The code is spent in the same transaction. Of two computers that present one code at the same time, only the one
+  // that gets the source says how far back it collects; and a code is never spent without that boundary stored.
+  const consumed = await ctx.putSyncState(scopeTarget, { [COLLECTION_SCOPE_STATE_KEY]: storedScope }, {
+    claim: ctx.deviceExporterStore.enrollmentCodeClaim(enrollment.enrollmentCodeId, deviceId, now.toISOString()),
+    grantId: null,
+    // The person who made the enrollment code this device presented.
+    person: personScopeFromCheckedSubject(enrollment.ownerSubjectId, "connection_owner"),
+  }).then(
+    () => true,
+    (err: unknown) => {
+      if (err instanceof StateWriteNotClaimedError) return false;
+      throw err;
+    }
   );
   if (!consumed) {
     // A concurrent attempt for the SAME code already consumed it first. Two

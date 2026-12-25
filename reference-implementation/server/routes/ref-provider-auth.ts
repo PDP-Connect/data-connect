@@ -224,6 +224,11 @@ export interface PendingAuthStore {
     now: string;
     ownerSessionIdHash: string | null;
   }) => { entry: PendingAuthEntry; stateToken: string } | null;
+  /**
+   * Whether the newest unexpired sign-in of this connector that this session started came back, but its secret has
+   * not reached the app. It takes nothing: the link can still finish the sign-in. A newer attempt hides an older one.
+   */
+  waitsForSecret: (match: { connectorId: string; now: string; ownerSessionIdHash: string | null }) => boolean;
 }
 
 export function hashClaimSecret(secret: string): string {
@@ -291,6 +296,17 @@ export function createInProcessPendingAuthStore(): PendingAuthStore {
         }
       }
       return null;
+    },
+    waitsForSecret({ connectorId, now, ownerSessionIdHash }) {
+      const newest = [...map.values()]
+        .filter(
+          (entry) =>
+            entry.connectorId === connectorId &&
+            entry.ownerSessionIdHash === ownerSessionIdHash &&
+            entry.expiresAt >= now
+        )
+        .at(-1);
+      return Boolean(newest?.heldCode && newest.claimSecretHash);
     },
   };
 }
@@ -1367,16 +1383,17 @@ export const DEEP_LINK_SCHEME = "dataconnect";
 
 /**
  * The page that hands the desktop app a one-time secret. It opens the deep link by itself and shows no address and
- * no "copy link" fallback: the link goes to the app on the computer that runs this browser. If the app does not
- * open, the words send the person back to the app.
+ * no "copy link" fallback: the link goes to the app on the computer that runs this browser. The button asks the
+ * browser again, for a person who refused its question.
  */
 function deepLinkPage(deepLink: string): string {
   const target = JSON.stringify(deepLink).replace(/</g, "\\u003c");
   return (
     "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Opening DataConnect</title></head>" +
     "<body><h1>Opening DataConnect</h1>" +
-    "<p>If DataConnect does not open by itself, go back to the DataConnect app to finish connecting. You can close this page.</p>" +
-    `<script>window.location.replace(${target});</script></body></html>`
+    "<p>If your browser asks, allow it to open DataConnect. If DataConnect does not open by itself, use this button.</p>" +
+    '<p><button type="button" id="open">Open DataConnect</button></p>' +
+    `<script>const open = () => window.location.replace(${target}); document.getElementById("open").addEventListener("click", open); open();</script></body></html>`
   );
 }
 
@@ -1411,6 +1428,9 @@ async function holdCode(
       : HELD_PAGE
   );
 }
+
+const APP_NOT_OPENED =
+  "Your browser has not opened DataConnect yet, so this account is not connected. In the browser, press Open DataConnect and allow it. If that does not work, turn off remote access in DataConnect Settings, connect the account, then turn remote access back on.";
 
 // ---------------------------------------------------------------------------
 // GET /_ref/provider-auth/callback
@@ -1466,8 +1486,9 @@ export function mountRefProviderAuthClaim(app: AppLike, ctx: MountRefProviderAut
       try {
         const now = ctx.now ? ctx.now() : new Date().toISOString();
         const ownerSessionIdHash = await ctx.getOwnerSessionIdHash(req);
+        const secret = presentedClaimSecret(req);
         const held = ctx.pendingAuthStore.takeHeld({
-          claimSecret: presentedClaimSecret(req),
+          claimSecret: secret,
           connectorId,
           now,
           ownerSessionIdHash,
@@ -1475,10 +1496,13 @@ export function mountRefProviderAuthClaim(app: AppLike, ctx: MountRefProviderAut
         if (!held) {
           const marked = ctx.pendingAuthStore.takeRefusedForRemoteAccess({ connectorId, now, ownerSessionIdHash });
           const blocked = marked && (await ctx.remoteAccessIsOn());
+          const waiting =
+            !(blocked || secret) && ctx.pendingAuthStore.waitsForSecret({ connectorId, now, ownerSessionIdHash });
           res.status(200).json({
             claimed: false,
             connector_id: connectorId,
             ...(blocked ? { blocked: "remote_access_on", message: REMOTE_ACCESS_REFUSAL } : {}),
+            ...(waiting ? { message: APP_NOT_OPENED, waiting: "app_not_opened" } : {}),
             object: "provider_auth_claim",
           });
           return;

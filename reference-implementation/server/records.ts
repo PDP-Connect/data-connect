@@ -224,7 +224,7 @@ import {
 } from "./stores/connector-instance-store.ts";
 import { grantFieldNames, readableFieldNamesOfScope, ungrantedFieldsError } from "./readable-fields.ts";
 import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-store.ts";
-import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
+import { getDefaultConnectorStateStore, type StateWriteClaim } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { deleteConnectionSearchRows } from "./stores/connection-search-store.ts";
 import { markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
@@ -693,6 +693,8 @@ interface SyncStateOptions {
   grantId?: string | null;
   /** Whose connection it is; a write that moves its start date back needs it. */
   person?: PersonScope;
+  /** What must be won for the write to count; see `StateWriteClaim`. */
+  claim?: StateWriteClaim;
 }
 interface StreamVisibleRow {
   emitted_at: string;
@@ -9479,9 +9481,9 @@ export async function putSyncState(
 ) {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  const { grantId = null, allowedStreams = null, person } = opts;
+  const { grantId = null, allowedStreams = null, person, claim } = opts;
   const store = getDefaultConnectorStateStore();
-  await store.putState({ connectorId, connectorInstanceId, grantId, ...(person ? { person } : {}) }, stateMap);
+  await store.putState({ connectorId, connectorInstanceId, grantId, ...(person ? { person } : {}), ...(claim ? { claim } : {}) }, stateMap);
   return store.getState({ connectorId, connectorInstanceId, grantId }, { allowedStreams });
 }
 

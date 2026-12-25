@@ -17,8 +17,12 @@ const SEARCH_TABLES = [
 	"semantic_search_backfill_progress",
 ] as const;
 
+/** The kept pages of a search under way: each row holds text of the records it found, of any connection. */
+const SEARCH_PAGE_TABLES = ["lexical_search_snapshots", "semantic_search_snapshots"] as const;
+
 /**
- * Deletes a connection's search rows, both kinds, in one transaction. It goes by connection and not by stream: a stream
+ * Deletes a connection's search rows, both kinds, in one transaction. A kept search page that names the connection goes
+ * too, so the next page of that search asks again. It goes by connection and not by stream: a stream
  * whose records are already gone can still have search rows, and nothing else would name it. It needs no embedding
  * backend, so rows written while one was configured go too.
  */
@@ -29,6 +33,9 @@ export async function deleteConnectionSearchRows(scope: SystemScope, connectorIn
 			async (client) => {
 				for (const table of SEARCH_TABLES) {
 					await client.query(`DELETE FROM ${table} WHERE connector_instance_id = $1`, [connectorInstanceId]);
+				}
+				for (const table of SEARCH_PAGE_TABLES) {
+					await client.query(`DELETE FROM ${table} WHERE position($1 in results_json::text) > 0`, [connectorInstanceId]);
 				}
 			},
 			{ lockConnectorInstanceId: connectorInstanceId },
@@ -42,6 +49,10 @@ export async function deleteConnectionSearchRows(scope: SystemScope, connectorIn
 			for (const table of [...sqliteVectorTables(), ...SEARCH_TABLES]) {
 				// REVIEWED-DYNAMIC: table names are constants; the connection id is bound.
 				execDynamicSqlAcknowledged(`DELETE FROM ${table} WHERE connector_instance_id = ?`, [connectorInstanceId]);
+			}
+			for (const table of SEARCH_PAGE_TABLES) {
+				// REVIEWED-DYNAMIC: table names are constants; the connection id is bound.
+				execDynamicSqlAcknowledged(`DELETE FROM ${table} WHERE instr(results_json, ?) > 0`, [connectorInstanceId]);
 			}
 		} finally {
 			setSqliteLexicalSecureDelete(true);

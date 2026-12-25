@@ -64,7 +64,7 @@ export default async function ProviderAuthPage({
     <RecordroomShellWithPalette>
       <RefreshOnReturn />
       <ClaimFromApp connectorId={connectorId} />
-      <ProviderAuthBody connectorId={connectorId} connectorIcon={connectorIcon} displayName={displayName} error={query.error} accounts={context.accounts} definition={context.definition} tier={context.tier} kinds={findManifestForConnectorId(manifests, connectorId)?.streams?.map((stream) => stream.name) ?? []} />
+      <ProviderAuthBody connectorId={connectorId} connectorIcon={connectorIcon} displayName={displayName} error={held.kind === "waiting" ? held.message : query.error} accounts={context.accounts} definition={context.definition} tier={context.tier} kinds={findManifestForConnectorId(manifests, connectorId)?.streams?.map((stream) => stream.name) ?? []} />
     </RecordroomShellWithPalette>
   );
 }

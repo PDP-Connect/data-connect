@@ -596,7 +596,12 @@ test("the desktop app takes a provider return through its deep link, with a one-
     assert.equal(exchangedCodes.length, exchangedBefore, "a return with no session exchanges nothing");
 
     // The starting session alone is not enough, nor is a wrong secret, nor is the secret in another person's session.
-    assert.equal((await claim("A")).body?.claimed, false, "no secret");
+    const waiting = (await claim("A")).body;
+    assert.equal(waiting?.claimed, false, "no secret");
+    assert.equal(waiting?.waiting, "app_not_opened", "the window that started it says what to do");
+    assert.match(String(waiting?.message), /press Open DataConnect/);
+    assert.match(page, /<button[^>]*>Open DataConnect<\/button>/, "a refused question can be asked again");
+    assert.equal((await claim("B")).body?.waiting, undefined, "another person's window is told nothing");
     assert.equal((await claim("A", "pcs_wrong")).body?.claimed, false, "wrong secret");
     assert.equal((await claim("B", secret)).body?.claimed, false, "another person's session");
     assert.equal(exchangedCodes.length, exchangedBefore);
@@ -610,6 +615,7 @@ test("the desktop app takes a provider return through its deep link, with a one-
     assert.equal(aAfter.length, aBefore.length + 1);
     assert.ok(aAfter.some((connection) => connection.includes("acct_deep_link_for_A")));
     assert.equal((await claim("A", secret)).body?.claimed, false, "the secret is single-use");
+    assert.equal((await claim("A")).body?.waiting, undefined, "and nothing waits any more");
     assert.deepEqual(await connectionsOf("B"), bBefore);
   } finally {
     delete process.env.PDPP_MANAGED_DESKTOP_HOST;
@@ -653,5 +659,11 @@ test("a held sign-in and its secret expire together", () => {
   const match = { claimSecret: "pcs_secret", connectorId: "test-provider", ownerSessionIdHash: "hash-A" };
   assert.equal(store.takeHeld({ ...match, now: "2026-01-01T00:10:01.000Z" }), null, "expired");
   assert.equal(store.takeHeld({ ...match, claimSecret: "pcs_other", now: "2026-01-01T00:05:00.000Z" }), null);
+  assert.equal(store.waitsForSecret({ ...match, now: "2026-01-01T00:10:01.000Z" }), false, "an expired one does not wait");
+  assert.equal(store.waitsForSecret({ ...match, now: "2026-01-01T00:05:00.000Z" }), true);
+  const { claimSecretHash: _secret, heldCode: _code, ...underWay } = entry;
+  store.put("newer", underWay);
+  assert.equal(store.waitsForSecret({ ...match, now: "2026-01-01T00:05:00.000Z" }), false, "a newer attempt is under way");
+  store.delete("newer");
   assert.ok(store.takeHeld({ ...match, now: "2026-01-01T00:05:00.000Z" }), "in time, with the secret");
 });

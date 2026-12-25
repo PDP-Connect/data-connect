@@ -67,7 +67,13 @@ const UNJUDGED: Record<"empty" | "inconclusive" | "partial", Record<string, stri
  * sent to any person's credential by this world (a protocol artifact, a live run, a missing service): its code and
  * its entry in the access manifest say why.
  */
-function skipReason(entry: Entry): string | null {
+const READS_NO_BEARER: Record<string, string> = {
+	"AS POST /_ref/device-exporters/enroll":
+		"the route reads no bearer: the code is the whole credential and attaches the computer to the person who made it, whoever sends it; the access replay proves that a different signed-in person is refused",
+};
+
+function skipReason(key: string, entry: Entry): string | null {
+	if (READS_NO_BEARER[key]) return `no bearer: ${READS_NO_BEARER[key]}`;
 	if (entry.result === "cannot_drive") return `cannot_drive ${entry.code}: ${entry.reason}`;
 	if (entry.class === "public") return "public: the route reads no credential, so a bearer decides nothing";
 	return null;
@@ -77,7 +83,7 @@ const skipped = new Map<string, string>();
 const drivenKeys: string[] = [];
 for (const key of serverKeys) {
 	const entry = manifest.entries[key] as Entry;
-	const reason = skipReason(entry);
+	const reason = skipReason(key, entry);
 	if (reason === null) drivenKeys.push(key);
 	else skipped.set(key, reason);
 }

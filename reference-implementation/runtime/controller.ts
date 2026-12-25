@@ -3212,6 +3212,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
       ensure(connectorInstanceId).hold = hold;
     }
     deriveLatestScheduleFacts(history, ensure);
+    // The bounded read above holds the newest runs of the whole server. A source that ran before those keeps its own.
+    deriveLatestScheduleFacts(endedRuns, ensure);
     await attachPendingPressureGaps(history, lastRunTimes, ensure);
     return facts;
   }
