@@ -463,9 +463,9 @@ if (configuredPostgresTestUrl) {
         __forgetReadPathIndexDefinitionsForTest();
         forgetPostgresReadIndexValidity();
         let release: () => void = () => undefined;
-        let probeStarted = false;
+        const probeStarted = deferredSignal();
         __setReadPathIndexProbeHookForTest(async () => {
-          probeStarted = true;
+          probeStarted.resolve();
           await new Promise<void>((resolve) => {
             release = resolve;
           });
@@ -475,14 +475,15 @@ if (configuredPostgresTestUrl) {
         const busy = await Promise.all(Array.from({ length: 7 }, () => getPostgresPool().connect()));
         try {
           const stalled = new Promise<never>((_, reject) => {
-            setTimeout(() => reject(new Error("the read waited for the stalled probe")), 5000).unref();
+            setTimeout(() => reject(new Error("the read waited for the stalled probe, or started none")), 5000).unref();
           });
           const during = await Promise.race([readBothWays("owner", ALL_TIME), stalled]);
           assert.ok(
             !during.sql.some((sql) => sql.includes("combos")),
             "the read used the older statements: the definitions are not known"
           );
-          assert.equal(probeStarted, true, "the read started the probe in the background");
+          // The read started the probe in the background, on a connection of its own that can still be opening.
+          await Promise.race([probeStarted.promise, stalled]);
           const access = await postgresListAppAccess("owner", NOW);
           assert.ok(access.length > 0, "the access read also returned");
 
