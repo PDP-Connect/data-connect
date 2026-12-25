@@ -12,13 +12,22 @@ export default journey({
   covers: ["collection-schedules", "pause-and-resume-source"],
   prepare: word => [steamWith([word("Lantern Cove")])],
   async walk(me, world) {
+    let chosen = ""
     await me.claim("chosen", "The time I choose is still chosen when I come back", async () => {
       await me.open(sourcePage(world, "steam"))
       await me.press(/^Schedule/, { in: me.main, role: "link" })
-      const chosen = await me.choose(/How often Steam syncs/, /^About every (?!hour)/)
+      chosen = await me.choose(/How often Steam syncs/, /^About every (?!hour)/)
       await me.settled()
       await me.comeBack("/schedules")
       await me.sees(chosen, { in: often(me) })
+    })
+    await me.claim("interval-shown", "The source tells me the same number and unit that I chose", async () => {
+      const cadence = chosen.match(/^About every (\d+ (?:minutes?|hours?|days?)|day|week)(?:\s|$)/)
+      if (!cadence) throw new Error(`Cannot read the chosen schedule: ${chosen}`)
+      const selectedCadence = cadence[1] === "week" ? "7 days" : cadence[1].replace(/^1 (day|hour|minute)s?$/, "$1")
+      await me.open(sourcePage(world, "steam"))
+      await me.sees(`every ${selectedCadence}.`)
+      await me.comeBack("/schedules")
     })
     await me.claim("paused", "After I pause Steam, it is still paused when I come back", async () => {
       await me.press("Pause syncing Steam")

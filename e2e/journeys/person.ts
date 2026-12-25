@@ -55,6 +55,8 @@ export interface Journey {
   /** Start signed out. The default is signed in, with setup skipped. */
   readonly signedOut?: true
   readonly size?: typeof PHONE
+  /** The person's browser time zone, when the journey checks a local clock. */
+  readonly timeZone?: string
   /** Made-up data, put in through the app's own routes before the person arrives. */
   readonly prepare?: (word: World["word"]) => SceneStep[]
   readonly walk: (me: Person, world: World) => Promise<void>

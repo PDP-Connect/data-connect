@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { expect } from "@playwright/test"
 import { journey } from "./person.ts"
 
 export default journey({
@@ -34,6 +35,17 @@ export default journey({
     await me.claim("still-on", "They are still on when I come back", async () => {
       await me.comeBack("/notifications")
       await me.sees("On for this browser.")
+    })
+    await me.claim("test-sent", "Send a test asks DataConnect to send one and the page reports whether it was sent, not whether it arrived", async () => {
+      const target = new URL("/_ref/web-push/test", me.page.url()).href
+      const reply = me.page.waitForResponse(response => response.url() === target && response.request().method() === "POST")
+      await me.press("Send a test")
+      const response = await reply
+      const body = await response.json().catch(() => null) as { unavailable?: boolean; sent?: number } | null
+      const sent = response.ok() && body !== null && !body.unavailable && (body.sent ?? 0) > 0
+      // The interim "sending" state also uses the negative sentence. Wait until the button is ready again.
+      await expect(me.main.getByRole("button", { name: "Send a test", exact: true })).toBeEnabled()
+      await me.sees(sent ? "Test sent. Check your notifications." : "The test could not be sent. Try again.")
     })
     await me.claim("off", "After I turn them off, they stay off", async () => {
       await me.press("Turn off", { in: me.main })

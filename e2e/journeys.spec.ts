@@ -48,7 +48,10 @@ for (const it of journeys) {
   test(`journey: ${it.id}`, async ({ browser }, info) => {
     test.setTimeout(5 * 60_000)
     const stack = stackOf()
-    const context = await browser.newContext({ viewport: it.size ?? DESKTOP })
+    const context = await browser.newContext({
+      viewport: it.size ?? DESKTOP,
+      ...(it.timeZone ? { timezoneId: it.timeZone } : {}),
+    })
     const page = await context.newPage()
     const me = new Person(page, stack.baseUrl, join(info.project.outputDir, "seen", it.id), async () =>
       (await answers(`${stack.baseUrl}/owner/login`)) && (await answers(`${stack.asUrl}/owner/login`))

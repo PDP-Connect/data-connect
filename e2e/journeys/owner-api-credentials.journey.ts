@@ -30,6 +30,15 @@ export default journey({
       if (!text.includes(world.word("Lantern Cove"))) throw new Error(`My script read (${answer.status}): ${text.slice(0, 300)}`)
       return made
     })
+    await me.claim("copied", "Copy puts that same key in my clipboard", async () => {
+      await me.context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(world.baseUrl).origin })
+      await me.page.evaluate(text => navigator.clipboard.writeText(text), world.word("Before copy"))
+      await me.press("Copy token")
+      await me.sees("Copied", { in: me.main.getByRole("button", { name: "Copy token", exact: true }) })
+      const copied = await me.page.evaluate(() => navigator.clipboard.readText())
+      // The key itself stays out of the message.
+      if (copied !== key) throw new Error("Copy said that it copied, but the clipboard does not hold my key")
+    })
     await me.claim("listed", "The key is in the list when I come back", async () => {
       await me.comeBack(PAGE)
       await me.sees(name)

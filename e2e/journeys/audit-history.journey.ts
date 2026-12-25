@@ -27,5 +27,19 @@ export default journey({
       await me.comeBack("/activity")
       await me.sees(new RegExp(`${app} read Steam\\s·\\s2\\stimes`))
     })
+    const additional = 50
+    for (let i = 0; i < additional; i++) {
+      await world.seeded.readAsApp(key, "owned_games")
+    }
+    const readCount = 2 + additional
+    await me.claim("more", "Show more brings in the rest of this day and counts every read", async () => {
+      await me.comeBack("/activity")
+      await me.press(new RegExp(`${app} read Steam`), { role: "link", in: me.main })
+      await me.sees("Totals appear after all of this day’s reads have loaded.")
+      await me.press("Show more")
+      await me.sees(new RegExp(`·\\s${readCount}\\stimes\\b`))
+      await me.doesNotSee("Show more")
+      await me.doesNotSee("Totals appear after all of this day’s reads have loaded.")
+    })
   },
 })
