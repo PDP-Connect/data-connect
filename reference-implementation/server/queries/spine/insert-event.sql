@@ -9,7 +9,7 @@ INSERT INTO spine_events(
   token_id, interaction_id, connector_instance_id, data_json, version
 ) VALUES (
   @event_id,
-  (SELECT COALESCE(MAX(event_seq), 0) + 1 FROM spine_events),
+  (SELECT COALESCE(MAX(event_seq), 0) + 1 FROM spine_events WHERE event_seq IS NOT NULL),
   @event_type, @occurred_at, @recorded_at, @scenario_id, @trace_id,
   @actor_type, @actor_id, @subject_type, @subject_id, @object_type, @object_id,
   @status, @request_id, @grant_id, @run_id, @source_kind, @source_id, @client_id, @stream_id,
