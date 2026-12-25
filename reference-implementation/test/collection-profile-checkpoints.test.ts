@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import test, { after, describe } from "node:test";
 import { closeDb, initDb } from "../server/db.ts";
 import { loadSyncState } from "../runtime/index.ts";
+import { readCollectionFactsFromTerminalData } from "../server/runtime-collection-facts.ts";
 import {
   DEFAULT_TEST_OWNER_SUBJECT_ID,
   MINIMAL_MANIFEST,
@@ -1311,6 +1312,15 @@ rl.on('line', (line) => {
           assert.equal(response.status, 200);
           return ((await response.json()) as { state: Record<string, unknown> }).state.items;
         },
+        terminalData: async (runId: string | null | undefined): Promise<Record<string, unknown>> => {
+          assert.ok(runId);
+          const { body } = await fetchJson<TimelineBody>(
+            `http://localhost:${server.asPort}/_ref/runs/${encodeURIComponent(runId)}/timeline`
+          );
+          const event = body.data?.find((row) => row.data.collection_facts);
+          assert.ok(event, "the run's last event says what it collected");
+          return event.data;
+        },
         sync: async (messages: Record<string, unknown>[], scope: Record<string, unknown> = {}) => {
           const { cleanup, connectorPath } = createTestConnector(messages);
           try {
@@ -1384,6 +1394,19 @@ rl.on('line', (line) => {
       assert.equal(result.checkpoint_summary?.records_accepted, 3);
       assert.deepEqual(await source.ids(), ["new_1", "new_2"]);
       assert.deepEqual(await source.position(), { after: "new_2" });
+    });
+
+    test("says per stream how many of the records it was sent were not saved", async (t) => {
+      const source = await startSource(t);
+      const old = "2025-12-31T23:59:59Z";
+      const result = await source.sync([record("a", old), record("b", old), record("c", since), done(3)]);
+      const facts = (await source.terminalData(result.run_id)).collection_facts;
+      const streams = readCollectionFactsFromTerminalData({ collection_facts: facts })?.streams;
+      const items = streams?.find((row) => row.stream === "items");
+      assert.equal(items?.collected, 3, "completeness is judged on everything the connector sent");
+      assert.equal(items?.records_before_start_date, 2);
+      const details = streams?.find((row) => row.stream === "details");
+      assert.equal(details && Object.hasOwn(details, "records_before_start_date"), false, "absent, not 0");
     });
 
     test("still fails, and keeps its position, for any other breach of the scope", async (t) => {

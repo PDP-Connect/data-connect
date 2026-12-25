@@ -569,6 +569,8 @@ export interface RuntimeCollectionFactSkip {
 export interface RuntimeCollectionFact {
   readonly checkpoint: string | null;
   readonly collected: number;
+  /** How many of `collected` were older than the owner's start date and not saved. Omitted when zero. */
+  readonly records_before_start_date?: number;
   /** Declared boundary fingerprint measured by this stream. */
   readonly collection_scope?: string;
   readonly considered: number | null;
@@ -3859,6 +3861,8 @@ export interface CollectionReportEntry {
   readonly checkpoint: string;
   /** Raw per-stream collected count from the runtime fact block (never a verdict). */
   readonly collected: number;
+  /** How many of `collected` were older than the owner's start date and not saved. Omitted when zero. */
+  readonly records_before_start_date?: number;
   /** Known considered denominator, or `unknown` when the connector declared none. */
   readonly considered: ConsideredAxis;
   /** Derived coverage condition from the canonical {@link CoverageAxis} vocabulary. */
@@ -4408,6 +4412,9 @@ function buildCollectionReportEntry(input: {
   return {
     checkpoint: effectiveFact.checkpoint ?? "unknown",
     collected: effectiveFact.collected,
+    ...(effectiveFact.records_before_start_date
+      ? { records_before_start_date: effectiveFact.records_before_start_date }
+      : {}),
     considered: effectiveFact.considered === null ? "unknown" : effectiveFact.considered,
     coverage_condition: coverageCondition,
     coverage_strategy: readCoverageEvidenceStrategy(manifestStream),

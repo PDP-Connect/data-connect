@@ -528,6 +528,8 @@ interface KnownGap {
 }
 
 interface BuildCollectionFactsInput {
+  /** Per stream, the emitted records the runtime dropped because they are older than the owner's start date. */
+  beforeStartDateByStream?: ReadonlyMap<string, number>;
   committedStateStreams: Set<string> | string[];
   detailCoverageByStateStream: Map<string, DetailCoverageEntry[]>;
   durableDetailGaps: KnownGap[];
@@ -623,6 +625,7 @@ interface BuildCollectionFactsInput {
  * @returns the block, or null when there is no in-scope stream universe.
  */
 export function buildCollectionFacts({
+  beforeStartDateByStream,
   scopeByStream,
   emittedByStream,
   knownGaps,
@@ -795,6 +798,10 @@ export function buildCollectionFacts({
     const stateStreams = streamToStateStreams.get(stream) || new Set([stream]);
     return {
       collected: emittedByStream.get(stream) || 0,
+      // Part of `collected`, which stays whole so that completeness is judged on all the connector sent.
+      ...(beforeStartDateByStream?.get(stream)
+        ? { records_before_start_date: beforeStartDateByStream.get(stream) }
+        : {}),
       stream,
       // Omit when unknown — absence reads as `unknown` downstream; never
       // inferred from collected count.

@@ -397,7 +397,7 @@ export interface RunSummary {
 }
 
 export interface RefConnectorRunSummary {
-  collection_facts?: {streams: readonly {stream:string;collected:number}[]} | null;
+  collection_facts?: {streams: readonly {stream:string;collected:number;records_before_start_date?:number}[]} | null;
   connector_error?: unknown;
   terminal_reason?: string | null;
   event_count: number;
@@ -617,6 +617,8 @@ export interface RefCollectionReportEntry {
   checkpoint: string;
   /** Raw per-stream collected count from the runtime fact block (never a verdict). */
   collected: number;
+  /** How many of `collected` were older than the source's start date and not saved. Absent when none. */
+  records_before_start_date?: number;
   /** Known considered denominator, or `"unknown"` when the connector declared none. */
   considered: number | "unknown";
   /** Derived coverage condition, from the same vocabulary as the coverage axis. */

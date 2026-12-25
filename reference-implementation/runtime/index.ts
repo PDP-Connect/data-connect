@@ -3843,8 +3843,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   let recordsAccepted = 0;
   let recordsPermanentlyRejected = 0;
   let recordsConflicted = 0;
-  // Records the connector sent that are dated before the window's start. The runtime drops them.
-  let recordsBeforeStartDate = 0;
+  // Per stream, the records the connector sent that are dated before the window's start. The runtime drops them.
+  const beforeStartDateByStream = new Map<string, number>();
   let finalStatus: RuntimeRunConnectorResult["status"] = "failed";
   let pendingInteraction: ConnectorMessage | null = null;
   let terminalEventRecorded = false;
@@ -3927,6 +3927,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   }
 
   function buildIngestAccountingFields(): Record<string, number> {
+    const recordsBeforeStartDate = [...beforeStartDateByStream.values()].reduce((sum, count) => sum + count, 0);
     return {
       records_accepted: recordsAccepted,
       records_attempted: recordsAttempted,
@@ -4218,6 +4219,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       committedStateStreams,
       detailCoverageByStateStream: settledDetailCoverage(),
       durableDetailGaps,
+      beforeStartDateByStream,
       emittedByStream,
       knownGaps,
       manifestDetailParentStreamsByStream,
@@ -6622,7 +6624,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       totalEmitted += 1;
       emittedByStream.set(stream, (emittedByStream.get(stream) || 0) + 1);
       if (!admitted) {
-        recordsBeforeStartDate += 1;
+        beforeStartDateByStream.set(stream, (beforeStartDateByStream.get(stream) || 0) + 1);
         // STREAM_EVIDENCE counts every key the connector sent, so a dropped key counts as answered for.
         acceptedKeysDb.record(stream, [{ data, emitted_at, key, op }], new Set(), () => []);
         return;
