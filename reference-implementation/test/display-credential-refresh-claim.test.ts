@@ -13,7 +13,7 @@ import { createPeopleStore } from "../server/stores/people-store.ts";
 import { listConnectorSummaries, productRunHistoryToConnectorRunSummary, sourceWorkForFailure } from "../server/ref-control.ts";
 import type { ProductRunHistoryRecord } from "../server/stores/scheduler-store.ts";
 
-test("the list projection keeps only a refresh claim; the person's group follows it", () => {
+test("the list projection keeps only a claim that asks for the person; the person's group follows it", () => {
   const now = "2026-12-24T19:00:00.000Z";
   const error = { code: null, message: "Synthetic replacement requested.", retryable: false };
   const history: ProductRunHistoryRecord = {
@@ -104,6 +104,16 @@ test("a YNAB source with a wrong key stands under Needs you on both pages, and l
     assert.deepEqual(refused.work.needsOwner.map(({ what, actionLabel }) => [what, actionLabel]), [["YNAB didn’t accept the key.", "Enter the key again"]]);
     assert.equal(refused.work.systemIssues.length, 0);
   }
+
+  // The key works and the source asks for a step there: no page asks for the key again.
+  await finishRun("run_step", "2026-12-24T18:20:00.000Z", {
+    connector_error_message: "ynab_auth_failed: 403", connector_error_recovery_hint: "manual_action_required",
+    connector_error_retryable: false, reason: "connector_reported_failed",
+  });
+  const step = await pagesSay();
+  assert.equal(step.row.words, "YNAB is waiting for you to finish a step.");
+  assert.equal(step.group, "needs_owner");
+  assert.deepEqual(step.work.needsOwner.map(({ what }) => what), ["YNAB is waiting for you to finish a step."]);
 
   await finishRun("run_good_again", "2026-12-24T18:30:00.000Z", null);
   const recovered = await pagesSay();

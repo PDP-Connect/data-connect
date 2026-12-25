@@ -29,10 +29,13 @@ const NOT_REACHED = /\b(?:econnrefused|econnreset|enotfound|eai_again|etimedout|
 /** The closed `DONE.error.recovery_hint` vocabulary of the collection profile. `unknown` says nothing, so it counts as no hint. */
 const RECOVERY_ACTIONS = ["retry_by_runtime", "retry_on_connector_upgrade", "refresh_credentials", "manual_action_required", "update_selector", "upstream_unblock", "not_retriable"];
 
-/** Preserve only the credential-refresh claim for display; never a runtime recovery decision. */
-export function displayCredentialRecoveryHint(value: unknown): "refresh_credentials" | undefined {
+/** The two claims that ask for the person: a new key or sign-in, or a step at the source. */
+export type DisplayRecoveryHint = "refresh_credentials" | "manual_action_required";
+
+/** Preserve only the claims that ask for the person, for display; never a runtime recovery decision. */
+export function displayRecoveryHint(value: unknown): DisplayRecoveryHint | undefined {
   const action = typeof value === "string" ? value : value && typeof value === "object" && !Array.isArray(value) ? (value as { action?: unknown }).action : undefined;
-  return action === "refresh_credentials" ? action : undefined;
+  return action === "refresh_credentials" || action === "manual_action_required" ? action : undefined;
 }
 
 export interface SyncCauseEvidence { reason?: string | null; error?: string | null; connector_error?: unknown }

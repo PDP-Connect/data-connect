@@ -54,7 +54,7 @@ import { isPersistedRunFailed, isPersistedRunSucceeded } from "@pdpp/display/run
 import type { PoolClient } from "pg";
 import { exec, execOn, referenceQueries } from "../../lib/db.ts";
 import { requireStorageScope, type SystemScope } from "../person-scope.ts";
-import { displayCredentialRecoveryHint, isSignInPageUnexpected, SIGN_IN_PAGE_UNEXPECTED } from "../../lib/sync-cause.ts";
+import { displayRecoveryHint, isSignInPageUnexpected, SIGN_IN_PAGE_UNEXPECTED } from "../../lib/sync-cause.ts";
 
 const RUN_STARTED_EVENT_TYPE = "run.started";
 // Keep this in lock-step with Spine's canonical terminal set. In particular,
@@ -248,7 +248,7 @@ function connectorErrorJsonFromTerminalData(
     // a connector-authored message.
     return runtimeFallback ? runtimeFailureConnectorErrorJson(data) : null;
   }
-  const displayHint = displayCredentialRecoveryHint(data.connector_error_recovery_hint);
+  const displayHint = displayRecoveryHint(data.connector_error_recovery_hint);
   return JSON.stringify({
     code: connector_error_code ?? null,
     message: connector_error_message ?? null,

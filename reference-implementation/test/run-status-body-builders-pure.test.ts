@@ -176,7 +176,7 @@ test("buildTerminalRunStatusBody: terminal_reason reads data.reason, then data.f
   assert.equal(buildTerminalRunStatusBody("r", succeededTerminal, null, NO_OUTCOMES).terminal_reason, null);
 });
 
-test("run status carries only a bounded credential-refresh display claim", () => {
+test("run status carries only the claims that ask for the person", () => {
   const terminal = {
     ...succeededTerminal,
     status: "failed" as const,
@@ -186,6 +186,7 @@ test("run status carries only a bounded credential-refresh display claim", () =>
   for (const [hint, expected] of [
     ["refresh_credentials", "refresh_credentials"],
     [{ action: "refresh_credentials" }, "refresh_credentials"],
+    ["manual_action_required", "manual_action_required"],
     ["not_retriable", undefined],
     ["made_up", undefined],
   ] as const) {

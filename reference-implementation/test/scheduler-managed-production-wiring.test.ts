@@ -294,9 +294,9 @@ test("real controller: a valid scheduled managed run launches exactly once and a
   });
 });
 
-test("real controller: a scheduled managed run keeps the connector's sign-in hint, and no other, in the stored failure", HANG_GUARD, async (t) => {
+test("real controller: a scheduled managed run keeps the connector's hints that ask for the person, and no other, in the stored failure", HANG_GUARD, async (t) => {
   const message = "Sign in to Example again.";
-  for (const [hint, kept] of [["refresh_credentials", { recovery_hint: "refresh_credentials" }], ["retry_by_runtime", {}]] as const) {
+  for (const [hint, kept] of [["refresh_credentials", { recovery_hint: "refresh_credentials" }], ["manual_action_required", { recovery_hint: "manual_action_required" }], ["retry_by_runtime", {}]] as const) {
     await t.test(hint, async (sub) => {
       const outcome = await runRealControllerScenario(sub, "none", "credentials", {
         connector_error_message: message,

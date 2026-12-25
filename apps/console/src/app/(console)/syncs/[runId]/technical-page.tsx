@@ -22,7 +22,7 @@ import { Fragment, type ReactNode } from "react";
 import { enumLabel } from "../../lib/enum-labels.ts";
 import { gapSentence } from "../../lib/gap-reason-sentence.ts";
 import { manifestCredentialKind } from "../../lib/source-status-words.ts";
-import { displayCredentialRecoveryHint, resolveSyncCause, runFailureRetryability, STOPPED_REASONS } from "../../lib/sync-cause.ts";
+import { displayRecoveryHint, resolveSyncCause, runFailureRetryability, STOPPED_REASONS } from "../../lib/sync-cause.ts";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
@@ -1227,7 +1227,7 @@ function summarizeFailure(failure: SpineEvent | undefined, runStatus: RunStatusE
   const connectorMessage =
     typeof failure.data.connector_error_message === "string" ? failure.data.connector_error_message : null;
   return [
-    ["reason", reasonWithCode(failure.data.reason ?? failure.data.failure_reason, sourceName, { code: failure.data.connector_error_code, message: connectorMessage, recovery_hint: displayCredentialRecoveryHint(failure.data.connector_error_recovery_hint) }, credentialKind)],
+    ["reason", reasonWithCode(failure.data.reason ?? failure.data.failure_reason, sourceName, { code: failure.data.connector_error_code, message: connectorMessage, recovery_hint: displayRecoveryHint(failure.data.connector_error_recovery_hint) }, credentialKind)],
     ["retryable", enumLabel(runFailureRetryability(failure.data.known_gaps)) ?? "—"],
     ...(failureOrigin ? [["origin", failureOrigin] as [string, ReactNode]] : []),
     ...(failureMessage ? [["message", failureMessage] as [string, ReactNode]] : []),

@@ -25,7 +25,7 @@ import type { ArchivedEntryFacts } from "@pdpp/display";
 import { isPermanentTerminalRow, mergeReasonBuckets, type OpenGapStreamCounts, openGapCountsByStream, pendingGapDetailsByStream, permanentReasonBuckets, type PermanentReasonBucket, type WaitingItem } from "./collection-report-gap-details.ts";
 import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
-import { displayCredentialRecoveryHint, recordCount, resolveSyncCause, SAVING_STOP_REASONS, savingStopStep } from "../lib/sync-cause.ts";
+import { type DisplayRecoveryHint, displayRecoveryHint, recordCount, resolveSyncCause, SAVING_STOP_REASONS, savingStopStep } from "../lib/sync-cause.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
@@ -626,7 +626,7 @@ export interface ConnectorRunErrorSummary {
   readonly code: string | null;
   readonly message: string | null;
   readonly origin: "runtime" | null;
-  readonly recovery_hint?: "refresh_credentials";
+  readonly recovery_hint?: DisplayRecoveryHint;
   readonly retryable: boolean | null;
 }
 
@@ -1744,7 +1744,7 @@ function projectConnectorRunError(value: Record<string, unknown> | null | undefi
   if (!(causeChain.length || code || message || retryable !== null || origin)) {
     return null;
   }
-  const displayHint = origin === null ? displayCredentialRecoveryHint(value.recovery_hint) : undefined;
+  const displayHint = origin === null ? displayRecoveryHint(value.recovery_hint) : undefined;
   return {
     ...(causeChain.length ? { cause_chain: causeChain } : {}),
     code,
