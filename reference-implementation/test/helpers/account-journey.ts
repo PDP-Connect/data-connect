@@ -238,8 +238,8 @@ export class Journey {
     );
   }
 
-  /** The owner approves the app for the source as it is now; the app reads with this approval from here on. */
-  async approveApp(manifest = shippedManifest(this.#account)): Promise<void> {
+  /** The app asks for the source as it is now and the owner reviews the request. The answer approves what was reviewed. */
+  async reviewApp(manifest = shippedManifest(this.#account)): Promise<() => Promise<{ body: Json; status: number }>> {
     const pushed = await post(`${this.#asUrl}/oauth/par`, {
       authorization_details: [
         {
@@ -257,12 +257,19 @@ export class Journey {
       request_uri: pushed.body.request_uri,
       subject_id: OWNER,
     });
-    const approved = await post(`${this.#asUrl}/consent/approve`, {
-      approval_review_revision: review.body.approval_review_revision,
-      confirm_reviewed_decision: "1",
-      request_uri: pushed.body.request_uri,
-    });
-    assert.ok(approved.body.token, JSON.stringify([pushed.body, review.body, approved.body]));
+    assert.ok(review.body.approval_review_revision, JSON.stringify([pushed.body, review.body]));
+    return () =>
+      post(`${this.#asUrl}/consent/approve`, {
+        approval_review_revision: review.body.approval_review_revision,
+        confirm_reviewed_decision: "1",
+        request_uri: pushed.body.request_uri,
+      });
+  }
+
+  /** The owner approves the app for the source as it is now; the app reads with this approval from here on. */
+  async approveApp(manifest = shippedManifest(this.#account)): Promise<void> {
+    const approved = await (await this.reviewApp(manifest))();
+    assert.ok(approved.body.token, JSON.stringify(approved.body));
     this.#appToken = String(approved.body.token);
   }
 

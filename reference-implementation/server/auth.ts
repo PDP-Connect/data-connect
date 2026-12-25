@@ -5926,6 +5926,7 @@ function requireNumericObjectKeys(input: Record<string, unknown>, param: string)
 }
 
 interface ReviewedInstanceCheck {
+  /** The configured account may be approved before its first run gives it a row, but not after it was deleted. */
   allowConfiguredFulfillmentDefault: boolean;
   connectorId: string;
   connectorInstanceId: string;
@@ -6004,7 +6005,10 @@ function requireSqliteReviewedInstancesActive(checks: ReviewedInstanceCheck[]): 
       check.subjectId,
     ]);
     if (!row) {
-      if (check.allowConfiguredFulfillmentDefault) {
+      const deleted = getDb()
+        .prepare("SELECT 1 FROM connector_instance_tombstones WHERE connector_instance_id = ? AND owner_subject_id = ?")
+        .get(check.connectorInstanceId, check.subjectId);
+      if (check.allowConfiguredFulfillmentDefault && !deleted) {
         continue;
       }
       throw reviewedInstanceChangedError(check.connectorInstanceId);
@@ -6029,7 +6033,12 @@ async function requirePostgresReviewedInstancesActive(
       [check.connectorInstanceId, check.connectorId, check.subjectId]
     );
     if (result.rowCount !== 1) {
-      if (check.allowConfiguredFulfillmentDefault) {
+      // A statement of its own, after the one above waited for a deletion under way: only then does it see the mark.
+      const deleted = await client.query(
+        "SELECT 1 FROM connector_instance_tombstones WHERE connector_instance_id = $1 AND owner_subject_id = $2",
+        [check.connectorInstanceId, check.subjectId]
+      );
+      if (check.allowConfiguredFulfillmentDefault && deleted.rowCount === 0) {
         continue;
       }
       throw reviewedInstanceChangedError(check.connectorInstanceId);

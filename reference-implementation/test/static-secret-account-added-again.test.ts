@@ -160,7 +160,7 @@ for (const [database, url, skip] of databases) {
         assert.deepEqual(
           await journey.reads(),
           { app: appAfterDeletion, owner: READABLE.owner },
-          "the approval from before the deletion reads nothing"
+          "the earlier approval stays with the deleted source"
         );
         assert.ok(!deleted.includes(added), `a new source after the ${round} deletion`);
 
@@ -173,8 +173,31 @@ for (const [database, url, skip] of databases) {
         }
         assert.equal(await journey.recordCount(), 1);
         await journey.approveApp();
-        assert.deepEqual(await journey.reads(), READABLE, "with a new approval the app reads the new source");
+        assert.deepEqual(await journey.reads(), READABLE, "an approval for the new source works");
       }
+    });
+  });
+
+  test(`a source without a named account: an approval is only for the source that was reviewed (${database})`, {
+    skip,
+  }, async () => {
+    await withJourney(POCKET, url, async (journey) => {
+      const approve = await journey.reviewApp();
+      const refused = async (when: string) => {
+        const answer = await approve();
+        assert.equal(answer.status, 403, `${when}: ${JSON.stringify(answer.body)}`);
+        assert.equal(errorCode(answer), "access_denied", when);
+        assert.equal(answer.body.token, undefined, when);
+      };
+      await journey.deleteSource();
+      await refused("deleted");
+
+      await journey.runConnector();
+      await journey.saveRecord();
+      await refused("deleted and run again");
+
+      await journey.approveApp();
+      assert.deepEqual(await journey.reads(), READABLE, "a request made for the new source can be approved");
     });
   });
 
