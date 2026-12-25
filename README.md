@@ -105,7 +105,10 @@ docker run --rm -i --user 0 --entrypoint tar -v "$VOLUME":/var/lib/pdpp \
 ```
 
 The second command makes your computers send again what the backup does not hold. Don't
-start the server without it: [why, and which versions have it](deploy/docker/README.md#after-you-restore-a-backup).
+start the server without it: [why](deploy/docker/README.md#after-you-restore-a-backup).
+If you set `PDPP_DATABASE_ENCRYPTION_KEY` for your server, add it to the second command
+with `-e` too. If you go back to a version before 0.10.0, leave the second command out:
+that version does not have it.
 
 When you see "Restored into the volume", run the `docker run` command above with that
 volume instead of `pdpp_data`, the version you noted instead of `latest` (for example
@@ -143,8 +146,8 @@ that contains `docker-compose.yml` and `.env`.
    folder exists: rename the old one first. `docker compose start core` starts the
    server again as it was.
 
-3. If `.env` names a version in `PDPP_CORE_IMAGE`, change it to the new one. Then
-   update:
+3. If `.env` names a version in `PDPP_CORE_IMAGE`, change it to the new one. If the name
+   stands there more than once, as after going back, change the last one. Then update:
 
    ```sh
    docker compose pull && docker compose up -d
@@ -168,8 +171,11 @@ docker compose down &&
   docker compose up -d
 ```
 
+If this stops halfway, run the whole block again: it uses new names each time.
+
 The last command but one makes your computers send again what the backup does not hold:
-[why, and which versions have it](deploy/docker/README.md#after-you-restore-a-backup).
+[why](deploy/docker/README.md#after-you-restore-a-backup). If you go back to a version
+before 0.10.0, leave it out: that version does not have it.
 The names of the new volumes and of the network start with `pdpp-restored` and the date.
 If your proxy runs in its own container, connect it to the new network. The updated
 server's volumes stay until you delete them. Here too, app access and data that you
