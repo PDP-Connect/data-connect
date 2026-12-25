@@ -36,6 +36,7 @@ import type { SpineEventInput, SpineEventRecord } from "../lib/spine.ts";
 import { createTraceContext, emitSpineEvent, getCurrentBootEpoch } from "../lib/spine.ts";
 import { displayRecoveryHint } from "../lib/sync-cause.ts";
 import { parseIfDigitsWouldChange, WHOLE_NUMBER_NOT_EXACT } from "../lib/whole-number-digits.ts";
+import { isAppendOnlyStream } from "../server/append-only-records.ts";
 import { listInstalledConnectorKeys } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { resolveRunConnectorOptions } from "../server/connector-run-config.ts";
@@ -210,6 +211,7 @@ interface ManifestStream {
   primary_key?: string | string[] | null;
   schema?: { required?: string[]; [key: string]: unknown } | null;
   selection?: { fields?: boolean; resources?: boolean; resource_field?: string } | null;
+  semantics?: string | null;
   state_stream?: string | null;
   [key: string]: unknown;
 }
@@ -6791,6 +6793,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
 
       const manifestStream = manifestByStream.get(stream) || null;
+      // Collection Profile Section 5.2. The owner can still delete: that does not come through a connector.
+      if (op === "delete" && isAppendOnlyStream(manifestStream)) {
+        throw new Error(`Connector emitted a delete for stream '${stream}', which only ever adds records (append_only)`);
+      }
       const admitted = admitRecord(stream, streamScope, manifestStream, key, data, op);
 
       // A host blob is stored before its record is buffered, so no accepted

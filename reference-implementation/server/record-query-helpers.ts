@@ -232,15 +232,7 @@ export function resolveListOrder(rawOrder: unknown, resolvedSort: ResolvedSort |
   return parsePageOrder(rawOrder);
 }
 
-/**
- * Encode a compound key to its canonical string form (minified JSON array or plain string)
- */
-export function encodeKey(key: unknown): string {
-  if (Array.isArray(key)) {
-    return JSON.stringify(key);
-  }
-  return String(key);
-}
+export { encodeKey } from "./record-key.ts";
 
 /**
  * Decode a canonical key string back to string|string[]

@@ -1,8 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/** The same wire and storage spelling for an ordered compound key. */
+/** The one storage spelling of a record key: a key of one part is that part, however it was sent. */
 export function encodeKey(key: unknown): string {
+	if (Array.isArray(key) && key.length === 1 && typeof key[0] === "string") {
+		return key[0];
+	}
 	return Array.isArray(key) ? JSON.stringify(key) : String(key);
 }
 

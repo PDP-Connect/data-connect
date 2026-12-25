@@ -29,6 +29,7 @@ import {
 import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
 import { assertConnectorInstanceWritableStatus, assertPostgresConnectionOwnerMayWrite } from "./connector-instance-admission.ts";
 import { isAppendOnlyStream } from "./append-only-records.ts";
+import { encodeKey } from "./record-key.ts";
 import { crashPoint } from "./crash-point.ts";
 import {
   type ConnectorInstanceWriteOwnership,
@@ -606,10 +607,6 @@ export function __setPostgresRecordSortBackfillPhaseHookForTest(
 
 async function maybePostgresRecordSortBackfillPhaseForTest(point: string, context: JsonObject): Promise<void> {
   await postgresRecordSortBackfillPhaseHook?.(point, context);
-}
-
-function encodeKey(key: unknown): string {
-  return Array.isArray(key) ? JSON.stringify(key) : String(key);
 }
 
 function decodeKey(keyStr: string): string | string[] {

@@ -21,3 +21,23 @@ export function storableText<T>(value: T): T {
   }
   return value;
 }
+
+/** Whether a record key holds half of a surrogate pair. */
+export function isBrokenKey(key: unknown): boolean {
+  return (Array.isArray(key) ? key : [key]).some((part) => typeof part === "string" && /\p{Surrogate}/u.test(part));
+}
+
+/**
+ * A received record with storable text. Two broken keys would become one key, and one record would replace the other, so
+ * a broken key stays as it came and the record's identity check refuses it.
+ */
+export function storableRecord(record: Record<string, unknown> | null): Record<string, unknown> {
+  const stored: Record<string, unknown> = { ...storableText(record) };
+  for (const name of ["key", "record_key"]) {
+    const sent = record?.[name];
+    if (isBrokenKey(sent)) {
+      stored[name] = sent;
+    }
+  }
+  return stored;
+}
