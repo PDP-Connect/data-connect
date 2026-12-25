@@ -26,7 +26,7 @@ import { KindsSentence } from "../kinds-sentence.tsx";
 import { LiveCatalog } from "../live-catalog.tsx";
 import { stageMoments } from "../moments.ts";
 import { SAM_SERVICES } from "../sam-rows.ts";
-import { listOf } from "../sentences.ts";
+import { listOf, UPDATES } from "../sentences.ts";
 import { PaintCanvas } from "../paint-canvas.tsx";
 import { ServiceMark } from "../service-mark.tsx";
 import { Stage } from "../stage.tsx";
@@ -53,9 +53,9 @@ const APP_VIEWS = [
   },
   {
     alt: "DataConnect’s Data sources page: Sam’s services in one list, each one synced just now.",
-    body: "Sign in to a service once and it refreshes on its own schedule. For a service that works from a file, add a new file when you want newer records.",
+    body: `${UPDATES} For a service that works from a file, add a new file when you want newer records.`,
     key: "sources",
-    title: "Always current",
+    title: "Every service in one list",
   },
 ] as const;
 

@@ -65,8 +65,8 @@ test("the sentence about exported files names those offered from a file, and is 
 
 test("a service that works from a file is not promised a sign-in or a schedule", () => {
   const catalog = catalogOffering(["whatsapp", "amazon"]);
-  assert.match(wallFor(catalog), /: every message and order, kept current/);
-  assert.match(wallFor(setUp(catalog, "file", ["whatsapp"])), /: every order, kept current/);
+  assert.match(wallFor(catalog), /: every message and order\. /);
+  assert.match(wallFor(setUp(catalog, "file", ["whatsapp"])), /: every order\. /);
 });
 
 test("listOf writes none, one, two and three", () => {
@@ -74,7 +74,7 @@ test("listOf writes none, one, two and three", () => {
 });
 
 test("built with the nine, the wall's sentence reads exactly as promised", () => {
-  assert.equal(wallFor(catalogOffering(NINE)), "Sign in to a service once and DataConnect keeps your own copy of what is yours: every email, message, order, game and chat, kept current on a schedule you set.");
+  assert.equal(wallFor(catalogOffering(NINE)), "Sign in to a service and DataConnect keeps your own copy of what is yours: every email, message, order, game and chat. Some services update on a schedule. Others update when you choose Sync now.");
 });
 
 test("built with the committed catalog, the wall's sentence names exactly the kinds that have a service a person signs in to, in the list's order", () => {
@@ -84,20 +84,20 @@ test("built with the committed catalog, the wall's sentence names exactly the ki
 });
 
 test("with nothing offered, the wall's sentence drops its list", () => {
-  assert.equal(wallFor(catalogOffering([])), "Sign in to a service once and DataConnect keeps your own copy of what is yours, kept current on a schedule you set.");
+  assert.equal(wallFor(catalogOffering([])), "Sign in to a service and DataConnect keeps your own copy of what is yours. Some services update on a schedule. Others update when you choose Sync now.");
   // A service in development is not offered: it does not hold a kind for the wall's sentence.
-  assert.equal(wallFor(catalogShowing([], ["gmail", "steam"])), "Sign in to a service once and DataConnect keeps your own copy of what is yours, kept current on a schedule you set.");
+  assert.equal(wallFor(catalogShowing([], ["gmail", "steam"])), "Sign in to a service and DataConnect keeps your own copy of what is yours. Some services update on a schedule. Others update when you choose Sync now.");
 });
 
 test("one kind, and every kind: lists of one, and the list's order is kept", () => {
-  assert.equal(wallFor(catalogOffering(["steam"])), "Sign in to a service once and DataConnect keeps your own copy of what is yours: every game, kept current on a schedule you set.");
-  assert.equal(wallFor(catalogOffering(["whatsapp", "uber"])), "Sign in to a service once and DataConnect keeps your own copy of what is yours: every message and order, kept current on a schedule you set.");
+  assert.equal(wallFor(catalogOffering(["steam"])), "Sign in to a service and DataConnect keeps your own copy of what is yours: every game. Some services update on a schedule. Others update when you choose Sync now.");
+  assert.equal(wallFor(catalogOffering(["whatsapp", "uber"])), "Sign in to a service and DataConnect keeps your own copy of what is yours: every message and order. Some services update on a schedule. Others update when you choose Sync now.");
 });
 
 test("a newer catalog that drops Gmail takes email out of the wall's sentence, and nothing else", () => {
   assert.equal(
     wallAfterNewer(catalogOffering(NINE), catalogOffering(NINE.filter((key) => key !== "gmail"), NEWER)),
-    "Sign in to a service once and DataConnect keeps your own copy of what is yours: every message, order, game and chat, kept current on a schedule you set.",
+    "Sign in to a service and DataConnect keeps your own copy of what is yours: every message, order, game and chat. Some services update on a schedule. Others update when you choose Sync now.",
   );
 });
 
@@ -108,7 +108,7 @@ test("a newer catalog that adds a service changes nothing, and never brings back
   // Built without Steam and Gmail, the page has no "game" or "email"; a newer catalog that offers both leaves them out.
   const without = NINE.filter((key) => key !== "steam" && key !== "gmail");
   assert.equal(wallAfterNewer(catalogOffering(without), catalogOffering(NINE, NEWER)), wallFor(catalogOffering(without)));
-  assert.equal(wallFor(catalogOffering(without)), "Sign in to a service once and DataConnect keeps your own copy of what is yours: every message, order and chat, kept current on a schedule you set.");
+  assert.equal(wallFor(catalogOffering(without)), "Sign in to a service and DataConnect keeps your own copy of what is yours: every message, order and chat. Some services update on a schedule. Others update when you choose Sync now.");
 });
 
 test("the description a search result or a pasted link shows is the opening paragraph from the build, not a second one typed beside it", async () => {

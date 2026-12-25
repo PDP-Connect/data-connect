@@ -22,8 +22,11 @@ export const kindsAmong = (kinds: readonly Kind[], services: ReadonlySet<string>
 const opening = (kinds: readonly Kind[]): string =>
   `DataConnect copies your own records ${kinds.length > 0 ? `from services like ${wordsOf(kinds)} ` : ""}onto your own computer, so the AI you choose can answer from them.`;
 
+/** How a service a person signs in to gets newer records. The app refuses a schedule for some of them, such as Chase and Uber (getScheduleIneligibilityReason), and the catalog does not say which. */
+export const UPDATES = "Some services update on a schedule. Others update when you choose Sync now.";
+
 const wall = (kinds: readonly Kind[]): string =>
-  `Sign in to a service once and DataConnect keeps your own copy of what is yours${kinds.length > 0 ? `: every ${wordsOf(kinds)}` : ""}, kept current on a schedule you set.`;
+  `Sign in to a service and DataConnect keeps your own copy of what is yours${kinds.length > 0 ? `: every ${wordsOf(kinds)}` : ""}. ${UPDATES}`;
 
 /** The services that work from a file, said after the wall's sentence; nothing when there are none. */
 const files = (kinds: readonly Kind[]): string => (kinds.length > 0 ? `${wordsOf(kinds)} ${kinds.length === 1 ? "works" : "work"} from a file you export.` : "");
