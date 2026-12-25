@@ -399,9 +399,6 @@ test("signing in again returns to the same connection for everything but a provi
 test("a removed provider source stays removed until a sign-in is finished, and that sign-in brings the same one back", async () => {
   const connectorKey = `returns-${Date.now()}`;
   const manifest = providerManifest(connectorKey);
-  const previousEnv = { id: process.env.TEST_RECONNECT_CLIENT_ID, secret: process.env.TEST_RECONNECT_CLIENT_SECRET };
-  process.env.TEST_RECONNECT_CLIENT_ID = "client-id";
-  process.env.TEST_RECONNECT_CLIENT_SECRET = "client-secret";
   const uninstall = await installReleasesForServer([manifest]);
   const states: string[] = [];
   const exchanger: ProviderAuthExchanger = {
@@ -434,6 +431,7 @@ test("a removed provider source stays removed until a sign-in is finished, and t
       method: "POST",
     });
     assert.equal(registered.status, 201, await registered.text());
+    await saveAppSettings(manifest, { TEST_RECONNECT_CLIENT_ID: "client-id", TEST_RECONNECT_CLIENT_SECRET: "client-secret" });
     const connections = async () =>
       (await createRequestConnectorInstanceStore().listByOwner(OWNER)).filter(
         (connection: { connectorId: string }) => connection.connectorId === connectorKey
@@ -468,15 +466,5 @@ test("a removed provider source stays removed until a sign-in is finished, and t
     await closePostgresStorage();
     closeDb();
     uninstall();
-    for (const [key, value] of [
-      ["TEST_RECONNECT_CLIENT_ID", previousEnv.id],
-      ["TEST_RECONNECT_CLIENT_SECRET", previousEnv.secret],
-    ] as const) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
   }
 });
