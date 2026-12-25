@@ -70,10 +70,10 @@ import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import {
   ftsUserTextQuery,
   lexicalIndexFingerprint,
-  POSTGRES_WORDS_SUFFIX,
+  onlyWordsAreOld,
   withPostgresSearchDocuments,
 } from "./search-words.ts";
-import { LexicalWordsUpgradeRunningError, lexicalWordsUpgradeRunning } from "./search-words-upgrade.ts";
+import { LexicalWordsUpgradePendingError, oldWordsPassesHeld } from "./search-words-upgrade.ts";
 import {
   postgresLexicalCandidateLimit,
   postgresLexicalIndexCountByStream,
@@ -1988,13 +1988,19 @@ async function backfillLexicalStream({
   const fingerprintRow = await lexicalMetaGetFingerprint({ connectorInstanceId, stream });
   const persistedFingerprint = fingerprintRow?.fields_fingerprint ?? null;
   const fingerprintChanged = persistedFingerprint !== newFingerprint;
-  if (verifyContent && lexicalWordsUpgradeRunning() && newFingerprint === `${persistedFingerprint}${POSTGRES_WORDS_SUFFIX}`) {
-    throw new LexicalWordsUpgradeRunningError(stream);
-  }
   const savedPosition =
     fingerprintRow?.indexed_through_version === null || fingerprintRow?.indexed_through_version === undefined
       ? null
       : Number(fingerprintRow.indexed_through_version);
+  // A stream without a position was never complete, so the walk leaves it to its own pass.
+  if (savedPosition !== null && oldWordsPassesHeld() && onlyWordsAreOld(persistedFingerprint, newFingerprint)) {
+    if (verifyContent) {
+      // From the queue: the error keeps the ticket for a later round.
+      throw new LexicalWordsUpgradePendingError(stream);
+    }
+    // From a registration: the start-up pass after the walk catches this stream up, or rebuilds it if the walk failed.
+    return progressJob;
+  }
 
   // Catching up reads only what changed after the saved position. A full pass
   // (from the first record) is needed only when no position was saved yet

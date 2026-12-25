@@ -8,13 +8,23 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
-import { __setLexicalWordsUpgradePhaseHookForTest, upgradeLexicalWords } from "../server/search-words-upgrade.ts";
+import {
+  __setLexicalWordsUpgradePhaseHookForTest,
+  oldWordsPassesHeld,
+  upgradeLexicalWords,
+} from "../server/search-words-upgrade.ts";
 import { lexicalIndexFingerprint, postgresSearchDocument } from "../server/search-words.ts";
 import { reconcileSearchIndexDirtyScope } from "../server/search-index-reconcile.ts";
 import { systemScope } from "../server/person-scope.ts";
 import { __setLexicalPageRetryWaitForTest } from "../server/search-priority.ts";
 import { currentStorageGeneration } from "../server/storage-generation.ts";
 import { registerConnector } from "../server/auth.ts";
+import { startServer } from "../server/index.ts";
+import { __setLexicalBackfillPhaseHookForTest } from "../server/search.ts";
+import { createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/postgres-test-database-guard.ts";
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
+import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import { closeTestServer } from "./helpers/close-test-server.ts";
 import { CONNECTOR_ID, dirtyScope, ingestOne, INSTANCE_ID, manifest } from "./helpers/lexical-catch-up-cost.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -88,7 +98,7 @@ function once(phase: "page-read" | "page-written", act: () => Promise<unknown>, 
   });
 }
 
-function words(name: string, body: () => Promise<void>): void {
+function words(name: string, body: (databaseUrl: string) => Promise<void>): void {
   test(name, { concurrency: false, skip: POSTGRES_URL ? false : "needs PostgreSQL", timeout: 120_000 }, async () => {
     databaseCount += 1;
     await withTemporaryPostgresDatabase(
@@ -101,7 +111,7 @@ function words(name: string, body: () => Promise<void>): void {
         initDb(":memory:");
         await initPostgresStorage({ backend: "postgres", databaseUrl });
         try {
-          await body();
+          await body(databaseUrl);
         } finally {
           __setLexicalWordsUpgradePhaseHookForTest(null);
           await closePostgresStorage();
@@ -351,4 +361,100 @@ words("a queued stream waits for the running walk without a failure, and then re
   assert.deepEqual(await staleRows(), []);
   const { rows } = await postgresQuery<{ n: number }>("SELECT COUNT(*)::int AS n FROM lexical_search_index");
   assert.deepEqual(rows, [{ n: 2 }]);
+});
+
+/** The connection the records belong to: a pass over a whole connector goes through its connections. */
+async function connect(): Promise<void> {
+  const now = new Date().toISOString();
+  await createRequestConnectorInstanceStore().upsert({
+    connectorId: CONNECTOR_ID,
+    connectorInstanceId: INSTANCE_ID,
+    createdAt: now,
+    displayName: "Words",
+    ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+    sourceBinding: { account: INSTANCE_ID },
+    sourceBindingKey: INSTANCE_ID,
+    sourceKind: "account",
+    status: "active",
+    updatedAt: now,
+  } as never);
+}
+
+/** `admission` is made while the database is still empty: a server refuses a test database that already has records. */
+const start = (databaseUrl: string, reconcile: () => Promise<void>, admission?: string) =>
+  startServer({
+    asPort: 0,
+    databaseUrl,
+    dbPath: ":memory:",
+    quiet: true,
+    reconcilePolyfillManifestsImpl: reconcile as never,
+    rsPort: 0,
+    storageBackend: "postgres",
+    ...(admission === undefined ? {} : { testOnlyAlreadyAdmittedPostgresChildAttachment: admission }),
+  });
+
+for (const [what, walkFails] of [
+  ["the walk alone gives it its new words", false],
+  ["its own pass does so when the walk fails", true],
+] as const) {
+  words(`nothing starts a pass over a stream with old words while the server starts, and ${what}`, async (databaseUrl) => {
+    const admission = await createAlreadyAdmittedTestDatabaseChildAttachment(databaseUrl);
+    await registerConnector(manifest());
+    await connect();
+    await ingestOne("a", text("a"));
+    await reconcileSearchIndexDirtyScope(await dirtyScope());
+    await postgresQuery("UPDATE lexical_search_index SET document = to_tsvector('simple', value)");
+    await postgresQuery("UPDATE lexical_search_meta SET fields_fingerprint = $1", [OLD]);
+    await ingestOne("b", text("b"));
+    let rebuilds = 0;
+    __setLexicalBackfillPhaseHookForTest(async (phase) => {
+      rebuilds += phase === "before-meta-publication" ? 1 : 0;
+    });
+    let walked = 0;
+    __setLexicalWordsUpgradePhaseHookForTest(async (phase) => {
+      walked += phase === "page-read" ? 1 : 0;
+      if (walkFails) {
+        throw new Error("the walk fails");
+      }
+    });
+    let before: unknown;
+    // Runs where the server registers the connectors of the new version, before the walk begins.
+    const server = await start(databaseUrl, async () => {
+      const queue = (await reconcileSearchIndexDirtyScope(await dirtyScope())).outcome;
+      const registered = await registerConnector({ ...manifest(), version: "0.2.0" }).then(() => true, String);
+      before = { fingerprint: await fingerprint(), queue, rebuilds, registered, walked };
+    }, admission);
+    try {
+      await server.startupBackfillDone;
+      assert.deepEqual(before, { fingerprint: OLD, queue: "incomplete", rebuilds: 0, registered: true, walked: 0 });
+      assert.ok(walked > 0);
+      assert.equal(rebuilds, walkFails ? 1 : 0);
+      assert.equal(await fingerprint(), NEW);
+      assert.deepEqual(await staleRows(), []);
+      const { rows } = await postgresQuery<{ n: number }>("SELECT COUNT(*)::int AS n FROM lexical_search_index");
+      assert.deepEqual(rows, [{ n: 2 }], "the record that arrived before the start is found too");
+      assert.equal(oldWordsPassesHeld(), false);
+    } finally {
+      __setLexicalBackfillPhaseHookForTest(null);
+      await closeTestServer(server);
+    }
+  });
+}
+
+words("a server without connectors, or whose registration of connectors fails, holds nothing back afterwards", async (databaseUrl) => {
+  for (const reconcile of [() => Promise.resolve(), () => Promise.reject(new Error("registration fails"))]) {
+    let during = false;
+    // biome-ignore lint/performance/noAwaitInLoops: one server at a time.
+    const server = await start(databaseUrl, () => {
+      during = oldWordsPassesHeld();
+      return reconcile();
+    });
+    try {
+      await server.startupBackfillDone;
+      assert.equal(during, true);
+      assert.equal(oldWordsPassesHeld(), false);
+    } finally {
+      await closeTestServer(server);
+    }
+  }
 });
