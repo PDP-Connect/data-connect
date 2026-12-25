@@ -151,7 +151,7 @@ import { sourceHeaderLines } from "./source-header-lines.ts";
 import { SourceStateSentenceText } from "./source-state-sentence.tsx";
 import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
 import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-words.ts";
-import { SyncAgain } from "../sync-again.tsx";
+import { SyncAgain } from "./sync-again-button.tsx";
 import { SyncNowButton } from "./sync-now-button.tsx";
 import { SourceUpdateSlot, type SourceUpdateModel } from "./source-update-section.tsx";
 import { personMayChangeInstall } from "../../settings/owner-sessions-data.ts";

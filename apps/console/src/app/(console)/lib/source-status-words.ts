@@ -5,7 +5,7 @@ import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { isActiveRunStatus, isFinishedRunStatus } from "@pdpp/display/run-status";
-import { NEEDS_YOU, needsYouOf, recordsKept } from "@pdpp/display/standing-words";
+import { NEEDS_YOU, needsNewSetup, needsYouOf, recordsKept } from "@pdpp/display/standing-words";
 import { classifyKnownGaps, normalizeKnownGaps, SET_ASIDE_GAP_REASON, type KnownGap } from "./run-gaps.ts";
 import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
@@ -421,7 +421,7 @@ function lifecycleRow(
   if (projection.revoked) {
     // A removed source comes back, except an imported archive (nothing to sync from) and one a new sign-in would not return to.
     const back = source.source_binding_kind !== "historical_archive" && signInReturns(source);
-    const text = back ? `Disconnected. ${recordsKept(options.language ?? DEFAULT_LANGUAGE)}` : `${name} needs a new setup. Your old records stay where they are.`;
+    const text = back ? `Disconnected. ${recordsKept(options.language ?? DEFAULT_LANGUAGE)}` : needsNewSetup(name);
     return { row: 3, words: "Disconnected", tone: "faint", action: back ? action("sync_again", "Sync again", false) : action("set_up_again", "Set up again", false), sentence: { text, slot: null }, problem: false };
   }
   if (isConnectorNotInstalled(source)) {

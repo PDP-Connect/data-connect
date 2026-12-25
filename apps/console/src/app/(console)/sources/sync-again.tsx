@@ -5,7 +5,6 @@
 
 // The one way a removed data source comes back, on the list's row and on its own page.
 
-import { useState } from "react";
 import { Button } from "../components/button.tsx";
 import { PendingButton } from "../components/pending-button.tsx";
 import { usePersonDate } from "../history/person-date-context.tsx";
@@ -13,8 +12,8 @@ import type { RefCountState } from "../lib/ref-client.ts";
 import { reactivateRecordCopy } from "./sources-view-model.ts";
 import "./sources-view.css";
 
-type FormAction = (formData: FormData) => void | Promise<void>;
-type Records = { totalRecords: number; totalRecordsState?: RefCountState | undefined };
+export type FormAction = (formData: FormData) => void | Promise<void>;
+export type Records = { totalRecords: number; totalRecordsState?: RefCountState | undefined };
 
 export function ReactivateCeremony({ connectionId, action, totalRecords, totalRecordsState, onCancel }: Records & {
   connectionId: string;
@@ -33,12 +32,4 @@ export function ReactivateCeremony({ connectionId, action, totalRecords, totalRe
       </div>
     </form>
   );
-}
-
-/** A source page's main button for a removed source: it asks first, with the same words as the list. */
-export function SyncAgain(props: Records & { connectionId: string; action: FormAction }) {
-  const [asking, setAsking] = useState(false);
-  return asking
-    ? <ReactivateCeremony {...props} onCancel={() => setAsking(false)} />
-    : <Button onClick={() => setAsking(true)} tone="filled" type="button">Sync again</Button>;
 }

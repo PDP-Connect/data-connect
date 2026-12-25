@@ -7,7 +7,7 @@ import test from "node:test";
 
 test("Exclude is drawn for the row you point at or reach by keyboard, where it is on, and always without hover", async () => {
   const css = await readFile(new URL("./explore-page.css", import.meta.url), "utf8");
-  const start = css.indexOf("@media (hover: hover) {\n  .explore-page .rr-x-facet-not:not(.is-on)");
+  const start = css.indexOf("@media (hover: hover) and (pointer: fine) {\n  .explore-page .rr-x-facet-not:not(.is-on)");
   assert.ok(start >= 0, "it is hidden only where the device can hover, and never where it is on");
   const block = css.slice(start, css.indexOf("\n}\n", start));
   assert.match(block, /opacity: 0;/);

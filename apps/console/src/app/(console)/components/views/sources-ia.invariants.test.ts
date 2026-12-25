@@ -90,7 +90,7 @@ test("each existing list control L1–L21 still has a visible destination", asyn
     ["L13 add export", /Add another export/],
     ["L14 details", /Open this data source/],
     ["L15 remove", /label: "Remove…"/],
-    ["L16 reactivate", /This data source will sync again/],
+    ["L16 reactivate", /After that, this data source syncs as it did before/],
     ["L17 sync link", /VIEW_SYNC_LABEL/],
     // round-4.md: kind rows link directly into filtered Explore.
     ["L18 explore records", /href=\{`\/explore\?connection=\$\{encodeURIComponent\(connectionId\)\}&stream=\$\{encodeURIComponent\(stream\.name\)\}`\}/],

@@ -182,7 +182,7 @@
 
 /* "Exclude" shows on the row you point at or reach by keyboard, and where it is on. It keeps its place, so nothing
    moves; a device without hover shows it on every row. */
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .explore-page .rr-x-facet-not:not(.is-on) {
     opacity: 0;
   }

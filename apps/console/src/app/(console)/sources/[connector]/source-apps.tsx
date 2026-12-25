@@ -133,7 +133,7 @@ export function SourceAppRows({ allowed, full = [], fullUnknown = false, archive
       />
     );
   };
-  const connectAnApp = <Link className={`${buttonClass({ tone: "outlined" })} rr-g-connect-app`} href="/connect-an-app">Connect an app</Link>;
+  const connectAnApp = <Link className={buttonClass({ tone: "outlined", className: "rr-g-connect-app" })} href="/connect-an-app">Connect an app</Link>;
   const knownEmpty = allowed.length === 0 && full.length === 0 && !fullUnknown;
   return (
     <>
