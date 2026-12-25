@@ -46,6 +46,16 @@ export class AdminResetRefusedError extends Error {
 	}
 }
 
+/**
+ * The way back in for the install's first admin while the server's environment holds their password: a recovery code
+ * that lets one browser sign in, however many attempts others make. It leaves their password and sessions alone.
+ */
+export async function giveAdminRecoveryCode(people: PeopleStore, person: PersonRecord, recoveryCodeHash: string): Promise<void> {
+	if (person.removedAt !== null || person.pausedAt !== null) throw new AdminResetRefusedError("unknown_person");
+	if (!person.isAdmin) throw new AdminResetRefusedError("not_admin");
+	await people.setRecoveryCodeHash(person.subjectId, recoveryCodeHash);
+}
+
 export async function resetAdminPassword(input: {
 	readonly installOwnerSubjectId: string;
 	readonly newPassword: string;
@@ -57,6 +67,8 @@ export async function resetAdminPassword(input: {
 	readonly person?: PersonRecord | undefined;
 	/** The sign-in name to give an admin who has none. Required then, refused otherwise. */
 	readonly newSignInName?: string | undefined;
+	/** The hash of a recovery code that replaces the person's own. */
+	readonly newRecoveryCodeHash?: string | undefined;
 }): Promise<PersonRecord> {
 	const person = input.person
 		? (await input.people.findBySubject(input.person.subjectId))
@@ -90,6 +102,7 @@ export async function resetAdminPassword(input: {
 		firstPassword,
 		expectedRevision,
 		signInName: newSignInName,
+		recoveryCodeHash: input.newRecoveryCodeHash,
 	});
 	if (written === "sign_in_name_taken") throw new AdminResetRefusedError("sign_in_name_taken");
 	if (written === "changed") throw new AdminResetRefusedError("changed_meanwhile");

@@ -8,7 +8,7 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import { deriveTokenAuditId } from "./access-token-id.ts";
+import { deriveTokenAuditId, historyTokenNames } from "./access-token-id.ts";
 import type { PoolClient } from "pg";
 import { type PersonScope, postgresPersonConnectionFilter, systemScope } from "../server/person-scope.ts";
 import {
@@ -572,7 +572,6 @@ function hydrate(row: SpineEventRow | undefined): SpineEventRecord | null {
     event_type: row.event_type,
     grant_id: row.grant_id,
     interaction_id: row.interaction_id,
-    object_id: row.object_id,
     object_type: row.object_type,
     occurred_at: row.occurred_at,
     recorded_at: row.recorded_at,
@@ -585,9 +584,9 @@ function hydrate(row: SpineEventRow | undefined): SpineEventRecord | null {
     stream_id: row.stream_id,
     subject_id: row.subject_id,
     subject_type: row.subject_type,
-    token_id: row.token_id,
     trace_id: row.trace_id,
     version: row.version,
+    ...historyTokenNames(row),
   };
 }
 

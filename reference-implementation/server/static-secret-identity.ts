@@ -234,8 +234,9 @@ export function isStaticSecretPipelineBinding(sourceBinding: unknown): boolean {
 
 function staticSecretRetargetRefusedError(): Error & { code: string } {
   return staticSecretIdentityConflictError(
-    "This active connection has no verified provider identity on record, so a credential replacement cannot be " +
-      "proven safe. To connect a different account, disconnect this connection and create a new one.",
+    "DataConnect can’t check that these sign-in details belong to the same account, so it kept the sign-in this data " +
+      "source already uses. To replace it, disconnect the data source, then set it up again with the new details. " +
+      "Its records are kept.",
     "static_secret_identity_unverified_replacement"
   );
 }
@@ -266,8 +267,14 @@ function staticSecretRetargetRefusedError(): Error & { code: string } {
 // mismatch. Anything that proves neither channel is refused; the sanctioned
 // path for a genuine account change is an explicit disconnect + new
 // connection.
+//
+// A stored credential that can no longer sign in (the provider refused it, or
+// the owner disconnected the source) protects nothing, so it needs no proof:
+// new details are how the owner repairs the source. An identity the provider
+// contradicts is still a hard reject.
 export function assertStaticSecretActiveCredentialReplacementAllowed(input: {
   existingCredentialFingerprint: string | null;
+  existingCredentialStatus: string | null;
   hasExistingCredential: boolean;
   newSecretFingerprint: string | null;
   probedIdentity?: string | undefined;
@@ -295,6 +302,9 @@ export function assertStaticSecretActiveCredentialReplacementAllowed(input: {
         "static_secret_identity_mismatch"
       );
     }
+    return;
+  }
+  if (input.existingCredentialStatus === "rejected" || input.existingCredentialStatus === "revoked") {
     return;
   }
   // No affirmative provider-verified identity match: either nothing durable

@@ -108,3 +108,49 @@ test("the unrecognised stop promises no retry: the scheduler does not retry a re
   assert.equal(stop?.connectorTerminal, true);
   assert.equal(stop?.retry, false);
 });
+
+test("a refused sign-in is said whatever detail the source puts behind its code", () => {
+  for (const message of ["reddit_auth_failed: 401 on /api/v1/me", "example_live_auth_failed: http 401", "whoop_http_401: /v1/profile", "notion_auth_failed"]) {
+    const cause = failed({ message, retryable: false });
+    assert.equal(cause.sentence, "Jellyfin didn’t accept the sign-in.", message);
+    assert.equal(cause.action, "Sign in again", message);
+    assert.equal(cause.credentialRejected, true, message);
+    assert.equal(cause.reasonGiven, undefined, `${message}: a message is never shown`);
+  }
+  // Another code in front, or a code further in, is not the source's own answer.
+  for (const message of ["example_http_403: auth_failed_later", "note: jellyfin_auth_failed: 401", "jellyfin_http_4010: x"]) {
+    assert.equal(failed({ message, retryable: false }).credentialRejected, undefined, message);
+  }
+});
+
+test("a refused sign-in the source marks retryable keeps the retry and says what to check", () => {
+  const cause = failed({ message: "github_auth_failed", retryable: true });
+  assert.equal(cause.sentence, "Jellyfin didn’t accept the sign-in this time. If it happens again, check the sign-in details you saved.");
+  assert.equal(cause.action, "Try again");
+  assert.equal(cause.needsPerson, false);
+  // A declared hint still decides alone.
+  assert.equal(failed({ message: "github_auth_failed", retryable: true, recovery_hint: { action: "not_retriable" } }).stop?.retry, false);
+});
+
+test("a connection that failed before any service answered says to check the connection", () => {
+  const words = "DataConnect could not reach everything it needed to sync Jellyfin. Check the internet connection of the computer DataConnect runs on, and any server address you entered for Jellyfin.";
+  for (const message of [
+    "HTTP request failed after retry budget was exhausted: fetch failed: getaddrinfo ENOTFOUND api.example.test",
+    "HTTP request failed after retry budget was exhausted: fetch failed: getaddrinfo EAI_AGAIN api.example.test [endpoint /me]",
+    "fetch failed",
+    "fetch failed [endpoint /v1/me]",
+    "connect ETIMEDOUT 192.0.2.1:443",
+    "fetch failed: Connect Timeout Error (UND_ERR_CONNECT_TIMEOUT)",
+    "page.goto: net::ERR_INTERNET_DISCONNECTED at https://example.test/",
+    "page.goto: net::ERR_NAME_NOT_RESOLVED at https://example.test/",
+  ]) for (const retryable of [true, false]) {
+    const cause = failed({ message, retryable });
+    assert.equal(cause.sentence, words, message);
+    assert.equal(cause.action, "Try again", message);
+    assert.equal(cause.needsPerson, false, message);
+  }
+  // A page that was slow, or a part the source itself could not get, is not the connection.
+  for (const message of ["page.waitForSelector: Timeout 30000ms exceeded", "batch detail fetch failed (http 500)", "ics_fetch_failed"]) {
+    assert.equal(failed({ message }).unrecognised, true, message);
+  }
+});

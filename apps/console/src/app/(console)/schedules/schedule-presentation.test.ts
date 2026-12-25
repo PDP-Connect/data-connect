@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildSchedulePractice, scheduleChoices, scheduledSources, scheduleSentence, scheduleSummaryLine } from "./schedule-presentation.ts";
+import { buildSchedulePractice, scheduleChoices, scheduledSources, scheduleRefusalReason, scheduleSentence, scheduleSummaryLine } from "./schedule-presentation.ts";
 
 test("practice inputs cover mixed, 32 paused, and empty schedules", () => {
   assert.equal(buildSchedulePractice("mixed")?.length, 6);
@@ -48,6 +48,19 @@ test("automatic timing stays honest when the next run is not known", () => {
 test("the current standard interval is marked even when it is recommended", () => {
   const source = buildSchedulePractice("mixed")![0]!;
   assert.match(scheduleChoices(source).find(row => row.seconds === 86400)!.label, /recommended.*now/);
+});
+
+test("a refused schedule change names what to do first, and only when that is the cause", () => {
+  const source = { ...buildSchedulePractice("mixed")![3]!, status: "active" as const };
+  assert.equal(scheduleRefusalReason(source, "Example source", true), null);
+  assert.match(scheduleRefusalReason({ ...source, status: "draft" as never }, "Example source", true)!, /not set up yet\. Finish setting it up/);
+  assert.match(scheduleRefusalReason({ ...source, status: "revoked" }, "Example source", true)!, /disconnected\. Set it up again/);
+  assert.match(scheduleRefusalReason({ ...source, status: "paused" as const }, "Example source", true)!, /paused\. Resume it/);
+  // Only turning automatic syncs on is refused for a source that needs the person there; a failed Pause has another cause.
+  const attended = { ...source, refresh_policy: { background_safe: false, recommended_mode: "manual" as const } };
+  assert.match(scheduleRefusalReason(attended, "Example source", true)!, /can’t sync on its own/);
+  assert.equal(scheduleRefusalReason(attended, "Example source", false), null);
+  assert.equal(scheduleRefusalReason({ ...source, refresh_policy: { background_safe: true, recommended_mode: "manual" as const } }, "Example source", true), null);
 });
 
 test("paused sources without a schedule explain how to resume", async () => {

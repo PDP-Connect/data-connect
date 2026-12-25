@@ -43,3 +43,21 @@ export function accessTokenFingerprint(tokenOrId: string): string {
 export function deriveTokenAuditId(tokenId: string): string {
   return /^tokfp_[A-Za-z0-9_-]{43}$/.test(tokenId) ? tokenId : `tokfp_${accessTokenFingerprint(tokenId)}`;
 }
+
+/** The two columns of a history event that can name an access token. */
+export interface HistoryTokenNames {
+  readonly object_id: string;
+  readonly token_id: string | null;
+}
+
+/**
+ * The names a history event gives its access token, always as audit ids. An event from an older version keeps the token
+ * itself until `server/stores/history-token-upgrade-store.ts` rewrites it, so everything that reads whole events, and
+ * that rewrite, take the names from here.
+ */
+export function historyTokenNames(row: HistoryTokenNames & { readonly object_type: string | null }): HistoryTokenNames {
+  return {
+    object_id: row.object_type === "token" ? deriveTokenAuditId(row.object_id) : row.object_id,
+    token_id: row.token_id === null ? null : deriveTokenAuditId(row.token_id),
+  };
+}

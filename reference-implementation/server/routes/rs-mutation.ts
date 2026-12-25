@@ -88,7 +88,7 @@ import {
   type RejectionReceipt,
 } from "../../operations/rs-records-ingest/index.ts";
 import { canonicalConnectorKey } from "../connector-key.ts";
-import { HOSTED_INGEST_MAX_LINE_BYTES } from "../hosted-ingest-limits.ts";
+import { HOSTED_INGEST_MAX_LINE_BYTES, HOSTED_INGEST_MAX_REQUEST_BYTES } from "../hosted-ingest-limits.ts";
 import { type PairwiseReadToken, pairwiseOwnerReadMap, parsePairwiseReadSelector } from "../pairwise-rs-identity.ts";
 import { noteOwnerDelete, noteRecordsCleared } from "../records-renamed-notice.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
@@ -612,7 +612,7 @@ function insertHostedRejectionReceipt(
 export function mountRsBlobsUpload(app: AppLike, ctx: MountRsMutationContext): void {
   app.post(
     "/v1/blobs",
-    { contract: "uploadBlob" },
+    { bodyLimit: HOSTED_INGEST_MAX_REQUEST_BYTES, contract: "uploadBlob" },
     ctx.requireBlobUploadAuth,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
@@ -1236,7 +1236,7 @@ function requestBodyBytes(body: unknown): Buffer {
 
 export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext): void {
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this route adapter is the audited HTTP boundary for ingest admission, instrumentation, hosted rejection receipts, and response mapping; splitting it during the durable-rejection fix would obscure the unchanged route contract.
-  app.post("/v1/ingest/:stream", ctx.requireToken, ctx.requireOwner, async (req: RouteRequest, res: RouteResponse) => {
+  app.post("/v1/ingest/:stream", { bodyLimit: HOSTED_INGEST_MAX_REQUEST_BYTES }, ctx.requireToken, ctx.requireOwner, async (req: RouteRequest, res: RouteResponse) => {
     const connectorId = canonicalizeConnectorId(ctx.resolveSingleConnectorIdQueryValue(req.query.connector_id));
     const connectorInstanceId = ctx.resolveSingleConnectorIdQueryValue(req.query.connector_instance_id);
     // Run-bound connector ingestion threads its run_id through so the storage
@@ -1289,6 +1289,8 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
         return storageNamespace;
       };
       const { ingestRecords } = ctx;
+      // Each record is saved on its own, so a request that fails can still have saved some.
+      let savedCount = 0;
       const dependencies: RecordsIngestDependencies = {
         hasManifestStream: async (cid: string, streamName: string) => {
           const manifest = await ctx.resolveRegisteredConnectorManifest(cid);
@@ -1297,6 +1299,7 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
         ingestRecord: async (cid: string, _cin: string | null, record: Record<string, unknown>) => {
           const namespace = storageNamespace ?? (await resolveAdmittedNamespace(cid, _cin));
           const result = await ingestRecordClassified(ctx, namespace, record, runId);
+          savedCount += 1;
           if (ctx.getAcquisitionBatchForIngest && namespace.connectorInstanceId) {
             acquisitionBatchPromise ??= Promise.resolve(
               ctx.getAcquisitionBatchForIngest(namespace.connectorInstanceId, runId)
@@ -1375,6 +1378,7 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
                   afterRecord,
                   { requireConnectionAdmission: Boolean(namespace.connectorInstanceId), runId }
                 );
+                savedCount += outcomes.filter((outcome) => batchOutcomeError(outcome) === null).length;
                 return mapBatchIngestOutcomes(records, outcomes);
               },
             }
@@ -1428,6 +1432,13 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
               retryable_failure_count: opErr.retryableFailureCount,
             });
           }
+          // A source that holds records has left set-up, also when the request that saved them failed. Storage has
+          // just failed, so this write may fail too; the start-up repair then does it.
+          await maybeActivateDraftAfterIngest(ctx, storageNamespace, savedCount).catch((err: unknown) =>
+            console.warn("rs.records.ingest could not finish set-up after a partial save", {
+              code: (err as { code?: unknown } | null)?.code ?? null,
+            })
+          );
           return await ctx.rejectMutation(res, req, mutationContext, mapped);
         }
         throw opErr;
@@ -1579,6 +1590,7 @@ export function mountRsConnectorStateGet(app: AppLike, ctx: MountRsMutationConte
 export function mountRsConnectorStatePut(app: AppLike, ctx: MountRsMutationContext): void {
   app.put(
     "/v1/state/:connectorId",
+    { bodyLimit: HOSTED_INGEST_MAX_REQUEST_BYTES },
     ctx.requireToken,
     ctx.requireOwner,
     async (req: RouteRequest, res: RouteResponse) => {

@@ -80,6 +80,7 @@ export {
   approvalReviewHeadline,
   approvalReviewNote,
   approvalSelectionLimits,
+  approvalBound,
   approvalTimeLimits,
   type ApprovalTimeTerms,
   approvalDurationChoiceLength,

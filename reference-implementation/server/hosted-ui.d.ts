@@ -53,7 +53,7 @@ export interface PageIntroOptions {
 
 export function renderPageIntro(options?: PageIntroOptions): string;
 
-export function renderNewPasswordField(options: { id: string; label: string; name: string }): string;
+export function renderNewPasswordField(options: { id: string; label: string; name: string; required?: boolean }): string;
 
 export interface SurfaceOptions {
   ariaLabel?: string;

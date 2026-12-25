@@ -385,6 +385,20 @@ test("a wrong password on the very first add reads as wrong details, not a new s
   }
 });
 
+test("a first key the source refused is wrong details also when the source offers a retry; no connection says what to check", () => {
+  const github = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "api_key" } };
+  const facts = (message: string, retryable: boolean) => ({ ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: null, message, retryable } });
+  for (const [message, retryable] of [["github_auth_failed", true], ["github_auth_failed: 401 on /user", false]] as const) {
+    const refused = firstSyncOutcome(github, "GitHub", facts(message, retryable));
+    assert.equal(refused.title, "GitHub didn’t accept the key.", message);
+    assert.equal(refused.note, "Check that all of the key was copied and that it has not expired.", message);
+    assert.deepEqual(refused.primary, { href: "/connect/static-secret/amazon?connection_id=conn_1", label: "Check and try again" }, message);
+  }
+  const offline = firstSyncOutcome(github, "GitHub", facts("HTTP request failed after retry budget was exhausted: fetch failed: getaddrinfo EAI_AGAIN api.github.com", true));
+  assert.equal(offline.note, "DataConnect could not reach everything it needed to sync GitHub. Check the internet connection of the computer DataConnect runs on, and any server address you entered for GitHub.");
+  assert.equal(offline.primary?.label, "Try again");
+});
+
 test("a confirmed stop shows only records storage accepted, and remains distinct from an unrelated cancellation", async () => {
   for (const failureReason of ["owner_cancelled", "owner_cancel_forced"]) {
     const outcome = firstSyncOutcome(failed, "Amazon", { ...withOrders, failureReason });

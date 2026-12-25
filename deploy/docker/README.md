@@ -57,10 +57,8 @@ docker build --target core \
 
 ## Quickstart
 
-The commands below pin `core:0.7.62`, the newest published Core image.
-`core:latest` does not exist yet: so far only prerelease images are published,
-and `:latest` moves only on a stable release. After the first stable release
-this guide switches to `core:latest`.
+The commands below use `core:latest`, the newest stable release. To pin one
+release instead, name its version tag, for example `core:0.10.0`.
 
 ```sh
 docker run -d --name pdpp --restart unless-stopped \
@@ -70,7 +68,7 @@ docker run -d --name pdpp --restart unless-stopped \
   -e PDPP_REFERENCE_ORIGIN=http://localhost:7662 \
   -e PDPP_TRUSTED_HOSTS=localhost,127.0.0.1 \
   -v pdpp_data:/var/lib/pdpp \
-  ghcr.io/pdp-connect/data-connect/core:0.7.62 && docker logs -f pdpp
+  ghcr.io/pdp-connect/data-connect/core:latest && docker logs -f pdpp
 ```
 
 The command keeps the container running in the background and follows its logs
@@ -98,9 +96,20 @@ logs with `docker logs --tail=200 pdpp`.
 
 The quickstart serves plain HTTP on localhost. That is fine on your own
 machine; do not port-forward it to the internet as-is. For a public node, put
-an HTTPS reverse proxy in front and set
-`-e PDPP_REFERENCE_ORIGIN=https://your-domain` so the advertised OAuth
-metadata matches the real origin — or use the production path below.
+an HTTPS reverse proxy in front and recreate the container with both of these,
+or use the production path below:
+
+```sh
+-e PDPP_REFERENCE_ORIGIN=https://your-domain
+-e PDPP_TRUSTED_HOSTS=localhost,127.0.0.1,your-domain
+```
+
+The first makes the advertised OAuth metadata match the real origin. Without
+the second, every page answers "Host not allowed". See
+[Reverse proxy](#reverse-proxy) for what the proxy must send.
+
+Back up the volume before you recreate the container: the new one can be a newer
+version. See [Storage and upgrades](#storage-and-upgrades).
 
 ### Use a tunnel for remote MCP access
 
@@ -113,16 +122,21 @@ export TUNNEL_HOST=your-subdomain.example-tunnel.com
 docker run -d --name pdpp --restart unless-stopped \
   --log-driver json-file --log-opt max-size=10m --log-opt max-file=5 \
   -p 127.0.0.1:7662:3000 \
-  -e PDPP_BIND_HOST=0.0.0.0 \
+  -e PDPP_BIND_HOST=127.0.0.1 \
   -e PDPP_REFERENCE_ORIGIN="https://${TUNNEL_HOST}" \
   -e PDPP_TRUSTED_HOSTS="localhost,127.0.0.1,${TUNNEL_HOST}" \
   -v pdpp_data:/var/lib/pdpp \
-  ghcr.io/pdp-connect/data-connect/core:0.7.62
+  ghcr.io/pdp-connect/data-connect/core:latest
 ```
 
-If the container already exists, recreate it with the same volume and updated
-environment. The tunnel needs to forward the public hostname to the local
-address above; do not publish the container port directly.
+If the container already exists, back up the volume, then recreate the container
+with the same volume and updated environment. The new container can be a newer
+version; see [Storage and upgrades](#storage-and-upgrades). The tunnel needs to
+forward the public hostname to the local address above; do not publish the
+container port directly.
+
+Keep `PDPP_BIND_HOST=127.0.0.1` behind a tunnel or proxy too. It applies inside
+the container, where only the console is published.
 
 ## Production
 
@@ -153,6 +167,12 @@ For a public tunnel or reverse proxy, set `PDPP_REFERENCE_ORIGIN` to its HTTPS
 origin and add its hostname to `PDPP_TRUSTED_HOSTS`. Keep
 `localhost,127.0.0.1` in the list for the Core service's internal requests.
 
+Compose publishes the port on every network interface of the machine. When the
+proxy or tunnel runs on the same machine, set `PDPP_WEB_PORT=127.0.0.1:7662` so
+that other machines cannot reach the plain-HTTP port. A proxy or tunnel that runs
+in a container of its own cannot use that address; connect it as described in
+[A proxy in its own container](#a-proxy-in-its-own-container).
+
 To enable the API-backed Google Maps Data Portability source, create a Google
 OAuth client for your PDPP origin and add the callback URL to Google exactly as
 shown:
@@ -175,9 +195,288 @@ under the managed virtual display while preserving per-connector persistent
 profiles and direct-CDP streaming. Set `PDPP_BROWSER_HEADLESS=1` only for the
 advanced deployment-wide headless/minimal path. n.eko remains optional and
 headed: when configured, the runtime attaches to its remote CDP browser.
-`reference` and `reference-browser` remain split-runtime compatibility images.
 
-**The `reference` and `reference-browser` images keep the server's identity on a volume.** The server's identity file,
+The image installs Chromium into `/opt/patchright-browsers` and sets
+`PLAYWRIGHT_BROWSERS_PATH` to match; do not set that variable in the
+deployment. If a deployment sets it to a path without the Chromium revision the
+bundled Patchright expects, connectors use `/opt/patchright-browsers` instead
+and the server logs one warning. If neither path has it, the server logs an
+error at startup naming the path and revision.
+
+### Reverse proxy
+
+Serve a real domain through your HTTPS reverse proxy (Caddy, Traefik, nginx)
+pointed at the Core port. Set `PDPP_REFERENCE_ORIGIN` to that domain and add its
+hostname to `PDPP_TRUSTED_HOSTS`, so that pages open and owner-session cookies
+and OAuth metadata are correct.
+
+The proxy must pass on the original `Host` header, set `X-Forwarded-Proto`, and
+report the visitor's address in `X-Forwarded-For`. Caddy and Traefik do this by
+default. For nginx, put this in the `server` block:
+
+```nginx
+proxy_set_header Host $host;
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+client_max_body_size 50m;
+
+location / {
+  proxy_pass http://127.0.0.1:7662;
+}
+
+# Uploads of export files
+location ~ ^/_ref/connectors/[^/]+/manual-upload- {
+  client_max_body_size 0;
+  proxy_request_buffering off;
+  proxy_pass http://127.0.0.1:7662;
+}
+```
+
+nginx refuses anything over 1 MB unless you change that. `50m` leaves room for
+the batches a computer sends when it syncs to this server. The upload addresses
+have no limit in nginx, because an export can be many gigabytes. nginx passes
+those on without keeping a copy, and DataConnect checks the sign-in before it
+reads them and applies its own limit.
+
+#### A CDN in front of the proxy
+
+DataConnect limits sign-in attempts per visitor. With a CDN in front of your
+proxy, the last address in `X-Forwarded-For` is the CDN's, so all visitors share
+the limit of a few CDN addresses. Set `PDPP_TRUSTED_PROXIES` to the address
+ranges your CDN publishes, separated by commas, and DataConnect counts the
+visitor's address in front of them. The value replaces the built-in one, so keep
+`127.0.0.1,::1` in it:
+
+```sh
+PDPP_TRUSTED_PROXIES=127.0.0.1,::1,198.51.100.0/24,2001:db8:100::/40
+```
+
+The two ranges are examples. Put the line in `.env` for Compose, or pass it with
+`-e` to `docker run`, and recreate the container. List only addresses that no
+visitor can have. When the CDN publishes new ranges, update the value.
+
+#### A proxy in its own container
+
+Inside a container, `127.0.0.1` is that container, so the proxy cannot reach Core
+at `127.0.0.1:7662`. Put the proxy on Core's Docker network and send requests to
+Core's container port, `3000`.
+
+With the production Compose file, the network is named after the folder the file
+is in. For a folder named `pdpp`:
+
+```sh
+docker network connect pdpp_default <your-proxy-container>
+```
+
+Then point the proxy at `http://core:3000`. To keep the connection when the proxy
+container is replaced, add `pdpp_default` as an external network in the proxy's
+own Compose file. For a quickstart container, make a network with
+`docker network create`, connect both containers to it, and use
+`http://pdpp:3000`.
+
+## Logs
+
+Docker keeps a container's output in a log file that is never rotated unless
+you ask for rotation. Every command and Compose file in this repository asks
+for it: the `json-file` driver, rotated at 10 MiB across 5 files (50 MiB per
+container). The Neko allocator applies the same limit to the browser
+containers it creates, and the canary deploy script applies it to the
+replacement container it starts.
+
+- Keep `--log-driver json-file --log-opt max-size=10m --log-opt max-file=5` on
+  any `docker run` you write yourself, or `logging:` on your own Compose
+  services. Use a different driver or larger limits only if you have chosen a
+  bound for them; leaving the options out means no limit.
+- The limit applies when a container is created. A container that already
+  exists keeps the logging it was created with, so an existing node keeps
+  growing its log until you recreate it. Recreating is an outage and
+  needs your approval; `docker compose up -d` does it for Compose services
+  whose configuration changed, and the upgrade command above does it for the
+  quickstart container. A Docker daemon default in `/etc/docker/daemon.json`
+  also covers only containers created after it takes effect.
+- Check a container with
+  `docker inspect --format '{{json .HostConfig.LogConfig}}' pdpp`.
+
+## Verification
+
+```sh
+ORIGIN=http://localhost:7662   # or your public address
+curl -fsS "$ORIGIN/.well-known/oauth-authorization-server" | head -c 200; echo
+curl -s -o /dev/null -w '%{http_code}\n' "$ORIGIN/"   # 307 -> /owner/login (gated)
+```
+
+Sign in at `$ORIGIN/`, then open Settings > Troubleshooting for the server's
+own checks (`GET /_ref/deployment`).
+
+## Lost password
+
+Set a new password from the machine that runs the container. Records,
+connections and app approvals stay. Every browser and owner token is signed
+out.
+
+```sh
+# quickstart
+docker exec -it pdpp node --import tsx \
+  reference-implementation/cli/index.ts reset-owner-password
+# or, compose:
+docker compose exec core node --import tsx \
+  reference-implementation/cli/index.ts reset-owner-password
+```
+
+The command asks for the new password twice and prints a new recovery code, which
+replaces the one you had. The container keeps running.
+
+If you set `PDPP_OWNER_PASSWORD`, the password stays the one in that setting: to
+change it, change the value and recreate the container. For this owner the command
+asks for no password and prints a one-time code.
+
+If the sign-in page then says there were too many attempts, choose its link for a
+forgotten password (`/owner/recover`) and enter the code the command printed. A
+right code is accepted at any time and works once. With `PDPP_OWNER_PASSWORD`, the
+page then takes you to the sign-in page, where this browser has attempts of its
+own. With a password you know, these ways in can help too:
+
+- a browser you have signed in with since the password was last changed, or since
+  you last signed devices out;
+- a restart of the container, after which the count of attempts starts again. The
+  count can fill up again before you sign in; the code does not depend on it.
+
+When several people share the server, add the sign-in name of the admin who is
+locked out to the end of the command.
+
+## Storage and upgrades
+
+- Quickstart: everything (SQLite database, setup state, browser profiles,
+  connector artifacts, and the generated credential encryption key) lives on
+  the `pdpp_data` volume. Back up the volume.
+- Bulk connector artifacts that must survive an upgrade — the Slack workspace
+  archive, downloaded statement PDFs — live under
+  `/var/lib/pdpp/connector-artifacts`, on that same volume. One volume covers
+  them; do not add a second mount.
+- Production: records live in the `pdpp-postgres-data` volume, semantic model
+  files and first-boot state live in `pdpp-data`, and secrets live in `.env`.
+  Back up all three together.
+
+**Back up before you recreate the container, also when you only change a
+setting.** Going back to an older version on the same data is not supported, and
+a recreated container can be a newer version than the one it replaces:
+
+- `core:latest` was pulled again after the old container was made.
+- The old container named another version, and the new command or a newly
+  downloaded Compose file says `core:latest`. Compose uses `core:latest` unless
+  `PDPP_CORE_IMAGE` is set in `.env`.
+
+To change a setting and keep the version, name the version you have, for example
+`core:0.10.0`.
+
+**The first start after an upgrade can take longer.** The app does not answer
+while the server prepares the database. A database of 120 GB needed between half a
+minute and two minutes; a slow disk can need more. Let it finish, and follow it
+with `docker logs -f pdpp` (Compose: `docker compose logs -f`). After about three
+minutes Compose can show the container as "unhealthy" although the work goes on: do
+not stop it for that. If it is stopped, it continues at the next start.
+
+**Searches are slower for a while after that.** When the app answers again, the
+server still updates older history and rebuilds the search index in the background.
+You can use everything during that time. The work takes minutes on a small server and
+can take several hours for a database of 120 GB on a slow disk. Until it is finished,
+a single search can take half a minute or longer there, and the first search by
+meaning after a restart up to three minutes. No setting pauses the work. The only way
+back is a backup from before the upgrade, so make one first.
+
+Upgrade by pulling the newer image and recreating; volumes persist. If you
+pinned a version, change it first: in your `docker run` command, or for Compose
+in `PDPP_CORE_IMAGE` in `.env`.
+
+```sh
+docker pull ghcr.io/pdp-connect/data-connect/core:latest && docker rm -f pdpp && <your docker run>
+# or, compose:
+docker compose pull && docker compose up -d
+```
+
+**Settings > Troubleshooting** shows the background work. It is finished when all of
+this is true:
+
+- "Older history", if it is listed, says that it is updated.
+- "Text search" and "Semantic search" are not listed under "Measuring and rebuilding".
+- No line says that search is catching up. A line that says search is missing records
+  means that the work is stuck, not finished.
+
+The two search rows can disappear for a minute between two parts of the work, so
+look again after a few minutes. Let the work finish before you restart the server:
+after a restart, the history continues where it was, but the index of a source that
+was not finished starts again.
+
+If the background work disturbs you too much, go back: stop the server,
+restore the backup you made before the upgrade,
+[mark the data as restored](#after-you-restore-a-backup), and start the version you had.
+What was synced after that backup is not in it. Access you ended and data you deleted after
+that backup come back too: end or delete them again.
+
+### After you restore a backup
+
+Your computers remember what they already sent to the server. A restored server no longer
+has what they sent after the backup. Tell it that it was restored, so that they send it
+again. Do this each time you restore a backup, **before the server starts**. If the server
+starts first, a computer can sync at once and leave those records out.
+
+Use the version that you will start, here `0.10.0`. A newer version would upgrade the
+restored database. Versions before 0.10.0 do not have this command and do not need it.
+
+```sh
+# docker run (the volume and the version from your own command):
+docker run --rm -v pdpp_data:/var/lib/pdpp ghcr.io/pdp-connect/data-connect/core:0.10.0 \
+  node --import tsx reference-implementation/scripts/mark-storage-restored.ts --db /var/lib/pdpp/pdpp.sqlite
+
+# or, compose, after you set PDPP_CORE_IMAGE in .env to that version:
+docker compose run --rm core \
+  node --import tsx reference-implementation/scripts/mark-storage-restored.ts
+```
+
+If your `docker run` command sets `PDPP_DATABASE_ENCRYPTION_KEY`, set it here too. The
+command ends with `storage epoch advanced for N connection(s)`. `N` counts the accounts and
+computers in the backup; if it is 0 although you had some, the volume or the path is wrong.
+Invitations and sign-in help links that nobody used yet stop working: make new ones.
+
+After an upgrade from a version before v0.11.0, an app that asks for only some of
+the fields you allowed also gets the fields that its approval lists as required.
+These are always fields that you had allowed.
+
+When upgrading to per-session sign-out, take all old Authorization Server
+and Resource Server instances out of rotation, let in-flight requests finish,
+and stop those instances before the upgraded services accept traffic. Old
+instances can keep accepting a browser's bearer after that browser signs out.
+Upgrade and restart any separately deployed Console to clear the bearer that
+older Console versions cache across browser sessions. Put the Console,
+Authorization Server, and Resource Server back into rotation on the same
+release. Replacing a single bundled Core container stops its old services and
+starts the matched versions together.
+
+`:latest` is the released channel: it moves only when a stable release
+succeeds, and it always resolves to the same image as that release's own
+version tag. Prefer it for a node you want to keep current.
+
+For a reproducible deployment — pinning a known-good build, or reproducing a
+bug against one exact image — name a release version (`core:0.10.0`) instead.
+Version tags never move. The default branch has no published image; build it
+as described in [Building from `main`](#building-from-main-or-any-commit-with-a-real-identity).
+
+## A `reference` server you built yourself
+
+Skip this section if you run the `core` image, as the Quickstart and Production
+sections do.
+
+`reference` and `reference-browser` are the server without the console. They are
+not published for download. You have one only if you built it from this
+repository, for example with the root `docker-compose.yml`, which names its own
+build `ghcr.io/pdp-connect/data-connect/reference:main`. Build the new version
+before you follow the steps below, because they use that name:
+
+```bash
+docker compose build reference
+```
+
+These images keep the server's identity on a volume. The server's identity file,
 `instance-identity.json`, lives in `PDPP_DATA_DIR` (`/var/lib/pdpp`). Attached desktops depend on
 it, so it must sit on a volume: in the container's own folder it is new for every
 new container. The image's `VOLUME` line alone makes an anonymous volume, which is gone when the
@@ -191,7 +490,7 @@ The compose files in this repository already do this (`pdpp-data:/var/lib/pdpp`)
 belongs on a kept volume too: `PDPP_DB_PATH=/var/lib/pdpp/pdpp.sqlite`, or the compose default
 (`/root/.pdpp/pdpp.sqlite`), which is on its own named volume, `pdpp-home`.
 
-**Upgrading a container that already exists.** Before this image the identity file was in the
+**Upgrading a container that already exists.** Before 4 December 2026 the identity file was in the
 container's own folder, `/app/data/instance-identity.json`, and a new container made a new one. To
 keep attached desktops trusting the server, copy the file onto the volume before you remove the
 old container. It holds the server's private key: keep it private. Removing a container also removes
@@ -374,95 +673,9 @@ The old container and the `backup` and `backup-scan` folders stay until you remo
      ```
 
    Keep `backup` until the new server has run correctly for as long as you need to be sure.
-
-The image installs Chromium into `/opt/patchright-browsers` and sets
-`PLAYWRIGHT_BROWSERS_PATH` to match; do not set that variable in the
-deployment. If a deployment sets it to a path without the Chromium revision the
-bundled Patchright expects, connectors use `/opt/patchright-browsers` instead
-and the server logs one warning. If neither path has it, the server logs an
-error at startup naming the path and revision.
-
-Serve a real domain through your HTTPS reverse proxy (Caddy, Traefik, nginx)
-pointed at the Core port, and set `PDPP_REFERENCE_ORIGIN` to that domain so
-owner-session cookies and OAuth metadata are correct.
-
-## Logs
-
-Docker keeps a container's output in a log file that is never rotated unless
-you ask for rotation. Every command and Compose file in this repository asks
-for it: the `json-file` driver, rotated at 10 MiB across 5 files (50 MiB per
-container). The Neko allocator applies the same limit to the browser
-containers it creates, and the canary deploy script applies it to the
-replacement container it starts.
-
-- Keep `--log-driver json-file --log-opt max-size=10m --log-opt max-file=5` on
-  any `docker run` you write yourself, or `logging:` on your own Compose
-  services. Use a different driver or larger limits only if you have chosen a
-  bound for them; leaving the options out means no limit.
-- The limit applies when a container is created. A container that already
-  exists keeps the logging it was created with, so an existing node keeps
-  growing its log until you recreate it. Recreating is an outage and
-  needs your approval; `docker compose up -d` does it for Compose services
-  whose configuration changed, and the upgrade command above does it for the
-  quickstart container. A Docker daemon default in `/etc/docker/daemon.json`
-  also covers only containers created after it takes effect.
-- Check a container with
-  `docker inspect --format '{{json .HostConfig.LogConfig}}' pdpp`.
-
-## Verification
-
-```sh
-curl -fsS "$ORIGIN/.well-known/oauth-authorization-server" | head -c 200; echo
-curl -s -o /dev/null -w '%{http_code}\n' "$ORIGIN/"   # 307 -> /owner/login (gated)
-```
-
-Sign in at `$ORIGIN/`, then check Deployment in the console for the
-runtime diagnostics surface (`GET /_ref/deployment`).
-
-## Storage and upgrades
-
-- Quickstart: everything (SQLite database, setup state, browser profiles,
-  connector artifacts, and the generated credential encryption key) lives on
-  the `pdpp_data` volume. Back up the volume.
-- Bulk connector artifacts that must survive an upgrade — the Slack workspace
-  archive, downloaded statement PDFs — live under
-  `/var/lib/pdpp/connector-artifacts`, on that same volume. One volume covers
-  them; do not add a second mount.
-- Production: records live in the `pdpp-postgres-data` volume, semantic model
-  files and first-boot state live in `pdpp-data`, and secrets live in `.env`.
-  Back up all three together.
-
-Upgrade by pulling a newer tag and recreating; volumes persist. Replace
-`<version>` with the newer release tag here and in your `docker run` command.
-For Compose, set `PDPP_CORE_IMAGE` in `.env` first:
-
-```sh
-docker pull ghcr.io/pdp-connect/data-connect/core:<version> && docker rm -f pdpp && <your docker run>
-# or, compose:
-docker compose pull && docker compose up -d
-```
-
-When upgrading to per-session sign-out, take all old Authorization Server
-and Resource Server instances out of rotation, let in-flight requests finish,
-and stop those instances before the upgraded services accept traffic. Old
-instances can keep accepting a browser's bearer after that browser signs out.
-Upgrade and restart any separately deployed Console to clear the bearer that
-older Console versions cache across browser sessions. Put the Console,
-Authorization Server, and Resource Server back into rotation on the same
-release. Replacing a single bundled Core container stops its old services and
-starts the matched versions together.
-
-`:latest` is the released channel: it moves only when a stable release
-succeeds, and it always resolves to the same image as that release's own
-version tag. It does not exist until the first stable release; after that,
-prefer it for a node you want to keep current.
-
-For a reproducible deployment — pinning a known-good build, or reproducing a
-bug against one exact image — name an immutable tag instead. Both the release
-version (`core:1.5.1`) and the commit build (`core:sha-<rev>`) are published
-and never move; browse GHCR for the available tags. `:main` also exists and
-tracks the default branch, ahead of any release; it is a development tag, not
-an onboarding target.
+   If you go back to it, or to the old container, after a computer has synced to the new server,
+   [mark the data as restored](#after-you-restore-a-backup) first, with the image and the database
+   path of the server you go back to.
 
 ## Revision drift monitoring
 

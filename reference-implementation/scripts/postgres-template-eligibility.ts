@@ -69,6 +69,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/run-record-outcomes-scoping.test.ts",
   // Run-summary reads of seeded spine events; Postgres is a fixture, not the schema-bootstrap subject.
   "test/run-ingest-wait-fact.test.ts",
+  "test/run-records-not-updated.test.ts",
+  "test/orphaned-record-check.test.ts",
   // Checks the limits a write sets on its connection; Postgres is a fixture, not the schema-bootstrap subject.
   "test/postgres-transaction-write-hold.test.ts",
   "test/web-push-key-config-postgres.test.ts",
@@ -81,6 +83,9 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Puts older rows into a finished schema and opens it again; the row upgrades are the subject, not schema bootstrap.
   "test/grant-required-fields-upgrade.test.ts",
   "test/stored-access-tokens.test.ts",
+  "test/history-token-upgrade.test.ts",
+  // Uses Postgres for the statements a start runs over history, not as the subject of schema bootstrap.
+  "test/start-reads-little-history.test.ts",
   // Uses Postgres as a fixture for process-kill recovery of revocation cascades, not as the subject of schema bootstrap.
   "test/auth-revocation-atomicity.test.ts",
   // Uses Postgres as a fixture for grant end-date enforcement over refresh and introspection, not as the subject of schema bootstrap.
@@ -303,6 +308,10 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/scheduler-owner-isolation.test.ts",
   "test/scheduler-store-reset-state-admission.test.ts",
   "test/scheduler-store-semantic-surface.test.ts",
+  // Records and index entries are seeded fixtures; no test depends on schema bootstrap.
+  "test/semantic-older-field-entries.test.ts",
+  // Records, connections and index entries are seeded fixtures; no test depends on schema bootstrap.
+  "test/search-connection-listing.test.ts",
   // Reads dirty scopes it seeds itself, not schema bootstrap.
   // Reads queue rows after version-only publications over seeded metadata, not schema bootstrap.
   "test/manifest-derived-repair-plan.postgres.test.ts",
@@ -314,6 +323,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/search-lexical-catch-up-cost.postgres.test.ts",
   "test/search-index-reconcile-scope-isolation.postgres.test.ts",
   "test/search-index-repair-correctness.postgres.test.ts",
+  "test/search-index-repeated-rebuild.postgres.test.ts",
   // Lexical cleanup debt over seeded rows; does not observe schema bootstrap.
   "test/search-reconcile-g1-postgres.test.ts",
   // Semantic cleanup debt over seeded vectors; does not observe schema bootstrap.
@@ -384,6 +394,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/pairwise-grant-generation.test.ts",
   // Builds a prototype-shaped identity ledger before the real schema bootstrap.
   "test/pairwise-identity-foundation.test.ts",
+  // Deletes the connectors it registers from a dedicated database.
+  "test/polyfill-manifest-reconcile-device-profiles.test.ts",
   "test/polyfill-manifest-reconcile-invalidation-postgres.test.ts",
   "test/postgres-blob-publication-conflict.test.ts",
   "test/postgres-boot-migration-resume.test.ts",

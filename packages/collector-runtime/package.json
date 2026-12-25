@@ -58,7 +58,7 @@
     "ultracite": "^8.3.1"
   },
   "engines": {
-    "node": ">=22.14.0"
+    "node": ">=22.15.0"
   },
   "publishConfig": {
     "access": "public",

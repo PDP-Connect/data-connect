@@ -150,6 +150,8 @@ const FACTS_JSON_KEYS = [
   "reported_records_emitted",
   "records_attempted",
   "records_accepted",
+  // Changed copies kept unsaved; the summary reads it as records_not_updated.
+  "records_conflicted",
   "records_permanently_rejected",
   "records_unresolved_retryable",
   "records_flushed",

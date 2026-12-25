@@ -554,8 +554,14 @@ function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, include
     case 9:
       source = {
         ...source,
+        connection_health: { ...source.connection_health, last_success_at: null },
+        last_successful_run: null,
         owner_state: { evidence_as_of: demoSuccess(), owner_of_state: "owner", posture: "observed", resolver: "setup_in_progress" },
+        status: "draft",
+        total_records: 0,
+        total_records_state: "known_zero",
       };
+      connectionStatus = "draft";
       break;
     case 10:
       source = { ...source, owner_state: { evidence_as_of: demoSuccess(), owner_of_state: "owner", posture: "observed", resolver: "owner_paused" }, status: "paused" };
@@ -666,7 +672,7 @@ function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, include
 
   return {
     ...model,
-    streams: [2, 6, 7, 22].includes(row) ? model.streams.map((stream) => ({ ...stream, record_count: 0, count_state: "known_zero" as const })) : model.streams,
+    streams: [2, 6, 7, 9, 22].includes(row) ? model.streams.map((stream) => ({ ...stream, record_count: 0, count_state: "known_zero" as const })) : model.streams,
     manualUploadHref: row === 18 ? `/connect/manual-upload/claude-code?connection_id=${model.connectionId}` : model.manualUploadHref,
     collectionFactsByStream: visibleFacts,
     connectionHealth: health,

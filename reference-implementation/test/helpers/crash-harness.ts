@@ -36,6 +36,7 @@ import type { Readable, Writable } from "node:stream";
 import { after } from "node:test";
 
 import { __setCrashPointHookForTest } from "../../server/crash-point.ts";
+import { testProcessMark } from "../../server/real-home-guard.ts";
 
 const POINTS_ENV = "PDPP_CRASH_HARNESS_POINTS";
 const PARENT_ENV = "PDPP_CRASH_HARNESS_PARENT";
@@ -80,9 +81,11 @@ function describe(exit: CrashChildExit): string {
 export function spawnCrashChild(script: string, options: CrashChildOptions = {}): CrashChild {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   // A child is not a test file: without NODE_TEST_CONTEXT it never registers node:test hooks.
+  // The mark keeps it out of the real home all the same.
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...options.env,
+    ...testProcessMark(process.env, process.argv[1]),
     [PARENT_ENV]: String(process.pid),
     [POINTS_ENV]: JSON.stringify(options.points ?? []),
   };

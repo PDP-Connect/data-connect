@@ -63,7 +63,7 @@ test("the approval controls name the app and still remove only the selected regi
   const start = source.indexOf('<RowGroup label="Approvals">');
   assert.ok(start > 0);
   const approvals = source.slice(start, source.indexOf("</RowGroup>", start));
-  assert.match(approvals, /const removeApprovalLabel = approvalOnly \? `Remove \$\{app\.name\}’s approval` : `Remove \$\{app\.name\}`/);
+  assert.match(approvals, /const removeApprovalLabel = approvalOnly \? `Remove \$\{app\.name\}’s \$\{countForm\(days\.length, APPROVALS\)\}` : `Remove \$\{app\.name\}`/);
   assert.match(approvals, /\{removeApprovalLabel\}<\/Menu\.Item>/);
   assert.match(approvals, /removal\.remove\(key, choice, seen, undefined, \[connection\.clientId\]\)/);
   assert.doesNotMatch(approvals, /Remove this connection/);

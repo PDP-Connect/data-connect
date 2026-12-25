@@ -45,7 +45,7 @@ const baseInputs: ServerInputs = {
   embeddingBackendConfigured: true,
   embeddingDownloadAllowed: true,
   embeddingModelCachePresent: true,
-  ownerPasswordProvenance: "redacted",
+  ownerSignInRequired: true,
   referenceOriginConfigured: "https://example.com",
   vectorIndexKind: "sqlite-vec",
   vectorIndexState: "built",
@@ -58,15 +58,21 @@ const DOCKER_COMPOSE_PULL_RE = /docker compose pull/;
 
 // ─── Owner password gate ────────────────────────────────────────────────────
 
-test("ownerPasswordRow is ok when password is redacted", () => {
+test("ownerPasswordRow is ok when the server asks for a sign-in", () => {
   const row = ownerPasswordRow(baseInputs);
   assert.equal(row.status, "ok");
 });
 
-test("ownerPasswordRow is error when password is absent", () => {
-  const row = ownerPasswordRow({ ...baseInputs, ownerPasswordProvenance: "absent" });
+test("ownerPasswordRow is error when the server asks for no sign-in", () => {
+  const row = ownerPasswordRow({ ...baseInputs, ownerSignInRequired: false });
   assert.equal(row.status, "error");
   assert.match(row.hint ?? "", OWNER_PASSWORD_ENV_RE);
+});
+
+test("ownerPasswordRow does not call a server open when the server did not say", () => {
+  const row = ownerPasswordRow({ ...baseInputs, ownerSignInRequired: null });
+  assert.equal(row.status, "unknown");
+  assert.equal(row.hint, undefined);
 });
 
 // ─── Reference origin alignment ─────────────────────────────────────────────

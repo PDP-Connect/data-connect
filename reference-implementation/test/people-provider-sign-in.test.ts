@@ -623,7 +623,9 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		const loginPage = await get("/owner/login");
 		assert.equal(loginPage.status, 200);
 		assert.match(await loginPage.text(), /Continue with Updated household label/u);
-		assert.equal((await get("/setup")).status, 404, "provider-only restart cannot reopen first-run setup");
+		const setupPage = await get("/setup");
+		assert.equal(setupPage.status, 302, "provider-only restart cannot reopen first-run setup");
+		assert.equal(setupPage.headers.get("location"), "/owner/login");
 		assert.equal((await get("/owner/session")).status, 401);
 
 		const restartAdmin = await authorize(await post("/owner/provider/login", {}), "sam");

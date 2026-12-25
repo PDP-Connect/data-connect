@@ -56,8 +56,9 @@ import {
 } from "./owner-csrf.ts";
 import {
   createOwnerLoginRateLimiter,
+  type OwnerLoginAttempt,
   type OwnerLoginRateLimitConfig,
-  type OwnerLoginRateLimiter,
+  type OwnerLoginRateLimitRequest,
 } from "./owner-login-rate-limit.ts";
 import {
   createOwnerSessionController,
@@ -78,7 +79,9 @@ import { continueWithService } from "./sign-in-service-words.ts";
 import { providerPasswordFence, readOidcConfig } from "./stores/people-oidc-store.ts";
 import { adminName, FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
 import { attachPeopleRoutes, type EndLeaverAccess, passwordKeptByDataConnect, type PeopleRouteApp } from "./owner-people-routes.ts";
+import { type KnownBrowser, knownBrowserCookie, readKnownBrowser } from "./known-browser.ts";
 import { signInHelpDeviceCookie } from "./people-sign-in-help.ts";
+import { cookieIsSecure, isSecureRequest } from "./secure-cookie.ts";
 import { openInstanceSession, readOpenPersonRole as readOpenPersonRoleOf, type ReadAuthority } from "./read-authority.ts";
 import { isBlockedOwnerPassword, OWNER_PASSWORD_TOO_COMMON_MESSAGE } from "./owner-password-blocklist.ts";
 import {
@@ -87,7 +90,7 @@ import {
   verifyOwnerPassword,
   type OwnerPasswordVerifier,
 } from "./owner-password-verifier.ts";
-import { readPersonVerifierRevision, type OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
+import { readPersonSignInState, readPersonVerifierRevision, type OwnerPasswordVerifierStore, type SignInPerson } from "./stores/owner-password-verifier-store.ts";
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
 import {
   createPeopleStore,
@@ -321,21 +324,6 @@ function timingSafeEqualString(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function isSecureRequest(req: AuthRequest): boolean {
-  if (req.secure) {
-    return true;
-  }
-  const forwarded = req.headers["x-forwarded-proto"];
-  if (typeof forwarded === "string") {
-    // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
-    const first = forwarded.split(",")[0];
-    if (first && first.trim() === "https") {
-      return true;
-    }
-  }
-  return false;
-}
-
 function wantsHtml(req: AuthRequest): boolean {
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const accept = req.headers.accept;
@@ -407,7 +395,7 @@ function renderLoginPage({
       ? FORGOT_PASSWORD_WORDS.desktop
       : credentialSource === "app"
         ? `${FORGOT_PASSWORD_WORDS.forgotIt} <a href="/owner/recover">${FORGOT_PASSWORD_WORDS.seeWaysBackIn}</a>`
-        : FORGOT_PASSWORD_WORDS.environment}</p>`}
+        : `${FORGOT_PASSWORD_WORDS.environment} <a href="/owner/recover">${FORGOT_PASSWORD_WORDS.seeWaysBackIn}</a>`}</p>`}
   </div>
   <div class="hosted-ui-actions">
     <button type="submit" class="hosted-ui-button" data-variant="primary">Sign in</button>
@@ -447,7 +435,7 @@ function renderLoginPage({
 }
 
 function loginErrorCopy(error: string): string {
-  if (error.startsWith("Too many attempts. Try again in about ")) {
+  if (error.startsWith(TOO_MANY_ATTEMPTS)) {
     return error;
   }
   switch (error) {
@@ -690,7 +678,7 @@ function appendSetCookie(res: AuthResponse, value: string): void {
 function buildSessionHelpers(controller: OwnerSessionController): SessionHelpers {
   return {
     clearSession(res: AuthResponse, req: AuthRequest): void {
-      appendSetCookie(res, controller.clearSessionCookieHeader({ secure: isSecureRequest(req) }));
+      appendSetCookie(res, controller.clearSessionCookieHeader({ secure: cookieIsSecure(req) }));
     },
     async issueSession(
       res: AuthResponse,
@@ -703,7 +691,7 @@ function buildSessionHelpers(controller: OwnerSessionController): SessionHelpers
       const ipAddress = req.ip ?? req.socket?.remoteAddress ?? req.connection?.remoteAddress ?? null;
       const userAgent = req.headers["user-agent"] ?? null;
       const cookieHeader = await controller.issueSessionCookieHeader(
-        { secure: isSecureRequest(req) },
+        { secure: cookieIsSecure(req) },
         {
           ...proof,
           subjectId,
@@ -765,11 +753,28 @@ function buildSessionHelpers(controller: OwnerSessionController): SessionHelpers
 }
 
 
+/** Who an attempt at a password, code or recovery is for, as far as the request says. */
+export interface SignInAttempt {
+  readonly person?: SignInPerson | null;
+  readonly signInName?: string | undefined;
+}
+
+/** The sign-in limit (`owner-login-rate-limit.ts`), told whether this browser signed in before as the person the attempt is for. */
+export interface SignInLimiter {
+  readonly check: (req: OwnerLoginRateLimitRequest, attempt?: SignInAttempt) => Promise<number | null>;
+  readonly recordSuccess: (req: OwnerLoginRateLimitRequest, attempt?: SignInAttempt) => Promise<void>;
+}
+
 interface OwnerAuthRouteContext {
   readonly csrfPairValid: (req: AuthRequest) => boolean;
   readonly enabled: boolean;
   readonly ensureCsrfToken: (req: AuthRequest, res: AuthResponse) => string;
-  readonly loginRateLimiter: OwnerLoginRateLimiter;
+  readonly loginRateLimiter: SignInLimiter;
+  /** Changes when the person's password does, and when they sign browsers out. */
+  readonly browserRevision: (person: PersonRecord) => Promise<string>;
+  /** Mark this browser as one the person signed in with, good while `browserRevision` stays the same. */
+  readonly markKnownBrowser: (req: AuthRequest, res: AuthResponse, person: PersonRecord, browserRevision: string) => void;
+  readonly isKnownBrowser: (req: AuthRequest, person: PersonRecord, browserRevision: string) => boolean;
   readonly providerSignInLabel: (req: AuthRequest) => Promise<string | undefined>;
   /** Whether this address could offer a provider sign-in. Reads nothing, so it is safe on the password page. */
   readonly providerOffered: (req: AuthRequest) => boolean;
@@ -895,6 +900,21 @@ function replyCsrfFailure(req: AuthRequest, res: AuthResponse, providerName: str
     });
 }
 
+const TOO_MANY_ATTEMPTS = "Too many attempts. Try again in about ";
+const tooManyAttempts = (seconds: number) => `${TOO_MANY_ATTEMPTS}${seconds} seconds.`;
+
+/** The ways in that stay open while sign-in is limited. With several people, any of them may hold a recovery code. */
+function otherWaysIn(credentialSource: OwnerCredentialSource, severalPeople: boolean): string {
+  const ways = [
+    "sign in from a browser you signed in with before",
+    ...(credentialSource === "app" || severalPeople ? ["use your recovery code"] : []),
+    ...(credentialSource === "app" ? ["set a new password on the computer the server runs on"] : []),
+    ...(credentialSource === "env" ? ["get a one-time code on the computer the server runs on"] : []),
+    ...(credentialSource === "desktop" ? ["open DataConnect on the computer it runs on"] : []),
+  ];
+  return `You can also ${ways.join(", or ")}.`;
+}
+
 function replyLoginRateLimited(
   req: AuthRequest,
   res: AuthResponse,
@@ -906,6 +926,8 @@ function replyLoginRateLimited(
     themeChoice?: string;
     credentialSource: OwnerCredentialSource;
     providerSignInLabel: string | undefined;
+    /** Set when the form asks for a sign-in name. */
+    signInName?: string;
   }
 ): void {
   res.setHeader("Retry-After", String(retryAfterSeconds));
@@ -917,10 +939,13 @@ function replyLoginRateLimited(
         loginForm.csrfToken,
         loginForm.returnTo,
         429,
-        `Too many attempts. Try again in about ${retryAfterSeconds} seconds.`,
+        `${tooManyAttempts(retryAfterSeconds)} ${otherWaysIn(loginForm.credentialSource, loginForm.signInName !== undefined)}`,
         loginForm.themeChoice,
         loginForm.credentialSource,
-        { providerSignInLabel: loginForm.providerSignInLabel }
+        {
+          providerSignInLabel: loginForm.providerSignInLabel,
+          ...(loginForm.signInName === undefined ? {} : { signInName: loginForm.signInName }),
+        }
       );
       return;
     }
@@ -930,7 +955,7 @@ function replyLoginRateLimited(
         consoleStyle: true,
         body: [
           renderPageIntro({
-            lede: `Too many sign-in attempts from this address. Try again in about ${retryAfterSeconds} seconds.`,
+            lede: tooManyAttempts(retryAfterSeconds),
             title: "Slow down",
           }),
         ].join("\n"),
@@ -1156,8 +1181,9 @@ async function handleOwnerLoginPost(
   // cannot be spread over many addresses.
   const askSignInName = await context.signInNameRequired();
   const signInName = askSignInName && typeof req.body?.signInName === "string" ? req.body.signInName.trim() : "";
-  const throttleName = signInName || undefined;
-  const retryAfterSeconds = context.loginRateLimiter.check(req, throttleName);
+  const person = await context.findPersonToSignIn(signInName);
+  const attempt: SignInAttempt = { person, signInName: signInName || undefined };
+  const retryAfterSeconds = await context.loginRateLimiter.check(req, attempt);
   if (retryAfterSeconds !== null) {
     // Only a browser gets the form back, so only a browser gets a CSRF cookie.
     const loginForm = wantsHtml(req)
@@ -1166,6 +1192,7 @@ async function handleOwnerLoginPost(
           credentialSource: context.credentialSource(),
           providerSignInLabel: await context.providerSignInLabel(req),
           returnTo,
+          ...(askSignInName ? { signInName } : {}),
           themeChoice: readHostedThemeChoiceFromCookieHeader(req.headers.cookie),
         }
       : undefined;
@@ -1174,7 +1201,6 @@ async function handleOwnerLoginPost(
   }
 
   const submitted = req.body && typeof req.body.password === "string" ? req.body.password : "";
-  const person = await context.findPersonToSignIn(signInName);
   const passwordMatch = person
     ? await context.passwordMatches(person, submitted)
     : await context.rejectUnknownPerson(submitted);
@@ -1196,7 +1222,7 @@ async function handleOwnerLoginPost(
     );
     return;
   }
-  context.loginRateLimiter.recordSuccess(req, throttleName);
+  await context.loginRateLimiter.recordSuccess(req, attempt);
   if (!(await finishOwnerSignIn(req, res, context, person, passwordMatch.credentialRevision === undefined ? {} : { credentialRevision: passwordMatch.credentialRevision }))) {
     const csrfToken = context.ensureCsrfToken(req, res);
     sendOwnerLoginPage(
@@ -1225,11 +1251,28 @@ async function finishOwnerSignIn(
   person: PersonRecord,
   proof?: SignInProof
 ): Promise<boolean> {
+  // Read before the session is made: that write refuses a password changed meanwhile, so the mark is never for a newer one.
+  const browserRevision = await context.browserRevision(person);
   if (!(await context.session.issueSession(res, req, person.subjectId, proof))) return false;
   await context.people.touchSignedIn(person.personId);
+  context.markKnownBrowser(req, res, person, browserRevision);
   // A token captured from a pre-login response cannot be reused after sign-in.
   context.rotateCsrfCookie(req, res);
   return true;
+}
+
+/** Mark the browser of a live session, when it has no mark that is good now. */
+async function markSignedInBrowser(
+  req: AuthRequest,
+  res: AuthResponse,
+  context: OwnerAuthRouteContext,
+  person: PersonRecord
+): Promise<void> {
+  const browserRevision = await context.browserRevision(person);
+  if (context.isKnownBrowser(req, person, browserRevision)) return;
+  // Read after the revision: a change that ends this session leaves it without a mark for the new revision.
+  if ((await context.session.readSessionRecord(req))?.sub !== person.subjectId) return;
+  context.markKnownBrowser(req, res, person, browserRevision);
 }
 
 async function handleOwnerLogout(req: AuthRequest, res: AuthResponse, context: OwnerAuthRouteContext): Promise<void> {
@@ -1437,7 +1480,7 @@ async function handleDesktopPairingRedeem(
     return;
   }
   // Same throttle as sign-in: checked before the comparison so every guess counts.
-  const retryAfterSeconds = context.loginRateLimiter.check(req);
+  const retryAfterSeconds = await context.loginRateLimiter.check(req);
   if (retryAfterSeconds !== null) {
     res.setHeader("Retry-After", String(retryAfterSeconds));
     res.status(429).json({
@@ -1458,7 +1501,7 @@ async function handleDesktopPairingRedeem(
     replyInvalidPairingCode(res);
     return;
   }
-  context.loginRateLimiter.recordSuccess(req);
+  await context.loginRateLimiter.recordSuccess(req);
   const identity = context.instanceIdentity();
   const sessionLabel = sanitizeDesktopPairingLabel(label);
   const minted = await context.session.issueToken(req, sessionLabel, DESKTOP_PAIRING_SESSION_TTL_SECONDS, issuerSubject);
@@ -1659,10 +1702,47 @@ export function createOwnerAuthPlaceholder({
   // attempts (`loginRateLimit: false`); every real deployment keeps the
   // default throttle. `check` always returning `null` yields a genuine
   // no-op, not merely a very high ceiling.
-  const loginRateLimiter: OwnerLoginRateLimiter =
-    loginRateLimit === false
-      ? { check: () => null, recordSuccess: () => undefined }
-      : createOwnerLoginRateLimiter(loginRateLimit);
+  const attemptLimiter = loginRateLimit === false ? null : createOwnerLoginRateLimiter(loginRateLimit);
+  // Apart from sign-in, so that attempts at one never use up the allowance of the other.
+  const recoveryLimiter = loginRateLimit === false ? null : createOwnerLoginRateLimiter(loginRateLimit);
+  // Kept only as input to other digests. This password changes only with a restart.
+  const environmentPasswordRevision = crypto.createHash("sha256").update(`environment-password:${password ?? ""}`).digest("base64url");
+  async function signInRevisions(person: SignInAttempt["person"]): Promise<{ readonly browser: string; readonly password: string }> {
+    // Read for an unknown person too, so the time of an answer does not tell a real name from an unknown one.
+    const stored = await readPersonSignInState(person ?? null);
+    const password = person && usesEnvironmentPassword(person) ? environmentPasswordRevision : (stored.verifierRevision ?? "none");
+    return { browser: `${password}.${stored.knownBrowserRevision}`, password };
+  }
+  const browserRevision = async (person: PersonRecord): Promise<string> => (await signInRevisions(person)).browser;
+  function knownBrowserFor(req: AuthRequest, person: SignInPerson, revision: string): KnownBrowser | null {
+    const { cookie } = req.headers;
+    return cookie
+      ? readKnownBrowser(cookie, instanceIdentity().knownBrowserKey(), { browserRevision: revision, subjectId: person.subjectId })
+      : null;
+  }
+  async function limitedAttempt(req: OwnerLoginRateLimitRequest, { person, signInName }: SignInAttempt): Promise<OwnerLoginAttempt> {
+    // A pairing code names nobody.
+    if (person === undefined) return { signInName };
+    const revisions = await signInRevisions(person);
+    return {
+      knownBrowser: person ? knownBrowserFor(req as AuthRequest, person, revisions.browser) : null,
+      signInName,
+      signInRevision: revisions.password,
+    };
+  }
+  const loginRateLimiter: SignInLimiter = {
+    check: async (req, attempt = {}) => attemptLimiter?.check(req, await limitedAttempt(req, attempt)) ?? null,
+    recordSuccess: async (req, attempt = {}) => attemptLimiter?.recordSuccess(req, await limitedAttempt(req, attempt)),
+  };
+  function markKnownBrowser(req: AuthRequest, res: AuthResponse, person: PersonRecord, revision: string): void {
+    appendSetCookie(
+      res,
+      knownBrowserCookie(instanceIdentity().knownBrowserKey(), { browserRevision: revision, subjectId: person.subjectId }, {
+        sameSite,
+        secure: forceSecureCookies || cookieIsSecure(req),
+      })
+    );
+  }
 
   function ensureCsrfToken(req: AuthRequest, res: AuthResponse): string {
     if (!csrfSecret) {
@@ -1680,7 +1760,7 @@ export function createOwnerAuthPlaceholder({
       buildOwnerCsrfSetCookie(token, {
         maxAgeSeconds: sessionTtlSeconds ?? OWNER_SESSION_ABSOLUTE_MAX_SECONDS,
         sameSite,
-        secure: forceSecureCookies || isSecureRequest(req),
+        secure: forceSecureCookies || cookieIsSecure(req),
       })
     );
     // Ensure subsequent reads in the same request see the freshly minted
@@ -1694,7 +1774,7 @@ export function createOwnerAuthPlaceholder({
       res,
       buildOwnerCsrfClearCookie({
         sameSite,
-        secure: forceSecureCookies || isSecureRequest(req),
+        secure: forceSecureCookies || cookieIsSecure(req),
       })
     );
   }
@@ -1800,7 +1880,7 @@ export function createOwnerAuthPlaceholder({
   // The install owner signs in with the environment password when one is set
   // (it stays authoritative for them, as before). Every other person, and the
   // owner once the environment password is gone, signs in with their own verifier.
-  function usesEnvironmentPassword(person: PersonRecord): boolean {
+  function usesEnvironmentPassword(person: Pick<PersonRecord, "subjectId">): boolean {
     return person.subjectId === resolvedSubjectId && typeof password === "string" && password.length > 0;
   }
 
@@ -1831,10 +1911,11 @@ export function createOwnerAuthPlaceholder({
 
   async function verifyCurrentPassword(req: AuthRequest, person: PersonRecord, submitted: string): Promise<OwnerPasswordCheckResult> {
     if (!submitted) return { status: "invalid" };
-    const retryAfterSeconds = loginRateLimiter.check(req, person.signInName ?? undefined);
+    const attempt: SignInAttempt = { person, signInName: person.signInName ?? undefined };
+    const retryAfterSeconds = await loginRateLimiter.check(req, attempt);
     if (retryAfterSeconds !== null) return { retryAfterSeconds, status: "rate_limited" };
     const result = await passwordMatches(person, submitted);
-    if (result.matched) loginRateLimiter.recordSuccess(req, person.signInName ?? undefined);
+    if (result.matched) await loginRateLimiter.recordSuccess(req, attempt);
     return { status: result.matched ? "ok" : "invalid" };
   }
 
@@ -1876,12 +1957,15 @@ export function createOwnerAuthPlaceholder({
       people,
       rejectUnknownPerson,
       signInNameRequired,
+      browserRevision,
       changeAppPassword,
       desktopPairings,
       instanceIdentity,
       enabled,
       ensureCsrfToken,
       loginRateLimiter,
+      isKnownBrowser: (req, person, revision) => knownBrowserFor(req, person, revision) !== null,
+      markKnownBrowser,
       notifySessionLogout,
       onSessionSignedOut,
       passwordMatches,
@@ -2002,7 +2086,7 @@ export function createOwnerAuthPlaceholder({
         });
         return;
       }
-      const retryAfterSeconds = context.loginRateLimiter.check(req);
+      const retryAfterSeconds = await context.loginRateLimiter.check(req, { person });
       if (retryAfterSeconds !== null) {
         replyLoginRateLimited(req, res, context.providerName, retryAfterSeconds);
         return;
@@ -2026,7 +2110,7 @@ export function createOwnerAuthPlaceholder({
         });
         return;
       }
-      context.loginRateLimiter.recordSuccess(req);
+      await context.loginRateLimiter.recordSuccess(req, { person });
       if (Array.from(newPassword).length < OWNER_PASSWORD_MIN_LENGTH) {
         res.status(400).json({
           error: {
@@ -2067,6 +2151,8 @@ export function createOwnerAuthPlaceholder({
         });
         return;
       }
+      // The new password ended this browser's mark with all the others.
+      await markSignedInBrowser(req, res, context, person);
       res.status(204).end();
     });
     // Body-less admission check for a server that forwards a browser's cookie
@@ -2133,6 +2219,8 @@ export function createOwnerAuthPlaceholder({
           denyOwnerAccess(req, res);
           return;
         }
+        // Every console page asks for this view, so a session older than its browser's mark gets one here.
+        await markSignedInBrowser(req, res, context, person);
         res.status(200).json({
           object: "owner_account",
           // An admin who has not chosen a name yet has none to show.
@@ -2221,6 +2309,8 @@ export function createOwnerAuthPlaceholder({
       ensureCsrfToken,
       findPersonToSignIn,
       finishSignIn: (req, res, person) => finishOwnerSignIn(req, res, context, person),
+      countWrongRecoveryCode: (req) => recoveryLimiter?.check(req) ?? null,
+      markKnownBrowser: async (req, res, person) => markKnownBrowser(req, res, person, await browserRevision(person)),
       hasOutsideAddress,
       instanceIdentity,
       loginRateLimiter,
@@ -2250,7 +2340,7 @@ export function createOwnerAuthPlaceholder({
       requireSignedIn: (req, res) => requireSignedInSession(req, res, context),
       resolvePublicOrigin,
       setSignInHelpDevice: (req, res, person, secret) =>
-        appendSetCookie(res, signInHelpDeviceCookie(person, secret, { secure: forceSecureCookies || isSecureRequest(req) })),
+        appendSetCookie(res, signInHelpDeviceCookie(person, secret, { secure: forceSecureCookies || cookieIsSecure(req) })),
       signInNameRequired,
     });
 

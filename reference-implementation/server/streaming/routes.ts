@@ -59,6 +59,7 @@ import {
 import { registerRemoteTelemetrySink } from "./remote-telemetry-registry.ts";
 import { runAsRequest } from "../person-scope.ts";
 import { OWNER_SESSION_COOKIE_NAME } from "../owner-session.ts";
+import { cookieIsSecure } from "../secure-cookie.ts";
 
 type JsonPrimitive = null | boolean | number | string;
 type JsonValue = JsonPrimitive | JsonValue[] | JsonObject;
@@ -570,22 +571,31 @@ function stripCookie(header: string | string[] | undefined, cookieNames: string 
     .join("; ");
 }
 
-function setNekoProxyCookie(res: StreamingReply, token: string, maxAgeSeconds: number, cookieName: string): void {
+const secureAttribute = (req: StreamingRequest): string => (cookieIsSecure(req) ? "; Secure" : "");
+
+function setNekoProxyCookie(
+  req: StreamingRequest,
+  res: StreamingReply,
+  token: string,
+  maxAgeSeconds: number,
+  cookieName: string
+): void {
   const boundedMaxAge = Math.max(1, Math.min(600, Math.floor(maxAgeSeconds || 1)));
   res.header(
     "Set-Cookie",
-    `${cookieName}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/neko; Max-Age=${boundedMaxAge}`
+    `${cookieName}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/neko; Max-Age=${boundedMaxAge}${secureAttribute(req)}`
   );
 }
 
 function setPresentationAttachmentCookie(
+  req: StreamingRequest,
   res: StreamingReply,
   attachmentId: string,
   maxAgeSeconds: number,
   cookieName: string
 ): void {
   const boundedMaxAge = Math.max(1, Math.min(600, Math.floor(maxAgeSeconds || 1)));
-  const value = `${cookieName}=${encodeURIComponent(attachmentId)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${boundedMaxAge}`;
+  const value = `${cookieName}=${encodeURIComponent(attachmentId)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${boundedMaxAge}${secureAttribute(req)}`;
   // SSE hijacks the Fastify reply before its normal header flush. Write to
   // the raw response so the controller cookie survives that handoff.
   if (res.raw && typeof res.raw.setHeader === "function") {
@@ -1606,6 +1616,7 @@ export function registerStreamingRoutes({
     }
     controllingAttachments.set(sessionKey, attachmentId);
     setPresentationAttachmentCookie(
+      req,
       res,
       attachmentId,
       (session.expires_at - now()) / 1000,
@@ -2996,6 +3007,7 @@ body>p{display:none!important}
     }
     if (!(await requireStreamOwnerSession(req, res, authorized.session))) return null;
     setNekoProxyCookie(
+      req,
       res,
       req.params.token ?? "",
       (authorized.session.expires_at - now()) / 1000,

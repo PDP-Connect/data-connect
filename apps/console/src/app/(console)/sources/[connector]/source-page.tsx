@@ -22,7 +22,7 @@ import type { PersonDateSettings } from "../../history/person-date-context.tsx";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { buttonClass } from "../../components/button.tsx";
 import { emptyKindsLine, kindPlacement, sourceHasNoRecords, sourceKindLine } from "../../lib/source-kind-line.ts";
-import { sourceRecordCount, sourceStaleRecordCountLabel } from "../../lib/source-record-count.ts";
+import { sourceHoldsNoRecords, sourceRecordCount, sourceStaleRecordCountLabel } from "../../lib/source-record-count.ts";
 import { sourceRecordLabel } from "../../lib/source-record-label.ts";
 import { presentSourceApps, readSourceApps, SourceAppRows, SourceApps, sourceRemovalAppNames } from "./source-apps.tsx";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
@@ -47,7 +47,7 @@ import { WaitRecommendation } from "../../schedules/wait-recommendation.tsx";
 import { scheduleSentence } from "../../connect/status/[connectionId]/first-sync-outcome.ts";
 import { listConnectionsByConnector } from "../../lib/ref-client.ts";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
-import { DataList, Section } from "@pdpp/operator-ui/components/primitives";
+import { Callout, DataList, Section } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { buildBreakdownLabel } from "@pdpp/operator-ui/lib/source-storage";
@@ -141,7 +141,7 @@ import { ConnectionConfirmation } from "./connection-confirmation.tsx";
 import { DeviceSteps } from "./device-steps.tsx";
 import { ConnectionDangerZone } from "./connection-danger-zone.tsx";
 import { dataHome } from "../add/data-home.ts";
-import { ConnectionDeviceRecoverySteps, ConnectionDiagnostics, ConnectionRecoverySummary } from "./connection-diagnostics.tsx";
+import { ConnectionDeviceRecoverySteps, ConnectionDiagnostics, ConnectionRecoverySummary, unfinishedHistorySentence } from "./connection-diagnostics.tsx";
 import { ConnectorInstallPrompt } from "./connector-install-prompt.tsx";
 import { AddAnotherAccount } from "./add-another-account.tsx";
 import { RenameConnection } from "./rename-connection.tsx";
@@ -538,8 +538,9 @@ export default async function ConnectorPage({
         connectionDisplayName(model.source.display_name, model.source.connector_display_name, model.source.connector_id),
         readConnectorUpdates
       );
-  // Read only when the newest stop needs an update: the row's words and its one control depend on whether one is ready.
-  const updateRead = updates && stopNeedsUpdate(model.source) ? await updates : undefined;
+  // Read only when the newest stop needs an update, or the last sync left changed records unsaved:
+  // the row's words, its one control, and that notice's link depend on whether one is ready.
+  const updateRead = updates && (stopNeedsUpdate(model.source) || (model.source.last_run?.records_not_updated ?? 0) > 0) ? await updates : undefined;
   // A person who may not update is still told when one is ready, by the same rule Home and the list read, so they can ask an admin.
   const updateReady = updates
     ? updateRead === undefined || updateRead === "unavailable" ? undefined : updateRead !== null
@@ -897,6 +898,8 @@ export function ConnectorPageView({
   // draft/revoked/already-paused row has nothing to pause, and the route would
   // answer `connector_instance_not_active` anyway.
   const neverConnected = sourceNeverConnected(source);
+  // A source that never finished setup and holds nothing can only be deleted. One that holds records offers to keep them.
+  const nothingToErase = (neverConnected || overview.connectionStatus === "draft") && sourceHoldsNoRecords(source);
   const hasSynced = sourceHasSynced(source);
   const pill = source.rendered_verdict?.pill;
   const oneTime = source.source_kind === "manual" ||
@@ -975,6 +978,7 @@ export function ConnectorPageView({
       : null;
   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;
   const deviceStepsAvailable = hasDeviceLocalRemediation;
+  const unfinishedHistory = archived || revoked ? null : unfinishedHistorySentence(sourceInstances, language);
   const recordTotal = sourceRecordCount(source);
   const hasBrowseableRecords = (recordTotal.count ?? recordTotal.countHint ?? 0) > 0 || Boolean(model.newestRecords?.length);
   const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;
@@ -1050,9 +1054,11 @@ export function ConnectorPageView({
 
       <div className="min-w-0 max-w-full" id="source-device-steps" />
 
-      {!archived ? <Suspense fallback={null}>
+      {!archived ? <div id="source-update"><Suspense fallback={null}>
         <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} mayFix={updateMayFixLastSync(answerSource)} updates={updates} version={null} />
-      </Suspense> : null}
+      </Suspense></div> : null}
+      {!archived ? <RecordsNotUpdatedNotice count={lastRun?.records_not_updated} language={language} updateAvailable={updateReady === true && viewerCanUpdateConnectors} /> : null}
+      {unfinishedHistory ? <RowGroup label="More history is still to come"><p>{unfinishedHistory}</p></RowGroup> : null}
       {!archived ? <RenamedRecordsNotice language={language} renamed={source.records_renamed} /> : null}
       {!neverConnected ? <SourceRecords action={browseRecords} language={language} model={model} now={renderedAt.getTime()} zone={zone}>
         {manualUploadHref && !installedFilesInvalid ? <div className="rr-g-buttons">
@@ -1130,8 +1136,9 @@ export function ConnectorPageView({
             error={dangerError}
             message={dangerMessage ? "Done." : undefined}
             setupFailed={setupFailed}
-            inactive={revoked || archived || oneTime}
-            neverConnected={neverConnected}
+            inactive={revoked || archived || oneTime || nothingToErase}
+            neverConnected={nothingToErase}
+            uploaded={source.source_kind === "manual"}
           />}
 
       {!archived && (originNote || (installedFilesInvalid && earlyNotice)) ? <RowGroup label="About">
@@ -1198,6 +1205,24 @@ function OtherAccountsLine({ accounts }: { accounts: readonly { connectionId: st
   return <p className="mb-6 text-sm text-muted-foreground">Also connected: {accounts.map((account, index) => <span key={account.connectionId}>
     {index ? ", " : ""}<Link className="underline underline-offset-4 hover:text-foreground" href={`/data-sources/${encodeURIComponent(account.connectionId)}`}>{account.displayName}</Link>
   </span>)}</p>;
+}
+
+export function RecordsNotUpdatedNotice({ count, language, updateAvailable }: { count?: number; language: string; updateAvailable: boolean }) {
+  if (!count || count <= 0) {
+    return null;
+  }
+  return (
+    <Callout tone="warning">
+      <p>
+        {countWords(count, {
+          one: "record changed, but the changes were not saved.",
+          other: "records changed, but the changes were not saved.",
+        }, language)}{" "}
+        The version of the connector that ran the last sync said that these records never change.
+        {updateAvailable ? <>{" "}<Link className="underline underline-offset-4 hover:text-foreground" href="#source-update">An update of the connector</Link> may change that.</> : null}
+      </p>
+    </Callout>
+  );
 }
 
 function RenamedRecordsNotice({ renamed, language }: { renamed?: RefConnectorSummary["records_renamed"]; language: string }) {

@@ -15,8 +15,8 @@ single-entry requests still use the default path. One entry has:
 | Field | Meaning | Common values |
 | --- | --- | --- |
 | `type` | Grant family | `"https://pdpp.dev/data-access"` for read access |
-| `source` | Which source | `{ "kind": "connector", "id": "https://registry.pdpp.dev/connectors/github" }` or `{ "kind": "provider_native", "id": "https://northstar.example/sources/hr" }` |
-| `purpose_code` | Coarse intent | `assist.summarize`, `assist.review`, `assist.search`, `assist.draft`, `assist.export` |
+| `source` | Which source | `{ "kind": "connector", "id": "https://registry.pdpp.dev/sources/github" }` or `{ "kind": "provider_native", "id": "https://northstar.example/sources/hr" }` |
+| `purpose_code` | Coarse intent | `https://pdpp.dev/purpose/assist_summarize`, `https://pdpp.dev/purpose/assist_search`, `https://pdpp.dev/purpose/assist_export`, `https://pdpp.dev/purpose/agent_context` |
 | `purpose_description` | Owner-readable why | One sentence, plain English, scoped to the task |
 | `access_mode` | Access pattern | `single_use`, `continuous` |
 | `streams[]` | Streams + fields | `[{ "name": "pull_requests", "fields": ["repository_full_name","title","updated_at"] }]` |
@@ -34,15 +34,14 @@ Set exactly one source object. The reference will reject legacy top-level `conne
 
 ### `purpose_code`
 
-Stable, machine-readable. The reference accepts any string today, but you should pick from the assistant-task family so the consent UI can group them sensibly:
+Stable, machine-readable. It must be an absolute URI; the reference refuses a short name such as `summarize`. Pick one the approval page can put into plain words:
 
-- `assist.summarize` - produce a digest the user reads.
-- `assist.review` - flag/triage items for the user.
-- `assist.search` - find specific items the user named.
-- `assist.draft` - produce content the user will edit and send.
-- `assist.export` - copy data into a user-owned destination they will use elsewhere.
+- `https://pdpp.dev/purpose/assist_summarize` - produce a digest, or flag items, for the user to read.
+- `https://pdpp.dev/purpose/assist_search` - find specific items the user named.
+- `https://pdpp.dev/purpose/assist_export` - copy data into a user-owned destination they will use elsewhere.
+- `https://pdpp.dev/purpose/agent_context` - give the assistant context for the user's request, such as a draft they will edit and send.
 
-Avoid `assist.train`, `assist.export.third_party`, `assist.improve_model` etc. They imply retention or third-party flow that this skill does not support and that the consent UI cannot honestly approve.
+Avoid purposes for training, model improvement or sharing with third parties. They imply retention or third-party flow that this skill does not support and that the consent UI cannot honestly approve.
 
 ### `purpose_description`
 
@@ -76,8 +75,8 @@ PAR=$(curl -sX POST $AS_URL/oauth/par \
     "client_id": "my_client",
     "authorization_details": [{
       "type": "https://pdpp.dev/data-access",
-      "source": { "kind": "connector", "id": "https://registry.pdpp.dev/connectors/spotify" },
-      "purpose_code": "assist.summarize",
+      "source": { "kind": "connector", "id": "https://registry.pdpp.dev/sources/spotify" },
+      "purpose_code": "https://pdpp.dev/purpose/assist_summarize",
       "purpose_description": "One-time playlist digest.",
       "access_mode": "single_use",
       "streams": [{ "name": "top_artists" }]
@@ -152,9 +151,9 @@ GitHub issues + PRs:
     "type": "https://pdpp.dev/data-access",
     "source": {
       "kind": "connector",
-      "id": "https://registry.pdpp.dev/connectors/github"
+      "id": "https://registry.pdpp.dev/sources/github"
     },
-    "purpose_code": "assist.summarize",
+    "purpose_code": "https://pdpp.dev/purpose/assist_summarize",
     "purpose_description": "Summarize my last 7 days of GitHub issues and pull requests on acme/api.",
     "access_mode": "single_use",
     "streams": [
@@ -170,8 +169,8 @@ GitHub issues + PRs:
 Two grants, two requests, two approvals. The owner sees each one explicitly.
 
 ```text
-Grant A: source={kind: connector, id: https://registry.pdpp.dev/connectors/gmail}, streams=[messages], time_range=last 24h
-Grant B: source={kind: connector, id: https://registry.pdpp.dev/connectors/ical}, streams=[events], time_range=next 24h
+Grant A: source={kind: connector, id: https://registry.pdpp.dev/sources/gmail}, streams=[messages], time_range=last 24h
+Grant B: source={kind: connector, id: https://registry.pdpp.dev/sources/ical}, streams=[events], time_range=next 24h
 ```
 
 Don't try to bundle these into one `authorization_details[]` array entry - the reference treats one entry as one source binding. (If you genuinely need several sources set up in one owner sitting, see the reference-experimental batch path below; it still issues one independent grant per source.)
@@ -196,8 +195,8 @@ request and never widens an entry beyond what you staged.
 {
   "client_id": "your_client",
   "authorization_details": [
-    { "type": "https://pdpp.dev/data-access", "source": { "kind": "connector", "id": "https://registry.pdpp.dev/connectors/github" }, "purpose_code": "assist.summarize", "access_mode": "single_use", "streams": [{ "name": "issues" }] },
-    { "type": "https://pdpp.dev/data-access", "source": { "kind": "connector", "id": "https://registry.pdpp.dev/connectors/gmail" }, "purpose_code": "assist.summarize", "access_mode": "single_use", "streams": [{ "name": "messages" }] }
+    { "type": "https://pdpp.dev/data-access", "source": { "kind": "connector", "id": "https://registry.pdpp.dev/sources/github" }, "purpose_code": "https://pdpp.dev/purpose/assist_summarize", "access_mode": "single_use", "streams": [{ "name": "issues" }] },
+    { "type": "https://pdpp.dev/data-access", "source": { "kind": "connector", "id": "https://registry.pdpp.dev/sources/gmail" }, "purpose_code": "https://pdpp.dev/purpose/assist_summarize", "access_mode": "single_use", "streams": [{ "name": "messages" }] }
   ]
 }
 ```
@@ -221,7 +220,7 @@ and set a top-level `parent_package_id` to the prior package:
   "client_id": "your_client",
   "parent_package_id": "gpkg_...",
   "authorization_details": [
-    { "type": "https://pdpp.dev/data-access", "source": { "kind": "connector", "id": "https://registry.pdpp.dev/connectors/ical" }, "purpose_code": "assist.summarize", "access_mode": "single_use", "streams": [{ "name": "events" }] }
+    { "type": "https://pdpp.dev/data-access", "source": { "kind": "connector", "id": "https://registry.pdpp.dev/sources/ical" }, "purpose_code": "https://pdpp.dev/purpose/assist_summarize", "access_mode": "single_use", "streams": [{ "name": "events" }] }
   ]
 }
 ```
@@ -270,8 +269,8 @@ A healthy active client token returns:
   "grant": {
     "version": "0.1.0",
     "grant_id": "grt_3ce1d18c8b6f4f9b",
-    "source": { "kind": "connector", "id": "https://registry.pdpp.dev/connectors/spotify" },
-    "purpose_code": "assist.summarize",
+    "source": { "kind": "connector", "id": "https://registry.pdpp.dev/sources/spotify" },
+    "purpose_code": "https://pdpp.dev/purpose/assist_summarize",
     "access_mode": "single_use",
     "streams": [{ "name": "top_artists", "fields": ["id", "name", "popularity"] }]
   },

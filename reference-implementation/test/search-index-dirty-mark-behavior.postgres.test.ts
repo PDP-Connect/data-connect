@@ -94,6 +94,32 @@ if (POSTGRES_URL) {
           });
           assert.equal(await readFlag(connectorInstanceId), 1, "startup failure marks a clean scope for a full check");
 
+          // Streams known only by their index entries are marked too; another
+          // connector's entries and a key that names no stream are not.
+          for (const [entryConnector, scopeKey] of [
+            ["dirty-mark-behavior", '["entries-only","a"]'],
+            ["dirty-mark-behavior", '["entries-only","b"]'],
+            ["dirty-mark-behavior", "not json"],
+            ["another-connector", '["foreign","a"]'],
+          ]) {
+            // biome-ignore lint/performance/noAwaitInLoops: sequential fixture rows.
+            await postgresQuery(
+              `INSERT INTO semantic_search_blob (connector_instance_id, connector_id, scope_key, record_key, embedding)
+               VALUES ($1, $2, $3, 'k1', '[0,0,0]'::vector)`,
+              [connectorInstanceId, entryConnector, scopeKey]
+            );
+          }
+          await markStartupSearchIndexFailure({
+            connectorId: "dirty-mark-behavior",
+            connectorInstanceId,
+            generation: currentStorageGeneration(),
+          });
+          const marked = await postgresQuery<{ stream: string }>(
+            "SELECT stream FROM search_index_dirty WHERE connector_instance_id = $1 ORDER BY stream",
+            [connectorInstanceId]
+          );
+          assert.deepEqual(marked.rows.map((row) => row.stream), ["entries-only", "items"]);
+
           const explicitInstance = "cin_dirty_mark_explicit";
           await markSearchIndexDirtyPostgres(
             getPostgresPool(),

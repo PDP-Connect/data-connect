@@ -102,6 +102,7 @@ export const fileCopy = {
   chooseFirst: "Choose a file first.",
   checkFirst: "Check the file first",
   alreadyImported: "This export was already imported.",
+  contentsNotChecked: (label: string) => `Expected: ${label}. DataConnect reads what is in the file when you import it.`,
   nothingNew: "Nothing new was added.",
   failed: "The file could not be imported.",
   unknownError: "Try again. If the problem continues, choose another export.",

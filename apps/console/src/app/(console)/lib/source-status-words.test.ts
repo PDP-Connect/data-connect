@@ -608,6 +608,28 @@ test("a run waiting for a security code is not a failure and leads to the place 
   assert.equal(sourceStateSentence(waiting, { now: NOW, name: "Venmo" }).text, "Venmo is waiting for a security code.");
 });
 
+test("a running sync that waits for a sign-in says so instead of Syncing now", () => {
+  const lastRun = { ...fixture(11).last_run!, run_id: "run-test" };
+  const waitsFor = (reason: string, status: "false" | "true" = "false", run_id = "run-test") => source({
+    owner_state: { ...healthyState, owner_of_state: "owner", resolver: "needs_owner" },
+    last_run: lastRun,
+    connection_health: health({ conditions: [{ expires_at: null, id: `AttentionClear:${reason}`, message: "Waiting on you before syncing can continue.", observed_at: null, origin: "runtime", reason, remediation: null, sensitivity: "owner", severity: "blocked", status, type: "AttentionClear" } as never] }),
+    rendered_verdict: verdict("Can’t collect", [requiredAction({ cta: "Complete the requested action", kind: "add_info", surface: { kind: "provider_interaction" }, target: { kind: "sync", run_id }, satisfied_when: { kind: "attention_resolved" } })]),
+  });
+  for (const reason of ["manual_action_required", "credentials_required"]) {
+    const waiting = waitsFor(reason);
+    const result = sourceStatusWords(waiting, { now: NOW });
+    assert.equal(result.row, 8, reason);
+    assert.equal(result.needsYou, true, reason);
+    assert.equal(result.words, "Waiting for you to finish a step", reason);
+    assert.deepEqual(result.action, { kind: "server_cta", label: "Finish the step", filled: true }, reason);
+    assert.equal(sourceStateSentence(waiting, { now: NOW, name: "Example source" }).text, "Example source is waiting for you to finish a step.", reason);
+  }
+  // The step is done, or it belonged to an earlier sync: the one that runs now is not waiting.
+  assert.equal(sourceStatusWords(waitsFor("manual_action_required", "true"), { now: NOW }).words, "Syncing now");
+  assert.equal(sourceStatusWords(waitsFor("manual_action_required", "false", "run-earlier"), { now: NOW }).words, "Syncing now");
+});
+
 function failedRun(connector_error: unknown, terminal_reason = "connector_reported_failed") {
   return { event_count: 0, failure_reason: null, finished_at: SUCCESS, first_at: SUCCESS, last_at: SUCCESS, run_id: "run-test", started_at: SUCCESS, status: "failed", terminal_reason, connector_error } as never;
 }
@@ -673,6 +695,13 @@ test("only a fault in DataConnect’s own program keeps the maintainers sentence
   const result = sourceStatusWords(source({ connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(null, "connector_protocol_violation"), rendered_verdict: verdict("Can’t collect", [maintainerAction]) }), { now: NOW });
   assert.equal(result.row, 13);
   assert.equal(result.words, "The last sync stopped. DataConnect couldn’t tell why.");
+});
+
+test("a sync that could not connect says so, and what to check, even when the server blames the program", () => {
+  const offline = { code: null, message: "HTTP request failed after retry budget was exhausted: fetch failed: getaddrinfo ENOTFOUND api.example.test", origin: null, retryable: true };
+  const result = sourceStatusWords(source({ connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(offline), rendered_verdict: verdict("Can’t collect", [maintainerAction]) }), { now: NOW });
+  assert.equal(result.words, "DataConnect could not reach everything it needed to sync Steam. Check the internet connection of the computer DataConnect runs on, and any server address you entered for Steam.");
+  assert.equal(result.action?.label, "Try again");
 });
 
 test("a sign-in that expired is the person’s step even when the server blames the program", () => {
@@ -1029,6 +1058,34 @@ test("stalled local work and partial scope never offer a remote sync", () => {
   assert.equal(sourceAnswer(partial, { now: NOW }).action, null);
 });
 
+test("a computer whose last run read nothing is not said to have unsent records", () => {
+  const value = source({
+    source_kind: "local_device",
+    owner_state: { ...healthyState, resolver: "needs_owner" },
+    rendered_verdict: verdict("Can’t collect", [
+      requiredAction({
+        kind: "add_info",
+        surface: { kind: "local_device" },
+        remediation: {
+          kind: "local_collector_recovery",
+          cause: "run_ended_without_records",
+          label: "Run DataConnect on that computer again",
+          summary: "The last run stopped before it read anything new.",
+          target: { kind: "local_device", identity_source: "source_instance_bindings" },
+          commands: [{ kind: "local_collector_run", command_template: "collector run", label: "Run DataConnect on that computer" }],
+        },
+      }),
+    ]),
+    // The failure note is the one row that waits.
+    local_device_progress: { device_name: "Den PC", records_pending: 1 } as RefConnectorSummary["local_device_progress"],
+  });
+  const line = "The last run on Den PC stopped before it read anything new from Example source. Run it there again to see the reason.";
+  assert.equal(sourceStateSentence(value, { name: "Example source", now: NOW }).text, line);
+  const words = sourceStatusWords(value, { now: NOW });
+  assert.equal(words.words, line.slice(0, -1));
+  assert.equal(words.action?.label, "What to do");
+});
+
 function sourceWithOlderGap(retry: "pending" | "exhausted"): RefConnectorSummary {
   const entry = {
     checkpoint: "committed",
@@ -1352,6 +1409,15 @@ test("a rejected credential before any completed run reads as wrong details; aft
     total_records: 0,
   });
   assert.equal(sourceStatusWords(refusedFirst, { now: NOW, credentialKind: "username_password" }).words, "Jellyfin didn’t accept the sign-in.");
+  // A source that offers a retry sends the same refused details again: before any completed run they come first.
+  const refusedRetryable = { message: "jellyfin_auth_failed", retryable: true };
+  const retryableFirst = sourceStatusWords({ ...refusedFirst, last_run: failedRun(refusedRetryable) }, { now: NOW, credentialKind: "username_password" });
+  assert.equal(retryableFirst.words, "Jellyfin didn’t accept the sign-in.");
+  assert.deepEqual(retryableFirst.action, { kind: "repair_sign_in", label: "Check and try again", filled: true });
+  assert.equal(retryableFirst.needsYou, true);
+  const retryableLater = sourceStatusWords(failedAfterSource(refusedRetryable, { connector_display_name: "Jellyfin", source_binding_kind: "static_secret" }), { now: NOW, credentialKind: "username_password" });
+  assert.equal(retryableLater.words, "Jellyfin didn’t accept the sign-in this time. If it happens again, check the sign-in details you saved.");
+  assert.equal(retryableLater.action?.label, "Try again");
   // The same rejection after an earlier successful run keeps the sign-in-again words.
   const workedBefore = failedAfterSource(expired, { connector_display_name: "Jellyfin", source_binding_kind: "static_secret" });
   const later = sourceStatusWords(workedBefore, { now: NOW, credentialKind: "username_password" });

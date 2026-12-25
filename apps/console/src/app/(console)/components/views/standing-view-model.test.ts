@@ -442,6 +442,14 @@ test("Home source labels use shared names and preserve all sources", () => {
   );
 });
 
+test("a script or tool that asks to sign in as the owner is shown on Home as asking for everything", () => {
+  const device = { approval_id: "a_device", client_id: "owner_cli", created_at: SUCCESS, kind: "owner_device", object: "approval" } as PendingApproval;
+  const home = buildHomeViewModel({ ...(base({ approvals: [device] })), language: "en-US" });
+  const row = home.needs.find((need) => need.id === "approval:a_device");
+  assert.ok(row?.kind === "approval");
+  assert.match(row.detail ?? "", /^Asks to read and manage all your data/);
+});
+
 test("a damaged request still counts as a need and links to its page, which can dismiss it", () => {
   const damaged: PendingApproval = { approval_id: "a_damaged", batch: false, client_id: null, created_at: SUCCESS, damaged: true, grant_preview: { source: null, streams: [] }, kind: "consent", object: "approval" };
   const home = buildHomeViewModel({ ...(base({ approvals: [damaged, approval("a1", "Atlas Mortgage", SUCCESS)] })), language: "en-US" });

@@ -310,10 +310,11 @@ async function withServerLane(
   }
   await server.startupBackfillDone?.catch(() => undefined);
   const asUrl = `http://localhost:${server.asPort}`;
-  __setLocalCollectorReleaseForTest(CONNECTOR_ID, SERVER_RELEASE);
   try {
     const cookie = await ownerSessionCookie(asUrl);
     const enrolled = await enroll(asUrl, cookie);
+    // Pairing stores the shipped manifest, so the fixture release takes effect after it.
+    __setLocalCollectorReleaseForTest(CONNECTOR_ID, SERVER_RELEASE);
     const lane = { asUrl, backend, controller: server.controller, enrolled };
     await registerFixtureManifest(lane);
     await run(lane);

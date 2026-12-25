@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { AccountMenuScript } from "./(console)/components/account-menu-script.tsx";
 import { BoundedLoadingScript } from "./(console)/components/bounded-loading.tsx";
 import { brandMono, brandSans } from "@pdpp/brand/fonts";
 import { LAUNCH_COLORS } from "@pdpp/brand/launch-colors";
@@ -73,6 +74,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     >
       <body>
         <BoundedLoadingScript />
+        <AccountMenuScript />
         <ThemeProvider toggleBridge={ShellThemeProvider}>
           <DensityProvider initialDensity={density}>
             <TooltipProvider>{children}</TooltipProvider>

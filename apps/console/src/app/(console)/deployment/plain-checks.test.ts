@@ -141,6 +141,49 @@ for (const fieldCount of [0, 2]) {
     assert.doesNotMatch(storage.sentence, /stored and indexed/);
   });
 }
+// What the server says about its sign-in, then its settings, for a server that does not say. A password chosen at /setup
+// is kept in the database, so PDPP_OWNER_PASSWORD is absent on a server that asks for one.
+const SIGN_IN_SENTENCES = {
+  error: "DataConnect does not ask for a sign-in. Anyone who can open this address can open it.",
+  ok: "DataConnect asks people to sign in.",
+  warn: "DataConnect could not check whether a sign-in is required.",
+} as const;
+for (const [name, required, provenance, status] of [
+  ["asks, with a password chosen at /setup or a sign-in service", true, "absent", "ok"],
+  ["asks, with a password from the environment", true, "redacted", "ok"],
+  ["does not ask", false, "absent", "error"],
+  ["does not ask, although a password is in the environment", false, "redacted", "error"],
+  ["does not say, with a password in the environment", undefined, "redacted", "ok"],
+  ["does not say, and shows no password", null, "absent", "warn"],
+] as const) {
+  test(`the sign-in check is ${status} for a server that ${name}`, async () => {
+    const { extractReadinessInputs } = await import("../components/deployment-readiness-rows.ts");
+    const report = {
+      database: { path: "" }, environment: [{ name: "PDPP_OWNER_PASSWORD", provenance }],
+      owner_sign_in_required: required,
+      semantic: { backend: {}, index: {} },
+    } as unknown as import("../lib/ref-client.ts").DeploymentDiagnostics;
+    const rows = plainServerChecks(extractReadinessInputs(report), null, { state: "loading" });
+    const signIn = rows.find(row => row.name === "Sign-in")!;
+    assert.equal(signIn.status, status);
+    assert.equal(signIn.sentence, SIGN_IN_SENTENCES[status]);
+    assert.equal(signIn.couldNotRun === true, status === "warn", "an unknown answer is a check that could not run, not a fault");
+  });
+}
+
+test("the sign-in the server reports is the one the page shows", async () => {
+  const { buildDeploymentDiagnostics } = await import("../../../../../../reference-implementation/server/deployment-diagnostics.ts");
+  const { extractReadinessInputs } = await import("../components/deployment-readiness-rows.ts");
+  for (const [ownerSignInRequired, status] of [[true, "ok"], [false, "error"], [null, "warn"]] as const) {
+    const report = buildDeploymentDiagnostics({
+      backend: null, db: null, dbPath: ":memory:", env: {}, indexState: "none", manifests: [], ownerSignInRequired,
+    } as unknown as Parameters<typeof buildDeploymentDiagnostics>[0]);
+    const received = JSON.parse(JSON.stringify(report)) as import("../lib/ref-client.ts").DeploymentDiagnostics;
+    const signIn = plainServerChecks(extractReadinessInputs(received), null, { state: "loading" }).find(row => row.name === "Sign-in")!;
+    assert.equal(signIn.sentence, SIGN_IN_SENTENCES[status]);
+  }
+});
+
 // The search status says what is true: moving, behind (and where), or broken (and why).
 function storageRow(vectorIndexHealth: NonNullable<Parameters<typeof plainServerChecks>[0]["vectorIndexHealth"]>, state: "built" | "stale" = "stale") {
   const model = buildServerPractice("fine")!

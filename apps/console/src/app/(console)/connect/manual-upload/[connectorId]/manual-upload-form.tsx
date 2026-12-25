@@ -37,6 +37,8 @@ interface ExistingManualUploadSource {
 
 interface ManualUploadPreview {
   duplicateConnectionId: string | null;
+  /** Whether the data source's own check read the contents. */
+  contentsChecked: boolean;
   estimatedRecords: number | null;
   nextStep: "confirm_import" | "show_status";
   uploadedFileName: string;
@@ -90,6 +92,7 @@ interface ManualUploadArtifactWire {
 
 function PreviewCard({ fileLabel, preview }: { fileLabel: string; preview: ManualUploadPreview }) {
   const duplicate = preview.nextStep === "show_status";
+  const checkedLabel = preview.contentsChecked ? "Ready to import" : "Contents not checked";
   return (
     <div className="rounded-md border border-border/80 bg-background px-4 py-3" data-testid="manual-upload-preview">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -98,11 +101,11 @@ function PreviewCard({ fileLabel, preview }: { fileLabel: string; preview: Manua
           <p className="pdpp-body mt-1 font-medium text-foreground">{preview.uploadedFileName}</p>
         </div>
         <span className="pdpp-caption rounded-sm bg-muted px-2 py-1 text-muted-foreground">
-          {duplicate ? "Already imported" : "Ready to import"}
+          {duplicate ? "Already imported" : checkedLabel}
         </span>
       </div>
       <p className="pdpp-caption mt-3 text-muted-foreground">
-        {fileLabel}
+        {duplicate || preview.contentsChecked ? fileLabel : fileCopy.contentsNotChecked(fileLabel)}
         {preview.estimatedRecords === null ? null : ` · About ${recordCountLabel(preview.estimatedRecords)}`}
       </p>
       {duplicate && preview.duplicateConnectionId ? (
@@ -158,6 +161,7 @@ function validationToPreview(preview: ManualUploadValidationPreviewWire): Upload
   return {
     ok: true,
     preview: {
+      contentsChecked: Boolean(validation),
       duplicateConnectionId: preview.duplicate?.connection_id ?? null,
       estimatedRecords: validation?.estimated_records ??
         (typeof points === "number" && typeof segments === "number" ? points + segments : null),

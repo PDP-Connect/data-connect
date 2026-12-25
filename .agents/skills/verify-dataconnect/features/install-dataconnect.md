@@ -24,7 +24,7 @@ This feature is the complete user flow below. The source map's steps, branches, 
      -e PDPP_REFERENCE_ORIGIN=http://localhost:7662 \
      -e PDPP_TRUSTED_HOSTS=localhost,127.0.0.1 \
      -v pdpp_data:<container-data-directory> \
-     ghcr.io/pdp-connect/data-connect/core:0.7.62 && docker logs -f pdpp
+     ghcr.io/pdp-connect/data-connect/core:latest && docker logs -f pdpp
    ```
 
    `Ctrl-C` stops following logs, not the container. On first boot, the terminal shows a one-time `setupToken`; open `http://localhost:7662/setup`, paste it, and choose the owner password. The first request may show a startup page that retries; wait for the dashboard. [deploy/docker/README.md:76-97]

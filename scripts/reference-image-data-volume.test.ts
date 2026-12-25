@@ -220,7 +220,7 @@ test("the Docker upgrade tries the new container with a plain docker run and che
 	const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
 	const intro = docker.slice(docker.indexOf("Run the steps in order"), docker.indexOf("1. Find where the old container"));
 	assert.match(intro, /nobody else changes these containers or volumes/u, "states the exclusive-maintenance assumption");
-	const step = docker.slice(docker.indexOf("3. Only after step 2 printed"), docker.indexOf("The image installs Chromium"));
+	const step = docker.slice(docker.indexOf("3. Only after step 2 printed"), docker.indexOf("## Revision drift monitoring"));
 	const start = step.indexOf('docker run -d --name "$NEW" -v "$VOLUME":/var/lib/pdpp');
 	const mounts = step.indexOf("docker inspect -f '{{range .Mounts}}");
 	const identity = step.indexOf('echo "same identity"');
@@ -237,7 +237,7 @@ test("the Docker upgrade tries the new container with a plain docker run and che
 
 test("the Docker upgrade's identity comparison fails loudly when either read fails or returns nothing, and keeps no key in a variable", () => {
 	const docker = readFileSync(path.join(root, "deploy/docker/README.md"), "utf8");
-	const step = docker.slice(docker.indexOf("3. Only after step 2 printed"), docker.indexOf("The image installs Chromium"));
+	const step = docker.slice(docker.indexOf("3. Only after step 2 printed"), docker.indexOf("## Revision drift monitoring"));
 	// Each read is its own pipeline with a failure branch, in a pipefail shell: a read that fails, or finds no private key, fails the step.
 	assert.match(step, /set -o pipefail/u);
 	assert.match(step, /OLD_SUM="\$\(docker cp "\$OLD:\/app\/data\/instance-identity\.json" - \| tar -xO \| grep -o "\$KEY" \| sha256sum \| cut -d' ' -f1\)" \|\| \{[^}]*exit 1;/u);

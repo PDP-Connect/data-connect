@@ -41,7 +41,7 @@ import {
 } from "../scripts/stream-health-audit/authority.ts";
 import { emitControllerBootedAndStashEpoch, reconcileOrphanedRunsAtBoot } from "../lib/controller-boot.ts";
 import { exec, getOne, referenceQueries, transaction } from "../lib/db.ts";
-import { checkOrphanedRecordsAtBoot } from "../lib/orphaned-record-check.ts";
+import { checkOrphanedRecords } from "../lib/orphaned-record-check.ts";
 import {
   createTraceContext,
   emitSpineEvent,
@@ -109,7 +109,7 @@ import {
 import { sealClientEventToken } from "./client-event-tokens.ts";
 import { removeConnectorActivation } from "./connector-install/activation-authority.ts";
 import { listConnectorDefinitionFacts, listConnectorDefinitionRemovals, manifestProviderIdentityGroup, removeConnectorDefinition } from "./connector-definition-store.ts";
-import { installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
+import { deviceProfileToStore, installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
 import { connectorHasActiveRun, previousSyncsOfConnector, startConnectorAutoUpdates } from "./connector-auto-update-runtime.ts";
 import { validateConnectorManifest } from "./connector-manifest-validation.ts";
 import {
@@ -176,6 +176,7 @@ import {
   getCimdDocument,
   getConfiguredNativeManifest,
   getConnectorManifest,
+  getReadableConnectorManifest,
   getCumulativeClientAccessForPackage,
   getGrantPackageAccess,
   getGrantPackageForOwner,
@@ -222,6 +223,7 @@ import {
   SUPPORTED_COLLECTOR_PROTOCOL_VERSIONS,
 } from "./collector-protocol.ts";
 import { attachActivationScheduleIfAutomatic } from "./connection-activation-schedules.ts";
+import { type DraftHistoryRepairInput, repairDraftsWithHistory } from "./stores/draft-history-repair.ts";
 import { projectStorageDisplayName, resolveRequestConnectionId } from "./connection-id-request.ts";
 import {
   AmbiguousConnectionError,
@@ -260,6 +262,7 @@ import { composeFleetHealthVerdict } from "./fleet-health.ts";
 import {
   type PinnedLocalCollectorManifestResult,
   readPinnedLocalCollectorManifest,
+  storedProfileIsLater,
   readLocalCollectorArtifactDigest,
   readLocalCollectorRelease,
 } from "./local-collector-profiles.ts";
@@ -342,7 +345,7 @@ import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isActivePerson, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
 import { resolvePushRecipients } from "./push-recipients.ts";
-import { mountOwnerSetupRoutes } from "./owner-setup.ts";
+import { mountClaimedSetupRedirect, mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
 import {
   createOwnerPasswordVerifier,
@@ -644,6 +647,7 @@ import { mountRefRunStatus } from "./routes/ref-run-status.ts";
 import { mountRefGrants, mountRefRuns, mountRefTraces } from "./routes/ref-spine-correlations.ts";
 import { mountRefAppHistory } from "./routes/ref-app-history.ts";
 import { mountRefLifecycleTokenDisable } from "./routes/ref-lifecycle-token-disable.ts";
+import { readHistoryUpgradeState, upgradeHistoryTokenNames } from "./stores/history-token-upgrade-store.ts";
 import { disableLifecycleTokenForOwner, disableLifecycleTokensOfGrant, readOwnerGrantLifecycles } from "./stores/grant-lifecycle-storage.ts";
 import { mountRefSyncHistory } from "./routes/ref-sync-history.ts";
 import { mountRefAccessEndings } from "./routes/ref-access-endings.ts";
@@ -1336,7 +1340,8 @@ function resolveOwnerLive(opts: ServerOpts): LiveRevisions {
     const dataDir = process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data");
     processOwnerLive = createLiveRevisions();
     registerDefaultLiveTopics(processOwnerLive, {
-      appConfigPath: appConfigPath(),
+      // Asked for at each read, so that a test's server starts without a home of its own.
+      get appConfigPath(): string { return appConfigPath(); },
       autostartPath: autostartStatePath(dataDir),
       remoteAccessPath: remoteAccessConfigPath(dataDir),
     });
@@ -1757,20 +1762,23 @@ function scheduleRetrievalStartupBackfill({
 }
 
 function schedulePolyfillManifestReconciliation({
+  deviceProfilesOnly = false,
   enabled,
   logger,
   manifestsDir,
   reconcile = reconcilePolyfillManifests,
 }: {
+  deviceProfilesOnly?: boolean;
   enabled: boolean;
   logger: LoggerLike;
   manifestsDir?: string;
   reconcile?: typeof reconcilePolyfillManifests;
 }): Promise<void> {
-  logger.info({ enabled }, "polyfill manifest reconciliation scheduled after AS/RS listen");
+  logger.info({ deviceProfilesOnly, enabled }, "polyfill manifest reconciliation scheduled after AS/RS listen");
   return new Promise((resolve) => setImmediate(resolve))
     .then(async () => {
       const summary = await reconcile({
+        deviceProfilesOnly,
         enabled,
         includeUnlisted: process.env.PDPP_EXPOSE_UNPROVEN_CONNECTORS_UAT === "1",
         log: (msg) => logger.info(msg),
@@ -1998,11 +2006,20 @@ async function ensureReferenceConnectorCatalogEntry(
     // index); real retrieval-index maintenance happens on the ingest write path
     // and on any manifest (re)registration. See
     // decouple-device-enrollment-from-ingest-writer-admission design D1.
-    await registerConnector(localCollectorResult.manifest, {
-      backfillRetrievalIndexes: false,
-      // The server's own shipped manifest: a trusted publication, so it may
-      // supersede the accepted content recorded for its version.
-      replaceAcceptedDigest: true,
+    const pinned = localCollectorResult.manifest;
+    // The write depends on what is stored, so it takes the lock that installs
+    // hold. Otherwise an install that finishes between the read and the write
+    // would lose the streams it added.
+    await withConnectorLifecycleLock(connectorLifecycleDataDir(), String(pinned.connector_id), async () => {
+      const stored = await getReadableConnectorManifest(pinned.connector_id);
+      if (storedProfileIsLater(pinned, stored)) return;
+      await registerConnector(await deviceProfileToStore(pinned), {
+        backfillRetrievalIndexes: false,
+        keepServerMadeSourceId: true,
+        // The server's own shipped manifest: a trusted publication, so it may
+        // supersede the accepted content recorded for its version.
+        replaceAcceptedDigest: true,
+      });
     });
     return;
   }
@@ -2910,6 +2927,17 @@ function createOwnerBrowserProfilePurger(opts: ServerOpts): BrowserProfilePurger
 
 function createRequestConnectorInstanceStore() {
   return isPostgresStorageBackend() ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
+}
+
+const DRAFT_HISTORY_SCOPE = systemScope("restore sources left in set-up with history");
+
+function restoreDraftsWithHistory(options: Pick<DraftHistoryRepairInput, "connectorInstanceId" | "logger">) {
+  return repairDraftsWithHistory(DRAFT_HISTORY_SCOPE, {
+    ...options,
+    promoteBinding: (binding, now) =>
+      (typeof binding.kind === "string" ? SETUP_BINDING_PROMOTIONS[binding.kind]?.(binding, now) : undefined) ??
+      binding,
+  });
 }
 
 type DeleteOwnedConnectionOptions = Omit<Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["deleteConnection"]>[1], "purge">;
@@ -4052,7 +4080,8 @@ function envPositiveInt(readEnv: boolean, name: string): number | undefined {
   return Number(raw.trim());
 }
 
-function resolveOwnerAuthLoginRateLimit(
+/** Exported for its test: how the sign-in limit reads the server's settings. */
+export function resolveOwnerAuthLoginRateLimit(
   opts: ServerOpts,
   readOwnerAuthEnv: boolean
 ):
@@ -5275,6 +5304,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
       rateLimit: ownerAuthConfig.loginRateLimit === false ? {} : ownerAuthConfig.loginRateLimit,
       token: opts.ownerSetupToken,
     });
+  } else if (ownerAuth.enabled) {
+    mountClaimedSetupRedirect(app as unknown as Parameters<typeof mountClaimedSetupRedirect>[0]);
   }
 
   // The one answer to "who is reading, and whose data": see `read-authority.ts`.
@@ -6219,6 +6250,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           getConnectorManifest: (connectorId: string) => getConnectorManifest(connectorId),
           getDb: () => getDb(),
           getDiskHeadroom: () => probeDiskHeadroom(opts.dbPath || DB_PATH),
+          getHistoryUpgradeState: () => readHistoryUpgradeState(),
           getLexicalBackendPosture: () => getPostgresLexicalBackendState(),
           getLexicalBackfillProgress: () => getLexicalIndexBackfillProgress(),
           getPostgresDerivedIndexMaintenanceReceipt: () => getLastPostgresDerivedIndexMaintenanceReceipt(),
@@ -6287,6 +6319,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         {
           dbPath: opts.dbPath || DB_PATH,
           mcpResource: base ? trustedMcpResource(base) : null,
+          ownerSignInRequired: ownerAuth.enabled,
         }
       );
     },
@@ -6897,6 +6930,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         };
 
   const refConnectorsContext = {
+    restoreDraftWithHistory: (connectorInstanceId: string) => restoreDraftsWithHistory({ connectorInstanceId }),
     ownerGapReader: (req: ReqLike) => ownerGapReaderFor(ownerPersonScope(req)),
     requireReadAuthority,
     canonicalConnectorKey,
@@ -9872,15 +9906,15 @@ async function startServerOwned(
     );
   }
 
-  // Record-attribution consistency check. Every owner surface enumerates
-  // connections from `connector_instances` and scopes record reads by
-  // `connector_instance_id`, so a live record whose instance row is gone is
-  // reachable from no surface at all. Read-only and non-fatal: it reports a
-  // pre-existing data condition the owner must adjudicate, and refusing to
-  // boot over it would take every VISIBLE record offline too. Runs here, with
-  // the other boot reconciliations and before HTTP routes mount, so a restart
-  // can never leave the system silently inconsistent (P1).
-  await checkOrphanedRecordsAtBoot(systemScope("boot check for records that belong to no connection"), logger);
+  // Sources that hold history but were left in set-up by an older version. After the orphan reconciliation, which
+  // finishes the runs this reads, and before any route can show such a source as never set up.
+  const draftRepair = await restoreDraftsWithHistory({ logger });
+  if (draftRepair.repaired > 0) {
+    logger.info(
+      { examined: draftRepair.examined, repaired: draftRepair.repaired },
+      "boot-time source repair: restored sources that hold history from set-up"
+    );
+  }
 
   // Browser-image preflight: log, once, whether the Chromium the bundled
   // Patchright expects exists. Non-fatal and skipped outside browser images; a
@@ -9923,6 +9957,9 @@ async function startServerOwned(
   // manifests and trigger record/index work; it is correctness maintenance,
   // not required schema bootstrap or listener readiness.
   let reconcilePolyfillManifestsEnabled = false;
+  // A server that nobody switched off, such as the desktop app, still refreshes the manifests of connectors that run on
+  // the owner's own computers: nothing else replaces them after an update.
+  let reconcileDeviceProfilesOnly = false;
   if (!nativeConfig?.nativeManifest) {
     const resolvedDbPath = opts.dbPath || DB_PATH;
     const envToggle = process.env.PDPP_RECONCILE_POLYFILL_MANIFESTS;
@@ -9939,6 +9976,8 @@ async function startServerOwned(
           ? defaultEnabled
           : envEnabled
         : !!opts.reconcilePolyfillManifests;
+    reconcileDeviceProfilesOnly =
+      !reconcilePolyfillManifestsEnabled && opts.reconcilePolyfillManifests === undefined && envEnabled === undefined;
   }
 
   // Semantic retrieval experimental extension — configure the embedding
@@ -10582,6 +10621,7 @@ async function startServerOwned(
     onManualUploadValidationTask: opts.onManualUploadValidationTask,
     ownerAuthForceSecureCookies: opts.ownerAuthForceSecureCookies,
     ownerAuthLoginRateLimit: opts.ownerAuthLoginRateLimit,
+    trustedProxies: opts.trustedProxies,
     ownerAuthPassword: opts.ownerAuthPassword,
     ownerPasswordManagedByDesktop: opts.ownerPasswordManagedByDesktop,
     ownerAuthPasswordVerifier: ownerPasswordVerifier,
@@ -10859,17 +10899,39 @@ async function startServerOwned(
         })
       : Promise.resolve();
 
+  // History that an older version wrote is updated in batches after listen. Tracked with the pairwise work, because that
+  // handle is what every way of closing this server waits for before it closes storage.
+  const historyUpgradeDone = pairwiseShutdown.track(
+    upgradeHistoryTokenNames({
+      log: { info: (message) => logger.info(message), warn: (message) => logger.warn(message) },
+      signal: pairwiseShutdown.signal,
+    })
+  );
+
+  // Record-attribution consistency check. Every owner surface enumerates
+  // connections from `connector_instances` and scopes record reads by
+  // `connector_instance_id`, so a live record whose instance row is gone is
+  // reachable from no surface at all. Every start reports it, so a restart can
+  // never leave the system silently inconsistent (P1). It only writes a log
+  // line, so nothing waits for it.
+  const orphanedRecordCheckDone = pairwiseShutdown.track(
+    checkOrphanedRecords(systemScope("boot check for records that belong to no connection"), logger, {
+      signal: pairwiseShutdown.signal,
+    })
+  );
+
   // Manifest reconciliation is optional maintenance, not a listener gate.
   // Start it only after both protocol listeners bind. Retrieval backfill waits
   // for this step so a manifest correction cannot race an index rebuild using
   // the previous declaration.
   // Then date the records an update renamed. This is the one start-up call, and it runs whether or not manifests are
-  // reconciled: the desktop app reconciles none, and an install there may have stopped before it marked.
+  // reconciled: the desktop app reconciles no installs, and an install there may have stopped before it marked.
   const manifestReconciliationDone = (
     nativeConfig?.nativeManifest
       ? Promise.resolve()
       : schedulePolyfillManifestReconciliation({
-          enabled: reconcilePolyfillManifestsEnabled,
+          deviceProfilesOnly: reconcileDeviceProfilesOnly,
+          enabled: reconcilePolyfillManifestsEnabled || reconcileDeviceProfilesOnly,
           logger,
           ...(opts.polyfillManifestsDir === undefined ? {} : { manifestsDir: opts.polyfillManifestsDir }),
           ...(opts.reconcilePolyfillManifestsImpl === undefined
@@ -11325,6 +11387,10 @@ async function startServerOwned(
     // write outlasts `timeoutMs`; storage must not be closed under it. See `closeStartedServerStorage`.
     drainPairwiseBackfill: (timeoutMs: number) => pairwiseShutdown.drain(timeoutMs),
     asServer,
+    // Settles when the history of older versions is updated, or when shutdown stops that work.
+    historyUpgradeDone,
+    // Settles when the check for records without a connection has reported, or when shutdown stops it.
+    orphanedRecordCheckDone,
     // Exposed for the CLI entrypoint and for callers that need to await
     // in-flight `runConnector` promises (`drainActiveRuns`, the watchdog,
     // `awaitRun`).

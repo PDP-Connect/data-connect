@@ -24,8 +24,8 @@ const APPROVAL_REVISION_RE =
 const REQUEST_URI_RE = /name="request_uri"[^>]*value="urn:pdpp:pending-consent:dc_reviewed"/;
 const NO_APPROVAL_BUTTON_RE = /<button[^>]*>Allow<\/button>/;
 const NO_DEVICE_SECRET_RE = /device_code|user_code|params_json/;
-const OWNER_DEVICE_CONTROL_RE = /Owner device control/;
-const OWNER_DEVICE_WARNING_RE = /There is no data access to review/;
+const OWNER_DEVICE_CONTROL_RE = /wants full access to your data/;
+const OWNER_DEVICE_WARNING_RE = /Allowing this lets it read and manage all your data in DataConnect, as you\./;
 const BATCH_REVIEW_LINK_RE = /href="\/consent\?approval_id=apr_review_safe">Review what to share/;
 const BATCH_APPROVAL_NOTICE_RE = /Open this request in the hosted approval page/;
 const BATCH_ARTIFACT_VERSION_RE = /reference\.batch-approval-review\.v1/;
@@ -304,10 +304,12 @@ test("an app’s own name is not shown as proof of who is asking; only a verifie
 test("allowing an owner-device request asks for the code the device shows, and shows no code itself", () => {
   const first = render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"));
   assert.match(first, /confirm=1/);
+  assert.match(text(first), /Request expires Aug\s11\sat\s12:10\sPM\./, "a request that lives for minutes says the time");
   assert.doesNotMatch(first, /name="typed_code"/);
   const confirm = render(OWNER_DEVICE_REQUEST, true, named("Desk Helper"));
   assert.match(confirm, /<input(?=[^>]*name="typed_code")(?=[^>]*required)[^>]*>/);
   assert.match(text(confirm), /Code shown on your device/);
+  assert.match(text(confirm), /Desk Helper will be able to read and manage all your data\./, "the last question says what the first page said");
   assert.match(confirm, /name="approval_id"[^>]*value="apr_dev"/);
   assert.doesNotMatch(confirm, /user_code/);
 });
