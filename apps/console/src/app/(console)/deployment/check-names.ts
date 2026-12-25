@@ -13,5 +13,8 @@ export const CHECK_STORAGE_BACKEND = "Storage backend";
 export const CHECK_EMBEDDING_CACHE = "Embedding cache";
 export const CHECK_MCP_REFRESH_TOKEN_ADVERTISEMENT = "MCP refresh-token advertisement";
 
-/** The name a person reads for the storage check, on both lists of checks. */
+/** The name a person reads for the storage check on the technical list. */
 export const STORAGE_CHECK_NAME = "Storage";
+
+/** The name a person reads for the check of the index that search by meaning reads. */
+export const SEARCH_INDEX_CHECK_NAME = "Search index";

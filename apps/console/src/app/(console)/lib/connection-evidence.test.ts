@@ -34,7 +34,6 @@ import {
   summarizeOutboxStallRemediation,
   summarizeSchedule,
   summarizeStreakDots,
-  syncActionIdleLabel,
   syncStartFailureLead,
 } from "./connection-evidence.ts";
 import type {
@@ -857,11 +856,11 @@ test("derivePrimaryRowAction words the cooldown's time in the person's own langu
 
 test("derivePrimaryRowAction words an install the server refuses to run: what stopped this attempt and what to do", () => {
   const invalid = derivePrimaryRowAction({ connectorId: "steam", hasLocalDeviceProgress: false, manualStart: { admitted: false, reason: "connector_install_invalid", until: null }, displayName: "Steam" });
-  assert.deepEqual(invalid, { kind: "reinstall_needed", detail: "DataConnect couldn’t check Steam’s files, so it can’t sync. Install it again." });
+  assert.deepEqual(invalid, { kind: "reinstall_needed", detail: "Steam needs a repair." });
   const missing = derivePrimaryRowAction({ connectorId: "steam", hasLocalDeviceProgress: false, manualStart: { admitted: false, reason: "connector_not_installed", until: null }, displayName: "Steam" });
-  assert.deepEqual(missing, { kind: "reinstall_needed", detail: "Steam needs to be installed again before it can sync." });
+  assert.deepEqual(missing, { kind: "reinstall_needed", detail: "Steam needs a repair." });
   const unnamed = derivePrimaryRowAction({ connectorId: "steam", hasLocalDeviceProgress: false, manualStart: { admitted: false, reason: "connector_install_invalid", until: null } });
-  assert.equal(unnamed.kind === "reinstall_needed" && unnamed.detail.startsWith("DataConnect couldn’t check This data source’s files, so it can’t sync. Install it again."), true);
+  assert.equal(unnamed.kind === "reinstall_needed" && unnamed.detail.startsWith("This data source needs a repair."), true);
 });
 
 test("derivePrimaryRowAction keeps local-device push mode non-clickable even for a browser-bound key", () => {
@@ -876,19 +875,6 @@ test("derivePrimaryRowAction defaults to sync for an unknown connector with no d
   assert.equal(derivePrimaryRowAction({ connectorId: "demo", hasLocalDeviceProgress: false }).kind, "sync");
   assert.equal(derivePrimaryRowAction({ connectorId: null, hasLocalDeviceProgress: false }).kind, "sync");
   assert.equal(derivePrimaryRowAction({ connectorId: undefined, hasLocalDeviceProgress: false }).kind, "sync");
-});
-
-test("syncActionIdleLabel names failed and cancelled runs as retries", () => {
-  assert.equal(syncActionIdleLabel("failed"), "Retry sync");
-  assert.equal(syncActionIdleLabel("cancelled"), "Retry sync");
-  assert.equal(syncActionIdleLabel("canceled"), "Retry sync");
-});
-
-test("syncActionIdleLabel keeps non-failed idle sync copy", () => {
-  assert.equal(syncActionIdleLabel("succeeded"), "Sync now");
-  assert.equal(syncActionIdleLabel("started"), "Sync now");
-  assert.equal(syncActionIdleLabel(null), "Sync now");
-  assert.equal(syncActionIdleLabel(undefined), "Sync now");
 });
 
 // ─── deriveFailureSummary ─────────────────────────────────────────────────────

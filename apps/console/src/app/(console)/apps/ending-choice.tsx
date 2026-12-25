@@ -11,7 +11,7 @@ import type { EndingTerms } from "./ending-disposition.ts";
 export type EndingLines = NonNullable<Parameters<typeof approvalEndingLines>[0]>;
 
 /**
- * "What happens to the data it already has?" Asked before access ends, with neither answer chosen. Each answer says in
+ * "What happens to any data it already has?" Asked before access ends, with neither answer chosen. Each answer says in
  * one line what it does; the full terms of the one the person picks open under it, before the button works.
  */
 export function EndingChoice({

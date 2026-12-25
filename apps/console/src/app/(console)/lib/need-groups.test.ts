@@ -7,7 +7,7 @@ import { NEED_ORDER, needGroupLine, needGroupNames, needGroupNameSegments } from
 import { emptyKindsLine } from "./source-kind-line.ts";
 
 test("one line per kind of action, with a count", () => {
-  assert.equal(needGroupLine("install", 5, false), "5 data sources need installing again.");
+  assert.equal(needGroupLine("install", 5, false), "5 data sources need a repair.");
   assert.equal(needGroupLine("stopped", 3, true), "3 data sources stopped syncing.");
   assert.equal(needGroupLine("stopped", 3, false), "3 data sources need a sync checked.");
   assert.deepEqual([...NEED_ORDER], ["waiting", "sign_in", "install", "stopped", "collector"]);

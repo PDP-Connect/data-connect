@@ -75,7 +75,7 @@ test("the empty Apps box shows the sentence then a Connect an app button", async
   assert.match(groups, /buttonClass\(\{ tone: "outlined" \}\)\} href="\/connect-an-app">Connect an app<\/Link>/);
   const sourceApps = await readFile(fileURLToPath(new URL("../sources/[connector]/source-apps.tsx", import.meta.url)), "utf8");
   assert.match(sourceApps, /NO_APP_CAN_READ_YET/);
-  assert.match(sourceApps, /buttonClass\(\{ tone: "outlined" \}\)\} href="\/connect-an-app">Connect an app<\/Link>/);
+  assert.match(sourceApps, /buttonClass\(\{ tone: "outlined", className: "rr-g-connect-app" \}\)\} href="\/connect-an-app">Connect an app<\/Link>/);
   assert.doesNotMatch(sourceApps, /EmptyRows add=/);
 });
 

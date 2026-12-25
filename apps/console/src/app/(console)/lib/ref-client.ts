@@ -903,6 +903,8 @@ export interface RefConnectorSummary {
   revoked_at?: string | null;
   schedule: RefSchedule | null;
   source_binding_kind?: string | null;
+  /** Whether signing in again returns to this same connection. Absent from an older reference: see `signInReturns`. */
+  sign_in_returns_to_this_connection?: boolean;
   /** What the connection saved to sign in with ("api_key", "username_password"). Null or absent: nothing saved, or an older server. */
   credential_kind?: string | null;
   /**

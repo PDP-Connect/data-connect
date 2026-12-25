@@ -2853,3 +2853,81 @@ test("unknown failure source work follows scheduled checks", () => {
   assert.equal(decide(1, schedule), "system_issue", "success resets the count");
   assert.equal(decide(0, null), "needs_owner");
 });
+
+// "Sync again" turns a removed source on before the person has signed in. Removal revokes the saved secret, so until
+// the repair form is finished the source must ask for it, however good its last sync was.
+test(
+  "a removed saved-key source that is turned on asks for its sign-in until one is saved again",
+  withTmpDb(async () => {
+    seedStaticSecretConnector();
+    getDb()
+      .prepare("UPDATE connectors SET manifest = json_set(manifest, '$.setup.modality', 'static_secret') WHERE connector_id = ?")
+      .run(STATIC_SECRET_CONNECTOR_ID);
+    await seedInstance({
+      connectorId: STATIC_SECRET_CONNECTOR_ID,
+      connectorInstanceId: STATIC_SECRET_INSTANCE_ID,
+      displayName: "Static secret account",
+      sourceBinding: { kind: "account" },
+      sourceBindingKey: "static-secret",
+      sourceKind: "account",
+    });
+    await seedSchedulerRunHistory({
+      completedAt: NOW,
+      connectorInstanceId: STATIC_SECRET_INSTANCE_ID,
+      runId: "run_static_secret_good",
+      startedAt: NOW,
+    });
+
+    await withCredentialKey(TEST_CREDENTIAL_KEY, async () => {
+      const credentials = createSqliteConnectorInstanceCredentialStore({
+        env: { [CREDENTIAL_ENCRYPTION_KEY_ENV]: TEST_CREDENTIAL_KEY },
+      });
+      const save = () =>
+        credentials.capture({
+          connectorInstanceId: STATIC_SECRET_INSTANCE_ID,
+          credentialKind: "app_password",
+          now: NOW,
+          ownerSubjectId: "owner_local",
+          secret: "synthetic-app-password",
+        });
+      // A server with a runtime: without one every verdict is held back as the runtime's own fault.
+      const runtime = {} as never;
+      const read = async () => {
+        await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+        const summary = await getConnectorSummaryForRoute(STATIC_SECRET_INSTANCE_ID, runtime);
+        assert.ok(summary);
+        return {
+          resolver: summary.owner_state?.resolver,
+          asks: summary.rendered_verdict.required_actions
+            .filter((action) => action.kind === "reauth")
+            .map((action) => action.surface?.kind),
+          signInFails: summary.connection_health.conditions?.some(
+            (c) => c.type === "CredentialsValid" && c.status === "false"
+          ),
+        };
+      };
+      const setStatus = (status: "active" | "revoked") =>
+        createSqliteConnectorInstanceStore().updateStatus(STATIC_SECRET_INSTANCE_ID, {
+          revokedAt: status === "revoked" ? NOW : null,
+          status,
+          updatedAt: NOW,
+        });
+
+      await save();
+      const before = await read();
+      assert.deepEqual([before.signInFails, before.asks], [false, []], "never removed");
+      assert.notEqual(before.resolver, "needs_owner", "never removed");
+
+      await setStatus("revoked");
+      await setStatus("active");
+      const abandoned = await read();
+      assert.deepEqual([abandoned.signInFails, abandoned.asks], [true, ["stored_credential"]], "form left");
+      assert.equal(abandoned.resolver, "needs_owner");
+
+      await save();
+      const finished = await read();
+      assert.deepEqual([finished.signInFails, finished.asks], [false, []], "form finished");
+      assert.notEqual(finished.resolver, "needs_owner", "form finished");
+    });
+  })
+);

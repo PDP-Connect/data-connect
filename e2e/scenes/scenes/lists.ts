@@ -49,18 +49,18 @@ export const listScenes = [
   defineScene({
     id: "sources-needs-install",
     journey: "data-sources",
-    pages: [{ expect: "Reinstall", path: "/data-sources" }],
+    pages: [{ expect: "Repair", path: "/data-sources" }],
     step: 4,
     steps: [steam("a", steamRun(2)), auto("github", "b"), { uninstall: "b" }],
-    title: "Data sources: one source needs its program installed again",
+    title: "Data sources: one source needs a repair",
   }),
   defineScene({
     id: "sources-reinstall-group",
-    title: "Home and Data sources: two sources need installing again",
+    title: "Home and Data sources: two sources need a repair",
     steps: [steam("a", steamRun(2)), auto("github", "b"), { uninstall: "a" }, { uninstall: "b" }],
     pages: [
-      { expect: "2 data sources need installing again.", name: "home", path: "/" },
-      { expect: "2 data sources need installing again.", name: "sources", path: "/data-sources" },
+      { expect: "2 data sources need a repair.", name: "home", path: "/" },
+      { expect: "2 data sources need a repair.", name: "sources", path: "/data-sources" },
     ],
   }),
   defineScene({

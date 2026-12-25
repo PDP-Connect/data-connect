@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { notFound, redirect } from "next/navigation";
+import { redirect } from "next/navigation";
+import { formatConnectorKeyForDisplay } from "@pdpp/display";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { buildOwnerConnectorCatalog } from "../../../lib/connection-catalog.ts";
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
@@ -9,8 +10,10 @@ import { rethrowControlFlow } from "../../../lib/control-flow.ts";
 import { claimProviderAuthorization } from "../../../lib/ref-client.ts";
 import { listConnectorManifests, listOwnerConnectorTemplates } from "../../../lib/rs-client.ts";
 import { loadServiceContext } from "../../../sources/add/service-context.ts";
+import { CannotBeAddedHere } from "../../../sources/add/connect-parts.tsx";
+import { addSourceBlockCopy } from "../../../sources/add/connect-copy.ts";
 import { finishHeldSignIn } from "./finish-held-sign-in.ts";
-import { supportsProviderAuth } from "./provider-auth-support.ts";
+import { providerAuthBlockKind, supportsProviderAuth } from "./provider-auth-support.ts";
 import { RefreshOnReturn } from "./return-refresh.tsx";
 
 import { flowPreview, flowPreviewState } from "../../flow-preview.ts";
@@ -44,8 +47,16 @@ export default async function ProviderAuthPage({
     listConnectorManifests(),
     listOwnerConnectorTemplates(),
   ]);
-  if (!supportsProviderAuth(buildOwnerConnectorCatalog(manifests, templates), connectorId)) {
-    notFound();
+  const catalog = buildOwnerConnectorCatalog(manifests, templates);
+  // "Sync again" sends every provider sign-in here, so this page says why one cannot be used.
+  if (!supportsProviderAuth(catalog, connectorId)) {
+    const entry = catalog.find((candidate) => candidate.connectorKey === connectorId);
+    const name = entry?.displayName ?? formatConnectorKeyForDisplay(connectorId);
+    return (
+      <RecordroomShellWithPalette>
+        <CannotBeAddedHere block={addSourceBlockCopy(name, providerAuthBlockKind(entry))} connectorKey={connectorId} name={name} />
+      </RecordroomShellWithPalette>
+    );
   }
   // The provider's return may have reached the server through the system browser: claim it for this session.
   const held = await finishHeldSignIn(connectorId, { claim: claimProviderAuthorization, rethrowControlFlow });

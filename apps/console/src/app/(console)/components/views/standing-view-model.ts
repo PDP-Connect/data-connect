@@ -2,13 +2,13 @@ import { compareNames, countWords, formatCount } from "@pdpp/display/plain-words
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
-import { isConnectorNotInstalled } from "../../lib/connector-implementation.ts";
-import { isActiveSourceListRow, toSourceInstanceView } from "../../sources/sources-view-model.ts";
+import { groupSourcesForList, isActiveSourceListRow, toSourceInstanceView } from "../../sources/sources-view-model.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 import { countsAsConnectedSource, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName } from "../../apps/app-access.ts";
+import { newestRegistrationReads } from "../../apps/app-presentation.ts";
 import { OWNER_DEVICE_READS, appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientHeadlineName, pendingClientIdentity } from "../../apps/app-access-words.ts";
 import { requestIdentityUnreadable } from "../../apps/request-identity.ts";
 import { appReadsPhrase } from "../../apps/app-rows.tsx";
@@ -31,10 +31,9 @@ import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { lastSuccessfulSync, sourceLastSyncAge } from "../../lib/schedule-words.ts";
 import { type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
 import { joinHuman } from "../../lib/join-human.ts";
-import { INSTALL_NEED_LINK, needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
-import { HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeOldestLine, homeSourcesSummary, homeWaitingLongLine } from "./home-copy.ts";
+import { needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
+import { HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeOldestSyncLine, homeSourcesSummary, homeWaitingLongLine } from "./home-copy.ts";
 import { approvalNeedingSince, isRecentNeed, needingSince } from "./home-recent.ts";
-import { CONNECTOR_SUMMARY_PAGE_SIZE } from "../connector-summary-page.tsx";
 import { NO_DATA_SOURCES_YET } from "../source-empty-words.ts";
 
 
@@ -77,7 +76,7 @@ export type AppsRead = { status: "not-read" } | { status: "read"; reads: HomeApp
 export const APPS_NOT_READ: AppsRead = { status: "not-read" };
 
 /** What Home says in place of the records when the person's choices for Home could not be read. */
-export const TODAY_CHOICES_UNAVAILABLE = "Couldn’t load your choices for Home.";
+export const TODAY_CHOICES_UNAVAILABLE = "New records are hidden because your choices for Home couldn’t load.";
 
 export type HomeSummaryRead =
   | { status: "not-read" }
@@ -210,7 +209,9 @@ export interface HomeData {
   needsApps: boolean;
   noSources: boolean;
   now: number;
-  /** "34 data sources · 22 synced today": the one line that replaces the sources list while something needs the person. Counts only what was read in full. */
+  /** Data sources listed under "Not fully up to date" on Data sources; 0 when the read was short, so no count is claimed. */
+  sourcesBehindCount: number;
+  /** "34 data sources · 22 synced today · 6 not fully up to date": the one line that replaces the sources list while something needs the person. Counts only what was read in full. */
   sourcesSummary: string | null;
   /** The one sentence for an empty Data sources list; null when the list is shown or the section needs none. */
   sourcesEmptyLine: string | null;
@@ -388,7 +389,9 @@ function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Dat
   if (!first) return [];
   if (sorted.length === 1) return [sourceNeedRow(kind, first, now, person)];
 
-  const when = whenOlderThanAWeek(ageAt(first), now, person);
+  // The date of the oldest last sync, never of a step that began or a need that was first seen.
+  const oldestSync = oldestFirst(sorted.flatMap((row) => lastNeedSync(kind, row.source) ?? []), (at) => at)[0] ?? null;
+  const when = whenOlderThanAWeek(oldestSync, now, person);
   return [{
     detail: needGroupNames(sorted.map(({ name }) => name), 2),
     id: `group:${kind}`,
@@ -396,7 +399,7 @@ function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Dat
     needKind: kind,
     items: sorted.map((row) => sourceNeedRow(kind, row, now, person)),
     name: needGroupLine(kind, sources.length, groupKnownStopped(sources.map(({ source }) => source))),
-    syncNote: when ? homeOldestLine(when) : null,
+    syncNote: when ? homeOldestSyncLine(when) : null,
   }];
 }
 
@@ -466,14 +469,22 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   const connectedSources = preparedSources.filter(({ source }) => countsAsConnectedSource(source));
   // Only what began needing the person in the last week leads Home; older needs are counted in one quiet line.
   const nowMs = input.now.getTime();
-  const sourcesByAge = Map.groupBy(needingSources, (row) => isRecentNeed(needingSince(row.source, needKind(row)), nowMs));
+  // A source that needs a repair leads Home however long it has waited, as it does on Data sources.
+  // The group is Data sources' own, so a setup that never finished is not counted into it.
+  const isRepair = (row: PreparedSource) => needKind(row) === "install" && isActiveSourceListRow(toSourceInstanceView(row.source, { now: input.now }));
+  const sourcesByAge = Map.groupBy(needingSources, (row) => isRepair(row) || isRecentNeed(needingSince(row.source, needKind(row)), nowMs));
   const recentSources = sourcesByAge.get(true) ?? [];
   const olderSources = sourcesByAge.get(false) ?? [];
   const recentApprovals = input.approvals.filter((approval) => isRecentNeed(approvalNeedingSince(approval), nowMs));
   const olderApprovalCount = input.approvals.length - recentApprovals.length;
   const sourceGroups = Map.groupBy(recentSources, needKind);
-  const needsFor = (kind: HomeNeedKind) =>
-    sourceNeedGroup(kind, sourceGroups.get(kind) ?? [], input.now, person);
+  const needsFor = (kind: HomeNeedKind) => {
+    const rows = sourceGroups.get(kind) ?? [];
+    // A setup that never finished is not a source that needs a repair: it stands by itself, outside that count.
+    const alone = kind === "install" ? rows.filter((row) => !isRepair(row)) : [];
+    return [rows.filter((row) => !alone.includes(row)), ...alone.map((row) => [row])]
+      .flatMap((group) => sourceNeedGroup(kind, group, input.now, person));
+  };
   const approvals = oldestFirst(recentApprovals, (approval) => approval.created_at).map((approval) =>
     approvalRow(approval, input.now, input.hrefs, knownNames, person),
   );
@@ -502,29 +513,20 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     return age ? { ...row, status: { ...row.status, words: age.text } } : row;
   });
   const sourceReadComplete = input.sourcePage.kind === "ok" && !input.sourcePage.hasMore;
-  // Use the destination's active rows so unfinished setup cannot change its count or leave it without a group.
-  const canLinkInstallGroup = sourceReadComplete && input.sourcePage.sources.length <= CONNECTOR_SUMMARY_PAGE_SIZE &&
-    olderSources.some((row) => needKind(row) === "install");
-  const installGroupIds = new Set(canLinkInstallGroup
-    ? input.sourcePage.sources.filter(isConnectorNotInstalled).filter((source) => {
-        const row = toSourceInstanceView(source, { now: input.now });
-        return isActiveSourceListRow(row) && row.statusWords.needsYou && row.needKind === "install";
-      }).map((source) => source.connection_id)
-    : []);
-  const olderInstalls = olderSources.filter(({ id }) => installGroupIds.has(id)).length;
-  const showInstallGroup = olderInstalls > 0 && installGroupIds.size > 1;
-  const olderSourceCount = olderSources.length - (showInstallGroup ? olderInstalls : 0);
+  const olderSourceCount = olderSources.length;
   const apps = reads === null || reads.grantsFailed ? [] : appGroups
     .filter((app) => app.state === "reading").map((app) => {
       const access = appAccessLines(app);
       const endSoon = appAccessEndingSoon(app, input.clock, input.now.getTime(), input.language);
+      // The newest over every registration of the app, as its row on Apps and its own page say it.
+      const { lastRead, lastLooked } = newestRegistrationReads(app, appGroups);
       return {
         href: input.hrefs.grant(app.hrefId),
         id: app.hrefId,
         name: app.name,
         reads: reads?.projectedApps ? appReadsPhrase(app) : access.length === 1 ? access[0]! : appReadableSourceCount(appConnectionIds(app).size),
-        lastRead: reads?.projectedApps && app.lastRead ? formatAppLastRead(app.lastRead, input.now.getTime(), person) : relativeWhen(app.lastRead, input.now, person),
-        lastLooked: reads?.projectedApps && app.lastLooked ? formatAppLastRead(app.lastLooked, input.now.getTime(), person) : null,
+        lastRead: reads?.projectedApps && lastRead ? formatAppLastRead(lastRead, input.now.getTime(), person) : relativeWhen(lastRead, input.now, person),
+        lastLooked: reads?.projectedApps && lastLooked ? formatAppLastRead(lastLooked, input.now.getTime(), person) : null,
         ...(endSoon ? { endSoon } : {}),
       };
     });
@@ -599,6 +601,14 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   const { warning, summaryError } = homeSummaryFeedback(summaryRead);
 
   const showMoreSources = !sourceReadFailed && (input.sourcePage.hasMore || sortedDataSources.length > HOME_SOURCE_LIMIT);
+  // The same question Data sources asks, so the count and the group it links to agree.
+  const sourcesBehindCount = input.sourcePage.kind === "ok" && sourceReadComplete
+    ? groupSourcesForList(input.sourcePage.sources.map((source) => toSourceInstanceView(source, {
+        now: input.now,
+        updateReadyFor: input.updateReadyFor,
+        viewerCanUpdateConnectors: input.viewerCanUpdateConnectors,
+      })).filter(isActiveSourceListRow), "name").behind.length
+    : 0;
   const sourceTotalLink =
     sourceReadComplete && sortedDataSources.length > HOME_SOURCE_LIMIT
       ? `All ${countWords(connectedSources.length, { one: "data source", other: "data sources" }, language)}`
@@ -628,8 +638,9 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     needsApps: !sourceReadFailed && preparedSources.length === 0,
     noSources,
     now: input.now.getTime(),
+    sourcesBehindCount,
     sourcesSummary: sourceReadComplete
-      ? homeSourcesSummary(connectedSources.length, syncedTodayCount, language)
+      ? homeSourcesSummary(connectedSources.length, syncedTodayCount, language, sourcesBehindCount)
       : null,
     sourcesEmptyLine: dataSources.length === 0 && !sourceReadFailed
       ? (firstRun || noSources ? NO_DATA_SOURCES_YET : sourcesEmptyLine({ needingSources, total: dataSourceTotal, language }))
@@ -650,9 +661,8 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     // neither the headline nor the permission that would draw its link.
     serverChecksHeadline: input.viewerCanSeeServerChecks ? input.serverChecksHeadline ?? null : null,
     viewerCanSeeServerChecks: input.viewerCanSeeServerChecks === true,
-    olderNeeds: showInstallGroup || olderSourceCount + olderApprovalCount > 0
+    olderNeeds: olderSourceCount + olderApprovalCount > 0
       ? [
-          ...(showInstallGroup ? [{ href: `${input.hrefs.sources}${INSTALL_NEED_LINK}`, line: needGroupLine("install", installGroupIds.size, false) }] : []),
           ...(olderSourceCount > 0 ? [{ href: `${input.hrefs.sources}#older-source-needs`, line: homeWaitingLongLine(olderSourceCount, 0, language) }] : []),
           ...(olderApprovalCount > 0 ? [{ href: input.hrefs.grants, line: homeWaitingLongLine(0, olderApprovalCount, language) }] : []),
         ]

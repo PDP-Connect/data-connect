@@ -13,7 +13,9 @@ import type { RefConnectorSummary } from "../lib/ref-client.ts";
 import { formatIntervalWords } from "./schedule-cadence-words.ts";
 
 const deleteCalls: unknown[][] = [];
+const syncingCalls: unknown[][] = [];
 let upsertResult: { ok: true } | { message: string; ok: false } = { ok: true };
+let syncingResult: { ok: true } | { message: string; ok: false } = { ok: true };
 mock.module(new URL("./actions.ts", import.meta.url).href, {
   namedExports: {
     deleteScheduleAction: async (...args: unknown[]) => {
@@ -21,7 +23,8 @@ mock.module(new URL("./actions.ts", import.meta.url).href, {
       return { ok: true };
     },
     pauseScheduleAction: async () => ({ ok: true }),
-    resumeScheduleAction: async () => ({ ok: true }),
+    pauseSyncingAction: async (id: string) => { syncingCalls.push(["pause", id]); return syncingResult; },
+    resumeSyncingAction: async (id: string) => { syncingCalls.push(["resume", id]); return syncingResult; },
     upsertScheduleAction: async () => upsertResult,
   },
 });
@@ -40,10 +43,8 @@ const ROW_FILE = new URL("schedule-row.tsx", import.meta.url);
 const CONNECTION_TARGET = /summary\.connection_id \?\? summary\.connector_instance_id \?\? null/;
 const UPSERT_RECEIVES_CONNECTION =
   /upsertScheduleAction\(summary\.connector_id,[\s\S]*connectionId: summary\.connection_id \?\? summary\.connector_instance_id \?\? null/;
-const PAUSE_RECEIVES_CONNECTION =
-  /pauseScheduleAction\([\s\S]*?summary\.connector_id,[\s\S]*?summary\.connection_id \?\? summary\.connector_instance_id \?\? null[\s\S]*?\)/;
-const RESUME_RECEIVES_CONNECTION =
-  /resumeScheduleAction\([\s\S]*?summary\.connector_id,[\s\S]*?summary\.connection_id \?\? summary\.connector_instance_id \?\? null[\s\S]*?\)/;
+const PAUSE_RECEIVES_CONNECTION = /action\(summary\.connection_id \?\? summary\.connector_instance_id \?\? summary\.connector_id\)/;
+const PAUSE_AND_RESUME_ARE_THE_SOURCE_PAGES = /changeSyncing\(paused \? resumeSyncingAction : pauseSyncingAction, /;
 const DELETE_RECEIVES_CONNECTION =
   /deleteScheduleAction\([\s\S]*?summary\.connector_id,[\s\S]*?summary\.connection_id \?\? summary\.connector_instance_id \?\? null[\s\S]*?\)/;
 const ONLY_WHEN_YOU_ASK_RE = /Only when you ask/;
@@ -54,7 +55,7 @@ test("schedule-row mutates the concrete connection when one is present", async (
   assert.match(src, CONNECTION_TARGET);
   assert.match(src, UPSERT_RECEIVES_CONNECTION);
   assert.match(src, PAUSE_RECEIVES_CONNECTION);
-  assert.match(src, RESUME_RECEIVES_CONNECTION);
+  assert.match(src, PAUSE_AND_RESUME_ARE_THE_SOURCE_PAGES);
   assert.match(src, DELETE_RECEIVES_CONNECTION);
 });
 
@@ -130,7 +131,7 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
     await act(async () => button("Delete").click());
     await act(async () => button("Delete schedule").click());
     assert.deepEqual(deleteCalls, [["sample", "source-test-id"]]);
-    assert.match(container.textContent ?? "", /Automatic sync is off/);
+    assert.match(container.textContent ?? "", /Only when you choose Sync now/);
     assert.equal(container.querySelector('[role="alertdialog"]'), null);
 
     // Keep the old server summary to exercise the action acknowledgement, not a test refetch.
@@ -150,7 +151,7 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
     });
     assert.equal(cadence.getAttribute("aria-expanded"), "true", "the actual Select opened");
     const manual = [...dom.window.document.querySelectorAll<HTMLElement>('[role="option"]')]
-      .find((option) => option.textContent?.replace("✓", "").trim() === "Only when I press Sync now");
+      .find((option) => option.textContent?.replace("✓", "").trim() === "Only when you choose Sync now");
     assert.ok(manual, "the portalled menu offers a manual cadence");
     assert.equal(deleteCalls.length, 1, "opening the cadence menu does not change the schedule");
     await act(async () => {
@@ -160,10 +161,10 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
       manual.dispatchEvent(pointer("pointerup", 0));
       manual.dispatchEvent(pointer("click", 0));
     });
-    assert.equal(cadence.textContent?.trim(), "Only when I press Sync now",
+    assert.equal(cadence.textContent?.trim(), "Only when you choose Sync now",
       "the acknowledged stop remains selected with the old server summary");
     assert.deepEqual(deleteCalls, [["sample", "source-test-id"], ["sample", "source-test-id"]]);
-    assert.match(container.textContent ?? "", /Automatic sync is off/);
+    assert.match(container.textContent ?? "", /Only when you choose Sync now/);
     assert.equal(container.querySelector('[role="alertdialog"]'), null);
     assert.equal(container.querySelector('button[aria-label="Pause syncing Example source"]'), null);
 
@@ -207,7 +208,7 @@ test("schedule rows use the shared source status and identify the same data sour
   const src = await readFile(ROW_FILE, "utf8");
   // DIRECTION.md, One status, from one place: never write a page-local classifier.
   // Keep the shared classifier and the person's language/zone for any date its words name.
-  assert.match(src, /sourceStatusWords\(confirmedOff \? \{ \.\.\.summary, schedule: null \} : summary, \{ \.\.\.dates, now: new Date\(\) \}\)/);
+  assert.match(src, /sourceAnswer\(confirmedOff \? \{ \.\.\.summary, schedule: null \} : summary, \{ \.\.\.dates, now: new Date\(\) \}\)/);
   assert.match(src, /data-source-id=\{summary\.connection_id\} data-status-row=\{sourceStatus\.row\}/);
   assert.match(src, /<SourceStatusText status=\{sourceStatus\} \/>/);
 });
@@ -217,11 +218,52 @@ test("schedule editor and action errors remain visible when row details are clos
   // PAGE-RULES.md #1: moving technical facts into Details must keep controls usable.
   const editorIndex = src.indexOf("{editState === \"editing\" && (");
   const detailsIndex = src.indexOf("<details className=\"rr-g-text-small text-muted-foreground\">");
-  const toastIndex = src.indexOf("{toast && (");
   assert.ok(editorIndex >= 0 && editorIndex < detailsIndex);
-  assert.ok(toastIndex >= 0 && toastIndex < detailsIndex);
   assert.match(src, /Next sync <IcTimestamp mode="relative" value=\{schedule\.next_due_at\} \/>/);
+
+  const { container, root, close } = openDom();
+  const { ScheduleRow } = await import("./schedule-row.tsx");
+  syncingResult = { message: "server unavailable", ok: false };
+  try {
+    await act(async () => root.render(createElement(ScheduleRow, {
+      runsHref: "/sync-history", summary: makeSummary({ source_kind: "account" as never, schedule: makeSchedule() }),
+    })));
+    assert.equal(container.querySelector("details")?.open, false);
+    const pause = [...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Pause");
+    assert.ok(pause);
+    await act(async () => pause.click());
+    const error = container.querySelector('[role="status"]');
+    assert.equal(error?.textContent, "server unavailable");
+    assert.equal(error?.closest("details"), null);
+  } finally {
+    syncingResult = { ok: true };
+    await close();
+  }
 });
+
+/** A browser for one drawn row; `close` unmounts it and puts the globals back. */
+function openDom() {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/schedules", pretendToBeVisual: true });
+  const descriptors = new Map<string, PropertyDescriptor | undefined>();
+  for (const name of ["document", "window", "self", "IS_REACT_ACT_ENVIRONMENT", "Node", "Element", "HTMLElement",
+    "Event", "MouseEvent", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) {
+    descriptors.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    const value = name === "IS_REACT_ACT_ENVIRONMENT" ? true : name === "self" ? dom.window : Reflect.get(dom.window, name);
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true,
+      value: typeof value === "function" && /^[a-z]/u.test(name) ? value.bind(dom.window) : value });
+  }
+  const container = dom.window.document.getElementById("root");
+  assert.ok(container);
+  const root = createRoot(container);
+  const close = async () => {
+    await act(async () => root.unmount());
+    for (const [name, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  };
+  return { container, root, close };
+}
 
 test("schedule row empty and populated states use plain visible words", async () => {
   const { ScheduleRow } = await import("./schedule-row.tsx");
@@ -345,28 +387,124 @@ test("hourly schedules say about every hour", () => {
   assert.equal(formatIntervalWords(3600), "About every hour");
 });
 
-test("the paused state and resume instruction are separate sentences", async () => {
-  const { buildSchedulePractice } = await import("./schedule-presentation.ts");
+const plainRow = async (summary: RefConnectorSummary) => {
   const { ScheduleRow } = await import("./schedule-row.tsx");
-  const summary = { ...buildSchedulePractice("mixed")![3]!, status: "paused" as const };
-  const html = renderToStaticMarkup(createElement(ScheduleRow, { summary, runsHref: "/sync-history", presentation: "plain", practice: true }));
-  assert.match(new JSDOM(html).window.document.body.textContent ?? "", /Paused\. Choose a sync frequency/);
+  return new JSDOM(renderToStaticMarkup(createElement(ScheduleRow, { summary, runsHref: "/sync-history", presentation: "plain" }))).window.document;
+};
+
+test("a paused source says so, can be resumed, and shows the frequency it goes back to in a menu that waits", async () => {
+  for (const schedule of [makeSchedule(), null]) {
+    const document = await plainRow(makeSummary({ status: "paused", source_kind: "account", schedule }));
+    assert.match(document.body.textContent ?? "", /Paused\. It won’t sync until you resume it\. /);
+    assert.doesNotMatch(document.body.textContent ?? "", /on its own page|Automatic sync is off/);
+    assert.ok(document.querySelector('button[aria-label="Resume syncing Example source"]'));
+    const menu = document.querySelector('button[aria-label="How often Example source syncs"]');
+    assert.equal(menu?.hasAttribute("disabled") || menu?.hasAttribute("data-disabled"), true);
+    assert.match(menu?.textContent ?? "", schedule ? /About every 6 hours/ : /Only when you choose Sync now/);
+  }
+});
+
+test("a schedule that is off on a connected source is that choice, not a pause", async () => {
+  const document = await plainRow(makeSummary({
+    source_kind: "account",
+    schedule: { ...makeSchedule(), enabled: false, effective_mode: "paused" },
+    owner_state: { resolver: "owner_paused" } as RefConnectorSummary["owner_state"],
+  }));
+  assert.match(document.querySelector('button[aria-label="How often Example source syncs"]')?.textContent ?? "", /Only when you choose Sync now/);
+  assert.ok(document.querySelector('button[aria-label="Pause syncing Example source"]'));
+  assert.doesNotMatch(document.body.textContent ?? "", /Paused|Resume|Automatic sync is off/);
+});
+
+test("a draft and a device source offer no Pause", async () => {
+  for (const summary of [makeSummary({ status: "draft" as never, schedule: makeSchedule() }), makeSummary({ source_kind: "local_device" })]) {
+    assert.equal((await plainRow(summary)).querySelector('button[aria-label$="syncing Example source"]'), null);
+  }
 });
 
 test("a scheduled row that is turned off or waiting for a sign-in says so instead of its cadence", async () => {
   const { buildSchedulePractice } = await import("./schedule-presentation.ts");
-  const { AUTOMATIC_SYNC_OFF } = await import("../lib/source-status-words.ts");
   const { ScheduleRow } = await import("./schedule-row.tsx");
   const base = buildSchedulePractice("mixed")!.find((row) => row.schedule?.enabled && !row.schedule.ineligibility_reason)!;
   assert.ok(base, "practice data has an enabled, eligible schedule");
   const text = (summary: RefConnectorSummary) =>
     new JSDOM(renderToStaticMarkup(createElement(ScheduleRow, { summary, runsHref: "/sync-history", presentation: "plain", practice: true }))).window.document.body.textContent ?? "";
-  const off = { ...base, owner_state: { ...base.owner_state, resolver: "owner_paused" } } as RefConnectorSummary;
-  assert.match(text(off), new RegExp(AUTOMATIC_SYNC_OFF));
+  const paused = { ...base, status: "paused" } as RefConnectorSummary;
+  assert.match(text(paused), /Paused\. It won’t sync/);
   const signIn = {
     ...base,
     owner_state: { evidence_as_of: "2026-11-24T10:00:00Z", owner_of_state: "owner", posture: "observed", resolver: "needs_owner" },
     rendered_verdict: { annotations: [], channel: "calm", detail: {}, forward_statement: "Sign in again.", pill: { label: "Can’t collect", tone: "amber" }, progress: { gaps_drained_last_run: null, headline: "Sign in again.", last_refreshed_at: null, mode: "scheduled", records_committed_last_run: null, retained_records: null }, required_actions: [{ affects: [], audience: "owner", cta: "Sign in again", kind: "reauth", satisfied_when: { kind: "credential_present_and_unrejected" }, surface: { kind: "browser_session" }, terminal: false, urgency: "now" }], streams: [], trace: {} },
   } as unknown as RefConnectorSummary;
   assert.match(text(signIn), /Needs you to sign in again/);
+});
+
+test("a paused archive resumes by its sign-in, a paused account by a button, and a failure says which change failed", async () => {
+  const { container, root, close } = openDom();
+  const { ScheduleRow } = await import("./schedule-row.tsx");
+  const draw = (key: string, overrides: Partial<RefConnectorSummary>) => act(async () => root.render(createElement(ScheduleRow, {
+    key, presentation: "plain", runsHref: "/sync-history", summary: makeSummary({ source_kind: "account" as never, schedule: makeSchedule(), ...overrides }),
+  })));
+  const control = (label: string) => container.querySelector<HTMLElement>(`[aria-label="${label} syncing Example source"]`);
+  const said = () => container.querySelector('[role="status"]')?.textContent ?? "";
+  syncingCalls.length = 0;
+  try {
+    await draw("archive", { status: "paused" as never, source_binding_kind: "historical_archive" as never });
+    const link = control("Resume");
+    assert.equal(link?.tagName, "A");
+    assert.equal(link?.getAttribute("href"), "/data-sources/source-test-id");
+    assert.equal(syncingCalls.length, 0);
+
+    syncingResult = { message: "server unavailable", ok: false };
+    await draw("paused", { status: "paused" as never });
+    assert.equal(control("Resume")?.tagName, "BUTTON");
+    await act(async () => control("Resume")?.click());
+    assert.match(said(), /Example source could not be resumed\. Try again\./);
+
+    await draw("active", {});
+    await act(async () => control("Pause")?.click());
+    assert.match(said(), /Example source could not be paused\. Try again\./);
+    // The same row, refreshed: it was paused somewhere else, so the Pause got what it asked for.
+    await draw("active", { status: "paused" as never });
+    assert.equal(said(), "");
+    assert.deepEqual(syncingCalls, [["resume", "source-test-id"], ["pause", "source-test-id"]]);
+  } finally {
+    syncingResult = { ok: true };
+    await close();
+  }
+});
+
+test("a row says when its source last synced; a paused row and a never-synced one keep their own words", async () => {
+  const synced = { last_successful_run: { last_at: new Date(Date.now() - 3 * 86_400_000).toISOString() } as never, source_kind: "account" as never };
+  assert.match((await plainRow(makeSummary({ ...synced, schedule: makeSchedule() }))).body.textContent ?? "", /Last synced 3 days ago/);
+  assert.doesNotMatch((await plainRow(makeSummary({ ...synced, status: "paused", schedule: makeSchedule() }))).body.textContent ?? "", /Last synced/);
+  assert.doesNotMatch((await plainRow(makeSummary({ source_kind: "account", schedule: makeSchedule() }))).body.textContent ?? "", /Last synced/);
+});
+
+test("a source that cannot sync gives its reason above its last sync, and a device row keeps its own date", async () => {
+  const at = new Date(Date.now() - 3 * 86_400_000).toISOString();
+  const last_successful_run = { last_at: at } as never;
+  const broken = (await plainRow(makeSummary({
+    connector_implementation: { state: "not_published" } as never, last_successful_run, schedule: makeSchedule(), source_kind: "account" as never,
+  }))).body;
+  assert.match(broken.textContent ?? "", /can’t sync in this version of DataConnect yet\..*Last synced 3 days ago/);
+  assert.equal(broken.querySelector(".rr-g-need-note")?.textContent, "Last synced 3 days ago");
+  const device = (await plainRow(makeSummary({
+    local_device_progress: { last_heartbeat_at: at, last_heartbeat_status: "healthy", last_ingest_at: at, records_pending: 0, source_count: 1 } as never,
+    schedule: null, source_kind: "local_device" as never,
+  }))).body.textContent ?? "";
+  assert.match(device, /Syncs when .* sends records · Last synced 3 days ago/);
+});
+
+test("a reason that already names the last sync leaves the date to the row's own line", async () => {
+  const { withoutLastSync } = await import("../sources/source-row-status.tsx");
+  assert.equal(withoutLastSync("Not copied: photos. Last synced 3 days ago"), "Not copied: photos.");
+  assert.equal(withoutLastSync("Example has not synced since Dec 9, 3:04 p.m. The last 3 checks did not finish."), "The last 3 checks did not finish.");
+  assert.equal(withoutLastSync("Example has not synced yet. The last 3 checks did not finish."), "Example has not synced yet. The last 3 checks did not finish.");
+  const at = new Date(Date.now() - 3 * 86_400_000).toISOString();
+  const text = (await plainRow(makeSummary({
+    last_run: { failure_reason: "unclassified_failure", run_id: "r", status: "failed" } as never, last_successful_run: { last_at: at } as never,
+    schedule: { ...makeSchedule(), next_due_at: new Date(Date.now() + 3_600_000).toISOString() }, scheduled_failure_streak: 3, source_kind: "account" as never,
+  } as never))).body.textContent ?? "";
+  assert.match(text, /The last 3 checks did not finish\./);
+  assert.equal(text.match(/synced/giu)?.length, 1, text);
 });
