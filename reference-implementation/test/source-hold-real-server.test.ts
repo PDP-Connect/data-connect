@@ -8,7 +8,6 @@ import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -18,6 +17,7 @@ import { registerEphemeralOrigin, unregisterEphemeralOrigin } from "../scripts/h
 import { createFileLocalConnectorSourceStore } from "../server/connector-install/local-source.ts";
 import { testProcessMark } from "../server/real-home-guard.ts";
 import { connectionOf, DAY, manifestOf, MIN } from "./helpers/installed-sources.ts";
+import { loopbackPort } from "./helpers/loopback-port.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import Database from "./helpers/sqlite-driver.ts";
@@ -51,15 +51,6 @@ async function until(what: string, server: ChildProcess, output: () => string, d
     assert.ok(Date.now() < deadline, `${what} was not seen; the server is ${server.exitCode ?? server.signalCode ?? "up"}\n${output().slice(-3000)}`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-}
-
-async function freePort(): Promise<number> {
-  const probe = createServer().listen(0, "127.0.0.1");
-  await once(probe, "listening");
-  const { port } = probe.address() as { port: number };
-  probe.close();
-  await once(probe, "close");
-  return port;
 }
 
 async function signIn(url: string): Promise<string> {
@@ -111,7 +102,7 @@ async function sourceThatTakesTheServerDown(t: TestContext, dir: string, store: 
   });
 
   async function start() {
-    const [asPort, rsPort] = [await freePort(), await freePort()];
+    const [asPort, rsPort] = [await loopbackPort(), await loopbackPort()];
     const url = `http://127.0.0.1:${asPort}`;
     registerEphemeralOrigin(url);
     t.after(() => unregisterEphemeralOrigin(url));

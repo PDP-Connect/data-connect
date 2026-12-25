@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { createConnection, createServer } from "node:net";
+import { createConnection } from "node:net";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -23,6 +23,7 @@ import {
   runPostgresSemanticHnswMaintenance,
   withPostgresTransaction,
 } from "../server/postgres-storage.ts";
+import { loopbackPort } from "./helpers/loopback-port.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -153,26 +154,6 @@ function startHnswChild(url: string, mode: "normal" | "reject" | "late", asPort:
   };
 }
 
-async function unusedPorts(count: number): Promise<number[]> {
-  const listeners = Array.from({ length: count }, () => createServer());
-  try {
-    await Promise.all(listeners.map((listener) => new Promise<void>((resolve, reject) => {
-      listener.once("error", reject);
-      listener.listen(0, "127.0.0.1", resolve);
-    })));
-    return listeners.map((listener) => {
-      const address = listener.address();
-      assert.ok(address && typeof address !== "string");
-      return address.port;
-    });
-  } finally {
-    await Promise.all(listeners.map((listener) => new Promise<void>((resolve, reject) => {
-      if (!listener.listening) return resolve();
-      listener.close((error) => (error ? reject(error) : resolve()));
-    })));
-  }
-}
-
 async function portIsListening(port: number): Promise<boolean> {
   return await new Promise((resolve) => {
     const probe = createConnection({ host: "127.0.0.1", port });
@@ -244,7 +225,7 @@ if (POSTGRES_URL) {
   test("Postgres listeners stay ready during HNSW maintenance and startup cleanup is bounded", async () => {
     const childrenExited = { late: true, normal: true, reject: true };
     await withTempDatabase(async (url) => {
-      const [asPort, rsPort] = await unusedPorts(2);
+      const [asPort, rsPort] = [await loopbackPort(), await loopbackPort()];
       const normalChild = startHnswChild(url, "normal", asPort as number, rsPort as number);
       childrenExited.normal = false;
       let forceKill = false;
@@ -271,7 +252,7 @@ if (POSTGRES_URL) {
         }
       }
 
-      const [rejectAsPort] = await unusedPorts(1);
+      const rejectAsPort = await loopbackPort();
       const rejectChild = startHnswChild(url, "reject", rejectAsPort as number, 0);
       childrenExited.reject = false;
       try {
@@ -289,7 +270,7 @@ if (POSTGRES_URL) {
         assert.equal(await portIsListening(rejectAsPort as number), false, "the rejected startup's AS listener is gone");
       }
 
-      const [lateAsPort, lateRsPort] = await unusedPorts(2);
+      const [lateAsPort, lateRsPort] = [await loopbackPort(), await loopbackPort()];
       assert.ok(lateAsPort !== undefined, "a free AS port was allocated");
       assert.ok(lateRsPort !== undefined, "a free RS port was allocated");
       const lateChild = startHnswChild(url, "late", lateAsPort, lateRsPort);

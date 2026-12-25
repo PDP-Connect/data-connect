@@ -12,9 +12,7 @@
 
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -26,6 +24,7 @@ import { createOwnerPasswordVerifierStore } from "../server/stores/owner-passwor
 import { enableOidc, readOidcConfig, recordOidcTest, saveOidcDraft } from "../server/stores/people-oidc-store.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { loopbackPort } from "./helpers/loopback-port.ts";
 import { OWNER_PASSWORD, signInAs } from "./helpers/people/world.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -33,15 +32,6 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 const OWNER_SUBJECT = "turn-off-admin";
 const MEMBER_PASSWORD = "turn-off-member-password";
 const ISSUER = "https://id.example.test";
-
-async function loopbackPort() {
-	const probe = createServer().listen(0, "127.0.0.1");
-	await once(probe, "listening");
-	const address = probe.address();
-	assert.ok(address && typeof address === "object");
-	await new Promise<void>((resolve, reject) => probe.close((error) => (error ? reject(error) : resolve())));
-	return address.port;
-}
 
 function sessionHash(sessionCookie: string): string {
 	return createHash("sha256").update(sessionCookie.slice(sessionCookie.indexOf("=") + 1)).digest("base64url");
