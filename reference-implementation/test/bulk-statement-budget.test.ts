@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { ConnectorInstanceAdmissionError, ConnectorInstanceStalledError } from "../server/connector-instance-write-coordinator.ts";
 import {
   type BulkChunkBudget,
   PostgresStatementTimeoutError,
@@ -38,6 +39,30 @@ test("a single cancelled item ends the run unless the caller retries it", async 
     PostgresStatementTimeoutError
   );
   assert.deepEqual(failures, [1, 2, 3]);
+});
+
+test("a passing refusal that is not about the size is tried again at the same size; a lasting one is not", async () => {
+  const run = async (error: Error) => {
+    const sizes: number[] = [];
+    await runWithinStatementBudget(
+      { chunkSize: 100 },
+      100,
+      async (size) => {
+        sizes.push(size);
+        if (sizes.length === 1) throw error;
+      },
+      async () => true
+    );
+    return sizes;
+  };
+  const coded = (code: string) => Object.assign(new Error(code), { code });
+  for (const error of [new ConnectorInstanceAdmissionError(), coded("55P03"), coded("40P01")]) {
+    assert.deepEqual(await run(error), [100, 100]);
+  }
+  assert.deepEqual(await run(coded("57014")), [100, 50]);
+  for (const error of [new ConnectorInstanceStalledError(), coded("23505"), new Error("superseded")]) {
+    await assert.rejects(run(error), error);
+  }
 });
 
 test("a reduced size grows back to its maximum when the database is fast again", async () => {

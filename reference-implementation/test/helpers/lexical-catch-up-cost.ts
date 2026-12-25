@@ -15,7 +15,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../../server/auth.ts";
 import { deleteAllRecords, ingestRecord } from "../../server/records.ts";
-import { __setLexicalBackfillPhaseHookForTest, lexicalIndexBackfillForManifest } from "../../server/search.ts";
+import {
+  __setConnectorInstanceWritePhaseHookForTest,
+  ConnectorInstanceAdmissionError,
+} from "../../server/connector-instance-write-coordinator.ts";
+import { __setLexicalBackfillPhaseHookForTest, __setLexicalPageRetryWaitForTest, lexicalIndexBackfillForManifest } from "../../server/search.ts";
 import { reconcileSearchIndexDirtyScope } from "../../server/search-index-reconcile.ts";
 import { listDirtySearchIndexScopes, markStartupSearchIndexFailure } from "../../server/stores/search-index-dirty-store.ts";
 import { currentStorageGeneration } from "../../server/storage-generation.ts";
@@ -191,6 +195,33 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
       assert.deepEqual(await indexedText("k12"), ["subject 12"]);
       await ingest(15, 16);
       assert.equal((await dirtyScope()).needsFullCheck, false);
+    });
+  });
+
+  test("a full pass goes on when each write after its first page is refused the writer slot once", { concurrency: false, timeout: 120_000 }, async () => {
+    await withStorage(async () => {
+      await ingest(0, PAGE + 10);
+      await lexicalPass();
+      // A full pass with two pages, rows for the sweep to remove, and the publication.
+      await removeRecordsWithoutTombstone(5);
+      await setSavedPosition(null);
+      let asked = 0;
+      __setLexicalPageRetryWaitForTest(1);
+      __setConnectorInstanceWritePhaseHookForTest((stage) => {
+        if (stage === "before_key_acquire") {
+          asked += 1;
+          if (asked % 2 === 0) throw new ConnectorInstanceAdmissionError();
+        }
+      });
+      try {
+        await lexicalPass();
+      } finally {
+        __setConnectorInstanceWritePhaseHookForTest(null);
+        __setLexicalPageRetryWaitForTest(null);
+      }
+      assert.equal(asked, 7, "the first page, then second page, sweep and publication: each refused once, then done");
+      assert.deepEqual(await indexDump(), expectedIndexDump(Array.from({ length: PAGE + 5 }, (_, index) => index + 5)));
+      assert.equal(await savedPosition(), PAGE + 10);
     });
   });
 

@@ -398,16 +398,16 @@ export function __setLexicalBackfillPhaseHookForTest(hook: LexicalBackfillPhaseH
   lexicalBackfillPhaseHook = typeof hook === "function" ? hook : null;
 }
 
-/** The first wait before a single record is tried again; it doubles up to the longest one. */
-const SINGLE_RECORD_RETRY_WAIT_MS = 1000;
-const SINGLE_RECORD_RETRY_LONGEST_WAIT_MS = 30_000;
+/** The first wait before a refused page is tried again at the same size; it doubles up to the longest one. */
+const PAGE_RETRY_WAIT_MS = 1000;
+const PAGE_RETRY_LONGEST_WAIT_MS = 30_000;
 /** With the waits above: three minutes of pauses, and up to one statement limit per try, before the pass gives up. */
-const SINGLE_RECORD_RETRIES = 10;
-let singleRecordRetryWaitMs = SINGLE_RECORD_RETRY_WAIT_MS;
+const PAGE_RETRIES = 10;
+let pageRetryWaitMs = PAGE_RETRY_WAIT_MS;
 
 /** Test only: another first wait; null restores the real one. */
-export function __setLexicalSingleRecordRetryWaitForTest(waitMs: number | null): void {
-  singleRecordRetryWaitMs = waitMs ?? SINGLE_RECORD_RETRY_WAIT_MS;
+export function __setLexicalPageRetryWaitForTest(waitMs: number | null): void {
+  pageRetryWaitMs = waitMs ?? PAGE_RETRY_WAIT_MS;
 }
 
 async function maybeLexicalBackfillPhaseForTest(point: string, context: JsonObject): Promise<void> {
@@ -1227,16 +1227,18 @@ async function pruneStaleSqliteLexicalRows(
     const live = new Set(liveRows.map((row) => row.record_key));
     const stale = page.filter((row) => !(live.has(row.record_key) && declared.has(row.field)));
     if (stale.length > 0) {
-      await pruneStaleSqliteLexicalPage({
-        connectorId,
-        connectorInstanceId,
-        declaredFields: declared,
-        generation,
-        mStream,
-        resetEpoch,
-        rows: stale,
-        stream,
-      });
+      await writeWithRetries(pages, () =>
+        pruneStaleSqliteLexicalPage({
+          connectorId,
+          connectorInstanceId,
+          declaredFields: declared,
+          generation,
+          mStream,
+          resetEpoch,
+          rows: stale,
+          stream,
+        })
+      );
     }
     afterRowId = page.at(-1)?.rowid ?? afterRowId;
   }
@@ -1566,9 +1568,18 @@ async function indexLexicalChangesForStream({
   }
   const budget: BulkChunkBudget = { chunkSize: PAGE, maxChunkSize: PAGE };
   for (;;) {
-    const { done } = usePostgres
-      ? await runWithinStatementBudget(budget, PAGE, rebuildPage, (failures) => retrySingleRecord(pages, failures))
-      : await rebuildPage(PAGE, () => undefined);
+    // SQLite has no statement limit, so its pages keep their size.
+    const { done } = await runWithinStatementBudget(
+      usePostgres ? budget : { chunkSize: PAGE },
+      PAGE,
+      rebuildPage,
+      async (failures, refusal) => {
+        // Behind a busy source, wait only with work to lose. A first page has none and a catch-up saved its
+        // position: they end here, so that one busy source does not hold up the repair of the others.
+        const losesWork = fullPassFingerprint !== null && scanned > 0;
+        return (refusal === "too_slow" || losesWork) && (await waitToRetryPage(pages, failures));
+      }
+    );
     if (done) {
       return { indexedRows: indexed, throughVersion: after.version };
     }
@@ -1576,15 +1587,22 @@ async function indexLexicalChangesForStream({
 }
 
 /**
- * One record alone was cancelled, so a smaller page is no answer: the disk is busy. Wait, holding nothing, and
- * say to try again; after `SINGLE_RECORD_RETRIES` say to give up, and the pass fails as before.
+ * A page was refused and a smaller one is no answer: the disk is busy with a single record, or another writer is
+ * at work (`passingRefusal`). Wait, holding nothing, take the next turn and say to try again; after `PAGE_RETRIES`
+ * say to give up, and the pass fails as before.
  */
-async function retrySingleRecord(pages: PageTurns, failures: number): Promise<boolean> {
-  if (failures > SINGLE_RECORD_RETRIES) {
+async function waitToRetryPage(pages: PageTurns, failures: number): Promise<boolean> {
+  if (failures > PAGE_RETRIES) {
     return false;
   }
-  await pages.pause(Math.min(singleRecordRetryWaitMs * 2 ** (failures - 1), SINGLE_RECORD_RETRY_LONGEST_WAIT_MS));
+  await pages.pause(Math.min(pageRetryWaitMs * 2 ** (failures - 1), PAGE_RETRY_LONGEST_WAIT_MS));
+  await pages.next();
   return true;
+}
+
+/** Do one write of a pass that has no size of its own, with the same second tries as a page. */
+async function writeWithRetries(pages: PageTurns, write: () => Promise<void>): Promise<void> {
+  await runWithinStatementBudget({ chunkSize: 1 }, 1, write, (failures) => waitToRetryPage(pages, failures));
 }
 
 /**
@@ -1669,7 +1687,7 @@ async function sweepLexicalOrphans({
   let done = false;
   while (!done) {
     ({ done } = await runWithinStatementBudget(budget, CONTENT_CHECK_PAGE, sweepPiece, (failures) =>
-      retrySingleRecord(pages, failures)
+      waitToRetryPage(pages, failures)
     ));
   }
 }
@@ -2082,7 +2100,8 @@ async function backfillLexicalStream({
       resetEpoch,
       stream,
     });
-    const publish = () =>
+    // One small write, but without it the whole pass is lost.
+    await writeWithRetries(pages, () =>
       publishLexicalPass({
         connectorId,
         connectorInstanceId,
@@ -2092,9 +2111,8 @@ async function backfillLexicalStream({
         resetEpoch,
         stream,
         throughVersion,
-      });
-    // One small statement, but without it the whole pass is lost: it gets the same second tries.
-    await runWithinStatementBudget({ chunkSize: 1 }, 1, publish, (failures) => retrySingleRecord(pages, failures));
+      })
+    );
   }
   log(
     `[PDPP] Lexical index ${fullPass ? "rebuild" : "catch-up"} completed for ${connectorId} stream='${stream}' ` +

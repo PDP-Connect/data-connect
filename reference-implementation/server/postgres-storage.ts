@@ -1862,22 +1862,43 @@ export interface BulkChunkBudget {
 const FAST_CHUNKS_BEFORE_GROWTH = 8;
 
 /**
+ * The refusals of a bulk piece that pass by themselves, all in one place. In each the piece's transaction rolled
+ * back or never began, so the same piece can be tried again. `too_slow` asks for a smaller piece; `busy` says
+ * nothing about the size. Anything else is a lasting stop, also `ConnectorInstanceStalledError`: its holder is
+ * stuck, and waiting for it does not end.
+ */
+export function passingRefusal(error: unknown): "busy" | "too_slow" | null {
+  // The statement limit: translated by the bulk helpers, or raw from a read outside them.
+  if (error instanceof PostgresStatementTimeoutError || asPostgresStatementTimeoutError(error)) {
+    return "too_slow";
+  }
+  // No writer slot in this process (`withConnectorInstanceWrite`), or the connection's advisory lock is held by another.
+  if (error instanceof ConnectorInstanceAdmissionError) {
+    return "busy";
+  }
+  // Another lock of the transaction, such as the manifest publication's: its limit passed, or PostgreSQL ended a deadlock.
+  const code = (error as { code?: string } | null)?.code;
+  return code === POSTGRES_LOCK_NOT_AVAILABLE_SQLSTATE || code === POSTGRES_BOOTSTRAP_DEADLOCK_SQLSTATE ? "busy" : null;
+}
+
+/**
  * Do one chunk of at most `limit` items, at the size the budget has learned so
  * far, so that each bulk statement stays well under
  * `postgresBulkStatementTimeoutMs()`. A chunk slower than a quarter of the
  * timeout halves the next one. A chunk that the timeout cancels is tried again
- * at half its size. For a single item that still times out `retrySingle` says,
- * after a wait of its own, whether to try again; without it the error is
- * rethrown. `run` must commit on its own and be idempotent. It calls
- * `restartClock` when a wait that says nothing about the database is over.
+ * at half its size. For a single item that still times out, and for a `busy`
+ * refusal (see `passingRefusal`) at any size, `waitToRetry` says, after a wait
+ * of its own, whether to try again; without it the error is rethrown. `run`
+ * must commit on its own and be idempotent. It calls `restartClock` when a wait
+ * that says nothing about the database is over.
  */
 export async function runWithinStatementBudget<R>(
   budget: BulkChunkBudget,
   limit: number,
   run: (size: number, restartClock: () => void) => Promise<R>,
-  retrySingle: (failures: number) => Promise<boolean> = async () => false
+  waitToRetry: (failures: number, refusal: "busy" | "too_slow") => Promise<boolean> = async () => false
 ): Promise<R> {
-  let singleFailures = 0;
+  let failures = 0;
   for (;;) {
     const size = Math.max(1, Math.min(limit, budget.chunkSize));
     let startedAt = Date.now();
@@ -1887,16 +1908,16 @@ export async function runWithinStatementBudget<R>(
         startedAt = Date.now();
       });
     } catch (error) {
-      if (!(error instanceof PostgresStatementTimeoutError || asPostgresStatementTimeoutError(error))) {
-        throw error;
+      const refusal = passingRefusal(error);
+      if (refusal === "too_slow") {
+        budget.fastChunks = 0;
+        if (size > 1) {
+          budget.chunkSize = Math.floor(size / 2);
+          continue;
+        }
       }
-      budget.fastChunks = 0;
-      if (size > 1) {
-        budget.chunkSize = Math.floor(size / 2);
-        continue;
-      }
-      singleFailures += 1;
-      if (!(await retrySingle(singleFailures))) {
+      failures += 1;
+      if (refusal === null || !(await waitToRetry(failures, refusal))) {
         throw error;
       }
       continue;

@@ -1,18 +1,22 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The word search build goes on when PostgreSQL's statement limit cancels one statement of it: the same place is
-// tried again with a smaller page, and a single record after a pause. Only one pass runs in each test, so a pass
+// The word search build goes on when PostgreSQL's statement limit cancels one statement of it (the same place is
+// tried again with a smaller page, and a single record after a pause), and when a lock is held past its limit. Only one pass runs in each test, so a pass
 // that finishes never started again from the first record.
 
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
+import {
+  __setConnectorInstanceWritePhaseHookForTest,
+  connectorInstanceAdvisoryLockKey,
+} from "../server/connector-instance-write-coordinator.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { deleteAllRecords } from "../server/records.ts";
-import { __setLexicalBackfillPhaseHookForTest, __setLexicalSingleRecordRetryWaitForTest } from "../server/search.ts";
+import { __setLexicalBackfillPhaseHookForTest, __setLexicalPageRetryWaitForTest } from "../server/search.ts";
 import { configureSemanticBackend } from "../server/search-semantic.ts";
 import { CONNECTOR_ID, expectedIndexDump, INSTANCE_ID, lexicalPass, manifest } from "./helpers/lexical-catch-up-cost.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
@@ -66,11 +70,16 @@ async function ingest(from: number, to: number): Promise<void> {
 }
 
 /**
- * Make PostgreSQL cancel index statements as its statement limit does: the statement fails with
+ * Make PostgreSQL cancel statements on `table` as its statement limit does: the statement fails with
  * the same code and its transaction rolls back. `when` is SQL over `changed`, the rows the
  * statement inserted or deleted. `times` ends the cancelling (a sequence survives the rollback).
  */
-async function cancelIndexStatements(event: "DELETE" | "INSERT", when: string, times = 1_000_000): Promise<void> {
+async function cancelStatements(
+  event: "DELETE" | "INSERT",
+  when: string,
+  times = 1_000_000,
+  table = "lexical_search_index"
+): Promise<void> {
   await postgresQuery("CREATE SEQUENCE word_cancels");
   await postgresQuery(`CREATE FUNCTION word_cancel() RETURNS trigger AS $$
     BEGIN
@@ -81,7 +90,7 @@ async function cancelIndexStatements(event: "DELETE" | "INSERT", when: string, t
       END IF;
       RETURN NULL;
     END; $$ LANGUAGE plpgsql`);
-  await postgresQuery(`CREATE TRIGGER word_cancel AFTER ${event} ON lexical_search_index
+  await postgresQuery(`CREATE TRIGGER word_cancel AFTER ${event} ON ${table}
     REFERENCING ${event === "INSERT" ? "NEW" : "OLD"} TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION word_cancel()`);
 }
 
@@ -128,18 +137,18 @@ async function maxRecordVersion(): Promise<number> {
 if (POSTGRES_URL) {
   const options = { concurrency: false, timeout: 120_000 };
   const withQuickRetries = async (body: () => Promise<void>) => {
-    __setLexicalSingleRecordRetryWaitForTest(1);
+    __setLexicalPageRetryWaitForTest(1);
     try {
       await withStorage(body);
     } finally {
-      __setLexicalSingleRecordRetryWaitForTest(null);
+      __setLexicalPageRetryWaitForTest(null);
     }
   };
 
   test("a full pass goes on after the statement limit cancelled one page", options, async () => {
     await withQuickRetries(async () => {
       await ingest(0, 1100);
-      await cancelIndexStatements("INSERT", holds("k700"), 1);
+      await cancelStatements("INSERT", holds("k700"), 1);
       await lexicalPass();
       assert.ok((await cancelsSeen()) >= 1);
       assert.deepEqual(await indexDump(), expectedIndexDump(range(0, 1100)));
@@ -150,7 +159,7 @@ if (POSTGRES_URL) {
   test("a full pass finishes when large pages are always cancelled", options, async () => {
     await withQuickRetries(async () => {
       await ingest(0, 1100);
-      await cancelIndexStatements("INSERT", "COUNT(*) > 100");
+      await cancelStatements("INSERT", "COUNT(*) > 100");
       await lexicalPass();
       assert.ok((await cancelsSeen()) >= 1);
       assert.deepEqual(await indexDump(), expectedIndexDump(range(0, 1100)));
@@ -162,7 +171,7 @@ if (POSTGRES_URL) {
     await withQuickRetries(async () => {
       await ingest(0, 20);
       // Enough to reach a page of one record (nine sizes from 500) and to cancel that one three times.
-      await cancelIndexStatements("INSERT", holds("k0"), 11);
+      await cancelStatements("INSERT", holds("k0"), 11);
       await lexicalPass();
       assert.ok((await cancelsSeen()) >= 11);
       assert.deepEqual(await indexDump(), expectedIndexDump(range(0, 20)));
@@ -175,7 +184,7 @@ if (POSTGRES_URL) {
       await lexicalPass();
       const before = await savedPosition();
       await ingest(10, 200);
-      await cancelIndexStatements("INSERT", holds("k60"));
+      await cancelStatements("INSERT", holds("k60"));
       await assert.rejects(lexicalPass(), /statement_timeout/);
       const position = await savedPosition();
       const { rows } = await postgresQuery<{ indexed: boolean; version: string }>(
@@ -212,7 +221,7 @@ if (POSTGRES_URL) {
     await withQuickRetries(async () => {
       await ingest(0, 600);
       await lexicalPass();
-      await cancelIndexStatements("DELETE", "COUNT(*) > 100");
+      await cancelStatements("DELETE", "COUNT(*) > 100");
       // Tombstones: the page's own prune removes these rows.
       await postgresQuery(
         "UPDATE records SET deleted = TRUE, version = version + 600 WHERE connector_instance_id = $1 AND version <= 250",
@@ -233,10 +242,81 @@ if (POSTGRES_URL) {
     });
   });
 
+  // Real locks, held by a second connection past a short limit, until the pass asks for its next write.
+  const manifestLock = "SELECT pg_advisory_xact_lock(hashtext('connector_activation'), hashtext($1))";
+  const instanceLock = "SELECT pg_advisory_xact_lock($1::bigint)";
+  for (const [name, sql, key] of [
+    ["the source's description", manifestLock, CONNECTOR_ID],
+    ["the source's records", instanceLock, connectorInstanceAdvisoryLockKey(INSTANCE_ID)],
+  ] as const) {
+    test(`a full pass goes on after ${name} stayed locked during a page and during the publication`, options, async () => {
+      await withQuickRetries(async () => {
+        await ingest(0, 700);
+        const limitBefore = process.env.PDPP_INGEST_LOCK_WAIT_MS;
+        process.env.PDPP_INGEST_LOCK_WAIT_MS = "25";
+        const holder = await getPostgresPool().connect();
+        let held = false;
+        let writesAsked = 0;
+        const refusedAt: string[] = [];
+        const hold = async (where: string) => {
+          await holder.query("BEGIN");
+          await holder.query(sql, [key]);
+          held = true;
+          writesAsked = 0;
+          refusedAt.push(where);
+        };
+        const release = async () => {
+          if (held) await holder.query("ROLLBACK");
+          held = false;
+        };
+        __setConnectorInstanceWritePhaseHookForTest(async (stage) => {
+          if (stage !== "before_key_acquire") return;
+          writesAsked += 1;
+          // The first write meets the lock; it is gone for the second try.
+          if (held && writesAsked === 2) await release();
+        });
+        let sweepPieces = 0;
+        try {
+          const { pages } = await lexicalPass({
+            onPhase: async (phase, page) => {
+              if (phase === "after-page-fetch" && page === 2) await hold("page");
+              // 700 rows: two pieces with rows, then the empty one. Only the publication follows.
+              if (phase === "orphan-sweep-piece") {
+                sweepPieces += 1;
+                if (sweepPieces === 3) await hold("publication");
+              }
+            },
+          });
+          assert.equal(pages, 3, "500 records, then the other 200 twice: a lock does not make the page smaller");
+          assert.deepEqual(refusedAt, ["page", "publication"]);
+          assert.equal(held, false, "the publication was tried a second time");
+        } finally {
+          __setConnectorInstanceWritePhaseHookForTest(null);
+          await release();
+          holder.release();
+          if (limitBefore === undefined) delete process.env.PDPP_INGEST_LOCK_WAIT_MS;
+          else process.env.PDPP_INGEST_LOCK_WAIT_MS = limitBefore;
+        }
+        assert.deepEqual(await indexDump(), expectedIndexDump(range(0, 700)));
+        assert.equal(await savedPosition(), await maxRecordVersion());
+      });
+    });
+  }
+
+  test("a full pass is published after the statement limit cancelled the publication", options, async () => {
+    await withQuickRetries(async () => {
+      await ingest(0, 20);
+      await cancelStatements("INSERT", "TRUE", 1, "lexical_search_meta");
+      await lexicalPass();
+      assert.equal(await cancelsSeen(), 2, "cancelled once, then written");
+      assert.equal(await savedPosition(), await maxRecordVersion());
+    });
+  });
+
   test("shutdown stops a pass between two pieces and while it waits to try again", options, async () => {
     await withStorage(async () => {
       await ingest(0, 600);
-      await cancelIndexStatements("INSERT", "COUNT(*) > 100");
+      await cancelStatements("INSERT", "COUNT(*) > 100");
       const between = new AbortController();
       await assert.rejects(
         lexicalPass({
@@ -254,9 +334,9 @@ if (POSTGRES_URL) {
       await postgresQuery("DROP FUNCTION word_cancel");
       await postgresQuery("DROP SEQUENCE word_cancels");
       await postgresQuery("DELETE FROM lexical_search_index");
-      await cancelIndexStatements("INSERT", holds("k0"));
+      await cancelStatements("INSERT", holds("k0"));
       // Longer than this test may take, so only the shutdown can end the wait.
-      __setLexicalSingleRecordRetryWaitForTest(20 * 60_000);
+      __setLexicalPageRetryWaitForTest(20 * 60_000);
       const waiting = new AbortController();
       try {
         await assert.rejects(
@@ -272,7 +352,7 @@ if (POSTGRES_URL) {
           /shutdown in the wait/
         );
       } finally {
-        __setLexicalSingleRecordRetryWaitForTest(null);
+        __setLexicalPageRetryWaitForTest(null);
       }
     });
   });
@@ -280,7 +360,7 @@ if (POSTGRES_URL) {
   test("a reset of the stream stops a pass that is trying a page again", options, async () => {
     await withQuickRetries(async () => {
       await ingest(0, 300);
-      await cancelIndexStatements("INSERT", "COUNT(*) > 100");
+      await cancelStatements("INSERT", "COUNT(*) > 100");
       await assert.rejects(
         lexicalPass({
           onPhase: async (phase, pages) => {
