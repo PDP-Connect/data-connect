@@ -160,7 +160,10 @@ export const pageScenes = [
   defineScene({
     id: "add-key-form",
     journey: "add-source",
-    pages: [{ expect: "Steam", path: "/data-sources/add/steam" }],
+    pages: [
+      { expect: "Steam", path: "/data-sources/add/steam" },
+      { expect: "Matches for ‘Venmo’ are hidden.", name: "hidden-search", path: "/data-sources/add?source_q=Venmo" },
+    ],
     step: 2,
     steps: [{ register: ["steam", "venmo", "github", "amazon", "chase", "github_browser"] }, { catalog: [{ available: "1.0.0", connector: "steam", installed: "1.0.0" }, { available: "1.0.0", connector: "venmo", installed: "1.0.0" }, { available: "1.0.0", connector: "github", installed: "1.0.0" }, { available: "1.0.0", connector: "amazon", installed: "1.0.0" }, { available: "1.0.0", connector: "chase", installed: "1.0.0" }] }],
     title: "Add a data source: the form for a source that takes a saved key",

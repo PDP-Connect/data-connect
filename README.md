@@ -49,6 +49,138 @@ On the Docker host, open <http://localhost:7662/setup>, enter the
 `setupToken` from the logs and choose a password. Press Ctrl+C to stop
 following the logs. Your data stays in the `pdpp_data` volume.
 
+### Update your server
+
+These steps are for the command above. If you installed with Docker Compose, use
+[the Compose steps](#update-a-docker-compose-server).
+
+Allow time for this. The server is off while the backup runs, and the backup needs
+free disk space, up to about the size of your data.
+
+1. Note the version you have and the volume that holds your data. You need both:
+
+   ```sh
+   docker inspect pdpp --format 'version {{index .Config.Labels "org.opencontainers.image.version"}}, volume {{range .Mounts}}{{if eq .Destination "/var/lib/pdpp"}}{{.Name}}{{end}}{{end}}'
+   ```
+
+2. Stop the server and save a backup. It contains the key that protects your saved
+   sign-ins, so keep it private:
+
+   ```sh
+   BACKUP=pdpp-backup-$(date +%Y%m%d-%H%M%S).tgz
+   docker stop pdpp &&
+     (umask 077 && docker run --rm --entrypoint tar --volumes-from pdpp:ro \
+       ghcr.io/pdp-connect/data-connect/core:latest -czf - -C /var/lib/pdpp . > "$BACKUP") &&
+     echo "Backup saved: $BACKUP"
+   ```
+
+   Continue only if you see "Backup saved". If you don't, `docker start pdpp` starts
+   the server again as it was.
+
+3. Get the newest version and remove the old container:
+
+   ```sh
+   docker pull ghcr.io/pdp-connect/data-connect/core:latest && docker rm pdpp
+   ```
+
+   Then run the `docker run` command above again, with the volume you noted and any
+   settings you added yourself. Your data stays in that volume.
+
+**To go back**, restore the backup into a new volume. An older version cannot safely use
+data that a newer one has opened. Change the first two lines to your backup and the
+version you noted:
+
+```sh
+BACKUP=pdpp-backup-20261224-201500.tgz
+VERSION=0.10.0
+VOLUME=pdpp_restored_$(date +%Y%m%d_%H%M%S)
+IMAGE=ghcr.io/pdp-connect/data-connect/core:$VERSION
+docker run --rm -i --user 0 --entrypoint tar -v "$VOLUME":/var/lib/pdpp \
+  "$IMAGE" -xzf - -C /var/lib/pdpp < "$BACKUP" &&
+  docker run --rm -v "$VOLUME":/var/lib/pdpp "$IMAGE" \
+    node --import tsx reference-implementation/scripts/mark-storage-restored.ts \
+    --db /var/lib/pdpp/pdpp.sqlite &&
+  docker rm -f pdpp &&
+  echo "Restored into the volume $VOLUME"
+```
+
+The second command makes your computers send again what the backup does not hold. Don't
+start the server without it: [why](deploy/docker/README.md#after-you-restore-a-backup).
+If you set `PDPP_DATABASE_ENCRYPTION_KEY` for your server, add it to the second command
+with `-e` too. If you go back to a version before 0.10.0, leave the second command out:
+that version does not have it.
+
+When you see "Restored into the volume", run the `docker run` command above with that
+volume instead of `pdpp_data`, the version you noted instead of `latest` (for example
+`core:0.10.0`), and any settings you added yourself. The volume of the updated server
+stays until you delete it.
+
+A restored backup also brings back app access and data that you removed after you
+made it. Remove them again.
+
+### Update a Docker Compose server
+
+These steps are for the PostgreSQL setup in the
+[Docker deployment guide](deploy/docker/README.md#production). Run them in the folder
+that contains `docker-compose.yml` and `.env`.
+
+1. Note the version you have. You need it to go back:
+
+   ```sh
+   docker inspect "$(docker compose ps -q core)" --format '{{index .Config.Labels "org.opencontainers.image.version"}}'
+   ```
+
+2. Stop the server and save a backup of the settings, the database and the files. It
+   contains your keys and passwords, so keep it private:
+
+   ```sh
+   docker compose stop core &&
+     (umask 077 && mkdir pdpp-backup && cp .env docker-compose.yml pdpp-backup/ &&
+       docker compose exec -T postgres pg_dump -U pdpp -Fc pdpp > pdpp-backup/database.dump &&
+       docker compose run --rm --no-deps -T --entrypoint tar core \
+         -czf - -C /var/lib/pdpp . > pdpp-backup/files.tgz) &&
+     echo "Backup saved"
+   ```
+
+   Continue only if you see "Backup saved". The command stops if a `pdpp-backup`
+   folder exists: rename the old one first. `docker compose start core` starts the
+   server again as it was.
+
+3. If `.env` names a version in `PDPP_CORE_IMAGE`, change it to the new one. If the name
+   stands there more than once, as after going back, change the last one. Then update:
+
+   ```sh
+   docker compose pull && docker compose up -d
+   ```
+
+**To go back**, restore the backup into new volumes. Change `0.10.0` to the version
+you noted:
+
+```sh
+PROJECT=pdpp-restored-$(date +%Y%m%d-%H%M%S)
+docker compose down &&
+  cp pdpp-backup/.env pdpp-backup/docker-compose.yml . &&
+  printf '\n%s\n' "COMPOSE_PROJECT_NAME=$PROJECT" \
+    PDPP_CORE_IMAGE=ghcr.io/pdp-connect/data-connect/core:0.10.0 >> .env &&
+  docker compose up -d --wait postgres &&
+  docker compose exec -T postgres pg_restore -U pdpp -d pdpp --exit-on-error < pdpp-backup/database.dump &&
+  docker compose run --rm --no-deps -T --user 0 --entrypoint tar core \
+    -xzf - -C /var/lib/pdpp < pdpp-backup/files.tgz &&
+  docker compose run --rm -T core \
+    node --import tsx reference-implementation/scripts/mark-storage-restored.ts &&
+  docker compose up -d
+```
+
+If this stops halfway, run the whole block again: it uses new names each time.
+
+The last command but one makes your computers send again what the backup does not hold:
+[why](deploy/docker/README.md#after-you-restore-a-backup). If you go back to a version
+before 0.10.0, leave it out: that version does not have it.
+The names of the new volumes and of the network start with `pdpp-restored` and the date.
+If your proxy runs in its own container, connect it to the new network. The updated
+server's volumes stay until you delete them. Here too, app access and data that you
+removed after the backup come back: remove them again.
+
 For access over HTTPS or a PostgreSQL setup, see the
 [Docker deployment guide](deploy/docker/README.md#production).
 

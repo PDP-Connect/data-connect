@@ -3,10 +3,11 @@
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import test from "node:test";
+import test, { mock } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { fileURLToPath } from "node:url";
+import { EARLY_FEATURES_OFF } from "../lib/early-feature-flags.ts";
 import { DeveloperModeGate } from "./developer-mode-gate.tsx";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
@@ -52,5 +53,8 @@ test("the gate's link target exists: the page it points to draws the anchor it n
   const { DEVELOPER_SWITCH_HREF } = await import("./developer-mode-gate.tsx");
   const [switchPath, switchAnchor] = DEVELOPER_SWITCH_HREF.split("#");
   assert.equal(switchPath, "/settings");
-  assert.match(await readFile(`${HERE}../settings/early-feature-rows.tsx`, "utf8"), new RegExp(`id=[{][^}]*"${switchAnchor}"`));
+  mock.module("../settings/early-feature-actions.ts", { namedExports: { saveEarlyFeatureAction: async () => { throw new Error("not called"); } } });
+  const { EarlyFeatureRows } = await import("../settings/early-feature-rows.tsx");
+  const rows = renderToStaticMarkup(React.createElement(EarlyFeatureRows, { canManage: false, saved: EARLY_FEATURES_OFF }));
+  assert.match(rows, new RegExp(`id="${switchAnchor}"`));
 });
