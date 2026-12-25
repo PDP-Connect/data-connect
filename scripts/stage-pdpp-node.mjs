@@ -15,7 +15,7 @@ const SUPPORTED_TARGETS = new Map([
 // A new Node can need a newer macOS (LC_BUILD_VERSION minos of the darwin binary; 13.5 for this one).
 // Keep bundle.macOS.minimumSystemVersion in src-tauri/tauri.conf.json at or above it, and the number in README.md and
 // apps/site/src/app/downloads.ts the same.
-export const RELEASE_NODE_VERSION = "24.22.1"
+export const RELEASE_NODE_VERSION = "24.24.0"
 
 export function nativeTauriTarget(platform, arch) {
   const match = [...SUPPORTED_TARGETS].find(

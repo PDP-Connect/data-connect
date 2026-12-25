@@ -2,7 +2,7 @@ name: client-tests
 
 # Runs the root Vitest suite, the root typecheck, and the console checks.
 #
-# Node is pinned to 24.22.1 to match every other workflow in this directory and to
+# Node is pinned to 24.24.0 to match every other workflow in this directory and to
 # stay inside the root package.json `engines` range (>=24.15.0).
 #
 # Two jobs, not one: the root `pnpm test` script is `pnpm run typecheck && pnpm run test:unit`,
@@ -52,7 +52,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       # Restore the installed tree the reference lanes save on integration, and run
@@ -101,7 +101,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       # Restore the installed tree the reference lanes save on integration, and run
@@ -155,7 +155,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Set up pnpm
@@ -314,7 +314,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.22.1"
+          node-version: "24.24.0"
           package-manager-cache: false
 
       - name: Restore pnpm store downloads and connector release archives
@@ -334,7 +334,7 @@ jobs:
       - name: Setup Node.js for release tooling
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "26.13.1"
+          node-version: "26.15.1"
           package-manager-cache: false
 
       - name: Install release tooling
