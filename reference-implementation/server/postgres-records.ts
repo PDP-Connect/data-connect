@@ -106,6 +106,7 @@ import {
   ownerDeleteHoldsKey,
   passedFiltersAtHorizon,
   replacementKeys,
+  storedCopyStays,
 } from "./record-erasure.ts";
 import { type ErasedSize, postgresOwnerDeleteHolds } from "./stores/record-erasure-store.ts";
 import { declaredRecordEventTimeField, semanticTimeForStorage, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
@@ -342,6 +343,8 @@ interface IngestRecord {
   data?: JsonObject;
   emitted_at?: string;
   key: unknown;
+  /** See RecordEnvelope.missing_fields in server/records.ts. */
+  missing_fields?: unknown;
   /** See RecordEnvelope.only_if_absent in server/records.ts. */
   only_if_absent?: unknown;
   op?: "upsert" | "delete";
@@ -2388,6 +2391,10 @@ export async function postgresIngestRecord(
     stream,
   } = prepared;
   prepared.reportInvalidTime();
+  const declaredFields =
+    record.missing_fields === undefined
+      ? null
+      : (await getCachedPostgresManifestStream(resolvedConnectorId, stream))?.schema?.properties;
 
   crashPoint("ingest:before-write-transaction");
   const outcome = await withPostgresTransaction<DurableIngestOutcome>(
@@ -2484,7 +2491,13 @@ export async function postgresIngestRecord(
       if (op === "delete" && (!current || current.deleted)) {
         return finishDurableOutcome({ kind: "noop" });
       }
-      if (op !== "delete" && record.only_if_absent && current && !current.deleted) {
+      if (
+        op !== "delete" &&
+        record.only_if_absent &&
+        current &&
+        !current.deleted &&
+        storedCopyStays(record, current.record_json, declaredFields)
+      ) {
         return finishDurableOutcome({ kind: "noop" });
       }
       if (replacedBy !== undefined && (!replacedBy || current?.settled_replacements !== replacedBy.length)) {

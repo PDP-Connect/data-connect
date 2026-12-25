@@ -74,6 +74,41 @@ export function replacementKeys(
 	return value.every(isKey) && !keys.includes(ownKey) ? keys : null;
 }
 
+const lacks = (data: Record<string, unknown>, field: string): boolean =>
+	!Object.hasOwn(data, field) || data[field] === null;
+
+/**
+ * Whether a live stored record stays when an incomplete copy (`only_if_absent`) arrives. It stays, unless the copy names
+ * in `missing_fields` what it lacks and the stored one lacks all of that too: then nothing can get lost. "Lacks" means
+ * absent or null, at the top level; an empty text, 0 and false are values. A list that is empty or malformed, names a
+ * field that `declaredFields` does not have, or one that the copy does have, proves nothing.
+ */
+export function storedCopyStays(
+	copy: { data?: unknown; missing_fields?: unknown },
+	stored: unknown,
+	declaredFields: object | null | undefined,
+): boolean {
+	const { data, missing_fields: missing } = copy;
+	if (
+		!(Array.isArray(missing) && missing.length > 0 && declaredFields) ||
+		!isJsonObject(data) ||
+		!isJsonObject(stored)
+	) {
+		return true;
+	}
+	return !missing.every(
+		(field) =>
+			typeof field === "string" &&
+			Object.hasOwn(declaredFields, field) &&
+			lacks(data, field) &&
+			lacks(stored, field),
+	);
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /**
  * `ownerDeleteHoldsKey` as a SQL condition on `records`, for both databases. A statement that clears a stream or a
  * connection's records while the connection stays leaves these rows, so only removing the connection forgets an owner's

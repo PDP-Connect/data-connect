@@ -69,10 +69,13 @@ unknown names and missing required capabilities before spawning a connector
 (`unsupportedRequiredProtocolCapabilities`). `DETAIL_COVERAGE_KEY_SETS`,
 `RUN_COVERAGE_V1` and `CONDITIONAL_RECORDS` are elective: a runtime that does not
 advertise them still starts the connector. A host that lists `CONDITIONAL_RECORDS`
-in START applies two optional fields of a RECORD. `only_if_absent: true` marks an
-incomplete copy: it is stored only where no record has that key. `replaced_by` on a
+in START applies three optional fields of a RECORD. `only_if_absent: true` marks an
+incomplete copy: it is stored only where no record has that key. With `missing_fields`,
+the names of every field the copy lacks, it also replaces a stored record that lacks all
+of them (absent or null, top level only). Only a host where one store decides for all
+writers may list the capability. `replaced_by` on a
 delete lists the keys that take the record's place: the delete applies only when all
-of them are stored. Other hosts drop both fields, so a connector sends them only to a
+of them are stored. Other hosts drop these fields, so a connector sends them only to a
 host that lists the capability. Store evidence is a separately versioned extension
 (`coverage.version: 1`) that applies to base profiles `0.1.0`, `0.2.0`, and
 `0.3.0`; declaring `RUN_COVERAGE_V1` does not make a runtime conformant to a

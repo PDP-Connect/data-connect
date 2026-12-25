@@ -6808,9 +6808,18 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
 
       const exact = exactRecords.get(msg);
-      // The server decides with both, in the transaction that writes. JSON leaves them out when the connector did.
-      const { only_if_absent, replaced_by } = msg;
-      const line = JSON.stringify({ data: storedData, emitted_at, key, only_if_absent, op, replaced_by, ...exact });
+      // The server decides with these three, in the transaction that writes. JSON leaves out what the connector did.
+      const { missing_fields, only_if_absent, replaced_by } = msg;
+      const line = JSON.stringify({
+        data: storedData,
+        emitted_at,
+        key,
+        missing_fields,
+        only_if_absent,
+        op,
+        replaced_by,
+        ...exact,
+      });
       const record: BufferedRecord = {
         data: storedData,
         emitted_at,
