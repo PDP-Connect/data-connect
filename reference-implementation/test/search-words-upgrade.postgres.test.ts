@@ -380,6 +380,18 @@ async function connect(): Promise<void> {
   } as never);
 }
 
+/** Other work of the start can meet the registration in a deadlock. PostgreSQL then undoes it whole, so it is sent again. */
+async function registerNextVersion(tries = 5): Promise<void> {
+  try {
+    await registerConnector({ ...manifest(), version: "0.2.0" });
+  } catch (error) {
+    if ((error as { code?: string }).code !== "40P01" || tries === 1) {
+      throw error;
+    }
+    await registerNextVersion(tries - 1);
+  }
+}
+
 /** `admission` is made while the database is still empty: a server refuses a test database that already has records. */
 const start = (databaseUrl: string, reconcile: () => Promise<void>, admission?: string) =>
   startServer({
@@ -421,12 +433,12 @@ for (const [what, walkFails] of [
     // Runs where the server registers the connectors of the new version, before the walk begins.
     const server = await start(databaseUrl, async () => {
       const queue = (await reconcileSearchIndexDirtyScope(await dirtyScope())).outcome;
-      const registered = await registerConnector({ ...manifest(), version: "0.2.0" }).then(() => true, String);
-      before = { fingerprint: await fingerprint(), queue, rebuilds, registered, walked };
+      await registerNextVersion();
+      before = { fingerprint: await fingerprint(), queue, rebuilds, walked };
     }, admission);
     try {
       await server.startupBackfillDone;
-      assert.deepEqual(before, { fingerprint: OLD, queue: "incomplete", rebuilds: 0, registered: true, walked: 0 });
+      assert.deepEqual(before, { fingerprint: OLD, queue: "incomplete", rebuilds: 0, walked: 0 });
       assert.ok(walked > 0);
       assert.equal(rebuilds, walkFails ? 1 : 0);
       assert.equal(await fingerprint(), NEW);
