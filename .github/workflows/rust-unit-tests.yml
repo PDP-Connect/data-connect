@@ -263,6 +263,7 @@ jobs:
             a_failed_first_console_navigation_allows_a_clean_retry \
             a_failed_restart_reopens_a_closed_startup_window \
             an_automatic_repeat_opens_no_window_and_leaves_a_ready_stack_alone \
+            an_automatic_repeat_replaces_the_open_error_window_with_the_console \
             a_failed_tray_action_leaves_the_status_alone \
             a_server_that_cannot_be_restarted_opens_the_window_with_try_again \
             retry_after_restart_failure_restores_the_existing_console; do

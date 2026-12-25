@@ -4256,8 +4256,9 @@ pub(crate) enum RestartNotice {
     /// Any other change that the servers read only at start.
     Settings,
     /// An automatic repeat of a `Settings` restart that failed. The first
-    /// failure already opened a window; a repeat opens none, so it never
-    /// takes the screen from someone who closed it.
+    /// failure already opened a window. If that window is still on screen, the
+    /// console replaces it; if not, a repeat opens none, so it never takes the
+    /// screen from someone who closed it.
     Retry,
 }
 
@@ -4336,6 +4337,13 @@ where
         return Ok(());
     }
     let preserved_path = console_path_before_restart(app);
+    // A start that works closes the error window. Someone who still has it on
+    // screen gets the console in its place, not an empty screen.
+    let should_show = notice.opens_window()
+        || [STARTUP_WINDOW_LABEL, RECOVERY_WINDOW_LABEL].iter().any(|label| {
+            app.get_webview_window(label)
+                .is_some_and(|window| window.is_visible().unwrap_or(false))
+        });
     set_status(app, UnifiedStatus::Restarting);
     // A visible console stays on screen under a cover, so the app does not
     // vanish while the servers restart. Without one, the small restart window
@@ -4359,7 +4367,7 @@ where
         }
         let _ = wait_for_hide.await;
     }
-    restart(preserved_path, notice.opens_window()).await.map_err(|failure| {
+    restart(preserved_path, should_show).await.map_err(|failure| {
         let message = match &failure {
             BootstrapFailure::Recovery { message, .. }
             | BootstrapFailure::Other { message, .. } => message.clone(),
@@ -6468,6 +6476,52 @@ mod tests {
             assert!(browser_console_url(&app).is_err());
             handle_tray_menu_event(&app, tauri::menu::MenuEvent { id: "open-browser".into() });
             assert_eq!(unified_status(&app), UnifiedStatus::Ready);
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs an isolated X display and session bus"]
+    fn an_automatic_repeat_replaces_the_open_error_window_with_the_console() {
+        run_startup_window_test(|app| async move {
+            let server = FakeHttpServer::start(vec![("/", ("200 OK", "Home"))]);
+            let result = restart_managed_stack_with_stack_guard(&app, RestartNotice::Settings, |_, _| async {
+                Err(BootstrapFailure::at(
+                    StartupFailureKind::Server,
+                    "fixture failure".into(),
+                ))
+            })
+            .await;
+            assert!(result.is_err());
+            wait_for_fixture_window(|| {
+                app.get_webview_window(STARTUP_WINDOW_LABEL)
+                    .is_some_and(|window| window.is_visible().unwrap())
+            })
+            .await;
+
+            let result = restart_managed_stack_with_stack_guard(&app, RestartNotice::Retry, |path, should_show| {
+                let app = app.clone();
+                let origin = server.url("/");
+                async move {
+                    finish_bootstrap(
+                        &app,
+                        OwnerSignIn::Session("test".into()),
+                        origin.clone(),
+                        origin,
+                        false,
+                        should_show,
+                        "",
+                        path,
+                        None,
+                    )
+                    .await
+                }
+            })
+            .await;
+            assert_eq!(result, Ok(()));
+            wait_for_fixture_window(|| app.get_webview_window(STARTUP_WINDOW_LABEL).is_none()).await;
+            let console = app.get_webview_window(CONSOLE_WINDOW_LABEL).unwrap();
+            assert!(console.is_visible().unwrap(), "the error window closed and left nothing");
         });
     }
 
