@@ -70,7 +70,7 @@ await send({ type: "DONE", status: "succeeded", records_emitted: 1 });`);
   let hits = 0;
   try {
     while (hits === 0 && !ended && performance.now() - startedAt < 12_000) {
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await new Promise((resolve) => setTimeout(resolve, 50));
       hits = await found();
     }
     t.diagnostic(`found after ${((performance.now() - startedAt) / 1000).toFixed(1)} s`);
