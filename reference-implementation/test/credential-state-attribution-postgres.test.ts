@@ -227,7 +227,7 @@ test("Postgres connection credential cascade leaves an unknown actor absent", {
   });
 });
 
-test("Postgres: a refusal of the key a sync read earlier leaves a key saved since alone", {
+test("Postgres: a refusal of the key a sync read earlier leaves a key saved since alone (skipped: PDPP_TEST_POSTGRES_URL unset)", {
   skip: !POSTGRES_URL,
 }, async () => {
   await withPostgresStores(async ({ connectionStore, credentialStore }) => {

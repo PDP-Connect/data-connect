@@ -12,7 +12,6 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import Database from "better-sqlite3";
 import pg from "pg";
 import type { ScheduleApi } from "../runtime/controller.ts";
 import { registerEphemeralOrigin, unregisterEphemeralOrigin } from "../scripts/hermetic/guard.ts";
@@ -21,6 +20,7 @@ import { testProcessMark } from "../server/real-home-guard.ts";
 import { DAY, manifestOf, MIN } from "./helpers/installed-sources.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import Database from "./helpers/sqlite-driver.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const CONNECTOR = "takes-it-down";
@@ -235,7 +235,7 @@ test("the real server on SQLite: closing it is no crash, and a source that takes
   });
 });
 
-test("the real server on PostgreSQL: closing it is no crash, and a source that takes it down three times waits", {
+test("the real server on PostgreSQL: closing it is no crash, and a source that takes it down three times waits (skipped: PDPP_TEST_POSTGRES_URL unset)", {
   skip: !configuredPostgresTestUrl,
   timeout: 600_000,
 }, async (t) => {
