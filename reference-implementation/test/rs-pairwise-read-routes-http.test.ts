@@ -69,3 +69,27 @@ test("an id outside the scope is answered exactly as an id that never existed, o
 		assert.deepEqual(withoutRequestId(outside.body.error), withoutRequestId(unknown.body.error));
 	}
 });
+
+test("a text window says when the searched text is not there, and which rule a wrong range breaks", async (t) => {
+	const fx = await makeFixture(t);
+	const read = (params: string) =>
+		fx.client(`/v1/streams/top_artists/records/shared/field-window?field=name&instance_id=${CLIENT_A}&${params}`);
+	const errorOf = (body: { error?: unknown }) => body.error as { code: string; message: string };
+	const missing = await read("q=not-in-this-text");
+	assert.equal(missing.status, 404);
+	assert.equal(errorOf(missing.body).code, "query_not_found");
+	assert.equal(missing.text.includes("not-in-this-text"), false);
+	for (const [params, message] of [
+		["limit_chars=0", "limit_chars must be a positive integer"],
+		["offset_chars=-1", "offset_chars must be a non-negative integer"],
+		["offset_chars=x", "offset_chars must be an integer"],
+		["q=a&offset_chars=1", "q is exclusive with offset_chars"],
+		["before_chars=5", "before_chars and after_chars require q"],
+		["q=a&before_chars=9000", "before_chars must be <= 8192"],
+	] as const) {
+		const reply = await read(params);
+		assert.equal(reply.status, 400, params);
+		assert.equal(errorOf(reply.body).code, "invalid_window");
+		assert.equal(errorOf(reply.body).message, message);
+	}
+});

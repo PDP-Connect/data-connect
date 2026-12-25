@@ -423,6 +423,23 @@ test("PATCH /_ref/connections/:connectorInstanceId updates owner-facing display_
   });
 });
 
+test("PATCH /_ref/connections/:connectorInstanceId renames a paused and a disconnected source, and leaves its state", async () => {
+  await withServer(async ({ asUrl }) => {
+    const manifest = await registerSpotifyManifest(asUrl);
+    await seedSpotifyInstance(connectorKeyForManifest(manifest));
+    for (const status of ["paused", "revoked"]) {
+      createSqliteConnectorInstanceStore().updateStatus(SPOTIFY_INSTANCE_ID, { status, updatedAt: new Date().toISOString() });
+      const renamed = await fetchJson<RefConnectionEnvelope>(`${asUrl}/_ref/connections/${SPOTIFY_INSTANCE_ID}`, {
+        body: JSON.stringify({ display_name: `Music, ${status}` }),
+        headers: { "Content-Type": "application/json" },
+        method: "PATCH",
+      });
+      assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+      assert.deepEqual([renamed.body.display_name, renamed.body.status], [`Music, ${status}`, status]);
+    }
+  });
+});
+
 test("POST /_ref/connections/:connectorInstanceId/run returns 202 (started run)", async () => {
   await withServer(async ({ asUrl, server }) => {
     const manifest = await registerSpotifyManifest(asUrl);
@@ -730,6 +747,32 @@ test("DELETE /_ref/connections/:connectorInstanceId/schedule returns 204 after d
       method: "DELETE",
     });
     assert.equal(resp.status, 204);
+  });
+});
+
+test("each schedule change on the source page leaves one entry for Activity", async () => {
+  await withServer(async ({ asUrl }) => {
+    const manifest = await registerSpotifyManifest(asUrl);
+    const connectorKey = connectorKeyForManifest(manifest);
+    await seedSpotifyInstance(connectorKey);
+    const url = `${asUrl}/_ref/connections/${SPOTIFY_INSTANCE_ID}/schedule`;
+    const set = await fetch(url, {
+      body: JSON.stringify({ enabled: true, interval_seconds: 86_400 }),
+      headers: { "Content-Type": "application/json" },
+      method: "PUT",
+    });
+    assert.equal(set.status, 200, await set.text());
+    assert.equal((await fetch(`${url}/pause`, { method: "POST" })).status, 200);
+    assert.equal((await fetch(`${url}/resume`, { method: "POST" })).status, 200);
+    assert.equal((await fetch(url, { method: "DELETE" })).status, 204);
+    assert.equal((await fetch(url, { method: "DELETE" })).status, 404, "nothing changed, so nothing to log");
+    const rows = getDb()
+      .prepare("SELECT object_id, status, data_json FROM spine_events WHERE event_type = 'owner_agent.connection.schedule' ORDER BY rowid")
+      .all() as { data_json: string; object_id: string; status: string }[];
+    assert.deepEqual(
+      rows.map((row) => [row.object_id, row.status, (JSON.parse(row.data_json) as { operation: string }).operation]),
+      ["set_schedule", "pause_schedule", "resume_schedule", "delete_schedule"].map((operation) => [SPOTIFY_INSTANCE_ID, "succeeded", operation])
+    );
   });
 });
 

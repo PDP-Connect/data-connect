@@ -1705,6 +1705,8 @@ export interface ProviderAuthClaimResponse {
   connections?: { connection_id: string }[];
   connector_id: string;
   message?: string;
+  /** Set with `message` when the provider's return is kept, but the browser has not opened the desktop app with it. */
+  waiting?: string;
 }
 
 /**
@@ -1712,9 +1714,12 @@ export interface ProviderAuthClaimResponse {
  * browser a desktop app opens): the server kept the provider's code, and only the session that started the
  * sign-in can claim it. Safe to repeat: with nothing waiting it answers `claimed: false`.
  */
-export async function claimProviderAuthorization(connectorId: string): Promise<ProviderAuthClaimResponse> {
+export async function claimProviderAuthorization(
+  connectorId: string,
+  secret?: string
+): Promise<ProviderAuthClaimResponse> {
   return (await refFetch(`/_ref/connectors/${encodeURIComponent(connectorId)}/provider-auth-claim`, undefined, {
-    body: "{}",
+    body: JSON.stringify(secret ? { secret } : {}),
     headers: { "content-type": "application/json" },
     method: "POST",
   })) as ProviderAuthClaimResponse;
@@ -2559,6 +2564,7 @@ export interface DeploymentDiagnostics {
         last_observed_at: string;
         last_progress_at: string | null;
         mode: "lexical_only" | "semantic";
+        reason?: "intel_mac_unsupported";
         ready_at: string | null;
         started_at: string | null;
         status: "not_started" | "downloading" | "ready" | "failed";

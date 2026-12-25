@@ -225,8 +225,9 @@ import {
 } from "./stores/connector-instance-store.ts";
 import { grantFieldNames, readableFieldNamesOfScope, ungrantedFieldsError } from "./readable-fields.ts";
 import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-store.ts";
-import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
+import { getDefaultConnectorStateStore, type StateWriteClaim } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
+import { deleteConnectionSearchRows } from "./stores/connection-search-store.ts";
 import { markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
 
 export { resolveRecordIdentityForBinding } from "./connection-identity.ts";
@@ -581,12 +582,6 @@ interface PostgresClient {
 interface ConnectionStreamStore {
   listInstanceStreams: (connectorInstanceId: string) => Promise<readonly ConnectionStreamRow[]>;
 }
-interface ConnectionTeardown {
-  connectorId: string;
-  connectorInstanceId: string;
-  deletedRecordCount: number;
-  streams: readonly string[];
-}
 type WindowSelector =
   | { limit: number; limitClamped: boolean; mode: "offset"; offset: number }
   | {
@@ -702,6 +697,8 @@ interface SyncStateOptions {
   grantId?: string | null;
   /** Whose connection it is; a write that moves its start date back needs it. */
   person?: PersonScope;
+  /** What must be won for the write to count; see `StateWriteClaim`. */
+  claim?: StateWriteClaim;
 }
 interface StreamVisibleRow {
   emitted_at: string;
@@ -7257,8 +7254,8 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string) {
  *   1. enumerateConnectionStreams(target)            — pre-commit bounded read
  *   2. deleteConnectionRecordRows{Sqlite,Postgres}() — the record-family DELETEs,
  *      run INSIDE the store's transaction (no transaction of their own)
- *   3. teardownConnectionSearchProjection(...)       — post-commit projection
- *      teardown + dirty markers
+ *   3. teardownConnectionSearchProjection(...)       — post-commit delete of
+ *      the connection's search rows
  *
  * What phase 2 erases (all by connector_instance_id):
  *   - records, record_changes, version_counter   (the record + history spine)
@@ -7564,21 +7561,16 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
 }
 
 /**
- * Phase 3: tear down the per-stream search-index projection AFTER the durable
- * cascade has committed, and mark the derived dashboard projections dirty. This
- * is a rebuildable derived-cache cleanup — it runs post-commit and its failure
- * does NOT mean the committed source-of-truth delete failed (see the cascade
- * doc above). Idempotent if a stream had no index.
+ * Phase 3: delete the connection's search rows AFTER the durable cascade has
+ * committed. It runs post-commit and its failure does NOT mean the committed
+ * source-of-truth delete failed (see the cascade doc above). Idempotent.
  */
 export async function teardownConnectionSearchProjection({
-  connectorId,
   connectorInstanceId,
-  streams,
-}: ConnectionTeardown) {
-  await mapWithConcurrency([...streams], 1, async (stream) => {
-    await lexicalIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
-    await semanticIndexDeleteByConnectorStream({ connectorId, connectorInstanceId, stream });
-  });
+}: {
+  connectorInstanceId: string;
+}): Promise<void> {
+  await deleteConnectionSearchRows(DERIVED_DELETE_SCOPE, connectorInstanceId);
 }
 
 /**
@@ -9494,9 +9486,9 @@ export async function putSyncState(
 ) {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  const { grantId = null, allowedStreams = null, person } = opts;
+  const { grantId = null, allowedStreams = null, person, claim } = opts;
   const store = getDefaultConnectorStateStore();
-  await store.putState({ connectorId, connectorInstanceId, grantId, ...(person ? { person } : {}) }, stateMap);
+  await store.putState({ connectorId, connectorInstanceId, grantId, ...(person ? { person } : {}), ...(claim ? { claim } : {}) }, stateMap);
   return store.getState({ connectorId, connectorInstanceId, grantId }, { allowedStreams });
 }
 

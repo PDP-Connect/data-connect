@@ -140,6 +140,7 @@ import { ownerConnectionReadHandles, projectOwnerFreshnessHandles, projectOwnerL
 import { CONSOLE_OWNER_CLIENT_ID } from "../reference-local-defaults.ts";
 import { connectionsWithOneSortField } from "../stores/record-derived-repair-store.ts";
 import { type PersonScope, personScopeFromBearer, personScopeFromOwnerToken } from "../person-scope.ts";
+import { BLOB_BINDING_PAGE } from "../stores/blob-store.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 import { serveRecordReferences } from "./record-references.ts";
 
@@ -583,7 +584,11 @@ interface BlobRow {
 }
 
 interface BlobStoreLike {
-  listBlobBindings: (blobId: string) => Promise<BlobBindingRow[]>;
+  listBlobBindings: (
+    blobId: string,
+    connectorInstanceId: string,
+    after?: { record_key: string; stream: string } | null
+  ) => Promise<readonly BlobBindingRow[]> | readonly BlobBindingRow[];
   loadContentAddressedBlob: (blobId: string) => Promise<BlobRow | null>;
 }
 
@@ -3860,13 +3865,16 @@ async function resolveBlobActorScope(
 // connection_not_found / invalid_argument tolerance) and the visibility scan.
 // Behaviour-identical to the previous inline loop + `resolveAddressableForStream`
 // closure.
+/** Bounds the work of one request: a file whose first 8,192 records in a connection are all out of reach is not found. */
+const BLOB_BINDING_PAGES_PER_CONNECTION = 8;
+
 async function scanBlobBindingMatches(
   ctx: MountRsReadContext,
   args: {
     req: RouteRequest;
     tokenInfo: TokenInfo;
     blobId: string;
-    blobBindings: BlobBindingRow[];
+    blobStore: Pick<BlobStoreLike, "listBlobBindings">;
     storageBinding: StorageBindingLike;
     manifest: ManifestLike;
     actorConnectorId: string | null;
@@ -3877,7 +3885,7 @@ async function scanBlobBindingMatches(
     req,
     tokenInfo,
     blobId,
-    blobBindings,
+    blobStore,
     storageBinding,
     manifest,
     actorConnectorId,
@@ -3963,25 +3971,26 @@ async function scanBlobBindingMatches(
   }
 
   const matchedByInstance = new Map<string, { binding: BlobBindingRow; record: unknown }>();
-  for (const binding of blobBindings) {
-    if (!actorConnectorId || binding.connector_id !== actorConnectorId) {
-      continue;
+  // Each connection's references are read apart, so the records of others that share the file cannot hide this caller's.
+  for (const instanceId of [...defaultAddressableInstanceIds].sort()) {
+    let after: BlobBindingRow | null = null;
+    for (let page = 0; page < BLOB_BINDING_PAGES_PER_CONNECTION && !matchedByInstance.has(instanceId); page += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: a page starts after the last row of the one before.
+      const bindings: readonly BlobBindingRow[] = await blobStore.listBlobBindings(blobId, instanceId, after);
+      for (const binding of bindings) {
+        if (!actorConnectorId || binding.connector_id !== actorConnectorId || !(await bindingIsAddressable(binding))) {
+          continue;
+        }
+        const record = await loadMatchingRecord(binding);
+        if (record) {
+          // The first visible record of a connection answers for it.
+          matchedByInstance.set(instanceId, { binding, record });
+          break;
+        }
+      }
+      if (bindings.length < BLOB_BINDING_PAGE) break;
+      after = bindings.at(-1) ?? null;
     }
-    // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-    if (!(await bindingIsAddressable(binding))) {
-      continue;
-    }
-    const record = await loadMatchingRecord(binding);
-    if (!record) {
-      continue;
-    }
-    // Dedup by connection: the first visible record per instance wins, and
-    // bindings without an instance id are not addressable connections.
-    const instanceId = binding.connector_instance_id || null;
-    if (!instanceId || matchedByInstance.has(instanceId)) {
-      continue;
-    }
-    matchedByInstance.set(instanceId, { binding, record });
   }
   return matchedByInstance;
 }
@@ -4188,7 +4197,6 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
           notFound.code = "blob_not_found";
           throw notFound;
         }
-        const blobBindings = await blobStore.listBlobBindings(blobId);
         // Blob bindings are stored under the canonical connector key at ingest.
         // The grant/owner storage binding may still carry a legacy URL-shaped
         // connector id, so canonicalize before matching binding.connector_id or
@@ -4204,8 +4212,8 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
         // that expose a visible record referencing this blob.
         const matchedByInstance = await scanBlobBindingMatches(ctx, {
           actorConnectorId,
-          blobBindings,
           blobId,
+          blobStore,
           defaultAddressableInstanceIds,
           manifest,
           req,

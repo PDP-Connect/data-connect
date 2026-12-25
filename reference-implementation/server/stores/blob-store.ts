@@ -53,6 +53,8 @@ export interface BlobBinding extends Record<string, unknown> {
   stream: string;
 }
 
+export type BlobBindingPosition = Pick<BlobBinding, "record_key" | "stream">;
+
 /**
  * Store methods resolve synchronously on the SQLite backend (bounded-statement
  * primitives return values directly) and asynchronously on the Postgres backend
@@ -62,7 +64,12 @@ export interface BlobBinding extends Record<string, unknown> {
 type MaybeAsync<T> = T | Promise<T>;
 
 export interface BlobStore {
-  listBlobBindings: (blobId: string, opts?: { limit?: number }) => MaybeAsync<readonly BlobBinding[]>;
+  /** One page of the records of one connection that reference the blob, after the last row of the page before. */
+  listBlobBindings: (
+    blobId: string,
+    connectorInstanceId: string,
+    after?: BlobBindingPosition | null
+  ) => MaybeAsync<readonly BlobBinding[]>;
   /**
    * Single indexed point lookup for just `size_bytes`, keyed by `blob_id`
    * (primary key). Distinct from `loadContentAddressedBlob`, which also
@@ -74,15 +81,8 @@ export interface BlobStore {
   loadContentAddressedBlob: (blobId: string) => MaybeAsync<BlobRow | null>;
 }
 
-/**
- * Default cap for `listBlobBindings`. Bindings per blob are domain-bounded
- * in practice (a content-addressed blob is referenced by the records that
- * emit those bytes — usually one, sometimes a small handful when the same
- * payload is shared across records). The cap is a defensive ceiling on the
- * `LIMIT ?` placeholder, not a paging boundary; if we ever need to page,
- * the call site should switch to a cursor-shaped read.
- */
-const DEFAULT_BINDING_LIMIT = 1024;
+/** Rows in one page of `listBlobBindings`. A shorter page is the last one. */
+export const BLOB_BINDING_PAGE = 1024;
 
 /**
  * Construct the storage-backed `BlobStore`.
@@ -95,11 +95,10 @@ const DEFAULT_BINDING_LIMIT = 1024;
 export function createBlobStore(): BlobStore {
   if (isPostgresStorageBackend()) {
     return {
-      listBlobBindings(
-        blobId: string,
-        { limit = DEFAULT_BINDING_LIMIT }: { limit?: number } = {}
-      ): MaybeAsync<readonly BlobBinding[]> {
-        return postgresListBlobBindings(blobId, { limit }) as unknown as Promise<readonly BlobBinding[]>;
+      listBlobBindings(blobId, connectorInstanceId, after): MaybeAsync<readonly BlobBinding[]> {
+        return postgresListBlobBindings(blobId, connectorInstanceId, after ?? null, BLOB_BINDING_PAGE) as unknown as Promise<
+          readonly BlobBinding[]
+        >;
       },
       loadBlobSize(blobId: string): MaybeAsync<number | null> {
         return postgresLoadBlobSize(blobId);
@@ -111,12 +110,9 @@ export function createBlobStore(): BlobStore {
   }
 
   return {
-    listBlobBindings(
-      blobId: string,
-      { limit = DEFAULT_BINDING_LIMIT }: { limit?: number } = {}
-    ): readonly BlobBinding[] {
-      const { rows } = getMany<BlobBinding>(referenceQueries.blobsListBindingsById, [blobId, blobId], { limit });
-      return rows;
+    listBlobBindings(blobId, connectorInstanceId, after): readonly BlobBinding[] {
+      const page = [blobId, connectorInstanceId, after?.stream ?? "", after?.record_key ?? ""];
+      return getMany<BlobBinding>(referenceQueries.blobsListBindingsById, [...page, ...page], { limit: BLOB_BINDING_PAGE }).rows;
     },
     loadBlobSize(blobId: string): number | null {
       const row = getOne<{ size_bytes: number }>(referenceQueries.blobsGetSizeById, [blobId]);

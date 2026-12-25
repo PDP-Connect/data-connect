@@ -233,6 +233,8 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   run_not_writable: 409,
   run_owner_mismatch: 403,
   run_terminal: 503,
+  // This server runs no syncs, so a schedule cannot be changed (index.ts `scheduleControl`).
+  schedules_unavailable: 503,
   source_webhook_event_conflict: 409,
   "source.authorization_details_invalid": 400,
   // The owner approved a review that is no longer the current one.

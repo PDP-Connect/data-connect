@@ -144,7 +144,7 @@ import { ConnectorInstallPrompt } from "./connector-install-prompt.tsx";
 import { AddAnotherAccount } from "./add-another-account.tsx";
 import { RenameConnection } from "./rename-connection.tsx";
 import { updateMayFixLastSync } from "../../lib/source-update-offer.ts";
-import { sourceHeaderLines } from "./source-header-lines.ts";
+import { sourceHeaderLines, sourceOwnName } from "./source-header-lines.ts";
 import { SourceStateSentenceText } from "./source-state-sentence.tsx";
 import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
 import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-words.ts";
@@ -154,7 +154,7 @@ import { SourceUpdateSlot, type SourceUpdateModel } from "./source-update-sectio
 import { personMayChangeInstall } from "../../settings/owner-sessions-data.ts";
 import { buildSourceUpdateModel } from "./source-update-view-model.ts";
 import { buildDemoSourceUpdate } from "./source-detail-demo-data.ts";
-import { connectionDisplayName, sourceAccountLabels } from "../../lib/connection-display-name.ts";
+import { connectionDisplayName, connectionPresentationNames, sourceAccountLabels } from "../../lib/connection-display-name.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 
 
@@ -501,8 +501,6 @@ export default async function ConnectorPage({
       }
       throw err;
     }
-    otherAccounts = <Suspense fallback={null}><OtherAccounts connectionId={model.connectionId} connectorInstanceId={model.connectorInstanceId} connectorId={model.connectorId} /></Suspense>;
-    addAnotherAccountAction = <Suspense fallback={null}><AddAnotherAccount connectorKey={model.connectorId} /></Suspense>;
   }
 
   // Capture the server render instant so the diagnostics recovery panel can arm
@@ -512,6 +510,8 @@ export default async function ConnectorPage({
   const [{ language, zone: personZone }, offset] = await Promise.all([readPersonDateSettings(), practiceModel ? 0 : readPersonOffset()]);
   const zone = practiceModel ? 0 : personZone;
   if (!practiceModel) {
+    otherAccounts = <Suspense fallback={null}><OtherAccounts formatDate={(date) => personDate(date, zone, language, Date.parse(now))} connectionId={model.connectionId} connectorInstanceId={model.connectorInstanceId} connectorId={model.connectorId} /></Suspense>;
+    addAnotherAccountAction = <Suspense fallback={null}><AddAnotherAccount connectorKey={model.connectorId} /></Suspense>;
     try {
       // Defer the shared assembler until the real route loads; renderer tests
       // and practice models keep their own data boundary.
@@ -881,8 +881,7 @@ export function ConnectorPageView({
   const archived = isArchivedSource(source);
   const serviceName = archived ? archivedSourceName(manifest) : dataSourceServiceName(manifest, connectorId);
   const deviceSource = source.source_kind === "local_device";
-  const savedName = deviceSource ? collectorDeviceName(source.display_name, serviceName) : source.display_name;
-  const displayName = connectionDisplayName(savedName, serviceName, source.connector_id);
+  const displayName = sourceOwnName(source, serviceName);
   const earlyNotice = archived ? undefined : earlyConnectorNotice(serviceName, manifest.capabilities?.public_listing?.tier);
   const running = overview.isRunning;
   const revoked = isRevokedConnection(overview);
@@ -1036,6 +1035,9 @@ export function ConnectorPageView({
   const header = archived
     ? { account: sourceAccountLabels([source]).get(source.connection_id) || null, title: serviceName }
     : sourceHeaderLines({ displayName, serviceName, sameSourceConnections: model.completeAccountCount });
+  // Two accounts without a name of their own are told apart as the list does it: "added Dec 12".
+  header.account ??= deviceSource || archived || model.completeAccountCount === 1 ? null
+    : connectionPresentationNames([source], (date) => personDate(date, zone, language, renderedAt.getTime())).get(source.connection_id)?.under ?? null;
   const page = (
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}
@@ -1207,11 +1209,19 @@ async function SourceWaitRecommendation(props: { connectorId: string; connection
   return waits.has(props.connectionId) ? <WaitRecommendation {...props} /> : null;
 }
 
-async function OtherAccounts({ connectionId, connectorInstanceId, connectorId }: { connectionId: string; connectorInstanceId: string | null; connectorId: string }) {
+async function OtherAccounts({ connectionId, connectorInstanceId, connectorId, formatDate }: { connectionId: string; connectorInstanceId: string | null; connectorId: string; formatDate: (date: string) => string }) {
   const accounts = await listConnectionsByConnector(connectorId);
   const others = accounts.filter((account) => account.connector_instance_id !== connectionId && account.connector_instance_id !== connectorInstanceId && account.status !== "revoked" && Boolean(account.display_name?.trim()) && account.display_name !== "this data source");
   if (others.length === 0) return null;
-  return <OtherAccountsLine accounts={others.map((account) => ({ connectionId: account.connector_instance_id, displayName: connectionDisplayName(account.display_name, null, connectorId) }))} />;
+  const nameOf = (account: (typeof accounts)[number]) => connectionDisplayName(account.display_name, null, connectorId);
+  // A name that is only the service's says nothing beside another account of it, so it gets the list's date.
+  const service = connectionDisplayName(null, null, connectorId);
+  return <OtherAccountsLine accounts={others.map((account) => ({
+    connectionId: account.connector_instance_id,
+    displayName: nameOf(account) === service
+      ? connectionPresentationNames([{ connection_added_at: account.created_at, connection_has_sibling: true, connection_id: account.connector_instance_id, connector_id: connectorId, display_name: account.display_name }], formatDate).get(account.connector_instance_id)?.line ?? service
+      : nameOf(account),
+  }))} />;
 }
 
 function OtherAccountsLine({ accounts }: { accounts: readonly { connectionId: string; displayName: string }[] }) {

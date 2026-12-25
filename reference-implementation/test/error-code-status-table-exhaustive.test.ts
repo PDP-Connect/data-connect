@@ -145,6 +145,7 @@ const EXPECTED_CODE_TO_STATUS = {
   run_not_writable: 409,
   run_owner_mismatch: 403,
   run_terminal: 503,
+  schedules_unavailable: 503,
   source_webhook_event_conflict: 409,
   "source.authorization_details_invalid": 400,
   stale_review: 409,
