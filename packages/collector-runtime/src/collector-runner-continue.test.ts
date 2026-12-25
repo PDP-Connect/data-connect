@@ -107,6 +107,16 @@ function withheldStreams(commit: Record<string, unknown>): string[] {
     .map((fact) => fact.stream);
 }
 
+/** The server's answer for a source that is not active (`resolveAuthorizedDeviceSource`). */
+const REMOVED_SOURCE = {
+  error: {
+    code: "permission_error",
+    message: "source_instance_id is not authorized for an active connector instance",
+    param: "source_instance_id",
+    type: "permission_error",
+  },
+};
+
 /** A server that keeps records and position, plus one collector install and one source. */
 async function startFixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "collector-continue-"));
@@ -137,6 +147,12 @@ async function startFixture(t: TestContext) {
     refusePosition: false,
     /** Answers the start of a run with a server error. */
     refuseRunStart: false,
+    /** Refuses every batch with this answer. */
+    refusal: null as { body: unknown; status: number } | null,
+    /** Answers every request as the server does while the person has removed this source. */
+    removed: false,
+    /** Requests answered while the source was removed. */
+    askedWhileRemoved: 0,
     /** Each run it has registered, with the number it gave the run. */
     runNumbers: new Map<string, number>(),
     sent: [] as SentRecord[],
@@ -167,6 +183,11 @@ async function startFixture(t: TestContext) {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(value));
     };
+    if (server.removed) {
+      server.askedWhileRemoved += 1;
+      answer(403, REMOVED_SOURCE);
+      return;
+    }
     if (url.endsWith("/state")) {
       if (req.method === "PUT") {
         if (server.refusePosition) {
@@ -181,6 +202,10 @@ async function startFixture(t: TestContext) {
       answer(200, { status: "accepted" });
     } else if (url.includes("/ingest-batches")) {
       server.peakPending = Math.max(server.peakPending, pendingBatches());
+      if (server.refusal) {
+        answer(server.refusal.status, server.refusal.body);
+        return;
+      }
       if (server.ingestStatus !== 201) {
         answer(server.ingestStatus, { error: { code: "synthetic" } });
         return;
@@ -875,3 +900,81 @@ test("a position waits while the server cannot say whether it was restored", asy
   }
   assert.deepEqual(server.state, { messages: "end-of-history" });
 });
+
+test("batches refused because the source was removed during a run arrive once after its return", async (t) => {
+  const { config, queuePath, run, runToEnd, server, setSource } = await startFixture(t);
+  const connector = { ...config(["", "coverage"]).connector, ...COVERAGE_SPEC };
+  const source = history(8);
+  await setSource(source);
+  server.beforeIngest = (store) => {
+    store();
+    server.removed = server.records.size === 2;
+  };
+
+  // The first run is cut by the removal; the later ones stop at their check-in.
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each run continues from the one before it.
+    await assert.rejects(run({ connector }), /403/u);
+  }
+
+  const outbox = new LocalDeviceOutbox({ path: queuePath });
+  const waiting = outbox.summary({ sourceInstanceId: SOURCE_ID });
+  outbox.close();
+  assert.equal(waiting.deadLetter, 0, "nothing is set aside for good");
+  assert.ok(waiting.ready > 0);
+  assert.ok(server.askedWhileRemoved <= 14, `${server.askedWhileRemoved} requests while the source was removed`);
+
+  server.removed = false;
+  server.beforeIngest = null;
+  await runToEnd({ connector });
+  assert.deepEqual(server.records, sourceContent(source));
+  assert.equal(server.sent.length, source.length, "each record arrives once");
+  assert.equal(server.heartbeats.at(-1)?.status, "healthy");
+});
+
+test("a source that is back takes the batches an earlier version set aside, with nobody's help", async (t) => {
+  const { queuePath, run, runToEnd, server, setSource } = await startFixture(t);
+  const source = history(5);
+  await setSource(source);
+  server.beforeIngest = (store) => {
+    store();
+    server.removed = true;
+  };
+  await assert.rejects(run(), /403/u);
+  // What an earlier version leaves after its fifth refusal, with the error text as it is stored.
+  const db = new DatabaseSync(queuePath);
+  const { changes } = db
+    .prepare(
+      `UPDATE local_device_outbox
+          SET status = 'dead_letter', attempt_count = 5,
+              last_error = (SELECT last_error FROM local_device_outbox WHERE last_error IS NOT NULL LIMIT 1)
+        WHERE status = 'ready' AND kind = 'record_batch'`
+    )
+    .run();
+  db.close();
+  assert.ok(Number(changes) > 0);
+
+  server.removed = false;
+  server.beforeIngest = null;
+  await runToEnd();
+  assert.deepEqual(server.records, sourceContent(source));
+  assert.equal(server.sent.length, source.length, "each record arrives once");
+});
+
+for (const [reason, refusal] of [
+  ["the device's sign-in", { code: "permission_error", message: "Device credential is not valid for this device" }],
+  ["a field of the batch", { code: "invalid_request", param: "batch_seq" }],
+] as const) {
+  test(`a refusal because of ${reason} still counts, and the batch is set aside`, async (t) => {
+    const { queuePath, run, server, setSource } = await startFixture(t);
+    await setSource(history(2));
+    server.refusal = { body: { error: refusal }, status: reason === "a field of the batch" ? 400 : 403 };
+    const result = await run();
+    assert.ok(result.outboxSummary.deadLetter > 0);
+
+    server.refusal = null;
+    const again = await run();
+    assert.equal(again.autoRecoveredTransientDeadLetters, 0);
+    assert.ok(new LocalDeviceOutbox({ path: queuePath }).summary({ sourceInstanceId: SOURCE_ID }).deadLetter > 0);
+  });
+}
