@@ -134,6 +134,10 @@ export function AppsGroups({
   }));
   const displayedUnused = sortAppsByRecentReading(activeView.filter((app) => !recent.includes(app)));
   const sortedUnused = sortAppsByRecentReading(unused);
+  // The fold counts the apps it draws. An older approval of an app that read lately is not an app that has not read.
+  const foldName = displayedUnused.length
+    ? countWords(displayedUnused.length, { one: "more app, not read in 30 days", other: "more apps, not read in 30 days" }, language)
+    : countWords(unused.length, { one: "older approval, not used in 30 days", other: "older approvals, not used in 30 days" }, language);
   const filtering = query.trim() !== "";
   const foldShown = foldOpen || filtering || recent.length === 0;
   const matches = (app: AppAccess, filter: string) => `${app.name} ${app.place}`.toLowerCase().includes(filter.trim().toLowerCase());
@@ -208,7 +212,7 @@ export function AppsGroups({
                 <RowGroup>
                   <Row
                     expanded={foldShown}
-                    name={countWords(unused.length, { one: "more app, not read in 30 days", other: "more apps, not read in 30 days" }, language)}
+                    name={foldName}
                     onClick={() => setFoldOpen(!foldOpen)}
                   />
                 </RowGroup>

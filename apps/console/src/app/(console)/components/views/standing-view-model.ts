@@ -478,8 +478,13 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   const recentApprovals = input.approvals.filter((approval) => isRecentNeed(approvalNeedingSince(approval), nowMs));
   const olderApprovalCount = input.approvals.length - recentApprovals.length;
   const sourceGroups = Map.groupBy(recentSources, needKind);
-  const needsFor = (kind: HomeNeedKind) =>
-    sourceNeedGroup(kind, sourceGroups.get(kind) ?? [], input.now, person);
+  const needsFor = (kind: HomeNeedKind) => {
+    const rows = sourceGroups.get(kind) ?? [];
+    // A setup that never finished is not a source that needs a repair: it stands by itself, outside that count.
+    const alone = kind === "install" ? rows.filter((row) => !isRepair(row)) : [];
+    return [rows.filter((row) => !alone.includes(row)), ...alone.map((row) => [row])]
+      .flatMap((group) => sourceNeedGroup(kind, group, input.now, person));
+  };
   const approvals = oldestFirst(recentApprovals, (approval) => approval.created_at).map((approval) =>
     approvalRow(approval, input.now, input.hrefs, knownNames, person),
   );

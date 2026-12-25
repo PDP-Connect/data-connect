@@ -946,7 +946,9 @@ function didNotComeRow(source: RefConnectorSummary, options: SourceStatusOptions
   if (automaticRetry(source)) {
     return retryingStatus(source, options, name, false, known?.sentence);
   }
-  const answered = atTheServiceAnswer(source, options, known, words, retryAfterFailure(source, !known?.slowDown));
+  const offered = retryAfterFailure(source, !known?.slowDown);
+  // With no sync to offer because the server refused one, the line says what the server said.
+  const answered = atTheServiceAnswer(source, options, known, offered ? words : `${words}${refusalTail(source, options)}`, offered);
   return { row: 16, words: answered.text, tone: "plain", action: answered.action, sentence: { text: answered.text, slot: null }, problem: true };
 }
 
@@ -1161,9 +1163,9 @@ function sourceNeedsYou(status: Pick<MatchedStatus, "needsOwner" | "action">): b
   return status.needsOwner ?? actionIsRequired(status.action);
 }
 
-/** Said when the last sync was cut off by DataConnect closing and the page offers no step to finish it. */
 /** The group and the Home count for a source that is missing something, however lately it synced. */
 export const NOT_FULLY_UP_TO_DATE = "Not fully up to date";
+/** Said when the last sync was cut off by DataConnect closing and the page offers no step to finish it. */
 export const CUT_OFF_BY_CLOSE = "Stopped when DataConnect closed. What it had copied is kept.";
 /** The terminal reason a run carries when DataConnect closed while it was running. */
 export const CUT_OFF_REASON = "orphaned_started_run";

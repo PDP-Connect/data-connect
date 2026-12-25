@@ -1804,6 +1804,9 @@ test("the repair group counts only what Data sources lists in it", () => {
 
   assert.deepEqual(home.needs.map((need) => need.name), ["2 data sources need a repair."]);
   assert.deepEqual(home.olderNeeds, [{ href: "/sources#older-source-needs", line: "1 data source has been waiting more than a week" }]);
+
+  const lately = homeOf([...active, needSince(ago(2), "Library", { total_records: 0, total_records_state: "known_zero" })]);
+  assert.deepEqual(lately.needs.map((need) => need.name), ["2 data sources need a repair.", "Library"], "an unfinished setup from this week stands by itself");
 });
 
 test("a need is recent for exactly seven days, and a request is dated by when it was made", () => {

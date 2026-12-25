@@ -107,7 +107,7 @@ test("revoke copy retains records, stops future collection, and says it signs ou
   const src = await read(DANGER_ZONE_FILE);
   assert.match(src, /Stops syncing and signs DataConnect out of/);
   assert.match(src, /Your records stay here/);
-  assert.match(src, /if \(appNames === null\) return .*Apps that can read them still can/);
+  assert.match(src, /appNames\?\.length === 0 \? kept : .*Apps that can read them still can/);
 });
 
 test("the danger zone submits the exact connection without referring to sibling sessions", async () => {

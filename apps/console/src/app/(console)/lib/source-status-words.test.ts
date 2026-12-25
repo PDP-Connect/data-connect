@@ -957,6 +957,10 @@ test("a degraded partial slow-down with no automatic retry shows the slow-down c
   assert.equal(result.words, "Not copied: friends. Steam asked DataConnect to slow down. Wait a while, then try again.");
   assert.deepEqual(result.action, { kind: "sync_now", label: "Try again", filled: false });
   assert.equal(result.needsYou, false);
+  // When the server refuses a sync by hand, no button is drawn, so the line gives the server's answer.
+  const refused = sourceStatusWords({ ...slow, manual_start: { admitted: false, reason: "provider_pressure_cooldown", until: new Date(NOW.getTime() + 3_600_000).toISOString() } }, { now: NOW });
+  assert.equal(refused.action, null);
+  assert.match(refused.words, /^Not copied: friends\. Steam asked DataConnect to slow down\. \S+/);
 });
 
 // Round 8 B3: "needs the owner" is its own fact; a device state with no local step still needs them.

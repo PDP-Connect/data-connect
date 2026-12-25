@@ -301,7 +301,7 @@ test("unused registrations grouped under a recent sibling can still be removed",
   const view = render(React.createElement(AppsGroups, {
     now: Date.parse("2026-12-06"), apps: [recent, dormant],
   }));
-  fireEvent.click(view.getByRole("button", { name: "1 more app, not read in 30 days" }));
+  fireEvent.click(view.getByRole("button", { name: "1 older approval, not used in 30 days" }));
   fireEvent.click(view.getByRole("button", { name: "Remove access for several apps" }));
   assert.deepEqual(view.getAllByRole<HTMLInputElement>("checkbox").map((tick) => tick.value), ["dormant"]);
   fireEvent.click(view.getByRole("button", { name: "Tick all" }));

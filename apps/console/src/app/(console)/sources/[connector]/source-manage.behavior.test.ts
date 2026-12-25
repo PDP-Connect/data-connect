@@ -126,8 +126,8 @@ function keptRecordsDescription(container: HTMLElement): HTMLElement {
 
 for (const [names, consequence] of [
   [[], "Your records stay here."],
-  [["Archive Reader"], "Your records stay here, and apps you approved can still read them."],
-  [["Archive Reader", "Claude", "Calendar Reader"], "Your records stay here, and apps you approved can still read them."],
+  [["Archive Reader"], "Your records stay here. Apps that can read them still can."],
+  [["Archive Reader", "Claude", "Calendar Reader"], "Your records stay here. Apps that can read them still can."],
 ] as const) {
   test(`keeping records describes ${names.length} reading apps and leaves the delete choice unchanged`, async () => {
     const appNames = Promise.resolve(names);
