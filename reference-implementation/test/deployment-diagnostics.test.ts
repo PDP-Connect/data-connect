@@ -36,6 +36,8 @@ import {
   shouldAttemptSemanticUplift,
 } from "../server/deployment-diagnostics.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
+import { configureSemanticBackend, getReportedSemanticBackend, getSemanticBackend } from "../server/search-semantic.ts";
+import { intelMacSemanticBackend } from "./helpers/intel-mac-semantic-backend.ts";
 
 /**
  * `server/index.js` (startServer) is untyped JS (allowJs, checkJs:false)
@@ -76,6 +78,8 @@ function fakeBackend(overrides = {}) {
     ...overrides,
   };
 }
+
+const INTEL_MAC_SENTENCE = /^Search by meaning does not work on Macs with an Intel chip/;
 
 function manifestWithSemantic() {
   return {
@@ -506,6 +510,29 @@ test("lexical backend posture reports pg_search fallback without changing active
   assert.match(warning.message, /native Postgres full-text search/);
   // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
   assert.match(warning.message, /recall disclosure/);
+});
+
+test("a Mac with an Intel chip gets the reason, and no word about a missing model or a failed download", () => {
+  configureSemanticBackend(intelMacSemanticBackend());
+  try {
+    assert.equal(getSemanticBackend(), null, "nothing may use it");
+    const report = buildDeploymentDiagnostics({
+      backend: getReportedSemanticBackend() as Parameters<typeof buildDeploymentDiagnostics>[0]["backend"],
+      db: { vectorIndexKind: "sqlite-vec" },
+      dbPath: ":memory:",
+      env: {},
+      indexState: null,
+      manifests: [{ manifest: manifestWithSemantic(), provenance: "polyfill-registered" }],
+    });
+    assert.equal(report.semantic.backend.warm_status?.reason, "intel_mac_unsupported");
+    const messages = report.warnings
+      .filter((w) => ["backend_unavailable", "missing_model_cache", "download_disabled"].includes(w.code))
+      .map((w) => w.message);
+    assert.equal(messages.length, 1);
+    assert.match(String(messages[0]), INTEL_MAC_SENTENCE);
+  } finally {
+    configureSemanticBackend(null);
+  }
 });
 
 test("backend unavailability is reported even with zero participation", () => {

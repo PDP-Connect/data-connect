@@ -335,6 +335,16 @@ test("an Intel Mac says why search by meaning does not work, and offers no resta
   )
   assert.equal(search.action, undefined)
   assert.equal(search.href, undefined)
+  const storage = plainServerChecks(
+    { ...intelMacInputs(model.inputs), vectorIndexHealth: { behind_sources: [], cause: "no_backend", kind: "broken" } } as typeof model.inputs,
+    model.address,
+    model.probe
+  ).find(row => row.name === "Storage")!
+  assert.equal(storage.status, "ok")
+  assert.equal(
+    storage.sentence,
+    "Search by meaning does not work on Macs with an Intel chip, so its index is not being updated."
+  )
 })
 
 test("the detailed search check does not suggest a download on an Intel Mac", () => {

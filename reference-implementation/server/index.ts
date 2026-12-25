@@ -707,6 +707,7 @@ import {
   computeIndexState as computeSemanticIndexState,
   computeSearchIndexHealth,
   configureSemanticBackend,
+  getReportedSemanticBackend,
   getSemanticBackend,
   getSemanticCapabilityIdentity,
   getSemanticIndexBackfillProgress,
@@ -6268,7 +6269,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         {
           computeIndexHealth: () => computeSearchIndexHealth(),
           computeIndexState: () => computeSemanticIndexState(),
-          getBackend: () => getSemanticBackend(),
+          getBackend: () => getReportedSemanticBackend(),
           getBackfillProgress: () => getSemanticIndexBackfillProgress(),
           getConfiguredNativeManifest: () => getConfiguredNativeManifest(),
           getConnectorManifest: (connectorId: string) => getConnectorManifest(connectorId),

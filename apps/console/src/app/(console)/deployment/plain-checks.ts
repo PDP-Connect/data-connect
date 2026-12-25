@@ -99,7 +99,10 @@ function storageCheck(inputs: ServerInputs, language: string): PlainCheck {
           : {
               name: "Storage",
               status: "ok",
-              sentence: "Search by meaning is off because no search model is set up, so its index is not being updated.",
+              sentence:
+                inputs.embeddingWarmStatus?.reason === "intel_mac_unsupported"
+                  ? "Search by meaning does not work on Macs with an Intel chip, so its index is not being updated."
+                  : "Search by meaning is off because no search model is set up, so its index is not being updated.",
             }
       case "ok":
         break
