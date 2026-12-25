@@ -63,10 +63,9 @@ export interface RemoteAccessConfig {
   /**
    * The owner's pin for the console's loopback port: the target of an
    * owner-maintained route (a reverse proxy, a Cloudflare dashboard route).
-   * Applies to every provider. A taken pin fails the desktop console's start
-   * instead of moving it. `null`/absent uses the desktop supervisor's
-   * persisted stable port (`src-tauri/src/console_port.rs`), which falls
-   * back loudly when it is taken.
+   * Applies to every provider. `null`/absent uses the desktop supervisor's
+   * persisted stable port. Either one falls back loudly when it is taken
+   * (`src-tauri/src/console_port.rs`).
    *
    * This is a supervisor launch parameter, not a PLATFORM-OWNED env var like
    * PORT/AS_PORT/RS_PORT (see README.md, "Config precedence") -- it never

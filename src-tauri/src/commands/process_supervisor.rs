@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io::{self, BufRead, BufReader};
-use std::net::TcpListener;
+use std::net::{Ipv6Addr, TcpListener};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -166,10 +166,13 @@ pub enum Readiness {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RestartPolicy {
-    /// `max` is the number of restarts after the initial attempt.
+    /// `max` is the number of restarts after the initial attempt. A process
+    /// that stayed ready for `reset_after` starts again from zero, so rare
+    /// crashes over a long session never add up to the limit.
     Bounded {
         max: u32,
         backoff: Duration,
+        reset_after: Duration,
     },
     Never,
 }
@@ -212,6 +215,9 @@ pub enum LifecycleState {
     Ready,
     Exited { code: Option<i32> },
     Restarting,
+    /// The process was ready once, ended without a request to stop, and the
+    /// supervisor will not start it again. Always the last event.
+    GaveUp,
     Stopped,
 }
 
@@ -274,6 +280,7 @@ impl From<io::Error> for SupervisorError {
 
 struct SupervisorState {
     stopping: AtomicBool,
+    was_ready: AtomicBool,
     child: Arc<Mutex<Option<Child>>>,
     #[cfg(unix)]
     process_group_id: Arc<Mutex<Option<libc::pid_t>>>,
@@ -292,6 +299,7 @@ impl SupervisorState {
     fn new() -> Self {
         Self {
             stopping: AtomicBool::new(false),
+            was_ready: AtomicBool::new(false),
             child: Arc::new(Mutex::new(None)),
             #[cfg(unix)]
             process_group_id: Arc::new(Mutex::new(None)),
@@ -590,13 +598,21 @@ impl Supervisor {
             .name(format!("{}-supervisor", spec.label))
             .spawn(move || {
                 run_supervisor(
-                    spec,
+                    spec.clone(),
                     port,
-                    thread_state,
-                    thread_sink,
+                    Arc::clone(&thread_state),
+                    Arc::clone(&thread_sink),
                     thread_observer,
                     ready_sender,
                 );
+                // Before the first readiness, `start` returns the failure to
+                // its caller. After it, nobody is waiting, so every end that
+                // was not asked for is reported here, whatever ended it.
+                if thread_state.was_ready.load(Ordering::Acquire)
+                    && !thread_state.stopping.load(Ordering::Acquire)
+                {
+                    emit(&spec, &thread_sink, LifecycleState::GaveUp);
+                }
             })
             .map_err(SupervisorError::Io)?;
 
@@ -623,6 +639,12 @@ pub struct SupervisorHandle {
 impl SupervisorHandle {
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// The supervisor thread is done: its process is not running and will not
+    /// be started again.
+    pub(crate) fn has_ended(&self) -> bool {
+        self.state.finished.lock().is_ok_and(|finished| *finished)
     }
 
     /// Request graceful shutdown and wait until the supervisor has reaped its
@@ -798,6 +820,7 @@ fn run_supervisor(
                 if !readiness_reported {
                     let _ = ready_sender.send(Ok(()));
                     readiness_reported = true;
+                    state.was_ready.store(true, Ordering::Release);
                 }
                 if monitor_ready_process(&spec, &state, &sink, &mut restart_count) {
                     continue;
@@ -880,6 +903,7 @@ fn monitor_ready_process(
     sink: &Arc<dyn EventSink>,
     restart_count: &mut u32,
 ) -> bool {
+    let ready_since = Instant::now();
     loop {
         if state.stopping.load(Ordering::Acquire) {
             match stop_current_child(spec, state) {
@@ -910,6 +934,11 @@ fn monitor_ready_process(
                         code: status.code(),
                     },
                 );
+                if matches!(spec.restart, RestartPolicy::Bounded { reset_after, .. }
+                    if ready_since.elapsed() >= reset_after)
+                {
+                    *restart_count = 0;
+                }
                 if !schedule_restart(spec, state, sink, restart_count, "process exited") {
                     return false;
                 }
@@ -933,7 +962,7 @@ fn schedule_restart(
 ) -> bool {
     let (max, backoff) = match spec.restart {
         RestartPolicy::Never => return false,
-        RestartPolicy::Bounded { max, backoff } => (max, backoff),
+        RestartPolicy::Bounded { max, backoff, .. } => (max, backoff),
     };
     if *restart_count >= max || state.stopping.load(Ordering::Acquire) {
         log::error!(
@@ -2241,7 +2270,31 @@ pub(crate) fn allocate_loopback_port(
 }
 
 fn loopback_port_is_free(port: u16) -> bool {
-    TcpListener::bind(("127.0.0.1", port)).is_ok() && TcpListener::bind(("::1", port)).is_ok()
+    loopback_port_is_free_with(port, Ipv6Addr::LOCALHOST)
+}
+
+/// `ipv6_loopback` is a parameter so a test can name an address this machine
+/// does not have, which is what `::1` is where IPv6 is off.
+fn loopback_port_is_free_with(port: u16, ipv6_loopback: Ipv6Addr) -> bool {
+    if TcpListener::bind(("127.0.0.1", port)).is_err() {
+        return false;
+    }
+    match TcpListener::bind((ipv6_loopback, port)) {
+        Ok(_) => true,
+        // Nothing can hold a port on an address that does not exist.
+        Err(error) => ipv6_is_unavailable(&error),
+    }
+}
+
+fn ipv6_is_unavailable(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    let unsupported = error.raw_os_error() == Some(libc::EAFNOSUPPORT);
+    // WSAEAFNOSUPPORT
+    #[cfg(windows)]
+    let unsupported = error.raw_os_error() == Some(10047);
+    #[cfg(not(any(unix, windows)))]
+    let unsupported = false;
+    unsupported || error.kind() == io::ErrorKind::AddrNotAvailable
 }
 
 #[cfg(test)]
@@ -3310,6 +3363,7 @@ if (!fs.existsSync(identity)) {{
         spec.restart = RestartPolicy::Bounded {
             max: 1,
             backoff: Duration::ZERO,
+            reset_after: Duration::from_secs(600),
         };
         // Allow the system's orphan reaper to remove killed descendants.
         spec.stop.escalate = Duration::from_secs(10);
@@ -3351,6 +3405,131 @@ if (!fs.existsSync(identity)) {{
         assert_exited_leader_tree_is_gone_before_restart(false);
     }
 
+    fn restarting_spec(script: &NamedTempFile, reset_after: Duration) -> ProcessSpec {
+        let mut spec = base_spec(
+            script.path(),
+            Readiness::StdoutMarker {
+                marker: "READY".to_string(),
+                deadline: Duration::from_secs(20),
+            },
+        );
+        spec.restart = RestartPolicy::Bounded {
+            max: 1,
+            backoff: Duration::from_millis(20),
+            reset_after,
+        };
+        spec
+    }
+
+    /// A real process that says it is ready, then crashes.
+    fn crash_after(alive_ms: u32) -> NamedTempFile {
+        node_script(&format!(
+            "console.log('READY'); setTimeout(() => process.exit(17), {alive_ms});"
+        ))
+    }
+
+    fn wait_for_states(
+        sink: &RecordingSink,
+        done: impl Fn(&[LifecycleState]) -> bool,
+    ) -> Vec<LifecycleState> {
+        let deadline = Instant::now() + Duration::from_secs(40);
+        loop {
+            let seen = states(sink);
+            if done(&seen) || Instant::now() >= deadline {
+                return seen;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_ready_process_that_cannot_be_restarted_reports_that_it_gave_up() {
+        let script = crash_after(50);
+        let sink = Arc::new(RecordingSink::default());
+        let handle = Supervisor::new(
+            restarting_spec(&script, Duration::from_secs(600)),
+            ArcSink(Arc::clone(&sink)),
+        )
+        .start()
+        .unwrap();
+
+        let seen = wait_for_states(&sink, |seen| seen.contains(&LifecycleState::GaveUp));
+
+        assert_eq!(seen.last(), Some(&LifecycleState::GaveUp), "{seen:?}");
+        assert_eq!(
+            seen.iter().filter(|state| matches!(state, LifecycleState::Ready)).count(),
+            2,
+            "one start and the one restart it is allowed: {seen:?}"
+        );
+        assert!(handle.has_ended());
+    }
+
+    #[test]
+    fn a_requested_stop_is_not_reported_as_giving_up() {
+        let script = node_script("console.log('READY'); setInterval(() => {}, 1000);");
+        let sink = Arc::new(RecordingSink::default());
+        let handle = Supervisor::new(
+            restarting_spec(&script, Duration::from_secs(600)),
+            ArcSink(Arc::clone(&sink)),
+        )
+        .start()
+        .unwrap();
+        assert!(!handle.has_ended());
+        handle.stop().unwrap();
+        thread::sleep(Duration::from_millis(100));
+        assert!(!states(&sink).contains(&LifecycleState::GaveUp));
+    }
+
+    #[test]
+    fn a_process_that_ran_long_enough_has_all_its_restarts_again() {
+        let script = crash_after(150);
+        let sink = Arc::new(RecordingSink::default());
+        // The limit is one restart, and each run outlasts `reset_after`.
+        let handle = Supervisor::new(
+            restarting_spec(&script, Duration::from_millis(100)),
+            ArcSink(Arc::clone(&sink)),
+        )
+        .start()
+        .unwrap();
+        let restarts = |seen: &[LifecycleState]| {
+            seen.iter().filter(|state| matches!(state, LifecycleState::Restarting)).count()
+        };
+
+        let seen = wait_for_states(&sink, |seen| {
+            restarts(seen) >= 4 || seen.contains(&LifecycleState::GaveUp)
+        });
+
+        let _ = handle.stop();
+        assert!(restarts(&seen) >= 4, "{seen:?}");
+        assert!(!seen.contains(&LifecycleState::GaveUp), "{seen:?}");
+    }
+
+    /// 2001:db8::/32 is reserved for documentation, so this machine does not
+    /// have it, as a machine without IPv6 does not have ::1.
+    const ABSENT_IPV6: Ipv6Addr = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
+
+    #[test]
+    fn a_computer_without_ipv6_still_has_free_ports() {
+        let port = allocate_loopback_port(false, None).unwrap();
+        assert!(
+            loopback_port_is_free_with(port, ABSENT_IPV6),
+            "bind says {:?}",
+            TcpListener::bind((ABSENT_IPV6, port)).err()
+        );
+        #[cfg(unix)]
+        assert!(ipv6_is_unavailable(&io::Error::from_raw_os_error(libc::EAFNOSUPPORT)));
+    }
+
+    #[test]
+    fn a_port_held_on_either_loopback_address_is_taken() {
+        let held = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        assert!(!loopback_port_is_free_with(held.local_addr().unwrap().port(), ABSENT_IPV6));
+        // Skipped only where ::1 does not exist.
+        if let Ok(held) = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)) {
+            assert!(!loopback_port_is_free(held.local_addr().unwrap().port()));
+        }
+    }
+
     #[test]
     fn bounded_restart_recovers_after_one_real_child_crash() {
         let marker = NamedTempFile::new().unwrap();
@@ -3380,6 +3559,7 @@ if (!fs.existsSync(marker)) {{
         spec.restart = RestartPolicy::Bounded {
             max: 1,
             backoff: Duration::from_millis(50),
+            reset_after: Duration::from_secs(600),
         };
         let handle = Supervisor::new(spec, ArcSink(Arc::clone(&sink)))
             .start()
