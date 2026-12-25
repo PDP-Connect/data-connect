@@ -84,5 +84,7 @@ export function syncingOnSchedule(summaries: readonly RefConnectorSummary[]): nu
   return summaries.filter((source) => source.source_kind !== "local_device" && source.status !== "paused" && source.status !== "revoked" && source.schedule?.enabled).length;
 }
 export function scheduleSummaryLine(total: number, scheduled: number, partial: boolean): string {
+  // All of them on a schedule is one count, not the same count twice.
+  if (!partial && total > 0 && scheduled === total) return `${dataSources(total)}, ${total === 1 ? "" : "all "}syncing on a schedule.`;
   return `${dataSources(total)} · ${scheduled} syncing on a schedule${partial ? " on this page" : ""}.`;
 }

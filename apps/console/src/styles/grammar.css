@@ -1518,5 +1518,6 @@ html[data-loading-clock] [data-loading-deadline]:not([data-loading-expired]) > .
 @media (max-width: 600px) {
   .rr-g-row--schedule[data-mark] { grid-template-columns: var(--row-mark) minmax(0, 1fr); }
   .rr-g-row--schedule .rr-g-row__trail { grid-column: 1 / -1; justify-content: flex-start; margin-top: var(--row-gap); }
-  .rr-g-row--schedule .rr-g-buttons { flex-wrap: wrap; }
+  /* The menu takes what Pause leaves, so the two stay on one line. */
+  .rr-g-row--schedule .pdpp-select { flex: 1; min-inline-size: 0; }
 }

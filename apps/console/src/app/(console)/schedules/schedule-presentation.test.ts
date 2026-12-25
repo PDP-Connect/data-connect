@@ -94,7 +94,9 @@ test("choice labels use dots, not nested brackets", () => {
 
 test("the summary line counts with the right plurals and says 'on a schedule'", async () => {
   const { scheduleSummaryLine } = await import("./schedule-presentation.ts");
-  assert.equal(scheduleSummaryLine(1, 1, false), "1 data source · 1 syncing on a schedule.");
+  assert.equal(scheduleSummaryLine(1, 1, false), "1 data source, syncing on a schedule.");
+  assert.equal(scheduleSummaryLine(34, 34, false), "34 data sources, all syncing on a schedule.");
+  assert.equal(scheduleSummaryLine(2, 2, true), "2 data sources · 2 syncing on a schedule on this page.");
   assert.equal(scheduleSummaryLine(6, 2, false), "6 data sources · 2 syncing on a schedule.");
   assert.equal(scheduleSummaryLine(3, 0, true), "3 data sources · 0 syncing on a schedule on this page.");
 });

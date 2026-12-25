@@ -472,3 +472,10 @@ test("a paused archive resumes by its sign-in, a paused account by a button, and
     await close();
   }
 });
+
+test("a row says when its source last synced; a paused row and a never-synced one keep their own words", async () => {
+  const synced = { last_successful_run: { last_at: new Date(Date.now() - 3 * 86_400_000).toISOString() } as never, source_kind: "account" as never };
+  assert.match((await plainRow(makeSummary({ ...synced, schedule: makeSchedule() }))).body.textContent ?? "", /Last synced 3 days ago/);
+  assert.doesNotMatch((await plainRow(makeSummary({ ...synced, status: "paused", schedule: makeSchedule() }))).body.textContent ?? "", /Last synced/);
+  assert.doesNotMatch((await plainRow(makeSummary({ source_kind: "account", schedule: makeSchedule() }))).body.textContent ?? "", /Last synced/);
+});

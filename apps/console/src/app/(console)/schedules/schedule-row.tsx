@@ -21,6 +21,7 @@ import { pausedScheduleReason, scheduleChoices, scheduleRefusalReason, scheduleS
 import { formatIntervalWords } from "./schedule-cadence-words.ts";
 import { deleteScheduleAction, pauseSyncingAction, resumeSyncingAction, upsertScheduleAction } from "./actions.ts";
 import { recordsKept } from "@pdpp/display/standing-words";
+import { lastSuccessfulSync, sourceLastSyncAge } from "../lib/schedule-words.ts";
 import { visibleTimeout } from "./visible-timeout.ts";
 import { SourceCadenceControl } from "../components/source-cadence-control.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
@@ -321,7 +322,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
         label="schedule"
         mark={connectorIcon !== undefined ? <ConnectorMark connectorId={summary.connector_id} icon={connectorIcon} name={displayName} /> : undefined}
         name={<Link href={recordsHref}>{displayName}</Link>}
-        second={secondLine()}
+        second={[secondLine(), paused ? null : sourceLastSyncAge(lastSuccessfulSync(summary), observedAt, dates)?.text].filter(Boolean).join(" · ") || undefined}
       >
         {schedule?.enabled && !paused ? waitRecommendation : null}
         {shownToast ? <div className="rr-g-stack" role="status"><p>{shownToast.text ?? (shownToast.kind === "warning" ? "The schedule changed with a warning." : scheduleRefusalReason(summary, displayName, shownToast.turnsOn === true) ?? "This change could not be saved. Try again.")}</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(shownToast.message)}>Copy details for support</Button></div></div> : null}
