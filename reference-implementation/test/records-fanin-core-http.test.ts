@@ -23,9 +23,10 @@ import test from "node:test";
 import { configureNativeManifest, registerConnector } from "../server/auth.ts";
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
-import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, postgresQuery, withPostgresTransaction } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import { DEFAULT_ACCOUNT_BINDING_KEY } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
@@ -174,9 +175,13 @@ function row(id: string, c: number | null | undefined, v = "v1"): Json {
   return at === undefined ? { id, secret: "hidden", v } : { c: at, id, secret: "hidden", v };
 }
 
-async function grantToken(
-  ctx: Ctx, instanceIds: string[], grantVersion?: "0.2.0", fields = ["id", "c", "v"]
-): Promise<string> {
+/**
+ * The app asks for these accounts, or names none, and the owner reviews the request. The answer approves what was
+ * reviewed.
+ */
+async function reviewRequest(
+  ctx: Ctx, instanceIds: string[] | null, grantVersion?: "0.2.0", fields = ["id", "c", "v"]
+): Promise<() => Promise<HttpResult>> {
   const par = await http(`${ctx.asUrl}/oauth/par`, {
     body: JSON.stringify({
       authorization_details: [
@@ -185,7 +190,7 @@ async function grantToken(
           ...(grantVersion ? { grant_version: grantVersion } : {}),
           purpose_code: "https://pdpp.dev/purpose/export",
           source: { id: SOURCE_ID, kind: "connector" },
-          streams: [{ fields, instance_ids: instanceIds, name: STREAM }],
+          streams: [{ fields, ...(instanceIds && { instance_ids: instanceIds }), name: STREAM }],
           type: "https://pdpp.dev/data-access",
         },
       ],
@@ -201,7 +206,7 @@ async function grantToken(
     method: "POST",
   });
   assert.equal(review.status, 200, JSON.stringify(review.body));
-  const approved = await http(`${ctx.asUrl}/consent/approve`, {
+  return () => http(`${ctx.asUrl}/consent/approve`, {
     body: JSON.stringify({
       approval_review_revision: review.body.approval_review_revision,
       confirm_reviewed_decision: "1", request_uri: par.body.request_uri,
@@ -209,6 +214,12 @@ async function grantToken(
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
+}
+
+async function grantToken(
+  ctx: Ctx, instanceIds: string[], grantVersion?: "0.2.0", fields?: string[]
+): Promise<string> {
+  const approved = await (await reviewRequest(ctx, instanceIds, grantVersion, fields))();
   assert.equal(approved.status, 200, JSON.stringify(approved.body));
   assert.deepEqual(approved.body.grant?.streams[0]?.instance_ids, instanceIds);
   return String(approved.body.token);
@@ -306,6 +317,93 @@ function numericOrderCheck(ctx: Ctx, t: import("node:test").TestContext, name: s
 const CASES: Array<[string, Case]> = [];
 function acceptance(name: string, run: Case): void {
   CASES.push([name, run]);
+}
+
+// Runs first: the cases share a server, and here the account has to be the first this server ever had.
+acceptance("a default account: an approval is only for the account that was reviewed", async (ctx) => {
+  const id = await connectDefaultAccount();
+  // It is the only account so far, so a request that names none is reviewed for it.
+  const approve = await reviewRequest(ctx, null);
+  const approveNamed = await reviewRequest(ctx, [id]);
+  const deleted = await http(`${ctx.asUrl}/_ref/connections/${id}`, { method: "DELETE" });
+  assert.ok(deleted.status < 300, JSON.stringify(deleted.body));
+  assertApprovalRefused(await approve(), "deleted");
+  assertApprovalRefused(await approveNamed(), "deleted, named by the app", 404, "not_found");
+  assert.notEqual(await connectDefaultAccount(), id);
+  assertApprovalRefused(await approve(), "deleted and run again");
+  assertApprovalRefused(await approveNamed(), "deleted and run again, named by the app", 404, "not_found");
+});
+
+acceptance("a deleted default account: an approval names the account that comes after it", async (ctx) => {
+  const store = createRequestConnectorInstanceStore();
+  const account = { connectorId: CONNECTOR_KEY, now: "2026-10-01T00:00:00.000Z", ownerSubjectId: OWNER_ID };
+  const { connectorInstanceId: first } = await store.ensureDefaultAccountConnection(account);
+  await put(first, row("a", 1));
+  const earlier = await grantToken(ctx, [first]);
+  assert.deepEqual((await traverse(ctx, earlier, {})).ids, [["a"]]);
+  const deleted = await http(`${ctx.asUrl}/_ref/connections/${first}`, { method: "DELETE" });
+  assert.ok(deleted.status < 300, JSON.stringify(deleted.body));
+
+  const next = await store.undeletedAccountId({
+    ...DEFAULT_ACCOUNT_BINDING_KEY,
+    connectorId: CONNECTOR_KEY,
+    ownerSubjectId: OWNER_ID,
+  });
+  assert.notEqual(next, first);
+  await assert.rejects(grantToken(ctx, [first]), "the deleted account cannot be approved");
+  const token = await grantToken(ctx, [next]);
+  await store.clearDefaultAccountTombstone(account);
+  assert.equal((await store.ensureDefaultAccountConnection(account)).connectorInstanceId, next);
+  await put(next, row("b", 2));
+  assert.deepEqual((await traverse(ctx, token, {})).ids, [["b"]]);
+  assert.notEqual((await read(ctx, earlier, {})).status, 200, "the earlier approval stays with the deleted account");
+});
+
+function assertApprovalRefused(answer: HttpResult, when: string, status = 403, code = "access_denied"): void {
+  assert.equal(answer.status, status, `${when}: ${JSON.stringify(answer.body)}`);
+  assert.equal(answer.body.error?.code, code, when);
+  assert.equal(answer.body.token, undefined, when);
+}
+
+/** The configured provider's account with a run behind it, as the owner's own run leaves it. */
+async function connectDefaultAccount(): Promise<string> {
+  const store = createRequestConnectorInstanceStore();
+  const account = { connectorId: CONNECTOR_KEY, now: "2026-10-01T00:00:00.000Z", ownerSubjectId: OWNER_ID };
+  await store.clearDefaultAccountTombstone(account);
+  return (await store.ensureDefaultAccountConnection(account)).connectorInstanceId;
+}
+
+acceptance("a default account: an approval being saved waits for a deletion under way", async (ctx, t) => {
+  // On SQLite saving the approval is one step that nothing can come between.
+  if (ctx.backend === "sqlite") return t.skip("PostgreSQL only: SQLite saves an approval in one step");
+  const id = await connectDefaultAccount();
+  const approve = await reviewRequest(ctx, [id]);
+  const answer = await withPostgresTransaction(async (client) => {
+    // What a deletion writes, not yet committed: the approval has chosen the account and now waits for this row.
+    await client.query(
+      `INSERT INTO connector_instance_tombstones(connector_instance_id, owner_subject_id, connector_id, source_kind, source_binding_key, deleted_at)
+       SELECT connector_instance_id, owner_subject_id, connector_id, source_kind, source_binding_key, created_at
+         FROM connector_instances WHERE connector_instance_id = $1`,
+      [id]
+    );
+    await client.query("DELETE FROM connector_instances WHERE connector_instance_id = $1", [id]);
+    const { rows } = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+    const approving = approve();
+    await waitUntilBlockedBy(Number(rows[0]?.pid));
+    return { approving };
+  });
+  assertApprovalRefused(await answer.approving, "after the deletion");
+});
+
+/** Waits, checking every 10 ms, until another session waits for this one. */
+async function waitUntilBlockedBy(pid: number): Promise<void> {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each check waits for the one before it.
+    const { rows } = await postgresQuery("SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))", [pid]);
+    if (rows.length > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail("the approval never waited for the deletion");
 }
 
 // ─── F: ordering and continuation ───────────────────────────────────────────

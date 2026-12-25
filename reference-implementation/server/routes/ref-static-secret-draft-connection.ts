@@ -18,7 +18,6 @@
 
 import { randomBytes } from "node:crypto";
 
-import { makeConnectorInstanceId } from "../connector-instance-utils.ts";
 import { credentialValidationMode } from "../polyfill-connectors-runtime.ts";
 import {
   type ConnectorManifestLike,
@@ -85,13 +84,13 @@ interface AccountBinding {
 
 interface ConnectorInstanceStore {
   getByBinding: (binding: AccountBinding) => Promise<ConnectorInstance | null> | ConnectorInstance | null;
-  getTombstoneByConnectionId: (connectorInstanceId: string) => unknown;
   listActiveByConnector: (
     ownerSubjectId: string,
     connectorId: string,
     options?: { limit?: number }
   ) => Promise<ConnectorInstance[]> | ConnectorInstance[];
   releaseTombstoneBinding: (binding: AccountBinding) => Promise<boolean> | boolean;
+  undeletedAccountId: (binding: AccountBinding) => Promise<string> | string;
   updateStatus: (
     connectorInstanceId: string,
     options: { revokedAt?: string | null; status: string; updatedAt: string }
@@ -384,21 +383,6 @@ async function emitDraftAudit(
   });
 }
 
-/**
- * The id for an account: the usual one for its binding or, after each deletion, one derived from the deleted id. It
- * is derived, not random, so adding the account once more meets the live connection instead of making a second one,
- * also when capture has since stored the connection under the account's verified identity.
- */
-async function undeletedAccountId(store: ConnectorInstanceStore, binding: AccountBinding): Promise<string> {
-  const { connectorId, ownerSubjectId, sourceBindingKey, sourceKind } = binding;
-  let id = makeConnectorInstanceId(ownerSubjectId, connectorId, sourceKind, sourceBindingKey);
-  // biome-ignore lint/performance/noAwaitInLoops: each id depends on the one before it.
-  while (await store.getTombstoneByConnectionId(id)) {
-    id = makeConnectorInstanceId(ownerSubjectId, connectorId, sourceKind, `${sourceBindingKey}\n${id}`);
-  }
-  return id;
-}
-
 async function createDraftConnection(
   ctx: MountRefStaticSecretDraftConnectionContext,
   input: {
@@ -432,7 +416,7 @@ async function createDraftConnection(
   await store.releaseTombstoneBinding(binding);
   const instance = await store.upsert({
     ...binding,
-    connectorInstanceId: await undeletedAccountId(store, binding),
+    connectorInstanceId: await store.undeletedAccountId(binding),
     createdAt: now,
     displayName,
     sourceBinding: { kind: "static_secret_draft", setup_fields: input.setupFields },

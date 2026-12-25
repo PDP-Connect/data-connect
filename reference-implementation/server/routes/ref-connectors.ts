@@ -182,8 +182,8 @@ interface OwnerNamespaceOptions {
 
 export interface MountRefConnectorsContext {
   canonicalConnectorKey: (value: string | null | undefined) => string | null;
-  // Clears the owner-delete tombstone of the owner's default-account identity
-  // for one connector. Called only by the explicit owner connector-run route.
+  // Lets the owner's deleted default account for one connector come back, as a
+  // new connection. Called only by the explicit owner connector-run route.
   clearDefaultAccountTombstone?: (input: { connectorId: string; ownerSubjectId: string }) => Promise<boolean> | boolean;
   createRequestConnectorInstanceStore: () => ConnectorInstanceStore;
   createTraceContext: (input?: { scenarioId?: string }) => TraceContext;
@@ -1071,7 +1071,8 @@ export function mountRefConnectorRun(app: AppLike, ctx: MountRefConnectorsContex
         // An owner-session run addressed by connector id is the explicit
         // "connect this source" action. If the owner deleted the default-account
         // connection earlier, its tombstone would refuse the re-materialization
-        // below; the owner asking again is the one intent that clears it.
+        // below; the owner asking again is the one intent that lets the source
+        // come back. It starts as a new connection; apps need a new approval.
         // Implicit paths (scheduler, ingest) never reach this and keep the guard.
         const tombstoneCleared =
           (await ctx.clearDefaultAccountTombstone?.({
