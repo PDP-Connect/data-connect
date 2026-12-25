@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { encodeKey } from "./record-key.ts";
+import { namedKey } from "./record-key.ts";
 
 export interface StoredResourceRef {
   source_id: string;
@@ -170,7 +170,7 @@ export async function resolveResourceRefs(
       replacement.set(ref, redacted(ref));
       if (ref.source_id !== scope.sourceId || row.handle === null || row.handle.length === 0) continue;
       const rule = scope.targetFor(ref.stream, row.storedInstanceId);
-      const key = encodeKey(ref.record_id);
+      const key = namedKey(ref.record_id);
       if (!rule || rule.keyReadable !== true ||
         (rule.resources !== null && !rule.resources.includes(key))) continue;
       let streams = groups.get(row.storedInstanceId);
