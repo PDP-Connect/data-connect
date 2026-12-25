@@ -102,18 +102,44 @@ for (const [database, url, skip] of databases) {
     });
   }
 
-  test(`slack, deleted with its records, added again: it starts as a new, empty source (${database})`, { skip }, async () => {
-    await withJourney(SLACK, url, async (journey) => {
-      await journey.deleteSource();
-      const again = await journey.addAccount();
-      assert.equal(again.status, 201, JSON.stringify(again.body));
-      assert.equal(again.body.status, "draft");
-      journey.connectionId = String(again.body.connection_id);
-      const signedIn = await journey.signIn("second-sign-in");
-      assert.equal(signedIn.status, 201, JSON.stringify(signedIn.body));
-      assert.notDeepEqual(await journey.reads(), READABLE, "the erased record is not back");
+  // The second account is stored under the identity its provider confirmed, no longer under the one that was typed.
+  for (const account of [SLACK, GMAIL]) {
+    test(`${account.connector}, deleted and added again: it starts as a new account; apps need a new approval (${database})`, {
+      skip,
+    }, async () => {
+      await withJourney(account, url, async (journey) => {
+        const deleted: string[] = [];
+        for (const round of ["first", "second", "third"]) {
+          await journey.deleteSource();
+          deleted.push(journey.connectionId);
+          const appAfterDeletion = (await journey.reads()).app;
+          assert.notEqual(appAfterDeletion, READABLE.app);
+
+          const again = await journey.addAccount();
+          assert.equal(again.status, 201, JSON.stringify(again.body));
+          assert.equal(again.body.status, "draft");
+          journey.connectionId = String(again.body.connection_id);
+          assert.ok(!deleted.includes(journey.connectionId), `a new account after the ${round} deletion`);
+          assert.equal((await journey.addAccount()).body.connection_id, journey.connectionId, "set up twice: one account");
+
+          const signedIn = await journey.signIn("second-sign-in");
+          assert.equal(signedIn.status, 201, JSON.stringify(signedIn.body));
+          assert.equal(await journey.recordCount(), 0, "the erased record is not back");
+          await journey.saveRecord();
+          assert.deepEqual(await journey.reads(), { app: appAfterDeletion, owner: READABLE.owner });
+
+          const once = await journey.addAccount();
+          assert.equal(once.status, 200, JSON.stringify(once.body));
+          assert.equal(once.body.connection_id, journey.connectionId, "added twice: one account");
+          for (const id of deleted) {
+            assert.equal(await journey.markedDeleted(id), true, `${id} stays deleted`);
+          }
+          await journey.approveApp();
+          assert.deepEqual(await journey.reads(), READABLE, "with a new approval the app reads the new account");
+        }
+      });
     });
-  });
+  }
 
   // This connector worked before the repair; these cases pass on both sides of it.
   for (const state of ["active", "paused"] as const) {
