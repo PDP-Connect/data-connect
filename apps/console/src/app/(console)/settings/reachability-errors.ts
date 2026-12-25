@@ -70,6 +70,7 @@ export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   host_runtime_unavailable: SERVICE_DOWN,
   service_unreachable: SERVICE_DOWN,
   host_policy_denied: "This computer’s settings don’t allow remote access. Ask its administrator to change them.",
+  host_settings_unreadable: "DataConnect couldn’t read its remote access settings. Turn off remote access, then choose a way again.",
   remote_disconnect_acknowledgment_required:
     "This page may disconnect while remote access changes. Try again and confirm when asked.",
   operation_in_progress: CHANGE_BLOCKED,
