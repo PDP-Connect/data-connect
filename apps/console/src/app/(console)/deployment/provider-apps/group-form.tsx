@@ -82,7 +82,7 @@ export function GroupForm({
             </>
           ) : (
             <StateMark tone="attention">
-              These details can’t be saved now, because their data sources do not share one sign-in address. Remove the one you do not trust.
+              These details can’t be saved now, because it is not clear which address gets them. Remove the data source you do not trust, or install it again from the catalog.
             </StateMark>
           )}
         </p>

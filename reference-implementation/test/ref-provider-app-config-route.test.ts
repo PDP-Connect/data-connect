@@ -216,7 +216,7 @@ test("POST rejects an unrecognized logical key with zero writes", async () => {
   await assert.rejects(
     () =>
       postHandler(
-        { body: { identity_group: FIXTURE_GROUP.identityGroup, values: { not_a_real_key: "x" } } },
+        { body: { identity_group: FIXTURE_GROUP.identityGroup, sign_in_version: "version-1", values: { not_a_real_key: "x" } } },
         fakeResponse()
       ),
     (err: unknown) => (err as { code: string }).code === "provider_app_config_unknown_key"
@@ -229,7 +229,7 @@ test("POST rejects an incomplete first-setup call (missing required key) with ze
   await assert.rejects(
     () =>
       postHandler(
-        { body: { identity_group: FIXTURE_GROUP.identityGroup, values: { client_id: "id-only" } } },
+        { body: { identity_group: FIXTURE_GROUP.identityGroup, sign_in_version: "version-1", values: { client_id: "id-only" } } },
         fakeResponse()
       ),
     (err: unknown) => (err as { code: string }).code === "provider_app_config_missing_required"
@@ -244,6 +244,7 @@ test("POST succeeds when all declared keys are present on first setup, committed
     {
       body: {
         identity_group: FIXTURE_GROUP.identityGroup,
+        sign_in_version: "version-1",
         values: { client_id: "id-1", client_secret: "secret-1" },
       },
     },
@@ -262,6 +263,7 @@ test("POST allows omitting an already-configured field on a follow-up update", a
     {
       body: {
         identity_group: FIXTURE_GROUP.identityGroup,
+        sign_in_version: "version-1",
         values: { client_id: "id-1", client_secret: "secret-1" },
       },
     },
@@ -272,7 +274,7 @@ test("POST allows omitting an already-configured field on a follow-up update", a
   // Follow-up: rotate only the secret, omitting client_id entirely.
   const res = fakeResponse();
   await harness.postHandler(
-    { body: { identity_group: FIXTURE_GROUP.identityGroup, values: { client_secret: "secret-2" } } },
+    { body: { identity_group: FIXTURE_GROUP.identityGroup, sign_in_version: "version-1", values: { client_secret: "secret-2" } } },
     res
   );
   assert.equal(res.statusCode, 200);
@@ -285,7 +287,7 @@ test("POST allows omitting a field satisfied by env on first setup — never req
   satisfiedEnvAliases.add("FIXTURE_CLIENT_ID");
   const res = fakeResponse();
   await postHandler(
-    { body: { identity_group: FIXTURE_GROUP.identityGroup, values: { client_secret: "secret-1" } } },
+    { body: { identity_group: FIXTURE_GROUP.identityGroup, sign_in_version: "version-1", values: { client_secret: "secret-1" } } },
     res
   );
   assert.equal(res.statusCode, 200);
@@ -299,6 +301,7 @@ test("POST with nothing to write (all fields already configured, none sent) is a
     {
       body: {
         identity_group: FIXTURE_GROUP.identityGroup,
+        sign_in_version: "version-1",
         values: { client_id: "id-1", client_secret: "secret-1" },
       },
     },
@@ -307,7 +310,7 @@ test("POST with nothing to write (all fields already configured, none sent) is a
   harness.setManyCalls.length = 0;
 
   const res = fakeResponse();
-  await harness.postHandler({ body: { identity_group: FIXTURE_GROUP.identityGroup, values: {} } }, res);
+  await harness.postHandler({ body: { identity_group: FIXTURE_GROUP.identityGroup, sign_in_version: "version-1", values: {} } }, res);
   assert.equal(res.statusCode, 200);
   assert.equal(harness.setManyCalls.length, 0, "nothing changed, so no store write should occur");
 });
@@ -328,6 +331,7 @@ test("POST response never echoes a submitted value back", async () => {
     {
       body: {
         identity_group: FIXTURE_GROUP.identityGroup,
+        sign_in_version: "version-1",
         values: { client_id: "id-1", client_secret: "super-secret-value" },
       },
     },

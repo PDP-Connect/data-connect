@@ -39,6 +39,11 @@
 
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
+export const ADDRESS_CONFLICT_MESSAGE =
+  "The connectors that share these settings do not sign in at the same address, so nothing was saved. Remove the connector you do not trust, then enter the values again.";
+export const ADDRESS_CHANGED_MESSAGE =
+  "The address that would get these values is not the one that was shown, so nothing was saved. Read the settings again, check the address, then enter the values again.";
+
 // ---------------------------------------------------------------------------
 // Injectable store interface
 // ---------------------------------------------------------------------------
@@ -298,6 +303,18 @@ async function validatedPostRequest(
       400,
       "provider_app_config_unknown_key",
       `Unrecognized logical key(s) for group '${identityGroup}': ${unknownKeys.join(", ")}.`
+    );
+    return "rejected";
+  }
+
+  // Before the completeness check, so the owner hears of a changed address and not of a missing value. `setMany`
+  // checks it again at the write.
+  if (Object.keys(values).length > 0 && descriptor.signIn?.version !== parsed.signInVersion) {
+    ctx.pdppError(
+      res,
+      409,
+      descriptor.signIn ? "provider_app_config_address_changed" : "provider_app_config_address_conflict",
+      descriptor.signIn ? ADDRESS_CHANGED_MESSAGE : ADDRESS_CONFLICT_MESSAGE
     );
     return "rejected";
   }

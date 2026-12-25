@@ -118,6 +118,12 @@ test("a save for another address than the form showed is refused, and the new ho
     await reinstallReleasesForServer([moved]);
     await register(asUrl, moved);
     await refused(shown.sign_in_version);
+    const part = await fetch(`${asUrl}/_ref/provider-app-config`, {
+      body: JSON.stringify({ identity_group: group, sign_in_version: shown.sign_in_version, values: { client_secret: "b" } }),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(part.status, 409, "the changed address is said before a missing value");
 
     const now = await read(asUrl, group);
     assert.equal(now.sign_in_host, "two.example");

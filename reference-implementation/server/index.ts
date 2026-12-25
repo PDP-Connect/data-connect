@@ -663,6 +663,8 @@ import {
   reconcileAbandonedManualUploadArtifactsAtBoot,
 } from "./routes/ref-manual-upload-draft-connection.ts";
 import {
+  ADDRESS_CHANGED_MESSAGE,
+  ADDRESS_CONFLICT_MESSAGE,
   mountRefProviderAppConfigGet,
   mountRefProviderAppConfigPost,
   type ProviderIdentityGroupDescriptor,
@@ -7707,14 +7709,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
           if (!addresses) {
             throw new GenericProviderAuthDispatchError(
               "provider_app_config_address_conflict",
-              "The connectors that share these settings do not sign in at the same address, so nothing was saved. Remove the connector you do not trust, then enter the values again.",
+              ADDRESS_CONFLICT_MESSAGE,
               409
             );
           }
           if (signInDestination(addresses)?.version !== args.signInVersion) {
             throw new GenericProviderAuthDispatchError(
               "provider_app_config_address_changed",
-              "The address that would get these values is not the one that was shown, so nothing was saved. Read the settings again, check the address, then enter the values again.",
+              ADDRESS_CHANGED_MESSAGE,
               409
             );
           }
