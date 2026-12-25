@@ -478,6 +478,16 @@ export const RUN_STARTED_INDEXES = [
   },
 ] as const satisfies readonly ReadPathIndex[];
 
+/** The starts of the server: each start looks up the last one before it listens (lib/controller-boot.ts). */
+export const BOOTED_EVENT_INDEXES = [
+  {
+    name: "idx_pg_spine_events_booted",
+    table: "spine_events",
+    columns: "event_seq",
+    where: "event_type = 'controller.booted'",
+  },
+] as const satisfies readonly ReadPathIndex[];
+
 /** The index the PostgreSQL Explore reads order by when they place a record by event time, else first-copy time. */
 export const PLACEMENT_TIME_INDEX_NAME = "idx_pg_records_placement_time";
 
@@ -536,6 +546,7 @@ const READ_PATH_INDEXES: readonly ReadPathIndex[] = [
   ...RUN_HISTORY_INSTANCE_INDEXES,
   ...SPINE_HOME_READ_INDEXES,
   ...RUN_STARTED_INDEXES,
+  ...BOOTED_EVENT_INDEXES,
   ...RECORDS_LIST_ORDER_INDEXES,
   ...RECORDS_KEY_ORDER_INDEXES,
   ...EXPLORE_PLACEMENT_READ_INDEXES,

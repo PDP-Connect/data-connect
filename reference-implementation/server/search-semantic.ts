@@ -130,6 +130,7 @@ import {
   resumableSemanticPass,
   type SemanticPass,
   type SemanticSavedRows,
+  type StoredRow,
   semanticIdentityKey,
 } from "./semantic-index-position.ts";
 import { nowIso, zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
@@ -4107,7 +4108,7 @@ async function semanticStreamHasNoEntries(scope: SemanticRepairScope): Promise<b
 function logSemanticPassBegin(
   scope: SemanticRepairScope,
   identity: SemanticBackfillIdentity,
-  meta: SemanticSavedRows["meta"],
+  meta: StoredRow,
   log: (message: string) => void
 ): void {
   const was = (value: unknown) => (value === null || value === undefined ? "null" : String(value));

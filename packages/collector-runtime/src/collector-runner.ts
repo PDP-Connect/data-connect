@@ -79,6 +79,7 @@ import type {
   DeliveryDestination,
   LocalDeviceOutboxItem,
   LocalDeviceOutboxSummary,
+  RunStartPlace,
   TerminalRunAck,
 } from "./local-device-outbox.ts";
 import { buildLocalDeviceOutboxId, LocalDeviceOutbox } from "./local-device-outbox.ts";
@@ -1384,7 +1385,7 @@ async function maybeSkipScanForBacklog(input: MaybeSkipScanInput): Promise<Colle
  * collects and commits its terminal record, which then reads as unknown
  * coverage.
  *
- * Returns the server's storage epoch, null when the server names none, or
+ * Returns the run's place in the server's storage, null when the server names none, or
  * `"unread"` when a passing fault kept it from answering this time. An answer
  * that will not change by waiting must not hold a position back for ever.
  */
@@ -1393,7 +1394,7 @@ async function registerRunStart(input: {
   config: CollectorRunConfig;
   connectorInstanceId: string;
   runId: string;
-}): Promise<number | null | "unread"> {
+}): Promise<RunStartPlace | null | "unread"> {
   if (!input.connectorInstanceId) {
     return null;
   }
@@ -1404,7 +1405,7 @@ async function registerRunStart(input: {
       run_id: input.runId,
       source_instance_id: input.config.sourceInstanceId,
     });
-    return started.storage_epoch;
+    return { runSequence: started.run_sequence, storageEpoch: started.storage_epoch };
   } catch (error) {
     process.stderr.write(
       `${input.config.connector.connector_id} run start not registered; this run cannot prove coverage (${error instanceof Error ? error.message : String(error)})\n`
@@ -1424,8 +1425,9 @@ async function bindRunToDestination(input: {
   return input.outbox.bindDeliveredRecords({
     // A server may name no connection on its state read.
     connectorInstanceId: input.connectorInstanceId || null,
+    runId: input.runId,
     sourceInstanceId: input.config.sourceInstanceId,
-    storageEpoch: await registerRunStart(input),
+    start: await registerRunStart(input),
   });
 }
 
