@@ -2562,7 +2562,6 @@ export interface DeploymentDiagnostics {
         ready_at: string | null;
         started_at: string | null;
         status: "not_started" | "downloading" | "ready" | "failed";
-        unsupported_reason?: "intel_mac";
       } | null;
     };
     index: {

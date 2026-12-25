@@ -94,25 +94,6 @@ test("the headline does not say everything works while configured search is stil
   assert.equal(checksHeadline(catchingUp), "No checks need action.")
 })
 
-test("Intel Mac is an expected word-only search state, not a model or index fault", () => {
-  const model = buildServerPractice("fine")!
-  const base = { ...model.inputs, embeddingBackendAvailable: false, embeddingModelCachePresent: false,
-    vectorIndexState: "stale" as const, vectorIndexHealth: { kind: "broken" as const, behind_sources: [], cause: "profile_mismatch" as const },
-    embeddingWarmStatus: { ...(model.inputs.embeddingWarmStatus ?? {}), status: "failed", mode: "semantic" } } as typeof model.inputs
-  const failure = plainServerChecks(base, model.address, model.probe).find(row => row.name === "Search")!
-  assert.equal(failure.sentence, "Search by meaning could not start. Search by words still works.")
-  assert.equal(failure.status, "warn")
-  assert.equal(failure.action, "Restart DataConnect.")
-  const rows = plainServerChecks({ ...base, embeddingWarmStatus: { ...base.embeddingWarmStatus!, unsupported_reason: "intel_mac", status: "ready", mode: "lexical_only" } }, model.address, model.probe)
-  const search = rows.find(row => row.name === "Search")!
-  assert.equal(search.sentence, "Search by meaning does not work on Macs with an Intel chip. Search by words works.")
-  assert.equal(search.status, "ok")
-  assert.equal(search.action, undefined)
-  const storage = rows.find(row => row.name === "Storage")!
-  assert.equal(storage.status, "ok")
-  assert.equal(storage.action, undefined)
-})
-
 // Round 8 (F9): a check marked as needing attention offers the step; it never leaves the person guessing.
 test("every check that needs attention names a step", () => {
   for (const state of ["fine", "search-off", "attention", "blocked", "checking"]) {

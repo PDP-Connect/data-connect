@@ -263,7 +263,6 @@ interface SemanticEmbeddingBackend {
   profileId: () => string;
   supportsDeviceAttemptDeadline?: () => boolean;
   warmStatus?: () => SemanticEmbeddingWarmStatus | null;
-  unsupportedReason?: () => "intel_mac" | null;
   [key: string]: unknown;
 }
 
@@ -280,7 +279,6 @@ export interface SemanticEmbeddingWarmStatus {
   readonly ready_at: string | null;
   readonly started_at: string | null;
   readonly status: SemanticEmbeddingPreparationState;
-  readonly unsupported_reason?: "intel_mac";
 }
 
 type SemanticEmbeddingConfig = Record<string, unknown> & {
@@ -1037,15 +1035,6 @@ function semanticInputIdentity(frozenBackendIdentity: string, normalizedInput: s
     .digest("hex");
 }
 
-/** onnxruntime-node, which runs the local model, contains no file for Macs with an Intel chip. */
-export function localEmbeddingSupported(platform: NodeJS.Platform = process.platform, arch: string = process.arch): boolean {
-  return !(platform === "darwin" && arch === "x64");
-}
-
-function unsupportedLocalEmbeddingError(): Error & { code: string } {
-  return Object.assign(new Error("Local semantic embedding is unavailable on Intel Macs"), { code: "semantic_unsupported_platform" });
-}
-
 /**
  * Local Transformers.js embedding backend used by the operational reference.
  * A credential-free OS child owns the model and is fenced on every deadline;
@@ -1053,11 +1042,9 @@ function unsupportedLocalEmbeddingError(): Error & { code: string } {
  */
 export function makeLocalTransformerBackend(
   config: SemanticEmbeddingConfig = resolveLocalEmbeddingProfile(),
-  { executorOptions = {}, platform = process.platform, arch = process.arch }:
-    { executorOptions?: Record<string, unknown>; platform?: NodeJS.Platform; arch?: string } = {}
+  { executorOptions = {} }: { executorOptions?: Record<string, unknown> } = {}
 ): SemanticEmbeddingBackend {
   let lastLoadError: unknown = null;
-  const unsupportedReason = localEmbeddingSupported(platform, arch) ? null : "intel_mac" as const;
   const executor = new LocalTransformerExecutor(executorOptions);
   // Threads are sized to the ACTUAL effective semantic-work admission
   // limit (configuredSemanticWorkLimit(), which honors an explicit
@@ -1076,16 +1063,14 @@ export function makeLocalTransformerBackend(
     failed_at: null,
     last_observed_at: new Date().toISOString(),
     last_progress_at: null,
-    mode: !unsupportedReason && (initialCachePresent || config.downloadAllowed) ? "semantic" : "lexical_only",
-    ready_at: unsupportedReason || initialCachePresent || !config.downloadAllowed ? new Date().toISOString() : null,
+    mode: initialCachePresent || config.downloadAllowed ? "semantic" : "lexical_only",
+    ready_at: initialCachePresent || !config.downloadAllowed ? new Date().toISOString() : null,
     started_at: null,
-    status: unsupportedReason || initialCachePresent || !config.downloadAllowed ? "ready" : "not_started",
-    ...(unsupportedReason ? { unsupported_reason: unsupportedReason } : {}),
+    status: initialCachePresent || !config.downloadAllowed ? "ready" : "not_started",
   };
   let preparationPromise: Promise<void> | null = null;
 
   function observePreparation(): SemanticEmbeddingWarmStatus {
-    if (unsupportedReason) return { ...preparation, last_observed_at: new Date().toISOString() };
     const stats = modelCacheStats(config);
     const observedAt = new Date().toISOString();
     const changed = stats.bytes !== preparation.cache_bytes || stats.files !== preparation.cache_files;
@@ -1107,7 +1092,6 @@ export function makeLocalTransformerBackend(
   }
 
   async function embed(text: string): Promise<SemanticVector> {
-    if (unsupportedReason) throw unsupportedLocalEmbeddingError();
     try {
       return normalizeEmbeddingVector(
         await executor.embed(
@@ -1134,7 +1118,6 @@ export function makeLocalTransformerBackend(
   }
 
   function prepare(): Promise<void> {
-    if (unsupportedReason) return Promise.resolve();
     const current = observePreparation();
     if (current.status === "ready") {
       return Promise.resolve();
@@ -1197,7 +1180,7 @@ export function makeLocalTransformerBackend(
 
   return {
     available: () => {
-      if (unsupportedReason || lastLoadError) {
+      if (lastLoadError) {
         return false;
       }
       return config.downloadAllowed || modelCachePresent(config);
@@ -1220,7 +1203,6 @@ export function makeLocalTransformerBackend(
     profileId: () => config.profileId,
     resetExecutionTelemetry: () => executor.resetTelemetry(),
     supportsDeviceAttemptDeadline: () => true,
-    unsupportedReason: () => unsupportedReason,
     warmStatus: observePreparation,
   };
 }
@@ -2292,8 +2274,6 @@ export async function computeSemanticEntries({
   if (!backend) {
     return null;
   }
-  // Do not initialize or alter an index that the unavailable local model cannot maintain.
-  if (backend.unsupportedReason?.() === "intel_mac") return null;
   const manifest = storedManifest === undefined ? await getConnectorManifest(connectorId) : storedManifest;
   const manifestStream = manifest?.streams.find((candidate) => candidate.name === stream) as
     | SemanticManifestStream
@@ -4488,7 +4468,7 @@ export async function semanticIndexBackfillForManifest({
   if (!(manifest?.connector_id && Array.isArray(manifest?.streams))) {
     return;
   }
-  if (!backend || backend.unsupportedReason?.() === "intel_mac") {
+  if (!backend) {
     return;
   }
   const connectorId = manifest.connector_id;

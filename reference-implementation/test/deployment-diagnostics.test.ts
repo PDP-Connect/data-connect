@@ -634,22 +634,6 @@ test("missing model cache + disabled downloads are reported", () => {
   assert.ok(report.warnings.find((warning) => warning.code === "download_disabled")?.message.includes("lexical-only"));
 });
 
-test("Intel Mac semantic backend reports expected unavailability without cache warnings", () => {
-  const report = buildDeploymentDiagnostics({
-    backend: fakeBackend({ available: () => false, downloadAllowed: () => false, modelCachePresent: () => false,
-      warmStatus: () => ({ cache_bytes: 0, cache_files: 0, error: null, failed_at: null, last_observed_at: "2026-08-05T18:00:00.000Z",
-        last_progress_at: null, mode: "lexical_only", ready_at: "2026-08-05T18:00:00.000Z", started_at: null, status: "ready", unsupported_reason: "intel_mac" }) }),
-    db: { vectorIndexKind: "sqlite-vec" }, dbPath: "/tmp/test.sqlite", env: {}, indexState: "built",
-    manifests: [{ manifest: manifestWithSemantic(), provenance: "polyfill-registered" }],
-  });
-  assert.equal(report.semantic.backend.available, false);
-  assert.equal(report.semantic.backend.warm_status?.unsupported_reason, "intel_mac");
-  const codes = report.warnings.map(warning => warning.code);
-  assert.ok(!codes.includes("missing_model_cache"));
-  assert.ok(!codes.includes("download_disabled"));
-  assert.ok(!codes.includes("backend_unavailable"));
-});
-
 test("embedding diagnostics expose lifecycle timestamps and observed cache evidence without percent", () => {
   const warmStatus = {
     cache_bytes: 4096,

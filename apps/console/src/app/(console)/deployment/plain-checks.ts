@@ -31,9 +31,6 @@ export interface PlainCheck {
   href?: string
 }
 function storageChecks(inputs: ServerInputs, language: string): PlainCheck[] {
-  if (inputs.embeddingWarmStatus?.unsupported_reason === "intel_mac") {
-    return [{ name: "Storage", status: "ok", sentence: "Search by meaning is not available on this computer, so its index is not being updated." }]
-  }
   const health = inputs.vectorIndexHealth
   if (health?.kind === "behind") {
     if (health.source_failures?.length) {
@@ -147,9 +144,7 @@ export function plainServerChecks(
     expected &&
     address.replace(/\/$/, "") !== expected.replace(/\/$/, "")
   const warm = inputs.embeddingWarmStatus
-  const intelMac = warm?.unsupported_reason === "intel_mac"
   const searchOff =
-    intelMac ||
     !inputs.embeddingBackendConfigured ||
     warm?.mode === "lexical_only" ||
     (inputs.embeddingModelCachePresent === false &&
@@ -197,9 +192,7 @@ export function plainServerChecks(
       name: "Search",
       status: searchStatus,
       ...(searchUnchecked ? { couldNotRun: true, unchecked: "search by meaning" } : {}),
-      sentence: intelMac
-        ? "Search by meaning does not work on Macs with an Intel chip. Search by words works."
-        : searchOff
+      sentence: searchOff
         ? "Search by words works. Search by meaning is off."
         : inputs.embeddingBackendAvailable && inputs.embeddingModelCachePresent
           ? "Search by words and by meaning works."
