@@ -118,7 +118,9 @@ if (!again) {
 await record("c");
 await send({ type: "STATE", stream: "${ITEMS.name}", cursor: { last: "c" } });
 await send({ type: "DONE", status: "succeeded", records_emitted: 3 });`);
-  await assert.rejects(sync());
+  const crashed = await sync();
+  assert.equal(crashed.status, "failed");
+  assert.equal(crashed.terminal_reason, "connector_exit_without_done");
   assert.equal(await found(), 2, "both records were saved before the crash");
   assert.equal((await place())?.[ITEMS.name], undefined, "the place did not move");
   writeFileSync(join(dir, "again"), "");
