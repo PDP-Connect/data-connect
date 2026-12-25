@@ -237,7 +237,11 @@ export function KeyConnectBody({
                   {
                     content: (
                       <>
-                        {mode === "replace" ? null : <AccountNameField accounts={accounts} fieldName="display_name" name={name} />}
+                        {mode === "replace" ? (
+                          <p className="text-foreground">{copy.sameAccount}</p>
+                        ) : (
+                          <AccountNameField accounts={accounts} fieldName="display_name" name={name} />
+                        )}
                         <CredentialFields errorId={error ? CONNECT_ERROR_ID : undefined} fields={fields} idPrefix="key" required={!keyIsOptional} />
                         {isKey ? null : helpLink}
                         <p className="pdpp-caption text-muted-foreground">{copy.storage(name, dataHome())}</p>
