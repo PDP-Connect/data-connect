@@ -1458,6 +1458,8 @@ button.rr-g-chip:focus-visible {
   padding-top: calc(var(--gap-stack) - var(--gap-tight));
 }
 .rr-g-need-row > .rr-g-need-more { flex: 1 1 100%; }
+/* A row that holds a form (a security code) keeps the box's inset under its buttons, as above its first line. */
+.rr-g-need-row:has(> .rr-g-need-action form) { padding-bottom: var(--pad-block); }
 @media (max-width: 600px) {
   .rr-g-need-row { padding-bottom: var(--pad-block); }
   .rr-g-need-row[data-menu] { padding-right: 0; }

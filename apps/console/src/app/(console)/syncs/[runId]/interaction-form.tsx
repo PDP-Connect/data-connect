@@ -98,7 +98,7 @@ export function RunInteractionForm({ runId, interactionId, kind, message, fields
       onSubmit={handleSubmit}
     >
       {kind === "credentials" && serviceName && heading ? <h2 className="rr-g-group__label">{serviceName} needs your sign-in details</h2> : null}
-      <p className="rr-g-second">{message}</p>
+      {message ? <p className="rr-g-second">{message}</p> : null}
       {showFields ? (
         <>
           {effectiveFields.map((field) => {

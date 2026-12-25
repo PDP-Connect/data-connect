@@ -32,3 +32,16 @@ test("embedded code submits take the Needs you row's emphasis; standalone submit
   const home = readFileSync(new URL("../../components/views/standing-overview.tsx", import.meta.url), "utf8");
   assert.match(home, /<CodeStep \{\.\.\.props\} inNeedsRow/);
 });
+
+test("a code card says the service's own words once and never this app's stand-in for them", async () => {
+  const { serviceMessage } = await import("../../lib/run-assistance.ts");
+  assert.equal(serviceMessage({ message: "Enter the code Northwind sent to your phone" }), "Enter the code Northwind sent to your phone");
+  for (const stand_in of ["Waiting for the requested run assistance.", "Awaiting operator response."]) {
+    assert.equal(serviceMessage({ message: stand_in }), "");
+  }
+  assert.match(source, /\{message \? <p className="rr-g-second">\{message\}<\/p> : null\}/);
+  // The words about Cancel stay directly above the buttons.
+  assert.ok(source.indexOf("Cancel skips this code request") > source.indexOf("state.error ?"));
+  const css = readFileSync(new URL("../../../../styles/grammar.css", import.meta.url), "utf8");
+  assert.match(css, /\.rr-g-need-row:has\(> \.rr-g-need-action form\) \{ padding-bottom: var\(--pad-block\); \}/);
+});
