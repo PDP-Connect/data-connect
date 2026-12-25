@@ -6766,7 +6766,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (!admitted) {
         beforeStartDateByStream.set(stream, (beforeStartDateByStream.get(stream) || 0) + 1);
         // STREAM_EVIDENCE counts every key the connector sent, so a dropped key counts as answered for.
-        acceptedKeysDb.record(stream, [{ data, emitted_at, key, op }], new Set(), () => []);
+        const notSent: BufferedRecord = { data, emitted_at, key, line: "", lineBytes: 0, op, unstorable: false };
+        acceptedKeysDb.record(stream, [notSent], new Set(), () => []);
         return;
       }
 
