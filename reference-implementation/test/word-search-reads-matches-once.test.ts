@@ -195,7 +195,7 @@ function expectedHits(q: string, lists: readonly string[], named?: readonly stri
       }
     }
   }
-  return [...hits.values()].sort((a, b) => a.score - b.score).map(({ score: _score, ...hit }) => hit);
+  return [...hits.values()].sort((a, b) => a.score - b.score).map(({ matched_fields, record_key, snippet, stream }) => ({ matched_fields, record_key, stream, ...(snippet && { snippet }) }));
 }
 
 /** Which records were found, and where, without the order. */
