@@ -1289,8 +1289,9 @@ test("timing and controls follow disconnected, paused and running states", async
   const disconnected = (await renderDemo("status-3")).window.document;
   const schedule = [...disconnected.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Schedule");
   assert.doesNotMatch(schedule?.textContent ?? "", /Change/);
-  // One "Set up again" control: the header's button. The Manage list does not offer a second one.
-  assert.equal([...disconnected.querySelectorAll("a")].filter((node) => node.textContent === "Set up again" || node.querySelector(".rr-g-row__name")?.textContent === "Set up again").length, 1);
+  // One way back, the header's "Sync again". The Manage list does not offer a second one.
+  assert.equal([...disconnected.querySelectorAll("button, a")].filter((node) => node.textContent === "Sync again").length, 1);
+  assert.doesNotMatch(disconnected.body.textContent ?? "", /Set up again|Reactivate/);
   assert.match(visibleOutsideDetails(await renderDemo("status-10")), /Not checked while paused/);
   const running = visibleOutsideDetails(await renderDemo("status-11"));
   assert.equal(running.match(/Syncing now/gu)?.length, 1);
@@ -1298,12 +1299,12 @@ test("timing and controls follow disconnected, paused and running states", async
 });
 
 
-test("a disconnected source whose older run is still active keeps one Set up again control", async () => {
+test("a disconnected source whose older run is still active keeps one Sync again control", async () => {
   const base = buildRecoveryDemoModel(3, true);
   const model = { ...base, overview: { ...base.overview, isRunning: true } } as typeof base;
   const page = await renderModelPage(model);
-  const controls = [...page.document.querySelectorAll("a")].filter((node) => node.textContent === "Set up again" || node.querySelector(".rr-g-row__name")?.textContent === "Set up again");
-  assert.equal(controls.length, 1, "the header does not draw it while a run is going, so the Manage list does");
+  const controls = [...page.document.querySelectorAll("button, a")].filter((node) => node.textContent === "Sync again");
+  assert.equal(controls.length, 1, "a run that lingers on a removed source does not take away its way back");
 });
 
 test("raw gap evidence stays intact under Raw report on the technical page", async () => {
@@ -1433,7 +1434,7 @@ test("positive kinds never carry the whole-kind failure sentence", async () => {
 
 test("polished controls give disconnected setup one filled action and device navigation one home", async () => {
   const disconnected = (await renderDemo("status-3")).window.document;
-  assert.match([...disconnected.querySelectorAll("[data-testid=source-actions] a")].find((node) => node.textContent === "Set up again")?.className ?? "", /^pdpp-btn$/);
+  assert.match([...disconnected.querySelectorAll("[data-testid=source-actions] button")].find((node) => node.textContent === "Sync again")?.className ?? "", /^pdpp-btn$/);
   const device = (await renderDemo("status-10-local-device")).window.document;
   assert.equal([...device.querySelectorAll("a")].filter((node) => node.textContent === "View this device").length, 1);
   assert.equal((visibleOutsideDetails(await renderDemo("status-19")).match(/Rename/g) ?? []).length, 1);
@@ -2057,4 +2058,13 @@ test("a source that is fine says so before it says it is an early data source", 
     assert.ok(notice, "the notice is shown");
     assert.equal(Boolean(status.compareDocumentPosition(notice) & 4), statusFirst);
   }
+});
+
+test("a removed source offers Sync again as its one way back", async () => {
+  const base = buildRecoveryDemoModel(16, false);
+  const removed = { ...base, connectionPrimaryAction: null, overview: { ...base.overview, connectionStatus: "revoked", revokedAt: NOW.toISOString(), localDeviceProgress: null }, source: { ...base.source, status: "revoked", revoked_at: NOW.toISOString(), source_kind: "account", local_device_progress: null } } as typeof base;
+  const { document, text } = await renderModelPage(removed);
+  const offers = [...document.querySelectorAll("button, a")].map((node) => node.textContent?.trim()).filter((label) => /^(Sync again|Set up again|Reactivate)/.test(label ?? ""));
+  assert.deepEqual(offers, ["Sync again"]);
+  assert.doesNotMatch(text, /Set up again|Reactivate/);
 });

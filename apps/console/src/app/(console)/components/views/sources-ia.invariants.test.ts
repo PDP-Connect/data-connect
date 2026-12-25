@@ -75,6 +75,7 @@ test("each existing list control L1–L21 still has a visible destination", asyn
     readFile(`${SOURCES}[connector]/source-page.tsx`, "utf8"),
     readFile(`${DATA_SOURCES}[connector]/technical/page.tsx`, "utf8"),
   ]);
+  const syncAgain = await sourceFile("sync-again.tsx");
   const evidence: Array<[string, RegExp]> = [
     ["L1/L2 add source", /Add a data source/],
     ["L3 duplicate review", /Name them/],
@@ -96,7 +97,7 @@ test("each existing list control L1–L21 still has a visible destination", asyn
     ["L19/L20 paging", /<ConnectorSummaryPager/],
     ["L21 saved-session retry", /Remove saved browser session/],
   ];
-  const corpus = `${view}\n${page}\n${model}\n${sourcePage}`;
+  const corpus = `${view}\n${page}\n${model}\n${sourcePage}\n${syncAgain}`;
   for (const [control, pattern] of evidence) assert.match(corpus, pattern, `${control} is missing`);
   assert.match(technicalPage, /<SourceTechnicalDetails/);
   assert.match(sourcePage, /<ConnectionIdentityLine/);

@@ -673,7 +673,7 @@ test("the quiet first-failure retry is outlined and the required third-failure r
 });
 
 test("syncing a removed source again is a secondary action, not the list's primary", async () => {
-  const source = await readFile(new URL("./sources-view.tsx", import.meta.url), "utf8");
+  const source = await readFile(new URL("./sync-again.tsx", import.meta.url), "utf8");
   assert.match(source, /<PendingButton tone="outlined"[^>]*>Sync again<\/PendingButton>/);
 });
 

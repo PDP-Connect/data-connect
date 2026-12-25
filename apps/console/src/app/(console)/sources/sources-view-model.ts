@@ -425,7 +425,7 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
       ? { kind: "delete", href: `/data-sources/${encodeURIComponent(instance.connectionId)}#danger-zone`, label: "Delete this data source" }
       : { kind: "remove", href: `${instance.detailHref}#danger-zone`, label: "Remove…" });
   }
-  if (interactive && instance.connectionId && instance.revoked && !instance.setupFailed && !instance.archived) {
+  if (interactive && instance.connectionId && instance.revoked && !instance.setupFailed && !instance.archived && instance.statusWords.action?.kind !== "set_up_again") {
     items.push({ kind: "reactivate", label: "Sync again" });
   }
   items.push({ kind: "open", href: instance.detailHref, label: "Open this data source" });

@@ -26,8 +26,9 @@ import { NEED_ORDER, needGroupLine, needGroupNames } from "../lib/need-groups.ts
 import { CONTINUE_SETUP_LABEL, LAST_SYNCED_LABEL, VIEW_SYNC_LABEL } from "./sources-copy.ts";
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
+import { ReactivateCeremony } from "./sync-again.tsx";
 import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory } from "./sources-view-model.ts";
-import { buildDuplicateSourceReview, filterSourcesForList, groupSourcesForList, isActiveSourceListRow, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems, sourceRowSyncLabel, type SourceListSort } from "./sources-view-model.ts";
+import { buildDuplicateSourceReview, filterSourcesForList, groupSourcesForList, isActiveSourceListRow, orderSourcesForList, sourceRowMenuItems, sourceRowSyncLabel, type SourceListSort } from "./sources-view-model.ts";
 import { UpdatesReadySlot } from "./updates-ready.tsx";
 import type { UpdatesReadyModel } from "./updates-ready-model.ts";
 import "./sources-view.css";
@@ -304,7 +305,7 @@ function SourceRow({
   const statusAction = instance.statusWords.action;
   const [confirmingReactivate, setConfirmingReactivate] = useState(false);
   // A removed source comes back with one act; an archived entry has no source left to sync.
-  const syncAgainShown = !continueSetup && instance.revoked && !instance.archived && Boolean(instance.connectionId);
+  const syncAgainShown = !continueSetup && instance.revoked && !instance.archived && Boolean(instance.connectionId) && instance.statusWords.action?.kind !== "set_up_again";
   const rowActionShown = !continueSetup && !syncAgainShown && (instance.statusWords.needsYou || rowOffersWayBack(instance) ||
     (instance.statusWords.row === 16 && statusAction?.label === RETRY_AFTER_FAILURE_LABEL));
   const manualStartShown = manual && !rowActionShown && !syncAgainShown && !instance.manualStartWithheld && (
@@ -354,7 +355,7 @@ function SourceRow({
         onSyncAgain={() => setConfirmingReactivate(true)}
       />
       {confirmingReactivate && instance.connectionId ? (
-        <ReactivateCeremony action={reactivateAction} connectionId={instance.connectionId} instance={instance} onCancel={() => setConfirmingReactivate(false)} />
+        <ReactivateCeremony action={reactivateAction} connectionId={instance.connectionId} totalRecords={instance.totalRecords} totalRecordsState={instance.totalRecordsState} onCancel={() => setConfirmingReactivate(false)} />
       ) : null}
       {toast.kind !== "none" ? (
         <p aria-live="polite" className="rr-s-row__toast" data-tone={toast.kind} role="status">
@@ -479,31 +480,6 @@ function SourceRowMenu({ instance, interactive, manualStartShown, rowActionShown
         </Menu.Positioner>
       </Menu.Portal>
     </Menu.Root>
-  );
-}
-
-function ReactivateCeremony({
-  connectionId,
-  action,
-  instance,
-  onCancel,
-}: {
-  connectionId: string;
-  action: FormAction;
-  instance: SourceInstanceView;
-  onCancel: () => void;
-}) {
-  const { language } = usePersonDate();
-  const records = reactivateRecordCopy(instance.totalRecords, instance.totalRecordsState, language);
-  return (
-    <form action={action} aria-label="Confirm sync again" className="rr-s-confirm" data-testid="sources-reactivate-ceremony">
-      <input name="connection_id" type="hidden" value={connectionId} />
-      <p>This data source will sync again at its next scheduled time. Your {records} kept.</p>
-      <div className="rr-s-confirm__actions">
-        <Button onClick={onCancel} type="button" tone="outlined">Cancel</Button>
-        <PendingButton tone="outlined" type="submit" pendingLabel="Working…">Sync again</PendingButton>
-      </div>
-    </form>
   );
 }
 

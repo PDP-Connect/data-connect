@@ -130,6 +130,7 @@ import { readSourceDefinition } from "./source-definition.ts";
 import { definitionOriginNote } from "../../lib/connector-definition.ts";
 import {
   pauseConnectionAction,
+  reactivateConnectionAction,
   resumeConnectionAction,
   resumeConnectorScheduleAction,
   resumeSetupConnectionAction,
@@ -150,6 +151,7 @@ import { sourceHeaderLines } from "./source-header-lines.ts";
 import { SourceStateSentenceText } from "./source-state-sentence.tsx";
 import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
 import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-words.ts";
+import { SyncAgain } from "../sync-again.tsx";
 import { SyncNowButton } from "./sync-now-button.tsx";
 import { SourceUpdateSlot, type SourceUpdateModel } from "./source-update-section.tsx";
 import { personMayChangeInstall } from "../../settings/owner-sessions-data.ts";
@@ -993,15 +995,13 @@ export function ConnectorPageView({
   const noRecordsAnywhere = !hasBrowseableRecords && sourceHasNoRecords(source, model.streams.map((stream) => stream.name));
   // A ready update has its own control (SourceUpdateSlot). The status action beside it still uses the server's answer.
   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
-  // The header draws the button only when nothing above it takes the place: a run going hides it, so the Manage list keeps its own.
-  const headerDrawsSetUpAgain = pageStatusAction?.kind === "set_up_again" && interruptedExportHref === null && !hasDeviceLocalRemediation && !running;
   const codeRunId = activePendingCodeRunId(answerSource);
   const ordinaryHeaderAction = interruptedExportHref ? (
     <Link className={buttonClass({ tone: "outlined" })} href={interruptedExportHref}>Add the export again to finish</Link>
   ) : (
           hasDeviceLocalRemediation ? deviceStepsAvailable ? <DeviceSteps panelTargetId="source-device-steps">
             <ConnectionDeviceRecoverySteps language={language} connectionHealth={connectionHealth} localDeviceProgress={overview.localDeviceProgress ?? null} renderedVerdict={connectionRenderedVerdict} sourceInstances={sourceInstances} connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} providerOrigin={model.providerOrigin} />
-          </DeviceSteps> : null : running && !(sourceStatus.row === 8 && pageStatusAction?.kind === "server_cta") ? null : renderConnectorHeaderAction({
+          </DeviceSteps> : null : running && pageStatusAction?.kind !== "sync_again" && !(sourceStatus.row === 8 && pageStatusAction?.kind === "server_cta") ? null : renderConnectorHeaderAction({
             browserSessionRepairHref,
             canStartSync: !archived && sourceCanStartSync(source) && !(sourceStatus.row === 16 && sourceStatus.action === null && sourceStatus.genericStart !== true && sourceStatus.seeLastSync !== true),
             connectionId: connectorInstanceId,
@@ -1017,6 +1017,8 @@ export function ConnectorPageView({
             sourceInstances,
             storedCredentialUpdateHref,
             statusAction: pageStatusAction,
+            totalRecords: source.total_records,
+            totalRecordsState: source.total_records_state,
           })
   );
   const fallbackHeaderAction = installedFilesInvalid && !running && !hasDeviceLocalRemediation ? null : ordinaryHeaderAction;
@@ -1105,7 +1107,6 @@ export function ConnectorPageView({
               currentLabel={deviceSource ? collectorDeviceName(connectionLabelSeed, serviceName) ?? "" : connectionLabelSeed}
               typeName={serviceName}
             /> : null}
-            {revoked && !neverConnected && !headerDrawsSetUpAgain ? <Row href={addSourceHrefForConnector(connectorId)} label="set-up-again" name={<>Set up again</>} second={`Starts a new connection to ${serviceName}.`} /> : null}
             {scheduleSyncAvailable ? ( <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel={syncIdleLabel} initialRunning={running} row={{}} variant="outline" /> ) : null}
             {pausable ? <PauseConnectionSection connectionId={renameSelector} language={language} /> : null}
             <CredentialRepairLinks
@@ -1460,7 +1461,11 @@ function renderConnectorHeaderAction({
   sourceInstances,
   routeConnectionId,
   statusAction,
+  totalRecords,
+  totalRecordsState,
 }: {
+  totalRecords: number;
+  totalRecordsState?: RefConnectorSummary["total_records_state"] | undefined;
   browserSessionRepairHref: string | null;
   canStartSync: boolean;
   /** The route's connection id; `resumeSetupConnectionAction` matches on `connection_id`. */
@@ -1516,6 +1521,9 @@ function renderConnectorHeaderAction({
   }
   if (statusAction?.kind === "set_up_again") {
     return <Link className={buttonClass({ tone: "filled" })} href={addSourceHrefForConnector(connectorId)}>Set up again</Link>;
+  }
+  if (statusAction?.kind === "sync_again") {
+    return <SyncAgain action={reactivateConnectionAction} connectionId={connectionId ?? routeConnectionId} totalRecords={totalRecords} totalRecordsState={totalRecordsState} />;
   }
   if (statusAction?.kind === "resume") {
     return <ResumeConnectionButton connectionId={connectionId} filled={statusAction.filled} label={statusAction.label} />;

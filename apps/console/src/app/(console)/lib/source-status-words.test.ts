@@ -160,7 +160,12 @@ function fixture(row: SourceStatusRow): RefConnectorSummary {
 test("row 1 words a removed data source whose records are kept", () => assertRow(1, "Removed", "faint"));
 // DIRECTION.md, "One status table": row 2 is faint with an outlined action.
 test("row 2 words a setup that never completed", () => assertRow(2, "Example source was never connected.", "faint", { kind: "continue_setup", label: "Set up again", filled: true }));
-test("row 3 words a revoked source", () => assertRow(3, "Disconnected", "faint", { kind: "set_up_again", label: "Set up again", filled: false }));
+test("row 3 words a revoked source", () => assertRow(3, "Disconnected", "faint", { kind: "sync_again", label: "Sync again", filled: false }));
+test("a removed source that cannot come back says it needs a new setup", () => {
+  const archive = source({ ...fixture(3), source_binding_kind: "historical_archive" });
+  assert.equal(sourceStatusWords(archive, { now: NOW }).action?.label, "Set up again");
+  assert.equal(sourceStateSentence(archive, { now: NOW, name: "Northwind", serviceName: "Northwind" }).text, "Northwind needs a new setup. Your old records stay where they are.");
+});
 test("row 4 keeps records visible and offers no install for an unpublished connector", () => {
   const result = sourceStatusWords(source({
     connector_implementation: { connector_id: "sample", state: "not_published" },

@@ -126,7 +126,7 @@ test("Sort is offered from eight scheduled sources", () => {
 });
 
 test("removed sources and archived entries are one last group; only a source that can return offers Sync again", () => {
-  const removed = row("Gone", { revoked: true }, { row: 3, words: "Disconnected", action: { kind: "set_up_again", label: "Set up again", filled: false } });
+  const removed = row("Gone", { revoked: true }, { row: 3, words: "Disconnected", action: { kind: "sync_again", label: "Sync again", filled: false } });
   const archived = row("Old", { revoked: true, archived: true, archiveLine: "12 records" });
   const doc = render([removed, archived, row("Mine")]);
   const groups = [...doc.querySelectorAll("h2")].map((h) => h.textContent);
