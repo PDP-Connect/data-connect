@@ -45,15 +45,21 @@ pub(crate) fn write_json_atomically<T: serde::Serialize>(
     value: &T,
     context: &str,
 ) -> Result<(), String> {
+    let content = serde_json::to_string_pretty(value)
+        .map_err(|error| format!("{context}: failed to serialize: {error}"))?;
+    write_atomically(path, content.as_bytes(), context)
+}
+
+/// The same write for any content. On Unix the file is private to the user
+/// (mode 0600), as every `NamedTempFile` is.
+pub(crate) fn write_atomically(path: &Path, content: &[u8], context: &str) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| format!("{context}: path has no parent directory"))?;
-    let content = serde_json::to_string_pretty(value)
-        .map_err(|error| format!("{context}: failed to serialize: {error}"))?;
     let mut temp_file = NamedTempFile::new_in(parent)
         .map_err(|error| format!("{context}: failed to create temp file: {error}"))?;
     temp_file
-        .write_all(content.as_bytes())
+        .write_all(content)
         .map_err(|error| format!("{context}: failed to write temp file: {error}"))?;
     temp_file
         .as_file()

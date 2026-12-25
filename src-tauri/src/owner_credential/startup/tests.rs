@@ -288,10 +288,112 @@ fn denied_legacy_read_creates_no_secrets_before_reporting_the_error() {
     assert!(!dir.path().join(DATABASE_ENCRYPTION_KEY_FILE).exists());
 }
 
+/// What the keychain of a computer looks like after its entries are lost: the
+/// database is there, and the keychain answers "no entry" to every read.
+fn install_with_a_lost_keychain_entry(directory: &Path) -> FakeKeychain {
+    let mut keychain = FakeKeychain::with_legacy_items();
+    keychain.load_startup(directory).unwrap();
+    keychain.update_owner(directory, "my-password").unwrap();
+    assert!(matches!(
+        read_migration_record(&directory.join(MIGRATION_FILE)).unwrap(),
+        MigrationRecord::Cleaned
+    ));
+    fs::write(directory.join("pdpp.sqlite"), b"encrypted database").unwrap();
+    keychain.items.clear();
+    keychain
+}
+
 #[test]
-fn missing_committed_item_reports_a_recovery_window_error() {
+fn a_lost_keychain_entry_asks_for_the_recovery_code_and_the_code_restores_it() {
     let dir = tempdir().unwrap();
-    let mut keychain = FakeKeychain::default();
+    let mut keychain = install_with_a_lost_keychain_entry(dir.path());
+
+    // The second start is the person closing the page and opening the app again.
+    for _ in 0..2 {
+        assert!(matches!(
+            keychain.load_startup(dir.path()),
+            Err(DatabaseKeyError::Missing(_))
+        ));
+    }
+    assert!(!dir.path().join(DATABASE_ENCRYPTION_KEY_FILE).exists());
+    assert!(!keychain.items.contains_key(DATABASE_ENCRYPTION_KEYRING_USERNAME));
+
+    // What the recovery import stores once the code has opened the database.
+    let credential_path = dir.path().join(CREDENTIAL_ENCRYPTION_KEY_FILE);
+    with_keychain_item(
+        &credential_path,
+        CREDENTIAL_ENCRYPTION_KEYRING_USERNAME,
+        &mut keychain,
+        |item| save_credential_encryption_key_with_store(&credential_path, item, "kit-credential"),
+    )
+    .unwrap()
+    .unwrap();
+    let database_key_path = dir.path().join(DATABASE_ENCRYPTION_KEY_FILE);
+    with_keychain_item(
+        &database_key_path,
+        DATABASE_ENCRYPTION_KEYRING_USERNAME,
+        &mut keychain,
+        |item| save_database_encryption_key_with_store(&database_key_path, item, "kit-database"),
+    )
+    .unwrap()
+    .unwrap();
+
+    for _ in 0..2 {
+        let secrets = keychain.load_startup(dir.path()).unwrap();
+        assert_eq!(secrets.database_key, "kit-database");
+        assert_eq!(secrets.credential_key, "kit-credential");
+    }
+    assert!(keychain.items.contains_key(STARTUP_ITEM));
+}
+
+#[test]
+fn a_lost_keychain_entry_without_a_database_starts_new() {
+    let dir = tempdir().unwrap();
+    let mut keychain = install_with_a_lost_keychain_entry(dir.path());
+    fs::remove_file(dir.path().join("pdpp.sqlite")).unwrap();
+
+    let first = keychain.load_startup(dir.path()).unwrap();
+    assert_ne!(first.database_key, "database-key");
+    assert!(keychain.load_startup(dir.path()).unwrap() == first);
+}
+
+/// Anything but a clear "no entry" may still hide the real keys.
+#[test]
+fn an_unreadable_or_changed_keychain_entry_is_never_treated_as_lost() {
+    type Fault = fn(&mut FakeKeychain);
+    let faults: [(&str, Fault); 5] = [
+        ("unavailable", |keychain| keychain.unavailable = true),
+        ("read refused", |keychain| keychain.denied_read = Some(STARTUP_ITEM)),
+        ("older item unreadable", |keychain| {
+            keychain.denied_read = Some(LEGACY_ITEMS[1]);
+        }),
+        ("changed", |keychain| {
+            keychain.items.insert(STARTUP_ITEM.into(), b"{}".to_vec());
+        }),
+        ("only an older item", |keychain| {
+            keychain.items.insert(LEGACY_ITEMS[0].into(), b"old-password".to_vec());
+        }),
+    ];
+    for (name, fault) in faults {
+        let dir = tempdir().unwrap();
+        let mut keychain = install_with_a_lost_keychain_entry(dir.path());
+        fault(&mut keychain);
+        let (items, mutations) = (keychain.items.clone(), keychain.mutations);
+
+        assert!(
+            matches!(keychain.load_startup(dir.path()), Err(DatabaseKeyError::StartupSecrets(_))),
+            "{name}"
+        );
+        assert!(keychain.items == items && keychain.mutations == mutations, "{name}");
+        assert!(dir.path().join(MIGRATION_FILE).exists(), "{name}");
+        assert!(!dir.path().join(OWNER_CREDENTIAL_FILE).exists(), "{name}");
+    }
+}
+
+#[test]
+fn a_missing_committed_item_with_an_older_one_left_reports_a_recovery_window_error() {
+    let dir = tempdir().unwrap();
+    let mut keychain = FakeKeychain::with_legacy_items();
     for marker in [VERIFIED_MIGRATION, CLEANED_MIGRATION] {
         fs::write(
             dir.path().join(MIGRATION_FILE),

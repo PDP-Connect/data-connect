@@ -52,6 +52,30 @@ test("the recovery window explains how to unlock your data", () => {
   }
 })
 
+test("a failed unlock shows the reason DataConnect gives, with the log one press away", async () => {
+  const { window } = new JSDOM(readAsset("recovery.html"), {
+    url: "http://localhost/recovery.html",
+    runScripts: "dangerously",
+    beforeParse(page) {
+      Object.assign(page, {
+        __TAURI__: { core: { invoke: () => Promise.reject("DataConnect couldn’t start. Your code is not the reason.") } },
+      })
+    },
+  })
+  try {
+    const { document } = window
+    const log = document.querySelector<HTMLElement>("#show-log")
+    expect(log?.hidden).toBe(true)
+    document.querySelector<HTMLTextAreaElement>("#code-input")!.value = "AAAA"
+    document.querySelector<HTMLButtonElement>("#submit-button")!.click()
+    await expect.poll(() => document.querySelector("#error")?.textContent).toContain("not the reason")
+    expect(log?.hidden).toBe(false)
+    expect(log?.closest("[hidden]")).toBeNull()
+  } finally {
+    window.close()
+  }
+})
+
 function ruleDeclarations(css: Root, selector: string) {
   const declarations = new Map<string, string>()
   css.walkRules(selector, rule => {

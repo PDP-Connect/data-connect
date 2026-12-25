@@ -252,6 +252,9 @@ impl EventSink for TauriEventSink {
 #[derive(Debug)]
 pub enum SupervisorError {
     Io(io::Error),
+    /// The process ended by itself before it was ready. `status` is that of
+    /// the last attempt.
+    ExitedBeforeReadiness { label: String, status: ExitStatus },
     Message(String),
 }
 
@@ -259,12 +262,21 @@ impl fmt::Display for SupervisorError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(error) => write!(formatter, "{error}"),
+            Self::ExitedBeforeReadiness { label, status } => {
+                write!(formatter, "{label} exited before readiness ({status})")
+            }
             Self::Message(message) => formatter.write_str(message),
         }
     }
 }
 
 impl std::error::Error for SupervisorError {}
+
+impl From<String> for SupervisorError {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
 
 impl From<io::Error> for SupervisorError {
     fn from(error: io::Error) -> Self {
@@ -606,7 +618,7 @@ impl Supervisor {
                 port,
                 stop_budget,
             }),
-            Ok(Err(error)) => Err(SupervisorError::Message(error)),
+            Ok(Err(error)) => Err(error),
             Err(_) => Err(SupervisorError::Message(
                 "supervisor stopped before reporting readiness".to_string(),
             )),
@@ -703,7 +715,7 @@ fn run_supervisor(
     state: Arc<SupervisorState>,
     sink: Arc<dyn EventSink>,
     observer: Arc<dyn ProcessObserver>,
-    ready_sender: mpsc::Sender<Result<(), String>>,
+    ready_sender: mpsc::Sender<Result<(), SupervisorError>>,
 ) {
     let mut restart_count = 0;
     let mut readiness_reported = false;
@@ -739,7 +751,7 @@ fn run_supervisor(
         if state.stopping.load(Ordering::Acquire) {
             emit_stopped(&spec, &state, &sink);
             if !readiness_reported {
-                let _ = ready_sender.send(Err("supervisor stopped before readiness".to_string()));
+                let _ = ready_sender.send(Err("supervisor stopped before readiness".to_string().into()));
             }
             state.finish();
             return;
@@ -758,7 +770,7 @@ fn run_supervisor(
                 ) {
                     if !readiness_reported {
                         let _ = ready_sender
-                            .send(Err(format!("failed to spawn {}: {error}", spec.label)));
+                            .send(Err(format!("failed to spawn {}: {error}", spec.label).into()));
                     }
                     state.finish();
                     return;
@@ -775,7 +787,7 @@ fn run_supervisor(
                 *process_group_id = spawned.process_group_id;
             }
         } else {
-            let _ = ready_sender.send(Err("supervisor state was poisoned".to_string()));
+            let _ = ready_sender.send(Err("supervisor state was poisoned".to_string().into()));
             state.finish();
             return;
         }
@@ -807,7 +819,7 @@ fn run_supervisor(
             }
             ReadinessOutcome::Exited(status) => {
                 if let Err(error) = stop_current_child(&spec, &state) {
-                    let _ = ready_sender.send(Err(format!("failed to clean up {}: {error}", spec.label)));
+                    let _ = ready_sender.send(Err(format!("failed to clean up {}: {error}", spec.label).into()));
                     log::error!("[{}] failed to clean up exited process tree: {error}", spec.label);
                     state.finish();
                     return;
@@ -821,7 +833,10 @@ fn run_supervisor(
                         code: status.code(),
                     },
                 );
-                format!("{} exited before readiness ({status})", spec.label)
+                SupervisorError::ExitedBeforeReadiness {
+                    label: spec.label.clone(),
+                    status,
+                }
             }
             ReadinessOutcome::Failed(message) => {
                 log::error!("[{}] {}", spec.label, message);
@@ -836,19 +851,19 @@ fn run_supervisor(
                     Ok(None) => {}
                     Err(error) => {
                         log::error!("[{}] failed to stop after readiness timeout: {error}", spec.label);
-                        let _ = ready_sender.send(Err(format!("failed to clean up {}: {error}", spec.label)));
+                        let _ = ready_sender.send(Err(format!("failed to clean up {}: {error}", spec.label).into()));
                         state.finish();
                         return;
                     }
                 }
-                format!("{}: {message}", spec.label)
+                SupervisorError::Message(format!("{}: {message}", spec.label))
             }
             ReadinessOutcome::StopRequested => {
                 let _ = stop_current_child(&spec, &state);
                 emit_stopped(&spec, &state, &sink);
                 if !readiness_reported {
                     let _ =
-                        ready_sender.send(Err("supervisor stopped before readiness".to_string()));
+                        ready_sender.send(Err("supervisor stopped before readiness".to_string().into()));
                 }
                 state.finish();
                 return;
@@ -858,7 +873,7 @@ fn run_supervisor(
         if state.stopping.load(Ordering::Acquire) {
             emit_stopped(&spec, &state, &sink);
             if !readiness_reported {
-                let _ = ready_sender.send(Err("supervisor stopped before readiness".to_string()));
+                let _ = ready_sender.send(Err("supervisor stopped before readiness".to_string().into()));
             }
             state.finish();
             return;

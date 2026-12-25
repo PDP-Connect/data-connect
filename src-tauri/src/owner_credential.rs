@@ -11,8 +11,8 @@ pub(crate) use startup::load_startup_secrets;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
+use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -1632,7 +1632,8 @@ fn verify_owner_credential_with_store(
 ) -> Result<bool, String> {
     let stored = match store.load() {
         Ok(Some(value)) if !value.trim().is_empty() => value,
-        _ => read_secret(path, "Owner credential")?,
+        _ => read_secret(path, "Owner credential")?
+            .ok_or_else(|| "Owner credential is missing".to_string())?,
     };
     let expected = configured_owner_password().unwrap_or(stored);
     Ok(constant_time_eq(expected.as_bytes(), submitted.as_bytes()))
@@ -1825,11 +1826,7 @@ fn load_or_create_secret_with_store_inner(
         Err(error) => Some(error),
     };
 
-    if path
-        .try_exists()
-        .map_err(|error| format!("Could not inspect the {label} file: {error}"))?
-    {
-        let credential = read_secret(path, label)?;
+    if let Some(credential) = read_secret(path, label)? {
         if keyring_error.is_none() && store.save(&credential).is_ok() {
             log::info!("{label} store: OS keychain");
             return Ok(credential);
@@ -1853,34 +1850,18 @@ fn load_or_create_secret_with_store_inner(
             .map_err(|error| format!("Failed to create {label} directory: {error}"))?;
     }
 
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-
     if keyring_error.is_none() && store.save(&credential).is_ok() {
         log::info!("{label} store: OS keychain");
         return Ok(credential);
     }
 
     log_fallback_store(label, keyring_error.as_deref());
-    match options.open(path) {
-        Ok(mut file) => {
-            file.write_all(credential.as_bytes())
-                .map_err(|error| format!("Failed to write {label}: {error}"))?;
-            file.sync_all()
-                .map_err(|error| format!("Failed to persist {label}: {error}"))?;
-            #[cfg(unix)]
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-                .map_err(|error| format!("Failed to protect {label}: {error}"))?;
-            Ok(credential)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => read_secret(path, label),
-        Err(error) => Err(format!("Failed to create {label}: {error}")),
-    }
+    crate::atomic_write::write_atomically(
+        path,
+        credential.as_bytes(),
+        &format!("Failed to create {label}"),
+    )?;
+    Ok(credential)
 }
 
 fn save_owner_credential_with_store(
@@ -1909,12 +1890,11 @@ fn write_owner_credential_file(path: &Path, credential: &str) -> Result<(), Stri
         fs::create_dir_all(parent)
             .map_err(|error| format!("Failed to create owner credential directory: {error}"))?;
     }
-    fs::write(path, credential)
-        .map_err(|error| format!("Failed to write owner credential: {error}"))?;
-    #[cfg(unix)]
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-        .map_err(|error| format!("Failed to protect owner credential: {error}"))?;
-    Ok(())
+    crate::atomic_write::write_atomically(
+        path,
+        credential.as_bytes(),
+        "Failed to write owner credential",
+    )
 }
 
 fn log_fallback_store(label: &str, keyring_error: Option<&str>) {
@@ -1928,16 +1908,23 @@ fn log_fallback_store(label: &str, keyring_error: Option<&str>) {
     }
 }
 
-fn read_secret(path: &Path, label: &str) -> Result<String, String> {
-    let credential =
-        fs::read_to_string(path).map_err(|error| format!("Failed to read {label}: {error}"))?;
+/// The secret in the file, or `None` when there is none to lose: no file, or
+/// an empty one, which older versions left behind when they were stopped
+/// between creating the file and filling it.
+fn read_secret(path: &Path, label: &str) -> Result<Option<String>, String> {
+    let credential = match fs::read_to_string(path) {
+        Ok(credential) => credential,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("Failed to read {label}: {error}")),
+    };
     if credential.trim().is_empty() {
-        return Err(format!("{label} file is empty"));
+        log::warn!("{label} file is empty");
+        return Ok(None);
     }
     #[cfg(unix)]
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))
         .map_err(|error| format!("Failed to protect {label}: {error}"))?;
-    Ok(credential)
+    Ok(Some(credential))
 }
 
 pub(crate) fn database_is_encrypted(path: &Path) -> Result<bool, String> {
@@ -2059,18 +2046,98 @@ mod tests {
 
         let credential = read_secret(&path, "Owner credential").expect("credential");
 
-        assert_eq!(credential, expected);
+        assert_eq!(credential.as_deref(), Some(expected));
     }
 
     #[test]
-    fn read_secret_rejects_all_whitespace_fallback_file() {
+    fn read_secret_finds_no_secret_in_an_all_whitespace_fallback_file() {
         let directory = tempdir().expect("temp directory");
         let path = directory.path().join("owner-credential");
         fs::write(&path, "  \n\t  ").expect("fallback credential file");
 
-        let error = read_secret(&path, "Owner credential").expect_err("empty credential");
+        assert_eq!(read_secret(&path, "Owner credential"), Ok(None));
+    }
 
-        assert!(error.contains("Owner credential file is empty"));
+    /// The app was stopped between creating the key file and filling it.
+    #[test]
+    fn an_empty_key_file_with_nothing_to_protect_is_filled_with_a_new_key() {
+        let directory = tempdir().expect("temp directory");
+        let database_path = directory.path().join("pdpp.sqlite");
+        let owner_path = directory.path().join("owner-credential");
+        let key_path = directory.path().join("database-encryption-key");
+        fs::write(&owner_path, "").expect("empty owner file");
+        fs::write(&key_path, "").expect("empty key file");
+        let mut store = MockKeyring::default();
+
+        let owner = load_or_create_owner_credential_with_store(&owner_path, &mut store)
+            .expect("new owner credential");
+        let key = load_or_create_database_encryption_key_with_store(
+            &key_path,
+            &database_path,
+            &mut store,
+        )
+        .expect("new key");
+
+        assert_eq!(fs::read_to_string(&owner_path).expect("owner file"), owner);
+        assert_eq!(fs::read_to_string(&key_path).expect("key file"), key);
+        assert!(!key.is_empty());
+        #[cfg(unix)]
+        assert_eq!(
+            fs::metadata(&key_path).expect("key file").permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
+    fn an_empty_key_file_beside_an_encrypted_database_asks_for_the_recovery_code() {
+        let directory = tempdir().expect("temp directory");
+        let database_path = directory.path().join("pdpp.sqlite");
+        let key_path = directory.path().join("database-encryption-key");
+        fs::write(&database_path, [0u8; 16]).expect("encrypted database marker");
+        fs::write(&key_path, "").expect("empty key file");
+        let mut store = MockKeyring::default();
+
+        let error = load_or_create_database_encryption_key_with_store(
+            &key_path,
+            &database_path,
+            &mut store,
+        )
+        .expect_err("a lost key must not be replaced silently");
+        assert!(matches!(error, DatabaseKeyError::Missing(_)), "{error}");
+
+        // What the recovery import stores once the code has opened the database.
+        save_database_encryption_key_with_store(&key_path, &mut store, "kit-key").expect("save");
+        assert_eq!(
+            load_or_create_database_encryption_key_with_store(&key_path, &database_path, &mut store)
+                .expect("later start"),
+            "kit-key"
+        );
+    }
+
+    /// Every instant of a write is an instant at which the app can be stopped.
+    /// What another reader sees then is what the next start would find.
+    #[test]
+    fn a_secret_file_is_complete_at_every_moment_of_a_write() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let directory = tempdir().expect("temp directory");
+        let path = directory.path().join("database-encryption-key");
+        let (old, new) = ("old-key".repeat(400), "new-key".repeat(400));
+        write_owner_credential_file(&path, &old).expect("first write");
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..200 {
+                    write_owner_credential_file(&path, &new).expect("write");
+                    write_owner_credential_file(&path, &old).expect("write");
+                }
+                done.store(true, Ordering::Release);
+            });
+            while !done.load(Ordering::Acquire) {
+                let seen = fs::read_to_string(&path).expect("the file always exists");
+                assert!(seen == old || seen == new, "{} bytes", seen.len());
+            }
+        });
     }
 
     #[test]

@@ -219,12 +219,24 @@ function migratePlaintextDatabase(
   }
 }
 
+/**
+ * How the server exits when the database refuses its key, so that the desktop
+ * app can tell a wrong recovery code from any other failure. Keep it equal to
+ * the constant of the same name in src-tauri/src/unified.rs.
+ */
+export const DATABASE_KEY_REFUSED_EXIT_CODE = 77
+
+export class DatabaseKeyRefusedError extends Error {}
+
 function assertDatabaseKey(raw: SqliteEncryptionDatabase, path: string): void {
   try {
     raw.prepare("SELECT COUNT(*) AS count FROM sqlite_master").get()
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
-    throw new Error(
+    // SQLite reports a wrong key as "not a database": the first page does not
+    // decrypt. A busy or unreadable file says nothing about the key.
+    const refused = (error as { code?: unknown } | null)?.code === "SQLITE_NOTADB"
+    throw new (refused ? DatabaseKeyRefusedError : Error)(
       "Could not open the encrypted SQLite vault at " +
         path +
         " with " +
