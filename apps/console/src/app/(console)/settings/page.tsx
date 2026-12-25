@@ -25,7 +25,6 @@ import { readPersonLanguage } from "../history/server-day.ts"
 import { isInvitedPerson } from "./invited-person.ts"
 import { TurnOnServerSignIn } from "./turn-on-server-sign-in.tsx"
 import { countWords } from "@pdpp/display/plain-words"
-import { SCRIPT_ACCESS_LABEL } from "../deployment/tokens/script-access-label.ts"
 
 export const metadata: Metadata = {
   title: "Settings",
@@ -71,6 +70,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
           <NotificationsRow practice={!!practice} />
           <AppearanceSetting />
           <Row href="/privacy" name="Privacy" />
+          <Row href="/settings/for-developers" name="For developers" second="For people who run a server or write scripts" />
         </RowGroup>
         {canManageServer ? (
           <RowGroup label="This server" note="Only admins see this part.">
@@ -86,13 +86,6 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
         ) : null}
         <EarlyFeatureRows canManage={canManageServer && !practice} saved={flags} />
         {!ownerSessions.enabled && !canManageServer ? <TurnOnServerSignIn /> : null}
-        <RowGroup label="For developers">
-          <Row href="/server-checks/access-for-scripts-and-tools" name={SCRIPT_ACCESS_LABEL} />
-          {canManageServer ? <Row href="/server-checks/sign-in-apps-for-data-sources" name="Sign-in apps for data sources" /> : null}
-          <Row href="/webhooks" name="Webhooks" />
-          {flags?.deviceSources ? <Row href="/device-exporters" name="Copy from your own devices · Early" /> : null}
-          <Row href="/settings/for-developers" name="More developer settings" />
-        </RowGroup>
         <AboutSection />
       </ListPage>
     </RecordroomShellWithPalette>
