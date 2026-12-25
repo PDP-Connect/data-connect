@@ -1852,14 +1852,14 @@ export async function withPostgresSnapshotRead<T>(fn: (client: PoolClient) => Pr
 
 export interface BulkChunkBudget {
   chunkSize: number;
-  /** Fast chunks in a row, counted only when `maxChunkSize` is set. */
-  fastChunks?: number;
+  /** After a cancelled chunk: fast chunks still needed before the size grows again. */
+  fastChunksToGrow?: number;
   /** Set it to let a reduced size grow back, up to this, when the database is fast again. */
   maxChunkSize?: number;
 }
 
-/** So many fast chunks in a row double the size: a size that is still too large then costs one cancelled try in many. */
-const FAST_CHUNKS_BEFORE_GROWTH = 8;
+/** A cancelled chunk costs a whole timeout, so the size grows again only after this many fast chunks in a row. */
+const FAST_CHUNKS_AFTER_CANCEL = 8;
 
 /**
  * The refusals of a bulk piece that pass by themselves, all in one place. In each the piece's transaction rolled
@@ -1885,7 +1885,9 @@ export function passingRefusal(error: unknown): "busy" | "too_slow" | null {
  * Do one chunk of at most `limit` items, at the size the budget has learned so
  * far, so that each bulk statement stays well under
  * `postgresBulkStatementTimeoutMs()`. A chunk slower than a quarter of the
- * timeout halves the next one. A chunk that the timeout cancels is tried again
+ * timeout halves the next one, and with a maximum set, one faster than an eighth
+ * doubles it. A slow moment of the disk thus costs one small chunk, not a small
+ * size for the rest of the pass. A chunk that the timeout cancels is tried again
  * at half its size. For a single item that still times out, and for a `busy`
  * refusal (see `passingRefusal`) at any size, `waitToRetry` says, after a wait
  * of its own, whether to try again; without it the error is rethrown. `run`
@@ -1910,7 +1912,7 @@ export async function runWithinStatementBudget<R>(
     } catch (error) {
       const refusal = passingRefusal(error);
       if (refusal === "too_slow") {
-        budget.fastChunks = 0;
+        budget.fastChunksToGrow = FAST_CHUNKS_AFTER_CANCEL;
         if (size > 1) {
           budget.chunkSize = Math.floor(size / 2);
           continue;
@@ -1929,18 +1931,16 @@ export async function runWithinStatementBudget<R>(
 
 function learnChunkSize(budget: BulkChunkBudget, size: number, elapsedMs: number): void {
   const timeoutMs = postgresBulkStatementTimeoutMs();
+  const fast = elapsedMs < timeoutMs / 8;
   if (elapsedMs > timeoutMs / 4) {
     budget.chunkSize = Math.max(1, Math.floor(size / 2));
-    budget.fastChunks = 0;
-    return;
   }
-  if (budget.maxChunkSize === undefined || budget.chunkSize >= budget.maxChunkSize) {
-    return;
+  if (budget.fastChunksToGrow) {
+    budget.fastChunksToGrow = fast ? budget.fastChunksToGrow - 1 : FAST_CHUNKS_AFTER_CANCEL;
   }
-  budget.fastChunks = elapsedMs < timeoutMs / 16 ? (budget.fastChunks ?? 0) + 1 : 0;
-  if (budget.fastChunks >= FAST_CHUNKS_BEFORE_GROWTH) {
+  if (fast && !budget.fastChunksToGrow && budget.maxChunkSize !== undefined) {
+    // Twice an eighth is still within the quarter, so the larger chunk is not expected to shrink again.
     budget.chunkSize = Math.min(budget.maxChunkSize, budget.chunkSize * 2);
-    budget.fastChunks = 0;
   }
 }
 

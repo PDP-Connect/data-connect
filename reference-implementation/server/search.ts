@@ -67,7 +67,13 @@ import {
 import { assertOwnerSearchFilterAuthority, declaredGrantedStreams } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
-import { ftsUserTextQuery, lexicalIndexFingerprint, withPostgresSearchDocuments } from "./search-words.ts";
+import {
+  ftsUserTextQuery,
+  lexicalIndexFingerprint,
+  POSTGRES_WORDS_SUFFIX,
+  withPostgresSearchDocuments,
+} from "./search-words.ts";
+import { LexicalWordsUpgradeRunningError, lexicalWordsUpgradeRunning } from "./search-words-upgrade.ts";
 import {
   postgresLexicalCandidateLimit,
   postgresLexicalIndexCountByStream,
@@ -2008,6 +2014,9 @@ async function backfillLexicalStream({
   const fingerprintRow = await lexicalMetaGetFingerprint({ connectorInstanceId, stream });
   const persistedFingerprint = fingerprintRow?.fields_fingerprint ?? null;
   const fingerprintChanged = persistedFingerprint !== newFingerprint;
+  if (verifyContent && lexicalWordsUpgradeRunning() && newFingerprint === `${persistedFingerprint}${POSTGRES_WORDS_SUFFIX}`) {
+    throw new LexicalWordsUpgradeRunningError(stream);
+  }
   const savedPosition =
     fingerprintRow?.indexed_through_version === null || fingerprintRow?.indexed_through_version === undefined
       ? null

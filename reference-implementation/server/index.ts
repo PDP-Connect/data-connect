@@ -701,6 +701,7 @@ import {
 } from "./search.ts";
 import { runHybridSearch } from "./search-hybrid.ts";
 import { neverRanThisScopesWork, triggerSearchIndexDirtySelfHeal } from "./search-index-reconcile.ts";
+import { upgradeLexicalWords } from "./search-words-upgrade.ts";
 import {
   computeIndexState as computeSemanticIndexState,
   computeSearchIndexHealth,
@@ -1640,6 +1641,17 @@ async function runRetrievalStartupBackfill({
 
   const startedAt = Date.now();
   logger.info({ connectorCount: manifests.length }, "retrieval startup backfill started");
+
+  try {
+    await upgradeLexicalWords({ generation, log: (msg) => logger.info(msg), signal });
+  } catch (err) {
+    if (signal?.aborted) {
+      logger.info({ reason: "shutdown" }, "retrieval startup backfill aborted between connectors");
+      return;
+    }
+    // Each stream below still sees its old words and replaces them itself, more slowly.
+    logger.warn({ err }, "retrieval startup backfill could not replace the old words of all streams together");
+  }
 
   // A failed queue write (for example a transient read or write fault while
   // finding the scopes to mark) must not leave a failed backfill without a

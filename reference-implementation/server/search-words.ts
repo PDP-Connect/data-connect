@@ -19,7 +19,7 @@ import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import { SqliteDriver } from "./sqlite-driver.ts";
 
 /** Part of the saved index fingerprint: change it when the words of an unchanged text change. */
-const POSTGRES_WORDS_VERSION = "words:fts5-unicode61";
+export const POSTGRES_WORDS_SUFFIX = "|words:fts5-unicode61";
 
 /**
  * The fingerprint `lexical_search_meta` stores: the declared fields and, on
@@ -28,7 +28,7 @@ const POSTGRES_WORDS_VERSION = "words:fts5-unicode61";
  */
 export function lexicalIndexFingerprint(declaredFields: readonly string[]): string {
   const fields = fingerprintSearchFields(declaredFields);
-  return isPostgresStorageBackend() ? `${fields}|${POSTGRES_WORDS_VERSION}` : fields;
+  return isPostgresStorageBackend() ? `${fields}${POSTGRES_WORDS_SUFFIX}` : fields;
 }
 
 /**

@@ -73,6 +73,36 @@ test("a reduced size grows back to its maximum when the database is fast again",
   assert.equal(budget.chunkSize, 500);
 });
 
+test("slow moments of the disk do not leave a long pass with tiny pieces", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  const budget: BulkChunkBudget = { chunkSize: 500, maxChunkSize: 500 };
+  const sizes: number[] = [];
+  for (let piece = 0; piece < 60; piece += 1) {
+    await runWithinStatementBudget(budget, 500, async (size) => {
+      sizes.push(size);
+      // Every third piece meets a slow moment, whatever its size; the others take 2 ms per item.
+      t.mock.timers.tick(piece % 3 === 0 ? 5000 : size * 2);
+    });
+  }
+  assert.ok(Math.min(...sizes) >= 125, `smallest piece ${Math.min(...sizes)}`);
+});
+
+test("a size that the statement limit cancels is not tried again after each fast piece", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  const budget: BulkChunkBudget = { chunkSize: 400, maxChunkSize: 400 };
+  const sizes: number[] = [];
+  for (let piece = 0; piece < 17; piece += 1) {
+    await runWithinStatementBudget(budget, 400, async (size) => {
+      sizes.push(size);
+      if (size > 200) throw new PostgresStatementTimeoutError();
+      t.mock.timers.tick(100);
+    });
+  }
+  // First try, then once after each eight fast pieces.
+  assert.equal(sizes.filter((size) => size > 200).length, 3);
+  assert.equal(Math.min(...sizes), 200);
+});
+
 test("a wait before the statement does not make the piece slow", async (t) => {
   t.mock.timers.enable({ apis: ["Date"] });
   const budget: BulkChunkBudget = { chunkSize: 100, maxChunkSize: 100 };

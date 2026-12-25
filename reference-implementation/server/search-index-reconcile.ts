@@ -44,6 +44,7 @@ import {
   SemanticWorkAdmissionError,
   semanticIndexBackfillForManifest,
 } from "./search-semantic.ts";
+import { LexicalWordsUpgradeRunningError } from "./search-words-upgrade.ts";
 import { currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 import {
   clearSearchIndexDirty,
@@ -384,6 +385,7 @@ export function neverRanThisScopesWork(err: unknown): boolean {
     err instanceof ConnectorInstanceStalledError ||
     // Refused before any embedding started: the shared embedding slot was full.
     err instanceof SemanticWorkAdmissionError ||
+    err instanceof LexicalWordsUpgradeRunningError ||
     (err instanceof LocalTransformerExecutorError &&
       (err.code === "transformer_session_restarted" || err.code === "transformer_work_busy"))
   );
