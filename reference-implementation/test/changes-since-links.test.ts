@@ -132,6 +132,19 @@ test("a record that changed too comes once, and one that is gone comes as delete
 	assert.deepEqual((await sync(fx.client, token)).records, { m1: hidden, m2: "deleted" });
 });
 
+test("a link to a record with a key of several parts is followed", async (t) => {
+	const fx = await makeFixture(t, { withReferenceStream: true, declaredReference: true });
+	const pair = { ...link("", "pairs"), record_id: ["a", "b"] };
+	await put("mentions", { id: "m1", target: pair });
+	const first = await sync(fx.client, "beginning");
+	assert.deepEqual(first.records, { m1: { ...hidden, stream: "pairs" } });
+	await ingestRecord(
+		{ connector_id: CONNECTOR_ID, connector_instance_id: INTERNAL_A },
+		{ data: { left: "a", right: "b" }, emitted_at: "2026-03-01T00:00:00Z", key: pair.record_id, stream: "pairs" },
+	);
+	assert.deepEqual((await sync(fx.client, first.token)).records, { m1: { ...pair, instance_id: CLIENT_A } });
+});
+
 test("the owner's own sync follows links as well", async (t) => {
 	const fx = await setUp(t);
 	const query = `&connector_id=${encodeURIComponent(CONNECTOR_ID)}`;

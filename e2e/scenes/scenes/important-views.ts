@@ -8,12 +8,12 @@ import { largeAccountConnections } from "./large-account.ts"
 import { gapSentence } from "../../../apps/console/src/app/(console)/lib/gap-reason-sentence.ts"
 import { sourceRecordLabel } from "../../../apps/console/src/app/(console)/lib/source-record-label.ts"
 import steamManifest from "../../../reference-implementation/test/fixtures/shipped-manifests/connectors/steam/manifest.json" with { type: "json" }
-import { APP_ACCESS_REMOVAL_FAILED } from "../../../apps/console/src/app/(console)/apps/app-action-words.ts"
 import { PEOPLE_SIGN_IN_INTRO, PEOPLE_SIGN_IN_TITLE } from "../../../apps/console/src/app/(console)/settings/how-people-sign-in/provider-settings-words.ts"
 import {
   REMOVE_ERASE_LABEL,
   REMOVE_ERASE_SUBMIT_LABEL,
   REMOVE_KEEP_CHOICE,
+  removalChangedNothing,
   removeSourceConsequence,
   removeSourceLabel,
 } from "../../../apps/console/src/app/(console)/sources/[connector]/source-detail-copy.ts"
@@ -224,7 +224,7 @@ export const importantViewScenes = [
         actions: [openRemove],
         failReadBeforePress: "^/_ref/connectors[?].*sources_visibility=1",
         press: REMOVE_KEEP_LABEL,
-        expect: APP_ACCESS_REMOVAL_FAILED,
+        expect: removalChangedNothing("Steam"),
       },
     ],
   }),

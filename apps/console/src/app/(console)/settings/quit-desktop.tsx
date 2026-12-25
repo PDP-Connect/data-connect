@@ -47,7 +47,7 @@ export function QuitDesktop({ quit = quitDataConnect, readRunning, readUploads =
     <>
       <Row
         action={<Button ref={quitButton} tone="outlined" disabled={checking} onClick={requestQuit} type="button">Quit DataConnect</Button>}
-        name="DataConnect keeps running when you close this window, so syncs and your assistant keep working."
+        name="DataConnect keeps running when you close this window. Syncs and your assistant pause while this computer sleeps."
       />
       <IcDialog onOpenChange={open => { if (!open) setQuestion(undefined); }} open={question !== undefined}>
         <IcDialogPortal>

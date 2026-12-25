@@ -42,6 +42,7 @@ let summaryFail = false;
 let summaryReads = 0;
 let markSummaryStarted = () => {};
 let todayChoicesGate: Promise<void> = Promise.resolve();
+let todayChoicesFail = false;
 const list = () => ({ data: [], has_more: false });
 const liveSource = {
   getDatasetSummary: async () => {
@@ -75,7 +76,7 @@ mock.module(new URL("./components/connector-summary-page.tsx", import.meta.url).
 mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => ({ catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }) } });
 mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
 mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), getReferencePublicOrigin: async () => "https://console.example", ReferenceServerUnreachableError: class extends Error {} } });
-mock.module(new URL("./lib/show-on-today.ts", import.meta.url).href, { exports: { readTodayKindChoices: async () => { await todayChoicesGate; return { hidden: [], state: "ready" }; } } });
+mock.module(new URL("./lib/show-on-today.ts", import.meta.url).href, { exports: { readTodayKindChoices: async () => { await todayChoicesGate; return todayChoicesFail ? { state: "unavailable" } : { hidden: [], state: "ready" }; } } });
 mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: { presentTimelineRecords: async () => [] } });
 mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 
@@ -90,6 +91,7 @@ async function reset() {
   sources = buildDemoInputs("calm", HREFS).sourcePage.sources;
   appsFail = false; appAccessReads = 0; approvalReads = 0; appNames = [];
   appsGate = Promise.resolve(); summaryGate = Promise.resolve(); todayChoicesGate = Promise.resolve(); setupSkipped = false; sourceReadFails = false; invited = false; roleReadFails = false;
+  todayChoicesFail = false;
   summaryFail = false;
   summaryReads = 0;
   markSummaryStarted = () => {};
@@ -557,4 +559,15 @@ test("Home counts the scripts Apps lists under Full access: not a small approval
   const unknown = await appsHtml(await Page({ searchParams: Promise.resolve({}) }));
   assert.match(unknown, /Atlas/);
   assert.doesNotMatch(unknown, /full access/);
+});
+
+test("Home hides new records when the choices for Home cannot load, says why and offers Try again", async () => {
+  const { default: Page } = await page;
+  await reset(); todayChoicesFail = true;
+  const body = await standing(await Page({ searchParams: Promise.resolve({}) }));
+  const region = body.props.recordsSlot.props.children.props.children;
+  const { document } = new JSDOM(renderToStaticMarkup(await region.type(region.props))).window;
+  assert.equal(document.querySelector("p")?.textContent, "New records are hidden because your choices for Home couldn’t load.");
+  assert.equal(document.querySelector("button")?.textContent, "Try again");
+  assert.ok(![...document.querySelectorAll("h2")].some((heading) => heading.textContent === "New in your data"));
 });

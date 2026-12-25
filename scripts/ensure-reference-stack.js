@@ -474,32 +474,34 @@ export function pruneForeignPlatformPrebuilds(
       join(stageRoot, "node_modules", "@napi-rs", `canvas-linux-${arch}-musl`),
       { force: true, recursive: true }
     )
+  }
 
-    const napiRoot = join(
-      stageRoot,
-      "node_modules",
-      "onnxruntime-node",
-      "bin"
-    )
-    if (existsSync(napiRoot)) {
-      for (const napiVersion of readdirSync(napiRoot)) {
-        const versionRoot = join(napiRoot, napiVersion)
-        if (!statSync(versionRoot).isDirectory()) continue
-        for (const runtimePlatform of readdirSync(versionRoot)) {
-          const platformRoot = join(versionRoot, runtimePlatform)
-          if (!statSync(platformRoot).isDirectory()) continue
-          if (runtimePlatform !== platform) {
-            rmSync(platformRoot, { force: true, recursive: true })
-            continue
-          }
-          for (const runtimeArch of readdirSync(platformRoot)) {
-            if (runtimeArch !== arch) {
-              rmSync(join(platformRoot, runtimeArch), {
-                force: true,
-                recursive: true,
-              })
-            }
-          }
+  // onnxruntime-node ships the binaries of every system in one package, and
+  // only this one can be loaded. Nothing in the staged tree loads
+  // onnxruntime-web: it is a dependency of @huggingface/transformers for
+  // browsers, and that package's Node build never imports it.
+  rmSync(join(stageRoot, "node_modules", "onnxruntime-web"), {
+    force: true,
+    recursive: true,
+  })
+  const napiRoot = join(stageRoot, "node_modules", "onnxruntime-node", "bin")
+  if (!existsSync(napiRoot)) return
+  for (const napiVersion of readdirSync(napiRoot)) {
+    const versionRoot = join(napiRoot, napiVersion)
+    if (!statSync(versionRoot).isDirectory()) continue
+    for (const runtimePlatform of readdirSync(versionRoot)) {
+      const platformRoot = join(versionRoot, runtimePlatform)
+      if (!statSync(platformRoot).isDirectory()) continue
+      if (runtimePlatform !== platform) {
+        rmSync(platformRoot, { force: true, recursive: true })
+        continue
+      }
+      for (const runtimeArch of readdirSync(platformRoot)) {
+        if (runtimeArch !== arch) {
+          rmSync(join(platformRoot, runtimeArch), {
+            force: true,
+            recursive: true,
+          })
         }
       }
     }
@@ -822,7 +824,7 @@ function nodeAbi(nodeBinary) {
 // node, and the vendored-import check passes the same ones, so a package
 // that loads in the check loads in the app. tsx strips types under
 // node_modules, which plain Node refuses.
-const SERVER_LOADER_ARGS = ["--import", "tsx"]
+export const SERVER_LOADER_ARGS = ["--import", "tsx"]
 
 export function launchScript() {
   return `#!/usr/bin/env node

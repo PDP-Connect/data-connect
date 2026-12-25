@@ -4274,6 +4274,20 @@ CREATE INDEX IF NOT EXISTS idx_client_event_subscriptions_authority
   })();
 }
 
+// Earlier versions queued an app's notice with the stored id of the account. The app must not get that id, so it goes out
+// of the notices that still wait; a notice may name no account. The owner's own agent keeps it. Safe to repeat: this
+// version names the account by the app's own handle, which stays.
+function removeStoredIdsFromQueuedAppNotices(scope: SystemScope, raw: SqliteDatabase): void {
+  requireSystemScope(scope);
+  raw.exec(`
+    UPDATE client_event_queue
+       SET payload_json = json_remove(payload_json, '$.data.connection_id')
+     WHERE status = 'pending'
+       AND subscription_id IN (SELECT subscription_id FROM client_event_subscriptions WHERE authority_kind = 'client_grant')
+       AND CASE WHEN json_valid(payload_json)
+                THEN substr(json_extract(payload_json, '$.data.connection_id'), 1, 8) <> 'inst_v1_' END`);
+}
+
 function ensureClientEventSubscriptionAuthorityIndex(raw: SqliteDatabase): void {
   raw.exec(`
 CREATE INDEX IF NOT EXISTS idx_client_event_subscriptions_authority
@@ -7736,6 +7750,7 @@ CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connecto
   addColumnIfMissing(raw, "connector_instance_credentials", "state_change_json", "TEXT");
   migrateClientEventSubscriptionAuthority(raw);
   ensureClientEventSubscriptionAuthorityIndex(raw);
+  removeStoredIdsFromQueuedAppNotices(scope, raw);
   addColumnIfMissing(raw, "client_event_queue", "delivery_claim_id", "TEXT");
   addColumnIfMissing(raw, "client_event_queue", "delivery_claim_until", "TEXT");
   // Additive and NULL-tolerant: rows written before this column existed read

@@ -2203,7 +2203,7 @@ test("the warning age is only a scheduled row later than twice its own schedule"
 
 test("a source still in setup offers deletion, not removal that keeps its records", () => {
   const items = sourceRowMenuItems(toSourceInstanceView(draftSummary()));
-  assert.ok(!items.some((item) => item.kind === "revoke"));
+  assert.ok(!items.some((item) => item.kind === "remove"));
   assert.deepEqual(items.find((item) => item.kind === "delete"), { href: "/data-sources/conn_1#danger-zone", kind: "delete", label: "Delete this data source" });
-  assert.ok(sourceRowMenuItems(toSourceInstanceView(summary())).some((item) => item.kind === "revoke"));
+  assert.ok(sourceRowMenuItems(toSourceInstanceView(summary())).some((item) => item.kind === "remove"));
 });

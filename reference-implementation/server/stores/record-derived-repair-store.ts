@@ -10,7 +10,8 @@
 
 import { randomUUID } from "node:crypto";
 import { execDynamicSqlAcknowledged } from "../../lib/db.ts";
-import type { PostgresTransactionClient } from "../postgres-storage.ts";
+import { type PersonScope, requirePersonScope } from "../person-scope.ts";
+import { isPostgresStorageBackend, type PostgresTransactionClient, postgresQuery } from "../postgres-storage.ts";
 
 export interface RecordDerivedRepairScope {
   readonly connectorId: string;
@@ -21,22 +22,34 @@ export interface RecordDerivedRepairScope {
 // Every queue write starts a new job with a fresh job_id, even when it
 // replaces a row: a row that was deleted and queued again must not look like
 // the job an older round still holds.
-const MARK_SQL_POSTGRES = `INSERT INTO record_derived_repair_pending(connector_instance_id, connector_id, stream, job_id, after_record_key, marked_at)
-  VALUES ($1, $2, $3, $5, NULL, $4)
+//
+// `one_sort_field_job_id` holds the row's own job_id when every stored sort
+// value of the stream is of one field. A new job says so only if its own mark
+// does and the job it replaces did. Any other value, also the one a server from
+// before this column leaves, means that some values may be of an earlier field.
+const MARK_SQL_POSTGRES = `INSERT INTO record_derived_repair_pending AS pending
+    (connector_instance_id, connector_id, stream, job_id, after_record_key, marked_at, one_sort_field_job_id)
+  VALUES ($1, $2, $3, $5, NULL, $4, CASE WHEN $6::boolean THEN NULL ELSE $5 END)
   ON CONFLICT (connector_instance_id, stream) DO UPDATE SET
     connector_id = EXCLUDED.connector_id,
     job_id = EXCLUDED.job_id,
+    one_sort_field_job_id =
+      CASE WHEN pending.one_sort_field_job_id = pending.job_id THEN EXCLUDED.one_sort_field_job_id END,
     after_record_key = NULL,
     marked_at = EXCLUDED.marked_at,
     attempts = 0,
     next_attempt_at = NULL,
     last_error = NULL`;
 
-/** Queue a stream for re-derivation. Call inside the publication transaction. */
+/**
+ * Queue a stream for re-derivation. Call inside the publication transaction. `sortFieldChanged` says that stored sort
+ * values may be of another field than the one declared now; the row keeps that until a repair has covered the stream.
+ */
 export async function markRecordDerivedRepairPendingPostgres(
   client: PostgresTransactionClient,
   scope: RecordDerivedRepairScope,
-  nowIso: string
+  nowIso: string,
+  { sortFieldChanged = false }: { readonly sortFieldChanged?: boolean } = {}
 ): Promise<void> {
   await client.query(MARK_SQL_POSTGRES, [
     scope.connectorInstanceId,
@@ -44,7 +57,30 @@ export async function markRecordDerivedRepairPendingPostgres(
     scope.stream,
     nowIso,
     randomUUID(),
+    sortFieldChanged,
   ]);
+}
+
+/**
+ * Of a person's connections, those whose stored sort values of a stream are all of one field: the others wait for the
+ * repair after the source changed its sort field. SQLite stores no sort value, so there it names none.
+ */
+export async function connectionsWithOneSortField(
+  person: PersonScope,
+  connectorInstanceIds: readonly string[],
+  stream: string
+): Promise<ReadonlySet<string>> {
+  const { personId } = requirePersonScope(person);
+  if (!isPostgresStorageBackend()) return new Set();
+  const { rows } = await postgresQuery<{ connector_instance_id: string }>(
+    `SELECT connector_instance_id FROM connector_instances AS connection
+      WHERE owner_subject_id = $1 AND connector_instance_id = ANY($2) AND NOT EXISTS (
+        SELECT 1 FROM record_derived_repair_pending AS pending
+         WHERE pending.connector_instance_id = connection.connector_instance_id AND pending.stream = $3
+           AND pending.one_sort_field_job_id IS DISTINCT FROM pending.job_id)`,
+    [personId, connectorInstanceIds, stream]
+  );
+  return new Set(rows.map((row) => row.connector_instance_id));
 }
 
 export function markRecordDerivedRepairPendingSqlite(scope: RecordDerivedRepairScope, nowIso: string): void {

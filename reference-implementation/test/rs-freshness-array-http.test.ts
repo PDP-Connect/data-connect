@@ -16,6 +16,7 @@ import {
 	INTERNAL_C,
 	INTERNAL_FOREIGN,
 	INTERNAL_INACTIVE,
+	ingestRecord,
 	makeFixture,
 	OWNER_A,
 	OWNER_B,
@@ -116,6 +117,50 @@ test("the stream list gives an app one freshness entry per instance of the grant
 	// The success of the hour still open is not shown; the older one, in an interval that has ended, is, cut to its hour.
 	assert.equal(seen.get(CLIENT_A)?.last_success_at, OLD_SUCCESS_SHOWN);
 	assert.equal(seen.get(CLIENT_B)?.last_success_at, null, "a failure is a success of nobody; a sibling's run is not B's");
+});
+
+type Discovered = { streams: object[] };
+
+test("what an app reads about its streams does not change when a field outside its grant does, and tells no collection time", async (t) => {
+	const fx = await makeFixture(t);
+	await addFixtureOwner();
+	const paths = ["/v1/streams", "/v1/streams/top_artists", "/v1/schema", "/v1/schema?view=compact", "/v1/connectors"];
+	const read = async () => {
+		const replies = await Promise.all(paths.map((path) => fx.client(path)));
+		for (const reply of replies) assert.equal(reply.status, 200, reply.text);
+		return replies.map(({ body }) => body);
+	};
+	const change = (emitted_at: string) =>
+		ingestRecord(
+			{ connector_id: CONNECTOR_ID, connector_instance_id: INTERNAL_A },
+			{
+				data: { id: "shared", name: "application A", observed_at: emitted_at, rank: 7 },
+				emitted_at,
+				key: "shared",
+				stream: "top_artists",
+			},
+		);
+	const before = await read();
+	await change("2026-03-05T00:00:00Z");
+	assert.deepEqual(await read(), before, "before any run");
+
+	await runEnded("run_success", INTERNAL_A, "2026-03-06T10:17:03.000Z", "succeeded");
+	await runEnded("run_failure", INTERNAL_A, "2026-03-07T11:18:04.000Z", "failed");
+	const collected = await read();
+	assert.doesNotMatch(JSON.stringify(collected), /10:17:03|11:18:04/, "an exact success time, or any failure time");
+	const [, , schema, , listed] = collected as [unknown, unknown, { connectors: Discovered[] }, unknown, { data: Discovered[] }];
+	for (const { streams } of [...schema.connectors, ...listed.data]) {
+		assert.ok(streams.length > 0);
+		for (const stream of streams) assert.equal(Object.hasOwn(stream, "freshness"), false, JSON.stringify(stream));
+	}
+	await change("2026-03-08T00:00:00Z");
+	assert.deepEqual(await read(), collected, "after a run");
+
+	const ownSchema = await fx.owner("/v1/schema");
+	assert.match(ownSchema.text, /"freshness":\{"status"/, "the owner keeps the status");
+	const [streams, connectors] = [await fx.owner(`/v1/streams?${OWNER_SCOPE}`), await fx.owner("/v1/connectors")];
+	assert.match(streams.text, /"last_updated":"2026-03-08/, "the owner still sees when a record last changed");
+	assert.match(connectors.text, /11:18:04/, "the owner still sees the last attempt");
 });
 
 test("stream metadata gives the same array to an app", async (t) => {

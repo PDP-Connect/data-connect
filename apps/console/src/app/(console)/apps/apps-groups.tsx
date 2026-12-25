@@ -32,6 +32,7 @@ export function AppsForSource({
   fullAccessKnown,
   now,
   sourceName,
+  registrations = apps,
 }: {
   apps: AppAccess[];
   clock?: PersonClock | null;
@@ -41,8 +42,10 @@ export function AppsForSource({
   fullAccessKnown: boolean;
   now: number;
   sourceName: string;
+  /** Every registration that can read this source, for "Last read". */
+  registrations?: readonly AppAccess[];
 }) {
-  const presentation = new Map(presentAppRegistrations(apps).map((row) => [row.hrefId, row]));
+  const presentation = new Map(presentAppRegistrations(apps, registrations).map((row) => [row.hrefId, row]));
   const appRows = apps.filter((app) => presentation.has(app.hrefId));
   return (
     <>
@@ -87,8 +90,11 @@ export function AppsGroups({
   now,
   showUnused = true,
   waiting,
+  registrations = apps,
 }: {
   apps: AppAccess[];
+  /** Every registration the person may see, including ones this list does not draw, for "Last read". */
+  registrations?: readonly AppAccess[];
   clock?: PersonClock | null;
   language: string;
   /** The Full access keys, drawn under the filter so one box searches every group. */
@@ -117,8 +123,8 @@ export function AppsGroups({
     return ended !== undefined && activeGrants(app).every((id) => ended.includes(id));
   };
   const reading = apps.filter((app) => app.state === "reading" && !removedHere(app));
-  const unused = showUnused ? unusedApps(reading, now) : [];
-  const view = presentAppRegistrations(reading);
+  const unused = showUnused ? unusedApps(reading, now, registrations) : [];
+  const view = presentAppRegistrations(reading, registrations);
   const displayById = new Map(view.map((entry) => [entry.hrefId, entry]));
   const unusedIds = new Set(unused.map((app) => app.hrefId));
   const activeView = reading.filter((app) => displayById.has(app.hrefId));
@@ -128,6 +134,10 @@ export function AppsGroups({
   }));
   const displayedUnused = sortAppsByRecentReading(activeView.filter((app) => !recent.includes(app)));
   const sortedUnused = sortAppsByRecentReading(unused);
+  // The fold counts the apps it draws. An older approval of an app that read lately is not an app that has not read.
+  const foldName = displayedUnused.length
+    ? countWords(displayedUnused.length, { one: "more app, not read in 30 days", other: "more apps, not read in 30 days" }, language)
+    : countWords(unused.length, { one: "older approval, not used in 30 days", other: "older approvals, not used in 30 days" }, language);
   const filtering = query.trim() !== "";
   const foldShown = foldOpen || filtering || recent.length === 0;
   const matches = (app: AppAccess, filter: string) => `${app.name} ${app.place}`.toLowerCase().includes(filter.trim().toLowerCase());
@@ -165,7 +175,7 @@ export function AppsGroups({
     (app.state === "stopped" || removedHere(app)) &&
     (!app.presentationIdentity || !activeIdentities.has(app.presentationIdentity))
   );
-  const stoppedView = presentAppRegistrations(stoppedCandidates);
+  const stoppedView = presentAppRegistrations(stoppedCandidates, registrations);
   const stoppedIds = new Set(stoppedView.map(({ hrefId }) => hrefId));
   // The stopped rows are grouped too, so their search must cover every registration of the group.
   const stoppedById = new Map(stoppedView.map((entry) => [entry.hrefId, entry] as const));
@@ -193,7 +203,7 @@ export function AppsGroups({
             <RowGroup
               label={`Can read your data${activeView.length > 5 ? ` · ${formatCount(activeView.length, language)}` : ""}`}
             >
-              <AppAccessList apps={recent} presentation={displayById} clock={clock} demo={demo} language={language} now={now} query={query} />
+              <AppAccessList apps={recent} listed={activeView} presentation={displayById} clock={clock} demo={demo} language={language} now={now} query={query} />
             </RowGroup>
           ) : null}
           {unused.length ? (
@@ -202,7 +212,7 @@ export function AppsGroups({
                 <RowGroup>
                   <Row
                     expanded={foldShown}
-                    name={countWords(unused.length, { one: "app that has not read lately", other: "apps that have not read lately" }, language)}
+                    name={foldName}
                     onClick={() => setFoldOpen(!foldOpen)}
                   />
                 </RowGroup>
@@ -240,7 +250,7 @@ export function AppsGroups({
                       returnFocus={() => removeButton.current}
                     />
                   ) : null}
-                  {choosing ? visibleUnused.map(app=><Row control={<input aria-label={`Remove access for ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>{const {checked}=event.target;select(previous=>checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId));}} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={appLabel(app)} />) : <AppAccessList apps={displayedUnused} presentation={displayById} clock={clock} demo={demo} language={language} now={now} query={query} />}
+                  {choosing ? visibleUnused.map(app=><Row control={<input aria-label={`Remove access for ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>{const {checked}=event.target;select(previous=>checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId));}} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={appLabel(app)} />) : <AppAccessList apps={displayedUnused} listed={activeView} presentation={displayById} clock={clock} demo={demo} language={language} now={now} query={query} />}
                 </RowGroup>
               ) : null}
             </>

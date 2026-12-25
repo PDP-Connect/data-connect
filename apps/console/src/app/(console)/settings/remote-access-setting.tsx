@@ -12,6 +12,7 @@ import { Input } from "@pdpp/operator-ui/ui/input";
 import type { RouteSnapshot, RouteStep } from "@tnunamak/gozar";
 import type { HostSettings } from "pdpp-reference-implementation/reachability-host-settings";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { BoundedLoading } from "../components/bounded-loading.tsx";
 import { Button } from "../components/button.tsx";
 import { Field } from "../components/field.tsx";
@@ -50,7 +51,9 @@ import {
   NO_WAYS,
   SETTINGS_UNREADABLE,
   SETTINGS_UNREADABLE_LABEL,
+  OTHER_WAYS,
   pollDelay,
+  RECOMMENDED,
   STILL_GETTING_READY,
   remoteAccessView,
   type RemoteAccessView,
@@ -108,29 +111,48 @@ function StatusRow({ headline, rest }: { headline: string; rest?: ReactNode }) {
   );
 }
 
+/** One way: what it states about itself, and the button that turns it on. */
+function WayItem({ way, heading, label, disabled, quiet = false, onTurnOn }: { way: WayRow; heading: ReactNode; label: string; disabled: boolean; quiet?: boolean; onTurnOn: (way: WayRow) => void }) {
+  return (
+    <div className="grid gap-2 border-border/70 border-t py-3">
+      {heading ? <Caption as="p">{heading}</Caption> : null}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="grid gap-1">
+          <p className="rr-g-text-body font-medium">{way.name}</p>
+          {way.sentences.length ? <p className="rr-g-text-body text-muted-foreground">{way.sentences.join(" ")}</p> : null}
+          {way.note ? <p className="rr-g-text-body text-muted-foreground">{way.note}</p> : null}
+          {way.support ? (
+            <div>
+              <CopyButton label={COPY_DETAILS} text={way.support} />
+            </div>
+          ) : null}
+        </div>
+        <Button aria-label={`${label} ${way.name}`} disabled={disabled} onClick={() => onTurnOn(way)} tone={quiet ? "outlined" : "filled"} type="button">
+          {label}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function WaysList({ ways, label, disabled, onTurnOn, onCheckAgain }: { ways: WayRow[]; label: string; disabled: boolean; onTurnOn: (way: WayRow) => void; onCheckAgain: () => void }) {
+  const recommended = ways.find((way) => way.recommended);
+  const others = ways.filter((way) => way !== recommended);
+  const headingOf = (way: WayRow) => recommended ? OTHER_WAYS : way.heading;
   return (
     <fieldset aria-label={CHOOSE_A_WAY} className="grid gap-1" disabled={disabled}>
       <legend className="rr-g-text-body">{CHOOSE_A_WAY}</legend>
-      {ways.map((way, index) => (
-        <div className="grid gap-2 border-border/70 border-t py-3" key={way.key}>
-          {index === 0 || ways[index - 1]!.heading !== way.heading ? <Caption as="p">{way.heading}</Caption> : null}
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="grid gap-1">
-              <p className="rr-g-text-body font-medium">{way.name}</p>
-              {way.sentences.length ? <p className="rr-g-text-body text-muted-foreground">{way.sentences.join(" ")}</p> : null}
-              {way.note ? <p className="rr-g-text-body text-muted-foreground">{way.note}</p> : null}
-              {way.support ? (
-                <div>
-                  <CopyButton label={COPY_DETAILS} text={way.support} />
-                </div>
-              ) : null}
-            </div>
-            <Button aria-label={`${label} ${way.name}`} disabled={disabled} onClick={() => onTurnOn(way)} tone="filled" type="button">
-              {label}
-            </Button>
-          </div>
-        </div>
+      {recommended ? <WayItem disabled={disabled} heading={RECOMMENDED} label={label} onTurnOn={onTurnOn} way={recommended} /> : null}
+      {others.map((way, index) => (
+        <WayItem
+          disabled={disabled}
+          heading={index === 0 || headingOf(others[index - 1]!) !== headingOf(way) ? headingOf(way) : null}
+          key={way.key}
+          label={label}
+          onTurnOn={onTurnOn}
+          quiet={recommended !== undefined}
+          way={way}
+        />
       ))}
       <div className="py-3">
         <Button onClick={onCheckAgain} tone="outlined" type="button">
@@ -154,6 +176,7 @@ export function RemoteAccessSetting({
   openPasswordWindow = requestOwnerPasswordWindowAction,
   frame,
   onCheckStatus,
+  detailsTarget,
 }: {
   assistantName?: string;
   /** Set when the assistant being connected runs on the internet: only ways that give an internet address are offered. */
@@ -171,6 +194,11 @@ export function RemoteAccessSetting({
   canOpenPasswordWindow?: typeof canOpenOwnerPasswordWindowAction;
   openPasswordWindow?: typeof requestOwnerPasswordWindowAction;
   onCheckStatus?: (status: RemoteAccessCheckStatus) => void;
+  /**
+   * Where the technical details are drawn when the page keeps them apart from what went wrong; null until that
+   * place is on the page. Without it they are drawn here.
+   */
+  detailsTarget?: HTMLElement | null;
 }) {
   const dates = usePersonDate();
   const [answer, setAnswer] = useState<StateAnswer | null>(null);
@@ -648,6 +676,62 @@ export function RemoteAccessSetting({
     }
   }
 
+  const details = technical ? (
+    <Diagnostics label="Remote access details">
+      <RemoteAccessFiles request={request} />
+      {Object.entries(capabilities).map(([id, observation]) => {
+        const label = technicalCapabilityLabel(id);
+        if (!label) return null;
+        return (
+          <p key={id}>
+            {label}:{" "}
+            {observation.known ? (enumLabel(observation.value) ?? String(observation.value)) : <>Not known. Code: <code>{observation.reason}</code></>}
+          </p>
+        );
+      })}
+      {host.known ? (
+        <>
+          <p>
+            {host.value.password.known
+              ? technicalPasswordState(host.value.password.value)
+              : <>Password state not known. Code: <code>{host.value.password.reason}</code></>}
+          </p>
+          <p className="break-words">
+            Target: {host.value.target.known ? host.value.target.value : <>Not known. Code: <code>{host.value.target.reason}</code></>}
+          </p>
+          <div className="grid gap-2">
+            <Field id="remote-access-port" label="Port">
+              <Input
+                id="remote-access-port"
+                inputMode="numeric"
+                onChange={(event) => setPort(event.target.value)}
+                placeholder={host.value.port.known ? String(host.value.port.value ?? "Unpinned") : "Unknown"}
+                value={port}
+              />
+            </Field>
+            <div className="flex flex-wrap gap-3">
+              {confirmPortSave ? (
+                <div aria-label="Save port" aria-modal="true" className="grid basis-full gap-3 rounded-lg border border-border p-3" role="alertdialog">
+                  <p className="rr-g-text-body">Saving this port will stop existing remote access addresses while DataConnect applies the change.</p>
+                  <div className="flex flex-wrap gap-3">
+                    <Button disabled={busy} onClick={() => void savePort()} tone="filled" type="button">Save port</Button>
+                    <Button disabled={busy} onClick={() => setConfirmPortSave(false)} tone="outlined" type="button">Cancel</Button>
+                  </div>
+                </div>
+              ) : (
+                <Button disabled={waiting} onClick={() => setConfirmPortSave(true)} tone="outlined" type="button">
+                  Save port
+                </Button>
+              )}
+            </div>
+          </div>
+        </>
+      ) : (
+        <p>Remote access host settings: {host.reason === "read-failed" ? "Could not read." : "Not known on this install."}</p>
+      )}
+    </Diagnostics>
+  ) : null;
+
   const content = (
     <DiagnosticsContext.Provider value={{ ...(appVersion ? { appVersion } : {}), technical }}>
       <section aria-label="Remote access" className="grid gap-4" ref={sectionRef}>
@@ -712,61 +796,7 @@ export function RemoteAccessSetting({
             <a className="underline" href="/settings/remote-access">Open Remote access</a>.
           </p>
         ) : null}
-        {technical ? (
-          <Diagnostics label="Remote access details">
-            <RemoteAccessFiles request={request} />
-            {Object.entries(capabilities).map(([id, observation]) => {
-              const label = technicalCapabilityLabel(id);
-              if (!label) return null;
-              return (
-                <p key={id}>
-                  {label}:{" "}
-                  {observation.known ? (enumLabel(observation.value) ?? String(observation.value)) : <>Not known. Code: <code>{observation.reason}</code></>}
-                </p>
-              );
-            })}
-            {host.known ? (
-              <>
-                <p>
-                  {host.value.password.known
-                    ? technicalPasswordState(host.value.password.value)
-                    : <>Password state not known. Code: <code>{host.value.password.reason}</code></>}
-                </p>
-                <p className="break-words">
-                  Target: {host.value.target.known ? host.value.target.value : <>Not known. Code: <code>{host.value.target.reason}</code></>}
-                </p>
-                <div className="grid gap-2">
-                  <Field id="remote-access-port" label="Port">
-                    <Input
-                      id="remote-access-port"
-                      inputMode="numeric"
-                      onChange={(event) => setPort(event.target.value)}
-                      placeholder={host.value.port.known ? String(host.value.port.value ?? "Unpinned") : "Unknown"}
-                      value={port}
-                    />
-                  </Field>
-                  <div className="flex flex-wrap gap-3">
-                    {confirmPortSave ? (
-                      <div aria-label="Save port" aria-modal="true" className="grid basis-full gap-3 rounded-lg border border-border p-3" role="alertdialog">
-                        <p className="rr-g-text-body">Saving this port will stop existing remote access addresses while DataConnect applies the change.</p>
-                        <div className="flex flex-wrap gap-3">
-                          <Button disabled={busy} onClick={() => void savePort()} tone="filled" type="button">Save port</Button>
-                          <Button disabled={busy} onClick={() => setConfirmPortSave(false)} tone="outlined" type="button">Cancel</Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <Button disabled={waiting} onClick={() => setConfirmPortSave(true)} tone="outlined" type="button">
-                        Save port
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </>
-            ) : (
-              <p>Remote access host settings: {host.reason === "read-failed" ? "Could not read." : "Not known on this install."}</p>
-            )}
-          </Diagnostics>
-        ) : null}
+        {detailsTarget === undefined ? details : detailsTarget ? createPortal(details, detailsTarget) : null}
       </section>
     </DiagnosticsContext.Provider>
   );

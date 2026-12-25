@@ -479,7 +479,7 @@ test("default schema requests the REST compact view when the RS supports it", as
   assert.equal(result.isError, undefined);
 
   assert.deepEqual(
-    requested,
+    requested.filter((path) => path.startsWith("/v1/schema")),
     ["/v1/schema?view=compact&stream=stream_1_2"],
     "compact MCP schema must delegate to the REST compact projection instead of fetching the full body first"
   );

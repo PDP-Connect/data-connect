@@ -21,6 +21,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { signInReturnsToConnection } from "../server/connection-setup-plan.ts";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
@@ -381,3 +382,101 @@ for (const state of ["paused", "revoked"] as const) {
     }
   );
 }
+
+test("signing in again returns to the same connection for everything but a provider account nobody vouches for", () => {
+  const provider = providerManifest("returns-provider") as Parameters<typeof signInReturnsToConnection>[1];
+  const network = { runtime_requirements: { bindings: { network: {} } } } as Parameters<typeof signInReturnsToConnection>[1];
+  assert.equal(signInReturnsToConnection({ kind: "static_secret" }, network), true, "a saved key");
+  assert.equal(signInReturnsToConnection({ kind: "browser_collector" }, network), true, "a browser sign-in");
+  assert.equal(signInReturnsToConnection({ kind: "default_account" }, network), true, "no sign-in");
+  const account = { account_id: "a", kind: "provider_auth_account" };
+  assert.equal(signInReturnsToConnection({ ...account, account_id_verified: true }, provider), true);
+  assert.equal(signInReturnsToConnection({ ...account, account_id_verified: false }, provider), false);
+  assert.equal(signInReturnsToConnection(account, provider), false, "not said");
+  assert.equal(signInReturnsToConnection({ kind: "default_account" }, provider), false, "not made by a sign-in");
+});
+
+test("a removed provider source stays removed until a sign-in is finished, and that sign-in brings the same one back", async () => {
+  const connectorKey = `returns-${Date.now()}`;
+  const manifest = providerManifest(connectorKey);
+  const previousEnv = { id: process.env.TEST_RECONNECT_CLIENT_ID, secret: process.env.TEST_RECONNECT_CLIENT_SECRET };
+  process.env.TEST_RECONNECT_CLIENT_ID = "client-id";
+  process.env.TEST_RECONNECT_CLIENT_SECRET = "client-secret";
+  const uninstall = await installReleasesForServer([manifest]);
+  const states: string[] = [];
+  const exchanger: ProviderAuthExchanger = {
+    exchangeCode: ({ code }) => ({ accessToken: `token-${code}`, tokenKind: "bearer" }),
+    initiateAuthorization: ({ state }) => {
+      states.push(state);
+      return { authorizationUrl: `https://provider.example/authorize?state=${state}` };
+    },
+    runInventoryOrTest: () => [
+      { accountId: "account-1", displayLabel: "owner", sourceBinding: { account_id_verified: true } },
+    ],
+    storeTokens: () => {},
+  };
+  const server = await startServer({
+    asPort: 0,
+    autoEnrollEligibleSchedules: false,
+    dbPath: ":memory:",
+    ownerAuthPassword: "",
+    ownerAuthSubjectId: OWNER,
+    providerAuthExchanger: exchanger,
+    quiet: true,
+    rsPort: 0,
+    startClientEventDeliveryWorker: false,
+  });
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const registered = await fetch(`${asUrl}/connectors`, {
+      body: JSON.stringify(manifest),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registered.status, 201, await registered.text());
+    const connections = async () =>
+      (await createRequestConnectorInstanceStore().listByOwner(OWNER)).filter(
+        (connection: { connectorId: string }) => connection.connectorId === connectorKey
+      );
+    assert.equal(await signIn(asUrl, connectorKey, states), 201);
+    const id = String((await connections())[0]?.connectorInstanceId);
+    await createRequestConnectorInstanceStore().updateStatus(id, {
+      status: "revoked",
+      updatedAt: new Date().toISOString(),
+    });
+
+    const listed = (await (await fetch(`${asUrl}/_ref/connectors?connection=${id}`)).json()) as {
+      data: { sign_in_returns_to_this_connection?: boolean }[];
+    };
+    assert.equal(listed.data[0]?.sign_in_returns_to_this_connection, true, "the mark is still there after removal");
+
+    // Started and left unfinished.
+    const started = await fetch(`${asUrl}/_ref/connectors/${connectorKey}/provider-auth-initiate`, { method: "POST" });
+    assert.equal(started.status, 201, await started.text());
+    assert.deepEqual((await connections()).map((connection: { status: string }) => connection.status), ["revoked"]);
+
+    assert.equal(await signIn(asUrl, connectorKey, states), 201);
+    assert.deepEqual(
+      (await connections()).map((connection: { connectorInstanceId: string; status: string }) => [
+        connection.connectorInstanceId,
+        connection.status,
+      ]),
+      [[id, "active"]]
+    );
+  } finally {
+    await closeTestServer(server);
+    await closePostgresStorage();
+    closeDb();
+    uninstall();
+    for (const [key, value] of [
+      ["TEST_RECONNECT_CLIENT_ID", previousEnv.id],
+      ["TEST_RECONNECT_CLIENT_SECRET", previousEnv.secret],
+    ] as const) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  }
+});

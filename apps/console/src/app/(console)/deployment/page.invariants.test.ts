@@ -47,10 +47,11 @@ test("server page leads with reachability and folds diagnostics under Details", 
   assert.doesNotMatch(src + checks, /The server is reachable/);
   assert.match(src, /<TroubleshootingChecks[^>]+inputs=\{extractReadinessInputs\(report\)\}/);
   assert.match(checks, /<RemoteAccessSetting[^>]+onCheckStatus=\{setRemoteAccessCheck\}/);
-  assert.match(checks, /<ServerChecks[^>]+inputs=\{inputs\} remoteAccessCheck=\{remoteAccessCheck\} \/>/);
+  assert.match(checks, /<ServerChecks[^>]+inputs=\{inputs\} remoteAccessCheck=\{remoteAccessCheck\} underHeadline=\{support\} \/>/);
   assert.doesNotMatch(src + checks, /<details/);
-  // GRAMMAR.md 1: the page kind draws the Technical details foot.
-  assert.match(src, /technical="\/server-checks\/technical"/);
+  // GRAMMAR.md 1: the page kind draws the closed Technical details, and the server diagnostics are a row inside it.
+  assert.match(checks, /<CheckPage technicalFold=/);
+  assert.match(src, /<Row href="\/server-checks\/technical" name="Server diagnostics" \/>/);
 });
 
 test("the Details fold opens when the rebuild action returns, so its result is seen", async () => {
@@ -58,4 +59,15 @@ test("the Details fold opens when the rebuild action returns, so its result is s
   // error render inside Details, so the fold must open on ?notice= / ?error=.
   const src = await readFile(`${HERE}../server-checks/technical/page.tsx`, "utf8");
   assert.match(src, /open=\{\s*Boolean\(params\.error\) \|\| params\.notice === "dataset_summary_rebuilt"\s*\}/);
+});
+
+test("Troubleshooting draws the result of the checks first and keeps what is running in the closed part", async () => {
+  const checks = await readFile(CHECKS_FILE, "utf8");
+  const order = ["<ServerChecks ", '<RowGroup id="troubleshooting-remote-access" label="Remote access">'].map((part) => checks.indexOf(part));
+  assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1]!)), "checks, then Remote access");
+  assert.match(checks, /technicalFold=\{<><div className="rr-g-group" ref=\{setDetails\} \/>\{children\}<\/>\}/);
+  const page = await readFile(PAGE_FILE, "utf8");
+  assert.match(page, /\{measurements\}\s*\{running\}\s*<RowGroup>/);
+  assert.doesNotMatch(page, /protocolName/);
+  assert.match(await readFile(`${HERE}../server-checks/technical/page.tsx`, "utf8"), /getProductIdentity\(\)\.protocolName\} second="Protocol"/);
 });

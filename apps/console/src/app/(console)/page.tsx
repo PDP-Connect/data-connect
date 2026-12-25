@@ -35,6 +35,7 @@ import { ListPage } from "./components/page-kinds.tsx";
 import { AppsBlock, AppsPending, HomeSummaryFeedback, StandingOverview } from "./components/views/standing-overview.tsx";
 import { getWebPushConfig } from "./lib/ref-client.ts";
 import { WebPushSettings } from "./components/web-push-settings.tsx";
+import { TryAgain } from "./components/try-again.tsx";
 import {
   buildHomeViewModel,
   APPS_NOT_READ,
@@ -323,7 +324,7 @@ async function HomeRecordsRegion({ records, sources, now, timezoneOffset, timeZo
 }) {
   const [read, language] = await Promise.all([records, readPersonLanguage()]);
   if (read.kind === "choices-unavailable") {
-    return <RowGroup><p className="rr-g-group__note">{TODAY_CHOICES_UNAVAILABLE}</p></RowGroup>;
+    return <RowGroup><p className="rr-g-group__note">{TODAY_CHOICES_UNAVAILABLE}</p><TryAgain /></RowGroup>;
   }
   return <HomeRecentRecords read={read} sources={sources} language={language} now={now} timezoneOffset={timezoneOffset} timeZone={timeZone} />;
 }

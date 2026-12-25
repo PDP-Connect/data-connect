@@ -28,6 +28,11 @@ test("same authorized fixture target resolves without mutating input", async () 
   const before = structuredClone(data);
   const output = await resolveResourceRefs([row(data)], scope(), async () => new Map([["one", { content: "fixture" }]]));
   assert.deepEqual(output, [{ items: [{ nested: { ...ref, instance_id: "display-handle" } }], untouched: data.untouched }]);
+  const forApp = await resolveResourceRefs([row(data)], { ...scope(), redactMisshapen: true }, async () => new Map());
+  assert.deepEqual(forApp, [{ items: [{ nested: hidden }], untouched: hidden }]);
+  // A record whose own fields have these names is not a reference.
+  const record = { ...ref, id: "r" };
+  assert.deepEqual(await resolveResourceRefs([row(record)], { ...scope(), redactMisshapen: true }, async () => new Map()), [record]);
   assert.deepEqual(data, before);
 });
 

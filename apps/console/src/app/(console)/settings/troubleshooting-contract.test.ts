@@ -17,7 +17,7 @@ test("admin trouble reads remain behind the People page guard; legacy URLs prese
   assert.ok(page.indexOf('await requireAdminConsolePage("/settings/troubleshooting")') >= 0);
   assert.ok(page.indexOf('await requireAdminConsolePage("/settings/troubleshooting")') < page.indexOf(" = getDatasetSummary()"));
   assert.match(page, /<RowGroup label="What is running">/);
-  assert.match(page, /<RemoteAccessSetting[^>]*technical/);
+  assert.match(await read("./troubleshooting/troubleshooting-checks.tsx"), /<RemoteAccessSetting[^>]*technical/);
   assert.match(page, /<RowGroup label="Measuring and rebuilding">/);
   assert.match(page, /projection\?\.computed_at/);
   const legacy = await read("./technical/page.tsx");

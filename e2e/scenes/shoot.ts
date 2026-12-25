@@ -609,6 +609,7 @@ async function capture(
           }
           // Sample forbidden text during rendering as well as checking the settled page.
           if (scenePage.absent?.length) await page.addInitScript(watchForbiddenText, scenePage.absent)
+          if (scenePage.desktopWindow) await page.addInitScript("window.__PDPP_DESKTOP_WEBVIEW__ = true")
           const errors: string[] = []
           page.on("console", message => {
             if (message.type() === "error") errors.push(`${message.text().slice(0, 300)}${message.location().url ? ` [${message.location().url.replace(/^https?:\/\/[^/]+/, "")}]` : ""}`)

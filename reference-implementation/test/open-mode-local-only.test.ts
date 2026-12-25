@@ -623,6 +623,8 @@ const OPEN_WRITES = new Set([
   "POST /owner/desktop-pairings/redeem",
   // Signs a caller's nonce with the server's public identity key; it reads nothing of the owner's.
   "POST /owner/desktop-pairings/identity",
+  // The same key signs the port of the server's own console; it reads nothing of the owner's.
+  "POST /owner/this-computer",
 ]);
 
 type RegisteredRoute = { method: string; url: string };

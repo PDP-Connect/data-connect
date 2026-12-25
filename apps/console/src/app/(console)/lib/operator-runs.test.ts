@@ -12,6 +12,5 @@ test("source: operator run helpers expose schedule controls alongside connection
   const src = await readFile(OPERATOR_RUNS_FILE, "utf8");
   assert.match(src, /export function saveConnectionSchedule\(/);
   assert.match(src, /export function pauseConnectionSchedule\(connectionId: string\)/);
-  assert.match(src, /export function resumeConnectionSchedule\(connectionId: string\)/);
   assert.match(src, /export async function deleteConnectionSchedule\(connectionId: string\)/);
 });

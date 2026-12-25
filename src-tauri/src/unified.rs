@@ -5479,6 +5479,8 @@ enum NavigationPolicy {
     AllowInternal,
     RestartDesktop,
     QuitDesktop,
+    /// Save the extension for the Claude desktop app and open it.
+    AddToClaude,
     RefuseDesktopActionAttached,
     OpenExternally,
     /// Attached to a remote server: the page comes from that server, and
@@ -5502,6 +5504,16 @@ fn console_navigation_policy(
             NavigationPolicy::RefuseDesktopActionAttached
         } else {
             NavigationPolicy::QuitDesktop
+        }
+    } else if is_console_origin(url, console_origin)
+        && url.path() == crate::claude_extension::REQUEST_PATH
+        && url.query().is_none()
+        && url.fragment().is_none()
+    {
+        if attached {
+            NavigationPolicy::RefuseDesktopActionAttached
+        } else {
+            NavigationPolicy::AddToClaude
         }
     } else if is_desktop_restart_url(url, console_origin) {
         if attached {
@@ -5548,6 +5560,14 @@ fn decide_console_navigation_with(
                 app.exit(0);
             } else {
                 log::warn!("on_navigation: no app handle for quit; not quitting");
+            }
+        }
+        NavigationPolicy::AddToClaude => {
+            log::info!("{}", console_navigation_notice(url, "add-to-claude"));
+            if let Some(app) = NAVIGATION_DIALOG_APP.get() {
+                crate::claude_extension::save_and_open(app.clone(), console_origin.clone());
+            } else {
+                log::warn!("on_navigation: no app handle; not adding to Claude");
             }
         }
         NavigationPolicy::RestartDesktop => {
@@ -11357,6 +11377,30 @@ setInterval(() => {}, 1000);
         );
         let other: tauri::Url = "http://127.0.0.1:4311/__desktop/quit".parse().unwrap();
         assert_eq!(console_navigation_policy(&other, &console, false), NavigationPolicy::Refuse);
+    }
+
+    #[test]
+    fn adding_to_claude_is_only_for_the_local_console() {
+        let console: tauri::Url = "http://127.0.0.1:4310/".parse().unwrap();
+        let add: tauri::Url = "http://127.0.0.1:4310/__desktop/add-to-claude".parse().unwrap();
+        assert_eq!(
+            console_navigation_policy(&add, &console, false),
+            NavigationPolicy::AddToClaude
+        );
+        // The file would point Claude at this computer, which has no DataConnect of its own while attached.
+        assert_eq!(
+            console_navigation_policy(&add, &console, true),
+            NavigationPolicy::RefuseDesktopActionAttached
+        );
+        for other in [
+            "http://127.0.0.1:4311/__desktop/add-to-claude",
+            "http://attacker.example/__desktop/add-to-claude",
+        ] {
+            assert_eq!(
+                console_navigation_policy(&other.parse().unwrap(), &console, false),
+                NavigationPolicy::Refuse
+            );
+        }
     }
 
     #[test]

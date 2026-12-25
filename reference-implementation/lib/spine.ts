@@ -777,6 +777,8 @@ export interface SpineEventPageOptions {
   readonly subjectId: string;
   readonly cursor?: string | null;
   readonly limit: number;
+  /** The last `limit` events, oldest first, and no cursor: what is going on now is at the end of a long run. */
+  readonly newest?: boolean;
 }
 
 export interface SpineEventPage {
@@ -830,16 +832,17 @@ export function listSpineEventsPage(
   const scoped = [...iterateDynamicSqlAcknowledged<Record<string, unknown>>(
     `SELECT * FROM spine_events
       WHERE ${CORRELATION_COLUMN[kind]} = ? AND event_seq > ? AND ${spineOwnerPredicate("?")}
-      ORDER BY event_seq ASC LIMIT ?`,
+      ORDER BY event_seq ${opts.newest ? "DESC" : "ASC"} LIMIT ?`,
     [id, cursorEventSeq, opts.subjectId, opts.limit + 1]
   )];
   const rows = scoped.slice(0, opts.limit);
+  if (opts.newest) rows.reverse();
   const tail = rows.at(-1);
   const truncated = scoped.length > opts.limit;
   return {
     events: hydrateRows(asSpineEventRows(rows)),
     limit: opts.limit,
-    next_cursor: truncated && tail ? wrapperEncodeCursor({ k: Number(tail.event_seq), r: Number(tail.event_seq), v: 1 }) : null,
+    next_cursor: truncated && tail && !opts.newest ? wrapperEncodeCursor({ k: Number(tail.event_seq), r: Number(tail.event_seq), v: 1 }) : null,
     truncated,
   };
 }

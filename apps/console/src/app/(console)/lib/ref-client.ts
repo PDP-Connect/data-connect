@@ -138,6 +138,8 @@ export interface RunStatusEnvelope {
 interface TimelinePageOptions {
   cursor?: string | null;
   limit?: number;
+  /** The end of a long timeline instead of its start: where an open question and the outcome are. No cursor. */
+  newest?: boolean;
 }
 
 /**
@@ -289,6 +291,7 @@ function withTimelinePage(path: string, options: TimelinePageOptions = {}): stri
   const params = new URLSearchParams();
   if (options.cursor) params.set("cursor", options.cursor);
   if (options.limit !== undefined) params.set("limit", String(options.limit));
+  if (options.newest) params.set("newest", "true");
   const query = params.toString();
   return query ? `${path}?${query}` : path;
 }
@@ -900,6 +903,8 @@ export interface RefConnectorSummary {
   revoked_at?: string | null;
   schedule: RefSchedule | null;
   source_binding_kind?: string | null;
+  /** Whether signing in again returns to this same connection. Absent from an older reference: see `signInReturns`. */
+  sign_in_returns_to_this_connection?: boolean;
   /** What the connection saved to sign in with ("api_key", "username_password"). Null or absent: nothing saved, or an older server. */
   credential_kind?: string | null;
   /**

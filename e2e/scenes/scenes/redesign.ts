@@ -17,7 +17,47 @@ const healthyAssistantPage = (expect: string) => ({
   absent: [serviceNotRunning],
 } as const)
 
+const showClaudeDesktop = { enableEarlyFeature: "Claude app on this computer" } as const
+const claudeDesktopPage = (button: string, trouble: string) => ({
+  path: "/connect-an-app?app=claude-desktop",
+  expect: button,
+  also: ["You need the Claude app on this computer.", "Claude may say that it has not verified this extension.", "Removing the extension in Claude does not end it.", trouble],
+  absent: ["Get an address", "can’t check remote access"],
+  healthyReachability: true,
+} as const)
+
 export const redesignScenes = [
+  defineScene({
+    id: "assistant-claude-desktop",
+    title: "Connect the Claude desktop app: in the list, in the app's window and in a browser",
+    steps: [showClaudeDesktop],
+    pages: [
+      { path: "/connect-an-app", name: "list", expect: "Claude desktop app", also: ["On this computer. Needs no remote access.", "For claude.ai and your phone. Needs remote access."], expectedConsole: [missingBackgroundReachability] },
+      { ...claudeDesktopPage("Add to Claude", "Claude did not open?"), name: "window", desktopWindow: true },
+      { ...claudeDesktopPage("Download for Claude", "Claude did not open the file?"), name: "browser" },
+    ],
+  }),
+  defineScene({
+    id: "assistant-claude-desktop-off",
+    title: "Connect the Claude desktop app: its early feature is off, so nothing offers it",
+    steps: [],
+    pages: [
+      { path: "/connect-an-app", name: "list", expect: "Claude Code", absent: ["Claude desktop app"], expectedConsole: [missingBackgroundReachability] },
+      { path: "/connect-an-app?app=claude-desktop", name: "address", expect: "Choose the assistant you use", absent: ["Claude desktop app", "Add to Claude", "Download for Claude"], expectedConsole: [missingBackgroundReachability] },
+    ],
+  }),
+  defineScene({
+    id: "assistant-claude-desktop-elsewhere",
+    title: "Connect the Claude desktop app: opened on another device than the one that runs DataConnect",
+    publicOrigin,
+    steps: [showClaudeDesktop],
+    pages: [{
+      path: "/connect-an-app?app=claude-desktop",
+      expect: "This needs the DataConnect app. Open this page on the computer where that app runs. The Claude app must be there too.",
+      absent: ["Add to Claude", "Download for Claude", "Waiting for Claude"],
+      healthyReachability: true,
+    }],
+  }),
   defineScene({
     id: "assistant-address-unreachable",
     title: "Connect ChatGPT: the server address works only on this computer",
@@ -58,7 +98,7 @@ export const redesignScenes = [
       {
         path: "/connect-an-app/technical",
         expect: `${publicOrigin}/mcp`,
-        also: ["Add custom MCP server", "Add custom connector", "ChatGPT’s menus differ by plan", "ChatGPT help"],
+        also: ["Add custom MCP server", "Add custom connector", "If your ChatGPT does not show these names", "ChatGPT help"],
         absent: ["Connected apps"],
       },
     ],

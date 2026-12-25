@@ -40,6 +40,7 @@ export function RefreshConnect({
   practice = false,
   remoteAccess,
   desktop = false,
+  openedHere = false,
   zone = 0,
   openPasswordWindow = passwordWindowUnavailable,
 }: {
@@ -49,6 +50,8 @@ export function RefreshConnect({
   practice?: boolean;
   remoteAccess?: ReactNode;
   desktop?: boolean;
+  /** An app on this computer can be added with a file: the person opened the DataConnect app's pages there. */
+  openedHere?: boolean;
   /** The person's zone as the server read it. */
   zone?: ViewerTimeZone;
   openPasswordWindow?: () => Promise<{ ok: true } | { ok: false; message: string }>;
@@ -88,7 +91,7 @@ export function RefreshConnect({
   if (!outcome && !practice && model.approvedGrantIds?.length) {
     return <LiveConnectRead model={model} questionClientId={requestId ? undefined : model.approvedClientId} grantIds={model.approvedGrantIds} appId={appId} zone={zone} />;
   }
-  return <ConnectView {...model} signedOut={model.signedOut || outcomeSignedOut} appId={appId} zone={zone} remoteAccess={hostSetup ? remoteAccess : undefined} passwordGate={hostSetup ? passwordGate : undefined} outcome={outcome} onStartAgain={() => setOutcome(null)} />;
+  return <ConnectView {...model} signedOut={model.signedOut || outcomeSignedOut} appId={appId} openedHere={openedHere} zone={zone} remoteAccess={hostSetup ? remoteAccess : undefined} passwordGate={hostSetup ? passwordGate : undefined} outcome={outcome} onStartAgain={() => setOutcome(null)} />;
 }
 
 function LiveConnectRead({ model, grantIds, appId, outcome, questionClientId, zone }: {

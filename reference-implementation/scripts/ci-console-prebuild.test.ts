@@ -283,7 +283,7 @@ test("each reference lane builds only in shards that read console output and cle
     /docs\/agent-skills/,
     /scripts\/dev-origins\.ts/,
     /\.npmrc/,
-    /node24\.22\.1-workers1-ask-e2e-empty/,
+    /node24\.24\.0-workers1-ask-e2e-empty/,
   ]) {
     assert.match(action, input);
   }

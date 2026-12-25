@@ -79,6 +79,24 @@ export function instanceProofMessage(origin: string, nonce: string): string {
   return `${INSTANCE_PROOF_DOMAIN}\n${origin}\n${nonce}`;
 }
 
+export const THIS_COMPUTER_PROOF_DOMAIN = "dataconnect-this-computer-v1";
+
+/** The console this server sees now: the loopback port it holds, and a name for that one run of it. */
+export interface ObservedConsole {
+  readonly id: string;
+  readonly port: number;
+}
+
+/**
+ * The exact bytes the server signs to say "my pages are at this port of this computer". The port is the one the server
+ * saw its own console answer on, never one that a request names: a program that passes the question on from another port
+ * gets back a signature for the real port. `id` lets the asker see that the same console held the port before and after
+ * it opened its connection. The program in `apps/console/claude-extension` builds the same text.
+ */
+export function thisComputerProofMessage(console: ObservedConsole, question: string): string {
+  return `${THIS_COMPUTER_PROOF_DOMAIN}\n127.0.0.1:${console.port}\n${console.id}\n${question}`;
+}
+
 function rawPublicKeyOf(publicKey: crypto.KeyObject): Buffer {
   const x = publicKey.export({ format: "jwk" }).x;
   if (typeof x !== "string") throw new Error("instance identity: public key has no raw form");

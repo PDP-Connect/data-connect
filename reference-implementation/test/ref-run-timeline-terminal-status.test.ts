@@ -90,7 +90,7 @@ function makeCtx(): MountRefSpineTimelinesContext {
       throw err;
     },
     listSpineEventsPage: (kind, id, opts) => {
-      const page = listSpineEventsPage(kind, id, { subjectId: "owner_local", cursor: opts.cursor, limit: opts.limit });
+      const page = listSpineEventsPage(kind, id, { subjectId: "owner_local", cursor: opts.cursor, limit: opts.limit, newest: opts.newest });
       return { ...page, events: page.events.map((event) => ({ ...event })) };
     },
     pdppError(res, status, code, message) {
@@ -251,5 +251,21 @@ test("run-timeline route maps run.abandoned to the abandoned terminal class", as
     const harness = buildHarness(makeCtx());
     const page = await harness.invoke(runId, { limit: "50" });
     assert.equal(page.terminal_status, "abandoned");
+  });
+});
+
+test("newest=true gives the end of a long run, so a question asked after many events is in it", async () => {
+  await withSpine(async () => {
+    const runId = "run_question_late";
+    await seedRunWithTerminalTail(runId, 2001, "run.assistance_requested");
+    const { invoke } = buildHarness(makeCtx());
+    const first = await invoke(runId);
+    assert.ok(first.data.every((event) => event.event_type !== "run.assistance_requested"), "the first events do not hold it");
+    const newest = await invoke(runId, { newest: "true" });
+    assert.equal(newest.data.length, 2000);
+    assert.equal(newest.data.at(-1)?.event_type, "run.assistance_requested", "oldest first, the question last");
+    assert.deepEqual([newest.truncated, newest.next_cursor], [true, null]);
+    const refused = (await invoke(runId, { cursor: "x", newest: "true" })) as unknown as { error: { status: number } };
+    assert.equal(refused.error.status, 400);
   });
 });

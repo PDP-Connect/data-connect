@@ -156,9 +156,15 @@ import {
   validateProgressProviderBudget,
 } from "./progress-validators.ts";
 import { assertValidRecordEnvelope } from "./record-message-validator.ts";
+import { longestRecordWaitMs } from "./record-wait.ts";
 import { classifyRecoveryGap } from "./recovery-decision.ts";
 import { DEFAULT_QUARANTINE_POLICY } from "./recovery-quarantine.ts";
 import { isSlowedDownReason } from "./recovery-reason-codes.ts";
+import {
+  redactHeldSecretsInLine,
+  redactTypedValuesInMessage,
+  typedAnswerValues,
+} from "./held-secret-redaction.ts";
 import { redactStderrTail } from "./stderr-redact.ts";
 import type { StderrTail } from "./stderr-tail.ts";
 import { createStderrTailBuffer } from "./stderr-tail.ts";
@@ -3301,6 +3307,11 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     (value): value is string => typeof value === "string" && value.length > 0
   );
 
+  // What a person types during the run joins both when it is handed over. The
+  // text of the connector's own messages is checked for these alone: the launch
+  // values also hold ordinary settings, such as an account name.
+  const typedValues: string[] = [];
+
   // A connector that declares BLOB and a usable `host_blob_write` gets a
   // private per-run spool directory. Any other connector gets none, so a
   // BLOB message from it fails closed. The directory is removed on every
@@ -3592,7 +3603,7 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       return;
     }
     try {
-      appendFileSync(_traceAppendFile, `${line}\n`);
+      appendFileSync(_traceAppendFile, `${redactHeldSecretsInLine(line, runKnownSecrets)}\n`);
     } catch {
       // Tracing is best-effort and must never affect runtime protocol handling.
     }
@@ -3986,6 +3997,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
   // The key and data, digits as written, of each record that holds a whole number JavaScript cannot keep.
   const exactRecords = new WeakMap<object, { data: unknown; key: unknown }>();
   const BATCH_SIZE = Number(process.env.PDPP_RUNTIME_BATCH_SIZE) || 500;
+  /** When the source sent its first record: signing in before that can take minutes. */
+  let firstRecordAt: number | null = null;
+  /** When the first record since the last `flushIfWaitedLong` was buffered. */
+  let firstWaitsSince: number | null = null;
 
   function countBufferedRecords(): number {
     return Object.values(recordBatch).reduce((sum, batch) => sum + (batch?.length || 0), 0);
@@ -5226,6 +5241,16 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
     recordBatch[stream] = [];
   }
 
+  /** Saves what is buffered once a record has waited long enough, so a slow source can be searched while it syncs. */
+  async function flushIfWaitedLong(): Promise<void> {
+    const now = performance.now();
+    if (firstWaitsSince === null || now - firstWaitsSince < longestRecordWaitMs(now - (firstRecordAt ?? now))) {
+      return;
+    }
+    firstWaitsSince = null;
+    await flushAll();
+  }
+
   async function emitDetailGapRecovered(gap: DurableDetailGap): Promise<void> {
     await emitSpineEventTracked({
       actor_id: connectorId,
@@ -5709,7 +5734,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
      */
     function pendingInteractionOutputViolation(msg: ConnectorMessage): RuntimeRunError {
       const violation: RuntimeRunError = new Error(
-        `Connector emitted ${msg.type} while waiting for INTERACTION_RESPONSE`
+        msg.type === "__PARSE_ERROR__"
+          ? `Connector emitted invalid JSONL while waiting for INTERACTION_RESPONSE: ${msg.error}`
+          : `Connector emitted ${msg.type} while waiting for INTERACTION_RESPONSE`
       );
       if (msg.type === "DONE") {
         const doneError = validateDoneError(msg.status, msg.error as Parameters<typeof validateDoneError>[1]);
@@ -5830,6 +5857,10 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
 
       try {
         await handleMsg(msg);
+        // DONE saves what is left itself, before the run's last event.
+        if (msg.type !== "DONE") {
+          await flushIfWaitedLong();
+        }
       } catch (caught) {
         if (terminalStopRequested()) {
           return;
@@ -6055,6 +6086,12 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       validateAssistanceMessage(assistanceMsg, scopeByStream);
       if (openStructuredAssistance.has(assistanceRequestId)) {
         throw new Error(`Connector emitted duplicate ASSISTANCE.assistance_request_id: ${assistanceRequestId}`);
+      }
+      // The person can take minutes to answer: what is here already must not wait for that.
+      await flushAll();
+      // Stopped during the save: nobody is asked for a sync that is ending.
+      if (terminalStopRequested()) {
+        return;
       }
       askedPerson ||= assistanceMsg.owner_action !== "none";
       openStructuredAssistance.set(assistanceRequestId, {
@@ -6799,6 +6836,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       const streamBatch = recordBatch[stream] ?? [];
       recordBatch[stream] = streamBatch;
       streamBatch.push(record);
+      firstRecordAt ??= performance.now();
+      firstWaitsSince ??= performance.now();
       if (streamBatch.length >= BATCH_SIZE) {
         await flushBatch(stream);
       }
@@ -7049,6 +7088,9 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (msg.kind === "otp") {
         completedOtpInteractionRequestIds.add(interactionRequestId);
       }
+      const typed = typedAnswerValues(response.data, msg.schema);
+      typedValues.push(...typed);
+      runKnownSecrets.push(...typed);
       if (!writeChildStdin(stringifyForJsonl({ ...response, status: responseStatus }), "interaction_response")) {
         onProgress({ phase: "interaction_response", reason: childStdinClosedReason, type: "connector_stdin_closed" });
       }
@@ -7099,6 +7141,12 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
         // Protocol violation
         terminateChild();
         throw new Error("Connector emitted INTERACTION while already waiting");
+      }
+      // The person can take minutes to answer, or never do: what is here already must not wait for that.
+      await flushAll();
+      // Stopped during the save: the stop found no open question to settle, so one asked now would hold the ending.
+      if (terminalStopRequested()) {
+        return;
       }
       askedPerson = true;
       pendingInteraction = msg;
@@ -7414,18 +7462,16 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       }
       if (!wire.ok || typeof wire.value !== "object" || wire.value === null) {
         const detail = `${wire.ok ? "not a JSON object" : "not valid JSON"} (line_length=${line.length})`;
-        if (
-          failPendingInteraction(
-            new Error(`Connector emitted invalid JSONL while waiting for INTERACTION_RESPONSE: ${detail}`)
-          )
-        ) {
+        const parseError: ConnectorMessage = { error: detail, type: "__PARSE_ERROR__" };
+        if (failPendingInteraction(pendingInteractionOutputViolation(parseError))) {
           return;
         }
-        msgQueue.push({ error: detail, type: "__PARSE_ERROR__" });
+        msgQueue.push(parseError);
         processNext().catch(rejectAfterDiagnosis);
         return;
       }
       const msg = wire.value as ConnectorMessage;
+      redactTypedValuesInMessage(msg, typedValues);
       if (resolvePendingOtpInteraction(msg)) {
         // The matching resolution releases the protocol gate immediately.
         // DONE can arrive on the next line before the async interaction

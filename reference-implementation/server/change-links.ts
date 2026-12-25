@@ -15,6 +15,7 @@
 
 import { parseFilterRecordJson } from "./client-request-filters.ts";
 import { passesTimeConstraint, requireTimeConstraint } from "./record-filters.ts";
+import { encodeKey } from "./record-key.ts";
 import type { ChangesStart } from "./records-change-session.ts";
 import { collectResourceRefs } from "./resource-ref-resolution.ts";
 
@@ -167,5 +168,5 @@ export function linksToSwitched(
   readable: unknown,
   switched: ReadonlyMap<string, ReadonlySet<string>>
 ): boolean {
-  return collectResourceRefs(readable).some(({ record_id, stream }) => switched.get(stream)?.has(record_id));
+  return collectResourceRefs(readable).some(({ record_id, stream }) => switched.get(stream)?.has(encodeKey(record_id)));
 }
