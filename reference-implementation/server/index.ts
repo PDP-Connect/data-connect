@@ -819,7 +819,7 @@ import {
   createResumableRunHistoryBackfillStage,
   runStartupRunHistoryBackfillToCompletion,
 } from "./stores/run-history-backfill-stage.ts";
-import { createSourceHolds } from "./source-holds.ts";
+import { createSourceHolds, type SourceHolds } from "./source-holds.ts";
 import { getDefaultSchedulerStore, invalidateAdmittedWorkAtBoot, type SchedulerStore } from "./stores/scheduler-store.ts";
 import {
   connectorHasRetainedSemanticState,
@@ -7249,7 +7249,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     probeStaticSecretCredential: opts.staticSecretCredentialProber as unknown as Parameters<
       typeof mountRefStaticSecretCredentialCapture
     >[1]["probeStaticSecretCredential"],
-    readSourceHolds: (sources) => createSourceHolds(getDefaultSchedulerStore()).read(sources),
+    readSourceHolds: (sources: Parameters<SourceHolds["read"]>[0]) => createSourceHolds(getDefaultSchedulerStore()).read(sources),
     requireOwnerSession: ownerAuth.requireOwnerSession,
     requireReadAuthority,
     resolveOwnerConnectorNamespace,
