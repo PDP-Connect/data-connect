@@ -7241,6 +7241,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     probeStaticSecretCredential: opts.staticSecretCredentialProber as unknown as Parameters<
       typeof mountRefStaticSecretCredentialCapture
     >[1]["probeStaticSecretCredential"],
+    readSourceHolds: (sources) => createSourceHolds(getDefaultSchedulerStore()).read(sources),
     requireOwnerSession: ownerAuth.requireOwnerSession,
     requireReadAuthority,
     resolveOwnerConnectorNamespace,

@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // One made-up account on a real server, for tests of what happens to a source and its records when its sign-in
-// changes. Only the provider is replaced: the credential check and the connector process refuse "wrong-sign-in", and
-// a sync with "unclear-sign-in" fails without saying why.
+// changes. Only the provider is replaced: the credential check and the connector process refuse "wrong-sign-in", a
+// sync with "unclear-sign-in" fails without saying why, and the credential check says that "other-account" is for
+// another account.
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -18,6 +19,7 @@ import {
   createRequestConnectorInstanceCredentialStore,
   createRequestConnectorInstanceStore,
 } from "../../server/request-store-factories.ts";
+import { createSourceHolds } from "../../server/source-holds.ts";
 import { createSchedulerStore } from "../../server/stores/scheduler-store.ts";
 import { closeTestServer } from "./close-test-server.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "../fixtures/demo-clients.ts";
@@ -120,9 +122,10 @@ import { createInterface } from "node:readline";
 createInterface({ input: process.stdin }).once("line", async (line) => {
   const given = line + JSON.stringify(process.env);
   const ending = /ends-with-([A-Za-z0-9_-]+)/.exec(given)?.[1];
-  const { error, file } = ending ? JSON.parse(Buffer.from(ending, "base64url").toString()) : {};
+  const { error, file, first } = ending ? JSON.parse(Buffer.from(ending, "base64url").toString()) : {};
   if (file) writeFileSync(file + ".used", "");
   while (file && !existsSync(file + ".released")) await new Promise((resolve) => setTimeout(resolve, 10));
+  if (first) process.stdout.write(JSON.stringify(first) + "\\n");
   const refused = given.includes("wrong-sign-in") || given.includes("unclear-sign-in") || Boolean(ending);
   const done = ending
     ? { type: "DONE", status: "failed", records_emitted: 0, error }
@@ -139,6 +142,19 @@ createInterface({ input: process.stdin }).once("line", async (line) => {
 const ending = (value: Json) => `ends-with-${Buffer.from(JSON.stringify(value)).toString("base64url")}`;
 /** A sign-in whose sync fails with exactly this error. */
 export const endsWith = (error: Json): string => ending({ error });
+/** The same, but the sync first asks the person for an approval in another app, and gets none. */
+export const endsWithoutApproval = (error: Json): string =>
+  ending({
+    error,
+    first: {
+      assistance_request_id: "approval",
+      message: "Approve this sign-in in the other app.",
+      owner_action: "act_elsewhere",
+      progress_posture: "blocked",
+      response_contract: "none",
+      type: "ASSISTANCE",
+    },
+  });
 /** The same, but the sync that uses it goes on until `release` is called. */
 export function endsWithOnRelease(error: Json) {
   const file = join(connectorDir, randomUUID());
@@ -390,6 +406,13 @@ export class Journey {
     return createRequestConnectorInstanceCredentialStore().getMetadata(this.connectionId);
   }
 
+  /** Why the source waits for a person, as the scheduler and the page read it; null when it does not. */
+  async waitsFor(): Promise<string | null> {
+    const source = { connectorId: this.#account.connector, connectorInstanceId: this.connectionId };
+    const hold = (await createSourceHolds(createSchedulerStore()).read([source])).get(this.connectionId);
+    return hold?.start === "person" ? hold.reason : null;
+  }
+
   /** Lets the scheduler start one sync, and waits until it has recorded the end. */
   async scheduledSync(): Promise<void> {
     await this.untilNoSyncRuns();
@@ -519,7 +542,11 @@ export async function withJourney(
       if (!account.checksAtOnce) return { ok: true, skipped: true };
       return secret.includes("wrong-sign-in")
         ? { detail: null, ok: false, reason: "credential_rejected" }
-        : { detail: null, identity: String(account.setupFields.account_email), ok: true };
+        : {
+            detail: null,
+            identity: secret.includes("other-account") ? "other@example.com" : String(account.setupFields.account_email),
+            ok: true,
+          };
     },
   } as unknown as Parameters<typeof startServer>[0]);
   const asUrl = `http://localhost:${server.asPort}`;
