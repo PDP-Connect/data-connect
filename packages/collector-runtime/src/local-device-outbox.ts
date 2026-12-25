@@ -310,6 +310,12 @@ export type RecordDeliveryStatus = "changed" | "changed_after_delete" | "new" | 
  */
 export type DeliveryDestination = "same" | "moved" | "unverified";
 
+/** Where the server put a run at its start: the run's number, and the storage epoch the number belongs to. */
+export interface RunStartPlace {
+  runSequence: number;
+  storageEpoch: number;
+}
+
 export class LocalDeviceOutbox {
   readonly #clock: () => Date;
   readonly #db: DatabaseSync;
@@ -572,52 +578,68 @@ export class LocalDeviceOutbox {
   /**
    * Name the server storage the delivered records are in. When it is not the
    * one they were delivered to, the server may no longer hold them, so they are
-   * forgotten and sent again: another connection, or a later storage epoch,
-   * which a server starts when it is restored from a backup.
+   * forgotten and sent again. It is another storage when the connection or the
+   * storage epoch differs, or when the server gives this run a number that is
+   * not above the last one: its numbers only rise, unless it was restored from
+   * a backup without the restore step that starts a new epoch.
    */
   bindDeliveredRecords(input: {
     connectorInstanceId: string | null;
+    runId: string;
     sourceInstanceId: string;
     /** `null`: the server names no storage. `"unread"`: it could not be asked this time. */
-    storageEpoch: number | null | "unread";
+    start: RunStartPlace | null | "unread";
   }): DeliveryDestination {
+    const start = input.start === "unread" ? null : input.start;
     this.#db.exec("BEGIN IMMEDIATE");
     try {
       const stored = this.#db
         .prepare(
-          "SELECT connector_instance_id, storage_epoch FROM local_device_delivery_destination WHERE source_instance_id = ?"
+          `SELECT connector_instance_id, storage_epoch, run_id, run_sequence
+             FROM local_device_delivery_destination WHERE source_instance_id = ?`
         )
         .get(input.sourceInstanceId);
       const sameConnection = isRecord(stored) && stored.connector_instance_id === input.connectorInstanceId;
-      const sameStorage = isRecord(stored) && readOrderInteger(stored.storage_epoch) === input.storageEpoch;
+      const sameStorage =
+        isRecord(stored) &&
+        input.start !== "unread" &&
+        readOrderInteger(stored.storage_epoch) === (start?.storageEpoch ?? null) &&
+        !(start && isNumberTakenBack(stored, input.runId, start.runSequence));
       let destination: DeliveryDestination = "same";
-      if (input.storageEpoch === "unread" && (sameConnection || !stored)) {
+      if (input.start === "unread" && (sameConnection || !stored)) {
         destination = "unverified";
-      } else if (!(sameConnection && sameStorage)) {
-        this.clearDeliveredRecords(input);
-        if (stored) {
-          destination = "moved";
-          // A position that still waits says how far the earlier server had the
-          // source. This one needs the scan that leads up to it.
-          this.#db
-            .prepare(
-              `DELETE FROM local_device_outbox
-                WHERE source_instance_id = ? AND kind IN ('checkpoint', 'terminal_run_commit') AND status != 'succeeded'`
-            )
-            .run(input.sourceInstanceId);
+      } else {
+        if (!(sameConnection && sameStorage)) {
+          this.clearDeliveredRecords(input);
+          if (stored) {
+            destination = "moved";
+            // A position that still waits says how far the earlier server had the
+            // source. This one needs the scan that leads up to it.
+            this.#db
+              .prepare(
+                `DELETE FROM local_device_outbox
+                  WHERE source_instance_id = ? AND kind IN ('checkpoint', 'terminal_run_commit') AND status != 'succeeded'`
+              )
+              .run(input.sourceInstanceId);
+          }
         }
         this.#db
           .prepare(
-            `INSERT INTO local_device_delivery_destination (source_instance_id, connector_instance_id, storage_epoch)
-             VALUES (?, ?, ?)
+            `INSERT INTO local_device_delivery_destination
+               (source_instance_id, connector_instance_id, storage_epoch, run_id, run_sequence)
+             VALUES (?, ?, ?, ?, ?)
              ON CONFLICT(source_instance_id) DO UPDATE SET
                connector_instance_id = excluded.connector_instance_id,
-               storage_epoch = excluded.storage_epoch`
+               storage_epoch = excluded.storage_epoch,
+               run_id = excluded.run_id,
+               run_sequence = excluded.run_sequence`
           )
           .run(
             input.sourceInstanceId,
             input.connectorInstanceId,
-            input.storageEpoch === "unread" ? null : input.storageEpoch
+            start?.storageEpoch ?? null,
+            start ? input.runId : null,
+            start?.runSequence ?? null
           );
       }
       this.#db.exec("COMMIT");
@@ -1703,6 +1725,11 @@ export class LocalDeviceOutbox {
     if (version < CURRENT_SCHEMA_VERSION) {
       this.#applySchemaV7();
     }
+    // Not a version of its own: a v7 collector that does not know these columns leaves them as they are.
+    this.#addMissingColumns("local_device_delivery_destination", [
+      ["run_id", "TEXT"],
+      ["run_sequence", "INTEGER"],
+    ]);
   }
 
   #applySchemaV1(): void {
@@ -1839,20 +1866,24 @@ export class LocalDeviceOutbox {
    * receipt keeps NULLs; it stays readable and names no as-of.
    */
   #applySchemaV6(): void {
-    const columns = new Set(
-      this.#db
-        .prepare("PRAGMA table_info(local_device_terminal_coverage_receipts)")
-        .all()
-        .map((column) => (isRecord(column) ? String(column.name) : ""))
-    );
-    for (const [name, type] of [
+    this.#addMissingColumns("local_device_terminal_coverage_receipts", [
       ["run_id", "TEXT"],
       ["run_sequence", "INTEGER"],
       ["storage_epoch", "INTEGER"],
       ["collection_revision", "INTEGER"],
-    ] as const) {
-      if (!columns.has(name)) {
-        this.#db.exec(`ALTER TABLE local_device_terminal_coverage_receipts ADD COLUMN ${name} ${type}`);
+    ]);
+  }
+
+  #addMissingColumns(table: string, columns: readonly (readonly [name: string, type: string])[]): void {
+    const present = new Set(
+      this.#db
+        .prepare(`PRAGMA table_info(${table})`)
+        .all()
+        .map((column) => (isRecord(column) ? String(column.name) : ""))
+    );
+    for (const [name, type] of columns) {
+      if (!present.has(name)) {
+        this.#db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
       }
     }
   }
@@ -1989,6 +2020,16 @@ export class LocalDeviceOutbox {
 function readOrderInteger(value: unknown): number | null {
   const number = typeof value === "bigint" ? Number(value) : value;
   return typeof number === "number" && Number.isSafeInteger(number) && number >= 0 ? number : null;
+}
+
+/**
+ * Whether a run's number is one the server had already given to another run. The
+ * same run asked twice gets its own number again. A queue file from before the
+ * number was kept has none to compare with.
+ */
+function isNumberTakenBack(stored: Record<string, unknown>, runId: string, runSequence: number): boolean {
+  const last = readOrderInteger(stored.run_sequence);
+  return last !== null && (runSequence < last || (runSequence === last && stored.run_id !== runId));
 }
 
 /** Whether (epoch, sequence) orders after the stored (epoch, sequence). */
