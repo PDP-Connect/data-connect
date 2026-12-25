@@ -26,11 +26,12 @@ export function appReadsPhrase(app: AppAccess): string {
 }
 
 function readsPhrase(app: AppAccess, language: string): string {
-  const names = [...new Set(app.sources)];
-  if (names.length === 1 && !app.readsAllSources) {
-    return names[0]!;
-  }
-  const count = appSourceCount(app);
+  return nameOrCount(app.readsAllSources ? [] : [...new Set(app.sources)], appSourceCount(app), language);
+}
+
+function nameOrCount(names: readonly string[], count: number, language: string): string {
+  const [only, ...others] = names;
+  if (only && others.length === 0) return only;
   return count ? countWords(count, { one: "data source", other: "data sources" }, language) : "No data sources";
 }
 
@@ -74,7 +75,7 @@ export function appRowData(
   const detail = [
     identity,
     appLastReadPhrase(presentation ?? app, now, person, !identity),
-    sources ? (sources.length > 1 ? countWords(sources.length, { one: "data source", other: "data sources" }, language) : sources[0] || "No data sources") : readsPhrase(app, language),
+    sources ? nameOrCount(sources, sources.length, language) : readsPhrase(app, language),
     grouped ? "" : appAccessNextEnd(app, clock, now, language),
     allowed,
   ].filter(Boolean).join(" · ");
