@@ -41,7 +41,7 @@ function cloneJson<T>(value: T): T {
   return structuredClone(value);
 }
 
-function deepFreezeJson<T>(value: T): T {
+export function deepFreezeJson<T>(value: T): T {
   if (value !== null && typeof value === "object") {
     for (const child of Object.values(value)) {
       deepFreezeJson(child);

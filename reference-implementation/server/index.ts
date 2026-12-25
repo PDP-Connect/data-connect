@@ -111,6 +111,7 @@ import {
   createConnectorInstallStore,
   inspectActiveConnector,
   listVerifiedActiveConnectors,
+  readActiveConnectorManifest,
   reconcileConnectorUninstalls,
 } from "./connector-install/index.ts";
 import { sealClientEventToken } from "./client-event-tokens.ts";
@@ -3232,7 +3233,7 @@ async function buildStaticSecretCredentialProber() {
 // revoked, or rejected; optional captures and browser-session connections may
 // proceed without a stored secret. The child receives only this connection's
 // env fragment.
-function buildControllerStaticSecretRunEnvResolver() {
+export function buildControllerStaticSecretRunEnvResolver() {
   return async ({
     connectorId,
     connectorInstanceId,
@@ -3243,7 +3244,7 @@ function buildControllerStaticSecretRunEnvResolver() {
     ownerSubjectId: string;
   }) => {
     const [manifest, connectorInstance] = await Promise.all([
-      resolveRegisteredConnectorManifest(connectorId).catch(() => null),
+      findRunConnectorManifest(connectorId).catch(() => null),
       createRequestConnectorInstanceStore().get(connectorInstanceId),
     ]);
     return await resolveStaticSecretRunEnv({
@@ -3586,7 +3587,7 @@ function buildControllerProviderAuthRunEnvResolver() {
   }) => {
     const [connectorInstance, manifest] = await Promise.all([
       createRequestConnectorInstanceStore().get(connectorInstanceId),
-      resolveRegisteredConnectorManifest(connectorId).catch(() => null),
+      findRunConnectorManifest(connectorId).catch(() => null),
     ]);
     const connectionConfig = connectionConfigEntriesFromManifest(
       manifest as unknown as Parameters<typeof connectionConfigEntriesFromManifest>[0]
@@ -4251,11 +4252,15 @@ async function findRegisteredConnectorManifest(connectorId: string) {
   // The installed signed artifact is the production source of truth. Core may
   // skip manifest-table persistence, so OAuth and other routes must resolve
   // its active, integrity-checked manifest before falling back to the table.
+  // This is for pages, searches and requests: the files are checked in full once, then again only when the saved record
+  // changes. Anything that prepares a run uses findRunConnectorManifest.
+  return (await readActiveConnectorManifest(createConnectorInstallStore(), connectorId)) ?? getConnectorManifest(connectorId);
+}
+
+/** As findRegisteredConnectorManifest, with the full check of the installed files each time. */
+async function findRunConnectorManifest(connectorId: string) {
   const activeInstall = await inspectActiveConnector(createConnectorInstallStore(), connectorId);
-  if (activeInstall.status === "active") {
-    return activeInstall.record.manifest;
-  }
-  return getConnectorManifest(connectorId);
+  return activeInstall.status === "active" ? activeInstall.record.manifest : getConnectorManifest(connectorId);
 }
 
 async function resolveRegisteredConnectorManifest(connectorId: string) {
@@ -10969,7 +10974,7 @@ async function startServerOwned(
             ? {}
             : { reconcile: opts.reconcilePolyfillManifestsImpl }),
         })
-  ).then(() => markAllRenamedRecords((message) => logger.warn(message), findRegisteredConnectorManifest));
+  ).then(() => markAllRenamedRecords((message) => logger.warn(message), findRunConnectorManifest));
 
   // The first relationship-key index pass waits for manifest reconciliation, so the declared set is the installed one.
   const postgresRelationKeyIndexMaintenanceDone = manifestReconciliationDone

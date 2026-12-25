@@ -133,7 +133,7 @@ import {
   ownerPasswordVerifierRevision,
 } from "./stores/owner-password-verifier-store.ts";
 import { buildGrantedAuthorizationDetail, type GrantedAuthorizationDetail } from "./source-approved-authorization.ts";
-import { InvalidSourceDeclarationError, requireOfferedSourceDeclaration, requireRecordSchemaMeta, snapshotSourceDeclaration } from "./source-declaration.ts";
+import { deepFreezeJson, InvalidSourceDeclarationError, requireOfferedSourceDeclaration, requireRecordSchemaMeta, snapshotSourceDeclaration } from "./source-declaration.ts";
 import {
   COLLECTION_PROFILE_URI,
   retainDeclaredCollectionSourceIdentity,
@@ -8257,7 +8257,26 @@ export async function getConnectorManifest(connectorId: unknown): Promise<DbRow 
   if (!row) {
     return null;
   }
-  return parseAndValidateConnectorManifestRow(row, connectorId);
+  return readManifestRow(row, connectorId);
+}
+
+/** The last manifest that was read for each connector, with the exact text it was read from. */
+const readManifests = new Map<string, { readonly manifest: DbRow; readonly text: string }>();
+
+/**
+ * The checked manifest of a row. The result depends on the text alone, so the same text is not parsed and checked again.
+ * All callers share it, so it is frozen. A text that fails the check is not remembered.
+ */
+function readManifestRow(row: DbRow, connectorId: string): DbRow {
+  const text = row.manifest;
+  const known = readManifests.get(connectorId);
+  if (known && known.text === text) {
+    return known.manifest;
+  }
+  readManifests.delete(connectorId);
+  const manifest = deepFreezeJson(parseAndValidateConnectorManifestRow(row, connectorId));
+  readManifests.set(connectorId, { manifest, text: text as string });
+  return manifest;
 }
 
 /** The stored manifest, or null when there is none or when this server can no longer read it. */
