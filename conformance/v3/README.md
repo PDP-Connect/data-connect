@@ -68,7 +68,7 @@ The workflow uploads the joined assessment before running the gate, so a complet
 A rule that no test can observe has a statement in `conformance/statements/slots`; a feature that DataConnect does not have is stated in `conformance/statements/declarations`. The statements are about the code of one commit, so read them again when the cited code changes.
 
 1. Put the artifact `dataconnect-conformance-assessment` of one complete run in an empty folder, `RUNDIR`.
-2. In the suite checkout, name the measured build. `KIT` is this repository's `conformance` folder at the measured commit:
+2. In the suite checkout, name the measured build. `KIT` is the `conformance` folder of the current branch. Its `v3/` must be the same as at the measured commit, except for this README; its statements and scripts are the current ones:
 
    ```sh
    cd packages/conformance-suite
@@ -95,7 +95,8 @@ A signature is valid only for the commit it names. CI measures without signature
 - An update of the source catalogue can change a source's name inside access that was already given. Core says that a grant does not change (lines 804, 1329, 1415).
 - An app whose access has version 0.2.0 can filter records, and those replies still name interface version 0.1. Core asks for a different name (line 2498).
 - When an assistant asks for access, its request names no purpose and no time limit. DataConnect sets the purpose itself and says that the assistant gave no time limit; it leaves out the sentence that the data may be kept until a deletion request (lines 1290, 2547).
-- A request whose details are not JSON, or not a list, gets the error `invalid_request`, and not `invalid_authorization_details` (line 2569).
+- The page for an assistant shows the sentence about record identifiers only beside fields that the owner can leave out (line 286).
+- A request whose details are not JSON, not a list, or an empty list, gets the error `invalid_request`, and not `invalid_authorization_details` (line 2569).
 - The rules in the "Open" table of [the result](../reports/assessment.md) have no answer yet. Where a statement was not signed, the table says why.
 
 ## When the suite moves on
