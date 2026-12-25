@@ -1237,6 +1237,8 @@ export function resolveSemanticBackendFromEnv(env: NodeJS.ProcessEnv = process.e
 // Module-scoped backend, configured by configureSemanticBackend() or left
 // null (extension is not advertised).
 let backend: SemanticEmbeddingBackend | null = null;
+// A backend that can never run on this computer. It is kept only to say so.
+let unsupportedBackend: SemanticEmbeddingBackend | null = null;
 let activeBackfillCount = 0;
 let nextBackfillJobId = 1;
 const backfillJobs = new Map<string, SemanticBackfillJob>();
@@ -1314,12 +1316,20 @@ function embedSemanticQueryWithCache(input: unknown, subjectId: string | null): 
  *   - the vector index is never populated
  */
 export function configureSemanticBackend(b: SemanticEmbeddingBackend | null): void {
-  backend = b;
+  // One that cannot run here counts as none: nothing is queued for it, tried or reported as failed.
+  const unsupported = Boolean(b?.warmStatus?.()?.reason);
+  backend = unsupported ? null : b;
+  unsupportedBackend = unsupported ? b : null;
   semanticQueryVectorCache.clear();
 }
 
 export function getSemanticBackend(): SemanticEmbeddingBackend | null {
   return backend;
+}
+
+/** For the deployment report only: the backend in use, or the one that was asked for and cannot run on this computer. */
+export function getReportedSemanticBackend(): SemanticEmbeddingBackend | null {
+  return backend ?? unsupportedBackend;
 }
 
 export function startSemanticEmbeddingWarmup({ log }: { log?: (message: string) => void } = {}): Promise<void> {

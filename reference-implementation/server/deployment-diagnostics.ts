@@ -643,6 +643,7 @@ function buildWarnings(
   warmStatus: SemanticEmbeddingWarmStatus | null
 ): readonly DiagnosticsWarning[] {
   const warnings: DiagnosticsWarning[] = [];
+  const intelMacUnsupported = warmStatus?.reason === "intel_mac_unsupported";
 
   // Backend unavailability is the highest-impact condition: semantic
   // retrieval cannot embed without a working backend. Reported whether or
@@ -653,6 +654,12 @@ function buildWarnings(
       code: "backend_unavailable",
       message:
         "No embedding backend configured. Semantic retrieval is disabled; no semantic advertisement will be published.",
+    });
+  } else if (intelMacUnsupported) {
+    warnings.push({
+      code: "backend_unavailable",
+      message:
+        "Search by meaning does not work on Macs with an Intel chip: the library that runs the search model has no file for them. Search by words works.",
     });
   } else if (!backendAvailable) {
     warnings.push({
@@ -722,7 +729,9 @@ function buildWarnings(
   warnings.push(...buildRelationKeyIndexWarnings(input.postgresRelationKeyIndexReport ?? null));
 
   // Backend-specific cache/download warnings. Only surfaced when the
-  // backend reports these fields — the stub backend does not.
+  // backend reports these fields — the stub backend does not. Where no model
+  // can run, a missing one is not worth a word.
+  if (intelMacUnsupported) return warnings;
   if (input.backend?.modelCachePresent && input.backend.modelCachePresent() === false) {
     warnings.push({
       code: "missing_model_cache",
