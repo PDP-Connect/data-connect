@@ -4,6 +4,7 @@
 import { approvalDeletionReceiptWords, approvalEndingReason, approvalEndingWords, approvalSentenceName } from "@pdpp/display";
 import { personDate, type PersonZone } from "../history/day-cut.ts";
 import type { AppAccess } from "./app-access.ts";
+import type { StatedLimit } from "./ending-disposition.ts";
 import type { GrantSummary } from "../lib/ref-client.ts";
 
 /** One ended permission of an app: when, on whose action, and whether the person already asked for the data to go. */
@@ -52,6 +53,19 @@ export function appEndingLine(app: string, relative: string, endings: readonly A
   return `${words.slice(0, -1)} ${relative}.`;
 }
 
+/**
+ * Why this server ended access, for each such ending the person has not answered yet. A later ending of another kind
+ * does not hide one. `said` is what the page already says about the latest ending, so that is not said twice.
+ */
+export function unansweredServerEndingLines(app: string, relative: (at: string) => string, endings: readonly AppEnding[], said: string): readonly string[] {
+  const lines = endings
+    .filter((ending) => ending.cause === "server" && !ending.disposition && !ending.deletionAsked)
+    .map((ending) => ending.at === null
+      ? approvalEndingReason(ending.cause, app, ending.serverReason)
+      : appEndingLine(app, relative(ending.at), [ending]));
+  return [...new Set(lines)].filter((line) => line !== said);
+}
+
 /** The owner's durable request, separate from what the app has reported about it. */
 export function grantDeletionReceiptLines(row: Pick<GrantSummary, "lifecycle">, formatTime: (iso: string) => string): readonly string[] {
   const receipt = row.lifecycle?.erasure;
@@ -62,6 +76,9 @@ export function grantDeletionReceiptLines(row: Pick<GrantSummary, "lifecycle">, 
 export function grantDeletionLine(row: Pick<GrantSummary, "lifecycle">, formatDate: (iso: string) => string): string | null {
   const evidence = row.lifecycle?.erasure;
   if (!evidence || (!evidence.requested_at && !evidence.instruction_id)) return null;
+  const completed = evidence.completion_reported_at;
+  const deleted = completed ? `The app says it deleted the data on ${formatDate(completed)}`
+    : evidence.completion_recorded_at ? "The app says it deleted the data" : null;
   const exception = [...(evidence.exceptions ?? [])].sort((a, b) =>
     timestamp(b.received_at ?? b.reported_at ?? null) - timestamp(a.received_at ?? a.reported_at ?? null))[0];
   if (exception) {
@@ -69,16 +86,17 @@ export function grantDeletionLine(row: Pick<GrantSummary, "lifecycle">, formatDa
     const end = retained && retained.kind !== "unknown"
       ? (retained.kind === "date" && /[Tt]/.test(retained.value) ? formatDate(retained.value) : retained.value)
       : null;
-    const sentence = end ? `The app says it keeps some data until ${end}.` : "The app says it keeps some data.";
-    return exception.retention_basis ? `${sentence} Reason: ${exception.retention_basis}.` : sentence;
+    return [
+      `${deleted ? `${deleted}, except some data it keeps` : "The app says it keeps some data"}${end ? ` until ${end}` : ""}.`,
+      retained?.kind === "unknown" ? "It does not know until when." : "",
+      exception.retention_basis ? `Reason: ${exception.retention_basis}.` : "",
+    ].filter(Boolean).join(" ");
   }
-  const completed = evidence.completion_reported_at;
-  if (completed) return `The app says it deleted the data on ${formatDate(completed)}.`;
-  if (evidence.completion_recorded_at) return "The app says it deleted the data.";
+  if (deleted) return `${deleted}.`;
   if (evidence.receipt_reported_at || evidence.receipt_recorded_at) {
     return evidence.deletion_due_by ? `The app confirmed the request. It must delete by ${formatDate(evidence.deletion_due_by)}.` : "The app confirmed the request.";
   }
-  if (evidence.sent_at) return "The app has been told to delete. It has not confirmed.";
+  if (evidence.sent_at) return "Your delete request was sent. The app has not confirmed that it got it.";
   return "Deletion requested. The app has not asked for it yet.";
 }
 
@@ -201,6 +219,8 @@ export interface AppConnectionRow {
   readonly deletionLines?: readonly string[];
   /** The names of the data sources it can read, for the question before it is removed. */
   readonly sources: readonly string[];
+  /** What each of its approvals says about how long it keeps data. */
+  readonly limits: readonly StatedLimit[];
 }
 
 /** Preserve the presentation order while making any registration available to an in-progress removal. */
@@ -244,6 +264,7 @@ export function projectAppConnections(
         ? connection.grantIds : null,
       shownGrantIds: connection?.allGrantIds ?? [],
       sources: connection?.sources ?? [],
+      limits: connection?.limits ?? [],
     }));
   });
 }

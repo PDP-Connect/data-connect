@@ -38,6 +38,8 @@ interface AppAccessKinds {
 export interface AppAccessApproval {
   id: string;
   issued_at: string;
+  /** What its active grants for this source state about keeping data; null is a grant with no limit. Absent when none states one. */
+  retention_limits?: (AppAccessRetention | null)[];
 }
 
 export interface AppAccessSource extends AppAccessKinds {
@@ -53,8 +55,6 @@ export interface AppAccessSource extends AppAccessKinds {
   /** The approvals its active grants came from, oldest first. Absent when nothing is in force. */
   active_approvals?: AppAccessApproval[];
   expires_at: string | null;
-  /** What the active grants state about keeping data; null is a grant with no limit. Absent when no active grant states one. */
-  retention_limits?: (AppAccessRetention | null)[];
   stopped_at: string | null;
   stopped_reason: "removed" | "expired" | null;
   last_read_at: string | null;
@@ -104,19 +104,20 @@ function grantRetention(grant: Record<string, unknown>): AppAccessRetention | nu
   return maxDuration ? { max_duration: maxDuration, on_expiry: text(stated.on_expiry) } : null;
 }
 
-/** Add the limits of more active grants to a source. `hadGrants` tells an unstated limit apart from no grant yet. */
-function joinRetention(source: AppAccessSource, hadGrants: boolean, limits: readonly (AppAccessRetention | null)[]): void {
-  const known = [...(source.retention_limits ?? (hadGrants ? [null] : [])), ...limits];
-  const distinct = [...new Map(known.map((limit) => [JSON.stringify(limit), limit])).values()];
-  if (distinct.some((limit) => limit !== null)) source.retention_limits = distinct;
+/** The same approval seen twice: its earliest moment, and every limit it states. */
+function joinApproval(known: AppAccessApproval, other: AppAccessApproval): AppAccessApproval {
+  const { id, issued_at } = Date.parse(other.issued_at) < Date.parse(known.issued_at) ? other : known;
+  const stated = [known, other].flatMap((approval) => approval.retention_limits ?? [null]);
+  const limits = [...new Map(stated.map((limit) => [JSON.stringify(limit), limit])).values()];
+  return { id, issued_at, ...(limits.some((limit) => limit !== null) && { retention_limits: limits }) };
 }
 
-/** The approvals of both lists, each once with its earliest moment, oldest first. */
+/** The approvals of both lists, each once with its earliest moment and all its limits, oldest first. */
 export function joinAppAccessApprovals(...lists: readonly (readonly AppAccessApproval[] | undefined)[]): AppAccessApproval[] {
   const byId = new Map<string, AppAccessApproval>();
   for (const approval of lists.flatMap((list) => list ?? [])) {
     const known = byId.get(approval.id);
-    if (!known || Date.parse(approval.issued_at) < Date.parse(known.issued_at)) byId.set(approval.id, approval);
+    byId.set(approval.id, known ? joinApproval(known, approval) : approval);
   }
   return [...byId.values()].sort((a, b) => Date.parse(a.issued_at) - Date.parse(b.issued_at) || a.id.localeCompare(b.id));
 }
@@ -510,10 +511,10 @@ export function projectAppAccess(
         if (grant.access_mode === "single_use" && (!source.in_force || source.short_lived)) source.short_lived = true;
         else delete source.short_lived;
         source.in_force = true;
-        joinRetention(source, source.active_grant_ids.length > 0, [grantRetention(grant)]);
         source.active_grant_ids.push(row.grant_id);
+        const limit = grantRetention(grant);
         source.active_approvals = joinAppAccessApprovals(source.active_approvals, [
-          { id: packages.get(row.grant_id)?.[0] ?? row.grant_id, issued_at: row.issued_at },
+          { id: packages.get(row.grant_id)?.[0] ?? row.grant_id, issued_at: row.issued_at, ...(limit && { retention_limits: [limit] }) },
         ]);
       } else {
         // A durable revoke before expiry stopped access; otherwise the deadline did.
@@ -583,9 +584,6 @@ export function mergeAppAccessSources(
     }
     if (row.in_force || !previous.in_force) {
       setAppAccessKinds(previous, row.in_force && !previous.in_force ? row : joinAppAccessKinds(previous, row));
-    }
-    if (row.active_grant_ids.length) {
-      joinRetention(previous, previous.active_grant_ids.length > 0, row.retention_limits ?? [null]);
     }
     previous.grant_ids = [...new Set([...previous.grant_ids, ...row.grant_ids])].sort();
     previous.active_grant_ids = [...new Set([...previous.active_grant_ids, ...row.active_grant_ids])].sort();

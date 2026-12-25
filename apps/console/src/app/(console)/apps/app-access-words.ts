@@ -28,9 +28,11 @@ export const APPROVALS = { one: "approval", other: "approvals" };
 
 /** When an approval was given: the day, with the time when another one beside it was given that day, numbered when both say the same time. */
 export function approvedOn(at: string, beside: readonly string[], write: { date: (at: string) => string; time: (at: string) => string }): string {
+  const known = (moment: string) => Number.isFinite(Date.parse(moment));
+  if (!known(at)) return "on an unknown date";
   const day = write.date(at);
   const time = write.time(at);
-  const sameDay = [...new Set([at, ...beside])].filter((other) => write.date(other) === day);
+  const sameDay = [...new Set([at, ...beside])].filter(known).filter((other) => write.date(other) === day);
   if (sameDay.length === 1) return day;
   const sameTime = sameDay.filter((other) => write.time(other) === time).sort((a, b) => Date.parse(a) - Date.parse(b));
   const when = dayAtTime(day, time);

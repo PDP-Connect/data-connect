@@ -24,7 +24,8 @@ import {
   setAppAccessKinds,
 } from "pdpp-reference-implementation/app-access";
 import { isInternalOwnerClient } from "pdpp-reference-implementation/reference-local-defaults";
-import type { GrantPackageChild, GrantSummary, OwnerIssuedClient } from "../lib/ref-client.ts";
+import type { AccessEndingGrant, GrantPackageChild, GrantSummary, OwnerIssuedClient } from "../lib/ref-client.ts";
+import { type StatedLimit, statedLimits } from "./ending-disposition.ts";
 
 import { verifiedPresentationIdentity } from "./app-presentation.ts";
 import type { KindLimits } from "../../../components/consent-screen/limit-summary.ts";
@@ -107,6 +108,8 @@ export interface AppConnection {
   approvals?: import("../lib/ref-client.ts").AppAccessSource["active_approvals"];
   /** The names of its sources, for display only: two different sources can have the same name. */
   sources: string[];
+  /** What each approval it reads through now says about how long it keeps data. */
+  limits?: StatedLimit[];
   /** Which sources it reads now, by `appSourceKeys`: ids, never names. */
   sourceKeys: string[];
 }
@@ -317,6 +320,14 @@ export function appSourceName(
   );
 }
 
+/** The name of the source a listed permission reads, as this app's own rows name it. */
+export function endingSourceName(app: Pick<AppAccess, "sourceAccess"> | undefined, grant: Pick<AccessEndingGrant, "grant_id" | "source_id">): string {
+  const rows = app?.sourceAccess ?? [];
+  const source = rows.find((row) => row.grant_ids.includes(grant.grant_id))
+    ?? rows.find((row) => grant.source_id !== null && (row.source.id === grant.source_id || row.declaredSourceId === grant.source_id));
+  return (source ? source.name || appSourceName(source.source) : grant.source_id ? appSourceName({ kind: "connector", id: grant.source_id }) : null) || "Data source";
+}
+
 export type AppSourceNamer = (source: SourceDisplayInput | null | undefined, sourceNames?: ReadonlyMap<string, string>) => string | null;
 
 export function appSourceNamer(manifests: readonly { connector_id?: string; display_name?: string | null }[]): AppSourceNamer {
@@ -487,6 +498,7 @@ export function groupGrantAccessByApp(
       since: issued,
       approvals,
       sources: [...new Set(live.map((row) => sourceLabel(row as AppAccess["sourceAccess"][number])))],
+      limits: live.flatMap((row) => statedLimits(sourceLabel(row as AppAccess["sourceAccess"][number]), row)),
       sourceKeys: [...new Set(live.flatMap((row) => appSourceKeys(row as AppAccess["sourceAccess"][number])))],
     });
     for (const row of registration.sources) {

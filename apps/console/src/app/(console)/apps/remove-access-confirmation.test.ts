@@ -8,7 +8,7 @@ import React, { act } from "react";
 import { JSDOM } from "jsdom";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { RemoveAccessConfirmation, RemoveThisAccess, ReviewAppRemoval } from "./remove-access-confirmation.tsx";
+import { RemoveAccessConfirmation, ReviewAppRemoval } from "./remove-access-confirmation.tsx";
 
 // The vendored button compiles with the classic JSX runtime under tests.
 (globalThis as { React?: typeof React }).React = React;
@@ -92,21 +92,6 @@ test("Cancel closes the confirmation without calling the removal action", async 
     assert.equal(cancelCalls, 1);
     assert.equal(actionCalls, 0);
   } finally { await act(async () => root.unmount()); Object.assign(globalThis, previous); dom.window.close(); }
-});
-
-test("Remove this access starts closed: a plain button, no form", () => {
-  const html = renderToStaticMarkup(
-    React.createElement(RemoveThisAccess, {
-      action: noAction,
-      app: "Chat helper",
-      retention: ["Chat helper states no limit for keeping your data."],
-      grantId: "access-1",
-      returnTo: "/apps/access-1",
-      sentence: "Chat helper will no longer read Gmail.",
-    })
-  );
-  assert.match(html, /<button[^>]*type="button"[^>]*>[\s\S]*?Remove this access[\s\S]*?<\/button>/);
-  assert.doesNotMatch(html, /<form/);
 });
 
 test("a missing access message stays in the open confirmation", async () => {

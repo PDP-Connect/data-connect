@@ -9,7 +9,7 @@ import type { AppAccess } from "./app-access.ts";
 export function practiceEndingReview(app: Pick<AppAccess, "clientIds" | "name" | "sourceAccess">) {
   const terms = approvalEndingTerms(app.name, [approvalRetention(app.name, null)], null);
   const grants = app.sourceAccess.filter((source) => source.in_force).map((source, index): AccessEndingGrant => ({
-    grant_id: `practice-${index}`,
+    grant_id: `practice-${app.clientIds[0]}-${index}`,
     source_id: source.source.id,
     issued_at: source.first_issued_at,
     access_mode: "continuous",

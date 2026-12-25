@@ -824,7 +824,7 @@ function approvalDeletionNotice(clientName: string) {
       `${clientName} learns of this request only when it gets an answer from this server. While it runs, it tries at least once a day, but a try is not a received request.`,
       `${clientName} does not check while it is not running. There is no maximum delay before it learns of this request.`,
     ],
-    notProof: `These are duties ${middleName} agreed to. They are not proof of deletion.`,
+    notProof: "Apps that follow the PDPP rules must do this. It is not proof that the data is gone.",
   };
 }
 

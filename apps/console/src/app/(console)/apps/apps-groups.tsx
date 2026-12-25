@@ -1,27 +1,25 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
-import type { PersonClock } from "../history/day-cut.ts";
-import { Text } from "@pdpp/brand-react";
+import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { type PersonClock, personDate, personTime } from "../history/day-cut.ts";
+import { usePersonDate } from "../history/person-date-context.tsx";
 import Link from "next/link";
 import { FilterBox } from "../components/filter-box.tsx";
-import { StateMark } from "../components/state-mark.tsx";
 import { Row, RowGroup, RowGroups, type ListGroupData } from "../components/row.tsx";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { approvalEachApp } from "@pdpp/display";
-import type { EndingDisposition } from "../lib/ref-client.ts";
-import { EndingChoice } from "./ending-choice.tsx";
-import { endingRetention } from "./ending-disposition.ts";
-import { type AppAccess, appSourceNames } from "./app-access.ts";
-import { NO_APP_CAN_READ_YET } from "./app-access-words.ts";
+import type { EndAccessInput } from "../lib/ref-client.ts";
+import { type AppAccess, endingSourceName } from "./app-access.ts";
+import { approvedOn, NO_APP_CAN_READ_YET } from "./app-access-words.ts";
 import { AppAccessList, MAX_STOPPED_SHOWN } from "./app-access-list.tsx";
 import { presentAppRegistrations } from "./app-presentation.ts";
 import { sortAppsByRecentReading } from "./app-rows.tsx";
-import { removeAppAction } from "./remove-app-action.ts";
-import { type AppAccessRemovalFailure, NEW_ACCESS_ARRIVED } from "./app-action-words.ts";
-import { removeUnusedApps, unusedApps } from "./unused-apps.ts";
+import { practiceEnding, practiceEndingReview } from "./practice-ending.ts";
+import { ReviewAppRemoval } from "./remove-access-confirmation.tsx";
+import { endAppAccessAction, reviewAppEndingAction } from "./remove-app-action.ts";
+import { unusedApps } from "./unused-apps.ts";
 import { Button, buttonClass } from "../components/button.tsx";
 
 /** The Apps page narrowed to one data source (the source page's "All N apps" link): only its apps, all shown. */
@@ -69,6 +67,14 @@ function ConnectAppEmptyState() {
   );
 }
 
+const appLabel = (app: AppAccess) => `${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`;
+
+/** Made-up apps have no server to list their access, so the practice page lists what it shows. */
+const practiceReview = (apps: readonly AppAccess[]) => async (clientId: string) => {
+  const app = apps.find(({ clientIds }) => clientIds.includes(clientId));
+  return app ? practiceEndingReview(app)(clientId) : { grants: [] };
+};
+
 export function AppsGroups({
   apps,
   clock,
@@ -97,11 +103,11 @@ export function AppsGroups({
   const [stoppedOpen, setStoppedOpen] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
-  const [confirm, setConfirm] = useState(false);
-  const [answer, setAnswer] = useState<{ choice: EndingDisposition; apps: string; shown: string[] } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string[]>([]);
-  const [failedReason, setFailedReason] = useState<AppAccessRemovalFailure | null>(null);
+  // The question keeps the apps it was opened for: a refresh of the list does not change what the person answers about.
+  const [asked, setAsked] = useState<{ apps: AppAccess[]; label: string; review: typeof reviewAppEndingAction } | null>(null);
+  const removing = useRef(false);
+  const removeButton = useRef<HTMLButtonElement>(null);
+  const { language: dateLanguage, zone } = usePersonDate();
   const [removed, setRemoved] = useState<string[]>([]);
   const reading = apps.filter((app) => app.state === "reading" && !removed.includes(app.hrefId));
   const unused = showUnused ? unusedApps(reading, now) : [];
@@ -120,17 +126,22 @@ export function AppsGroups({
   const matches = (app: AppAccess, filter: string) => `${app.name} ${app.place}`.toLowerCase().includes(filter.trim().toLowerCase());
   const visibleUnused = sortedUnused.filter((app) => matches(app, query));
   const chosen = visibleUnused.filter((app) => selected.includes(app.hrefId)).sort((a,b) => (a.since || "").localeCompare(b.since || ""));
-  // The keep-or-delete answer belongs to the exact registrations it was asked about, also after a refresh.
-  const asked = JSON.stringify(chosen.map((app) => app.clientIds));
-  const ending = answer?.apps === asked ? answer.choice : null;
   const removeChosen = `Remove access for ${countWords(chosen.length, { one: "app", other: "apps" }, language)}`;
-  function closeConfirm() {
-    setConfirm(false);
-    setAnswer(null);
+  /** Another choice of apps closes the question, but not while access is ending: the person must see how that went. */
+  function closeQuestion() {
+    if (!removing.current) setAsked(null);
+  }
+  async function end(input: EndAccessInput) {
+    removing.current = true;
+    try {
+      return await (demo ? practiceEnding() : endAppAccessAction(input));
+    } finally {
+      removing.current = false;
+    }
   }
   function select(next: (previous: string[]) => string[]) {
     setSelected(next);
-    closeConfirm();
+    closeQuestion();
   }
   function filterApps(next: string) {
     const visibleIds = new Set(unused.filter((app) => matches(app, next)).map((app) => app.hrefId));
@@ -149,31 +160,6 @@ export function AppsGroups({
   const stopped = stoppedCandidates
     .filter(({ hrefId }) => stoppedIds.has(hrefId))
     .sort((a, b) => (b.stoppedAt || "").localeCompare(a.stoppedAt || ""));
-  async function remove() {
-    if (answer === null || ending === null) return;
-    setBusy(true);
-    setFailed([]);
-    try {
-      const result = await removeUnusedApps(chosen, ending, answer.shown, demo ? () => Promise.resolve({ ok: true, message: null }) : removeAppAction);
-      setFailed(result.failedNames);
-      const reason = "failureReason" in result ? result.failureReason ?? null : null;
-      setFailedReason(reason);
-      // A new permission arrived: the person answers again for what the refreshed list shows.
-      if (reason === "changed") setAnswer(null);
-      if (result.ok) {
-        closeConfirm();
-        setRemoved((previous) => [...previous, ...chosen.map((app) => app.hrefId)]);
-      }
-      if (!demo) {
-        router.refresh();
-      }
-    } catch {
-      setFailed(chosen.map((app) => app.name));
-      setFailedReason("unknown");
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
     <>
       {apps.length + (fullAccess?.rows.length ?? 0) > 10 ? (
@@ -214,41 +200,33 @@ export function AppsGroups({
                   {choosing ? <div className="rr-g-buttons">
                     <Button tone="outlined" onClick={() => select(() => visibleUnused.map(app=>app.hrefId))}>Tick all</Button>
                     <Button tone="outlined" onClick={() => {setChoosing(false);select(() => []);}}>Cancel</Button>
-                    <Button tone="danger" disabled={!chosen.length || busy || confirm} onClick={() => setConfirm(true)}>{removeChosen}</Button>
+                    <Button tone="danger" ref={removeButton} disabled={!chosen.length || asked !== null} onClick={() => setAsked({ apps: chosen, label: removeChosen, review: demo ? practiceReview(chosen) : reviewAppEndingAction })}>{removeChosen}</Button>
                   </div> : <Button tone="outlined" onClick={() => { setChoosing(true); select(() => []); }}>Remove access for several apps</Button>}
-                  {confirm ? (
-                    <div
-                      aria-label={`${removeChosen}?`}
-                      className="rr-g-stack"
-                      role="alertdialog"
-                    >
-                      <Text as="p">{removeChosen}?</Text>
-                      <ul>{chosen.map(app=><li key={app.hrefId}>{app.name}{app.place && app.place !== "no address given" ? ` · ${app.place}` : ""} · {joinList(appSourceNames(app), language)}</li>)}</ul>
-                      <EndingChoice
-                        app={approvalEachApp}
-                        id="remove-unused"
-                        retention={chosen.flatMap((app) => endingRetention(app.name, app.sourceAccess))}
-                        onChange={(choice) => setAnswer({ apps: asked, choice, shown: chosen.flatMap((app) => app.grantIds) })}
-                        value={ending}
-                      />
-                      <Button data-ending-submit="" tone="danger" disabled={busy || ending === null} onClick={remove}>
-                        {removeChosen}
-                      </Button>
-                      <Button tone="outlined" disabled={busy} onClick={closeConfirm}>
-                        Cancel
-                      </Button>
-                    </div>
+                  {asked ? (
+                    <ReviewAppRemoval
+                      app={asked.apps.length === 1 && asked.apps[0] ? asked.apps[0].name : approvalEachApp}
+                      apps={asked.apps.map((app) => ({ name: app.name, label: appLabel(app), clientIds: app.clientIds }))}
+                      clientIds={asked.apps.flatMap((app) => app.clientIds)}
+                      id="remove-unused"
+                      sentence={`${asked.label}?`}
+                      submitLabel={asked.label}
+                      review={asked.review}
+                      end={end}
+                      sourceName={(grant, clientId) => endingSourceName(asked.apps.find((app) => app.clientIds.includes(clientId)), grant)}
+                      date={(at, beside) => approvedOn(at, beside, {
+                        date: (value) => personDate(value, zone, dateLanguage, now),
+                        time: (value) => personTime(value, zone, dateLanguage),
+                      })}
+                      onCancel={closeQuestion}
+                      onComplete={() => {
+                        setRemoved((previous) => [...previous, ...asked.apps.map((app) => app.hrefId)]);
+                        setAsked(null);
+                        if (!demo) router.refresh();
+                      }}
+                      returnFocus={() => removeButton.current}
+                    />
                   ) : null}
-                  {failed.length ? (
-                    <div className="rr-g-stack" role="alert">
-                      <StateMark tone="attention">Access could not be removed for {joinList(failed, language)}.</StateMark>
-                      {failedReason === "changed" ? <p className="rr-g-second">{NEW_ACCESS_ARRIVED}</p> : null}
-                      <Button tone="outlined" disabled={busy} onClick={() => setConfirm(true)}>
-                        Try again
-                      </Button>
-                    </div>
-                  ) : null}
-                  {choosing ? visibleUnused.map(app=><Row control={<input aria-label={`Remove access for ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>{const {checked}=event.target;select(previous=>checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId));}} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={displayedUnused} presentation={displayById} clock={clock} demo={demo} language={language} now={now} query={query} />}
+                  {choosing ? visibleUnused.map(app=><Row control={<input aria-label={`Remove access for ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>{const {checked}=event.target;select(previous=>checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId));}} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={appLabel(app)} />) : <AppAccessList apps={displayedUnused} presentation={displayById} clock={clock} demo={demo} language={language} now={now} query={query} />}
                 </RowGroup>
               ) : null}
             </>

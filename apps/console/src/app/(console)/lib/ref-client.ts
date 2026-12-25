@@ -1900,7 +1900,10 @@ export interface AccessEndingGrant {
   stage: "offered" | "recorded" | "sent" | "receipt_reported";
   warning?: string;
   statements?: readonly string[];
-  options: Record<EndingDisposition, { statements: readonly string[] }>;
+  options: {
+    keep: { statements: readonly string[]; retention_limit?: { max_duration: string; on_expiry: string | null } | null };
+    delete: { statements: readonly string[] };
+  };
 }
 
 export type EndAccessInput = { dispositions: Record<string, EndingDisposition> } & (

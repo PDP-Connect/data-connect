@@ -5,6 +5,7 @@
 
 import { approvalEndingLines, approvalEndingTerms, approvalEndingWords } from "@pdpp/display";
 import type { EndingDisposition } from "../lib/ref-client.ts";
+import type { EndingTerms } from "./ending-disposition.ts";
 
 /** What the short line under each answer says about the access that stays, when some does. */
 export type EndingLines = NonNullable<Parameters<typeof approvalEndingLines>[0]>;
@@ -17,7 +18,7 @@ export function EndingChoice({
   app,
   id,
   onChange,
-  retention,
+  retention = [],
   value,
   name = "pdpp_disposition",
   legend,
@@ -27,11 +28,12 @@ export function EndingChoice({
   app: string;
   id: string;
   onChange: (value: EndingDisposition) => void;
-  retention: readonly string[];
+  /** What the app says about how long it keeps data. Not needed with `statements`, which hold it. */
+  retention?: readonly string[];
   value: EndingDisposition | null;
   name?: string;
   legend?: string;
-  statements?: Record<EndingDisposition, readonly string[]>;
+  statements?: EndingTerms;
   lines?: EndingLines;
 }) {
   const terms = statements ?? approvalEndingTerms(app, retention);

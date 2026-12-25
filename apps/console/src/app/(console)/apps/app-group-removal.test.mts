@@ -62,7 +62,7 @@ mock.module("./remove-full-access.ts", {
   } },
 });
 const { AppPage } = await import("./[grantId]/app-page.tsx");
-const { RemoveThisAccess } = await import("./remove-access-confirmation.tsx");
+const { RemovePackageAccess } = await import("./remove-access-confirmation.tsx");
 const { FullAccessControls } = await import("./full-access-controls.tsx");
 const { AppAccessList } = await import("./app-access-list.tsx");
 const { groupGrantAccessByApp } = await import("./app-access.ts");
@@ -159,19 +159,19 @@ test("reviewed removal focuses the inline sentence and Escape restores its butto
 });
 
 test("single-access confirmation focuses the sentence and Cancel restores its button", async () => {
-  render(React.createElement(RemoveThisAccess, {
+  render(React.createElement(RemovePackageAccess, {
     action: () => { assert.fail("Cancel must not submit"); },
-    app: "Reader", retention: [], grantId: "fixture-grant", returnTo: "/apps",
+    app: "Reader", retention: [], packageId: "fixture-package",
     sentence: "Remove this permission?",
   }));
-  const opener = screen.getByRole("button", { name: "Remove this access" });
+  const opener = screen.getByRole("button", { name: "Remove access" });
   opener.focus();
   fireEvent.click(opener);
   const question = screen.getByRole("alertdialog", { name: "Remove this permission?" });
   assert.equal(question.hasAttribute("aria-modal"), false);
   assertFocused(within(question).getByText("Remove this permission?"));
   fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
-  await waitFor(() => assertFocused(screen.getByRole("button", { name: "Remove this access" })));
+  await waitFor(() => assertFocused(screen.getByRole("button", { name: "Remove access" })));
   assert.equal(screen.queryByRole("alertdialog"), null);
 });
 
@@ -698,7 +698,7 @@ const serverGrant = (id: string, source: string, over: Record<string, unknown> =
   return {
     grant_id: id, source_id: source, issued_at: "2026-11-01T00:00:00Z", access_mode: "continuous", read_state: "active", ended_at: null,
     effect: "end", disposition_required: true, stage: "offered",
-    options: { keep: { statements: terms.keep }, delete: { statements: terms.delete } }, ...rest,
+    options: { keep: { statements: terms.keep, retention_limit: limit }, delete: { statements: terms.delete } }, ...rest,
   };
 };
 const endedGrant = (id: string, source: string, over: Record<string, unknown> = {}) =>
@@ -760,6 +760,69 @@ test("condition 3: keeping says what the app may still do, and its terms say the
   }
 });
 
+const THIRTY_DAYS = { max_duration: "P30D", on_expiry: "delete" as const };
+const termLines = (question: HTMLElement) => [...openTerms(question)[0]!.querySelectorAll("p")].map((line) => line.textContent ?? "");
+/** The sentences about time: how long it keeps data, and what it may do when the server never answers again. */
+const timeLines = (question: HTMLElement, choice: "keep" | "delete") => {
+  pick(question, choice);
+  return termLines(question).filter((line) => /limit for keeping|promises to delete|never answers again/.test(line));
+};
+const keepLine = (limit: typeof THIRTY_DAYS | null) => approvalRetention("Claude", limit);
+const outageLine = (limit: typeof THIRTY_DAYS | null) =>
+  approvalEndingTerms("Claude", [], limit).delete.find((line) => /never answers again/.test(line))!;
+
+test("condition 3: approvals with different time limits say which limit is whose; equal limits are said once", async () => {
+  serverReview = () => [serverGrant("a", "gmail", { limit: THIRTY_DAYS }), serverGrant("b", "notes")];
+  const different = await askToRemove(oneApp);
+  assert.deepEqual(timeLines(different, "keep"), [`Gmail: ${keepLine(THIRTY_DAYS)}`, `Notes: ${keepLine(null)}`]);
+  assert.equal(termLines(different).filter((line) => /only for the approved purpose/.test(line)).length, 1, "what is the same for both is said once");
+  assert.deepEqual(timeLines(different, "delete"), [`Gmail: ${outageLine(THIRTY_DAYS)}`, `Notes: ${outageLine(null)}`]);
+  cleanup();
+
+  serverReview = () => [serverGrant("a", "gmail", { limit: THIRTY_DAYS }), serverGrant("b", "notes", { limit: THIRTY_DAYS })];
+  const equal = await askToRemove(oneApp);
+  assert.deepEqual(timeLines(equal, "keep"), [keepLine(THIRTY_DAYS)]);
+  assert.deepEqual(timeLines(equal, "delete"), [outageLine(THIRTY_DAYS)]);
+  cleanup();
+
+  // The source alone does not tell these two apart, so the day does.
+  serverReview = () => [serverGrant("a", "gmail", { limit: THIRTY_DAYS }), serverGrant("b", "gmail", { issued_at: "2026-11-03T00:00:00Z" })];
+  const sameSource = timeLines(await askToRemove(oneApp), "keep").map((line) => line.replaceAll("\u00a0", " "));
+  assert.match(sameSource[0]!, /^Gmail · Allowed Nov 1, 2026: Claude promises to delete/);
+  assert.match(sameSource[1]!, /^Gmail · Allowed Nov 3, 2026: Claude states no limit/);
+});
+
+test("condition 3: the question about one source or one approval keeps every limit, also when two sign-ins read the same source", async () => {
+  const signIn = (id: string, day: string, limit: typeof THIRTY_DAYS | null) => {
+    const row = grant(`${id}-grant`);
+    const issued_at = `2026-11-${day}T00:00:00Z`;
+    return { ...registration(id, "claude.ai"), sources: [{
+      ...row, first_issued_at: issued_at,
+      active_approvals: [{ id: `${id}-approval`, issued_at, ...(limit && { retention_limits: [limit] }) }],
+    }] };
+  };
+  const app = groupGrantAccessByApp([signIn("cli_a", "01", THIRTY_DAYS), signIn("cli_b", "03", null)]).find((one) => one.clientIds.length === 2);
+  assert.ok(app);
+  assert.equal(app.sourceAccess.length, 1);
+  render(React.createElement(AppPage, { app }));
+  fireEvent.click(screen.getByRole("button", { name: "More actions for Gmail" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: /^Remove access to Gmail/ }));
+  const both = timeLines(await screen.findByRole("alertdialog"), "keep");
+  assert.equal(both.length, 2);
+  assert.match(both[0]!, /^Gmail · Allowed .+: Claude promises to delete its copy after 30 days/);
+  assert.match(both[1]!, /^Gmail · Allowed .+: Claude states no limit/);
+  cleanup();
+
+  render(React.createElement(AppPage, { app }));
+  for (const [index, limit] of [THIRTY_DAYS, null].entries()) {
+    fireEvent.click(screen.getAllByRole("button", { name: /^More actions for Allowed/ })[index]!);
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Remove access: Allowed/ }));
+    const question = await screen.findByRole("alertdialog");
+    assert.deepEqual(timeLines(question, "keep"), [keepLine(limit)], "only the limit of the approval that ends");
+    fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
+  }
+});
+
 test("condition 4: deleting says the 30 days and what DataConnect can’t check, and its terms say the rest", async () => {
   serverReview = () => [serverGrant("a", "gmail")];
   const question = await askToRemove(oneApp);
@@ -769,7 +832,7 @@ test("condition 4: deleting says the 30 days and what DataConnect can’t check,
   for (const part of [
     /covers all data Claude received/, /Some copies may remain/, /must stop using the data as soon as it can/,
     /only when it gets an answer from this server/, /tries at least once a day, but a try is not a received request/,
-    /no maximum delay/, /If this server never answers again/, /duties Claude agreed to\. They are not proof of deletion/,
+    /no maximum delay/, /If this server never answers again/, /Apps that follow the PDPP rules must do this\. It is not proof that the data is gone\./,
   ]) assert.match(terms, part);
 });
 
@@ -793,11 +856,11 @@ test("condition 6: after removal the page says what is true now: the request's l
   const stage = (evidence: object) => grantDeletionLine({ lifecycle: { erasure: { ...erasure, ...evidence } } } as never, () => "Dec 5")!;
   const page = (disposition: "keep" | "delete", line?: string) => render(React.createElement(AppPage, {
     app: stoppedApp, endings: [{ at: stoppedApp.stoppedAt, cause: "owner", deletionAsked: disposition === "delete", disposition }],
-    connectionRows: [{ clientId: "cli_one", earlier: false, activeGrantIds: null, shownGrantIds: [], sources: [], href: "/apps/x", technicalHref: "/apps/x/technical", words: "", ...(line ? { deletionLines: [line] } : {}) }],
+    connectionRows: [{ clientId: "cli_one", earlier: false, activeGrantIds: null, shownGrantIds: [], sources: [], limits: [], href: "/apps/x", technicalHref: "/apps/x/technical", words: "", ...(line ? { deletionLines: [line] } : {}) }],
   }));
   for (const [evidence, words, dated] of [
     [{}, "Deletion requested. The app has not asked for it yet.", false],
-    [{ sent_at: "2026-11-06T00:00:00Z" }, "The app has been told to delete. It has not confirmed.", false],
+    [{ sent_at: "2026-11-06T00:00:00Z" }, "Your delete request was sent. The app has not confirmed that it got it.", false],
     [{ sent_at: "2026-11-06T00:00:00Z", receipt_reported_at: "2026-11-06T00:00:00Z", deletion_due_by: "2026-12-06T00:00:00Z" }, "The app confirmed the request. It must delete by Dec 5.", true],
   ] as const) {
     page("delete", stage(evidence));
@@ -833,4 +896,33 @@ test("condition 7: access the server ended says why, and keeps the question open
   await within(question).findByText(QUESTION_RE);
   assert.equal(question.querySelectorAll("input:checked").length, 0);
   assert.equal(submitOf(question).disabled, true);
+});
+
+test("condition 7: a server ending without an answer keeps its reason after the person ends later access themselves", () => {
+  const server = { at: "2026-11-02T00:00:00Z", cause: "server" as const, serverReason: "client_security_changed" as const, deletionAsked: false };
+  const own = { at: "2026-11-05T00:00:00Z", cause: "owner" as const, deletionAsked: false };
+  const reasons = () => (document.body.textContent ?? "").match(/This server ended this access .+? because Claude changed its security details/g)?.length ?? 0;
+  render(React.createElement(AppPage, { app: stoppedApp, endings: [server, own] }));
+  assert.match(document.body.textContent ?? "", /You ended this access/);
+  assert.equal(reasons(), 1);
+  assert.ok(within(screen.getByRole("heading", { name: "Data it already has" }).closest("section")!).getByText(/^This server ended this access/));
+  cleanup();
+
+  render(React.createElement(AppPage, { app: stoppedApp, endings: [{ ...server, disposition: "keep" }, own] }));
+  assert.equal(reasons(), 0, "an answered ending asks nothing any more");
+  cleanup();
+
+  render(React.createElement(AppPage, { app: stoppedApp, endings: [{ ...server, at: stoppedApp.stoppedAt }] }));
+  assert.equal(reasons(), 1, "the latest ending's reason is said once");
+  cleanup();
+
+  // With full access the page's first sentence is about that, so the reason must stand beside the question.
+  render(React.createElement(AppPage, { app: stoppedApp, fullAccess: React.createElement("p", {}, "Full access"), endings: [{ ...server, at: stoppedApp.stoppedAt }] }));
+  assert.equal(reasons(), 1);
+  cleanup();
+
+  // Approved again: the same reason stands beside the question about the earlier data.
+  render(React.createElement(AppPage, { app: oneApp, endings: [server, own] }));
+  assert.ok(within(screen.getByRole("heading", { name: "Data from earlier access" }).closest("section")!).getByText(/^This server ended this access/));
+  assert.equal(reasons(), 1);
 });
