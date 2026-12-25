@@ -68,6 +68,7 @@ import {
   isRunTokenRefused,
   shouldRetryRunFailure,
 } from "../scheduler-retry-classifier.ts";
+import { savedCollectionState } from "../saved-collection-state.ts";
 
 // ─── Dep types ───────────────────────────────────────────────────────────────
 
@@ -1812,7 +1813,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     wrappedInteraction: InteractionHandler;
   }> {
     const { connectorId, connectorInstanceId = connectorId, manifest } = schedule;
-    const state = narrowState(await getState(connectorId, connectorInstanceId));
+    const state = savedCollectionState(await getState(connectorId, connectorInstanceId));
     const collectionMode: "full_refresh" | "incremental" = state ? "incremental" : "full_refresh";
     const connectorDisplayName = displayNameForScheduledConnector(manifest, connectorId);
 

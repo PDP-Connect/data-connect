@@ -14,7 +14,7 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -37,7 +37,7 @@ const CHANGED_BEFORE_LAUNCH = /changed before launch/;
 const LAUNCH_AUTHORITY_REQUIRED = /withLaunchAuthority is required/;
 const SCHEDULED_POLICY = projectRunAutomationPolicy({ refreshPolicy: null, triggerKind: "scheduled" });
 
-/** A connector version: on START it writes its own name to `marker`, then finishes. */
+/** A connector version: on START it writes the mode it was started in to `marker`, then finishes. */
 function writeVersion(tmpDir: string, name: string): { marker: string; path: string } {
   const marker = join(tmpDir, `${name}.started`);
   const path = join(tmpDir, `${name}.mjs`);
@@ -48,8 +48,9 @@ import { writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on("line", (line) => {
-  if (JSON.parse(line).type !== "START") return;
-  writeFileSync(${JSON.stringify(marker)}, "started");
+  const message = JSON.parse(line);
+  if (message.type !== "START") return;
+  writeFileSync(${JSON.stringify(marker)}, message.collection_mode);
   process.stdout.write(JSON.stringify({ records_emitted: 0, status: "succeeded", type: "DONE" }) + "\\n");
   process.exit(0);
 });
@@ -89,9 +90,9 @@ interface Harness {
  */
 function makeHarness(
   installedPath: string,
-  options: { withAdmission?: boolean; duringRuntimeAdmission?: () => Promise<void> } = {}
+  options: { savedState?: unknown; withAdmission?: boolean; duringRuntimeAdmission?: () => Promise<void> } = {}
 ): Harness {
-  const { withAdmission = true, duringRuntimeAdmission } = options;
+  const { savedState = null, withAdmission = true, duringRuntimeAdmission } = options;
   const installed = { path: installedPath };
   const controller = createController({
     connectorPathResolver: () => installed.path,
@@ -123,7 +124,7 @@ function makeHarness(
         ownerSubjectId: ownerSubjectId ?? "owner_local",
       };
     },
-    getState: async () => null,
+    getState: async () => savedState as Awaited<ReturnType<RunExecutorDeps["getState"]>>,
     isManagedConnector: () => false,
     markNeedsHuman: () => undefined,
     maxRunWallClockMs: 0,
@@ -214,3 +215,23 @@ test(
     assert.equal(existsSync(v1.marker), false, "no child started without a launch authority");
   })
 );
+
+for (const { mode, name, savedState } of [
+  { mode: "full_refresh", name: "with nothing saved", savedState: null },
+  // The store answers {}, not null, for a source that has never saved a position.
+  { mode: "full_refresh", name: "with an empty saved position", savedState: {} },
+  { mode: "incremental", name: "with a saved position", savedState: { items: { cursor: "1" } } },
+]) {
+  test(
+    `a scheduled run ${name} starts as ${mode}`,
+    withTmpDir(async (tmpDir) => {
+      const version = writeVersion(tmpDir, "v1");
+      const harness = makeHarness(version.path, { savedState });
+
+      const record = await harness.launchRun(schedule(version.path), false, SCHEDULED_POLICY);
+
+      assert.equal(record.status, "succeeded");
+      assert.equal(readFileSync(version.marker, "utf8"), mode);
+    })
+  );
+}
