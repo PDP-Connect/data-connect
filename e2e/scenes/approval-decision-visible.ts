@@ -253,9 +253,9 @@ async function measure({ allow: allowLabel, deny: denyLabel, duration: durationL
   }
   if (step === "focus" && document.activeElement !== allow) problems.push("Allow did not take keyboard focus")
   if (!isPinned && summary) {
-    // The foot's order puts the person's tick, and the reason while Allow is off, between the summary and Allow. They
+    // The foot's order puts the person's tick, what the app can keep, and the reason while Allow is off, between the summary and Allow. They
     // are the bar's own parts, not air: only the space around them counts against "beside the button".
-    const ownParts = [...bar.querySelectorAll('[data-approval-foot="confirmation"], [data-approval-foot="reason"]')]
+    const ownParts = [...bar.querySelectorAll('[data-approval-foot="confirmation"], [data-approval-foot="keeps"], [data-approval-foot="reason"]')]
       .filter(visible)
       .reduce((total, part) => total + part.getBoundingClientRect().height, 0)
     const gap = allow.getBoundingClientRect().top - summary.getBoundingClientRect().bottom - ownParts

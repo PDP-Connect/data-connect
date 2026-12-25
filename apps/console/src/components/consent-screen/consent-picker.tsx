@@ -1027,7 +1027,7 @@ export function ConsentPicker({
               </div>
             ) : null}
             {offersSources && !nothingChosen ? (
-              <p className={styles.keeps}>{approvalFootWords.keeps} <a href="#approval-after">{approvalFootWords.keepsMore}</a></p>
+              <p className={styles.keeps} data-approval-foot="keeps">{approvalFootWords.keeps} <a href="#approval-after">{approvalFootWords.keepsMore}</a></p>
             ) : null}
             {reason ? <p className={styles.reason} data-approval-foot="reason" data-approval-reason>{reason}</p> : null}
           </div>

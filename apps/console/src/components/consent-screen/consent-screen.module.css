@@ -742,6 +742,8 @@
 .until b { font-weight: 600; }
 .reason { font-size: var(--approval-meta-size); color: var(--muted-foreground); }
 .picker .keeps a { min-height: 0; }
+/* On a touch screen a link can be pressed a little outside its words (globals.css). This one grows downwards only, behind the buttons, so a press on the date above stays the date's. */
+.picker .keeps a::after { top: 0; transform: translateX(-50%); }
 .keeps { display: none; font-size: var(--approval-meta-size); line-height: var(--approval-meta-leading); color: var(--muted-foreground); }
 .length { position: relative; display: inline-flex; min-height: var(--scale-44); align-items: center; }
 .lengthDrawn { display: inline-flex; align-items: center; gap: var(--scale-8); box-sizing: border-box; min-height: var(--scale-44); padding: 0 var(--scale-10) 0 var(--scale-12); border: var(--scale-1) solid var(--control-border); border-radius: var(--radius-control); font-weight: 500; white-space: nowrap; }
@@ -782,7 +784,7 @@
 .picker .dateInput:global(.pdpp-input) { font-size: var(--approval-row-size); }
 /* The date a person reads is drawn over the field, in the page's own way of writing a date. */
 .picker.picker :has(> .dateInput) > [aria-hidden="true"] { font-size: var(--approval-row-size); white-space: nowrap; }
-.picker .until .dateInput:global(.pdpp-input) { min-width: 164px; }
+.until > :has(> .dateInput) { flex: 0 1 164px; min-width: 0; }
 .keeps a { color: var(--primary); }
 
 /* Who is asking and what happens afterwards stay in view beside the list. */
@@ -823,4 +825,9 @@
   .picker .actions[data-approval-actions] { margin-top: var(--scale-8); }
   .picker.picker .actions[data-approval-actions] > *,
   .picker.picker .actions[data-approval-actions] > form > button { flex: 1 1 0; width: 100%; }
+}
+
+/* In a window this short the foot is not pinned, and what the app can keep stands right above it. */
+@media (max-height: 300px) {
+  .keeps { display: none; }
 }
