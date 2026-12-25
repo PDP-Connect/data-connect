@@ -33,7 +33,8 @@ import {
   renderResultState,
   renderSurface,
 } from "./hosted-ui.ts";
-import { instanceProofMessage, type InstanceIdentity } from "./instance-identity.ts";
+import { instanceProofMessage, thisComputerProofMessage, type InstanceIdentity, type ObservedConsole } from "./instance-identity.ts";
+import { questionFromThisComputer } from "./this-computer-question.ts";
 import {
   createDesktopPairingStore,
   DESKTOP_PAIRING_SESSION_TTL_SECONDS,
@@ -274,6 +275,10 @@ export interface OwnerAuthPlaceholderOptions {
    * builds this.
    */
   instanceIdentity: () => InstanceIdentity;
+  /** This server's own console as it answers now, or null (`reachability/desktop-host.ts`). */
+  observeConsole?: (() => Promise<ObservedConsole | null>) | undefined;
+  /** Whether this server offers the file for Claude's desktop app now (the early feature of that name). */
+  offersClaudeDesktop?: (() => Promise<boolean>) | undefined;
   sameSite?: OwnerSessionSameSite;
   sessionTtlSeconds?: number;
   subjectId?: string | null;
@@ -791,6 +796,8 @@ interface OwnerAuthRouteContext {
   readonly credentialSourceFor: (person: PersonRecord) => OwnerCredentialSource;
   readonly desktopPairings: DesktopPairingStore;
   readonly instanceIdentity: () => InstanceIdentity;
+  readonly observeConsole: () => Promise<ObservedConsole | null>;
+  readonly offersClaudeDesktop: () => Promise<boolean>;
   readonly changeAppPassword: (
     password: string,
     subjectId: string,
@@ -1453,6 +1460,37 @@ function handleDesktopPairingIdentity(
     });
 }
 
+/**
+ * Public: tells a program on this computer that it reached this DataConnect, before that program sends a key. It answers
+ * only a program that left its question in this account's folder (`this-computer-question.ts`), and signs that question
+ * with what the server sees of its own console; nothing else in the request counts. After a move to another computer
+ * with the same identity, a program at the old address could otherwise pass the question on to the new one and show its
+ * answer as its own. The console asks here too, before it hands out the file with that program: `offered` says whether
+ * it may.
+ */
+async function handleThisComputerProof(req: AuthRequest, res: AuthResponse, context: OwnerAuthRouteContext): Promise<void> {
+  const question = await questionFromThisComputer((req.body as Record<string, unknown> | undefined)?.ask);
+  const console = question === null ? null : await context.observeConsole();
+  if (question === null || !console) {
+    res.status(404).json({
+      error: { code: "console_not_observed", message: "This server cannot prove which port of this computer it uses." },
+    });
+    return;
+  }
+  const identity = context.instanceIdentity();
+  res
+    .status(200)
+    .setHeader("Cache-Control", "no-store")
+    .setHeader("Content-Type", "application/json")
+    .json({
+      console: console.id,
+      offered: await context.offersClaudeDesktop().catch(() => false),
+      port: console.port,
+      public_key: identity.publicKey,
+      signature: identity.sign(thisComputerProofMessage(console, question)),
+    });
+}
+
 async function handleDesktopPairingRedeem(
   req: AuthRequest,
   res: AuthResponse,
@@ -1622,6 +1660,8 @@ export function createOwnerAuthPlaceholder({
   hasOtherPersonPassword = false,
   hasActiveHouseholdProvider = false,
   instanceIdentity,
+  observeConsole = async () => null,
+  offersClaudeDesktop = async () => false,
   sessionStore,
   passwordVerifierStore,
   peopleStore,
@@ -1961,6 +2001,8 @@ export function createOwnerAuthPlaceholder({
       changeAppPassword,
       desktopPairings,
       instanceIdentity,
+      observeConsole,
+      offersClaudeDesktop,
       enabled,
       ensureCsrfToken,
       loginRateLimiter,
@@ -2397,6 +2439,9 @@ export function createOwnerAuthPlaceholder({
       });
     }
 
+    app.post("/owner/this-computer", async (req, res) => {
+      await handleThisComputerProof(req, res, context);
+    });
     if (resolvePublicOrigin) {
       app.post("/owner/desktop-pairings/identity", (req, res) => {
         handleDesktopPairingIdentity(req, res, context, resolvePublicOrigin);

@@ -17,7 +17,7 @@ const sections = [
       "DataConnect keeps a list of the data sources you connected and the apps you approved, and a history of sign-ins and of what apps read.",
       "The desktop server uses your computer’s protected storage for the key that unlocks your records when it can. Otherwise it saves the key in its app folder. Saved browser sign-ins and logs are stored separately.",
       "DataConnect encrypts some saved sign-in details. Your server can unlock them when it needs them.",
-      "Disconnecting a data source stops future syncs and keeps the records already saved. Deleting the data source removes its records and schedule and keeps its activity and sync history. Wait for an active sync to finish before deleting.",
+      "Removing a data source stops future syncs. You choose whether to keep or delete its records. Deleting the data source removes its records and schedule and keeps its activity and sync history. Wait for an active sync to finish before deleting.",
       "After deleting the records, DataConnect tries to clear the saved browser sign-in. If the app stops first, that sign-in can remain.",
       "The recovery code restores keys. It does not contain a backup of your records.",
     ],

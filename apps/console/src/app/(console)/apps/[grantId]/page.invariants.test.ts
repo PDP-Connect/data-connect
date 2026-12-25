@@ -42,7 +42,7 @@ test("the per-row menu item on an app's page says what its dialog says", () => {
 test("the app page lists the rows deriveAppReadingView returns, not its own filter", () => {
   const source = read("./app-page.tsx");
   assert.match(source, /deriveAppReadingView\(app, removal\.removed\)/);
-  assert.match(source, /visibleRows\.map\(/);
+  assert.match(source, /visibleRows\.filter\(/);
 });
 
 test("removal is an action row in its own final group", () => {

@@ -7,7 +7,7 @@ let status: RunStatusEnvelope | null = null;
 let interruptedRunId: string | undefined;
 const row: SyncEntry = {id:"old-sync",history_id:"1",connection_id:"mail-account",connector_id:"gmail",at:"2026-11-24T23:30:00.000Z",started_at:"2026-11-24T23:28:00.000Z",completed_at:"2026-11-24T23:30:00.000Z",outcome:"finished",records:14,trigger:null,cause:null};
 let persisted = row;
-mock.module("../../lib/ref-client.ts",{exports:{getRunStatus:async()=>status,getRunTimeline:async()=>null,listSyncHistory:async()=>({mode:"syncs",data:[persisted],has_more:false,next_cursor:null}),getConnectionSetupStatus:async()=>null}});
+mock.module("../../lib/ref-client.ts",{exports:{getRunStatus:async()=>status,getRunTimeline:async(_id:string,options?:{newest?:boolean})=>{assert.equal(options?.newest,true,"an open question is at the end of a long timeline");return null;},listSyncHistory:async()=>({mode:"syncs",data:[persisted],has_more:false,next_cursor:null}),getConnectionSetupStatus:async()=>null}});
 mock.module("server-only",{namedExports:{}});
 import * as navigation from "next/navigation";
 mock.module("next/navigation",{namedExports:{...navigation,useRouter:()=>({refresh(){},replace(){}})}});

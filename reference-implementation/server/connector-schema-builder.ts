@@ -77,10 +77,6 @@ function normalizePrimaryKey(primaryKey: unknown): string[] {
   return [];
 }
 
-function buildFreshness(lastUpdated: string | null = null) {
-  return deriveReferenceFreshness({ recordLastUpdatedAt: lastUpdated });
-}
-
 /**
  * Run evidence for the connections a surface actually reads. `connectionIds` is
  * the set the surface resolved for its records (per stream, after any
@@ -131,11 +127,10 @@ export async function getConnectorFreshnessEvidence({
 }
 
 /**
- * Per-stream run evidence for a surface: each stream is judged by the
- * connections resolved for that stream, exactly as its records are. With no
- * grant (owner-wide) every stream shares one evidence object.
+ * The run evidence behind the status of each stream in schema and connector discovery, or null when an app asks. An
+ * app gets no status: it would tell when a run failed (Core "Freshness metadata"), and /v1/streams gives it the array.
  */
-export async function getStreamFreshnessEvidenceByStream({
+async function getDiscoveryFreshnessEvidence({
   storageBinding,
   manifest,
   grant,
@@ -146,40 +141,17 @@ export async function getStreamFreshnessEvidenceByStream({
   manifest: Record<string, unknown>;
   grant: Record<string, unknown> | null;
   person: PersonScope;
-  /** The request's connection selector, applied before freshness is computed. */
+  /** The request's connection selector. */
   connectionId?: string | null;
-}): Promise<(streamName: string) => ConnectorFreshnessEvidence | null> {
-  const requestParams = connectionId ? { connection_id: connectionId } : {};
-  if (!grant) {
-    const shared = await getConnectorFreshnessEvidence({
-      connectionIds: connectionId ? [connectionId] : null,
-      manifest,
-      ownerSubjectId: person.personId,
-      storageBinding,
-    });
-    return () => shared;
-  }
-  const grantStreams = declaredGrantedStreams(
-    manifest as DeclaredManifest,
-    grant as { streams?: Record<string, unknown>[] },
-    null
-  );
-  const byStream = new Map<string, ConnectorFreshnessEvidence>();
-  await Promise.all(
-    grantStreams.map(async (streamGrant) => {
-      const name = streamGrant.name as string;
-      const bindings = await resolveStreamBindings({
-        grant,
-        person,
-        requestParams,
+}): Promise<ConnectorFreshnessEvidence | null> {
+  return grant
+    ? null
+    : await getConnectorFreshnessEvidence({
+        connectionIds: connectionId ? [connectionId] : null,
+        manifest,
+        ownerSubjectId: person.personId,
         storageBinding,
-        streamName: name,
       });
-      const connectionIds = bindings.map((binding) => binding.connectorInstanceId);
-      byStream.set(name, await getConnectorFreshnessEvidence({ connectionIds, manifest, ownerSubjectId: person.personId, storageBinding }));
-    })
-  );
-  return (streamName) => byStream.get(streamName) ?? null;
 }
 
 /** The stored ids of the connections an owner reads one stream from (the owner's scope, no request selector). */
@@ -302,7 +274,7 @@ export function buildStreamMetadataEntry({
   manifestStream,
   streamGrant = null,
   grantStreams = [] as Record<string, unknown>[],
-  freshness = null as ReturnType<typeof buildFreshness> | null,
+  freshness = null as ReferenceFreshness | null,
   grantedConnections = null as unknown[] | null,
   manifestStreamNames = null as Set<string> | null,
   moneyFields,
@@ -310,7 +282,8 @@ export function buildStreamMetadataEntry({
   manifestStream: Record<string, unknown>;
   streamGrant?: Record<string, unknown> | null;
   grantStreams?: Record<string, unknown>[];
-  freshness?: ReturnType<typeof buildFreshness> | null;
+  /** Null leaves the member out. */
+  freshness?: ReferenceFreshness | null;
   grantedConnections?: unknown[] | null;
   manifestStreamNames?: Set<string> | null;
   moneyFields?: MoneyFields | undefined;
@@ -334,7 +307,7 @@ export function buildStreamMetadataEntry({
       asCapabilityStream(capabilityStream),
       streamGrant as CapabilityStreamGrant
     ),
-    freshness: freshness ?? buildFreshness(null),
+    ...(freshness ? { freshness } : {}),
     name: projectedManifestStream.name,
     object: "stream_metadata",
     primary_key: normalizePrimaryKey(projectedManifestStream.primary_key),
@@ -402,17 +375,20 @@ function buildStreamDiscoverySummary({
   stream,
   summary = null as Record<string, unknown> | null,
   freshnessEvidence = null as Parameters<typeof buildConnectorAwareFreshness>[0],
+  forClient,
 }: {
   connectorId?: string | null;
   stream: Record<string, unknown>;
   summary?: Record<string, unknown> | null;
   freshnessEvidence?: Parameters<typeof buildConnectorAwareFreshness>[0];
+  forClient: boolean;
 }) {
   const lastUpdated = (summary?.last_updated as string | null | undefined) || null;
   return {
     capabilities: buildStreamDiscoveryCapabilities({ connectorId, stream: asCapabilityStream(stream) }),
-    freshness: buildConnectorAwareFreshness(freshnessEvidence, lastUpdated),
-    last_updated: lastUpdated,
+    ...(forClient
+      ? {}
+      : { freshness: buildConnectorAwareFreshness(freshnessEvidence, lastUpdated), last_updated: lastUpdated }),
     name: stream.name,
     object: "stream",
     record_count: summary?.record_count || 0,
@@ -559,7 +535,7 @@ export async function buildConnectorSchemaItem({
   // distinguish "target stream not granted" from "target stream unknown".
   const manifestStreamNames = new Set(manifestStreamsArr.map((stream) => stream.name as string));
   const grantedMoney = await readGrantedMoneyFields(grant);
-  const freshnessFor = await getStreamFreshnessEvidenceByStream({
+  const evidence = await getDiscoveryFreshnessEvidence({
     connectionId,
     grant,
     manifest,
@@ -599,7 +575,7 @@ export async function buildConnectorSchemaItem({
   const streams = readable.map(({ grantedConnections, instanceIds, manifestStream, streamGrant, streamName }) => {
     const lastUpdated = (summaryByName.get(streamName)?.last_updated as string | null | undefined) || null;
     return buildStreamMetadataEntry({
-      freshness: buildConnectorAwareFreshness(freshnessFor(streamName), lastUpdated),
+      freshness: evidence && buildConnectorAwareFreshness(evidence, lastUpdated),
       grantedConnections,
       grantStreams,
       manifestStream: withSearchableSemanticFields(manifestStream, scopeKeys, instanceIds),
@@ -652,7 +628,7 @@ export async function buildConnectorDiscoveryItem({
         .map((streamGrant) => manifestStreamsArr.find((stream) => stream.name === streamGrant.name))
         .filter(Boolean) as Record<string, unknown>[])
     : manifestStreamsArr;
-  const freshnessFor = await getStreamFreshnessEvidenceByStream({
+  const evidence = await getDiscoveryFreshnessEvidence({
     grant,
     manifest,
     person,
@@ -666,7 +642,8 @@ export async function buildConnectorDiscoveryItem({
     streams: visibleStreams.map((stream) =>
       buildStreamDiscoverySummary({
         connectorId,
-        freshnessEvidence: freshnessFor(stream.name as string),
+        forClient: grant !== null,
+        freshnessEvidence: evidence,
         stream,
         summary: summaryByName.get(stream.name as string) || null,
       })

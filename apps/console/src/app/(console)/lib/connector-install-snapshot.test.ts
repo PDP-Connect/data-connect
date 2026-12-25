@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import test, { mock } from "node:test";
+import { createDedupeFetch } from "next/dist/server/lib/dedupe-fetch";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import * as React from "react";
 import { createElement } from "react";
@@ -83,6 +85,24 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
 }) as typeof fetch;
 const client = import("./connector-install-client.ts");
 
+/** Fetch as one page render gets it: Next answers a repeated GET with the first response. React keeps that list per render. */
+async function inOnePage(run: () => Promise<void>): Promise<void> {
+  const react = createRequire(import.meta.url)("react") as { cache: unknown };
+  const { cache } = react;
+  const original = globalThis.fetch;
+  react.cache = <T>(create: (key: string) => T) => {
+    const kept = new Map<string, T>();
+    return (key: string) => kept.get(key) ?? kept.set(key, create(key)).get(key);
+  };
+  try {
+    globalThis.fetch = createDedupeFetch(original) as typeof fetch;
+    await run();
+  } finally {
+    globalThis.fetch = original;
+    react.cache = cache;
+  }
+}
+
 const CATALOG_ROWS = connectorInstallCatalogFixture.data;
 const STATUS_ROWS = connectorInstallStatusFixture.data;
 
@@ -114,6 +134,85 @@ test("Add data can read the catalog before deferred status succeeds or fails", a
     } finally {
       held.resolve(statusResponse);
       await Promise.allSettled([reads.catalog, reads.status]);
+      statusFetch = undefined;
+    }
+  }
+});
+
+test("install status is refreshed only if it answered before the catalog", { timeout: 5000 }, async () => {
+  const { getConnectorInstallSnapshot, startConnectorInstallCatalogAndStatus } = await client;
+  for (const progressive of [true, false]) {
+    for (const statusFirst of [true, false]) {
+      const catalogAnswer = Promise.withResolvers<Response>();
+      const statusAnswer = Promise.withResolvers<Response>();
+      const statusStarted = Promise.withResolvers<void>();
+      let calls = 0;
+      catalogFetch = () => catalogAnswer.promise;
+      statusFetch = () => {
+        calls += 1;
+        statusStarted.resolve();
+        return calls === 1 ? statusAnswer.promise : Promise.resolve(Response.json(connectorInstallStatusFixture));
+      };
+      await inOnePage(async () => {
+      const reads = progressive ? startConnectorInstallCatalogAndStatus() : null;
+      const snapshot = reads ? null : getConnectorInstallSnapshot();
+      try {
+        await statusStarted.promise;
+        if (statusFirst) {
+          statusAnswer.resolve(Response.json({ ...connectorInstallStatusFixture, data: [] }));
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          catalogAnswer.resolve(Response.json(connectorInstallCatalogFixture));
+        } else {
+          catalogAnswer.resolve(Response.json(connectorInstallCatalogFixture));
+          if (reads) await reads.catalog;
+          else await new Promise<void>((resolve) => setImmediate(resolve));
+          statusAnswer.resolve(Response.json(connectorInstallStatusFixture));
+        }
+        const status = reads ? await reads.status : (await snapshot)?.status;
+        assert.deepEqual(status?.map((row) => row.connector_id), STATUS_ROWS.map((row) => row.connector_id));
+        assert.equal(calls, statusFirst ? 2 : 1);
+      } finally {
+        catalogAnswer.resolve(Response.json(connectorInstallCatalogFixture));
+        statusAnswer.resolve(Response.json(connectorInstallStatusFixture));
+        await Promise.allSettled(reads ? [reads.catalog, reads.status] : [snapshot]);
+        catalogFetch = undefined;
+        statusFetch = undefined;
+      }
+      });
+    }
+  }
+});
+
+test("a failed second status read keeps the first answer", { timeout: 5000 }, async () => {
+  const { getConnectorInstallSnapshot, startConnectorInstallCatalogAndStatus } = await client;
+  for (const progressive of [true, false]) {
+    const held = Promise.withResolvers<Response>();
+    const first = Promise.withResolvers<void>();
+    let calls = 0;
+    catalogFetch = () => held.promise;
+    statusFetch = async () => {
+      calls += 1;
+      if (calls === 1) {
+        first.resolve();
+        return Response.json(connectorInstallStatusFixture);
+      }
+      return new Response("unavailable", { status: 503 });
+    };
+    const reads = progressive ? startConnectorInstallCatalogAndStatus() : null;
+    const snapshot = reads ? null : getConnectorInstallSnapshot({ allowUnknownStatus: true });
+    try {
+      await first.promise;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      held.resolve(Response.json(connectorInstallCatalogFixture));
+      const result = await snapshot;
+      const status = reads ? await reads.status : result?.status;
+      assert.equal(result?.statusUnavailable, undefined);
+      assert.deepEqual(status?.map((row) => row.connector_id), STATUS_ROWS.map((row) => row.connector_id));
+      assert.equal(calls, 2);
+    } finally {
+      held.resolve(Response.json(connectorInstallCatalogFixture));
+      await Promise.allSettled(reads ? [reads.catalog, reads.status] : [snapshot]);
+      catalogFetch = undefined;
       statusFetch = undefined;
     }
   }
@@ -341,7 +440,7 @@ test("a busy catalog without saved results keeps known services and shows a fail
     const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never },
       createElement(EarlyFeaturesProvider, {
         children: createElement(AddSourceList, { model, query: "" }),
-        flags: { chat: false, developmentSources: false, deviceSources: true },
+        flags: { chat: false, developmentSources: false, deviceSources: true, claudeDesktop: false },
       }),
     ));
     assert.match(html, /data-testid="add-source-row-claude-code"/);

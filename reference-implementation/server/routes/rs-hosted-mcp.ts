@@ -26,6 +26,7 @@ import {
   protectedResourceMetadataUrlForResource,
   type ResolvePublicUrlRequest,
 } from "../metadata.ts";
+import { bearerToken } from "../../lib/bearer-token.ts";
 import { productIconLinkHeader, productServerIcons } from "../product-icons.ts";
 import {
   isAllowedMcpOrigin,
@@ -216,8 +217,7 @@ function buildMcpWebRequest(req: RouteRequest, resource: string): Request {
 
 function extractInboundMcpToken(req: RouteRequest): string {
   const authHeader = req.headers.authorization;
-  const authValue = Array.isArray(authHeader) ? (authHeader[0] ?? "") : (authHeader ?? "");
-  return authValue.slice(7);
+  return bearerToken(Array.isArray(authHeader) ? authHeader[0] : authHeader) ?? "";
 }
 
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);

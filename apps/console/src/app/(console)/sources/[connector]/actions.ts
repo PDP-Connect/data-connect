@@ -15,7 +15,9 @@ import { profilePurgeSentence } from "../../lib/connection-control-result.ts";
 import { connectionDisplayName } from "../../lib/connection-display-name.ts";
 import { connectionForRemoval, deleteRefusal } from "../../lib/delete-confirmation.ts";
 import { deleteConnectionWithRunCancel } from "../../lib/delete-connection-with-run-cancel.ts";
-import { listConnectorSummaries } from "../../lib/ref-client.ts";
+import { getConnectionSetupStatus, listConnectorSummaries, type RefConnectorSummary } from "../../lib/ref-client.ts";
+import { signInReturns } from "../../lib/source-status-words.ts";
+import { setupHref } from "../../connect/status/[connectionId]/connect-status-links.ts";
 import {
   cancelRun,
   deleteConnection,
@@ -28,8 +30,6 @@ import {
   reactivateConnection,
   resetConnectionState,
   resumeConnection,
-  resumeConnectionSchedule,
-  resumeConnectorSchedule,
   revokeConnection,
   runConnectionNow,
   runConnectorNow,
@@ -166,22 +166,6 @@ export async function pauseConnectorScheduleAction(formData: FormData) {
   try {
     await (connectionId ? pauseConnectionSchedule(connectionId) : pauseConnectorSchedule(connectorId));
     message = "Schedule paused";
-  } catch (err) {
-    error = errorMessage(err);
-  }
-  redirect(connectorHref(routeId, message, error));
-}
-
-export async function resumeConnectorScheduleAction(formData: FormData) {
-  const connectorId = asString(formData.get("connector_id"));
-  const connectionId = asString(formData.get("connection_id"));
-  const routeId = connectionId || connectorId;
-  await requireDashboardAccess(connectorHref(routeId));
-  let message: string | undefined;
-  let error: string | undefined;
-  try {
-    await (connectionId ? resumeConnectionSchedule(connectionId) : resumeConnectorSchedule(connectorId));
-    message = "Schedule resumed";
   } catch (err) {
     error = errorMessage(err);
   }
@@ -325,7 +309,7 @@ function recordsListHref(message?: string, error?: string, purgeRetryId?: string
 
 export async function removeConnectionInPlaceAction(formData: FormData): Promise<string | void> {
   if (asString(formData.get("remove_choice")) === "erase") return deleteConfirmedConnection(formData, true);
-  const failure = await revokeConfirmedConnection(formData, true);
+  const failure = await revokeConfirmedConnection(formData);
   return failure === "summary_unavailable"
     ? APP_ACCESS_REMOVAL_FAILED
     : "That access was already removed.";
@@ -343,12 +327,7 @@ export async function removeConnectionInPlaceAction(formData: FormData): Promise
  */
 export type RevokeConnectionFailure = "summary_unavailable";
 
-export async function revokeConnectionAction(formData: FormData): Promise<RevokeConnectionFailure | void> {
-  const failure = await revokeConfirmedConnection(formData, false);
-  if (failure === "summary_unavailable") return failure;
-}
-
-async function revokeConfirmedConnection(formData: FormData, inPlace: boolean): Promise<RevokeConnectionFailure | "already_removed"> {
+async function revokeConfirmedConnection(formData: FormData): Promise<RevokeConnectionFailure | "already_removed"> {
   const connectionId = asString(formData.get("connection_id"));
   const routeId = connectionId;
   await requireDashboardAccess(dangerZoneHref(routeId));
@@ -370,10 +349,8 @@ async function revokeConfirmedConnection(formData: FormData, inPlace: boolean): 
   }).catch(() => null);
   if (!summaries) return "summary_unavailable";
   const summary = connectionForRemoval(summaries.data, connectionId);
-  if (!summary && inPlace) return "already_removed";
-  const name = summary
-    ? connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id)
-    : "This data source";
+  if (!summary) return "already_removed";
+  const name = connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id);
   try {
     const result = await revokeConnection(connectionId);
     if (result.status === "already_revoked" && summary?.status === "draft") {
@@ -446,8 +423,8 @@ export async function purgeBrowserProfileAction(formData: FormData) {
  * are preserved. Credential freshness is handled on the next collection run.
  *
  * The `not_revoked` typed outcome (connection was already active) is messaged
- * in place rather than thrown. On success, redirects to the connections list
- * with a data-preserving confirmation message.
+ * in place rather than thrown. On success, redirects to where the person signs
+ * in again (see `afterReactivateHref`).
  */
 export async function reactivateConnectionAction(formData: FormData) {
   const connectionId = asString(formData.get("connection_id"));
@@ -457,12 +434,16 @@ export async function reactivateConnectionAction(formData: FormData) {
     redirect(recordsListHref(undefined, "This connection has no addressable id to reactivate."));
   }
 
+  await signInFirstWhereNeeded(connectionId);
+
   let message: string | undefined;
   let error: string | undefined;
+  let reactivated = false;
   try {
     const result = await reactivateConnection(connectionId);
+    reactivated = result.status === "reactivated";
     if (result.status === "reactivated") {
-      message = "This data source is connected again. It will sync at its next scheduled time.";
+      message = "This data source is back.";
     } else if (result.status === "not_revoked") {
       message = "This connection was already active — no change was made.";
     } else {
@@ -474,7 +455,51 @@ export async function reactivateConnectionAction(formData: FormData) {
 
   revalidatePath("/data-sources");
   revalidatePath(`/data-sources/${encodeURIComponent(routeId)}`);
+  if (reactivated) {
+    redirect(await afterReactivateHref(connectionId, message));
+  }
   redirect(error ? recordsListHref(message, error) : recordsListHref(message));
+}
+
+/**
+ * A source that signs in at its provider is not turned on here: with its saved sign-in deleted it would look healthy
+ * until a sync failed. The person goes to the sign-in, and finishing it brings this source back; leaving it unfinished
+ * leaves the source removed. Returns only for a source that is safe to turn on first.
+ */
+async function signInFirstWhereNeeded(connectionId: string): Promise<void> {
+  let source: RefConnectorSummary | undefined;
+  try {
+    source = (await listConnectorSummaries({ connectionRouteId: connectionId })).data.find(
+      (candidate) => candidate.connection_id === connectionId
+    );
+  } catch (err) {
+    redirect(recordsListHref(undefined, errorMessage(err)));
+  }
+  // A source that is not listed is left to the reactivate call, which answers for a missing one.
+  if (!source) {
+    return;
+  }
+  if (!signInReturns(source)) {
+    redirect(connectorHref(connectionId));
+  }
+  if (source.source_binding_kind !== "provider_auth_account") {
+    return;
+  }
+  // The sign-in page says why when it cannot be used. Choosing here would read the catalog with the owner's key.
+  redirect(`/connect/provider-auth/${encodeURIComponent(source.connector_id)}`);
+}
+
+/**
+ * Where "Sync again" leaves the person. Removing a source deleted its saved sign-in, and the set-up status page reads
+ * the old runs as a finished set-up, so a source that signs in goes straight to the repair form for how it signs in.
+ * One with nothing to sign in to (or whose setup could not be read) goes to its own page.
+ */
+async function afterReactivateHref(connectionId: string, message: string | undefined): Promise<string> {
+  const status = await getConnectionSetupStatus(connectionId).catch(() => null);
+  if (status?.setup_kind === "static_secret" || status?.setup_kind === "browser_session") {
+    return setupHref(status, { repair: true });
+  }
+  return connectorHref(connectionId, message);
 }
 
 /**

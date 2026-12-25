@@ -26,7 +26,7 @@ Object.assign(globalThis,{React});
 const now=new Date("2026-11-26T12:00:00Z");
 const homeInputs={approvals:[],approvalsFailed:false,approvalsHaveMore:false,apps:{status:"not-read" as const},summary:null,summaryFailed:false,now,reloadHref:"/",hrefs:{addSource:"/data-sources/add",connect:"/connect-an-app",deployment:"/server-checks",deploymentTokens:"/server-checks/access-for-scripts-and-tools",grant:(id:string)=>`/apps/${id}`,approval:(id:string)=>`/apps/approvals/${id}`,grants:"/apps",source:(id:string)=>`/data-sources/${id}`,sources:"/data-sources"}};
 function text(node:React.ReactElement){const dom=new JSDOM(renderToStaticMarkup(node));const result=dom.window.document.body.textContent??"";dom.window.close();return result;}
-function labels(node:React.ReactElement){const dom=new JSDOM(renderToStaticMarkup(node));const actions=[...dom.window.document.querySelectorAll("a,button")].map(a=>a.textContent).filter(label=>["Try again","Sync again","Sync again to copy the rest.","Sign in again","Reinstall","Set up again","Resume","Resume schedule","View this device","What to do","Sync now","Continue setup","Review setup","Review result"].includes(label??""));dom.window.close();return actions;}
+function labels(node:React.ReactElement){const dom=new JSDOM(renderToStaticMarkup(node));const actions=[...dom.window.document.querySelectorAll("a,button")].map(a=>a.textContent).filter(label=>["Try again","Sync again","Sync again to copy the rest.","Sign in again","Repair","Set up again","Resume","Resume schedule","View this device","What to do","Sync now","Continue setup","Review setup","Review result"].includes(label??""));dom.window.close();return actions;}
 for(const state of AGREEMENT_STATES) { test(`five places agree: ${state}`,async(t)=>{
  t.mock.timers.enable({apis:["Date"],now});
  const model=agreementPractice(state);assert.ok(model);const {source}=model;const status=sourceStatusWords(source,{now});
@@ -48,7 +48,9 @@ for(const state of AGREEMENT_STATES) { test(`five places agree: ${state}`,async(
  assert.equal(text(<SourceRowStatus instance={list} />).replace(/\s+/g," "),status.words.replace(" · ",""));
  if(homeRow?.status) { assert.equal(text(<SourceStatusText status={homeRow.status} />),status.words); }
  assert.ok(page.length>0);
- assert.ok(text(history).includes(status.words.replace(/\.$/,"")),"history must print the present short words (a failed day that already says the same cause prints it once)");
+ // History names one past sync, so its row says "This sync" where the source says "The last sync".
+ const presentWords=status.words.replace(/\.$/,"");
+ assert.ok([presentWords,presentWords.replace("The last sync","This sync")].some(words=>text(history).includes(words)),"history must print the present short words (a failed day that already says the same cause prints it once)");
  // The run's own sentence says "It could not finish. DataConnect couldn’t tell why." once; the source's longer line for the same
  // unknown cause is not printed beside it (the page's one next step follows). Every other state prints the present short words.
  const syncText=text(sync);

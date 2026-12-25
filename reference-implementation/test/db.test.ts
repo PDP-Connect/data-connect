@@ -213,11 +213,60 @@ test("initDb migrates legacy event subscriptions before creating authority index
         'https://callback.example/webhook', 'hash', 'secret', '{"streams":[{"name":"messages"}]}',
         'active', NULL, '2026-05-31T00:00:00.000Z', '2026-05-31T00:00:00.000Z', NULL, NULL
       );
+      CREATE TABLE client_event_queue (
+        queue_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+        subscription_id TEXT NOT NULL,
+        event_id        TEXT NOT NULL UNIQUE,
+        event_type      TEXT NOT NULL,
+        payload_json    TEXT NOT NULL,
+        enqueued_at     TEXT NOT NULL,
+        next_attempt_at TEXT NOT NULL,
+        attempt_count   INTEGER NOT NULL DEFAULT 0,
+        status          TEXT NOT NULL,
+        last_error      TEXT
+      );
+      INSERT INTO client_event_queue(subscription_id, event_id, event_type, payload_json, enqueued_at, next_attempt_at, status)
+      VALUES
+        ('sub_legacy', 'evt_old', 'pdpp.records.changed',
+         '{"data":{"stream":"messages","connection_id":"cin_stored"},"id":"evt_old"}', 'now', 'now', 'pending'),
+        ('sub_legacy', 'evt_sent', 'pdpp.records.changed', '{"data":{"connection_id":"cin_stored"}}', 'now', 'now', 'delivered'),
+        ('sub_legacy', 'evt_odd', 'pdpp.records.changed', 'not json', 'now', 'now', 'pending');
     `);
     legacy.close();
     legacy = null;
 
-    const db = initDb(dbPath);
+    let db = initDb(dbPath);
+    const payloads = () =>
+      Object.fromEntries(
+        (db.prepare("SELECT event_id, payload_json FROM client_event_queue").all() as { event_id: string; payload_json: string }[]).map(
+          (queued) => [queued.event_id, queued.payload_json]
+        )
+      );
+    // Core "Pairwise identifiers": a notice that an earlier version queued must not name the account by its stored id.
+    const cleaned = {
+      evt_odd: "not json",
+      evt_old: '{"data":{"stream":"messages"},"id":"evt_old"}',
+      evt_sent: '{"data":{"connection_id":"cin_stored"}}',
+    };
+    assert.deepEqual(payloads(), cleaned);
+    // The next start leaves the notices of this version alone, and the owner's own agent keeps the stored id.
+    db.exec(`
+      INSERT INTO client_event_subscriptions(subscription_id, authority_kind, client_id, subject_id, callback_url,
+        secret_hash, secret_text, scope_json, status, created_at, updated_at)
+      VALUES('sub_agent', 'trusted_owner_agent', 'agent', 'owner_legacy', 'https://callback.example/agent',
+        'hash', 'secret', '{"streams":[{"name":"*"}]}', 'active', 'now', 'now');
+      INSERT INTO client_event_queue(subscription_id, event_id, event_type, payload_json, enqueued_at, next_attempt_at, status)
+      VALUES
+        ('sub_legacy', 'evt_new', 'pdpp.records.changed', '{"data":{"connection_id":"inst_v1_handle"}}', 'now', 'now', 'pending'),
+        ('sub_agent', 'evt_agent', 'pdpp.records.changed', '{"data":{"connection_id":"cin_stored"}}', 'now', 'now', 'pending');
+    `);
+    closeDb();
+    db = initDb(dbPath);
+    assert.deepEqual(payloads(), {
+      ...cleaned,
+      evt_agent: '{"data":{"connection_id":"cin_stored"}}',
+      evt_new: '{"data":{"connection_id":"inst_v1_handle"}}',
+    });
     const columns = db.prepare("PRAGMA table_info(client_event_subscriptions)").all() as SqlitePragmaTableInfoRow[];
     assert.ok(columns.some((col) => col.name === "authority_kind"));
     assert.equal(columns.find((col) => col.name === "grant_id")?.notnull, 0);

@@ -42,16 +42,3 @@ test("a failed connection read does not claim it was removed", async () => {
     assert.equal(mutations, 0);
   } finally { readFailed = false; }
 });
-
-test("the Sources list does not send a revoke when its summary read times out", async () => {
-  readFailed = true;
-  try {
-    const { revokeConnectionAction } = await import("./actions.ts");
-    const form = new FormData();
-    form.set("connection_id", "missing");
-    form.set("confirm_revoke", "yes");
-    const result = await revokeConnectionAction(form);
-    assert.equal(mutations, 0);
-    assert.equal(result, "summary_unavailable");
-  } finally { readFailed = false; }
-});

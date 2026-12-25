@@ -22,6 +22,7 @@
 // separate gate per design.md.
 
 import { allowUnboundedReadAcknowledged, execOn, getOneOn, referenceQueries, writeTransaction } from "../../lib/db.ts";
+import { storableText } from "../../lib/storable-text.ts";
 import { assertPostgresConnectionOwnerMayWrite, assertSqliteConnectionOwnerMayWrite } from "../connector-instance-admission.ts";
 import { getDb } from "../db.ts";
 import {
@@ -137,7 +138,7 @@ export function putSqliteConnectorStateDeltaInTransaction(
       scope.connectorId,
       connectorInstanceId,
       stream,
-      JSON.stringify(cursor),
+      JSON.stringify(storableText(cursor)),
       updatedAt,
       generation,
       hooks.collectionRevision ?? null,
@@ -179,7 +180,7 @@ export async function putPostgresConnectorStateDeltaInTransaction(
         scope.connectorId,
         connectorInstanceId,
         stream,
-        JSON.stringify(cursor),
+        JSON.stringify(storableText(cursor)),
         updatedAt,
         generation,
         hooks.collectionRevision ?? null,
@@ -304,7 +305,7 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
                connector_id = excluded.connector_id, state_json = excluded.state_json,
                updated_at = excluded.updated_at, manifest_generation = excluded.manifest_generation`
             )
-            .run(grantId, connectorId, connectorInstanceId, stream, JSON.stringify(cursor), now, generation);
+            .run(grantId, connectorId, connectorInstanceId, stream, JSON.stringify(storableText(cursor)), now, generation);
           continue;
         }
         getDb()
@@ -320,7 +321,7 @@ export function createSqliteConnectorStateStore(): ConnectorStateStore {
             connectorId,
             connectorInstanceId,
             stream,
-            JSON.stringify(cursor),
+            JSON.stringify(storableText(cursor)),
             now,
             generation,
             advanced?.revision ?? null
@@ -438,7 +439,7 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
                SET connector_id = EXCLUDED.connector_id,
                    state_json = EXCLUDED.state_json,
                    updated_at = EXCLUDED.updated_at, manifest_generation = EXCLUDED.manifest_generation`,
-              [grantId, connectorId, connectorInstanceId, stream, JSON.stringify(cursor), now, generation]
+              [grantId, connectorId, connectorInstanceId, stream, JSON.stringify(storableText(cursor)), now, generation]
             );
             continue;
           }
@@ -454,7 +455,7 @@ export function createPostgresConnectorStateStore(): ConnectorStateStore {
               connectorId,
               connectorInstanceId,
               stream,
-              JSON.stringify(cursor),
+              JSON.stringify(storableText(cursor)),
               now,
               generation,
               advanced?.revision ?? null,

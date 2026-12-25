@@ -918,9 +918,6 @@ test("device ingest preserves op and rejects unsupported op or malformed data be
       ["null-upsert-data", { data: null }],
       ["missing-upsert-data", {}],
       ["null-delete-data", { data: null, op: "delete" }],
-      ["delete-data-without-key-field", { data: { ignored: true }, op: "delete" }],
-      ["empty-delete-data", { data: {}, op: "delete" }],
-      ["identity-mismatch", { data: { id: "private-data-sentinel" } }],
     ];
     assert.notEqual(
       bodyHash([{ data: { id: "same-key" }, op: "upsert", record_key: "same-key", stream: "messages" }]),
@@ -938,9 +935,6 @@ test("device ingest preserves op and rejects unsupported op or malformed data be
       };
       if (suffix === "missing-upsert-data") {
         Reflect.deleteProperty(record, "data");
-      }
-      if (suffix === "identity-mismatch") {
-        record.record_key = "different-key";
       }
       const records = [record];
       const batch = {
@@ -969,6 +963,42 @@ test("device ingest preserves op and rejects unsupported op or malformed data be
         `${suffix} must not reserve a batch`
       );
     });
+  });
+});
+
+test("device ingest refuses a record whose data does not hold its key, and shows no private value", async () => {
+  await withServer(async ({ asUrl }) => {
+    const device = await enrollDevice(asUrl, "identity-validation");
+    const cases: [string, Record<string, unknown>][] = [
+      ["delete-data-without-key-field", { data: { ignored: true }, op: "delete" }],
+      ["empty-delete-data", { data: {}, op: "delete" }],
+      ["identity-mismatch", { data: { id: "private-data-sentinel" }, record_key: "different-key" }],
+    ];
+    await runSerial(cases, async ([suffix, override]) => {
+      const records = [
+        {
+          data: { id: "same-key" },
+          emitted_at: "2026-07-16T00:00:00.000Z",
+          record_key: "same-key",
+          stream: "messages",
+          ...override,
+        },
+      ];
+      const response = await postJson(
+        `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/ingest-batches`,
+        { ...makeBatch(device, `batch-identity-${suffix}`, "unused"), body_hash: bodyHash(records), records },
+        authHeaders(device.device_token)
+      );
+      assert.equal(response.status, 201, suffix);
+      assert.equal(bodyOf(response).accepted_record_count, 0, suffix);
+      assert.equal(bodyOf(response).rejected_record_count, 1, suffix);
+      assert.doesNotMatch(JSON.stringify(response.body), DATA_SENTINEL_PATTERN, suffix);
+    });
+    assert.equal(
+      typedDb().prepare<[], { count: number }>("SELECT COUNT(*) AS count FROM records").get()?.count,
+      0,
+      "no refused record is saved"
+    );
   });
 });
 
@@ -1437,7 +1467,7 @@ test("reconcile repairs from the newer authoritative writer after a post-durable
     const device = await enrollDevice(asUrl, "authoritative-interleave");
     setMessagesSemanticFields(["content"]);
     const notifications: ClientEventNotification[] = [];
-    setClientEventEnqueueHook((change: ClientEventNotification) => notifications.push(change));
+    setClientEventEnqueueHook((changes: ClientEventNotification[]) => notifications.push(...changes));
     try {
       const records = [
         {
@@ -2323,6 +2353,39 @@ test("a rebind enrollment code rejects a self-contradicting or non-active target
       connector_instance_id: original.connector_instance_id,
     });
     assert.equal(revoked.status, 409);
+  });
+});
+
+test("a removed source refuses a batch by naming source_instance_id, and takes the same batch after its return", async () => {
+  // The collector waits for the source to come back on exactly this refusal
+  // (isInactiveSourceRefusal in packages/collector-runtime). A refused sign-in
+  // must stay distinct from it.
+  await withServer(async ({ asUrl }) => {
+    const device = await enrollDevice(asUrl, "laptop-removed");
+    const other = await enrollDevice(asUrl, "laptop-other");
+    const send = (token: string) =>
+      postJson(
+        `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/ingest-batches`,
+        makeBatch(device, "batch-removed", { text: "synthetic" }),
+        authHeaders(token)
+      );
+    const setStatus = (status: string) =>
+      getDb()
+        .prepare("UPDATE connector_instances SET status = ? WHERE connector_instance_id = ?")
+        .run(status, device.connector_instance_id);
+
+    setStatus("revoked");
+    const refused = await send(device.device_token);
+    assert.equal(refused.status, 403);
+    assert.equal(errorCode(refused), "permission_error");
+    assert.equal(errorOf(refused).param, "source_instance_id");
+
+    const wrongDevice = await send(other.device_token);
+    assert.equal(wrongDevice.status, 403);
+    assert.notEqual(errorOf(wrongDevice).param, "source_instance_id");
+
+    setStatus("active");
+    assert.equal((await send(device.device_token)).status, 201);
   });
 });
 
@@ -4060,5 +4123,27 @@ test("bulk cleanup revokes an unused device and refuses a device that checked in
     assert.equal((await cleanup(used.device_id)).status, 409);
     assert.equal((await cleanup(unused.device_id)).status, 200);
     assert.equal((await heartbeat()).status, 200);
+  });
+});
+
+test("a removed device source takes its computer's records again after it is brought back, with the same device sign-in", async () => {
+  await withServer(async ({ asUrl }) => {
+    const device = await enrollDevice(asUrl, "laptop-removed-then-back");
+    const connection = `${asUrl}/_ref/connections/${encodeURIComponent(device.connector_instance_id)}`;
+    const send = (batchId: string) =>
+      postJson(
+        `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/ingest-batches`,
+        makeBatch(device, batchId, batchId),
+        authHeaders(device.device_token)
+      );
+    assert.equal((await send("before-removal")).status, 201);
+
+    assert.equal((await postJson(`${connection}/revoke`, {})).status, 200);
+    assert.equal((await send("while-removed")).status, 403);
+
+    assert.equal((await postJson(`${connection}/reactivate`, {})).status, 200);
+    const again = await send("after-return");
+    assert.equal(again.status, 201);
+    assert.equal(bodyOf(again).connector_instance_id, device.connector_instance_id);
   });
 });

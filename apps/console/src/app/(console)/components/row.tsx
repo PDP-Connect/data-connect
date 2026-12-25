@@ -158,7 +158,8 @@ export function Row(props: RowProps) {
           <span className="rr-g-row__trail rr-g-row__action">{independentTrail}</span>
         </div>
       ) : row}
-      {children ? <div className="rr-g-row__more">{children}</div> : null}
+      {/* Children that draw nothing (empty lists, closed questions) leave no padded box under the row. */}
+      {Children.toArray(children).length ? <div className="rr-g-row__more">{children}</div> : null}
     </>
   );
 }

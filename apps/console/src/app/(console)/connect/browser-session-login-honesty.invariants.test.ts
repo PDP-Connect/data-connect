@@ -51,7 +51,7 @@ test("the status outcome never claims the login completed", async () => {
 
 test("a browser run in progress without sign-in evidence only says it is getting ready", () => {
   const status = previewStatus("copying");
-  const facts = { ...previewFacts("copying"), signedIn: false };
+  const facts = { ...previewFacts("copying"), pendingSignIn: undefined, signedIn: false };
   const waiting = firstSyncOutcome(status, "Northwind", facts);
   assert.equal(waiting.title, "Getting ready to sync Northwind.");
   assert.equal(waiting.progress?.signedIn, false);

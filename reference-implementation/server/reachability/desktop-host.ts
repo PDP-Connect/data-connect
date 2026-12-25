@@ -1,15 +1,16 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { readFile, realpath } from "node:fs/promises";
+import { readFile, realpath, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { HostCapabilities } from "@tnunamak/gozar";
+import type { ObservedConsole } from "../instance-identity.ts";
 import { ownerPasswordOwnerSet } from "../owner-password-owner-set.ts";
 import { offRemoteAccessConfig } from "../remote-access-config.ts";
-import { createRemoteAccessConfigStore } from "../remote-access-store.ts";
+import { createRemoteAccessConfigStore, remoteAccessConfigPath } from "../remote-access-store.ts";
 import { isCredentialEncryptionConfigured } from "../stores/credential-encryption.ts";
 import { ReachabilityError } from "./approvals.ts";
-import { consoleChallengeHeader, consoleProof, consoleProofHeader, consoleProofPath, launcherPid } from "./console-proof.ts";
+import { consoleChallengeHeader, consoleProof, consoleProofHeader, consoleProofPath, consoleRunHeader, launcherPid } from "./console-proof.ts";
 import { createRemoteAccessRoute } from "./factory.ts";
 import { CHOSEN_WAY_FILE, type StartedReachability } from "./host.ts";
 import type { HostSettingsBridge } from "./host-settings.ts";
@@ -35,7 +36,7 @@ async function desktopLease(dataDir: string, label: "console" | "reference-imple
   return raw;
 }
 
-async function observedConsole(dataDir: string, proofKey: string): Promise<Lease> {
+async function observedConsole(dataDir: string, proofKey: string): Promise<Lease & { run: string }> {
   const [reference, console] = await Promise.all([
     desktopLease(dataDir, "reference-implementation"),
     desktopLease(dataDir, "console"),
@@ -54,12 +55,28 @@ async function observedConsole(dataDir: string, proofKey: string): Promise<Lease
     signal: AbortSignal.timeout(2000),
   });
   const proof = response.headers.get(consoleProofHeader);
-  if (response.status !== 204 || !proof || !/^[0-9a-f]{64}$/.test(proof) ||
-      !timingSafeEqual(Buffer.from(proof, "hex"), Buffer.from(consoleProof(proofKey, challenge, console.pid, console.port), "hex"))) {
+  const run = response.headers.get(consoleRunHeader);
+  if (response.status !== 204 || !run || !proof || !/^[0-9a-f]{64}$/.test(proof) ||
+      !timingSafeEqual(Buffer.from(proof, "hex"), Buffer.from(consoleProof(proofKey, challenge, console.pid, console.port, run), "hex"))) {
     await response.body?.cancel();
     throw new ReachabilityError("host_supervisor_unavailable");
   }
-  return console;
+  return { ...console, run };
+}
+
+/**
+ * The desktop app's console as it answers now, or null: not the desktop app, no console yet, or another program on its
+ * port. The console proves itself with the key the desktop app gave both processes. Asked anew each time.
+ */
+export async function observeConsole(dataDir: string): Promise<ObservedConsole | null> {
+  const proofKey = process.env.PDPP_OWNER_CREDENTIAL_REVEAL_PROOF;
+  if (process.env.PDPP_MANAGED_DESKTOP_HOST !== "1" || !proofKey) return null;
+  try {
+    const { port, run } = await observedConsole(await realpath(dataDir), proofKey);
+    return { id: run, port };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -134,14 +151,28 @@ export async function startDesktopReachability(input: {
   const observe = () => observedConsole(dataDir, proofKey).catch(() => null);
   const lanPaused = parseDesktopLanPauseReason(process.env.PDPP_DESKTOP_LAN_PAUSED);
   const config = createRemoteAccessConfigStore(dataDir, undefined, lanPaused ? { lanPaused } : {});
+  // The desktop app starts without settings it cannot read. Here they still count as on, so nothing opens a
+  // route until the owner turns them off, which writes a file that can be read.
+  const loadSaved = () => config.load().then(
+    (saved) => ({ ...saved, unreadable: false }),
+    () => ({ ...offRemoteAccessConfig(), posture: "public_url" as const, lan_paused: undefined, unreadable: true })
+  );
+  // Not the refusal a readable setting gives: that one forgets the owner's way, and one failed read must not.
+  const savedPosture = async () => {
+    const saved = await loadSaved();
+    if (saved.unreadable) throw new ReachabilityError("host_settings_unreadable");
+    return saved.posture;
+  };
   const read: HostSettingsBridge["read"] = async () => {
-    const [saved, listener, password] = await Promise.all([config.load(), observe(), passwordReady()]);
+    const [saved, listener, password] = await Promise.all([loadSaved(), observe(), passwordReady()]);
     return {
       revision: createHash("sha256").update(JSON.stringify([
         saved.posture, saved.lan_paused ?? null, saved.console_port ?? null, listener?.pid ?? null, listener?.port ?? null,
+        ...(saved.unreadable ? ["unreadable"] : []),
       ])).digest("hex"),
       mode: saved.posture === "off" ? "off" : saved.posture === "my_devices_only" ? "lan" : "route",
       ...(saved.lan_paused ? { lanPaused: saved.lan_paused } : {}),
+      ...(saved.unreadable ? { unreadable: true as const } : {}),
       password: known(password),
       confinement: listener ? known(true) : unknown,
       port: listener ? known(listener.port) : unknown,
@@ -154,8 +185,13 @@ export async function startDesktopReachability(input: {
       if (mode !== "off") throw new ReachabilityError("unsupported");
       const existing = await read();
       if (existing.revision !== expectedRevision) throw new ReachabilityError("configuration_stale");
-      const saved = await config.load();
+      const saved = await loadSaved();
       if (saved.posture === "off" && (saved.console_port ?? null) === port) return existing;
+      // They may come from a newer version, or be whole behind a read that failed: keep them beside the new file.
+      if (saved.unreadable) {
+        const path = remoteAccessConfigPath(dataDir);
+        await rename(path, `${path}.unreadable-${Date.now()}`);
+      }
       // The desktop's existing config watcher owns the stack restart. Return
       // only what this running process can still observe.
       await config.save({ ...offRemoteAccessConfig(), ...(port === null ? {} : { console_port: port }) });
@@ -180,7 +216,7 @@ export async function startDesktopReachability(input: {
   }, {
     gate: desktopRoutePolicy({
       passwordReady,
-      posture: async () => (await config.load()).posture,
+      posture: savedPosture,
       observe,
     }),
     owner: input.owner,

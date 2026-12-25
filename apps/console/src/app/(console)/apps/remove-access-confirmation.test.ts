@@ -137,13 +137,16 @@ test("full-app review submits only explicit per-row choices and clears them when
     const submit = doc.querySelector<HTMLButtonElement>("[data-ending-submit]")!;
     assert.equal(submit.disabled, true);
     assert.equal(doc.querySelectorAll("input:checked").length, 0);
-    assert.match(doc.body.textContent!, /Access that ends now/);
+    assert.match(doc.body.textContent!, /It will no longer read:/);
     assert.match(doc.body.textContent!, /Access that already ended/);
+    const waitsFor = () => doc.getElementById(submit.getAttribute("aria-describedby") ?? "")?.textContent;
+    assert.equal(waitsFor(), "Choose one to continue.", "the disabled button says what it waits for");
     await act(async () => doc.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
     assert.equal(doc.querySelector('input[name="full-all"]'), null, "one way of answering is on the page at a time");
     await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-end-0"][value="keep"]')!.click());
     assert.equal(submit.disabled, true);
     await act(async () => doc.querySelector<HTMLInputElement>('input[name="full-record-0"][value="delete"]')!.click());
+    assert.equal(waitsFor(), undefined, "nothing is waited for once each one is answered");
     await act(async () => submit.click());
     assert.deepEqual(posts, [{ action: "disconnect_client", client_id: "client", dispositions: { first: "keep", second: "delete" } }]);
     assert.equal(reviewCalls, 2);
@@ -404,7 +407,7 @@ for (const [name, props, sent] of [
       end: async (input) => { posts.push(input); return completeRemoval; },
       onComplete: () => { completed++; },
     }, async (doc) => {
-      assert.doesNotMatch(doc.body.textContent!, /Calendar|Access that ends now/);
+      assert.doesNotMatch(doc.body.textContent!, /Calendar|It will no longer read:/);
       if ("answerEnded" in props) {
         assert.match(doc.body.textContent!, /It may keep what it has, also data its current access leaves out,/);
         assert.doesNotMatch(doc.body.textContent!, /can’t read anything new/);

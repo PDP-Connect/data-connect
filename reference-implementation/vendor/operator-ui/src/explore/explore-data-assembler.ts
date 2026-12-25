@@ -2042,7 +2042,7 @@ async function loadMostRecentSingleStream(
       connectorId: summary.connector_id,
       displayAt: display.value,
       displayIsSemantic: display.isSemantic,
-      emittedAt: hit.emitted_at,
+      emittedAt: display.emittedAt,
       kind,
       recordId: hit.record_key,
       retrievalMode: "lexical" as const,
@@ -2401,7 +2401,7 @@ async function loadSearchFeed(
         connectorId: hit.connector_id,
         displayAt: display.value,
         displayIsSemantic: display.isSemantic,
-        emittedAt: hit.emitted_at,
+        emittedAt: display.emittedAt,
         kind: classifyRecordKind(
           hit.stream,
           null,
@@ -2474,7 +2474,7 @@ async function loadSearchFeed(
       connectorId: hit.connector_id,
       displayAt: display.value,
       displayIsSemantic: display.isSemantic,
-      emittedAt: hit.emitted_at,
+      emittedAt: display.emittedAt,
       kind: classifyRecordKind(
         hit.stream,
         null,

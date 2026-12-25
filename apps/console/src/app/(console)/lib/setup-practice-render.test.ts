@@ -17,7 +17,6 @@ mock.module("../schedules/actions.ts", {
   namedExports: {
     upsertScheduleAction: async () => ({ ok: true }),
     pauseScheduleAction: async () => ({ ok: true }),
-    resumeScheduleAction: async () => ({ ok: true }),
     deleteScheduleAction: async () => ({ ok: true }),
   },
 })

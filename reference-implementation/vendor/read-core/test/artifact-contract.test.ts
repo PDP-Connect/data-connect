@@ -12,7 +12,7 @@ import { assertNpmBinding } from "../scripts/npm-runtime.ts";
 import { assertManifestTargets, assertPackedFiles } from "../scripts/validate-package.ts";
 import { assertExactRuntime, exactNodeVersion } from "../scripts/verify-node-22.14.ts";
 
-const buildCommandPattern = /"npx", \["--no-install", "tsc", "--project", "tsconfig\.build\.json"\]/;
+const buildCommandPattern = /"tsc", \["--project", "tsconfig\.build\.json"\]/;
 const forbiddenBuildCommandPattern = /--noEmit|copyFile/;
 const execPathPattern = /process\.execPath/;
 const floatingRuntimePattern = /node@22\.14\.0|npx|latest|lts\//;

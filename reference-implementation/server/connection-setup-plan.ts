@@ -548,6 +548,20 @@ function authKindFromManifest(manifest: ConnectorManifestLike | null): string | 
   return typeof raw === "string" && raw.trim() ? raw.trim().toLowerCase() : null;
 }
 
+/**
+ * Whether signing in again returns to this same connection, so a removed one can be offered back. A provider sign-in
+ * finds the connection by the account id the connector reports: only an id the connector marks verified
+ * (`account_id_verified`) is promised to be the same next time. A saved key, a browser sign-in or no sign-in keeps the
+ * connection it is entered on.
+ */
+export function signInReturnsToConnection(sourceBinding: unknown, manifest: ConnectorManifestLike | null): boolean {
+  const binding = sourceBinding as { account_id_verified?: unknown; kind?: unknown } | null | undefined;
+  if (binding?.kind === "provider_auth_account") {
+    return binding.account_id_verified === true;
+  }
+  return classifyConnectorSetupModality("", manifest) !== "provider_authorization";
+}
+
 export function classifyConnectorSetupModality(
   _connectorKey: string,
   manifest: ConnectorManifestLike | null

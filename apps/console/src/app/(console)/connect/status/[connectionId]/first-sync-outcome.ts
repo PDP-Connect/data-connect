@@ -7,19 +7,23 @@
  */
 
 import { DEFAULT_LANGUAGE, type PersonZone } from "../../../history/day-cut.ts";
-import type { StreamManifestEntry } from "@pdpp/display";
+import { isApprovalOfferedKind, type StreamManifestEntry, streamDisplayLabel } from "@pdpp/display";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { connectionDisplayName, NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
 import type { ConnectionSetupStatus, RefManualStartAdmission, RefSchedule, RunHandleStatus, RunRecordOutcomes, SpineEvent } from "../../../lib/ref-client.ts";
 import { manualStartRefusalSentence } from "../../../lib/connection-evidence.ts";
 import { manualStartNeedsInstall } from "../../../lib/connector-implementation.ts";
 import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
+import { type NotCopied, notCopiedByConnector } from "../../../lib/not-copied.ts";
+import type { RunProgress } from "../../../lib/run-progress.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
-import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
+import { isOwnerRecordKind, sourceRecordLabel } from "../../../lib/source-record-label.ts";
 import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words, rejectedCredentialWords, scheduleIsArmed, stopRetriesByItself } from "../../../lib/source-status-words.ts";
 import { keptSentence, RETRY_AFTER_FAILURE_LABEL, refusedDetails, resolveSyncCause, STOPPED_REASONS, STOPPED_SYNC, stopSentence } from "../../../lib/sync-cause.ts";
+import { connectQuestions } from "../../questions.ts";
 import { resultHref, setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { isRetryableAttempt } from "./connect-status-poll.ts";
+import type { AppHere, AppsHere } from "./no-app-connected.ts";
 
 interface CollectedKind {
   readonly count: number;
@@ -55,13 +59,19 @@ export interface FirstSyncFacts {
   readonly copyingStarted?: boolean;
   /** The run timeline was read to its end. A cut-off one cannot show that no batch arrived. */
   readonly timelineComplete?: boolean;
+  /** The run has so many events that only its newest were read; the sign-in and the first batch can be among the others. */
+  readonly onlyNewestEvents?: boolean;
   readonly resultUnavailable?: boolean;
   readonly hasRetainedRecords?: boolean;
-  /** True only when the app list was read and no app can read anything yet; unknown keeps today's actions. */
-  readonly noAppConnected?: boolean;
+  /** Which apps can read this data source. Null or left out: not known, and nothing is said or offered on it. */
+  readonly apps?: AppsHere | null;
   /** Records stored so far by a sync that has not finished, per kind. */
   readonly arrivedSoFar?: readonly { count: number; kind: string }[] | null;
   readonly startedAt?: string | null;
+  /** How far the running sync is, when its connector reports numbers. */
+  readonly runProgress?: RunProgress | null;
+  /** DataConnect runs on the person's own computer, so a sleeping computer pauses the sync. */
+  readonly onThisComputer?: boolean;
   /** Counts of records accepted by storage for this run; null means no positive proof. */
   readonly kinds: readonly { count: number; kind: string }[] | null;
   /**
@@ -100,10 +110,14 @@ export interface FirstSyncOutcome {
   readonly secondary?: OutcomeLink;
   readonly tertiary?: OutcomeLink;
   readonly collected?: readonly CollectedKind[];
+  /** While a sync goes on and some records are there: that they can be asked about, with one question to try. */
+  readonly askNow?: { readonly sentence: string; readonly question: string | null };
   readonly missing?: readonly MissingKind[];
+  /** What the connector says it never copies, for the kinds this sync copied. */
+  readonly notCopied?: readonly NotCopied[];
   readonly note?: string | null;
   readonly technical?: OutcomeLink;
-  readonly progress?: { readonly runId: string | null; readonly label: string; readonly signedIn: boolean; readonly startedAt: string | null };
+  readonly progress?: { readonly runId: string | null; readonly label: string; readonly signedIn: boolean; readonly startedAt: string | null; readonly done?: RunProgress | null };
   /** The heading over `collected`: records that finished arriving, or records so far. */
   readonly collectedLabel?: string;
 }
@@ -472,6 +486,29 @@ function pendingSignInOutcome(status: ConnectionSetupStatus, name: string | null
   };
 }
 
+/** On the person's own computer a sync goes on only while that computer is awake, so the page does not promise more. */
+function leaveWords(importing: boolean, facts: Pick<FirstSyncFacts, "onThisComputer">): string {
+  if (facts.onThisComputer) return words.leaveOnThisComputer;
+  return importing ? words.leaveImport : words.leave;
+}
+
+/** Whom to ask about what has arrived. Nothing when no app may read any of it. */
+function askThese(apps: readonly AppHere[], askable: readonly CollectedKind[], streams: FirstSyncFacts["streams"]): FirstSyncOutcome["askNow"] {
+  const able = apps.filter(({ kinds }) => askable.some(({ stream }) => kinds.includes(stream)));
+  if (!able.length) return undefined;
+  // Any of the apps named here can answer the question.
+  const shared = askable.filter(({ stream }) => able.every(({ kinds }) => kinds.includes(stream)));
+  const whom = able.length > 1 ? words.appsToAsk : able[0]?.name ?? words.oneAppToAsk;
+  return { question: questionAbout(shared, streams), sentence: words.askNow(whom) };
+}
+
+/** A question about the kind with the most records so far, in the words its connector gives it. */
+function questionAbout(arrived: readonly CollectedKind[], streams: FirstSyncFacts["streams"]): string | null {
+  const most = arrived.toSorted((a, b) => b.count - a.count)[0];
+  const label = most && streamDisplayLabel(most.stream, streams?.find(({ name }) => name === most.stream), "person");
+  return label ? connectQuestions([{ connectionId: "", eventLastWeek: false, label, newest: 0 }])[0] ?? null : null;
+}
+
 function liveOutcome(status: ConnectionSetupStatus, name: string | null, facts: FirstSyncFacts): FirstSyncOutcome | null {
   const runId = status.run?.run_id ?? null;
   const needsCredentials = (facts.pendingSignIn === "credentials" || status.setup_state === "awaiting_credential") &&
@@ -487,9 +524,12 @@ function liveOutcome(status: ConnectionSetupStatus, name: string | null, facts: 
   }
 
   const browserStarting = facts.runStatus === "waiting_for_browser_surface" || facts.runStatus === "starting_surface";
-  const pastSignIn = status.setup_kind !== "browser_session" || facts.signedIn || facts.copyingStarted;
+  const pastSignIn = status.setup_kind !== "browser_session" || facts.signedIn || facts.copyingStarted || facts.onlyNewestEvents;
   const copying = serverRunning && !browserStarting && Boolean(pastSignIn);
   const arrived = copying ? collectedKinds({ ...facts, kinds: facts.arrivedSoFar ?? null }) : [];
+  // What a source notes about its own collection is not something a person asks about.
+  const askable = arrived.filter(({ stream }) => isApprovalOfferedKind(stream) && isOwnerRecordKind(stream, facts.streams));
+  const needsApp = askable.length > 0 && (facts.apps === "none" || facts.apps === "elsewhere");
   // A file import reads one file you gave it: it imports, it does not sync.
   const importing = status.setup_kind === "manual_upload";
   return {
@@ -498,26 +538,30 @@ function liveOutcome(status: ConnectionSetupStatus, name: string | null, facts: 
       ? (copying ? words.importing(name) : words.importQueued(name))
       : (copying ? words.copying(name) : words.queued(name)),
     // No run yet means no sign-in can be waiting; an unread timeline stays silent.
-    note: !runId || facts.pendingSignIn === null ? (importing ? words.leaveImport : words.leave) : null,
+    note: !runId || facts.pendingSignIn === null ? leaveWords(importing, facts) : null,
     primary: null,
-    secondary: DATA_SOURCES,
+    ...(needsApp ? { secondary: CONNECT_APP, tertiary: DATA_SOURCES } : { secondary: DATA_SOURCES }),
     collected: arrived.length ? arrived : undefined,
     collectedLabel: words.soFar,
+    askNow: needsApp ? { question: null, sentence: words.connectToAskNow }
+      : typeof facts.apps === "object" && facts.apps ? askThese(facts.apps, askable, facts.streams)
+      : undefined,
     progress: {
       runId: copying ? runId : null,
       label: copying ? (importing ? words.importingProgress : words.copyingProgress) : words.queuedProgress,
       signedIn: copying && facts.signedIn === true,
       startedAt: facts.startedAt ?? status.run?.started_at ?? null,
+      done: copying ? facts.runProgress : null,
     },
   };
 }
 
-function waitingForRun(status: ConnectionSetupStatus, name: string | null, browserBusy = false): FirstSyncOutcome {
+function waitingForRun(status: ConnectionSetupStatus, name: string | null, facts: FirstSyncFacts, browserBusy = false): FirstSyncOutcome {
   const importing = status.setup_kind === "manual_upload";
   return {
     kind: "running",
     title: importing ? words.importQueued(name) : words.queued(name),
-    note: browserBusy ? words.browserBusy : importing ? words.leaveImport : words.leave,
+    note: browserBusy ? words.browserBusy : leaveWords(importing, facts),
     primary: null,
     secondary: DATA_SOURCES,
     progress: {
@@ -582,11 +626,11 @@ export function firstSyncOutcome(
   }
 
   if (requestedRunId && requestedRunId !== runId) {
-    return waitingForRun(status, name);
+    return waitingForRun(status, name, facts);
   }
   const attemptStatuses = [facts.runStatus, status.run?.status, facts.timelineTerminalStatus];
   if ((status.pending || status.running) && attemptStatuses.some(isRetryableAttempt)) {
-    return waitingForRun(status, name, attemptStatuses.includes("deferred"));
+    return waitingForRun(status, name, facts, attemptStatuses.includes("deferred"));
   }
 
   const failure = failurePresentation(status, name, facts, view, Boolean(open), collected.reduce((sum, kind) => sum + kind.count, 0));
@@ -601,7 +645,7 @@ export function firstSyncOutcome(
 
   // With no app connected yet, reading the records is not the next step: handing them to an app is.
   const afterRecords = (records: OutcomeLink, others: readonly OutcomeLink[]): Pick<FirstSyncOutcome, "primary" | "secondary" | "tertiary"> =>
-    facts.noAppConnected
+    facts.apps === "none"
       ? { primary: CONNECT_APP, secondary: records, tertiary: others[0] }
       : { primary: records, secondary: others[0] };
 
@@ -615,6 +659,8 @@ export function firstSyncOutcome(
     };
   }
 
+  const limits = notCopiedByConnector(collected.map((kind) => kind.stream), facts.streams);
+  const notCopied = limits.length ? { notCopied: limits } : {};
   const partial = partialResult(status, name, facts);
   if (partial) {
     return {
@@ -622,6 +668,7 @@ export function firstSyncOutcome(
       title: open ? words.partial(name) : words.incomplete(name),
       collected,
       missing: partial.missing,
+      ...notCopied,
       note: partial.note,
       ...(partial.repair || !open
         ? {
@@ -637,6 +684,7 @@ export function firstSyncOutcome(
       kind: "worked",
       title: status.setup_kind === "manual_upload" ? words.importComplete : words.ready(name),
       collected,
+      ...notCopied,
       note: status.setup_kind === "manual_upload" ? words.importUpdate : scheduleSentence(name, facts.schedule),
       ...afterRecords(open, [ADD_ANOTHER]),
     };

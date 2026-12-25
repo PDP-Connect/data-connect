@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { OwnerSessionInventory } from "./owner-sessions-data.ts";
 import type { requestReachability } from "./reachability-client.ts";
-import type { RouteSnapshot, RouteStep } from "@tnunamak/gozar";
+import type { ApprovalDisclosures, RouteSnapshot, RouteStep } from "@tnunamak/gozar";
 import { publicError } from "./reachability-errors.ts";
 
 export const settingsPracticeNames = [
@@ -44,12 +44,23 @@ type PracticeWay = {
 	needs: string;
 	readers: string;
 	addressMayChange: boolean;
+	/** The same facts, typed: whether the service can read the traffic, and whether the way is free. */
+	providerReads: boolean;
+	free: boolean;
 };
 const practiceWays: PracticeWay[] = [
-	{ id: "localhost-run:session", need: "internet", name: "Temporary address", address: "You get a public web address for a quick test. It changes from time to time, and pages load slowly.", cost: "It is free and needs no account.", needs: "The ssh command must already be on this computer.", readers: "localhost.run carries everything that passes through and can read it.", addressMayChange: true },
-	{ id: "tailscale-funnel:attached", need: "internet", name: "Tailscale · public address", address: "You get a public web address that stays the same.", cost: "It is free and needs a Tailscale account.", needs: "Tailscale must already be installed and signed in on this computer, with Funnel allowed for your Tailscale network.", readers: "Tailscale carries everything that passes through but cannot read it. Only this computer can.", addressMayChange: false },
-	{ id: "tailscale-private:attached", need: "tailnet", name: "Tailscale · your Tailscale network", address: "You get an address that works only on devices in your Tailscale network, and it stays the same.", cost: "It needs a Tailscale account. Check your Tailscale plan for cost.", needs: "Tailscale must already be installed and signed in on this computer.", readers: "Only this computer can read what passes through. Anyone your Tailscale network allows can connect, and on a shared network that can include other people.", addressMayChange: false },
+	{ id: "localhost-run:session", need: "internet", name: "Temporary address", address: "You get a public web address for a quick test. It changes from time to time, and pages load slowly.", cost: "It is free and needs no account.", needs: "The ssh command must already be on this computer.", readers: "localhost.run carries everything that passes through and can read it.", addressMayChange: true, providerReads: true, free: true },
+	{ id: "tailscale-funnel:attached", need: "internet", name: "Tailscale · public address", address: "You get a public web address that stays the same.", cost: "It is free and needs a Tailscale account.", needs: "Tailscale must already be installed and signed in on this computer, with Funnel allowed for your Tailscale network.", readers: "Tailscale carries everything that passes through but cannot read it. Only this computer can.", addressMayChange: false, providerReads: false, free: true },
+	{ id: "tailscale-private:attached", need: "tailnet", name: "Tailscale · your Tailscale network", address: "You get an address that works only on devices in your Tailscale network, and it stays the same.", cost: "It needs a Tailscale account. Check your Tailscale plan for cost.", needs: "Tailscale must already be installed and signed in on this computer.", readers: "Only this computer can read what passes through. Anyone your Tailscale network allows can connect, and on a shared network that can include other people.", addressMayChange: false, providerReads: false, free: false },
 ];
+const practiceDisclosures = (way: PracticeWay): ApprovalDisclosures => ({
+	reach: way.need,
+	transport: "https",
+	tlsEndsAt: way.providerReads ? "provider" : "endpoint",
+	readers: { provider: way.providerReads, others: [], metadata: [] },
+	cost: { kind: way.free ? "free" : "unknown", summary: way.cost },
+	address: { canChange: way.addressMayChange, stability: way.addressMayChange ? "ephemeral" : "stable", scope: way.need, conditions: [], ports: null },
+});
 const listedWay = (way: PracticeWay) => ({
 	id: way.id,
 	kind: "session" as const,
@@ -61,6 +72,7 @@ const listedWay = (way: PracticeWay) => ({
 	reach: way.need,
 	addressMayChange: way.addressMayChange,
 	need: way.need,
+	disclosures: practiceDisclosures(way),
 });
 
 // Inputs copy the public projections used by the host, not a second card UI.

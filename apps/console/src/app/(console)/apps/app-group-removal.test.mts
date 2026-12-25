@@ -21,6 +21,7 @@ for (const name of [
 const React = await import("react");
 Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true });
 // biome-ignore lint/correctness/noUndeclaredDependencies: The workspace root supplies the same React test tools used by the existing consent runtime tests.
+const { buildAppPractice } = await import("./app-practice.ts");
 const { render, fireEvent, cleanup, waitFor, screen, within } = await import("@testing-library/react");
 mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() { return 0; } }), usePathname: () => "/apps" } });
 let calls: { client_ids: string[]; shown_grant_ids: readonly string[]; pdpp_disposition: string }[] = [];
@@ -109,7 +110,7 @@ assert.ok(group);
 const nextToVerified = groupGrantAccessByApp([...fourteen, verifiedClaude]).find((app) => app.clientIds.length === 14);
 assert.ok(nextToVerified);
 
-const QUESTION_RE = /^What happens to the data .+ already has\?$/;
+const QUESTION_RE = /^What happens to any data .+ already has\?$/;
 const lineUnder = (question: HTMLElement, choice: "keep" | "delete") =>
   document.getElementById(question.querySelector(`[data-ending-choice="${choice}"]`)!.getAttribute("aria-describedby")!.split(" ")[0]!)?.textContent;
 const answerReviewedRemoval = async (question: HTMLElement, label: string) => {
@@ -255,8 +256,8 @@ test("an approval is one line: when it was allowed, how many data sources, and w
 });
 
 // Sweep 12-14 row 41: the approval line said fewer data sources than "What it can read" lists
-// (archived entries are listed but drop out of the connection's sourceKeys). One count, and it is the list's.
-test("a single connection's approval line counts the sources listed under What it can read", async () => {
+// (archived entries are listed but drop out of the connection's sourceKeys). The list is the one place that says it.
+test("a single connection's approval line gives no count of its own beside the list under What it can read", async () => {
   const source = (id: string, connection: string) => ({ ...grant(id), source: { kind: "connector" as const, id: "gmail", connector_id: "gmail", connection_id: connection } });
   const wide = { ...registration("cli_local", "localhost"), returns_to_this_computer: true, sources: [source("g1", "mail-a"), source("g2", "mail-b"), source("g3", "mail-c")] };
   const app = groupGrantAccessByApp([wide])[0];
@@ -265,8 +266,9 @@ test("a single connection's approval line counts the sources listed under What i
   app.connections[0].sourceKeys = app.connections[0].sourceKeys.slice(0, 2);
   render(React.createElement(AppPage, { app }));
   const text = document.body.textContent ?? "";
-  assert.match(text, /3 data sources/, "the count matches the three rows listed");
-  assert.doesNotMatch(text, /2 data sources/);
+  assert.match(text, /You approved this app on /);
+  assert.equal(text.match(/Gmail/g)?.length, 3, "the three rows are listed");
+  assert.doesNotMatch(text, /\d data sources/);
 });
 
 test("a group that returns to a verified address says so quietly, and Remove all access is not the first control", async () => {
@@ -333,7 +335,7 @@ test("Codex loopback sign-ins stay unconfirmed, apart from other paths and verif
   const { appRowData } = await import("./app-rows.tsx");
   const row = appRowData(local, { now: Date.parse(now), zone: 0 });
   assert.equal(row.title, "Codex");
-  assert.equal(row.second, "8 connections · Returns to this computer");
+  assert.equal(row.second, "8 connections · read yesterday · Codex");
   render(React.createElement(AppPage, { app: local }));
   assert.ok(screen.getByText("Approvals"));
   assert.match(document.body.textContent ?? "", /last used/);
@@ -743,7 +745,7 @@ test("condition 1: the full terms of the picked answer are open before the butto
 test("condition 2: what ends, and apart from it what already ended, is listed before the button", async () => {
   serverReview = (id) => id === "cli_0" ? [serverGrant("a", "gmail"), endedGrant("b", "notes")] : [];
   const question = await askToRemove(group, "Remove all access");
-  const ends = within(question).getByRole("region", { name: "Access that ends now" });
+  const ends = within(question).getByRole("region", { name: "It will no longer read:" });
   const ended = within(question).getByRole("region", { name: "Access that already ended" });
   assert.match(ends.textContent ?? "", /Gmail · allowed/);
   assert.doesNotMatch(ends.textContent ?? "", /Removed|Notes/i);
@@ -960,7 +962,7 @@ test("condition 5: with narrower access in its place, both answers say they cove
   assert.equal(submitOf(question).disabled, true);
   assert.equal(lineUnder(question, "keep"), "It may keep what it has, also data its current access leaves out, and use it only for what you allowed.");
   assert.equal(lineUnder(question, "delete"), "It must delete it, also data its current access leaves out, within 30 days of getting your request. DataConnect can’t check that it did. It can still read and keep what its current access covers.");
-  assert.doesNotMatch(question.textContent ?? "", /can’t read anything new|Access that ends now/, "its current access stays");
+  assert.doesNotMatch(question.textContent ?? "", /can’t read anything new|It will no longer read:/, "its current access stays");
   pick(question, "keep");
   assert.match(openTerms(question)[0]!.textContent ?? "", /This covers everything it received under this access, also data that any other access leaves out\./);
   pick(question, "delete");
@@ -997,7 +999,7 @@ test("an answer given on an old page ends nothing that was approved since", asyn
   const question = await screen.findByRole("alertdialog");
   await within(question).findByText(QUESTION_RE);
   assert.equal(lineUnder(question, "keep"), "It may keep what it has, also data its current access leaves out, and use it only for what you allowed.");
-  assert.doesNotMatch(question.textContent ?? "", /can’t read anything new|Access that ends now/);
+  assert.doesNotMatch(question.textContent ?? "", /can’t read anything new|It will no longer read:/);
   await answerReviewedRemoval(question, "Save answer");
   await waitFor(() => assert.deepEqual(endingCalls, [{ action: "revoke", grant_ids: ["before"], dispositions: { before: "keep" } }]));
 });
@@ -1107,4 +1109,30 @@ test("condition 7: a server ending without an answer keeps its reason after the 
   render(React.createElement(AppPage, { app: oneApp, endings: [server, own] }));
   assert.ok(within(screen.getByRole("heading", { name: "Data from earlier access" }).closest("section")!).getByText(/^This server ended this access/));
   assert.equal(reasons(), 1);
+});
+
+test("a folded data source with its removal question open stays on the page, in its own block", async () => {
+  const base = buildAppPractice("several").apps.find((app) => app.state === "reading")!;
+  const row = base.sourceAccess[0]!;
+  const app = { ...base, sourceAccess: Array.from({ length: 10 }, (_, index) => ({
+    ...structuredClone(row), name: `Data source ${index + 1}`, source: { ...row.source, connection_id: `many-${index}` },
+  })) };
+  render(React.createElement(AppPage, { app }));
+  fireEvent.click(screen.getByRole("button", { name: "Show all 10" }));
+  fireEvent.click(screen.getByRole("button", { name: "More actions for Data source 10" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove access to Data source 10" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+  const question = screen.getByRole("alertdialog");
+  assert.match(question.getAttribute("class") ?? "", /\brr-a-question\b/);
+  assert.equal(document.querySelectorAll('[data-row="source"]').length, 9);
+});
+
+test("apps with one name are told apart by the day they were allowed", async () => {
+  const { appRowData } = await import("./app-rows.tsx");
+  const base = buildAppPractice("several").apps.find((app) => app.state === "reading")!;
+  const first = { ...base, hrefId: "a", name: "Twin", since: "2026-12-09T10:00:00Z" };
+  const second = { ...base, hrefId: "b", name: "Twin", since: "2026-12-11T10:00:00Z" };
+  const line = (namesakes: typeof base[]) => appRowData(first, { now: Date.parse("2026-12-20T00:00:00Z"), zone: 0, namesakes }).second as string;
+  assert.match(String(line([first, second])), /allowed Dec\s9$/);
+  assert.doesNotMatch(String(line([first])), /allowed/);
 });

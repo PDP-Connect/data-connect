@@ -65,6 +65,11 @@ export interface PageTurns {
    * for running searches. An abort while waiting throws.
    */
   next: () => Promise<void>;
+  /**
+   * Ends this rebuild's page, so others have their turns meanwhile, and waits
+   * `waitMs`. Call `next` before the next page. An abort while waiting throws.
+   */
+  pause: (waitMs: number) => Promise<void>;
 }
 
 interface Rebuild {
@@ -107,7 +112,14 @@ export class PageOrder {
     const rebuild: Rebuild = { stream, target, over: openGate() };
     this.#rebuilds.push(rebuild);
     try {
-      return await work({ next: () => this.#nextPage(rebuild, signal) });
+      return await work({
+        next: () => this.#nextPage(rebuild, signal),
+        pause: async (waitMs) => {
+          this.#endPage(rebuild);
+          await waitFor(new Promise(() => undefined), signal, waitMs);
+          signal?.throwIfAborted();
+        },
+      });
     } finally {
       this.#endPage(rebuild);
       this.#rebuilds.splice(this.#rebuilds.indexOf(rebuild), 1);
@@ -159,3 +171,29 @@ export class PageOrder {
  */
 export const wordPages = new PageOrder();
 export const meaningPages = new PageOrder();
+
+/** The first wait before a refused page is tried again at the same size; it doubles up to the longest one. */
+const PAGE_RETRY_WAIT_MS = 1000;
+const PAGE_RETRY_LONGEST_WAIT_MS = 30_000;
+/** With the waits above: three minutes of pauses, and up to one statement limit per try, before the pass gives up. */
+const PAGE_RETRIES = 10;
+let pageRetryWaitMs = PAGE_RETRY_WAIT_MS;
+
+/** Test only: another first wait; null restores the real one. */
+export function __setLexicalPageRetryWaitForTest(waitMs: number | null): void {
+  pageRetryWaitMs = waitMs ?? PAGE_RETRY_WAIT_MS;
+}
+
+/**
+ * A page was refused and a smaller one is no answer: the disk is busy with a single record, or another writer is
+ * at work (`passingRefusal`). Wait, holding nothing, take the next turn and say to try again; after `PAGE_RETRIES`
+ * say to give up, and the pass fails as before.
+ */
+export async function waitToRetryPage(pages: PageTurns, failures: number): Promise<boolean> {
+  if (failures > PAGE_RETRIES) {
+    return false;
+  }
+  await pages.pause(Math.min(pageRetryWaitMs * 2 ** (failures - 1), PAGE_RETRY_LONGEST_WAIT_MS));
+  await pages.next();
+  return true;
+}

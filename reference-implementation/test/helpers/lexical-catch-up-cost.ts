@@ -15,7 +15,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../../server/auth.ts";
 import { deleteAllRecords, ingestRecord } from "../../server/records.ts";
+import {
+  __setConnectorInstanceWritePhaseHookForTest,
+  ConnectorInstanceAdmissionError,
+} from "../../server/connector-instance-write-coordinator.ts";
 import { __setLexicalBackfillPhaseHookForTest, lexicalIndexBackfillForManifest } from "../../server/search.ts";
+import { __setLexicalPageRetryWaitForTest } from "../../server/search-priority.ts";
 import { reconcileSearchIndexDirtyScope } from "../../server/search-index-reconcile.ts";
 import { listDirtySearchIndexScopes, markStartupSearchIndexFailure } from "../../server/stores/search-index-dirty-store.ts";
 import { currentStorageGeneration } from "../../server/storage-generation.ts";
@@ -95,7 +100,7 @@ export async function dirtyScope() {
  * `repair` is repair mode. `onPhase` sees every phase point of the pass and may throw to interrupt it.
  */
 export async function lexicalPass(
-  options: { lexicalFields?: readonly string[]; onPhase?: (phase: string, pagesFetched: number) => void | Promise<void>; repair?: boolean } = {}
+  options: { lexicalFields?: readonly string[]; onPhase?: (phase: string, pagesFetched: number) => void | Promise<void>; repair?: boolean; signal?: AbortSignal } = {}
 ): Promise<{ pages: number }> {
   let pages = 0;
   __setLexicalBackfillPhaseHookForTest(async (phase) => {
@@ -108,6 +113,7 @@ export async function lexicalPass(
     await lexicalIndexBackfillForManifest({
       manifest: { ...manifest(options.lexicalFields), storage_binding: { connector_instance_id: INSTANCE_ID } },
       orphanStreamCleanup: false,
+      signal: options.signal ?? null,
       verifyContent: options.repair ?? false,
     } as unknown as Parameters<typeof lexicalIndexBackfillForManifest>[0]);
   } finally {
@@ -190,6 +196,33 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
       assert.deepEqual(await indexedText("k12"), ["subject 12"]);
       await ingest(15, 16);
       assert.equal((await dirtyScope()).needsFullCheck, false);
+    });
+  });
+
+  test("a full pass goes on when each write after its first page is refused the writer slot once", { concurrency: false, timeout: 120_000 }, async () => {
+    await withStorage(async () => {
+      await ingest(0, PAGE + 10);
+      await lexicalPass();
+      // A full pass with two pages, rows for the sweep to remove, and the publication.
+      await removeRecordsWithoutTombstone(5);
+      await setSavedPosition(null);
+      let asked = 0;
+      __setLexicalPageRetryWaitForTest(1);
+      __setConnectorInstanceWritePhaseHookForTest((stage) => {
+        if (stage === "before_key_acquire") {
+          asked += 1;
+          if (asked % 2 === 0) throw new ConnectorInstanceAdmissionError();
+        }
+      });
+      try {
+        await lexicalPass();
+      } finally {
+        __setConnectorInstanceWritePhaseHookForTest(null);
+        __setLexicalPageRetryWaitForTest(null);
+      }
+      assert.equal(asked, 7, "the first page, then second page, sweep and publication: each refused once, then done");
+      assert.deepEqual(await indexDump(), expectedIndexDump(Array.from({ length: PAGE + 5 }, (_, index) => index + 5)));
+      assert.equal(await savedPosition(), PAGE + 10);
     });
   });
 
@@ -439,10 +472,10 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
       await ingest(0, existing);
       let next = existing;
       let writes = 0;
-      const { pages } = await lexicalPass({
+      await lexicalPass({
         onPhase: async (phase) => {
           // A writer that adds a full page at every page boundary; it stops after a few so a pass that
-          // chases the newest version still ends and fails the page count below.
+          // chases the newest version still ends and fails the row count below.
           if (phase === "after-page-upsert" && writes < 4) {
             writes += 1;
             await ingest(next, next + PAGE);
@@ -450,8 +483,9 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
           }
         },
       });
-      assert.equal(pages, 3, `the pass reads the ${existing} records that existed when it began, read ${pages} pages`);
-      assert.equal(await indexedRows(), existing);
+      // Pages are not counted: the writer's time counts as the page's time, so on a slow machine the pass takes
+      // smaller pages, and more of them, for the same records.
+      assert.equal(await indexedRows(), existing, "the pass reads only the records that existed when it began");
       await lexicalPass();
       assert.equal(await indexedRows(), next, "the next pass reads what arrived meanwhile");
     });

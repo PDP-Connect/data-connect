@@ -165,7 +165,7 @@ export default async function RunInteractionStreamPage({
   let envelope: TimelineEnvelope | null;
   let runStatus: RunStatusEnvelope | null;
   try {
-    [envelope, runStatus] = await Promise.all([getRunTimeline(runId, { cursor: null }), getRunStatus(runId)]);
+    [envelope, runStatus] = await Promise.all([getRunTimeline(runId, { newest: true }), getRunStatus(runId)]);
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       return (

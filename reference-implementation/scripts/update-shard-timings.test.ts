@@ -3,12 +3,14 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { PRIVATE_NETWORK_TEST_FILES } from "./run-tests-discovery.ts";
 import { parseShardTimings } from "./run-tests-shard.ts";
 import {
   formatShardTimings,
   mergeRunTimings,
   parseShardJobLog,
   predictShardSeconds,
+  shardPlanTimings,
   validateRunFileTimings,
 } from "./update-shard-timings.ts";
 
@@ -98,6 +100,11 @@ test("run timings fail on a file the runner did not discover", () => {
       ),
     /run unexpected: unexpected timing for test file "gone\.test\.ts"/
   );
+});
+
+test("the private-network files a shard job also runs are left out, and nothing else is", () => {
+  const seconds = new Map([["a.test.ts", 1], ["gone.test.ts", 2], ...PRIVATE_NETWORK_TEST_FILES.map((file) => [file, 9] as const)]);
+  assert.deepEqual([...shardPlanTimings(seconds)], [["a.test.ts", 1], ["gone.test.ts", 2]]);
 });
 
 test("run timings fail when a duration is NaN", () => {

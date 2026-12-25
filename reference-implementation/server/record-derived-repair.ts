@@ -101,7 +101,7 @@ const DEFAULT_LIST_LIMIT = 1000;
 // of the connector, and a round works through whatever is queued, for every person.
 // Each entry takes a SystemScope; the work on one row is keyed by that row's connection.
 
-/** Pending repairs that are not serving a failure backoff, oldest first. */
+/** Pending repairs that are not serving a failure backoff, oldest first; on PostgreSQL, changed sort fields first. */
 export async function listPendingRecordDerivedRepairs(
   system: SystemScope,
   filter: { readonly connectorId?: string; readonly limit?: number; readonly nowIso?: string } = {}
@@ -115,7 +115,8 @@ export async function listPendingRecordDerivedRepairs(
          FROM record_derived_repair_pending
         WHERE (next_attempt_at IS NULL OR next_attempt_at <= $1)
           AND ($2::text IS NULL OR connector_id = $2)
-        ORDER BY marked_at ASC, connector_instance_id ASC, stream ASC
+        -- First the streams whose lists for apps wait for the repair (connectionsWithOneSortField).
+        ORDER BY (one_sort_field_job_id IS NOT DISTINCT FROM job_id) ASC, marked_at ASC, connector_instance_id ASC, stream ASC
         LIMIT $3`,
       [nowIso, filter.connectorId ?? null, limit]
     );
@@ -347,7 +348,7 @@ function eventLoopTurn(): Promise<void> {
 async function repairStream(
   system: SystemScope,
   repair: PendingRepair,
-  deadline: number,
+  timeIsUp: () => boolean,
   signal?: AbortSignal
 ): Promise<RepairOutcome> {
   requireSystemScope(system);
@@ -363,7 +364,7 @@ async function repairStream(
   const repairPage = isPostgresStorageBackend() ? postgresPages() : repairSqlitePage;
   let afterRecordKey = repair.afterRecordKey;
   for (;;) {
-    if (Date.now() >= deadline) {
+    if (timeIsUp()) {
       return "incomplete";
     }
     signal?.throwIfAborted();
@@ -404,6 +405,29 @@ export async function whenRecordDerivedRepairsSettled(): Promise<void> {
   }
 }
 
+/** The sweep's round, while it runs, and how many other rounds wait for it to give way. */
+let backgroundRound: Promise<unknown> | null = null;
+let roundsWaiting = 0;
+
+/**
+ * The maintenance sweep's round. It does nothing while another repair is at work, and gives way after the page it is
+ * on to a round that an install starts, so two never write at once. `stopped` ends it in the same way.
+ */
+export async function runBackgroundRecordDerivedRepairRound(
+  system: SystemScope,
+  options: { readonly maxDurationMs: number; readonly stopped: () => boolean }
+): Promise<void> {
+  requireSystemScope(system);
+  if (backgroundRound || unsettledRepairs.size > 0 || options.stopped()) return;
+  const shouldStop = () => roundsWaiting > 0 || options.stopped();
+  backgroundRound = repairRound(system, { maxDurationMs: options.maxDurationMs, shouldStop });
+  try {
+    await backgroundRound;
+  } finally {
+    backgroundRound = null;
+  }
+}
+
 /**
  * How long a stopped round waits for the repair it stopped to reach its next signal check: a page already in a
  * database statement ends at the statement timeout (or the lock timeout while it waits for a lock), so wait that
@@ -441,23 +465,39 @@ export async function queueOffsetSortValueRepairs(
  */
 export async function runRecordDerivedRepairRound(
   system: SystemScope,
-  options: {
-    readonly connectorId?: string;
-    readonly limit?: number;
-    readonly maxDurationMs?: number;
-    readonly nowIso?: string;
-    /**
-     * Stops the round. After it aborts no new repair starts, a page in flight rolls back before it moves the
-     * cursor, and a repair that is hung is given up: it is recorded as a failure on its durable row (with the
-     * abort reason and a backoff). Its in-flight key is released when the repair it left running settles, so the maintenance sweep retries it and a second repair never starts beside it.
-     */
-    readonly signal?: AbortSignal;
-    /** After the signal aborts, how long to wait for the repair to stop before giving up on it (default: the bulk statement timeout plus 5 s). */
-    readonly stopGraceMs?: number;
-  } = {}
+  options: Omit<RepairRoundOptions, "shouldStop"> = {}
 ): Promise<RecordDerivedRepairRoundResult> {
   requireSystemScope(system);
+  if (backgroundRound) {
+    roundsWaiting += 1;
+    // If the signal ends the wait, the round below records that on each repair it did not start.
+    await abortable(backgroundRound, options.signal).catch(noop);
+    roundsWaiting -= 1;
+  }
+  return await repairRound(system, options);
+}
+
+interface RepairRoundOptions {
+  readonly connectorId?: string;
+  readonly limit?: number;
+  readonly maxDurationMs?: number;
+  readonly nowIso?: string;
+  /**
+   * Stops the round. After it aborts no new repair starts, a page in flight rolls back before it moves the
+   * cursor, and a repair that is hung is given up: it is recorded as a failure on its durable row (with the
+   * abort reason and a backoff). Its in-flight key is released when the repair it left running settles, so the maintenance sweep retries it and a second repair never starts beside it.
+   */
+  readonly signal?: AbortSignal;
+  /** Asked before each page: true ends the round there, with the rest still queued and no failure recorded. */
+  readonly shouldStop?: () => boolean;
+  /** After the signal aborts, how long to wait for the repair to stop before giving up on it (default: the bulk statement timeout plus 5 s). */
+  readonly stopGraceMs?: number;
+}
+
+async function repairRound(system: SystemScope, options: RepairRoundOptions): Promise<RecordDerivedRepairRoundResult> {
+  requireSystemScope(system);
   const deadline = Date.now() + (options.maxDurationMs ?? Number.POSITIVE_INFINITY);
+  const timeIsUp = () => Date.now() >= deadline || options.shouldStop?.() === true;
   const cap = options.limit ?? DEFAULT_LIST_LIMIT;
   // List one row past the cap: seeing it means the cap cut the list and the
   // round is incomplete even if everything it did list succeeds.
@@ -479,7 +519,7 @@ export async function runRecordDerivedRepairRound(
       await recordFailure(system, repair, options.signal.reason).catch(() => undefined);
       continue;
     }
-    if (Date.now() >= deadline || repairsInFlight.has(key)) {
+    if (timeIsUp() || repairsInFlight.has(key)) {
       incomplete = true;
       continue;
     }
@@ -499,7 +539,7 @@ export async function runRecordDerivedRepairRound(
         incomplete = true;
         continue;
       }
-      repairing = repairStream(system, current, deadline, options.signal);
+      repairing = repairStream(system, current, timeIsUp, options.signal);
       const settledSignal: Promise<void> = repairing.then(noop, noop).then(() => {
         repairSettled = true;
         unsettledRepairs.delete(settledSignal);

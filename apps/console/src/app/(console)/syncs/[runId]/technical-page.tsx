@@ -69,6 +69,7 @@ import {
   resolveRunConnectionId,
 } from "./run-detail-labels.ts";
 import { LiveRunStatus } from "../../components/live-run-status.tsx";
+import { isUserFacingProgressEvent } from "../../lib/run-progress.ts";
 import { RunDetailPoller } from "./run-detail-poller.tsx";
 import { describeSettledSyncDetailStatus } from "@pdpp/display/run-status";
 import {
@@ -1277,13 +1278,4 @@ function getLatestProgress(events: SpineEvent[]): LatestProgress | null {
     stream: typeof latest.stream_id === "string" && latest.stream_id ? latest.stream_id : null,
     total,
   };
-}
-
-function isUserFacingProgressEvent(event: SpineEvent): boolean {
-  const message = typeof event.data.message === "string" ? event.data.message : "";
-  return !(
-    message.startsWith("tracing enabled;") ||
-    message.startsWith("trace written to ") ||
-    message.startsWith("failed to write trace:")
-  );
 }

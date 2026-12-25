@@ -40,11 +40,11 @@ export const worldStateScenes = [
     id: "packages-install-verification",
     journey: "data-source-updates",
     // The server refuses a sync while the installed files do not verify, so the data source's page offers no
-    // Sync now to press; its main body says the files could not be checked and offers the reinstall button.
+    // Sync now to press; its main body says the files could not be checked and offers the repair button.
     pages: [{
       absent: ["Synced just now."],
-      also: ["Reinstall", "Last synced"],
-      expect: "DataConnect couldn’t check Steam’s files, so it can’t sync. Install it again.",
+      also: ["Repair", "Last synced"],
+      expect: "Steam needs a repair.",
       name: "source",
       path: "/data-sources/{conn:a}",
     }],

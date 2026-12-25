@@ -18,25 +18,25 @@ const links = (offer: Offer) => offer.line.flatMap((part) => (typeof part === "s
 test("a Mac gets the signed Apple chip file, with the signed Intel one beside it and no word about blocking", () => {
   const offer = offerFor("Mac", false, SIGNED);
   assert.deepEqual(offer.button, { href: at("aarch64_signed.dmg"), label: "Download for Mac" });
-  assert.equal(words(offer), "For Macs with an Apple chip (M1 or later). [Download for Intel]");
+  assert.equal(words(offer), "For Macs with an Apple chip (M1 or later), macOS 13.5 or later. [Download for Intel]");
   assert.deepEqual(links(offer), [at("x86_64_signed.dmg")]);
 });
 
 test("a Mac whose browser says it is Intel gets the two the other way round", () => {
   const offer = offerFor("Mac", true, SIGNED);
   assert.equal(offer.button.href, at("x86_64_signed.dmg"));
-  assert.equal(words(offer), "For Macs with an Intel chip. [Download for Apple chip]");
+  assert.equal(words(offer), "For Macs with an Intel chip, macOS 13.5 or later. [Download for Apple chip]");
   assert.deepEqual(links(offer), [at("aarch64_signed.dmg")]);
 });
 
 test("a release with no signed Mac file gives the unsigned one, and says so", () => {
   const offer = offerFor("Mac", false, UNSIGNED);
   assert.equal(offer.button.href, at("aarch64.dmg"));
-  assert.equal(words(offer), "For Macs with an Apple chip (M1 or later). [Download for Intel] This version isn’t signed yet, so macOS will block it at first. [How to open it]");
+  assert.equal(words(offer), "For Macs with an Apple chip (M1 or later), macOS 13.5 or later. [Download for Intel] This version isn’t signed yet, so macOS will block it at first. [How to open it]");
 });
 
 test("with one Mac file signed, only the other is called unsigned", () => {
-  assert.equal(words(offerFor("Mac", false, { ...UNSIGNED, macApple: SIGNED.macApple })), "For Macs with an Apple chip (M1 or later). [Download for Intel (not signed yet)]");
+  assert.equal(words(offerFor("Mac", false, { ...UNSIGNED, macApple: SIGNED.macApple })), "For Macs with an Apple chip (M1 or later), macOS 13.5 or later. [Download for Intel (not signed yet)]");
 });
 
 test("a Mac file the release lacks is never linked: the button goes to the release's page", () => {
