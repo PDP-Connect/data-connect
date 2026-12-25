@@ -75,12 +75,6 @@ services:
       # supervisor-managed Xvfb. Set this single deployment-wide override only
       # for the advanced headless/minimal path.
       PDPP_BROWSER_HEADLESS: ${PDPP_BROWSER_HEADLESS:-}
-      # Optional Google Data Portability OAuth app material. Required only to
-      # let owners add the API-backed Google Maps Data Portability source.
-      GOOGLE_DATAPORTABILITY_CLIENT_ID: ${GOOGLE_DATAPORTABILITY_CLIENT_ID:-}
-      GOOGLE_DATAPORTABILITY_CLIENT_SECRET: ${GOOGLE_DATAPORTABILITY_CLIENT_SECRET:-}
-      GOOGLE_DATAPORTABILITY_REDIRECT_URI: ${GOOGLE_DATAPORTABILITY_REDIRECT_URI:-}
-      GOOGLE_DATAPORTABILITY_RESOURCE_GROUPS: ${GOOGLE_DATAPORTABILITY_RESOURCE_GROUPS:-}
     volumes:
       - pdpp-data:/var/lib/pdpp
       # Read-only view of the database volume, only so the background index

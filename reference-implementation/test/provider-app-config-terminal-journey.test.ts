@@ -190,6 +190,7 @@ test("terminal journey: configure Google app once -> add Calendar + Contacts -> 
     );
     assert.ok(group, "shared-google-oauth-app group must be discoverable without prior knowledge of its token");
     assert.equal(group.provider_identity_label, "Shared Google OAuth App");
+    assert.equal(group.sign_in_host, "oauth2.googleapis.com", "the owner reads where the values go");
     const logicalKeys = group.logical_keys.map((f: { logical_key: string }) => f.logical_key).sort();
     assert.deepEqual(logicalKeys, ["client_id", "client_secret"]);
     for (const field of group.logical_keys) {
@@ -220,6 +221,7 @@ test("terminal journey: configure Google app once -> add Calendar + Contacts -> 
     const configure = await fetchJson(`${asUrl}/_ref/provider-app-config`, {
       body: JSON.stringify({
         identity_group: "shared-google-oauth-app",
+        sign_in_version: group.sign_in_version,
         values: { client_id: "console-configured-client-id", client_secret: "console-configured-client-secret" },
       }),
       headers: { "Content-Type": "application/json", Cookie: OPEN_SESSION_COOKIE },

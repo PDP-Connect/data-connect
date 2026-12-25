@@ -1122,13 +1122,16 @@ async function resolveStartedRelease(
   try {
     release = await ctx.resolveSignInRelease(connectorId);
   } catch (err) {
-    // No release any more (uninstalled) says so in its own words; any other failure, including an install that
-    // cannot be read or no longer verifies, is a read that did not complete, not a change.
+    // No release any more (uninstalled), or one that now signs in elsewhere, says so in its own words; any other
+    // failure, including an install that cannot be read or no longer verifies, is a read that did not complete, not
+    // a change.
     const code = (err as { code?: unknown } | null)?.code;
     const refusal =
       code === "provider_auth_release_required"
         ? { code, message: (err as Error).message, reason: "release_required", status: 409 }
-        : { code: "provider_auth_release_unreadable", message: RELEASE_UNREADABLE_MESSAGE, reason: "release_unreadable", status: 503 };
+        : code === "provider_auth_settings_foreign"
+          ? { code: "provider_auth_release_changed", message: RELEASE_CHANGED_MESSAGE, reason: "release_changed", status: 409 }
+          : { code: "provider_auth_release_unreadable", message: RELEASE_UNREADABLE_MESSAGE, reason: "release_unreadable", status: 503 };
     await emitCallbackAudit(ctx, res, {
       connectorId,
       error: errWithCode(refusal.code),

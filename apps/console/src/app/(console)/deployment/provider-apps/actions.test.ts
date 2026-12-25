@@ -30,7 +30,7 @@ const ACTIONS_FILE = `${HERE}actions.ts`;
 const REQUIRES_IDENTITY_GROUP_RE = /if \(!identityGroup\) \{\s*redirect\(pageHref\(\{ error:/;
 const SKIPS_BLANK_FIELDS_RE = /if \(!value\) \{\s*continue;\s*\}/;
 const REQUIRES_NONEMPTY_VALUES_RE = /if \(Object\.keys\(values\)\.length === 0\) \{\s*redirect\(pageHref\(\{ error:/;
-const SETS_CONFIG_BATCH_RE = /await setProviderAppConfig\(\{ identityGroup, values \}\);/;
+const SETS_CONFIG_BATCH_RE = /await setProviderAppConfig\(\{ identityGroup, signInVersion, values \}\);/;
 const SUCCESS_NOTICE_RE = /pageHref\(\{ notice: "saved" \}\)/;
 const RAW_EXCEPTION_TEXT_RE = /err\.message|errorMessage\(err\)|String\(err\)/;
 const ERROR_REDIRECT_USES_CLASSIFIED_COPY_RE =

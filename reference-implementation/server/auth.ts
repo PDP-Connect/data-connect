@@ -61,6 +61,7 @@ import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import { listActiveBindingsForGrant, projectBindingForWire } from "./connection-identity.ts";
 import { isGrantableArchivedEntry } from "./recovered-fragment.ts";
 import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "./connector-install/source-identity-refusal.ts";
+import { asksForForeignSettings, FOREIGN_SETTINGS_MESSAGE } from "./connector-environment-access.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "./connector-key.ts";
 import {
   invalidConnectorManifest,
@@ -7606,6 +7607,9 @@ export async function registerConnector(
   // An installed package was checked when it was built, and one kept from an earlier release must still start.
   if (!options.verifiedSourceDeclaration) {
     requireOfferedManifest(manifest);
+    if (asksForForeignSettings(manifest)) {
+      throw invalidConnectorManifest(FOREIGN_SETTINGS_MESSAGE);
+    }
   }
   // A package that the installer or the server's own shipped set brings can be one from an earlier release, installed
   // before or restored now. It stays usable, and a stream of it whose time field holds no date cannot be limited by date.

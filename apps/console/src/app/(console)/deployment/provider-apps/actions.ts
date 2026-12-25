@@ -8,6 +8,7 @@ import { redirect } from "next/navigation";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { RefRequestError, setProviderAppConfig } from "../../lib/ref-client.ts";
+import { refErrorCode } from "../../lib/static-secret-refusal.ts";
 import { type OwnerFacingSaveError, ownerErrorCopy } from "./owner-error-copy.ts";
 
 const PAGE_PATH = "/server-checks/sign-in-apps-for-data-sources";
@@ -33,7 +34,7 @@ function classifySaveError(err: unknown): OwnerFacingSaveError {
     return { kind: "unreachable" };
   }
   if (err instanceof RefRequestError) {
-    return { kind: "request_failed", status: err.status };
+    return { code: refErrorCode(err.bodyText), kind: "request_failed", status: err.status };
   }
   return { kind: "unknown" };
 }
@@ -50,6 +51,8 @@ export async function setProviderAppConfigAction(formData: FormData) {
     redirect(pageHref({ error: "Missing provider identity." }));
   }
 
+  // The address that the form showed. The server refuses the save when it is another one by now.
+  const signInVersion = asString(formData.get("sign_in_version"));
   const values: Record<string, string> = {};
   for (const [name, entry] of formData.entries()) {
     if (!name.startsWith(FIELD_PREFIX)) {
@@ -68,7 +71,7 @@ export async function setProviderAppConfigAction(formData: FormData) {
 
   let target = pageHref({ notice: "saved" });
   try {
-    await setProviderAppConfig({ identityGroup, values });
+    await setProviderAppConfig({ identityGroup, signInVersion, values });
     revalidatePath(PAGE_PATH);
   } catch (err) {
     target = pageHref({ error: ownerErrorCopy(classifySaveError(err)) });
