@@ -55,7 +55,7 @@ import {
   approvalRowTypeCount,
   approvalSomeLimited,
 } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
-import { approvalHiddenTickedSummary, approvalRowAccounts, approvalServiceGroupKey } from "../../../../../reference-implementation/vendor/display/src/identity/approval-sources.ts";
+import { approvalHiddenTickedSummary, approvalRowAccounts, approvalServiceGroupKey, approvalShortTypeNames } from "../../../../../reference-implementation/vendor/display/src/identity/approval-sources.ts";
 import { IcInput } from "@pdpp/brand-react";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
@@ -312,10 +312,10 @@ function TypeRow({ choices, formId, scripted, source, stream }: {
   );
 }
 
-/** The labels a closed row lists: what the source holds, the types no bulk choice reaches left to the opened list. */
+/** What a closed row lists: what the source holds, by short names; the types no bulk choice reaches are left to the opened list. */
 function previewLabels(source: ConsentSourceModel): string[] {
   const ordinary = source.streams.filter(stream => !stream.inventoryOnly);
-  return (ordinary.length ? ordinary : source.streams).map(stream => stream.label);
+  return approvalShortTypeNames(source.name, (ordinary.length ? ordinary : source.streams).map(stream => stream.label));
 }
 
 /** One data source: its tick, its account, what it holds, and the control that opens its types. */

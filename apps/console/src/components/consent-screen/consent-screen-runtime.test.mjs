@@ -570,6 +570,19 @@ test("a page as served to a browser without its scripts has no count, no reason 
   }
 });
 
+test("a closed row lists its types by short names, and the opened list keeps the full labels", async () => {
+  const view = render(createElement(ConsentScreen, {
+    model,
+    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  }));
+  assert.equal(
+    view.container.querySelector("[data-approval-type-preview]").textContent,
+    "Playlists, Playlist tracks, Saved tracks, Profile, Recently played contexts, Top artists, Top tracks",
+  );
+  for (const stream of model.sources[0].streams) assert.ok(view.getByRole("checkbox", { name: stream.label, hidden: true }));
+});
+
 test("field titles label controls without exposing raw names", async () => {
   const titledModel = structuredClone(model);
   titledModel.sources[0].streams[0].fields = [

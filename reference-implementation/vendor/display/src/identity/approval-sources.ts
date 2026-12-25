@@ -143,3 +143,20 @@ export function approvalAccountRowName(serviceName: string, grouped: boolean, ac
 export function approvalSourceSearchFrom(reviewing: boolean): number {
   return reviewing ? APPROVAL_REVIEW_SOURCE_SEARCH_FROM : APPROVAL_SOURCE_SEARCH_FROM;
 }
+
+/**
+ * The type names a closed source row lists. The row already says whose they are, so a leading "Your " goes, and so does
+ * the source's own name where more words follow it (at the end of a label it stays: "Files shared in Slack"). Two names
+ * that would then read the same are both given in full. The opened list always shows the full labels.
+ */
+export function approvalShortTypeNames(sourceName: string, labels: readonly string[]): string[] {
+  const name = sourceName.trim().replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const own = name ? new RegExp(`(?<![\\p{L}\\p{N}-])${name}\\s+(?=\\S)`, "giu") : null;
+  const short = labels.map((label) => {
+    const rest = label.replace(/^Your\s+(?=\S)/u, "");
+    const words = (own ? rest.replace(own, "") : rest).trim();
+    return words.replace(/^\p{Ll}/u, (first) => first.toUpperCase());
+  });
+  const read = short.map((words) => words.toLowerCase());
+  return short.map((words, index) => (read.indexOf(read[index]!) === read.lastIndexOf(read[index]!) ? words : labels[index]!));
+}

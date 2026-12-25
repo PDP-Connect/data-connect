@@ -14,6 +14,7 @@ import {
   compareApprovalSources,
   groupApprovalSources,
   approvalRowAccounts,
+  approvalShortTypeNames,
 } from "./approval-sources.ts";
 import { countOfWords } from "../text/plain-words.ts";
 
@@ -91,4 +92,28 @@ test("two accounts of one service never read the same, and one account keeps its
     e: "", f: "sam@example.com",
     g: "Account", h: "laptop",
   });
+});
+
+test("a closed row's type names drop what the row already says: a leading Your and the source's own name", () => {
+  assert.deepEqual(
+    approvalShortTypeNames("Amazon", ["Your Amazon orders", "Your order line items", "Your Amazon account"]),
+    ["Orders", "Order line items", "Account"],
+  );
+  assert.deepEqual(
+    approvalShortTypeNames("Reddit", ["Your saved Reddit items", "Recently played", "Your yearly summary"]),
+    ["Saved items", "Recently played", "Yearly summary"],
+  );
+  // The name is dropped only as its own words, whatever its letters' case and punctuation.
+  assert.deepEqual(approvalShortTypeNames("H-E-B", ["Your h-e-b receipts", "Your H-E-Butt notes"]), ["Receipts", "H-E-Butt notes"]);
+});
+
+test("the source's name stays where nothing follows it, so no label ends on a preposition", () => {
+  assert.deepEqual(approvalShortTypeNames("Slack", ["Files shared in Slack", "Your Slack"]), ["Files shared in Slack", "Slack"]);
+});
+
+test("two short names that would read the same in a row are both given in full", () => {
+  assert.deepEqual(
+    approvalShortTypeNames("Chase", ["Your Chase statements", "Statements", "Your Chase cards"]),
+    ["Your Chase statements", "Statements", "Cards"],
+  );
 });
