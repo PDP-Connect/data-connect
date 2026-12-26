@@ -8,10 +8,9 @@
 
 import { Fragment, useSyncExternalStore } from "react";
 import { type ChipReport, deviceOf, saysIntel } from "./device.ts";
-import { type Downloads, offerFor, type Offer, readDownloads } from "./downloads.ts";
+import { type Downloads, offerFor, type Offer, PLAIN, readDownloads } from "./downloads.ts";
 
 // The server cannot know the computer, so the first paint is plain and the visitor's own offer arrives in the browser.
-const PLAIN = offerFor(null, false, null);
 let offer = PLAIN;
 let started = false;
 const listeners = new Set<() => void>();
