@@ -36,6 +36,7 @@ import { startServer as startServerBase } from "../server/index.ts";
 import {
   __setPostgresLocalDeviceDuplicateDiscoveryHookForTest,
   closePostgresStorage,
+  getPostgresPool,
   initPostgresStorage,
   postgresQuery,
 } from "../server/postgres-storage.ts";
@@ -446,6 +447,17 @@ test("D4 (Postgres): a SECOND enroll for an already-ingesting connector type com
           });
           assert.equal(codeResp.status, 201);
 
+          // A successful fast answer alone wouldn't catch a table-sized
+          // cursor drift scan that happens not to find any wrong rows.
+          const pool = getPostgresPool();
+          const originalQuery = pool.query;
+          const recordReads: string[] = [];
+          pool.query = function watched(this: typeof pool, ...args: unknown[]) {
+            const input = args[0] as string | { text?: string };
+            const sql = typeof input === "string" ? input : input?.text;
+            if (sql && /\bFROM\s+records\b/i.test(sql)) recordReads.push(sql);
+            return Reflect.apply(originalQuery, this, args);
+          } as typeof pool.query;
           let enrollResp: { status: number; body: Record<string, unknown> } | undefined;
           try {
             enrollResp = await Promise.race([
@@ -468,10 +480,12 @@ test("D4 (Postgres): a SECOND enroll for an already-ingesting connector type com
               ),
             ]);
           } finally {
+            pool.query = originalQuery;
             release.resolve();
             await held.catch(() => undefined);
           }
 
+          assert.deepEqual(recordReads, [], "identical second enrollment must not scan saved records");
           assert.ok(enrollResp, "second enroll must have resolved");
           assert.equal(
             enrollResp.status,

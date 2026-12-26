@@ -172,8 +172,9 @@ export function checkConfinedFile(
   ) {
     throw new LocalSourceError(`${label} must stay within the local source root.`)
   }
+  const realRoot = nativeCall(label, () => realpathSync(root))
   const resolved = nativeCall(label, () => realpathSync(candidate))
-  if (resolved !== root && !resolved.startsWith(`${root}${sep}`)) {
+  if (resolved !== realRoot && !resolved.startsWith(`${realRoot}${sep}`)) {
     throw new LocalSourceError(`${label} escapes the local source root.`)
   }
   const stat = nativeCall(label, () => lstatSync(resolved))

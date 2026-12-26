@@ -175,6 +175,9 @@ function sourceInputFiles(projectRoot) {
     join(projectRoot, "package.json"),
     join(projectRoot, "pnpm-lock.yaml"),
     join(projectRoot, "pnpm-workspace.yaml"),
+    ...Object.values(workspacePatches(projectRoot)).map(patch =>
+      join(projectRoot, patch)
+    ),
     // The recipe itself is a behavior-affecting input: changing it must
     // invalidate any cache built under the old recipe.
     join(projectRoot, "scripts", "ensure-reference-stack.js"),
@@ -586,6 +589,9 @@ function copyRebuiltPackages(fromModules, toModules) {
 //    them, pnpm would fetch the published copy of the same name instead.
 //  - the install scripts the rebuild step runs on purpose (REBUILT_PACKAGES); the
 //    install itself runs with --ignore-scripts.
+//  - the workspace's patches, copied to the same relative path. An override can
+//    give a package a version that it only works with after its patch, so one
+//    without the other ships a broken package.
 //  - the workspace's release-age policy. The stage installs from the
 //    workspace's lock, so it must accept and refuse the same packages; without
 //    the named exclusions a package the workspace allows on purpose is refused.
@@ -594,6 +600,13 @@ const RELEASE_AGE_SETTINGS = [
   "minimumReleaseAgeExclude",
   "minimumReleaseAgeStrict",
 ]
+
+function workspacePatches(projectRoot) {
+  const workspace = load(
+    readFileSync(join(projectRoot, "pnpm-workspace.yaml"), "utf8")
+  )
+  return workspace.patchedDependencies ?? {}
+}
 
 export function createStagedWorkspaceYaml(projectRoot) {
   const workspace = load(
@@ -616,10 +629,75 @@ export function createStagedWorkspaceYaml(projectRoot) {
         ])
       ),
     },
+    ...(workspace.patchedDependencies
+      ? { patchedDependencies: workspace.patchedDependencies }
+      : {}),
     allowBuilds: Object.fromEntries(
       REBUILT_PACKAGES.map(packageName => [packageName, true])
     ),
   })
+}
+
+// Every package that the workspace patches must be patched in the stage too,
+// with the same patch. pnpm records what it applied in the lock that it wrote:
+// the hash of each patch, and that hash in the key of each patched package.
+export function assertStageUsesWorkspacePatches(projectRoot, stageRoot) {
+  const wanted = Object.keys(workspacePatches(projectRoot))
+  if (wanted.length === 0) return
+  const workspaceProject = lockProject(join(projectRoot, "pnpm-lock.yaml"))
+  const stageProject = lockProject(join(stageRoot, "pnpm-lock.yaml"))
+  const patchHash = project => name => {
+    const entry = project.patchedDependencies?.[name]
+    return typeof entry === "string" ? entry : entry?.hash
+  }
+  const unpatched = wanted.filter(name => {
+    const hash = patchHash(stageProject)(name)
+    if (!hash || hash !== patchHash(workspaceProject)(name)) return true
+    // A patch may name one version (`name@1.2.3`) or all of them (`name`).
+    const prefix = name.lastIndexOf("@") > 0 ? name : `${name}@`
+    const installed = Object.keys(stageProject.snapshots ?? {}).filter(key =>
+      key.startsWith(prefix)
+    )
+    return (
+      installed.length === 0 ||
+      installed.some(key => !key.includes(`(patch_hash=${hash})`))
+    )
+  })
+  if (unpatched.length > 0) {
+    fail(
+      `the staged install is missing patches that the workspace applies: ${unpatched.join(", ")}`
+    )
+  }
+}
+
+// The app unpacks every connector with this reader. Read a real package archive
+// with the staged copy, on the staged Node: the repository's own tests run the
+// workspace's copy, which can be a different one.
+const CONNECTOR_TOOLS = "@opendatalabs/data-connectors-tools"
+export function assertConnectorArchiveReader(stageRoot, nodeBinary) {
+  const { dependencies = {} } = JSON.parse(
+    readFileSync(join(stageRoot, "package.json"), "utf8")
+  )
+  const archive = /^file:(.+\.tgz)$/.exec(dependencies[CONNECTOR_TOOLS] ?? "")?.[1]
+  if (!archive) return
+  const result = spawnSync(
+    resolve(nodeBinary),
+    [
+      "--input-type=module",
+      "-e",
+      `import { readFileSync } from "node:fs"
+const core = import.meta.resolve(${JSON.stringify(`${CONNECTOR_TOOLS}/installer-core`)})
+const { readTarGzEntries } = await import(new URL("tar-stream.mjs", core))
+const entries = await readTarGzEntries(readFileSync(${JSON.stringify(archive)}), { maxUnpackedBytes: 64 * 1024 * 1024 })
+const manifest = entries.find(entry => entry.path === "package/package.json")
+if (JSON.parse(manifest.buffer).name !== ${JSON.stringify(CONNECTOR_TOOLS)}) throw new Error("the archive was read wrongly")`,
+    ],
+    { cwd: stageRoot, encoding: "utf8", timeout: 60_000 }
+  )
+  if (result.error || result.status !== 0) {
+    const detail = (result.error?.message || result.stderr || result.stdout || "").trim()
+    fail(`the staged app cannot unpack a connector: ${detail}`)
+  }
 }
 
 // pnpm writes the pinned pnpm's own packages as a first YAML document, ahead
@@ -742,6 +820,10 @@ export function installStagedDependencies(projectRoot, stageRoot, nodeBinary) {
     join(projectRoot, "pnpm-lock.yaml"),
     join(stageRoot, "pnpm-lock.yaml")
   )
+  for (const patch of Object.values(workspacePatches(projectRoot))) {
+    mkdirSync(dirname(join(stageRoot, patch)), { recursive: true })
+    copyFileSync(join(projectRoot, patch), join(stageRoot, patch))
+  }
   const scriptEnv = {
     ...process.env,
     PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
@@ -756,6 +838,7 @@ export function installStagedDependencies(projectRoot, stageRoot, nodeBinary) {
     { cwd: stageRoot, env: scriptEnv }
   )
   assertStageUsesWorkspaceLock(projectRoot, stageRoot)
+  assertStageUsesWorkspacePatches(projectRoot, stageRoot)
   const target = process.env.PDPP_NODE_VERSION || nodeVersion(nodeBinary)
   const cacheRoot = process.env.NATIVE_REBUILD_CACHE_DIR
   const cached = cacheRoot
@@ -1195,6 +1278,7 @@ export function stageReferenceStack({
     installStagedDependencies(resolvedProjectRoot, temporaryRoot, nodeBinary)
     writeLaunchScript(temporaryRoot)
     assertNativeFiles(temporaryRoot)
+    assertConnectorArchiveReader(temporaryRoot, nodeBinary)
     const manifest = buildManifest({
       nodeBinary,
       profile: resolvedProfile,

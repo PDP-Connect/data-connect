@@ -80,6 +80,7 @@ const safeCodes = new Set([
   "embedding_contract_unavailable",
   "owner_password_required",
   "host_home_unusable",
+  "host_system_unsupported",
   "remote_disconnect_acknowledgment_required",
   "unsupported",
   "cleanup_debt",
@@ -125,11 +126,15 @@ function body(request: Request): Record<string, unknown> {
 const defaultMaskedFailureLog = (failure: { errorClass: string; code: string | null }) =>
   console.error(`remote access: a ${failure.errorClass} with code ${failure.code ?? "none"} was answered as reachability_unavailable`);
 
+/** Gozar supports Linux and macOS only, so on Windows opening DataConnect again never brings a host. */
+export const noHostReason = (platform: NodeJS.Platform = process.platform): ReachabilityError =>
+  new ReachabilityError(platform === "win32" ? "host_system_unsupported" : "host_runtime_unavailable");
+
 export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext): void {
   assertRouteGuards("Owner reachability", ctx, ["requireToken", "requireOwner", "requireAdmin", "requireAdminBearer"]);
   function service(): RemoteAccessRoute {
     if (!ctx.service) {
-      throw ctx.unavailable ?? new ReachabilityError("host_runtime_unavailable");
+      throw ctx.unavailable ?? noHostReason();
     }
     return ctx.service;
   }
@@ -182,11 +187,11 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
     "host.platform": { known: true, value: process.platform },
   }));
   get("/state-paths", async () => {
-    if (!ctx.statePaths) throw ctx.unavailable ?? new ReachabilityError("host_runtime_unavailable");
+    if (!ctx.statePaths) throw ctx.unavailable ?? noHostReason();
     return ctx.statePaths.inspect();
   });
   post("/state-paths/fix", async () => {
-    if (!ctx.statePaths) throw ctx.unavailable ?? new ReachabilityError("host_runtime_unavailable");
+    if (!ctx.statePaths) throw ctx.unavailable ?? noHostReason();
     return ctx.statePaths.fix();
   });
   get("/host-settings", async () =>

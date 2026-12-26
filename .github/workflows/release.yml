@@ -239,8 +239,13 @@ jobs:
 
     runs-on: ${{ matrix.platform }}
 
+    # The commit the installers come from; add-a-source takes its check from it.
+    outputs:
+      commit: ${{ steps.checkout.outputs.commit }}
+
     steps:
       - name: Checkout repository
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -671,17 +676,37 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  clean-install-built-windows:
-    if: github.event_name == 'workflow_dispatch' && inputs.release_tag == ''
+  # The packaged app itself, on a machine that never had it: install, start,
+  # add one data source, read one record back, and find both again after a
+  # restart. Nothing is published before every system passed. Tests of the
+  # source tree cannot stand in for this: an installer can miss a file that the
+  # workspace has. On Linux this starts the .deb; no job starts the AppImage.
+  add-a-source:
+    if: inputs.publish_tag != '' || github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag == '')
     needs: build
-    runs-on: windows-latest
-    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-15
+            artifact_key: macos-arm64
+          - platform: macos-15-intel
+            artifact_key: macos-x64
+          - platform: ubuntu-24.04
+            artifact_key: linux-x64
+          - platform: windows-latest
+            artifact_key: windows-x64
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 40
     env:
       EVIDENCE_DIR: ${{ github.workspace }}/clean-install-evidence
     steps:
-      - name: Checkout acceptance script
+      - name: Checkout acceptance scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.build.outputs.commit }}
           persist-credentials: false
 
       - name: Setup Node.js
@@ -690,64 +715,70 @@ jobs:
           node-version: "24.24.0"
           package-manager-cache: false
 
-      - name: Download branch-built Windows installer
+      - name: Download the installer this run built
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: manual-install-windows-x64
+          name: manual-install-${{ matrix.artifact_key }}
           path: installer
 
-      - name: Install and launch on a clean Windows runner
-        shell: pwsh
+      - name: Make an owner password
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          $appData = Join-Path $env:APPDATA 'dev.dataconnect'
-          if (Test-Path $appData) {
-            Write-Output "::error::$appData exists before install; the VM is not clean."
-            exit 1
-          }
-          $installers = @(Get-ChildItem 'installer' -Recurse -File -Filter '*-setup.exe')
-          if ($installers.Count -ne 1) { Write-Output "::error::Expected exactly one branch-built Windows installer, found $($installers.Count)."; exit 1 }
-          $installer = $installers[0]
-          New-Item -ItemType Directory -Force -Path $env:EVIDENCE_DIR | Out-Null
-          $install = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait -PassThru
-          "installer exit code: $($install.ExitCode)" | Tee-Object -FilePath "$env:EVIDENCE_DIR/install.log"
-          if ($install.ExitCode -ne 0) { exit 1 }
-          $uninstall = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
-            Get-ItemProperty | Where-Object { $_.DisplayName -eq 'DataConnect' } | Select-Object -First 1
-          if (-not $uninstall) { Write-Output '::error::DataConnect uninstall entry not found'; exit 1 }
-          $installDir = $uninstall.InstallLocation.Trim('"')
-          $exe = Get-ChildItem $installDir -Filter *.exe |
-            Where-Object { $_.Name -notmatch '^(uninstall|pdpp-node)' } | Select-Object -First 1
-          if (-not $exe) { Write-Output '::error::No app executable in install directory'; exit 1 }
-          Start-Process -FilePath $exe.FullName
-          "APP_DATA_DIR=$appData" >> $env:GITHUB_ENV
-          "APP_LOG_DIR=$(Join-Path $env:LOCALAPPDATA 'dev.dataconnect\logs')" >> $env:GITHUB_ENV
+          mkdir -p "$EVIDENCE_DIR"
+          password="$(node -p 'require("node:crypto").randomBytes(24).toString("hex")')"
+          echo "::add-mask::$password"
+          echo "DATACONNECT_OWNER_PASSWORD=$password" >> "$GITHUB_ENV"
+
+      - name: Install and launch
+        uses: ./.github/actions/install-and-launch-app
+        with:
+          installer-directory: installer
+          evidence-directory: ${{ env.EVIDENCE_DIR }}
 
       - name: Assert fresh-install sidecars are serving
         shell: bash
         run: node scripts/clean-install-acceptance.mjs --app-data-dir "$APP_DATA_DIR" --log-file "$APP_LOG_DIR/DataConnect.log" --timeout-ms 300000
 
-      - name: Collect clean-install evidence
-        if: always()
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path "$env:EVIDENCE_DIR/app-logs" | Out-Null
-          if (Test-Path "$env:APP_LOG_DIR") { Copy-Item "$env:APP_LOG_DIR\*" "$env:EVIDENCE_DIR/app-logs" -Recurse -Force }
-          if (Test-Path "$env:APP_DATA_DIR") { Get-ChildItem "$env:APP_DATA_DIR" -Recurse | Format-Table -AutoSize | Out-File "$env:EVIDENCE_DIR/app-data-listing.txt" }
-          Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | Format-Table -AutoSize -Wrap | Out-String -Width 4096 | Out-File "$env:EVIDENCE_DIR/processes.txt"
+      - name: Add a source and read its record
+        shell: bash
+        run: node scripts/add-source-acceptance.mjs --app-data-dir "$APP_DATA_DIR"
 
-      - name: Upload clean-install evidence
+      - name: End the app and start it again
+        uses: ./.github/actions/restart-app
+
+      - name: Find the source and its record after the restart
+        shell: bash
+        run: |
+          node scripts/clean-install-acceptance.mjs --app-data-dir "$APP_DATA_DIR" --log-file "$APP_LOG_DIR/DataConnect.log" --timeout-ms 300000
+          node scripts/add-source-acceptance.mjs --app-data-dir "$APP_DATA_DIR" --after-restart
+
+      # The app answers some faults with only "could not complete the request".
+      # Its log has the place in the code.
+      - name: Show the errors in the app's log
+        if: failure()
+        shell: bash
+        run: grep -h '"level":[56]0' "${APP_LOG_DIR:-.}/DataConnect.log" | tail -n 5 || true
+
+      # Logs only: the app-data directory also holds keys.
+      - name: Collect app logs
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$EVIDENCE_DIR/app-logs"
+          [ -d "${APP_LOG_DIR:-}" ] && cp -R "$APP_LOG_DIR"/. "$EVIDENCE_DIR/app-logs/" || true
+
+      - name: Upload app logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: clean-install-branch-windows-latest
+          name: add-a-source-${{ matrix.artifact_key }}
           path: clean-install-evidence
           if-no-files-found: warn
           retention-days: 14
 
   publish:
     if: inputs.publish_tag != '' || github.event_name == 'release'
-    needs: build
+    needs: [build, add-a-source]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -1096,60 +1127,14 @@ jobs:
             echo "::error::Expected one $ASSET_PATTERN asset on $RELEASE_TAG, found $asset_count."
             exit 1
           fi
-          echo "INSTALLER=$installer_path" >> "$GITHUB_ENV"
           # shellcheck disable=SC2016 # ${...} is a JS template literal, not shell.
           node -e 'const fs = require("node:fs"); const { createHash } = require("node:crypto"); const file = process.argv[1]; console.log(`${createHash("sha256").update(fs.readFileSync(file)).digest("hex")}  ${file}`)' "$installer_path" > "$EVIDENCE_DIR/installer.sha256"
 
-      - name: Install and launch (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          app_data="$HOME/Library/Application Support/dev.dataconnect"
-          if [ -e "$app_data" ]; then
-            echo "::error::$app_data exists before install; the VM is not clean."
-            exit 1
-          fi
-          mount_dir="$(mktemp -d)"
-          hdiutil attach "$INSTALLER" -nobrowse -readonly -mountpoint "$mount_dir" | tee "$EVIDENCE_DIR/install.log"
-          ditto "$mount_dir/DataConnect.app" /Applications/DataConnect.app
-          hdiutil detach "$mount_dir" | tee -a "$EVIDENCE_DIR/install.log"
-          codesign -dv --verbose=2 /Applications/DataConnect.app >>"$EVIDENCE_DIR/install.log" 2>&1 || true
-          # Hosted macOS runners keep a logged-in Aqua session, so LaunchServices
-          # starts the real bundle the same way a Finder double-click does.
-          open -a /Applications/DataConnect.app
-          echo "APP_DATA_DIR=$app_data" >> "$GITHUB_ENV"
-          echo "APP_LOG_DIR=$HOME/Library/Logs/dev.dataconnect" >> "$GITHUB_ENV"
-
-      - name: Install and launch (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $appData = Join-Path $env:APPDATA 'dev.dataconnect'
-          if (Test-Path $appData) {
-            Write-Output "::error::$appData exists before install; the VM is not clean."
-            exit 1
-          }
-          # Tauri NSIS installers are per-user here (installMode currentUser)
-          # and accept the standard NSIS silent flag.
-          $install = Start-Process -FilePath (Resolve-Path $env:INSTALLER) -ArgumentList '/S' -Wait -PassThru
-          "installer exit code: $($install.ExitCode)" | Tee-Object -FilePath "$env:EVIDENCE_DIR/install.log"
-          if ($install.ExitCode -ne 0) { exit 1 }
-          $uninstall = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
-            Get-ItemProperty | Where-Object { $_.DisplayName -eq 'DataConnect' } | Select-Object -First 1
-          if (-not $uninstall) { Write-Output '::error::DataConnect uninstall entry not found'; exit 1 }
-          $uninstall | Format-List | Out-File -Append "$env:EVIDENCE_DIR/install.log"
-          $installDir = $uninstall.InstallLocation.Trim('"')
-          $exe = Get-ChildItem $installDir -Filter *.exe |
-            Where-Object { $_.Name -notmatch '^(uninstall|pdpp-node)' } | Select-Object -First 1
-          if (-not $exe) { Write-Output "::error::No app executable in $installDir"; exit 1 }
-          Get-ChildItem $installDir | Out-File -Append "$env:EVIDENCE_DIR/install.log"
-          Start-Process -FilePath $exe.FullName
-          "APP_DATA_DIR=$appData" >> $env:GITHUB_ENV
-          # Tauri app_log_dir() on Windows is the local, not roaming, app-data
-          # folder (tauri 2.11.6 src/path/desktop.rs:285-287).
-          "APP_LOG_DIR=$(Join-Path $env:LOCALAPPDATA 'dev.dataconnect\logs')" >> $env:GITHUB_ENV
+      - name: Install and launch
+        uses: ./.github/actions/install-and-launch-app
+        with:
+          installer-directory: installer
+          evidence-directory: ${{ env.EVIDENCE_DIR }}
 
       # First-run claim: fresh install, app ran, owner password not yet set.
       # Also checks the sidecars serve. It does not render or check the setup
@@ -1195,7 +1180,7 @@ jobs:
     needs:
       - changes
       - build
-      - clean-install-built-windows
+      - add-a-source
       - publish
       - publish-core-image
       - promote-core-latest

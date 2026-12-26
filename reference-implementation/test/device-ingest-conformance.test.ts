@@ -46,6 +46,7 @@ import {
   ingestRecords,
   setClientEventEnqueueHook,
 } from "../server/records.ts";
+import { runRecordDerivedRepairRound } from "../server/record-derived-repair.ts";
 import { __setDeviceIngestPhaseFaultHookForTest } from "../server/routes/ref-device-exporters.ts";
 import { __setLexicalBackfillPhaseHookForTest } from "../server/search.ts";
 import { currentStorageGeneration } from "../server/storage-generation.ts";
@@ -54,7 +55,7 @@ import { catchUpConnectionSearchWords, runSearchIndexDirtyReconcileRound } from 
 import { POSTGRES_WORDS_SUFFIX, postgresSearchDocument } from "../server/search-words.ts";
 import { __setLexicalWordsUpgradePhaseHookForTest, upgradeLexicalWords } from "../server/search-words-upgrade.ts";
 import { configureSemanticBackend } from "../server/search-semantic.ts";
-import { isSearchIndexScopeDirty } from "../server/stores/search-index-dirty-store.ts";
+import { countDirtySearchIndexScopes, isSearchIndexScopeDirty } from "../server/stores/search-index-dirty-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { createPostgresSchedulerStore } from "../server/stores/scheduler-store.ts";
@@ -1491,6 +1492,19 @@ async function enrollConfiguredDevice(
   return device;
 }
 
+/**
+ * Each enrollment here changes the stored manifest twice, and queues a repair for the connections that exist. A scenario
+ * that looks at that queue starts with it done.
+ */
+async function finishQueuedRepairs(): Promise<void> {
+  assert.equal((await runRecordDerivedRepairRound(systemScope("finish queued repairs in a test"))).failed, 0);
+  for (let round = 0; round < 20 && (await countDirtySearchIndexScopes()) > 0; round += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each round takes up what the one before left.
+    await runSearchIndexDirtyReconcileRound({ maxDurationMs: 5000, pageSize: 100 });
+  }
+  assert.equal(await countDirtySearchIndexScopes(), 0, "the queued repairs must be done before the scenario");
+}
+
 interface ClientEventNotification extends Row {
   connectorInstanceId?: string;
   version: number;
@@ -1628,6 +1642,7 @@ async function runPhaseFaultMatrix(driver: Driver): Promise<void> {
 
   await runSerial(phases, async ([phase, hookKind]) => {
     const device = await enrollConfiguredDevice(driver, `phase-${phase}`);
+    await finishQueuedRepairs();
     const key = `key-${phase}`;
     const suffixKey = `${key}-suffix`;
     const records =
@@ -3982,15 +3997,14 @@ async function failInsertOf(key: string): Promise<() => Promise<void>> {
 }
 
 async function runGroupEqualsOneByOneOracle(driver: Driver): Promise<void> {
-  const enroll = async (name: string) => {
-    const device = await enrollConfiguredDevice(driver, name);
-    await groupSeed(driver, device);
-    return device;
-  };
-  const reference = await enroll("group-reference");
-  const whole = await enroll("group-whole");
-  const stopped = await enroll("group-stopped");
-  const failed = await enroll("group-failed");
+  const reference = await enrollConfiguredDevice(driver, "group-reference");
+  const whole = await enrollConfiguredDevice(driver, "group-whole");
+  const stopped = await enrollConfiguredDevice(driver, "group-stopped");
+  const failed = await enrollConfiguredDevice(driver, "group-failed");
+  // One more computer, so that each of the four above has had the repairs that a later enrollment queues.
+  await enrollConfiguredDevice(driver, "group-last");
+  await finishQueuedRepairs();
+  await runSerial([reference, whole, stopped, failed], (device) => groupSeed(driver, device));
   await within(waitForDeferredIndexWorkToDrain(30_000), "seed index work", 30_000);
   const records = mixedGroupBatch();
   const told = new Map<string, unknown[]>();
