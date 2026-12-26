@@ -1239,3 +1239,78 @@ eachBackend("an ordinary update delta on a correct clean stream does not trigger
   assert.equal(Number(stream?.record_count), 2);
   assert.ok(Number(stream?.record_history_count) > 900, "no full recompute reset the history count");
 });
+
+/** One list of `count` records, more than one page of a refresh on SQLite, with a deleted one at each end. */
+async function seedLongList(count: number): Promise<void> {
+  await addConnection();
+  const json = isPostgresStorageBackend() ? "?::jsonb" : "?";
+  const add = async (n: number) => {
+    const day = new Date(Date.UTC(2020, 0, 1 + n)).toISOString();
+    const gone = n === 0 || n === count - 1;
+    const body = JSON.stringify({ body: `text é ${n}`, id: `k${n}`, when: day });
+    const key = `k${String(n).padStart(5, "0")}`;
+    await exec(
+      `INSERT INTO records(connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted)
+       VALUES(?, ?, 'messages', ?, ${json}, ?, ?, ${isPostgresStorageBackend() ? gone : Number(gone)})`,
+      [CONNECTOR, CONNECTION, key, body, day, n + 1]
+    );
+    await exec(
+      `INSERT INTO record_changes(connector_id, connector_instance_id, stream, record_key, version, record_json, emitted_at)
+       VALUES(?, ?, 'messages', ?, ?, ${json}, ?)`,
+      [CONNECTOR, CONNECTION, key, n + 1, body, day]
+    );
+  };
+  await inBatches(count, async (first, last) => {
+    for (let n = first; n <= last; n += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: rows keep the order of their numbers.
+      await add(n - 1);
+    }
+  });
+}
+
+eachBackend("a long list's figures are the whole list's, whatever the pages it is read in", async () => {
+  await seedLongList(1203);
+  await reads().refreshStoredFigures();
+
+  const [stored] = await listPersonalRetainedSizeStreams(ownerScope(OWNER), { stream: "messages" });
+  const bytes = isPostgresStorageBackend() ? "octet_length(record_json::text)" : "LENGTH(CAST(record_json AS BLOB))";
+  const [live] = await rows<{ bytes: number | string }>(
+    `SELECT SUM(${bytes}) AS bytes FROM records WHERE deleted = ${isPostgresStorageBackend() ? "FALSE" : "0"}`
+  );
+  const [history] = await rows<{ bytes: number | string }>(`SELECT SUM(${bytes}) AS bytes FROM record_changes`);
+  assert.equal(stored?.record_count, 1201);
+  assert.equal(stored?.record_history_count, 1203);
+  assert.equal(stored?.current_record_json_bytes, Number(live?.bytes));
+  assert.equal(stored?.record_history_json_bytes, Number(history?.bytes));
+  const range = { earliest: "2020-01-02T00:00:00.000Z", latest: new Date(Date.UTC(2020, 0, 1202)).toISOString() };
+  const summary = await reads().getDatasetSummaryProjection();
+  assert.equal(summary.metadata.state, "fresh");
+  assert.deepEqual(summary.record_time_bounds, range);
+  assert.deepEqual(summary.ingested_time_bounds, range);
+});
+
+eachBackend("other requests have their turn while a long list is measured, and a save among them is not lost", async () => {
+  await seedLongList(1203);
+  let measuring = true;
+  let turns = 0;
+  const refresh = reads()
+    .refreshStoredFigures()
+    .finally(() => {
+      measuring = false;
+    });
+  while (measuring) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each pass is one turn of the event loop, as a request takes it.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    turns += 1;
+    if (turns === 4) {
+      await save("late", "messages", "saved meanwhile", "2030-01-01T00:00:00.000Z");
+    }
+  }
+  await refresh;
+  assert.ok(turns > 6, `a list of three pages leaves turns between them, not ${turns}`);
+
+  await reads().refreshStoredFigures();
+  const [stored] = await listPersonalRetainedSizeStreams(ownerScope(OWNER), { stream: "messages" });
+  assert.equal(stored?.record_count, 1202);
+  assert.equal((await reads().getDatasetSummaryProjection()).record_time_bounds.latest, "2030-01-01T00:00:00.000Z");
+});

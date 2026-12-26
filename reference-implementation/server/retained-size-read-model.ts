@@ -12,6 +12,8 @@
  * Spec: openspec/changes/add-retained-size-read-model/
  */
 
+import { setTimeout as rest } from "node:timers/promises";
+
 import type { PoolClient, QueryResultRow } from "pg";
 import {
   boundedPostgresStatement,
@@ -2801,20 +2803,109 @@ async function refreshTopRows(): Promise<void> {
   db.transaction(() => refreshRetainedSizeTopRowsSqlite(db, nowIso()))();
 }
 
-/** What the stream's own records, history, blob bindings and rejections add up to. */
+/** Rows one SQLite statement of a refresh reads before the other requests have their turn. */
+const SQLITE_REFRESH_PAGE_ROWS = 500;
+
+/** One stream of a connection. With an owner, only while the connection is that person's. */
+interface StreamOf {
+  connectorInstanceId: string;
+  owner: string | null;
+  stream: string;
+}
+
+/**
+ * Read one stream's rows on SQLite a page at a time, in the order of an index that starts with the connection and the
+ * stream, and return each page's figures. SQLite runs a statement on the thread that serves every request, so one
+ * statement over a list of 100,000 records keeps every page waiting for seconds. After each page the job rests as
+ * long as the page took, so other requests have at least half of the time.
+ *
+ * A save may land between two pages. It bumps the row's generation, which the caller read first, so the figures are
+ * then not published and the row stays waiting: the same rule PostgreSQL follows between two statements.
+ */
+async function readStreamInPagesSqlite(
+  db: RefreshSql,
+  from: { columns: string; key: "record_key" | "version"; table: "records" | "record_changes" },
+  figures: { params?: readonly unknown[]; sql: string },
+  { connectorInstanceId, owner, stream }: StreamOf
+): Promise<RetainedSizeRow[]> {
+  const pages: RetainedSizeRow[] = [];
+  let last: unknown;
+  for (;;) {
+    const started = performance.now();
+    // biome-ignore lint/performance/noAwaitInLoops: Each page starts after the last key of the one before.
+    const [page] = await db.all<RetainedSizeRow>(
+      `SELECT COUNT(*) AS page_rows, MAX(${from.key}) AS page_last, ${figures.sql}
+         FROM (SELECT ${from.key}, ${from.columns} FROM ${from.table}
+                WHERE connector_instance_id = ? AND stream = ?
+                  AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))${last === undefined ? "" : ` AND ${from.key} > ?`}
+                ORDER BY ${from.key} LIMIT ${SQLITE_REFRESH_PAGE_ROWS})`,
+      [...(figures.params ?? []), connectorInstanceId, stream, owner, owner, ...(last === undefined ? [] : [last])]
+    );
+    if (page) {
+      pages.push(page);
+    }
+    if (Number(page?.page_rows ?? 0) < SQLITE_REFRESH_PAGE_ROWS) {
+      return pages;
+    }
+    last = page?.page_last;
+    await rest(performance.now() - started);
+  }
+}
+
+/** What the stream's records and history add up to, read a page at a time (SQLite). */
+async function readRecordMeasuresSqlite(db: RefreshSql, of: StreamOf): Promise<RetainedSizeRow> {
+  const records = await readStreamInPagesSqlite(
+    db,
+    { columns: "deleted, record_json", key: "record_key", table: "records" },
+    { sql: "COUNT(*) FILTER (WHERE deleted = 0) AS n, COALESCE(SUM(LENGTH(CAST(record_json AS BLOB))) FILTER (WHERE deleted = 0), 0) AS bytes" },
+    of
+  );
+  const changes = await readStreamInPagesSqlite(
+    db,
+    { columns: "record_json", key: "version", table: "record_changes" },
+    { sql: "COUNT(*) AS n, COALESCE(SUM(LENGTH(CAST(COALESCE(record_json, '') AS BLOB))), 0) AS bytes" },
+    of
+  );
+  const total = (pages: readonly RetainedSizeRow[], field: "bytes" | "n") => pages.reduce((sum, page) => sum + Number(page[field] ?? 0), 0);
+  return {
+    current_record_json_bytes: total(records, "bytes"),
+    record_count: total(records, "n"),
+    record_history_count: total(changes, "n"),
+    record_history_json_bytes: total(changes, "bytes"),
+  };
+}
+
+/** The range of the stream's record times, read a page at a time (SQLite). */
+async function readRecordTimeSqlite(db: RefreshSql, field: string, of: StreamOf): Promise<RetainedSizeRow> {
+  const path = jsonPathForTopLevelField(field);
+  const pages = await readStreamInPagesSqlite(
+    db,
+    { columns: "deleted, record_json", key: "record_key", table: "records" },
+    {
+      params: [path, path],
+      sql: "MIN(json_extract(record_json, ?)) FILTER (WHERE deleted = 0) AS low, MAX(json_extract(record_json, ?)) FILTER (WHERE deleted = 0) AS high",
+    },
+    of
+  );
+  // SQLite orders the pages' values too, so numbers and text among them sort as they do inside one page.
+  const [row] = await db.all<RetainedSizeRow>(
+    `SELECT (SELECT MIN(value) FROM json_each(?)) AS earliest_record_time,
+            (SELECT MAX(value) FROM json_each(?)) AS latest_record_time`,
+    [JSON.stringify(pages.map((page) => page.low)), JSON.stringify(pages.map((page) => page.high))]
+  );
+  return row ?? {};
+}
+
+/** What the stream's own records, history, blob bindings and rejections add up to. SQLite reads the first two in pages. */
 function streamMeasuresStatement(): string {
   const postgres = isPostgresStorageBackend();
-  const live = postgres ? "deleted = FALSE" : "deleted = 0";
-  const recordBytes = postgres ? "octet_length(record_json::text)" : "LENGTH(CAST(record_json AS BLOB))";
-  const changeBytes = postgres
-    ? "octet_length(COALESCE(record_json::text, ''))"
-    : "LENGTH(CAST(COALESCE(record_json, '') AS BLOB))";
   const here = "connector_instance_id = ? AND stream = ?";
-  return `SELECT
-    (SELECT COUNT(*) FROM records WHERE ${here} AND ${live}) AS record_count,
-    (SELECT COALESCE(SUM(${recordBytes}), 0) FROM records WHERE ${here} AND ${live}) AS current_record_json_bytes,
+  const recordMeasures = `
+    (SELECT COUNT(*) FROM records WHERE ${here} AND deleted = FALSE) AS record_count,
+    (SELECT COALESCE(SUM(octet_length(record_json::text)), 0) FROM records WHERE ${here} AND deleted = FALSE) AS current_record_json_bytes,
     (SELECT COUNT(*) FROM record_changes WHERE ${here}) AS record_history_count,
-    (SELECT COALESCE(SUM(${changeBytes}), 0) FROM record_changes WHERE ${here}) AS record_history_json_bytes,
+    (SELECT COALESCE(SUM(octet_length(COALESCE(record_json::text, ''))), 0) FROM record_changes WHERE ${here}) AS record_history_json_bytes,`;
+  return `SELECT${postgres ? recordMeasures : ""}
     (SELECT COUNT(*) FROM blob_bindings WHERE ${here}) AS blob_count,
     (SELECT COALESCE(SUM(blobs.size_bytes), 0)
        FROM blob_bindings JOIN blobs ON blobs.blob_id = blob_bindings.blob_id
@@ -2856,20 +2947,22 @@ async function readStreamBounds(
     connectorId,
   ]);
   const field = consentTimeFieldOf(manifest?.manifest, stream);
-  const live = postgres ? "deleted = FALSE" : "deleted = 0";
-  const recordTime = field
-    ? postgres
-      ? "MIN(record_json ->> ?) AS earliest_record_time, MAX(record_json ->> ?) AS latest_record_time"
-      : "MIN(json_extract(record_json, ?)) AS earliest_record_time, MAX(json_extract(record_json, ?)) AS latest_record_time"
+  // On PostgreSQL one statement reads both ranges. On SQLite an index holds the first and the last time a record was
+  // taken in, and only the record times need the records themselves.
+  const recordTime = field && postgres
+    ? "MIN(record_json ->> ?) AS earliest_record_time, MAX(record_json ->> ?) AS latest_record_time"
     : "NULL AS earliest_record_time, NULL AS latest_record_time";
-  const path = field ? (postgres ? field : jsonPathForTopLevelField(field)) : null;
-  const [row] = await db.all<RetainedSizeRow>(
+  const [stored] = await db.all<RetainedSizeRow>(
     `SELECT MIN(emitted_at) AS earliest_ingested_at, MAX(emitted_at) AS latest_ingested_at, ${recordTime}
        FROM records
-      WHERE connector_instance_id = ? AND stream = ? AND ${live}
+      WHERE connector_instance_id = ? AND stream = ? AND deleted = ${postgres ? "FALSE" : "0"}
         AND (CAST(? AS TEXT) IS NULL OR connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?))`,
-    [...(path ? [path, path] : []), connectorInstanceId, stream, owner, owner]
+    [...(field && postgres ? [field, field] : []), connectorInstanceId, stream, owner, owner]
   );
+  const row: RetainedSizeRow = {
+    ...stored,
+    ...(field && !postgres ? await readRecordTimeSqlite(db, field, { connectorInstanceId, owner, stream }) : {}),
+  };
   const text = (value: unknown) => (typeof value === "string" && value ? value : null);
   return {
     consent_time_field: field,
@@ -2915,11 +3008,15 @@ async function refreshStoredStream(
   // wrong, not merely the bounds, so remeasure in this same publish instead of trusting the clean row.
   const boundsProveWrongZero = bounds !== null && bounds.earliest_ingested_at !== null && Number(current.record_count) === 0;
   if (Number(current.dirty) !== 0 || boundsProveWrongZero) {
+    const recordMeasures = isPostgresStorageBackend()
+      ? null
+      : await readRecordMeasuresSqlite(db, {
+          connectorInstanceId: String(row.connector_instance_id),
+          owner,
+          stream: String(row.stream),
+        });
     const [measures] = await db.all<RetainedSizeRow>(streamMeasuresStatement(), [
-      ...key,
-      ...key,
-      ...key,
-      ...key,
+      ...(recordMeasures ? [] : [...key, ...key, ...key, ...key]),
       ...key,
       ...key,
       ...key,
@@ -2931,7 +3028,7 @@ async function refreshStoredStream(
     if (!measures) {
       return "nothing";
     }
-    const numbers = numericMeasures(measures);
+    const numbers = numericMeasures({ ...measures, ...recordMeasures });
     for (const field of RETAINED_SIZE_MEASURE_FIELDS) {
       sets.push(`${field} = ?`);
       values.push(numbers[field]);
