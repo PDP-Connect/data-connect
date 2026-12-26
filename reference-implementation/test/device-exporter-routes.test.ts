@@ -37,6 +37,7 @@ import {
   __setDeviceIngestStoreFaultHookForTest,
 } from "../server/routes/ref-device-exporters.ts";
 import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconcile.ts";
+import { makeLocalTransformerBackend } from "../server/search-semantic.ts";
 import { createSqliteConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { isSearchIndexScopeDirty } from "../server/stores/search-index-dirty-store.ts";
@@ -541,6 +542,101 @@ test("semantic-required device preflight is retryable, reservation-free, and pri
       ).count,
       0,
       "failed semantic preflight must occur before a processing reservation"
+    );
+  });
+});
+
+test("a known unavailable local model defers meanings without blocking the durable device batch", async () => {
+  let ready = false;
+  let documentCalls = 0;
+  const backend = {
+    ...deterministicAttemptBackend({ document: () => { documentCalls += 1; }, model: () => "deferred-model" }),
+    available: () => ready,
+    deviceIngestMayDeferSemantic: () => !ready,
+  };
+  await withServer({ semanticRetrievalBackend: backend }, async ({ asUrl }) => {
+    const device = await enrollDevice(asUrl, "deferred-model");
+    setMessagesSemanticFields(["content"]);
+    const batch = makeBatch(device, "batch-deferred-model", "record");
+    firstRecord(batch).data.content = "synthetic meaning deferred";
+    batch.body_hash = bodyHash(batch.records);
+    const url = `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/ingest-batches`;
+    const headers = authHeaders(device.device_token);
+    const accepted = await postJson(url, batch, headers);
+    assert.equal(accepted.status, 201);
+    await drainConnectorInstanceIndexWorkForTests();
+    assert.equal(documentCalls, 0);
+    assert.ok(selectRow<{ count: number }>("SELECT COUNT(*) AS count FROM lexical_search_index WHERE connector_instance_id = ?", device.connector_instance_id).count > 0, "words are already indexed");
+    assert.equal(selectRow<{ count: number }>("SELECT COUNT(*) AS count FROM records WHERE connector_instance_id = ?", device.connector_instance_id).count, 1);
+    assert.equal(selectRow<{ count: number }>("SELECT COUNT(*) AS count FROM search_index_dirty WHERE connector_instance_id = ? AND dirty <> 0", device.connector_instance_id).count, 1);
+    const outcome = selectRow<{ version: number }>("SELECT version FROM records WHERE connector_instance_id = ?", device.connector_instance_id);
+    ready = true;
+    assert.equal((await postJson(url, batch, headers)).status, 201);
+    assert.deepEqual(selectRow<{ version: number }>("SELECT version FROM records WHERE connector_instance_id = ?", device.connector_instance_id), outcome);
+    firstRecord(batch).data.content = "different synthetic content";
+    batch.body_hash = bodyHash(batch.records);
+    assert.equal((await postJson(url, batch, headers)).status, 409);
+    await runSearchIndexDirtyReconcileRound({ maxDurationMs: 10000 });
+    assert.ok(documentCalls > 0, "the existing dirty worker computes meanings once ready");
+    const scopeKey = JSON.stringify(["messages","content"]);
+    const repaired = selectRow<{ scope_key: string }>(`SELECT scope_key FROM semantic_search_blob
+      WHERE connector_instance_id = ? AND scope_key = ?
+      UNION ALL SELECT scope_key FROM semantic_search_rowid
+      WHERE connector_instance_id = ? AND scope_key = ?`,
+      device.connector_instance_id, scopeKey, device.connector_instance_id, scopeKey);
+    assert.equal(repaired.scope_key, scopeKey);
+  });
+});
+
+test("a Mac with an Intel chip stores the history of another computer, though its model can never run", async (t) => {
+  const cacheDir = mkdtempSync(join(tmpdir(), "pdpp-unsupported-model-fixture-"));
+  t.after(() => rmSync(cacheDir, { force: true, recursive: true }));
+  let childAttempts = 0;
+  const backend = makeLocalTransformerBackend(
+    {
+      cacheDir,
+      dimensions: 3,
+      distanceMetric: "cosine",
+      downloadAllowed: true,
+      dtype: "q4",
+      languageBias: { note: "fixture", primary: "en" },
+      modelId: "fixture-model",
+      profileId: "fixture",
+    },
+    {
+      arch: "x64",
+      executorOptions: {
+        spawnChild: () => {
+          childAttempts += 1;
+          throw new Error("this computer cannot run the model");
+        },
+      },
+      platform: "darwin",
+    }
+  );
+  t.after(() => backend.close?.());
+  await withServer({ semanticRetrievalBackend: backend }, async ({ asUrl }) => {
+    const device = await enrollDevice(asUrl, "unsupported-local-model");
+    setMessagesSemanticFields(["content"]);
+    const batch = makeBatch(device, "batch-intel-local-model", "record");
+    firstRecord(batch).data.content = "synthetic unsupported model history";
+    batch.body_hash = bodyHash(batch.records);
+    const accepted = await postJson(
+      `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/ingest-batches`,
+      batch,
+      authHeaders(device.device_token)
+    );
+    assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+    assert.equal(childAttempts, 0);
+    assert.equal(
+      selectRow<{ count: number }>(
+        "SELECT COUNT(*) AS count FROM records WHERE connector_instance_id = ?",
+        device.connector_instance_id
+      ).count,
+      1
+    );
+    assert.ok(
+      await isSearchIndexScopeDirty({ connectorInstanceId: device.connector_instance_id, stream: "messages" })
     );
   });
 });

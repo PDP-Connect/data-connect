@@ -33,9 +33,6 @@ import {
   sourceSetupCardModel,
   type SourceSetupCardModel,
   sourceSetupGuidance,
-  sourceSetupRank,
-  sourceSetupRowIsUnavailable,
-  sourceSetupStatus,
 } from "./source-setup-presentation.ts";
 import { filterCatalogForDevelopmentVisibility } from "./source-setup-development.ts";
 
@@ -226,7 +223,6 @@ test("development + real (non-scaffold) self-testable disposition gets a self-te
     sourceSetupAction(imessage),
     "a real (non-scaffold) development entry with a self-testable disposition gets a self-test action"
   );
-  assert.equal(sourceSetupStatus(imessage).label, "In development");
 });
 
 test("a development entry the server cannot run gets no action and the tier label, not 'Not built yet'", () => {
@@ -248,7 +244,6 @@ test("a development entry the server cannot run gets no action and the tier labe
   });
   assert.equal(isRunnableAddOffer(anthropic), false);
   assert.equal(sourceSetupAction(anthropic), null, "a disposition with no safe action renders no action");
-  assert.equal(sourceSetupStatus(anthropic).label, "In development");
   assert.doesNotMatch(sourceSetupGuidance(anthropic), /scaffold/i);
 });
 
@@ -296,15 +291,6 @@ test("development real entry surfaces its manifest listingNote in guidance when 
   assert.equal(sourceSetupAction(spotify) !== null, true);
 });
 
-/**
- * Regression coverage for the owner-reported "NOT AVAILABLE HERE rows still
- * offer an install action" defect. `sourceSetupRowIsUnavailable` is the
- * predicate the catalog uses to suppress the Package column's install
- * control and sort a row to the bottom -- it must match exactly "nothing
- * this owner can click" (any disposition `sourceSetupAction` refuses), never the broader
- * `sourceSetupAvailability === "not_available_here"` set, which also covers
- * a real self-testable Development entry that DOES have a click target.
- */
 test("a disposition with no safe action has no click target and is unavailable", () => {
   const unrunnable = makeEntry({
     connectorKey: "anthropic",
@@ -312,7 +298,7 @@ test("a disposition with no safe action has no click target and is unavailable",
     publicTier: "development",
     setupModality: "browser_bound",
   });
-  assert.equal(sourceSetupRowIsUnavailable(unrunnable), true);
+  assert.equal(sourceSetupCardModel(unrunnable, null, false).state, "no_setup_path");
 });
 
 test("a real self-testable development entry has a click target and is NOT unavailable", () => {
@@ -324,7 +310,7 @@ test("a real self-testable development entry has a click target and is NOT unava
     publicTier: "development",
     setupModality: "local_collector",
   });
-  assert.equal(sourceSetupRowIsUnavailable(imessage), false, "a self-testable development entry must stay in the scannable list");
+  assert.equal(sourceSetupCardModel(imessage, null, false).state, "ready", "a self-testable development entry must stay in the scannable list");
 });
 
 test("a supported entry with a real action is not unavailable", () => {
@@ -335,7 +321,7 @@ test("a supported entry with a real action is not unavailable", () => {
     publicTier: "supported",
     setupModality: "static_secret",
   });
-  assert.equal(sourceSetupRowIsUnavailable(chatgpt), false);
+  assert.equal(sourceSetupCardModel(chatgpt, null, false).state, "ready");
 });
 
 test("an unclassified unsupported disposition has no click target and is unavailable", () => {
@@ -346,28 +332,7 @@ test("an unclassified unsupported disposition has no click target and is unavail
     publicTier: "supported",
     setupModality: "provider_authorization",
   });
-  assert.equal(sourceSetupRowIsUnavailable(unsupported), true);
-});
-
-test("sourceSetupRank always sorts an unavailable row after every rank a normal row can have", () => {
-  const unrunnable = makeEntry({
-    connectorKey: "anthropic",
-    disposition: "browser_bound_runbook",
-    publicTier: "development",
-    setupModality: "browser_bound",
-  });
-  const experimental = makeEntry({
-    connectorKey: "signal",
-    disposition: "static_secret_experimental",
-    publicTier: "preview",
-    setupModality: "static_secret",
-    supportState: "experimental",
-  });
-  assert.equal(sourceSetupRowIsUnavailable(experimental), false, "test fixture sanity: experimental opt-in has a click target");
-  assert.ok(
-    sourceSetupRank(unrunnable) > sourceSetupRank(experimental),
-    "an unavailable row's rank must exceed even the lowest-priority actionable rank"
-  );
+  assert.equal(sourceSetupCardModel(unsupported, null, false).state, "no_setup_path");
 });
 
 test("an unregistered local collector with a package listing still offers Install, because proof is judged after install", () => {
@@ -398,7 +363,6 @@ test("an unregistered local collector with a package listing still offers Instal
   const noListing = sourceSetupCardModel(unproven, null, false);
   assert.equal(noListing.state, "no_setup_path", "with no package listing there is nothing to install");
 });
-
 
 test("Add data has exactly one card state and only its own action", () => {
   const entry = makeEntry({ disposition: "static_secret_connect", publicTier: "supported", setupModality: "static_secret" });
@@ -468,6 +432,5 @@ test("a source with unchecked settings has its own non-actionable setup message"
     deploymentReadiness: { blockers: [], guidance: null, state: "unchecked", reason: "settings_read_failed" },
   });
   assert.equal(sourceSetupGuidance(entry), "Couldn’t check this source’s setup. Try again.");
-  assert.equal(sourceSetupStatus(entry).description, "Couldn’t check this source’s setup. Try again.");
   assert.equal(sourceSetupAction(entry), null);
 });

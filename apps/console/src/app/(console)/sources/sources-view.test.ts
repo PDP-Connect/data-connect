@@ -81,7 +81,7 @@ test("seeded scenarios include every status row the sources list can show", () =
   }
   assert.deepEqual(
     [...rows].sort((a, b) => a - b),
-    Array.from({ length: 24 }, (_, index) => index + 1)
+    Array.from({ length: 25 }, (_, index) => index + 1)
   );
 });
 
@@ -359,7 +359,7 @@ test("each status sample keeps its status row under a real-looking name", () => 
       .flatMap((scenario) => buildSourcesDemoSummaries(scenario))
       .map((summary) => [summary.connection_id, summary])
   );
-  for (let row = 1; row <= 24; row++) {
+  for (let row = 1; row <= 25; row++) {
     const summary = byConnection.get(statusSampleConnectionId(row as Parameters<typeof statusSampleConnectionId>[0]));
     assert.ok(summary, `row ${row} has a sample`);
     assert.equal(sourceStatusWords(summary, { now: NOW }).row, row, summary.display_name);

@@ -28,6 +28,7 @@ for (const [platform, arch] of [["darwin", "x64"], ["darwin", "arm64"], ["linux"
       if (platform === "darwin" && arch === "x64") {
         assert.equal(backend.available(), false, "Intel Mac cannot offer local semantic search");
         assert.equal((backend.downloadAllowed as () => boolean)(), false);
+        assert.equal(backend.deviceIngestMayDeferSemantic?.(), true, "another computer's history does not wait for it");
         assert.equal(backend.warmStatus?.()?.mode, "lexical_only");
         assert.equal(backend.warmStatus?.()?.reason, "intel_mac_unsupported");
         await backend.prepare?.();
@@ -37,11 +38,13 @@ for (const [platform, arch] of [["darwin", "x64"], ["darwin", "arm64"], ["linux"
         assert.deepEqual(fs.readdirSync(cacheDir), []);
       } else {
         assert.equal(backend.available(), true);
+        assert.equal(backend.deviceIngestMayDeferSemantic?.(), false, "a model still to be fetched is worth another try");
         assert.equal((backend.downloadAllowed as () => boolean)(), true);
         assert.equal(backend.warmStatus?.()?.status, "not_started");
         assert.equal(backend.warmStatus?.()?.reason, undefined);
         await assert.rejects(backend.prepare?.() ?? Promise.resolve(), /transformer_spawn_failed/);
         assert.equal(childAttempts, 1, "supported preparation still tries the existing child path");
+        assert.equal(backend.deviceIngestMayDeferSemantic?.(), false, "a start that failed may work the next time");
       }
     } finally {
       await backend.close?.();

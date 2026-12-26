@@ -37,7 +37,7 @@ const NOW_MS = Date.parse(NOW);
 const SILENT_AT = new Date(NOW_MS - DEVICE_SILENT_ESCALATION_MS * 2).toISOString();
 
 async function resetFixtures(): Promise<void> {
-  await postgresQuery("DELETE FROM connector_attention_records WHERE reason_code = $1", ["device_collector_silent"]);
+  await postgresQuery("DELETE FROM connector_attention_records WHERE reason_code IN ($1, $2)", ["device_collector_silent", "device_collector_reading_stopped"]);
   await postgresQuery("DELETE FROM device_source_instances WHERE device_id LIKE $1", ["dev_pgsilence%"]);
   await postgresQuery("DELETE FROM device_exporters WHERE device_id LIKE $1", ["dev_pgsilence%"]);
 }
@@ -135,6 +135,30 @@ test(
     assert.equal(second.detected, 0, "a delivered episode is excluded by the JSONB accessor");
   })
 );
+
+test("Postgres: check-ins do not repeat a reading stop notice; a complete read resolves it", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, withPostgres(async () => {
+  const instance = "dsi_pg_reading";
+  await seed([instance]);
+  const store = createPostgresDeviceExporterStore();
+  const stage = createDeviceSilenceStage();
+  const attention = getDefaultConnectorAttentionStore();
+  const fresh = new Date(NOW_MS - 60_000).toISOString();
+  const stopped = { state: "limited", state_since: SILENT_AT, last_complete_read_at: SILENT_AT, last_progress_at: null };
+  await store.markSourceInstanceHeartbeat("dev_pgsilence", instance, { receivedAt: fresh, recordsPending: 0, status: "retrying",
+    outboxDiagnostics: { reading: stopped } });
+  const first = await stage.run({ nowIso: NOW });
+  const notice = first.opened.find(row => row.attentionId.startsWith(`att_device_reading_${instance}_`));
+  assert.ok(notice);
+  await attention.recordNotificationOutcomeById({ attentionId: notice.attentionId, outcome: "sent", reason: null });
+  await store.markSourceInstanceHeartbeat("dev_pgsilence", instance, { receivedAt: NOW, recordsPending: 0, status: "retrying",
+    outboxDiagnostics: { reading: stopped } });
+  assert.equal((await stage.run({ nowIso: NOW })).opened.some(row => row.attentionId === notice.attentionId), false);
+  const recovered = new Date(NOW_MS + 60_000).toISOString();
+  await store.markSourceInstanceHeartbeat("dev_pgsilence", instance, { receivedAt: recovered, recordsPending: 0, status: "healthy",
+    outboxDiagnostics: { reading: { state: "complete", state_since: recovered, last_complete_read_at: recovered, last_progress_at: recovered } } });
+  await stage.run({ nowIso: recovered });
+  assert.equal((await attention.getAttentionById(notice.attentionId))?.lifecycle, "resolved");
+}));
 
 test(
   "Postgres: each legacy null instance resolves to its device owner's connection",

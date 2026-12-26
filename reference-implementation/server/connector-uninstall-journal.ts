@@ -216,18 +216,20 @@ export function deleteConnectorUninstallJournal(dataDir: string, connectorId: st
   removeFileDurably(connectorUninstallJournalPath(dataDir, connectorId));
 }
 
-// Recovery deletes recursively, so a symlink anywhere between the data
-// directory and the target would redirect it outside the tree. The data
-// directory itself and its ancestors are operator-chosen and may be symlinks.
-function assertNoSymlinkBelowDataDir(dataDir: string, path: string): void {
+// The one rule for links on a connector's install path, for installing, checking
+// and removing. These steps write and delete recursively, so a symlink anywhere
+// between the data directory and the target would redirect them outside the tree.
+// The data directory itself and its ancestors are operator-chosen and may be
+// symlinks: people move their home or data folder to another disk that way.
+export function assertNoSymlinkBelowDataDir(dataDir: string, path: string): void {
   const root = resolve(dataDir);
   for (let current = resolve(path); current !== root; current = dirname(current)) {
     if (dirname(current) === current) {
-      throw new Error("Connector uninstall journal path must stay inside the data directory.");
+      throw new Error("Connector path must stay inside the data directory.");
     }
     try {
       if (lstatSync(current).isSymbolicLink()) {
-        throw new Error("Connector uninstall journal path must not contain a symbolic link.");
+        throw new Error("Connector path below the data directory contains a symbolic-link component.");
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;

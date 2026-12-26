@@ -296,9 +296,9 @@ test("unresolved device commands do not offer an empty steps panel", async () =>
 
 
 
-test("all 24 status rows keep the shared state choice and their actions", async (t) => {
+test("every status row keeps the shared state choice and its actions", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
-  for (let row = 1; row <= 24; row++) {
+  for (let row = 1; row <= 25; row++) {
     const dom = await renderDemo(`status-${row}`);
     assert.equal(dom.window.document.querySelector('[data-status-row]')?.getAttribute("data-status-row"), String(row));
     const model = buildRecoveryDemoModel(row as SourceStatusRow);
@@ -1583,7 +1583,7 @@ test("a source far behind its schedule says so once on its page", async (t) => {
 test("every required recovery action on the source page is filled; optional ones are not", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const wrong: string[] = [];
-  for (let row = 1; row <= 24; row++) {
+  for (let row = 1; row <= 25; row++) {
     const model = buildRecoveryDemoModel(row as SourceStatusRow);
     const status = sourceStatusWords(model.source, { now: NOW });
     // A disconnected source has one way forward; its Set up again is filled by the round-7 rule.

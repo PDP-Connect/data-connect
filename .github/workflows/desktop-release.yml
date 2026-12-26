@@ -104,11 +104,19 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Publish complete desktop release as Latest
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.24.0"
+          package-manager-cache: false
+      - name: Publish complete desktop release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-        run: gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest
+        run: node scripts/desktop-release.mjs publish "$RELEASE_TAG"
 
   # The website builds its list of services and its pictures from what is published. It has no timer: a release starts it.
   update-site:

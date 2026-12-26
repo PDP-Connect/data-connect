@@ -995,37 +995,39 @@ test("uninstall refuses a connector folder that is reached through a link and ke
   }
 });
 
-test("a data folder that is reached through a link works on Windows and is refused elsewhere", async () => {
-  const realDir = mkdtempSync(join(tmpdir(), "pdpp-connector-profile-"));
-  const linkDir = mkdtempSync(join(tmpdir(), "pdpp-connector-link-"));
-  try {
-    symlinkSync(realDir, join(linkDir, "profile"), FOLDER_LINK);
-    const dataDir = join(linkDir, "profile", "data");
-    mkdirSync(dataDir);
-    const service = createConnectorInstallService({
-      assertUninstallAllowed: async () => {},
-      catalogLoader: async () => [entry],
-      dataDir,
-      installArtifact: (root) => {
-        writeFixture(root);
-      },
-      registerManifest: () => Promise.resolve(),
-      removeActivation: () => Promise.resolve(),
-      store: createFileConnectorInstallStore(dataDir),
-    });
-    if (process.platform !== "win32") {
-      await assert.rejects(() => service.install("github", digest), RE_SYMBOLIC_LINK);
-      return;
+for (const [linked, below] of [
+  ["a folder above the data folder", ["data"]],
+  ["the data folder itself", []],
+] as const) {
+  test(`a source can be added and removed when ${linked} is a link`, async () => {
+    const realDir = mkdtempSync(join(tmpdir(), "pdpp-connector-profile-"));
+    const linkDir = mkdtempSync(join(tmpdir(), "pdpp-connector-link-"));
+    try {
+      symlinkSync(realDir, join(linkDir, "profile"), FOLDER_LINK);
+      const dataDir = join(linkDir, "profile", ...below);
+      mkdirSync(dataDir, { recursive: true });
+      const service = createConnectorInstallService({
+        assertUninstallAllowed: async () => {},
+        catalogLoader: async () => [entry],
+        dataDir,
+        installArtifact: (root) => {
+          writeFixture(root);
+        },
+        registerManifest: () => Promise.resolve(),
+        removeActivation: () => Promise.resolve(),
+        store: createFileConnectorInstallStore(dataDir),
+      });
+      await service.install("github", digest);
+      assert.equal((await service.status()).length, 1);
+      assert.equal((await inspectActiveConnector(createFileConnectorInstallStore(dataDir), "github")).status, "active");
+      await service.uninstall("github");
+      assert.deepEqual(await service.status(), []);
+    } finally {
+      rmSync(linkDir, { force: true, recursive: true });
+      rmSync(realDir, { force: true, recursive: true });
     }
-    await service.install("github", digest);
-    assert.equal((await service.status()).length, 1);
-    await service.uninstall("github");
-    assert.deepEqual(await service.status(), []);
-  } finally {
-    rmSync(linkDir, { force: true, recursive: true });
-    rmSync(realDir, { force: true, recursive: true });
-  }
-});
+  });
+}
 
 test("a failed stage leaves no active root or state", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));

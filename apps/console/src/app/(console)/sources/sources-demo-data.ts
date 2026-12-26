@@ -130,6 +130,7 @@ const STATUS_SAMPLE_SOURCES: Readonly<Record<SourceStatusRow, { connectorId: str
   22: { connectorId: "netflix-export", name: "Netflix" },
   23: { connectorId: "usaa", name: "USAA" },
   24: { connectorId: "doordash", name: "DoorDash" },
+  25: { connectorId: "imessage", name: "iMessage" },
 };
 
 export function statusSampleConnectionId(row: SourceStatusRow): string {
@@ -204,6 +205,10 @@ function statusSample(row: SourceStatusRow): RefConnectorSummary {
       source_visibility: undefined,
       connection_health: health("idle", { last_success_at: null }),
       last_successful_run: null,
+    }); break;
+    case 25: Object.assign(result, {
+      source_kind: "local_device",
+      local_device_progress: { records_pending: 0, reading_stopped: { since: DEMO_SUCCESS, reason: "incomplete", device_name: "Den PC" } },
     }); break;
   }
   return summary(result);
@@ -371,7 +376,7 @@ export function buildSourcesDemoSummaries(scenario: SourcesDemoScenario): RefCon
     return [GMAIL, summary({ connection_id: "conn_github_01", connector_id: "github", display_name: "GitHub" }), statusSample(18), statusSample(19)];
   }
   if (scenario === "attention") {
-    return [CHATGPT, CHASE, AMAZON, ...([2, 4, 5, 6, 8, 9, 17] as const).map(statusSample)];
+    return [CHATGPT, CHASE, AMAZON, ...([2, 4, 5, 6, 8, 9, 17, 25] as const).map(statusSample)];
   }
   // The three scenarios seed every status the list can display.
   return [

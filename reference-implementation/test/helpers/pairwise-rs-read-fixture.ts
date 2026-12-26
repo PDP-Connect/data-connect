@@ -6,21 +6,15 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import test, { type TestContext } from "node:test";
+import type { TestContext } from "node:test";
 
+import { withTemporaryPostgresDatabase } from "./postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./postgres-test-urls.ts";
 import {
 	TEST_INTROSPECTION_SERVER_OPTS,
 	TEST_RS_INTROSPECTION_CREDENTIALS,
 } from "./introspection-test-credentials.ts";
 
-if (process.env.CORE1_DETAIL_PG === "1") {
-	assert.ok(
-		configuredPostgresTestUrl,
-		"PostgreSQL mode needs the wrapper-provided owned database",
-	);
-	process.env.PDPP_DATABASE_URL = configuredPostgresTestUrl;
-}
 const { basicIntrospectionAuthorization } = await import(
 	"../../server/introspection-http.ts"
 );
@@ -56,12 +50,32 @@ export const OWNER_SUBJECT = "pairwise_detail_owner_internal";
 export const PUBLIC_SUBJECT = "pairwise_detail_subject_public";
 export const GRANT_ID = "pairwise_detail_grant";
 
-test.after(async () => {
-	if (process.env.CORE1_DETAIL_PG === "1") await closePostgresStorage();
-});
+let fixtureSequence = 0;
+
+/** Same owned temporary database helper used by the other two-store fixtures. */
+async function acquireFixtureDatabase() {
+	if (!configuredPostgresTestUrl) return { backend: "sqlite" as const, release: async () => {} };
+	let resolveReady!: (url: string) => void;
+	let rejectReady!: (error: unknown) => void;
+	const ready = new Promise<string>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
+	let resolveDone!: () => void;
+	const done = new Promise<void>(resolve => { resolveDone = resolve; });
+	const lifetime = withTemporaryPostgresDatabase({
+		connectionString: configuredPostgresTestUrl,
+		databaseName: `pdpp_test_pairwise_read_${process.pid}_${++fixtureSequence}`,
+		closeConnections: closePostgresStorage,
+	}, async databaseUrl => {
+		resolveReady(databaseUrl);
+		await done;
+	});
+	void lifetime.catch(rejectReady);
+	const databaseUrl = await ready;
+	return { backend: "postgres" as const, databaseUrl, release: async () => { resolveDone(); await lifetime; } };
+}
 
 export type Reply = { status: number; text: string; body: Record<string, unknown>; headers: string };
 export type Fixture = {
+	backend: "sqlite" | "postgres";
 	client: (path: string) => Promise<Reply>;
 	owner: (path: string) => Promise<Reply>;
 	request: (path: string, authorization?: string) => Promise<Reply>;
@@ -290,15 +304,22 @@ export async function makeFixture(
 				};
 		  })
 		| undefined;
+	let database: Awaited<ReturnType<typeof acquireFixtureDatabase>> | undefined = undefined;
 	t.after(async () => {
-		if (!server) return;
-		server.asServer.closeAllConnections();
-		server.rsServer.closeAllConnections();
-		await Promise.allSettled([
-			new Promise<void>((resolve) => server!.asServer.close(() => resolve())),
-			new Promise<void>((resolve) => server!.rsServer.close(() => resolve())),
-		]);
+		try {
+			if (server) {
+				server.asServer.closeAllConnections();
+				server.rsServer.closeAllConnections();
+				await Promise.allSettled([
+					new Promise<void>((resolve) => server!.asServer.close(() => resolve())),
+					new Promise<void>((resolve) => server!.rsServer.close(() => resolve())),
+				]);
+			}
+		} finally {
+			await database?.release();
+		}
 	});
+	database = await acquireFixtureDatabase();
 	// The stub is process-global: expose an idempotent restore so a test creating several fixtures
 	// restores per case (finally) instead of stacking t.after hooks whose captures are already the stub.
 	// t.after remains only as a safety net for callers that never restore.
@@ -318,6 +339,8 @@ export async function makeFixture(
 		asIssuer: ISSUER,
 		asPort: 0,
 		dbPath: ":memory:",
+		storageBackend: database.backend,
+		...(database.backend === "postgres" ? { databaseUrl: database.databaseUrl } : {}),
 		preRegisteredPublicClients: [
 			{
 				client_id: CLIENT_ID,
@@ -577,6 +600,7 @@ export async function makeFixture(
 			return { body, headers: JSON.stringify([...response.headers]), status: response.status, text };
 		};
 	return {
+		backend: database.backend,
 		client: read(`Bearer ${CLIENT_TOKEN}`),
 		owner: read(`Bearer ${OWNER_TOKEN}`),
 		request: (path, authorization) => read(authorization)(path),

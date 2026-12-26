@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { StatementSync } from "node:sqlite";
 import { DatabaseSync } from "node:sqlite";
-import type { TerminalCoverageFact } from "./local-device-client.ts";
+import type { HeartbeatReadingDiagnostics, TerminalCoverageFact } from "./local-device-client.ts";
 import type { RecordDeliveryDigests } from "./local-device-envelope.ts";
 import { hashCanonicalJson, recordDeliveryDigests } from "./local-device-envelope.ts";
 
@@ -764,6 +764,57 @@ export class LocalDeviceOutbox {
         sequenced ? ack.storageEpoch : storedEpoch,
         sequenced ? ack.collectionRevision : null
       );
+  }
+
+  /** One durable, source-scoped reading result, independent of the upload queue. */
+  readingDiagnostics(sourceInstanceId: string): HeartbeatReadingDiagnostics | null {
+    const row = this.#db
+      .prepare(`SELECT state, last_complete_read_at, last_progress_at, state_since
+      FROM local_device_reading_state WHERE source_instance_id = ?`)
+      .get(sourceInstanceId);
+    if (
+      !isRecord(row) ||
+      typeof row.state_since !== "string" ||
+      !["complete", "limited", "skipped", "incomplete"].includes(String(row.state))
+    ) {
+      return null;
+    }
+    return {
+      state: row.state as HeartbeatReadingDiagnostics["state"],
+      last_complete_read_at: typeof row.last_complete_read_at === "string" ? row.last_complete_read_at : null,
+      last_progress_at: typeof row.last_progress_at === "string" ? row.last_progress_at : null,
+      state_since: row.state_since,
+    };
+  }
+
+  noteReading(
+    sourceInstanceId: string,
+    state: HeartbeatReadingDiagnostics["state"],
+    madeProgress: boolean
+  ): HeartbeatReadingDiagnostics {
+    const at = this.#now();
+    this.#db
+      .prepare(`INSERT INTO local_device_reading_state
+      (source_instance_id, state, last_complete_read_at, last_progress_at, state_since) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(source_instance_id) DO UPDATE SET
+      state = excluded.state,
+      last_complete_read_at = COALESCE(excluded.last_complete_read_at, local_device_reading_state.last_complete_read_at),
+      last_progress_at = COALESCE(excluded.last_progress_at, local_device_reading_state.last_progress_at),
+      state_since = CASE WHEN excluded.state = 'complete' OR local_device_reading_state.state = 'complete'
+        THEN excluded.state_since ELSE local_device_reading_state.state_since END
+      `)
+      .run(
+        sourceInstanceId,
+        state,
+        state === "complete" ? at : null,
+        madeProgress || state === "complete" ? at : null,
+        at
+      );
+    const noted = this.readingDiagnostics(sourceInstanceId);
+    if (!noted) {
+      throw new Error("The reading state was not saved.");
+    }
+    return noted;
   }
 
   latestTerminalCoverageReceipt(input: { sourceInstanceId: string }): {
@@ -1736,6 +1787,12 @@ export class LocalDeviceOutbox {
     if (version < CURRENT_SCHEMA_VERSION) {
       this.#applySchemaV7();
     }
+    // Additive diagnostics only. Older collectors can continue using the v7
+    // delivery schema; the extra table does not alter queue or receipt behavior.
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS local_device_reading_state (
+      source_instance_id TEXT PRIMARY KEY, state TEXT NOT NULL,
+      last_complete_read_at TEXT, last_progress_at TEXT, state_since TEXT NOT NULL
+    )`);
     // Not a version of its own: a v7 collector that does not know these columns leaves them as they are.
     this.#addMissingColumns("local_device_delivery_destination", [
       ["run_id", "TEXT"],

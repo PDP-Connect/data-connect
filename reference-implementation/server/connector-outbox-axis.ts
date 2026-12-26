@@ -21,6 +21,7 @@ import {
   type OutboxStalledCause,
   rollupOutboxDiagnosticCounts,
 } from "../runtime/connection-health.ts";
+import { deriveSourceReadingStop } from "../runtime/source-reading-health.ts";
 import type { LocalDeviceProgress } from "./ref-control.ts";
 
 /**
@@ -238,7 +239,7 @@ function normalizeHeartbeatStatusForAxis(
  * Returns `null` when no trusted source rows exist; we do not surface
  * device-side progress derived solely from revoked / inactive rows.
  */
-export function projectLocalDeviceProgress(heartbeats: readonly HeartbeatRow[]): LocalDeviceProgress | null {
+export function projectLocalDeviceProgress(heartbeats: readonly HeartbeatRow[], nowIso: string = new Date().toISOString()): LocalDeviceProgress | null {
   const trusted = heartbeats.filter(
     (row) => row.deviceStatus === "active" && row.sourceStatus === "active" && row.deviceRevokedAt === null
   );
@@ -269,8 +270,14 @@ export function projectLocalDeviceProgress(heartbeats: readonly HeartbeatRow[]):
       sawPending = true;
     }
   }
+  const readingStops = trusted.flatMap(row => {
+    const stop = deriveSourceReadingStop({ reading: row.outboxDiagnostics?.reading, lastHeartbeatAt: row.lastHeartbeatAt,
+      lastHeartbeatStatus: row.lastHeartbeatStatus, lastIngestAt: row.lastIngestAt }, nowIso);
+    return stop ? [{ ...stop, device_name: row.deviceName ?? null }] : [];
+  }).sort((a, b) => a.since.localeCompare(b.since));
   const names = new Set(trusted.map(row=>row.deviceName).filter((name):name is string=>Boolean(name)));
   return {
+    ...(readingStops[0] ? { reading_stopped: readingStops[0] } : {}),
     device_name: names.size === 1 ? [...names][0] ?? null : null,
     source_instance_id: trusted.length === 1 ? trusted[0]?.sourceInstanceId ?? null : null,
     last_heartbeat_at: lastHeartbeatAt,

@@ -22,7 +22,7 @@ const ROUTES = [
 test("an app whose grant names a deleted connection is refused, and still reads the connection that is left by naming it", async (t) => {
 	const fx = await makeFixture(t);
 	const remove = async (table: "connector_instances" | "records", id: string) =>
-		process.env.CORE1_DETAIL_PG === "1"
+		fx.backend === "postgres"
 			? await postgresQuery(`DELETE FROM ${table} WHERE connector_instance_id = $1`, [id])
 			: getDb().prepare(`DELETE FROM ${table} WHERE connector_instance_id = ?`).run(id);
 	for (const [label, path] of ROUTES) {

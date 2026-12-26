@@ -158,6 +158,7 @@ jobs:
             scripts/resolve-connectors.js
             scripts/reference-stack-smoke.test.mjs
             scripts/reference-stack-smoke.mjs
+            scripts/retry-port-startup.mjs
             scripts/resolve-node-binary.mjs
             scripts/stage-generations.js
             scripts/stage-pdpp-node.mjs

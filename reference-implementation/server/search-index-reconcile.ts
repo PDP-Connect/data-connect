@@ -39,8 +39,10 @@ import { referenceQueries } from "./queries/index.ts";
 import { lexicalIndexBackfillForManifest } from "./search.ts";
 import {
   backendStorageIdentity,
+  canDeferUnavailableDeviceSemanticWork,
   getSemanticBackend,
   hasSemanticIndexState,
+  observeSemanticModelReadiness,
   SemanticBackfillIncompleteError,
   SemanticWorkAdmissionError,
   semanticIndexBackfillForManifest,
@@ -56,6 +58,7 @@ import {
   recordSearchIndexDirtyEvidence,
   recordSearchIndexDirtyFailure,
   recordSearchIndexWordsChecked,
+  SEMANTIC_MODEL_UNAVAILABLE_ERROR,
 } from "./stores/search-index-dirty-store.ts";
 
 const INDEX_CHECK_SCOPE = systemScope("the server checks the search index of every connection");
@@ -243,11 +246,13 @@ async function runScopeBackfills(
     );
     return { connectorId, connectorInstanceId, outcome: "failed", stream };
   }
-  if (semanticFieldsDeclared && !semanticBackend) {
+  if (semanticFieldsDeclared && (!semanticBackend || canDeferUnavailableDeviceSemanticWork())) {
     await recordScopeRetainedEvidence(
       scope,
       generation,
-      "semantic_fields is declared for this stream but no semantic backend is currently configured; semantic sync is unproven, dirty flag retained"
+      semanticBackend
+        ? SEMANTIC_MODEL_UNAVAILABLE_ERROR
+        : "semantic_fields is declared for this stream but no semantic backend is currently configured; semantic sync is unproven, dirty flag retained"
     );
     return { connectorId, connectorInstanceId, outcome: "failed", stream };
   }
@@ -520,6 +525,7 @@ export async function runSearchIndexDirtyReconcileRound(options?: {
   // partway through a round consistently drops the REST of that round
   // rather than silently resuming against a new, unrelated handle.
   const generation = currentStorageGeneration();
+  await observeSemanticModelReadiness(INDEX_CHECK_SCOPE);
   const scopes = await listDirtySearchIndexScopes(pageSize);
 
   const outcomeCounts: Record<ReconcileScopeOutcome, number> = {

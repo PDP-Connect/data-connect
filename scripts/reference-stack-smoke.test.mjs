@@ -21,6 +21,7 @@ import {
   createSmokeDataDirectory,
   observeChild,
   smokeEnv,
+  smokeReferenceHealth,
   stopSmokeChild,
   waitForHealth,
 } from "./reference-stack-smoke.mjs"
@@ -256,3 +257,45 @@ test("a staged folder that cannot attach to the browser fails the check", t => {
   const root = stagedLibrary(t, "")
   assert.throws(() => checkSignInBrowser(root, process.execPath, process.execPath), /did not open a sign-in page/)
 })
+
+for (const collision of [true, false]) {
+  test(`reference health only retries a startup listener collision (collision=${collision})`, async () => {
+    const root = mkdtempSync(join(tmpdir(), "pdpp-reference-fixture-"))
+    const attempts = join(root, "attempts")
+    const previousTmp = process.env.TMPDIR
+    process.env.TMPDIR = root
+    writeFileSync(join(root, "launch.mjs"), `
+import { appendFileSync, existsSync } from "node:fs"
+import { createServer } from "node:http"
+const file = ${JSON.stringify(attempts)}
+const hadAttempt = existsSync(file)
+appendFileSync(file, process.env.AS_PORT + "/" + process.env.RS_PORT + "\\n")
+if (!hadAttempt) {
+  console.error(${JSON.stringify(collision ? "Error: listen EADDRINUSE: address already in use 127.0.0.1:PORT" : "Error: broken configuration")})
+  process.exit(1)
+}
+const servers = [process.env.AS_PORT, process.env.RS_PORT].map(port => {
+  const server = createServer((req, res) => res.end("{}"))
+  server.listen(Number(port), "127.0.0.1")
+  return server
+})
+process.stdin.resume()
+process.stdin.on("end", () => {
+  let remaining = servers.length
+  for (const server of servers) server.close(() => { if (--remaining === 0) process.exit(0) })
+})
+`)
+    try {
+      const start = () => smokeReferenceHealth(root, process.execPath)
+      if (collision) await start()
+      else await assert.rejects(start(), /RI exited/)
+      const ports = readFileSync(attempts, "utf8").trim().split("\n")
+      assert.equal(ports.length, collision ? 2 : 1)
+      assert.equal(new Set(ports).size, ports.length)
+    } finally {
+      if (previousTmp === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = previousTmp
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+}

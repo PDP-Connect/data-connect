@@ -795,7 +795,7 @@ export async function postgresLexicalStreamGaps({
   const result = await postgresQuery<{ cut: boolean; queued: boolean; rebuilding: boolean; stream: string }>(
     `SELECT s.stream,
             COALESCE(m.fields_fingerprint <> s.fingerprint, FALSE) AS rebuilding,
-            COALESCE(d.dirty <> 0 AND (d.needs_full_check <> 0 OR d.attempts > 0 OR d.last_error IS NOT NULL), FALSE)
+            COALESCE(d.dirty <> 0 AND d.words_checked_revision IS DISTINCT FROM d.revision AND (d.needs_full_check <> 0 OR d.attempts > 0 OR d.last_error IS NOT NULL), FALSE)
               AS queued,
             EXISTS (
               SELECT 1 FROM lexical_search_index l
