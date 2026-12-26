@@ -248,7 +248,6 @@ const OTHER_KEY_OWNER_PREDICATE: Readonly<Record<string, string>> = {
 	presentation_screen_states: `lease_id IN (SELECT lease_id FROM browser_surface_leases WHERE surface_subject_id = ?)`,
 	// SQLite's full-text index keeps each indexed row's text in a shadow table
 	// keyed by the index row's rowid.
-	lexical_search_index_content: `id IN (SELECT rowid FROM lexical_search_index WHERE connector_instance_id IN (${A_CONNECTIONS}))`,
 	lexical_search_index_docsize: `id IN (SELECT rowid FROM lexical_search_index WHERE connector_instance_id IN (${A_CONNECTIONS}))`,
 };
 
