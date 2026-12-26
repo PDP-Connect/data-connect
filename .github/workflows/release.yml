@@ -736,6 +736,13 @@ jobs:
         shell: bash
         run: node scripts/add-source-acceptance.mjs --app-data-dir "$APP_DATA_DIR"
 
+      # The app answers some faults with only "could not complete the request".
+      # Its log has the place in the code.
+      - name: Show the errors in the app's log
+        if: failure()
+        shell: bash
+        run: grep -h '"level":[56]0' "${APP_LOG_DIR:-.}/DataConnect.log" | tail -n 5 || true
+
       # Logs only: the app-data directory also holds keys.
       - name: Collect app logs
         if: always()
