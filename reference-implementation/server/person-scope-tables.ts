@@ -77,6 +77,7 @@ export const BY_CONNECTION: Readonly<Record<string, string>> = {
   connector_instance_config_current: "connector_instance_id",
   connector_instance_config_revisions: "connector_instance_id",
   connector_observation_runs: "connector_instance_id",
+  connector_requested_deletions: "connector_instance_id",
   connector_schedules: "connector_instance_id",
   connector_state: "connector_instance_id",
   connector_summary_evidence: "connector_instance_id",

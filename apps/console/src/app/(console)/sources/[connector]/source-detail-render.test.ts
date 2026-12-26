@@ -166,6 +166,9 @@ mock.module(new URL("./confirmation-actions.ts", import.meta.url).href, {
 mock.module(new URL("./config-actions.ts", import.meta.url).href, {
   namedExports: { confirmConfigAction: async () => {}, proposeConfigAction: async () => {} },
 });
+mock.module(new URL("./requested-deletions-action.ts", import.meta.url).href, {
+  namedExports: { answerRequestedDeletionsAction: async () => null },
+});
 mock.module(new URL("./install-connector-action.ts", import.meta.url).href, {
   namedExports: { installConnectorForSourceAction: async () => ({ ok: true }) },
 });
@@ -1744,6 +1747,33 @@ test("the source’s page says which deleted records an update may bring back", 
     const paragraph = [...page.window.document.querySelectorAll("p")].find((node) => node.textContent?.includes("names its records"));
     assert.equal(paragraph?.textContent, words);
   }
+});
+
+test("the source’s page asks before many records are removed, and only mentions a few that wait", async () => {
+  const model = buildRecoveryDemoModel(16, true);
+  const shown = async () => {
+    const { document } = (await sourcePage(model)).window;
+    return { held: document.querySelector('[data-testid="held-deletions"]'), waiting: document.querySelector('[data-testid="waiting-deletions"]') };
+  };
+  assert.deepEqual(await shown(), { held: null, waiting: null });
+
+  model.source.requested_deletions = { decided_at: null, held: [], waiting: 2 };
+  const few = await shown();
+  assert.equal(few.held, null);
+  assert.match(few.waiting?.textContent ?? "", /^2 records are no longer on .+\. They will be removed here after the next complete sync\.$/u);
+
+  model.source.requested_deletions = {
+    decided_at: "2026-07-16T12:00:00.000Z",
+    held: [{ count: 212, stored: 230, stream: "messages" }, { count: 9, stored: 9, stream: "unknown_stream" }],
+    waiting: 0,
+  };
+  const { held } = await shown();
+  const lines = [...held?.querySelectorAll("p") ?? []].map((line) => line.textContent ?? "");
+  assert.match(lines[0] ?? "", /no longer lists 212 of your 230 /u);
+  assert.match(lines[1] ?? "", /no longer lists any of your 9 /u);
+  assert.match(lines[2] ?? "", /^We kept them here\. If you deleted them at .+ yourself, you can remove them here too\.$/u);
+  assert.deepEqual([...held?.querySelectorAll("button") ?? []].map((button) => [button.textContent, button.value]), [["Keep them", "keep"], ["Remove them", "remove"]]);
+  assert.equal(held?.querySelector<HTMLInputElement>('input[name="shown_until"]')?.value, "2026-07-16T12:00:00.000Z");
 });
 
 test("the source's page says when changed records were not saved, with a link only when an update is ready", async () => {

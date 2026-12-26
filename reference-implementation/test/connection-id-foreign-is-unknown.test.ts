@@ -66,6 +66,7 @@ const routes = (id: string): readonly Route[] => [
 	["as", "POST", `/_ref/connections/${id}/browser-profile/purge`, {}],
 	["as", "POST", `/_ref/connections/${id}/acknowledge-loss`, {}],
 	["as", "POST", `/_ref/connections/${id}/coverage-horizon`, {}],
+	["as", "POST", `/_ref/connections/${id}/requested-deletions`, {}],
 	["as", "POST", `/_ref/connections/${id}/abandon-enrollment`, {}],
 	["as", "GET", `/_ref/connections/${id}/record-rejections`],
 	["as", "GET", `/_ref/connections/${id}/record-rejections/rej_1`],

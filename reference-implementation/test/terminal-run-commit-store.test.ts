@@ -273,6 +273,12 @@ test("SQLite transaction-aware spine seam uses only the supplied handle", () => 
         scheduler_managed INTEGER NOT NULL DEFAULT 0
       );
       CREATE UNIQUE INDEX run_history_identity ON run_history(run_id, connector_instance_id) WHERE run_id IS NOT NULL;
+      CREATE TABLE records (
+        connector_instance_id TEXT NOT NULL, stream TEXT NOT NULL, record_key TEXT NOT NULL, deleted INTEGER NOT NULL
+      );
+      CREATE TABLE connector_requested_deletions (
+        connector_instance_id TEXT NOT NULL, stream TEXT NOT NULL, record_key TEXT NOT NULL, state TEXT NOT NULL
+      );
     `);
     supplied.exec("BEGIN IMMEDIATE");
     try {

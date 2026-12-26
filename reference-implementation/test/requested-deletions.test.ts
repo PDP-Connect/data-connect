@@ -1,0 +1,376 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A source's sync only asks for a deletion; its complete end decides, on both databases. Many at once are held until
+ * the owner answers, and a record that the source sends again is never deleted by an older request.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+import {
+  closePostgresStorage,
+  initPostgresStorage,
+  postgresQuery,
+  withPostgresTransaction,
+} from "../server/postgres-storage.ts";
+import { deleteRecord, ingestRecord, ingestRecords } from "../server/records.ts";
+import { applyApprovedDeletions } from "../server/requested-deletions.ts";
+import {
+  answerHeldDeletions,
+  askDeletionPostgres,
+  askDeletionSqlite,
+  readRequestedDeletionNotices,
+} from "../server/stores/requested-deletion-store.ts";
+import {
+  writePostgresRunHistoryForSpineEvent,
+  writeSqliteRunHistoryForSpineEvent,
+} from "../server/stores/run-history-writer.ts";
+import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
+const SYSTEM = systemScope("test of requested deletions");
+const OWNER = personScopeFromCheckedSubject("owner", "owner_session");
+const CONNECTOR = "likes-source";
+const LIKES = "likes";
+
+type Backend = "postgres" | "sqlite";
+type Row = Record<string, unknown>;
+let count = 0;
+let clock = Date.parse("2026-01-01T00:00:00.000Z");
+const later = (): string => new Date((clock += 1000)).toISOString();
+const keys = (from: number, to: number): string[] =>
+  Array.from({ length: to - from + 1 }, (_, index) => `r${String(from + index).padStart(3, "0")}`);
+
+class Source {
+  readonly id = `cin_deletions_${++count}`;
+  readonly backend: Backend;
+  readonly target = { connector_id: CONNECTOR, connector_instance_id: this.id };
+
+  constructor(backend: Backend) {
+    this.backend = backend;
+  }
+
+  async sql(text: string, params: unknown[] = []): Promise<Row[]> {
+    if (this.backend === "sqlite") {
+      const statement = getDb().prepare(text);
+      return /^\s*SELECT/iu.test(text) ? (statement.all(...params) as Row[]) : (statement.run(...params), []);
+    }
+    let index = 0;
+    return (await postgresQuery(text.replace(/\?/gu, () => `$${++index}`), params)).rows as Row[];
+  }
+
+  async create(): Promise<this> {
+    await this.sql(
+      "INSERT INTO connectors(connector_id, manifest, created_at) VALUES (?, '{}', ?) ON CONFLICT DO NOTHING",
+      [CONNECTOR, later()]
+    );
+    await this.sql(
+      `INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status,
+         source_kind, source_binding_key, source_binding_json, created_at, updated_at)
+       VALUES (?, 'owner', ?, 'Likes', 'active', 'account', ?, '{}', ?, ?)`,
+      [this.id, CONNECTOR, this.id, later(), later()]
+    );
+    return this;
+  }
+
+  async event(runId: string, eventType: string, data: Row = {}, actorType = "runtime"): Promise<void> {
+    const event = {
+      actorType,
+      connectorId: CONNECTOR,
+      connectorInstanceId: this.id,
+      data,
+      eventType,
+      occurredAt: later(),
+      runId,
+      status: { "run.cancelled": "cancelled", "run.completed": "succeeded", "run.failed": "failed" }[eventType] ?? "started",
+    };
+    if (this.backend === "sqlite") {
+      writeSqliteRunHistoryForSpineEvent(SYSTEM, event);
+    } else {
+      await withPostgresTransaction((client) => writePostgresRunHistoryForSpineEvent(SYSTEM, client, event));
+    }
+  }
+
+  async start(): Promise<string> {
+    const runId = `run_deletions_${++count}`;
+    await this.event(runId, "run.started");
+    return runId;
+  }
+
+  end(runId: string, how = "completed", data: Row = {}): Promise<void> {
+    return this.event(runId, `run.${how}`, data);
+  }
+
+  async save(runId: string | undefined, ids: readonly string[], stream = LIKES, text = "same"): Promise<void> {
+    const records = ids.map((id) => ({ data: { id, text }, emitted_at: later(), key: id, stream }));
+    const outcomes = await ingestRecords(this.target, records, undefined, runId ? { runId } : {});
+    assert.ok(outcomes.every(({ error }) => !error), JSON.stringify(outcomes.slice(0, 2)));
+  }
+
+  async ask(runId: string | undefined, ids: readonly string[], stream = LIKES, more: Row = {}): Promise<void> {
+    for (const id of ids) {
+      await ingestRecord(
+        this.target,
+        { emitted_at: later(), key: id, op: "delete", stream, ...more },
+        runId ? { runId } : {}
+      );
+    }
+  }
+
+  /** A complete sync that asks for these deletions, and what follows from it. */
+  async sync(ids: readonly string[], stream = LIKES): Promise<void> {
+    const runId = await this.start();
+    await this.ask(runId, ids, stream);
+    await this.end(runId);
+    await applyApprovedDeletions();
+  }
+
+  async live(stream = LIKES): Promise<string[]> {
+    const rows = await this.sql(
+      "SELECT record_key FROM records WHERE connector_instance_id = ? AND stream = ? AND deleted = FALSE ORDER BY record_key",
+      [this.id, stream]
+    );
+    return rows.map((row) => String(row.record_key));
+  }
+
+  async states(): Promise<Record<string, number>> {
+    const rows = await this.sql(
+      "SELECT state, COUNT(*) AS n FROM connector_requested_deletions WHERE connector_instance_id = ? GROUP BY state",
+      [this.id]
+    );
+    return Object.fromEntries(rows.map((row) => [String(row.state), Number(row.n)]));
+  }
+
+  async notice() {
+    return (await readRequestedDeletionNotices(OWNER, [this.id])).get(this.id);
+  }
+
+  async answer(remove: boolean, scope = OWNER): Promise<number> {
+    const shownUntil = (await this.notice())?.decided_at ?? "";
+    const covered = await answerHeldDeletions(
+      scope,
+      { connectorInstanceId: this.id, remove, shownUntil },
+      new Date().toISOString()
+    );
+    await applyApprovedDeletions();
+    return covered;
+  }
+}
+
+const CASES: Record<string, (source: Source) => Promise<void>> = {
+  "a few deletions wait for the end of the sync, then apply": async (source) => {
+    await source.save(undefined, keys(1, 20));
+    const runId = await source.start();
+    await source.ask(runId, keys(1, 5));
+    await applyApprovedDeletions();
+    assert.equal((await source.live()).length, 20, "nothing is deleted while the sync runs");
+    assert.equal((await source.notice())?.waiting, 5);
+    await source.end(runId);
+    assert.equal(await applyApprovedDeletions(), 5);
+    assert.deepEqual(await source.live(), keys(6, 20));
+    assert.deepEqual(await source.states(), {});
+    assert.equal(await source.notice(), undefined);
+  },
+  "half applies, one more than half is held": async (source) => {
+    await source.save(undefined, keys(1, 20));
+    await source.sync(keys(1, 10));
+    assert.equal((await source.live()).length, 10);
+    await source.sync(keys(11, 16));
+    assert.equal((await source.live()).length, 10);
+    assert.deepEqual((await source.notice())?.held, [{ count: 6, stored: 10, stream: LIKES }]);
+  },
+  "up to five apply even when they are everything": async (source) => {
+    await source.save(undefined, keys(1, 5));
+    await source.sync(keys(1, 5));
+    assert.deepEqual(await source.live(), []);
+  },
+  "an empty answer from the source holds every kind of data": async (source) => {
+    await source.save(undefined, keys(1, 30));
+    await source.save(undefined, keys(1, 40), "lists");
+    const runId = await source.start();
+    await source.ask(runId, keys(1, 30));
+    await source.ask(runId, keys(1, 2), "lists");
+    await source.end(runId);
+    assert.equal(await applyApprovedDeletions(), 0);
+    assert.deepEqual((await source.notice())?.held, [
+      { count: 30, stored: 30, stream: LIKES },
+      { count: 2, stored: 40, stream: "lists" },
+    ]);
+    assert.equal(await source.answer(true), 32);
+    assert.deepEqual([(await source.live()).length, (await source.live("lists")).length], [0, 38]);
+    assert.deepEqual(await source.states(), {});
+  },
+  "kept records stay, and the same request asks no second time": async (source) => {
+    await source.save(undefined, keys(1, 20));
+    await source.sync(keys(1, 15));
+    assert.equal(await source.answer(false), 15);
+    await source.sync(keys(1, 15));
+    assert.equal(await source.notice(), undefined);
+    assert.equal((await source.live()).length, 20);
+    assert.deepEqual(await source.states(), { kept: 15 });
+    const runId = await source.start();
+    await source.save(runId, keys(1, 1));
+    await source.end(runId);
+    assert.deepEqual(await source.states(), { kept: 14 }, "the source has it again, so a later request is new");
+  },
+  "an answer covers only what was shown": async (source) => {
+    await source.save(undefined, keys(1, 40));
+    await source.sync(keys(1, 25));
+    const shownUntil = (await source.notice())?.decided_at ?? "";
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await source.sync(keys(26, 28));
+    const answer = { connectorInstanceId: source.id, remove: true, shownUntil };
+    assert.equal(await answerHeldDeletions(OWNER, answer, new Date().toISOString()), 25);
+    await applyApprovedDeletions();
+    assert.deepEqual(await source.live(), keys(26, 40));
+    assert.equal((await source.notice())?.held[0]?.count, 3);
+  },
+  "another person can neither read nor answer the question": async (source) => {
+    await source.save(undefined, keys(1, 20));
+    await source.sync(keys(1, 15));
+    const stranger = personScopeFromCheckedSubject("stranger", "owner_session");
+    assert.equal((await readRequestedDeletionNotices(stranger, [source.id])).size, 0);
+    assert.equal(await source.answer(true, stranger), 0);
+    assert.equal((await source.live()).length, 20);
+  },
+  "failed, stopped and left-over syncs decide nothing; the next complete one does": async (source) => {
+    await source.save(undefined, keys(1, 20));
+    for (const [how, data] of [["failed", {}], ["cancelled", {}], ["completed", { recovery_only: true }]] as const) {
+      const runId = await source.start();
+      await source.ask(runId, keys(1, 2));
+      await source.end(runId, how, data);
+      assert.equal(await applyApprovedDeletions(), 0, how);
+      assert.deepEqual(await source.states(), { waiting: 2 }, "asked again, counted once");
+    }
+    await source.sync([]);
+    assert.deepEqual(await source.live(), keys(3, 20));
+  },
+  "requests of failed syncs count together with those of the complete one": async (source) => {
+    await source.save(undefined, keys(1, 20));
+    const failed = await source.start();
+    await source.ask(failed, keys(1, 8));
+    await source.end(failed, "failed");
+    await source.sync(keys(9, 11));
+    assert.equal((await source.live()).length, 20);
+    assert.equal((await source.notice())?.held[0]?.count, 11);
+  },
+  "what a sync that still runs has asked for stays waiting": async (source) => {
+    await source.save(undefined, keys(1, 20));
+    const running = await source.start();
+    await source.ask(running, keys(1, 2));
+    await source.sync(keys(3, 4));
+    assert.deepEqual(await source.live(), [...keys(1, 2), ...keys(5, 20)]);
+    await source.end(running);
+    await applyApprovedDeletions();
+    assert.deepEqual(await source.live(), keys(5, 20));
+  },
+  "a record sent again after its deletion in one sync stays": async (source) => {
+    await source.save(undefined, keys(1, 3));
+    const runId = await source.start();
+    await source.ask(runId, keys(1, 2));
+    await source.save(runId, ["r001"]);
+    await source.save(runId, ["r002"], LIKES, "changed");
+    await source.end(runId);
+    assert.equal(await applyApprovedDeletions(), 0);
+    assert.deepEqual(await source.live(), keys(1, 3));
+    assert.deepEqual(await source.states(), {});
+  },
+  "a later record, also an identical one, ends a held and an approved request": async (source) => {
+    await source.save(undefined, keys(1, 20));
+    await source.sync(keys(1, 15));
+    const runId = await source.start();
+    await source.save(runId, keys(1, 1));
+    assert.deepEqual(await source.states(), { held: 14 });
+    await source.end(runId);
+    await answerHeldDeletions(
+      OWNER,
+      { connectorInstanceId: source.id, remove: true, shownUntil: (await source.notice())?.decided_at ?? "" },
+      new Date().toISOString()
+    );
+    await source.save(undefined, keys(2, 2));
+    assert.equal(await applyApprovedDeletions(), 13);
+    assert.deepEqual(await source.live(), [...keys(1, 2), ...keys(16, 20)]);
+  },
+  "approved deletions that are not carried out yet are not lost, nor counted as stored": async (source) => {
+    await source.save(undefined, keys(1, 20));
+    const first = await source.start();
+    await source.ask(first, keys(1, 10));
+    await source.end(first);
+    const second = await source.start();
+    await source.ask(second, keys(11, 16));
+    await source.end(second);
+    assert.deepEqual(await source.states(), { approved: 10, held: 6 });
+    assert.equal(await applyApprovedDeletions(), 10);
+    assert.deepEqual(await source.live(), keys(11, 20));
+  },
+  "the owner's own deletion, one outside a sync and a rename apply at once": async (source) => {
+    await source.save(undefined, keys(1, 10));
+    await deleteRecord(source.target, LIKES, "r001");
+    await source.ask(undefined, keys(2, 2));
+    const runId = await source.start();
+    await source.save(runId, ["r900"]);
+    await source.ask(runId, keys(3, 3), LIKES, { replaced_by: ["r900"] });
+    assert.deepEqual(await source.live(), [...keys(4, 10), "r900"]);
+    assert.deepEqual(await source.states(), {});
+    await source.end(runId);
+  },
+  "a held record that the owner deletes leaves the question": async (source) => {
+    await source.save(undefined, keys(1, 20));
+    await source.sync(keys(1, 15));
+    await deleteRecord(source.target, LIKES, "r001");
+    assert.deepEqual((await source.notice())?.held, [{ count: 14, stored: 19, stream: LIKES }]);
+  },
+  "a sync on another computer decides about its own and earlier requests": async (source) => {
+    await source.save(undefined, keys(1, 20));
+    const ask = async (id: string, sequence: number): Promise<void> => {
+      await source.sql("UPDATE connector_instances SET run_sequence_issued = ? WHERE connector_instance_id = ?", [
+        sequence,
+        source.id,
+      ]);
+      const request = { connectorInstanceId: source.id, emittedAt: later(), recordKey: id, runId: null, stream: LIKES };
+      if (source.backend === "sqlite") {
+        askDeletionSqlite(SYSTEM, request, later());
+      } else {
+        await withPostgresTransaction((client) => askDeletionPostgres(SYSTEM, client, request, later()));
+      }
+    };
+    await ask("r001", 1);
+    await ask("r002", 2);
+    await ask("r003", 3);
+    const runId = `run_deletions_${++count}`;
+    await source.event(runId, "run.completed", { run_sequence: 2 }, "local_device");
+    await applyApprovedDeletions();
+    assert.deepEqual(await source.live(), keys(3, 20));
+    assert.deepEqual(await source.states(), { waiting: 1 });
+  },
+};
+
+for (const [name, run] of Object.entries(CASES)) {
+  test(`SQLite: ${name}`, async () => {
+    initDb(":memory:");
+    try {
+      await run(await new Source("sqlite").create());
+    } finally {
+      closeDb();
+    }
+  });
+}
+
+test("PostgreSQL: the same cases", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async (t) => {
+  await withTemporaryPostgresDatabase({ closeConnections: closePostgresStorage, connectionString: POSTGRES_URL ?? "", databaseName: `pdpp_test_requested_deletions_${process.pid}` }, async (databaseUrl) => {
+    await initPostgresStorage({ backend: "postgres", databaseUrl });
+    try {
+      for (const [name, run] of Object.entries(CASES)) {
+        await t.test(name, async () => run(await new Source("postgres").create()));
+      }
+    } finally {
+      await closePostgresStorage();
+    }
+  });
+});

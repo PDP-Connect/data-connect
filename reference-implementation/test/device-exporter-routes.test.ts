@@ -32,6 +32,7 @@ import {
   setClientEventEnqueueHook,
   teardownConnectionSearchProjection,
 } from "../server/records.ts";
+import { applyApprovedDeletions } from "../server/requested-deletions.ts";
 import {
   __setDeviceIngestPhaseFaultHookForTest,
   __setDeviceIngestStoreFaultHookForTest,
@@ -1374,7 +1375,7 @@ test("device ingest verifies the shipped durable collector envelope hash", async
   });
 });
 
-test("a record the collector reports as deleted is deleted on the server", async () => {
+test("a record the collector reports as deleted is deleted on the server when that sync has ended completely", async () => {
   await withServer(async ({ asUrl }) => {
     const device = await enrollDevice(asUrl, "collector-delete");
     const send = async (batchSeq: number, op?: "delete") => {
@@ -1405,7 +1406,33 @@ test("a record the collector reports as deleted is deleted on the server", async
       ).deleted;
     };
     assert.equal(await send(1), 0);
-    assert.equal(await send(2, "delete"), 1);
+    assert.equal(await send(2, "delete"), 0, "the end of the sync decides");
+    assert.equal(await applyApprovedDeletions(), 0);
+    const ended = await postJson(
+      `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/source-instances/${encodeURIComponent(device.source_instance_id)}/terminal-run-commits`,
+      {
+        collection_boundary: "unscoped",
+        commit_id: "commit-collector-delete",
+        connector_id: device.connector_id,
+        connector_instance_id: device.connector_instance_id,
+        device_id: device.device_id,
+        run_id: "run-collector-delete",
+        source_instance_id: device.source_instance_id,
+        state_delta: {},
+        terminal_facts: [{ coverage_statuses: ["collected"], stream: "messages" }],
+        version: 1,
+      },
+      authHeaders(device.device_token)
+    );
+    assert.equal(ended.status, 201, JSON.stringify(ended.body));
+    await applyApprovedDeletions();
+    assert.equal(
+      selectRow<{ deleted: number }>(
+        "SELECT deleted FROM records WHERE connector_instance_id = ? AND stream = 'messages' AND record_key = 'gone'",
+        device.connector_instance_id
+      ).deleted,
+      1
+    );
   });
 });
 
@@ -1454,6 +1481,17 @@ test("duplicate upsert/delete resumes a sticky cursor and leaves only the tombst
   try {
     await withServer(async ({ asUrl }) => {
       const device = await enrollDevice(asUrl, "duplicate-upsert-delete");
+      // A deletion that names a stored replacement applies at once; any other waits for the end of the sync.
+      const replacementRecords = [
+        { data: { id: "new-key", value: "new form" }, emitted_at: "2026-07-16T00:00:00.000Z", record_key: "new-key", stream: "messages" },
+      ];
+      const replacement = await postJson(
+        `${asUrl}/_ref/device-exporters/${encodeURIComponent(device.device_id)}/ingest-batches`,
+        { ...makeBatch(device, "batch-replacement", "unused"), body_hash: bodyHash(replacementRecords), records: replacementRecords },
+        authHeaders(device.device_token)
+      );
+      assert.equal(replacement.status, 201, JSON.stringify(replacement.body));
+      versionAllocations = 0;
       const records = [
         {
           data: { id: "same-key", value: "before-delete" },
@@ -1467,6 +1505,7 @@ test("duplicate upsert/delete resumes a sticky cursor and leaves only the tombst
           emitted_at: "2026-07-16T00:00:01.000Z",
           op: "delete",
           record_key: "same-key",
+          replaced_by: ["new-key"],
           stream: "messages",
         },
       ];
@@ -1501,7 +1540,7 @@ test("duplicate upsert/delete resumes a sticky cursor and leaves only the tombst
           WHERE connector_instance_id = ? AND stream = 'messages' AND record_key = 'same-key'`,
         device.connector_instance_id
       );
-      assert.deepEqual({ deleted: row.deleted, version: row.version }, { deleted: 1, version: 2 });
+      assert.deepEqual({ deleted: row.deleted, version: row.version }, { deleted: 1, version: 3 });
       assert.equal(
         selectRow<{ count: number }>(
           "SELECT COUNT(*) AS count FROM record_changes WHERE connector_instance_id = ? AND stream = ? AND record_key = ?",
@@ -1517,7 +1556,7 @@ test("duplicate upsert/delete resumes a sticky cursor and leaves only the tombst
           device.connector_instance_id,
           "messages"
         ).max_version,
-        2
+        3
       );
       assert.equal(
         selectRow<{ count: number }>(

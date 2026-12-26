@@ -124,6 +124,13 @@ import { readableFieldNamesOfScope, ungrantedFieldsError } from "./readable-fiel
 import { createPostgresConnectorInstanceStore } from "./stores/connector-instance-store.ts";
 import { advancePostgresDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { applyRetainedSizeDeltaWithin } from "./retained-size-read-model.ts";
+import { systemScope } from "./person-scope.ts";
+import {
+  askDeletionPostgres,
+  forgetDeletionsPostgres,
+  isDeletionApprovedPostgres,
+  isDeletionToDecide,
+} from "./stores/requested-deletion-store.ts";
 import { markSearchIndexDirtyPostgres } from "./stores/search-index-dirty-store.ts";
 
 type JsonObject = Record<string, unknown>;
@@ -213,6 +220,7 @@ interface PgRow {
   connector_id?: string;
   connector_instance_id?: string;
   consent_time_type?: string | null;
+  deletion_asked?: boolean;
   consent_time_value?: string | null;
   count?: number | string;
   cursor_value?: string | null;
@@ -359,6 +367,8 @@ interface IngestRecord {
 type DeviceReservation = Record<string, unknown> & { inputIndex: number; savedInputIndexes?: ReadonlySet<number> };
 
 interface IngestOptions {
+  /** See RecordIngestOptions.approvedDeletion in server/records.ts. */
+  approvedDeletion?: boolean;
   attemptContext?: DeviceAttemptContext | null;
   /** Set only by the owner's delete: runs in the transaction before it locks any row. */
   beforeRowLocks?: (client: PoolClient) => Promise<void>;
@@ -2407,6 +2417,12 @@ async function preparePostgresIngest(connectorId: string | null, record: IngestR
   };
 }
 
+const REQUESTED_DELETION_SCOPE = systemScope("keep a source's requests to delete with the records they name");
+/** Whether a sync asked to delete this record (server/stores/requested-deletion-store.ts), read with the record. */
+const DELETION_ASKED_SQL = `, EXISTS (SELECT 1 FROM connector_requested_deletions d
+              WHERE d.connector_instance_id = records.connector_instance_id AND d.stream = records.stream
+                AND d.record_key = records.record_key) AS deletion_asked`;
+
 export async function postgresIngestRecord(
   storageTarget: StorageTarget,
   record: IngestRecord,
@@ -2480,7 +2496,7 @@ export async function postgresIngestRecord(
               primary_key_text,
               COALESCE(octet_length(record_json::text), 0)::bigint AS record_json_bytes,
               ($4::jsonb IS NOT DISTINCT FROM record_json) AS is_identical
-              ${settledReplacements}
+              ${settledReplacements}${op === "delete" ? "" : DELETION_ASKED_SQL}
        FROM records
        WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3
        FOR UPDATE`,
@@ -2488,10 +2504,20 @@ export async function postgresIngestRecord(
       );
       const current = currentResult.rows[0] || null;
 
+      const requestedKey = { connectorInstanceId, recordKey, stream };
+      if (
+        options.approvedDeletion &&
+        !(await isDeletionApprovedPostgres(REQUESTED_DELETION_SCOPE, client, requestedKey))
+      ) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
+      if (options.approvedDeletion || current?.deletion_asked) {
+        await forgetDeletionsPostgres(REQUESTED_DELETION_SCOPE, client, connectorInstanceId, [{ recordKey, stream }]);
+      }
       if (op !== "delete" && ownerDeleteHoldsKey(current)) {
         return finishDurableOutcome({ kind: "noop" });
       }
-      if (identityError) {
+      if (identityError && !options.approvedDeletion) {
         throw identityError;
       }
       if (op === "delete" && options.eraseContent && current?.deleted && !ownerDeleteHoldsKey(current)) {
@@ -2530,6 +2556,15 @@ export async function postgresIngestRecord(
         });
       }
       if (op === "delete" && (!current || current.deleted)) {
+        return finishDurableOutcome({ kind: "noop" });
+      }
+      if (isDeletionToDecide(record, options)) {
+        await askDeletionPostgres(
+          REQUESTED_DELETION_SCOPE,
+          client,
+          { ...requestedKey, emittedAt: effectiveEmittedAt, runId: options.runId ?? null },
+          nowIso()
+        );
         return finishDurableOutcome({ kind: "noop" });
       }
       if (!current && options.deviceReservation?.savedInputIndexes?.has(options.deviceReservation.inputIndex)) {
@@ -2780,7 +2815,12 @@ async function readPostgresIngestGroupState(
               SELECT 1 FROM record_changes c
                WHERE c.connector_instance_id = r.connector_instance_id AND c.stream = r.stream
                  AND c.record_key = r.record_key AND c.version = r.version
-            ) AS is_anchored
+            ) AS is_anchored,
+            EXISTS (
+              SELECT 1 FROM connector_requested_deletions d
+               WHERE d.connector_instance_id = r.connector_instance_id AND d.stream = r.stream
+                 AND d.record_key = r.record_key
+            ) AS deletion_asked
        FROM unnest($2::text[], $3::text[], $4::text[]) WITH ORDINALITY AS sent(stream, record_key, record_json, position)
        JOIN records r
          ON r.connector_instance_id = $1 AND r.stream = sent.stream AND r.record_key = sent.record_key
@@ -2803,6 +2843,10 @@ async function writePostgresIngestGroup(
   options: IngestOptions
 ): Promise<IngestOutcome[]> {
   const stored = await readPostgresIngestGroupState(client, connectorInstanceId, group);
+  const sentAgain = group.filter((_, position) => stored.get(position)?.deletion_asked);
+  if (sentAgain.length > 0) {
+    await forgetDeletionsPostgres(REQUESTED_DELETION_SCOPE, client, connectorInstanceId, sentAgain);
+  }
   // The same decisions, in the same order, as `postgresIngestRecord` takes for one record.
   const outcomes: (IngestOutcome | null)[] = [];
   const refreshed: PreparedIngest[] = [];

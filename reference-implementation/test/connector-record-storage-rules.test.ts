@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { applyApprovedDeletions } from "../server/requested-deletions.ts";
 import {
   closeServer,
   createTestConnector,
@@ -88,6 +89,7 @@ test("a delete keyed [\"r1\"] removes the record stored under \"r1\"", () =>
   withSource([stream("items")], async ({ sync, served }) => {
     assert.equal((await sync([record("items", "r1"), done(1)])).status, "succeeded");
     assert.equal((await sync([record("items", "r1", { key: ["r1"], op: "delete" }), done(1)])).status, "succeeded");
+    await applyApprovedDeletions();
     assert.deepEqual((await served("items")).map((r) => r.id), [], "the deleted record is still served");
   }));
 

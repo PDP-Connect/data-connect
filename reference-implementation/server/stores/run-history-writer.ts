@@ -54,6 +54,7 @@ import { isPersistedRunFailed, isPersistedRunSucceeded } from "@pdpp/display/run
 import type { PoolClient } from "pg";
 import { exec, execOn, referenceQueries } from "../../lib/db.ts";
 import { requireStorageScope, type SystemScope } from "../person-scope.ts";
+import { type CompletedSync, settleDeletionsPostgres, settleDeletionsSqlite } from "./requested-deletion-store.ts";
 import { displayRecoveryHint, isSignInPageUnexpected, SIGN_IN_PAGE_UNEXPECTED } from "../../lib/sync-cause.ts";
 
 const RUN_STARTED_EVENT_TYPE = "run.started";
@@ -96,7 +97,7 @@ export interface RunHistorySpineEvent {
 }
 
 export interface SqliteRunHistoryDatabase {
-  prepare: (sql: string) => { run: (...params: unknown[]) => unknown };
+  prepare: (sql: string) => { all: (...params: unknown[]) => unknown[]; run: (...params: unknown[]) => unknown };
 }
 
 function toTerminalStatus(eventType: string, status: string): string {
@@ -332,7 +333,7 @@ type SqliteRunHistoryExecute = (
 // It is install-wide work, so each entry takes a SystemScope.
 export function writeSqliteRunHistoryForSpineEvent(system: SystemScope, event: RunHistorySpineEvent): void {
   requireSystemScope(system);
-  writeSqliteRunHistoryWith(event, exec);
+  writeSqliteRunHistoryWith(event, exec, (sync) => settleDeletionsSqlite(system, sync));
 }
 
 export function writeSqliteRunHistoryForSpineEventOn(
@@ -341,10 +342,36 @@ export function writeSqliteRunHistoryForSpineEventOn(
   dbHandle: SqliteRunHistoryDatabase
 ): void {
   requireSystemScope(system);
-  writeSqliteRunHistoryWith(event, (query, params) => execOn(dbHandle, query, params));
+  writeSqliteRunHistoryWith(
+    event,
+    (query, params) => execOn(dbHandle, query, params),
+    (sync) => settleDeletionsSqlite(system, sync, dbHandle)
+  );
 }
 
-function writeSqliteRunHistoryWith(event: RunHistorySpineEvent, execute: SqliteRunHistoryExecute): void {
+/**
+ * The sync whose requests to delete are decided now: one that ended completely. A run that failed or was stopped leaves
+ * its requests waiting, and one that only fetched left-over details has not seen what the source still lists.
+ */
+function completedSync(event: RunHistorySpineEvent, terminalStatus: string): CompletedSync | null {
+  const { connectorInstanceId, runId } = event;
+  if (!(connectorInstanceId && runId && isPersistedRunSucceeded(terminalStatus)) || event.data.recovery_only === true) {
+    return null;
+  }
+  const { run_sequence: sequence } = event.data;
+  return {
+    at: new Date().toISOString(),
+    connectorInstanceId,
+    device: event.actorType === "local_device" ? { sequence: typeof sequence === "number" ? sequence : null } : null,
+    runId,
+  };
+}
+
+function writeSqliteRunHistoryWith(
+  event: RunHistorySpineEvent,
+  execute: SqliteRunHistoryExecute,
+  settle: (sync: CompletedSync) => void
+): void {
   if (!(event.runId && event.connectorInstanceId && event.connectorId)) {
     // A run event with no connector_instance_id is rejected upstream in
     // emitSpineEvent (assertRunEventHasConnectorInstanceId) for
@@ -425,11 +452,15 @@ function writeSqliteRunHistoryWith(event: RunHistorySpineEvent, execute: SqliteR
     event.runId,
     event.connectorInstanceId,
   ]);
+  const completed = completedSync(event, terminalStatus);
   if (finalizeResult.changes > 0) {
+    if (completed) {
+      settle(completed);
+    }
     return;
   }
 
-  execute(referenceQueries.controllerInsertFinalizedRunHistory, [
+  const insertResult = execute(referenceQueries.controllerInsertFinalizedRunHistory, [
     event.runId,
     event.connectorInstanceId,
     event.connectorId,
@@ -445,6 +476,9 @@ function writeSqliteRunHistoryWith(event: RunHistorySpineEvent, execute: SqliteR
     factsJson,
     event.actorType,
   ]);
+  if (completed && insertResult.changes > 0) {
+    settle(completed);
+  }
 }
 
 export async function writePostgresRunHistoryForSpineEvent(
@@ -559,11 +593,15 @@ export async function writePostgresRunHistoryForSpineEvent(
       event.connectorInstanceId,
     ]
   );
+  const completed = completedSync(event, terminalStatus);
   if ((finalizeResult.rowCount ?? 0) > 0) {
+    if (completed) {
+      await settleDeletionsPostgres(system, client, completed);
+    }
     return;
   }
 
-  await client.query(
+  const insertResult = await client.query(
     `INSERT INTO run_history(
        run_id, connector_instance_id, connector_id, trigger_kind, source_json,
        status, known_gaps_json, started_at, completed_at, records_emitted,
@@ -587,4 +625,7 @@ export async function writePostgresRunHistoryForSpineEvent(
       event.actorType,
     ]
   );
+  if (completed && (insertResult.rowCount ?? 0) > 0) {
+    await settleDeletionsPostgres(system, client, completed);
+  }
 }

@@ -479,6 +479,7 @@
     "server/pairwise-identity.ts#lookupPairwiseInstanceMapping.withPostgresTransaction(callback)": 1,
     "server/pairwise-identity.ts#persistTrustedClientSectorMembership.withPostgresTransaction(callback)": 1,
     "server/pairwise-identity.ts#resolvePairwiseHandle": 1,
+    "server/postgres-records.ts#(module)": 1,
     "server/postgres-storage.ts#bootstrapPostgresSchema.(anonymous)": 1,
     "server/postgres-storage.ts#runPostgresSemanticHnswMaintenance": 1,
     "server/record-live-count-seeding.ts#runRecordLiveCountSeedRound": 1,
@@ -486,6 +487,7 @@
     "server/records.ts#(module)": 1,
     "server/ref-control.ts#readSummaryPageLiveCounts": 1,
     "server/ref-control.ts#scopeOrInstallOwner": 1,
+    "server/requested-deletions.ts#(module)": 1,
     "server/routes/as-authorize.ts#mountAsAuthorize.requireOwnerSession.rawCtx.requireOwnerSession(callback)": 1,
     "server/routes/as-consent.ts#mountAsConsent.app.get(callback)": 1,
     "server/routes/as-consent.ts#mountAsConsent.app.post(callback)": 2,
@@ -550,6 +552,7 @@
     "server/search-index-reconcile.ts#(module)": 1,
     "server/source-descriptor.ts#getOwnerTokenSubjectId": 1,
     "server/source-holds.ts#(module)": 1,
+    "server/stores/connector-instance-store.ts#(module)": 1,
     "server/stores/history-token-upgrade-store.ts#(module)": 1,
     "server/stores/token-revocation.ts#revokePresentedToken": 1
   },

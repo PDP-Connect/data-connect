@@ -10,6 +10,7 @@ import test, { after, describe } from "node:test";
 import { closeDb, initDb } from "../server/db.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { loadSyncState } from "../runtime/index.ts";
+import { applyApprovedDeletions } from "../server/requested-deletions.ts";
 import { readCollectionFactsFromTerminalData } from "../server/runtime-collection-facts.ts";
 import {
   DEFAULT_TEST_OWNER_SUBJECT_ID,
@@ -1395,6 +1396,7 @@ rl.on('line', (line) => {
 
       const later = await source.sync([deletion("me/a"), position("later"), done(1)]);
       assert.equal(later.status, "succeeded");
+      await applyApprovedDeletions();
       assert.deepEqual(await source.ids(), ["me/b"]);
       assert.deepEqual(await source.position(), { after: "later" });
     });

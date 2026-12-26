@@ -92,8 +92,6 @@ export {
 export {
   type EmitGate,
   type EmitGateRecord,
-  type EmitTombstonesArgs,
-  emitTombstones,
   type MakeEmitGateOptions,
   makeEmitGate,
   passesResourceFilter,

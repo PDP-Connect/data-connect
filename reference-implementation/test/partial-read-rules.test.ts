@@ -18,6 +18,7 @@ import {
   createPostgresConnectorDetailGapStore,
   createSqliteConnectorDetailGapStore,
 } from "../server/stores/connector-detail-gap-store.ts";
+import { applyApprovedDeletions } from "../server/requested-deletions.ts";
 import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
 import {
   closeServer,
@@ -164,6 +165,8 @@ createInterface({ input: process.stdin }).once("line", async (start) => {
     ...(options.scope ? { scope: { streams: [{ name: "pages", ...options.scope }] } } : {}),
   } as never);
   assert.equal(result.status, "succeeded");
+  // What the source asked to delete goes after the sync, once its end has decided about it.
+  await applyApprovedDeletions();
   return JSON.parse(readFileSync(startPath, "utf8"));
 }
 
@@ -209,7 +212,7 @@ const cases: readonly { name: string; send: Message[]; since?: string; want: Rec
   { name: "an incomplete copy leaves the whole one", send: [incomplete("old")], want: { old: "x" } },
   { name: "without the field it replaces it, as before", send: [page("old", "part")], want: { old: "part" } },
   { name: "an incomplete copy is stored where nothing is, and a whole one replaces it", send: [incomplete("n2"), page("n2", "whole")], want: { n2: "whole", old: "x" } },
-  { name: "an incomplete copy is stored after the source deleted the record", send: [gone("old"), incomplete("old")], want: { old: "part" } },
+  { name: "a record that is deleted and sent again in one sync stays, and an incomplete copy leaves the whole one", send: [gone("old"), incomplete("old")], want: { old: "x" } },
   {
     name: "a chain never ends with nothing",
     send: [INEXACT_NUMBER, gone("old", ["new"]), page("n2"), gone("new", ["n2"])],

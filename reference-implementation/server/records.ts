@@ -245,6 +245,12 @@ import { deleteSqliteBlobBindingsAndOrphans } from "./stores/blob-reclamation-st
 import { getDefaultConnectorStateStore, type StateWriteClaim } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { deleteConnectionSearchRows } from "./stores/connection-search-store.ts";
+import {
+  askDeletionSqlite,
+  forgetDeletionSqlite,
+  isDeletionApprovedSqlite,
+  isDeletionToDecide,
+} from "./stores/requested-deletion-store.ts";
 import { forgetSearchIndexWordsCheckedSqlite, markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
 
 export { resolveRecordIdentityForBinding } from "./connection-identity.ts";
@@ -316,6 +322,8 @@ interface RecordIngestOptions {
   deferIndexes?: boolean;
   deviceFinalInputIndex?: number;
   deviceReservation?: DeviceReservation;
+  /** Carries out a deletion that was approved (server/requested-deletions.ts); nothing if it no longer is. */
+  approvedDeletion?: boolean;
   /**
    * Opt-in re-check, inside the SAME `withConnectorInstanceWrite` fence this
    * call already acquires, that the `connector_instances` row still exists
@@ -2074,7 +2082,7 @@ export async function ingestRecords(
 }
 
 // Index maintenance runs for whichever connection wrote the batch, not for a signed-in person.
-const DERIVED_DELETE_SCOPE = systemScope("delete derived search rows for a connection's deleted records");
+const DERIVED_DELETE_SCOPE = systemScope("delete the search rows and requests that belong to a connection's deleted records");
 
 /**
  * Runs each changed record's derived index maintenance. A failure is
@@ -2414,6 +2422,7 @@ function toPostgresAttemptContext(context: AttemptContext | undefined) {
 function toPostgresIngestOptions(options: RecordIngestOptions) {
   const attemptContext = toPostgresAttemptContext(options.attemptContext);
   return {
+    ...(options.approvedDeletion ? { approvedDeletion: true } : {}),
     ...(attemptContext ? { attemptContext } : {}),
     ...(options.deviceReservation ? { deviceReservation: options.deviceReservation } : {}),
     ...(options.requireConnectionAdmission ? { requireConnectionAdmission: options.requireConnectionAdmission } : {}),
@@ -2693,13 +2702,28 @@ async function ingestSqliteRecord(
       recordKey,
     ]);
 
+    const requestedKey = { connectorInstanceId, recordKey, stream };
+    if (options.approvedDeletion && !isDeletionApprovedSqlite(DERIVED_DELETE_SCOPE, requestedKey)) {
+      return finishDurableOutcome({ kind: "noop" });
+    }
+    if (options.approvedDeletion || (op !== "delete" && current)) {
+      forgetDeletionSqlite(DERIVED_DELETE_SCOPE, requestedKey);
+    }
     if (op !== "delete" && ownerDeleteHoldsKey(current)) {
       return finishDurableOutcome({ kind: "noop" });
     }
-    if (identityError) {
+    if (identityError && !options.approvedDeletion) {
       throw identityError;
     }
     if (op === "delete" && (!current || current.deleted)) {
+      return finishDurableOutcome({ kind: "noop" });
+    }
+    if (isDeletionToDecide(record, options)) {
+      askDeletionSqlite(
+        DERIVED_DELETE_SCOPE,
+        { ...requestedKey, emittedAt: effectiveEmittedAt, runId: options.runId ?? null },
+        nowIso()
+      );
       return finishDurableOutcome({ kind: "noop" });
     }
     if (!current && options.deviceReservation?.savedInputIndexes?.has(options.deviceReservation.inputIndex)) {

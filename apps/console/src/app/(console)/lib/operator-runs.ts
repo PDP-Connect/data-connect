@@ -611,6 +611,22 @@ export interface AcknowledgeConnectionLossInput {
  * not a credential. Connector-agnostic: the body carries only the closed
  * cause/scope vocabulary the route accepts.
  */
+export async function answerRequestedDeletions(
+  connectionId: string,
+  answer: "remove" | "keep",
+  shownUntil: string
+): Promise<void> {
+  const response = await fetchAs(connectionControlPath(connectionId, "/requested-deletions"), {
+    body: asJson({ answer, shown_until: shownUntil }),
+    headers: { "content-type": "application/json" },
+    method: "POST",
+  });
+  const body = await readBody(response);
+  if (response.status !== 200) {
+    throw new Error(describeError(body, `the answer was not saved (${response.status})`));
+  }
+}
+
 export async function acknowledgeConnectionLoss(
   connectionId: string,
   acknowledgedBy: string,

@@ -23,7 +23,7 @@ import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { buttonClass } from "../../components/button.tsx";
 import { emptyKindsLine, kindPlacement, sourceHasNoRecords, sourceKindLine } from "../../lib/source-kind-line.ts";
 import { sourceHoldsNoRecords, sourceRecordCount, sourceStaleRecordCountLabel } from "../../lib/source-record-count.ts";
-import { sourceRecordLabel } from "../../lib/source-record-label.ts";
+import { midSentenceKind, sourceRecordLabel } from "../../lib/source-record-label.ts";
 import { presentSourceApps, readSourceApps, SourceAppRows, SourceApps, sourceRemovalAppNames } from "./source-apps.tsx";
 import { groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { buildAppPractice } from "../../apps/app-practice.ts";
@@ -134,6 +134,7 @@ import {
   resumeSetupConnectionAction,
 } from "./actions.ts";
 import { acknowledgeConnectionLossAction, confirmCoverageHorizonAction } from "./confirmation-actions.ts";
+import { RequestedDeletionsAnswer } from "./requested-deletions-answer.tsx";
 import type { ConfigRevisionWire, ConnectionConfigWire } from "./connection-config-view-model.ts";
 import { ConnectionConfiguration, ConnectionSettingsHistory } from "./connection-configuration.tsx";
 import { FolderExportHelp } from "../add/folder-export-help.tsx";
@@ -1081,6 +1082,7 @@ export function ConnectorPageView({
         }, language)}
       </p></RowGroup> : null}
       {unfinishedHistory ? <RowGroup label="More history is still to come"><p>{unfinishedHistory}</p></RowGroup> : null}
+      {!archived ? <RequestedDeletionsNotice connectionId={connectorInstanceId ?? connectionId} language={language} manifest={manifest} requested={source.requested_deletions} running={running} serviceName={serviceName} /> : null}
       {!archived ? <RenamedRecordsNotice language={language} renamed={source.records_renamed} /> : null}
       {!neverConnected ? <SourceRecords action={browseRecords} language={language} model={model} now={renderedAt.getTime()} zone={zone}>
         {manualUploadHref && !installedFilesInvalid ? <div className="rr-g-buttons">
@@ -1250,6 +1252,40 @@ export function RecordsNotUpdatedNotice({ count, language, updateAvailable }: { 
         {updateAvailable ? <>{" "}<Link className="underline underline-offset-4 hover:text-foreground" href="#source-update">An update of the connector</Link> may change that.</> : null}
       </p>
     </Callout>
+  );
+}
+
+function RequestedDeletionsNotice({ connectionId, language, manifest, requested, running, serviceName }: {
+  connectionId: string;
+  language: string;
+  manifest: ConnectorPageModel["manifest"];
+  requested?: RefConnectorSummary["requested_deletions"];
+  running: boolean;
+  serviceName: string;
+}) {
+  const held = requested?.held ?? [];
+  if (held.length === 0) {
+    return requested?.waiting && !running ? <p className="rr-g-second" data-testid="waiting-deletions">
+      {countWords(requested.waiting, {
+        one: `record is no longer on ${serviceName}. It will be removed here after the next complete sync.`,
+        other: `records are no longer on ${serviceName}. They will be removed here after the next complete sync.`,
+      }, language)}
+    </p> : null;
+  }
+  const kind = (stream: string) => {
+    const noun = midSentenceKind(sourceRecordLabel(stream, manifest.streams as StreamManifestEntry[]), { displayName: serviceName });
+    return noun && !/^the /iu.test(noun) ? noun : "records";
+  };
+  return (
+    <RowGroup label="Many records are gone at the source">
+      <div data-testid="held-deletions">
+        {held.map(({ count, stored, stream }) => <p key={stream}>
+          {serviceName} no longer lists {count >= stored ? "any" : formatCount(count, language)} of your {formatCount(stored, language)} {kind(stream)}.
+        </p>)}
+        <p>We kept them here. If you deleted them at {serviceName} yourself, you can remove them here too.</p>
+        {requested?.decided_at ? <RequestedDeletionsAnswer connectionId={connectionId} shownUntil={requested.decided_at} /> : null}
+      </div>
+    </RowGroup>
   );
 }
 

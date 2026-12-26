@@ -271,6 +271,7 @@ import {
   getDefaultSchedulerStore,
   type ProductRunHistoryRecord,
 } from "./stores/scheduler-store.ts";
+import { readRequestedDeletionNotices, type RequestedDeletionNotice } from "./stores/requested-deletion-store.ts";
 import { zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
 // ─── Shared domain types ────────────────────────────────────────────────────
@@ -1076,6 +1077,8 @@ export interface ConnectorSummary {
    * the owner and may return.
    */
   readonly records_renamed?: { readonly deleted_record_count: number };
+  /** Deletions the source asked for that are not carried out: `held` waits for the owner's answer, `waiting` for the end of a complete sync. */
+  readonly requested_deletions?: RequestedDeletionNotice;
   readonly last_run: ConnectorRunSummary | null;
   readonly last_successful_run: ConnectorRunSummary | null;
   readonly scheduled_failure_streak?: number | null;
@@ -6690,6 +6693,7 @@ function refreshConnectorSummariesCache(
 interface ConnectorSummaryProjectionDeps {
   /** Per connection whose older history is still coming in. */
   readonly historyImports: ReadonlyMap<string, HistoryImport>;
+  readonly requestedDeletions: ReadonlyMap<string, RequestedDeletionNotice>;
   /** Per connection whose newest settled run stopped because DataConnect could not save: which automatic try that run was. */
   readonly savingResumeTries: ReadonlyMap<string, number>;
   /** Per connection whose saving chain ended with its newest run: the last automatic try failed or was cut short, and none comes after it. */
@@ -7052,6 +7056,7 @@ function savingStalledAfterMs(): number {
 
 interface ConnectorSummarySynthesisInput {
   readonly historyImport: HistoryImport | null;
+  readonly requestedDeletions: RequestedDeletionNotice | null;
   readonly savingChainSpent: boolean;
   readonly savingResumeTries: number | null;
   readonly liveCounts: readonly StreamLiveCount[] | null;
@@ -7659,6 +7664,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     ...(olderRecordKinds.length ? { older_record_kinds: olderRecordKinds } : {}),
     ...(recordsRenamed ? { records_renamed: recordsRenamed } : {}),
     scheduled_failure_streak: input.scheduledFailureStreak,
+    ...(input.requestedDeletions ? { requested_deletions: input.requestedDeletions } : {}),
     ...(input.historyImport ? { history_import: { state: input.historyImport.state } } : {}),
     saving_resume_tries: input.savingResumeTries,
     saving_chain_spent: input.savingChainSpent,
@@ -8507,6 +8513,7 @@ async function projectConnectorSummaryForInstance(
     lastRun,
     lastSuccessfulRun,
     historyImport: localDeviceBacked ? null : (deps.historyImports.get(connectorInstanceId) ?? null),
+    requestedDeletions: deps.requestedDeletions.get(connectorInstanceId) ?? null,
     savingChainSpent: deps.savingChainSpent.has(connectorInstanceId),
     savingResumeTries: deps.savingResumeTries.get(connectorInstanceId) ?? null,
     scheduledFailureStreak: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.failures ?? (deps.scheduledFailureStreaks ? 0 : null),
@@ -8924,10 +8931,16 @@ async function loadConnectorSummaryProjectionDeps(
       }
     })
   );
-  const historyImports = await readHistoryImports(schedulerStore, scope, latestSuccessfulRunHistoryRows ?? []);
+  const [historyImports, requestedDeletions] = await Promise.all([
+    readHistoryImports(schedulerStore, scope, latestSuccessfulRunHistoryRows ?? []),
+    readRequestedDeletionNotices(scope, options.connectorInstanceIds ?? []).catch(
+      (): ReadonlyMap<string, RequestedDeletionNotice> => new Map()
+    ),
+  ]);
   return {
     activeRunsByInstanceId,
     historyImports,
+    requestedDeletions,
     savingChainSpent,
     savingResumeTries,
     scheduledFailureStreaks: scheduledFailureRows ? new Map(scheduledFailureRows.map(row => [row.connectionId, { failures: row.failures, since: row.since, latestRunId: row.latestRunId }])) : null,

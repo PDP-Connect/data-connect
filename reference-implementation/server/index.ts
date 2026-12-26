@@ -404,6 +404,8 @@ import {
 import { createPackageRsClient, createRsClient } from "./package-rs-client.ts";
 import { reconcilePolyfillManifests } from "./polyfill-manifest-reconcile.ts";
 import { markAllRenamedRecords } from "./records-renamed-notice.ts";
+import { startApplyingDeletions } from "./requested-deletions.ts";
+import { answerHeldDeletions } from "./stores/requested-deletion-store.ts";
 import { postgresPersistContentAddressedBlob } from "./postgres-records.ts";
 import { ownerDeleteHoldsKey } from "./record-erasure.ts";
 import {
@@ -582,6 +584,7 @@ import {
   promoteBrowserEnrollmentShellBinding,
 } from "./routes/ref-browser-enrollment-shell.ts";
 import { mountRefConnectionAcknowledgeLoss } from "./routes/ref-connection-acknowledge-loss.ts";
+import { mountRefConnectionRequestedDeletions } from "./routes/ref-connection-requested-deletions.ts";
 import { mountRefConnectionConfirmCoverageHorizon } from "./routes/ref-connection-confirm-coverage-horizon.ts";
 import { mountRefConnectionPause } from "./routes/ref-connection-pause.ts";
 import { HISTORICAL_ARCHIVE_SOURCE_BINDING_KIND, mountRefConnectionResume } from "./routes/ref-connection-resume.ts";
@@ -7556,6 +7559,22 @@ export function buildAsApp(opts: ServerOpts = {}) {
       ),
   } as unknown as Parameters<typeof mountRefConnectionAcknowledgeLoss>[1]);
 
+  // POST /_ref/connections/:connectorInstanceId/requested-deletions takes the
+  // owner's answer when a sync asked to delete most of what is stored.
+  mountRefConnectionRequestedDeletions(app, {
+    answerHeldDeletions: (req: Parameters<typeof ownerPersonScope>[0], answer: Parameters<typeof answerHeldDeletions>[1]) =>
+      answerHeldDeletions(ownerPersonScope(req), answer, new Date().toISOString()),
+    createTraceContext,
+    emitSpineEvent,
+    ensureRequestId,
+    handleError,
+    pdppError,
+    requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
+    resolveOwnerConnectorNamespace,
+    setReferenceTraceId,
+  } as unknown as Parameters<typeof mountRefConnectionRequestedDeletions>[1]);
+
   mountRefConnectionConfirmCoverageHorizon(app, {
     canonicalConnectorKey,
     confirmCoverageHorizon: (scope: PersonScope, input: ConfirmCoverageHorizonInput) =>
@@ -11569,6 +11588,7 @@ async function startServerOwned(
       void lease.release();
     }
   }
+  const stopApplyingDeletions = startApplyingDeletions();
   const manualImportCleanup = setInterval(
     () => {
       Promise.all([
@@ -11583,6 +11603,7 @@ async function startServerOwned(
   manualImportCleanup.unref();
   asServer.once("close", () => {
     clearInterval(manualImportCleanup);
+    stopApplyingDeletions().catch((err) => logger.warn({ err }, "stopping the approved deletions failed"));
     releaseDeliveryWorkerLease(0);
   });
   rsServer.once("close", () => {
