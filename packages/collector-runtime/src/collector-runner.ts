@@ -2247,15 +2247,14 @@ async function streamConnectorIntoOutbox(
   };
 }
 
+const RECORD_CONDITION_FIELDS: ReadonlySet<string> = new Set(["missing_fields", "only_if_absent", "replaced_by"]);
+
 /** A connector that was not told of CONDITIONAL_RECORDS sends no conditions. A host without it drops them. */
 function withoutConditions(
   message: Extract<EmittedMessage, { type: "RECORD" }>
 ): Extract<EmittedMessage, { type: "RECORD" }> {
-  const plain = { ...message };
-  delete plain.missing_fields;
-  delete plain.only_if_absent;
-  delete plain.replaced_by;
-  return plain;
+  const plain = Object.entries(message).filter(([field]) => !RECORD_CONDITION_FIELDS.has(field));
+  return Object.fromEntries(plain) as typeof message;
 }
 
 function readCollectorProtocolLine(
