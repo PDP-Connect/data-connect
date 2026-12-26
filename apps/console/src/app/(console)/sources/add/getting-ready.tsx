@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { BoundedLoading } from "../../components/bounded-loading.tsx";
 import { Button } from "../../components/button.tsx";
 import { addSourceHref } from "./add-source-list-model.ts";
+import { chooseToAdd, wasChosenToAdd } from "./chosen-to-add.ts";
 import { gettingReadyCopy, installFailureCopy } from "./connect-copy.ts";
 import { ConnectWorkingMark } from "./connect-parts.tsx";
 import { installConnectorAction } from "./connector-install-actions.ts";
@@ -54,14 +55,17 @@ export function GettingReady({ connectorKey, install, name }: {
   name: string;
 }) {
   const router = useRouter();
-  const [view, setView] = useState<GettingReadyView>({ kind: "checking" });
-  // Whether the person has pressed Add on this page. Opening the page or a refresh never installs.
-  const [added, setAdded] = useState(false);
+  // Whether the person has pressed Add, on this page or by choosing the row in the list. Opening the page or a
+  // refresh never installs.
+  const [added, setAdded] = useState(() => install !== null && wasChosenToAdd(connectorKey));
+  const [view, setView] = useState<GettingReadyView>({ kind: added ? "installing" : "checking" });
   // Each press starts one run. Add installs at once; "Try again" after a failed install may install if
   // the check still needs it; "Check again" only checks, and a check that finds an install needed shows Add.
-  const [run, setRun] = useState<{ n: number; install: "now" | "if-needed" | "never" }>({ n: 0, install: "never" });
+  const [run, setRun] = useState<{ n: number; install: "now" | "if-needed" | "never" }>({ n: 0, install: added ? "now" : "never" });
   const started = useRef<number | null>(null);
 
+  // One press in the list counts once.
+  useEffect(() => chooseToAdd(null), []);
   useEffect(() => {
     if (install && !added) return;
     // One run per press; strict mode mounts twice and must not install twice.

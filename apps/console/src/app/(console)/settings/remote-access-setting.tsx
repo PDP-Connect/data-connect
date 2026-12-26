@@ -11,7 +11,7 @@ import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { Input } from "@pdpp/operator-ui/ui/input";
 import type { RouteSnapshot, RouteStep } from "@tnunamak/gozar";
 import type { HostSettings } from "pdpp-reference-implementation/reachability-host-settings";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BoundedLoading } from "../components/bounded-loading.tsx";
 import { Button } from "../components/button.tsx";
@@ -56,6 +56,9 @@ import {
   RECOMMENDED,
   STILL_GETTING_READY,
   remoteAccessView,
+  HEADLINE_TURNING_ON,
+  type ListedWay,
+  pressAnswers,
   type RemoteAccessView,
   type StateAnswer,
   TURN_OFF,
@@ -220,6 +223,9 @@ export function RemoteAccessSetting({
   const [busy, setBusy] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
   const [canSetPasswordHere, setCanSetPasswordHere] = useState<boolean | null>(null);
+  // The way whose Turn on was just pressed, with the facts the list stated beside it. That press also answers the way's own
+  // first approval when it states the same facts (`pressAnswers`); a reload forgets it, and the page then asks.
+  const [pressedWay, setPressedWay] = useState<ListedWay | null>(null);
   const [port, setPort] = useState("");
   const [confirmPortSave, setConfirmPortSave] = useState(false);
   const mounted = useRef(true);
@@ -416,11 +422,19 @@ export function RemoteAccessSetting({
     waysRequest.current++;
     void refresh();
   };
-  const turnOn = (way: WayRow) =>
-    change(async () => {
-      adopt(await send<RouteSnapshot>("/start", { way: way.id, need: way.need }));
+  const turnOn = (way: WayRow) => {
+    setPressedWay(ways?.ways.find(({ id, need }) => id === way.id && need === way.need) ?? null);
+    return change(async () => {
+      try {
+        adopt(await send<RouteSnapshot>("/start", { way: way.id, need: way.need }));
+      } catch (failure) {
+        // It did not start, so the press answers nothing that is started later or elsewhere.
+        setPressedWay(null);
+        throw failure;
+      }
       await refresh();
     });
+  };
   const turnOnAgain = (revision: number) =>
     change(async () => {
       adopt(await send<RouteSnapshot>("/start", { retryRevision: revision }));
@@ -437,11 +451,13 @@ export function RemoteAccessSetting({
       adopt(result.data as RouteSnapshot);
       await refresh();
     });
-  const turnOff = () =>
-    change(async () => {
+  const turnOff = () => {
+    setPressedWay(null);
+    return change(async () => {
       adopt(await send<RouteSnapshot>("/stop", {}));
       await refresh();
     }, "turn-off");
+  };
   /** Turning off an address this page was opened through closes the page: the owner confirms first. */
   const requestTurnOff = () => {
     const url = answer?.route?.address?.url ?? null;
@@ -509,6 +525,17 @@ export function RemoteAccessSetting({
   const lanPauseReason = readSameWifiPauseReason(host.known ? host.value.lanPaused : undefined);
   const waiting = busy || noAnswer;
   const step = answer?.route?.step ?? null;
+  const alreadyAnswered = pressedWay !== null && pressAnswers(pressedWay, answer?.route);
+  // Forgotten once it is sent, whatever the answer: a step that moved on, or a failure, is shown and asked.
+  const answerFromPress = useEffectEvent(() => {
+    // Compared again at the moment of sending: the step may have been replaced since the page was drawn.
+    if (step && pressedWay && pressAnswers(pressedWay, answer?.route)) void answerStep(step, { approve: true }).finally(() => { if (mounted.current) setPressedWay(null); });
+  });
+  useEffect(() => {
+    if (!alreadyAnswered || busy) return;
+    const send = setTimeout(() => answerFromPress(), 0);
+    return () => clearTimeout(send);
+  }, [alreadyAnswered, busy]);
   const retryRevision = answer?.route?.status === "down" ? answer.route.revision : null;
 
   const turnOffButton = (
@@ -517,6 +544,13 @@ export function RemoteAccessSetting({
         {TURN_OFF}
       </Button>
     </div>
+  );
+
+  const turningOn = (headline: string, words: string | null) => (
+    <section aria-label="Turning on" className="grid">
+      <StatusRow headline={headline} rest={words} />
+      <div className="grid gap-3 py-3">{turnOffButton}</div>
+    </section>
   );
 
   function screen(): ReactNode {
@@ -530,13 +564,11 @@ export function RemoteAccessSetting({
           </BoundedLoading>
         );
       case "starting":
-        return (
-          <section aria-label="Turning on" className="grid">
-            <StatusRow headline={view.headline} rest={view.words} />
-            <div className="grid gap-3 py-3">{turnOffButton}</div>
-          </section>
-        );
+        return turningOn(view.headline, view.words);
       case "needs-you":
+        if (alreadyAnswered) {
+          return turningOn(HEADLINE_TURNING_ON, null);
+        }
         return (
           <section aria-label={view.headline ?? view.step?.title ?? NEEDS_YOU} className="grid gap-3">
             {view.headline ? <StatusRow headline={view.headline} /> : null}

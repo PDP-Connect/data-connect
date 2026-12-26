@@ -1149,9 +1149,15 @@ test("Allow is greyed with its reason in plain words directly above the buttons 
   );
   const allow = () => view.getByRole("button", { name: "Allow" });
   assert.equal(allow().disabled, true, "nothing ticked: Allow cannot be pressed");
-  const reason = view.getByText("Tick at least one data source.");
-  assert.equal(reason.tagName, "P");
-  assert.equal(reason.querySelector("a") ?? reason.closest("a"), null, "the reason is not a link");
+  const goToSources = view.getByRole("button", { name: "Tick at least one data source." });
+  const reason = goToSources.closest("p");
+  const spotify = view.getByRole("checkbox", { name: "Spotify" });
+  let cameIntoView = 0;
+  spotify.scrollIntoView = () => { cameIntoView += 1; };
+  fireEvent.click(goToSources);
+  assert.equal(cameIntoView, 1, "pressing the reason brings the list into view");
+  assert.equal(spotify.ownerDocument.activeElement, spotify);
+  assert.equal(spotify.checked, false, "it ticks nothing for the person");
   assert.ok(reason.nextElementSibling?.contains(allow()), "the reason sits directly above the buttons");
   await act(async () => fireEvent.click(allow()));
   assert.equal(accepted, 0, "a greyed Allow posts nothing");

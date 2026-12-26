@@ -122,8 +122,8 @@ try {
       1,
       `runtime source catalog is missing ${connector}; rows=${JSON.stringify(sourceRowIds)}; page=${(await page.locator("main").innerText()).slice(0, 900)}`
     );
-    // Opening the service never installs it; the person's Add press does,
-    // then the page shows its command. Verify both, and the durable install.
+    // Opening the service by its address never installs it. Choosing it in the
+    // list does, then the page shows its command. Verify both, and the durable install.
     const beforeOpening = await inspectActiveConnector(createConnectorInstallStore(), connector);
     assert.equal(
       beforeOpening.status,
@@ -131,14 +131,17 @@ try {
       `${connector} must have no install before opening its service; status=${beforeOpening.status}; reason=${"reason" in beforeOpening ? beforeOpening.reason : "none"}`
     );
     addSourceTrace.mark("open-service");
-    await sourceRow.getByRole("link").click();
-    await page.waitForURL(`**/data-sources/add/${connector}`);
-    const addButton = page.getByRole("button", { name: /^Add / });
+    // In its own tab: the page the person works in must never be loaded again.
+    const byAddress = await context.newPage();
+    await byAddress.goto(`${origin}/data-sources/add/${connector}`, { waitUntil: "domcontentloaded" });
+    const addButton = byAddress.getByRole("button", { name: /^Add / });
     await addButton.waitFor({ state: "visible", timeout: 60_000 });
     const afterOpening = await inspectActiveConnector(createConnectorInstallStore(), connector);
     assert.equal(afterOpening.status, "none", `${connector} must not install from opening its page; status=${afterOpening.status}`);
+    await byAddress.close();
     addSourceTrace.mark("press-add");
-    await addButton.click();
+    await sourceRow.getByRole("link").click();
+    await page.waitForURL(`**/data-sources/add/${connector}`);
     await page.getByTestId("program-command").waitFor({ state: "visible", timeout: 60_000 });
     addSourceTrace.mark("program-visible");
     const installed = await inspectActiveConnector(createConnectorInstallStore(), connector);
