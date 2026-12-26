@@ -17,6 +17,7 @@ Choose an installer from the [latest release](https://github.com/PDP-Connect/dat
 
 - On a Mac, open the file that ends in `aarch64_signed.dmg` for an Apple chip
   (M1 or later), or `x86_64_signed.dmg` for an Intel chip. Move DataConnect to Applications.
+  On an Intel Mac you can search by words, but not by meaning.
 - On Windows, run the `x64-setup.exe` installer. Windows warns about it because it is not
   signed yet: choose **More info**, then **Run anyway**.
 - On Linux, install the `amd64.deb` on Debian or Ubuntu, or use the `amd64.AppImage`.
