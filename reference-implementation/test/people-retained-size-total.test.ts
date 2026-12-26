@@ -901,6 +901,77 @@ async function oppositeRemovalsBothFinish() {
 }
 
 /**
+ * Two sources share a file and a person deletes both at the same moment, through the whole delete. A stored the file, so
+ * its delete hands the file to B and writes B's row. Each delete stops before it erases records until the other one has
+ * got as far as it can: it is there too, or it waits for a lock.
+ */
+async function sharersDeletedTogetherBothFinish() {
+  await insertConnector("postgres");
+  for (const [id, bytes] of [["cin_a", 50], ["cin_b", 0]] as const) {
+    await seedConnection("postgres", id, "person_a");
+    await seedMeasuredRow(id, bytes);
+  }
+  await postgresQuery(
+    "INSERT INTO blobs(blob_id, connector_id, connector_instance_id, stream, record_key, mime_type, size_bytes, sha256) VALUES('blob_s', $1, 'cin_a', 'items', 'k', 'text/plain', 50, 'abc')",
+    [CONNECTOR_ID]
+  );
+  for (const id of ["cin_a", "cin_b"]) {
+    await postgresQuery(
+      "INSERT INTO blob_bindings(blob_id, connector_id, connector_instance_id, stream, record_key) VALUES('blob_s', $1, $2, 'items', 'k')",
+      [CONNECTOR_ID, id]
+    );
+  }
+  const reached = new Set<string>();
+  const someoneWaits = async () => {
+    const { rows } = await postgresQuery<{ n: string }>(
+      "SELECT COUNT(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    );
+    return Number(rows[0]?.n) > 0;
+  };
+  const until = async (done: () => boolean | Promise<boolean>) => {
+    for (let attempt = 0; attempt < 500; attempt += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: each check waits for the one before it.
+      if (await done()) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.fail("the other delete neither arrived nor waited");
+  };
+  const remove = (id: string, mayErase: () => boolean | Promise<boolean>) =>
+    createPostgresConnectorInstanceStore().deleteConnection(id, {
+      ownerSubjectId: "person_a",
+      purge: {
+        deleteRecordRejectionsPostgres: () => Promise.resolve(0),
+        deleteRecordRejectionsSqlite: () => 0,
+        deleteRecordRowsPostgres: async (client, target) => {
+          reached.add(target);
+          await until(mayErase);
+          return await deleteConnectionRecordRowsPostgres(client as never, target);
+        },
+        deleteRecordRowsSqlite: () => 0,
+        enumerateStreams: () => Promise.resolve({ connectorId: CONNECTOR_ID, connectorInstanceId: id, streams: [] }),
+        teardownProjection: () => Promise.resolve(),
+      },
+    });
+  let aEnded = false;
+  const a = remove("cin_a", async () => reached.has("cin_b") || (await someoneWaits())).finally(() => {
+    aEnded = true;
+  });
+  a.catch(() => undefined);
+  await until(() => reached.has("cin_a"));
+  const b = remove("cin_b", async () => aEnded || (await someoneWaits()));
+  const results = await Promise.allSettled([a, b]);
+  assert.deepEqual(
+    results.map((result) => (result.status === "rejected" ? String(result.reason) : "ok")),
+    ["ok", "ok"],
+    "both deletes finish"
+  );
+  const { rows } = await postgresQuery("SELECT blob_id FROM blobs");
+  assert.deepEqual(rows, [], "nothing uses the file any more");
+}
+
+/**
  * A removal hands a shared file on, but the new holder's credit fails (a trigger refuses it). The removal still
  * finishes and the holder is marked for a recount; until then the server's total must not show a figure that is
  * missing the file.
@@ -1024,6 +1095,7 @@ for (const [name, body] of [
   ["a shared file's hand-on credits the source that becomes its holder", handOnUsesOneHeir],
   ["a shared file's hand-on skips a source whose delete committed while it waited", handOnSkipsHeirDeletedWhileWaiting],
   ["two removals that change the same sources' figures in opposite roles both finish", oppositeRemovalsBothFinish],
+  ["two sources that share a file, deleted at the same moment, are both deleted", sharersDeletedTogetherBothFinish],
   ["a removal whose hand-on credit fails leaves the server's total unknown until the recount", failedCreditTotalWaits],
 ] as const) {
   // PostgreSQL only. SQLite runs every write under one database lock, so nothing can land between two statements of

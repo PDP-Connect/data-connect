@@ -1,11 +1,8 @@
 -- @terminator: exec
--- The saved prefix counts from 0 when the list of usable records can be another one. It is the same list when its length
--- is and either the manifest is too, or every submitted record was and is usable.
+-- `restartedReservation` in stores/device-exporter-store.ts decides the prefix and the positions, in this transaction.
 UPDATE device_ingest_batch_outcomes
-   SET durable_prefix_count = CASE
-         WHEN record_count = ? AND (manifest_fingerprint = ? OR record_count = ?) THEN durable_prefix_count
-         ELSE 0
-       END,
+   SET durable_prefix_count = ?,
+       record_positions_json = ?,
        record_count = ?,
        manifest_fingerprint = ?,
        semantic_capability_identity = ?

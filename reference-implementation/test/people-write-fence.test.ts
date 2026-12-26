@@ -50,7 +50,7 @@ test("a record admitted before removal cannot commit after removal", async () =>
     assert.equal(removed.status, 204);
     release();
     const response = await ingest;
-    assert.equal(response.status, 503, await response.text());
+    assert.equal(response.status, 409, await response.text());
     assert.deepEqual(await sqlAll("SELECT record_key FROM records WHERE connector_instance_id = ? AND record_key = ?", [B.connectionId, marker]), []);
     const existing = await sqlAll<{ record_key: string }>(
       "SELECT record_key FROM records WHERE connector_instance_id = ? AND record_key = ?",

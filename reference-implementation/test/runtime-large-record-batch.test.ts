@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { getDb } from "../server/db.ts";
+import { MAX_REFUSED_RECORD_GAPS, refusedRecordGapKey } from "../runtime/unstorable-record-gaps.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "../server/hosted-ingest-limits.ts";
 import { getSyncState } from "../server/records.ts";
 import {
@@ -29,6 +30,8 @@ const MANIFEST = {
 
 interface Sent {
   readonly id: string;
+  /** The id inside the data. The server refuses a record for good when it is not the key. */
+  readonly dataId?: string;
   readonly size: number;
 }
 const SMALL = 10;
@@ -40,10 +43,10 @@ import { createInterface } from "node:readline";
 createInterface({ input: process.stdin }).once("line", async () => {
   const send = (message) => new Promise((resolve) => process.stdout.write(JSON.stringify(message) + "\\n", resolve));
   const records = ${JSON.stringify(records)};
-  for (const { id, size } of records) {
-    await send({ type: "RECORD", stream: "${PAGES}", key: id, data: { id, value: "x".repeat(size) }, emitted_at: "2026-01-01T00:00:00Z" });
+  for (const { id, size, dataId = id } of records) {
+    await send({ type: "RECORD", stream: "${PAGES}", key: id, data: { id: dataId, value: "x".repeat(size) }, emitted_at: "2026-01-01T00:00:00Z" });
   }
-  const considered = new Set(records.map(({ id }) => id)).size;
+  const considered = new Set(records.filter(({ id, dataId = id }) => id === dataId).map(({ id }) => id)).size;
   const outcomes = { emitted: considered, gapped: 0, unaccounted: 0, unchanged: 0 };
   await send({ type: "STREAM_EVIDENCE", reference_only: true, stream: "${PAGES}", considered, outcomes });
   await send({ type: "STATE", stream: "${ITEMS.name}", cursor: { at: "end" } });
@@ -75,7 +78,9 @@ async function openSource(t: TestContext) {
     const stored = getDb()
       .prepare("SELECT connector_instance_id AS instance, record_key AS key FROM records WHERE stream = ? ORDER BY key")
       .all(PAGES) as { instance: string; key: string }[];
-    const instance = stored[0]?.instance as string;
+    const instance = (
+      getDb().prepare("SELECT connector_instance_id AS id FROM connector_instances").get() as { id: string }
+    ).id;
     const { state } = await getSyncState({ connector_id: connectorId, connector_instance_id: instance });
     const gaps = getDb()
       .prepare("SELECT record_key, reason, retryable, status, stream FROM connector_detail_gaps ORDER BY record_key")
@@ -168,4 +173,40 @@ test("in one sync, a copy that is too large after one that fits is reported, and
   assert.equal(result.status, "succeeded");
   assert.deepEqual(keys, ["r0", "r1"]);
   assert.deepEqual(gaps, [gapOf("r0", "pending")]);
+});
+
+const refused = (id: string): Sent => ({ dataId: "other", id, size: SMALL });
+
+test("a record the server refuses for good is noted as missing, until a good copy of it arrives", async (t) => {
+  const sync = await openSource(t);
+  const first = await sync([{ id: "r0", size: SMALL }, refused("r1"), { id: "r2", size: SMALL }]);
+  assert.equal(first.result.status, "succeeded");
+  assert.deepEqual(first.keys, ["r0", "r2"]);
+  assert.deepEqual(first.gaps, [gapOf(refusedRecordGapKey("r1"), "pending")]);
+  assert.deepEqual(first.known, [["detail_gap", PAGES, "source_unrepresentable"]]);
+  assert.deepEqual(first.state, { [ITEMS.name]: { at: "end" } }, "the saved place moves on");
+
+  const later = await sync([{ id: "r1", size: SMALL }]);
+  assert.equal(later.result.status, "succeeded");
+  assert.deepEqual(later.keys, ["r0", "r1", "r2"]);
+  assert.deepEqual(later.gaps, [gapOf(refusedRecordGapKey("r1"), "recovered")]);
+  assert.deepEqual(later.known, []);
+});
+
+test("a refused copy before a good one in the same group leaves nothing missing", async (t) => {
+  const sync = await openSource(t);
+  const { gaps, keys, result } = await sync([refused("r0"), { id: "r0", size: SMALL }]);
+  assert.equal(result.status, "succeeded");
+  assert.deepEqual(keys, ["r0"]);
+  assert.deepEqual(gaps, []);
+});
+
+test("one sync notes a limited number of refused records, and still finishes", async (t) => {
+  const sync = await openSource(t);
+  const { gaps, result, state } = await sync(
+    Array.from({ length: MAX_REFUSED_RECORD_GAPS + 1 }, (_, i) => refused(`r${i}`))
+  );
+  assert.equal(result.status, "succeeded");
+  assert.equal(gaps.length, MAX_REFUSED_RECORD_GAPS);
+  assert.deepEqual(state, { [ITEMS.name]: { at: "end" } });
 });

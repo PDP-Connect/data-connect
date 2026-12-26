@@ -51,6 +51,7 @@ import {
   issueCollectionRunSequence,
   recordCollectionRevisionEvent,
 } from "../stores/collection-revision-store.ts";
+import type { DeviceBatchPositions } from "../stores/device-exporter-store.ts";
 import type { InsertOrReplayRecordRejectionInput } from "../stores/record-rejection-store.ts";
 import { commitTerminalRun, findTerminalRunReceipt } from "../stores/terminal-run-commit-store.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
@@ -245,6 +246,7 @@ interface BatchOutcomeRow {
   readonly httpStatus?: number | null;
   readonly manifestFingerprint?: string;
   readonly recordCount?: number;
+  readonly recordPositions?: DeviceBatchPositions | null;
   readonly response?: { accepted_record_count?: number; rejected_record_count?: number } | null;
   readonly semanticCapabilityIdentity?: string;
   readonly sourceInstanceId: string;
@@ -325,6 +327,7 @@ interface DeviceExporterStore {
     connectorId: string;
     batchSeq: number;
     recordCount: number;
+    refusedPositions: readonly number[];
     createdAt: string;
     manifestFingerprint: string;
     semanticCapabilityIdentity: string;
@@ -384,6 +387,7 @@ interface DeviceExporterStore {
     batchSeq: number;
     manifestFingerprint: string;
     recordCount: number;
+    refusedPositions: readonly number[];
     semanticCapabilityIdentity: string;
     submittedCount: number;
   }) => Promise<BatchOutcomeRow>;
@@ -1292,13 +1296,7 @@ function normalizeDeviceIngestRecord(record: unknown, index: number) {
     throw err;
   }
   const r = storableRecord(record as Record<string, unknown>);
-  const key = r.record_key ?? r.key;
-  if (key === null || (typeof key !== "string" && !Array.isArray(key))) {
-    const err = new Error(`records[${index}].record_key is required`) as Error & { code: string; param: string };
-    err.code = "invalid_request";
-    err.param = "records";
-    throw err;
-  }
+  const key = r.record_key ?? r.key ?? null;
   const op = r.op === undefined ? "upsert" : r.op;
   if (op !== "upsert" && op !== "delete") {
     const err = new Error(`records[${index}].op must be 'upsert' or 'delete'`) as Error & {
@@ -1312,28 +1310,14 @@ function normalizeDeviceIngestRecord(record: unknown, index: number) {
   const hasData = Object.hasOwn(r, "data");
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const data = r.data;
-  if (op === "upsert") {
-    if (!data || typeof data !== "object" || Array.isArray(data)) {
-      const err = new Error(`records[${index}].data must be an object for upsert`) as Error & {
-        code: string;
-        param: string;
-      };
-      err.code = "invalid_request";
-      err.param = "records";
-      throw err;
-    }
-  } else if (hasData && (!data || typeof data !== "object" || Array.isArray(data))) {
-    const err = new Error(`records[${index}].data must be an object for delete`) as Error & {
-      code: string;
-      param: string;
-    };
-    err.code = "invalid_request";
-    err.param = "records";
-    throw err;
-  }
+  const hasObject = Boolean(data) && typeof data === "object" && !Array.isArray(data);
+  const complete =
+    (typeof key === "string" || Array.isArray(key)) && (hasObject || (op === "delete" && !hasData));
   return {
     // A delete names its record in `data` too; the identity guard checks it.
     data: data ?? {},
+    // No key or no data: only this record is refused, and its receipt keeps it as the device sent it.
+    ...(complete ? {} : { incomplete: record as Record<string, unknown> }),
     emitted_at: typeof r.emitted_at === "string" ? r.emitted_at : undefined,
     key,
     op,
@@ -1422,9 +1406,12 @@ function assertDeclaredStreams(records: unknown[], streams: DeviceAttemptContext
 
 type NormalizedDeviceRecord = ReturnType<typeof normalizeDeviceIngestRecord>;
 
-/** Whether a record's data holds its own key. No retry can repair one that does not. */
+/** Whether a record has a key and data that holds it. No retry can repair one that does not. */
 function hasRecordIdentity(record: NormalizedDeviceRecord, streams: DeviceAttemptContext["streams"]): boolean {
-  return recordIdentityError(streams[record.stream]?.primaryKey, record.key as string | string[], record.data) === null;
+  return (
+    !record.incomplete &&
+    recordIdentityError(streams[record.stream]?.primaryKey, record.key as string | string[], record.data) === null
+  );
 }
 
 /**
@@ -1667,7 +1654,9 @@ function aggregateOutcomeStats(outcomes: BatchOutcomeRow[]): OutcomeStatMap {
     const current = map.get(key) ?? { accepted: 0, lastIngestAt: null, rejected: 0 };
     if (outcome.status === "accepted") {
       current.accepted += outcome.response?.accepted_record_count ?? 0;
-    } else if (outcome.status === "rejected") {
+    }
+    // An accepted batch can hold single records that were refused.
+    if (outcome.status === "accepted" || outcome.status === "rejected") {
       current.rejected += outcome.response?.rejected_record_count ?? 0;
     }
     if (
@@ -2720,22 +2709,25 @@ async function processDeviceIngestBatch(
     const attemptContext = await compileDeviceAttemptContext(ctx, connectorId, submitted);
     // One record without a usable identity must not hold back the others or the
     // batches behind it. Keep it as a receipt the person can see, and go on.
-    const records = submitted.filter((record) => hasRecordIdentity(record, attemptContext.streams));
-    if (records.length < submitted.length) {
+    const refused = new Map(
+      [...submitted.entries()].filter(([, record]) => !hasRecordIdentity(record, attemptContext.streams))
+    );
+    const refusedPositions = [...refused.keys()];
+    const usablePositions = [...submitted.keys()].filter((position) => !refused.has(position));
+    const records = submitted.filter((_, position) => !refused.has(position));
+    if (refused.size > 0) {
       await observeRefusedBatch(connectorInstanceId);
-      for (const [inputIndex, record] of submitted.entries()) {
-        if (!hasRecordIdentity(record, attemptContext.streams)) {
-          // biome-ignore lint/performance/noAwaitInLoops: receipts are written one at a time, like records.
-          await ctx.insertOrReplayRecordRejection({
-            connectorId,
-            connectorInstanceId,
-            inputIndex,
-            ownerSubjectId: connectorInstance.ownerSubjectId,
-            rawLine: JSON.stringify(record),
-            reasonCode: "invalid_record_identity",
-            stream: record.stream,
-          });
-        }
+      for (const [inputIndex, record] of refused) {
+        // biome-ignore lint/performance/noAwaitInLoops: receipts are written one at a time, like records.
+        await ctx.insertOrReplayRecordRejection({
+          connectorId,
+          connectorInstanceId,
+          inputIndex,
+          ownerSubjectId: connectorInstance.ownerSubjectId,
+          rawLine: JSON.stringify(record.incomplete ?? record),
+          reasonCode: "invalid_record_identity",
+          stream: record.stream,
+        });
       }
     }
     const phaseFaultRequestIdentity = Object.freeze({ batchId, deviceId });
@@ -2751,6 +2743,7 @@ async function processDeviceIngestBatch(
       deviceId,
       manifestFingerprint: attemptContext.manifestFingerprint,
       recordCount: records.length,
+      refusedPositions,
       semanticCapabilityIdentity: attemptContext.semanticCapabilityIdentity,
       sourceInstanceId,
     });
@@ -2762,8 +2755,10 @@ async function processDeviceIngestBatch(
     // A retry can find a processing row from a prior manifest/backend. Replace
     // its frozen facts and repair every final key below under the rebuilt
     // attempt context. The prefix counts positions in `records`. When another
-    // manifest accepts other records, the store restarts it at 0: saving an
-    // equal record again, or one its owner deleted, changes nothing.
+    // manifest accepts other records, the store restarts it at 0 and names the
+    // records that were saved: saving an equal record again, or one its owner
+    // deleted, changes nothing, and one that is gone (its owner cleared the
+    // stream) is not written back.
     const savedBefore = reservation.durablePrefixCount ?? 0;
     if (
       reservation.recordCount !== records.length ||
@@ -2780,6 +2775,7 @@ async function processDeviceIngestBatch(
         deviceId,
         manifestFingerprint: attemptContext.manifestFingerprint,
         recordCount: records.length,
+        refusedPositions,
         semanticCapabilityIdentity: attemptContext.semanticCapabilityIdentity,
         sourceInstanceId,
         submittedCount: submitted.length,
@@ -2790,8 +2786,12 @@ async function processDeviceIngestBatch(
     // distinguishes a batch stuck with work remaining from one stranded
     // with every record already durable.
     const start = reservation.durablePrefixCount ?? 0;
+    const savedPositions = new Set(reservation.recordPositions?.saved);
+    const savedInputIndexes = new Set(
+      usablePositions.flatMap((position, inputIndex) => (savedPositions.has(position) ? [inputIndex] : []))
+    );
     // After a restart any record may be one that an earlier attempt saved, so each is read again for its index entries.
-    const readAgainBefore = start < savedBefore ? records.length : start;
+    const readAgainBefore = start < savedBefore || savedInputIndexes.size > 0 ? records.length : start;
     try {
       const storageTarget = referenceLocalDeviceStorageTarget(ctx, connectorId, connectorInstanceId);
       const attemptDeadline = performance.now() + batchAttemptDeadlineMs();
@@ -2825,6 +2825,7 @@ async function processDeviceIngestBatch(
             deviceId,
             inputIndex: firstIndex,
             manifestFingerprint: attemptContext.manifestFingerprint,
+            savedInputIndexes,
             sourceInstanceId,
           },
           requireConnectionAdmission: true,

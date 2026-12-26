@@ -296,7 +296,11 @@ interface AttemptStreamFacts {
 interface AttemptContext {
   streams?: Record<string, AttemptStreamFacts>;
 }
-type DeviceReservation = Record<string, unknown> & { inputIndex: number };
+type DeviceReservation = Record<string, unknown> & {
+  inputIndex: number;
+  /** Records of this batch that were saved before it restarted. When such a record is gone, its owner cleared it. */
+  savedInputIndexes?: ReadonlySet<number>;
+};
 interface RecordIngestOptions {
   attemptContext?: AttemptContext;
   coordinatorOwnership?: ConnectorInstanceWriteOwnership;
@@ -960,6 +964,9 @@ export class RecordIndexAdmissionError extends Error {
  * record and never retried). Misclassifying a genuine permanent failure as
  * "systemic" only costs a harmless retry that fails again identically — safe
  * by construction, not a correctness bug.
+ *
+ * The two connection codes say that the connection ended, not that the record is bad: a retry cannot help, and the
+ * operation then fails the whole request (`RecordsIngestConnectionEndedError`), so no record is refused for them.
  */
 const PERMANENT_INGEST_FAILURE_CODES: ReadonlySet<string> = new Set([
   "connector_instance_not_found",
@@ -2684,6 +2691,9 @@ async function ingestSqliteRecord(
       throw identityError;
     }
     if (op === "delete" && (!current || current.deleted)) {
+      return finishDurableOutcome({ kind: "noop" });
+    }
+    if (!current && options.deviceReservation?.savedInputIndexes?.has(options.deviceReservation.inputIndex)) {
       return finishDurableOutcome({ kind: "noop" });
     }
 

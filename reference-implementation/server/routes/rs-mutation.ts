@@ -81,6 +81,7 @@ import {
   lineOutcomeOf,
   parseLines as parseIngestLines,
   type RecordsIngestDependencies,
+  RecordsIngestConnectionEndedError,
   RecordsIngestInvalidRequestError,
   RecordsIngestNotFoundError,
   type RecordsIngestOutput,
@@ -1465,6 +1466,7 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
           opErr instanceof RecordsIngestInvalidRequestError ||
           opErr instanceof RecordsIngestNotFoundError ||
           opErr instanceof RecordsIngestResourceLimitError ||
+          opErr instanceof RecordsIngestConnectionEndedError ||
           opErr instanceof RecordsIngestSystemicFailureError
         ) {
           const mappedMessage =
