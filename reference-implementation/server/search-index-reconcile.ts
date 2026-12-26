@@ -33,6 +33,7 @@ import {
   assertConnectorManifestStreamSubsetWithClient,
 } from "./connector-manifest-write-fence.ts";
 import { LocalTransformerExecutorError } from "./local-transformer-executor.ts";
+import { systemScope } from "./person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresBulkTransaction } from "./postgres-storage.ts";
 import { referenceQueries } from "./queries/index.ts";
 import { lexicalIndexBackfillForManifest } from "./search.ts";
@@ -54,7 +55,10 @@ import {
   listDirtySearchIndexScopes,
   recordSearchIndexDirtyEvidence,
   recordSearchIndexDirtyFailure,
+  recordSearchIndexWordsChecked,
 } from "./stores/search-index-dirty-store.ts";
+
+const INDEX_CHECK_SCOPE = systemScope("the server checks the search index of every connection");
 
 interface ConnectorManifestRow {
   manifest: string | Record<string, unknown>;
@@ -192,15 +196,21 @@ async function runScopeBackfills(
 
   // Scope-pinned reconcile never sweeps sibling streams. Removed-stream
   // cleanup uses its explicit absence-fenced sentinel above.
-  await lexicalIndexBackfillForManifest({
-    generation,
-    manifest: pinnedManifest,
-    orphanStreamCleanup: false,
-    signal,
-    verifyContent: !removedStream,
-    needsFullCheck: scope.needsFullCheck,
-  } as unknown as LexicalBackfillOptions);
-  assertStorageGenerationCurrent(generation);
+  // Words that were proven right at this very mark stay so while the meanings wait for their model or are interrupted.
+  if (scope.wordsCheckedRevision !== scope.revision) {
+    await lexicalIndexBackfillForManifest({
+      generation,
+      manifest: pinnedManifest,
+      orphanStreamCleanup: false,
+      signal,
+      verifyContent: !removedStream,
+      needsFullCheck: scope.needsFullCheck,
+    } as unknown as LexicalBackfillOptions);
+    assertStorageGenerationCurrent(generation);
+    if (!signal?.aborted) {
+      await recordSearchIndexWordsChecked(INDEX_CHECK_SCOPE, { connectorInstanceId, stream }, scope.revision);
+    }
+  }
 
   // Distinguish "this stream does not declare semantic_fields" (semantic
   // participation was never configured here -- clearing is correct, there
