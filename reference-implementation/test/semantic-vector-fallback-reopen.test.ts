@@ -296,6 +296,86 @@ test("a database with vec0 reopens in fallback and cleans the fallback erasures 
   }
 });
 
+// Search answers before the background check, so a changed record must not be found by its old text meanwhile.
+for (const indexed of [true, false]) {
+  test(`a record changed without vec0 (${indexed ? "indexed there" : "not indexed yet"}) is not found by its old text on returning`, async (t) => {
+    const folder = mkdtempSync(join(tmpdir(), "vec-fallback-changed-"));
+    const file = join(folder, "db.sqlite");
+    const backend = makeStubBackend({ dimensions: 32 });
+    const reopen = (withVec0: boolean) => {
+      closeDb();
+      resetVectorIndexForTests();
+      const extension = withVec0
+        ? null
+        : t.mock.method(SqliteDriver.prototype, "loadExtension", () => {
+            throw new Error("synthetic unavailable vec0 extension");
+          });
+      try {
+        initDb(file);
+      } finally {
+        extension?.mock.restore();
+      }
+      assert.equal(getDb().vectorIndexKind, withVec0 ? "sqlite-vec" : "blob-flat");
+    };
+    const check = () =>
+      semanticIndexBackfillForManifest({
+        manifest: { ...manifest, connector_instance_id: instanceId },
+        orphanStreamCleanup: false,
+      });
+    const vectors = () =>
+      getDb()
+        .prepare("SELECT record_key FROM semantic_search_vec ORDER BY record_key")
+        .all<{ record_key: string }>()
+        .map((row) => row.record_key);
+    try {
+      initDb(file);
+      configureSemanticBackend(backend);
+      await registerConnector(manifest, { backfillRetrievalIndexes: false });
+      await createRequestConnectorInstanceStore().upsert({
+        connectorId,
+        connectorInstanceId: instanceId,
+        createdAt: date,
+        displayName: connectorId,
+        ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
+        sourceBinding: { account: instanceId },
+        sourceBindingKey: instanceId,
+        sourceKind: "account",
+        status: "active",
+        updatedAt: date,
+      });
+      await put("changed", "overdraft notice from the bank");
+      await put("same", "a completely different garden");
+      await check();
+      assert.deepEqual(await search("overdraft notice from the bank"), ["changed"]);
+
+      reopen(false);
+      if (!indexed) configureSemanticBackend(null);
+      await put("changed", "train tickets for the summer holiday");
+      if (indexed) await check();
+      configureSemanticBackend(backend);
+
+      reopen(true);
+      assert.deepEqual(vectors(), ["same"], "only the unchanged record keeps its vector");
+      assert.deepEqual(await search("overdraft notice from the bank"), ["same"]);
+      await check();
+      assert.deepEqual(vectors(), ["changed", "same"]);
+      assert.deepEqual(await search("train tickets for the summer holiday"), ["changed"]);
+
+      // The other way round: a second fallback must not answer from the entries of the first.
+      await put("changed", "recipe for a lemon cake");
+      reopen(false);
+      assert.deepEqual(await search("train tickets for the summer holiday"), []);
+      await check();
+      assert.deepEqual(await search("recipe for a lemon cake"), ["changed"]);
+    } finally {
+      configureSemanticBackend(null);
+      resetVectorIndexForTests();
+      closeDb();
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+}
+
 // The unavailable table is the exception, not a license to skip virtual tables.
 test("fallback rename still updates readable FTS and later the readable vec0 table", async (t) => {
   const folder = mkdtempSync(join(tmpdir(), "vec-fallback-rename-"));

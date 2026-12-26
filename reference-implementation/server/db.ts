@@ -7204,30 +7204,59 @@ function renameLocalDeviceVectors(scope: SystemScope, raw: SqliteDatabase, opts:
   }).immediate();
 }
 
-// A fallback open may erase record sidecars without being able to erase their
-// vec0 rows. Use the existing SQLite migration ledger as a one-shot debt note.
+// A fallback open may erase record sidecars, and change or erase records, without being able to touch their vec0
+// rows. Use the existing SQLite migration ledger as a one-shot debt note. Its cursor holds each stream's newest version
+// at the first fallback open, as [connection, stream, version]: a record above it changed while vec0 was away.
 const SEMANTIC_VEC_FALLBACK_NOTE = "semantic_vec_fallback_cleanup_v1";
+
+/**
+ * Search answers from vec0 before the background check has run, so a vector made from an older text must not come back.
+ * Drop the sidecar row of each entry that the fallback made from another text, and of each record that changed during
+ * the fallback but was not indexed yet. A vector without its sidecar row is then removed with the other orphans.
+ */
+function dropSidecarsOfChangedRecords(raw: SqliteDatabase, versionsAtFallback: string | null): void {
+  raw.exec(`DELETE FROM semantic_search_rowid WHERE EXISTS (SELECT 1 FROM semantic_search_blob b
+    WHERE b.connector_instance_id = semantic_search_rowid.connector_instance_id
+      AND b.scope_key = semantic_search_rowid.scope_key AND b.record_key = semantic_search_rowid.record_key
+      AND b.input_identity IS NOT semantic_search_rowid.input_identity)`);
+  const before = new Map((JSON.parse(versionsAtFallback ?? "[]") as [string, string, number][])
+    .map(([instance, stream, version]) => [JSON.stringify([instance, stream]), version]));
+  const drop = raw.prepare(`DELETE FROM semantic_search_rowid
+    WHERE connector_instance_id = ? AND scope_key >= ? AND scope_key < ? AND record_key IN (
+      SELECT record_key FROM records WHERE connector_instance_id = ? AND stream = ? AND version > ?)`);
+  const streams = raw.prepare("SELECT connector_instance_id AS instance, stream, max_version AS version FROM version_counter")
+    .all<{ instance: string; stream: string; version: number }>();
+  for (const { instance, stream, version } of streams) {
+    const known = before.get(JSON.stringify([instance, stream])) ?? 0;
+    // A scope key is JSON [stream, field]: all keys of the stream start with this text, and "-" follows ",".
+    const start = `[${JSON.stringify(stream)}`;
+    if (version > known) drop.run(instance, `${start},`, `${start}-`, instance, stream, known);
+  }
+}
 
 function reconcileSemanticVecFallback(scope: SystemScope, raw: SqliteDatabase, kind: VectorIndexKind, opts: InitDbOptions): void {
   requireSystemScope(scope);
   const hasVecTable = () => raw.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='semantic_search_vec'").get();
   if (kind === "blob-flat") {
     if (hasVecTable()) {
-      raw.prepare(`INSERT INTO storage_migration_ledger(migration_id,status,updated_at)
-        VALUES (?, 'pending', ?) ON CONFLICT(migration_id) DO NOTHING`)
+      raw.prepare(`INSERT INTO storage_migration_ledger(migration_id,status,cursor,updated_at)
+        VALUES (?, 'pending', (SELECT json_group_array(json_array(connector_instance_id, stream, max_version))
+          FROM version_counter), ?) ON CONFLICT(migration_id) DO NOTHING`)
         .run(SEMANTIC_VEC_FALLBACK_NOTE, new Date().toISOString());
     }
     return;
   }
-  const owed = raw.prepare("SELECT 1 FROM storage_migration_ledger WHERE migration_id = ?");
+  const owed = raw.prepare("SELECT cursor FROM storage_migration_ledger WHERE migration_id = ?");
   if (!owed.get(SEMANTIC_VEC_FALLBACK_NOTE)) return;
   opts.preparing?.start();
   raw.transaction(() => {
     // A healthy boot never runs this full comparison. On returning from fallback, compare
     // exact metadata, not counts, and clear the note only with the deletions.
-    if (!owed.get(SEMANTIC_VEC_FALLBACK_NOTE)) return;
+    const note = owed.get<{ cursor: string | null }>(SEMANTIC_VEC_FALLBACK_NOTE);
+    if (!note) return;
     // A table from before connections had their own rows cannot be compared, and must not stop the start.
     if (hasTableColumn(raw, "semantic_search_vec", "connector_instance_id")) {
+      dropSidecarsOfChangedRecords(raw, note.cursor);
       const orphans = raw.prepare(`SELECT CAST(v.rowid AS TEXT) AS rowid FROM semantic_search_vec v
         WHERE NOT EXISTS (SELECT 1 FROM semantic_search_rowid s
           WHERE s.rowid = v.rowid AND s.connector_instance_id = v.connector_instance_id
@@ -7237,6 +7266,11 @@ function reconcileSemanticVecFallback(scope: SystemScope, raw: SqliteDatabase, k
       // SQLite rowids can exceed JavaScript's exact integer range.
       for (const { rowid } of orphans) remove.run(BigInt(rowid));
     }
+    // The fallback entries grow old from here on, and a later fallback would answer from them. No position holds for
+    // either store now: the next check reads all records, and makes only the entries that are missing.
+    raw.exec("DELETE FROM semantic_search_blob");
+    raw.exec("UPDATE semantic_search_meta SET indexed_through_version = NULL");
+    raw.exec("UPDATE semantic_search_backfill_progress SET indexed_through_version = NULL");
     raw.prepare("DELETE FROM storage_migration_ledger WHERE migration_id = ?").run(SEMANTIC_VEC_FALLBACK_NOTE);
   }).immediate();
 }
