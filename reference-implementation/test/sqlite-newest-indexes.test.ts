@@ -171,6 +171,17 @@ test("only a long list has an index; it goes when the list is short, its field c
   assert.ok(findNewestIndex(db(), { ...PLAIN, field: "sent" }), "another connection keeps its own");
 });
 
+test("a list with a damaged record gets no index, and the lists after it still get theirs", (t) => {
+  fill(40);
+  t.after(closeDb);
+  getDb().prepare("UPDATE records SET record_json = '{' WHERE connector_instance_id = ? AND record_key = 'k1'").run(PLAIN.connectorInstanceId);
+  const messages: string[] = [];
+  const outcome = settleNewestIndexes(db(), systemScope("test: long lists"), { keepRecords: 10, log: (message) => messages.push(message), minRecords: 10 });
+  assert.equal(findNewestIndex(db(), PLAIN), null);
+  assert.deepEqual(outcome.built, [findNewestIndex(db(), LISTS[1])]);
+  assert.equal(messages.filter((message) => message.includes("could not build")).length, 1);
+});
+
 test("a database with such an index can get its key later, and stays writable", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "newest-index-"));
   t.after(() => {

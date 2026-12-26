@@ -6,8 +6,7 @@ import { parseRecordInstantKeyBigInt, subMillisecondDigits } from "./record-filt
 import { sortInstant } from "./sort-instant.ts";
 
 export interface SqliteFunctionHost {
-  // biome-ignore lint/suspicious/noExplicitAny: a SQL function takes whatever values its statement passes.
-  function(name: string, options: { deterministic: true }, body: (...args: any[]) => unknown): unknown;
+  function(name: string, options: { deterministic: true }, body: (...args: unknown[]) => unknown): unknown;
 }
 
 /**

@@ -210,9 +210,16 @@ export function settleNewestIndexes(
   try {
     for (const list of missing) {
       const startedAt = Date.now();
-      db.exec(createNewestIndexSql(list));
-      outcome.built.push(newestIndexName(list));
-      log(`[PDPP] newest-entries indexes: built ${newestIndexName(list)} in ${Date.now() - startedAt} ms.`);
+      const name = newestIndexName(list);
+      try {
+        db.exec(createNewestIndexSql(list));
+      } catch (err) {
+        // One list that cannot have its index, such as one with a damaged record, must not cost the others theirs.
+        log(`[PDPP] newest-entries indexes: could not build ${name}: ${err instanceof Error ? err.message : String(err)}. Reads of this list work without it.`);
+        continue;
+      }
+      outcome.built.push(name);
+      log(`[PDPP] newest-entries indexes: built ${name} in ${Date.now() - startedAt} ms.`);
     }
   } finally {
     if (noticeable) preparing?.stop();
