@@ -40,6 +40,7 @@ import { join } from "node:path"
 import { promisify } from "node:util"
 
 import { isMainModule } from "./is-main-module.js"
+import { PROPAGATION_ATTEMPTS, PROPAGATION_DELAY_MS } from "./verify-release-complete.js"
 
 const run = promisify(execFile)
 
@@ -79,9 +80,6 @@ export function buildAttestationVerifyArgs(input: {
   ]
 }
 
-const PROPAGATION_RETRY_ATTEMPTS = 6
-const PROPAGATION_RETRY_DELAY_MS = 30_000
-
 function fail(message: string): never {
   process.stderr.write(`[verify-npm-provenance] ${message}\n`)
   process.exit(1)
@@ -104,17 +102,17 @@ async function npmViewJson(spec: string, field: string): Promise<unknown> {
 // was just published). Any other failure is not a propagation issue and
 // should fail immediately rather than burn the retry budget.
 async function withPropagationRetry<T>(spec: string, attempt: () => Promise<T>): Promise<T> {
-  for (let i = 1; i <= PROPAGATION_RETRY_ATTEMPTS; i++) {
+  for (let i = 1; i <= PROPAGATION_ATTEMPTS; i++) {
     try {
       return await attempt()
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
       const isMissing = detail.includes("E404")
-      if (!isMissing || i === PROPAGATION_RETRY_ATTEMPTS) {
+      if (!isMissing || i === PROPAGATION_ATTEMPTS) {
         fail(`giving up resolving ${spec} after ${i} attempt(s): ${detail}`)
       }
-      log(`${spec} not yet resolvable on the registry (attempt ${i}/${PROPAGATION_RETRY_ATTEMPTS}), retrying...`)
-      await sleep(PROPAGATION_RETRY_DELAY_MS)
+      log(`${spec} not yet resolvable on the registry (attempt ${i}/${PROPAGATION_ATTEMPTS}), retrying...`)
+      await sleep(PROPAGATION_DELAY_MS)
     }
   }
   throw new Error("unreachable")
