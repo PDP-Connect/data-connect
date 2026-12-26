@@ -20,7 +20,13 @@ import { registerConnector } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { buildWordSearchDeps } from "../server/explore-word-search.ts";
 import { type PersonScope, personScopeFromOwnerToken } from "../server/person-scope.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import {
+  closePostgresStorage,
+  forgetPostgresReadIndexValidity,
+  initPostgresStorage,
+  postgresQuery,
+  runPostgresRunHistoryIndexMaintenance,
+} from "../server/postgres-storage.ts";
 import { drainConnectorInstanceIndexWork, ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { configureSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
@@ -277,6 +283,9 @@ if (configuredPostgresTestUrl) {
         initDb(":memory:");
         try {
           await initPostgresStorage({ backend: "postgres", databaseUrl });
+          // A record without a date is left out of the feed once this index is built, as it is on a running server.
+          await runPostgresRunHistoryIndexMaintenance();
+          forgetPostgresReadIndexValidity();
           await runTest();
         } finally {
           closeDb();

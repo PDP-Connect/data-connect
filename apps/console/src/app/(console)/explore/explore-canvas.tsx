@@ -38,6 +38,7 @@
  */
 "use client";
 
+import { personMonth } from "@pdpp/display/date-words";
 import { countWords } from "@pdpp/display/plain-words";
 import { DEFAULT_LANGUAGE, zoneName } from "../history/day-cut.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
@@ -1538,10 +1539,6 @@ export function SearchHeader({
       />
     </div>
   );
-}
-
-function monthLabel(date: string | null, language: string, timeZone: string): string {
-  return date ? new Date(date).toLocaleDateString(language, { month: "long", timeZone, year: "numeric" }) : "";
 }
 
 /** How far back a "Newest first" search got, and the way to stop it or go on. */
@@ -3177,6 +3174,7 @@ export function ExploreCanvas({
       }),
     words: data.wordSearch ?? null,
   });
+  const searchedBackTo = searchingBack.backTo ?? data.wordSearch?.searchedBackTo;
 
   const toggleConnection = useCallback(
     (connectionId: string) => {
@@ -3815,7 +3813,7 @@ export function ExploreCanvas({
         />
         {!feedStateOnly && data.wordSearch ? (
           <SearchBackNotice
-            backTo={monthLabel(searchingBack.backTo ?? data.wordSearch.searchedBackTo, language, timeZone)}
+            backTo={searchedBackTo ? personMonth(searchedBackTo, timeZone, language) : ""}
             onResume={searchingBack.resume}
             onStop={searchingBack.stop}
             phase={searchingBack.phase}
