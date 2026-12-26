@@ -120,7 +120,8 @@ async function emitRunAudit(
       auth_token_kind: req.tokenInfo?.pdpp_token_kind ?? null,
       client_id: clientId,
       client_name: req.tokenInfo?.client_name ?? null,
-      connection_id: target.connectionId ?? null,
+      // Only for a request that was answered; `object_id` names what a refused one asked for.
+      connection_id: refusal ? null : (target.connectionId ?? null),
       operation: `${operation}_run${operation === "list" ? "s" : ""}`,
       outcome,
       run_id: target.runId ?? null,

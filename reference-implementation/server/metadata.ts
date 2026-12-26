@@ -644,7 +644,7 @@ const OWNER_AGENT_CONTROL_ACTION_CATALOG: readonly OwnerAgentControlActionDescri
     family: "inspect_run",
     method: "GET",
     reason:
-      "Read how one sync went by its run_id: status, start and end time, number of records, streams it could not copy, and for a sync that stopped the cause as a sentence, a reason code and whether the person must do something. While a sync waits for the person (for example for a sign-in code), waiting_for_person says since when and names the page where the person answers; the question itself is not included and cannot be answered here. Take the run_id from run_connection or list_runs. An unknown run_id and another person's run_id both return a typed not_found (404).",
+      "Read how one sync went by its run_id: status, start and end time, number of records, streams it could not copy, and for a sync that stopped the cause as a sentence, a reason code and whether the person must do something. While a sync waits for the person (for example for a sign-in code), waiting_for_person says since when and names the page where the person answers; the question itself is not included and cannot be answered here. Take the run_id from run_connection or list_runs. An unknown run_id and another person's run_id both return a typed not_found (404); a run_id that more than one connection has returns run_ambiguous (409).",
     scope: "surface",
     status: "supported",
     // `{run_id}` stays a placeholder: a run is not one of a connection's fixed parts.

@@ -210,6 +210,11 @@ test("an app's token and a request without a token learn nothing, and the refusa
   assert.ok(events.some((event) => event.event_type === "owner_agent.run.list" && event.status === "failed"));
   assert.ok(events.some((event) => event.event_type === "owner_agent.run.inspect" && event.status === "succeeded"));
   assert.ok(events.every((event) => event.run_id === null), "an audit event never claims a run");
+  const connectionOf = (event: { data_json: unknown }) =>
+    ((typeof event.data_json === "string" ? JSON.parse(event.data_json) : event.data_json) as { connection_id: string | null }).connection_id;
+  const refused = events.filter((event) => event.status === "failed");
+  assert.ok(refused.every((event) => connectionOf(event) === null), "a refused request is not filed under a connection");
+  assert.ok(events.some((event) => event.status === "succeeded" && connectionOf(event) === A().connectionId));
   const text = JSON.stringify(events);
   for (const secret of [A().ownerToken, A().app.accessToken, "481516", SOURCE_TEXT]) assert.ok(!text.includes(secret));
 });

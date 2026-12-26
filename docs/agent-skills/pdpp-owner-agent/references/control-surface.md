@@ -173,16 +173,19 @@ If `waiting_for_person` is set, send the operator to `answer_at` and wait. The
 question's text is left out on purpose, and an agent cannot answer it here. Do not
 ask the operator for the code or the password.
 
-If `cause.needs_person` is true, starting the sync again does not help: tell the
-operator the `sentence`. Poll a running sync slowly, for example every 15 seconds.
+If `cause.needs_person` is true, do not start the sync again on your own: tell the
+operator the `sentence` and, if there is one, the `action`. Poll a running sync
+slowly, for example every 15 seconds.
 
 A `run_id` that nobody has and one that belongs to another person both answer
-`404 not_found`.
+`404 not_found`. `409 run_ambiguous` means that more than one connection has this
+`run_id`: read the lists of those connections instead.
 
 `POST /v1/owner/runs/{run_id}/cancel` (`cancel_run`) stops one running sync, also one
 that the schedule started. Do it only when the operator asks for it. It answers 202
-when the stop is asked for; read the sync again until `status` is `cancelled`. What
-was already copied stays, and so do the schedule and the connection. `409
+when the stop is asked for; read the sync again until it no longer runs. It is then
+`cancelled`, or `completed` or `failed` if it ended by itself first. What was already
+copied stays, and so do the schedule and the connection. `409
 run_already_terminal` means that the sync had already ended, and `404 no_active_run`
 that you have no such running sync.
 
