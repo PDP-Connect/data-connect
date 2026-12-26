@@ -127,8 +127,8 @@ export function readCatalog(raw: unknown): Catalog {
 }
 
 const RANK: Readonly<Record<Tier, number>> = { development: 2, preview: 1, supported: 0 };
-/** What decides whether a connector is offered. */
-type Listing = Pick<CatalogEntry, "tier">;
+/** What the wall needs of a connector: its tier, and how it is set up. */
+type Listing = Pick<CatalogEntry, "tier" | "setup">;
 /** Counted when a person can add it in the app and it is past development: released and preview services alike (Tim, 25 December). */
 const isOffered = (listing: Listing): boolean => isConnectorTierShownInAdd(listing.tier, false);
 const wallTier = (listing: Listing): WallTier => (isOffered(listing) ? "offered" : "development");
