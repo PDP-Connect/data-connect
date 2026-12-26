@@ -2388,8 +2388,7 @@ function recordConnectorChildFailureGap(input: {
 }
 
 type TerminalEvidence =
-  | { facts: readonly TerminalCollectionFact[]; version: 1 }
-  | { facts: readonly TerminalCoverageFact[]; version: 2 };
+  { facts: readonly TerminalCollectionFact[]; version: 1 } | { facts: readonly TerminalCoverageFact[]; version: 2 };
 
 /**
  * The server binds one terminal record to one run identity. A caller that
@@ -3211,10 +3210,7 @@ async function runCollectorOutboxDrain(input: DrainCollectorOutboxInput): Promis
 }
 
 type EmptyClaimOutcome =
-  | { kind: "budget_exceeded" }
-  | { kind: "exit" }
-  | { kind: "recheck" }
-  | { kind: "wait"; waitMs: number };
+  { kind: "budget_exceeded" } | { kind: "exit" } | { kind: "recheck" } | { kind: "wait"; waitMs: number };
 
 /**
  * Decide how the drain loop proceeds when no ready row was claimable.

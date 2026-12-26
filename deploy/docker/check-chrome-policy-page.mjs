@@ -94,6 +94,9 @@ const READ_ROW = `(() => {
   const walk = (root) => {
     for (const el of root.querySelectorAll("*")) {
       if (el.tagName === "POLICY-ROW" && el.shadowRoot && el.shadowRoot.textContent.includes(${JSON.stringify(POLICY)})) {
+        // Chromium 161 cuts the value short until its row is opened.
+        const toggle = el.shadowRoot.querySelector("cr-icon-button");
+        if (toggle && !el.shadowRoot.querySelector(".value.row")) toggle.click();
         rows.push(text(el.shadowRoot));
       }
       if (el.shadowRoot) walk(el.shadowRoot);
@@ -103,9 +106,9 @@ const READ_ROW = `(() => {
   return { blocked: location.protocol === "chrome-error:", rows };
 })()`;
 
-// Every Chromium version checked (143 to 156) starts a row with the policy's
-// source, scope, level and status, e.g. "Platform Machine Mandatory OK";
-// some add labelled details after the value.
+// Every Chromium version checked (143 to 161) shows the policy's source, scope,
+// level and status together, e.g. "Platform Machine Mandatory OK", and the full
+// value after the label "Value".
 function parseRow(rowText) {
   const flat = rowText.replace(/\s+/g, " ").trim();
   const summary = / (\S+) (Machine|Current user) (Mandatory|Recommended) (\S+) /.exec(` ${flat} `);

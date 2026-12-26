@@ -37,7 +37,7 @@ interface Sent {
 const SMALL = 10;
 const TOO_LARGE = HOSTED_INGEST_MAX_REQUEST_BYTES;
 
-/** Sends these records on `pages`, their exact counts, a position, then DONE; exits after all output is written. */
+/** Sends these records on `pages`, the count of all it sent, a position, then DONE; exits after all output is written. */
 const connectorSource = (records: readonly Sent[]) => `
 import { createInterface } from "node:readline";
 createInterface({ input: process.stdin }).once("line", async () => {
@@ -46,7 +46,7 @@ createInterface({ input: process.stdin }).once("line", async () => {
   for (const { id, size, dataId = id } of records) {
     await send({ type: "RECORD", stream: "${PAGES}", key: id, data: { id: dataId, value: "x".repeat(size) }, emitted_at: "2026-01-01T00:00:00Z" });
   }
-  const considered = new Set(records.filter(({ id, dataId = id }) => id === dataId).map(({ id }) => id)).size;
+  const considered = new Set(records.map(({ id }) => id)).size;
   const outcomes = { emitted: considered, gapped: 0, unaccounted: 0, unchanged: 0 };
   await send({ type: "STREAM_EVIDENCE", reference_only: true, stream: "${PAGES}", considered, outcomes });
   await send({ type: "STATE", stream: "${ITEMS.name}", cursor: { at: "end" } });
@@ -201,6 +201,19 @@ test("a refused copy before a good one in the same group leaves nothing missing"
   assert.deepEqual(gaps, []);
 });
 
+test("a stored copy, a refused one and one that is too large of the same record count once", async (t) => {
+  const sync = await openSource(t);
+  const { keys, result } = await sync([
+    { id: "r0", size: SMALL },
+    refused("r0"),
+    refused("r1"),
+    { id: "r1", size: TOO_LARGE },
+    { id: "r2", size: TOO_LARGE },
+  ]);
+  assert.equal(result.status, "succeeded");
+  assert.deepEqual(keys, ["r0"]);
+});
+
 test("one sync notes a limited number of refused records, and still finishes", async (t) => {
   const sync = await openSource(t);
   const { gaps, result, state } = await sync(
@@ -209,4 +222,12 @@ test("one sync notes a limited number of refused records, and still finishes", a
   assert.equal(result.status, "succeeded");
   assert.equal(gaps.length, MAX_REFUSED_RECORD_GAPS);
   assert.deepEqual(state, { [ITEMS.name]: { at: "end" } });
+  const evidence = getDb()
+    .prepare("SELECT data_json AS data FROM spine_events WHERE event_type = 'run.stream_evidence_declared'")
+    .get() as { data: string };
+  assert.deepEqual(
+    JSON.parse(evidence.data).outcomes,
+    { emitted: 0, gapped: MAX_REFUSED_RECORD_GAPS + 1, unaccounted: 0, unchanged: 0 },
+    "every refused record counts as missing, also without a gap of its own"
+  );
 });

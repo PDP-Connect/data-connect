@@ -83,6 +83,7 @@ import {
 } from "./connection-identity.ts";
 import {
   StorageLockTimeoutError,
+  connectorInstanceAdvisoryLockKey,
   connectorInstanceLockWaitMs,
   type ConnectorInstanceWriteOwnership,
   withConnectorInstanceWrite,
@@ -7423,9 +7424,8 @@ export function deleteConnectionRecordRowsSqlite(connectorInstanceId: string) {
  * the unbound set reclaims exactly the bytes this delete stranded, whoever
  * uploaded them.
  *
- * A connection delete also passes the blobs the connection stored (`blobs.connector_instance_id`), so one ordered
- * pass locks every blob the delete touches before the hand-on chooses heirs (see `deleteConnectionRecordRowsPostgres`).
- * Such a blob that no connection binds any more is an orphan and is reclaimed like the rest.
+ * A connection delete also passes the blobs the connection stored (`blobs.connector_instance_id`), which
+ * it has locked already (see `lockSharersAndFilesPostgres`). Such a blob that no connection binds any more is an orphan and is reclaimed like the rest.
  *
  * A reclaimed blob leaves the stored-by figure (`blob_owned_bytes`) of the connection that holds it. The debit is
  * returned, and the caller applies it in this same transaction with `applyStoredByDeltasPostgres`: that connection may still be live (it stopped binding the blob earlier), and the server total and
@@ -7570,13 +7570,111 @@ const SHARED_BLOB_HAND_ON_POSTGRES_SQL = `WITH held AS (
     WHERE ci.owner_subject_id IS NOT NULL
     GROUP BY moved.connector_instance_id, moved.connector_id`;
 
+/** The other persons' connections that use or stored one of this connection's files, in the order their rows are locked. */
+async function listFileSharersPostgres(client: PostgresClient, connectorInstanceId: string): Promise<string[]> {
+  const { rows } = await client.query<{ connector_instance_id: string }>(
+    `WITH own AS (
+       SELECT connector_instance_id FROM connector_instances
+        WHERE connector_instance_id = $1 AND owner_subject_id IS NOT NULL
+     ), own_files AS (
+       SELECT blob_id FROM blob_bindings WHERE connector_instance_id IN (SELECT connector_instance_id FROM own)
+       UNION
+       SELECT blob_id FROM blobs WHERE connector_instance_id IN (SELECT connector_instance_id FROM own)
+     )
+     SELECT ci.connector_instance_id FROM connector_instances ci
+      WHERE ci.owner_subject_id IS NOT NULL AND ci.connector_instance_id <> $1
+        AND ci.connector_instance_id IN (
+          SELECT b.connector_instance_id FROM blob_bindings b JOIN own_files USING (blob_id)
+          UNION
+          SELECT bl.connector_instance_id FROM blobs bl JOIN own_files USING (blob_id)
+        )`,
+    [connectorInstanceId]
+  );
+  return rows.map((row) => row.connector_instance_id).sort();
+}
+
+/**
+ * Let one delete at a time work on connections that share files. Each delete holds its own connection's row from its
+ * start (its record deletes write that row through a trigger) and later needs the rows of the others, so two such
+ * deletes could each wait for the other. Only deletes take these locks: a sync of a sharing connection never waits here.
+ *
+ * The caller holds this connection's write lock, so this connection can start to share a file only before this read. A
+ * connection that joins later has not begun its own delete, and that delete then finds this connection in its list.
+ */
+export async function takeDeleteTurnPostgres(client: PostgresClient, connectorInstanceId: string): Promise<void> {
+  const ids = [connectorInstanceId, ...(await listFileSharersPostgres(client, connectorInstanceId))].sort();
+  try {
+    for (const id of ids) {
+      // biome-ignore lint/performance/noAwaitInLoops: one order for every delete.
+      await client.query("SELECT pg_advisory_xact_lock($1::bigint)", [connectorInstanceAdvisoryLockKey(`delete:${id}`)]);
+    }
+  } catch (err) {
+    throw storageLockTimeoutFrom(err);
+  }
+}
+
+/** How often a delete looks again when another connection starts to use one of its files while it takes its locks. */
+const FILE_LOCK_ATTEMPTS = 5;
+
+/**
+ * Lock the rows of the connections that share a file, then the files: the order of a save, which holds its connection's
+ * row when it stores a file. A connection that began to share while these locks were taken is not locked yet; then all
+ * of them are given back and taken again with it. Once the files are locked, no other connection can begin to use one.
+ */
+async function lockSharersAndFilesPostgres(client: PostgresClient, connectorInstanceId: string): Promise<void> {
+  try {
+    for (let attempt = 1; attempt <= FILE_LOCK_ATTEMPTS; attempt += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: an attempt follows the one before it.
+      await client.query("SAVEPOINT file_locks");
+      const locked = await listFileSharersPostgres(client, connectorInstanceId);
+      for (const id of locked) {
+        await lockConnectionRowPostgres(client as unknown as Parameters<typeof applyRetainedSizeDeltaWithin>[0], id);
+      }
+      await client.query(
+        `WITH own AS (
+           SELECT connector_instance_id FROM connector_instances
+            WHERE connector_instance_id = $1 AND owner_subject_id IS NOT NULL
+         ), own_files AS (
+           SELECT blob_id FROM blob_bindings WHERE connector_instance_id IN (SELECT connector_instance_id FROM own)
+           UNION
+           SELECT blob_id FROM blobs WHERE connector_instance_id IN (SELECT connector_instance_id FROM own)
+         ), locked AS (
+           SELECT bl.blob_id FROM blobs bl
+            WHERE bl.blob_id IN (SELECT blob_id FROM own_files)
+            ORDER BY bl.blob_id FOR UPDATE
+         )
+         SELECT COUNT(*) FROM locked`,
+        [connectorInstanceId]
+      );
+      const sharers = await listFileSharersPostgres(client, connectorInstanceId);
+      if (sharers.every((id) => locked.includes(id))) {
+        await client.query("RELEASE SAVEPOINT file_locks");
+        return;
+      }
+      await client.query("ROLLBACK TO SAVEPOINT file_locks");
+    }
+  } catch (err) {
+    throw storageLockTimeoutFrom(err);
+  }
+  throw new StorageLockTimeoutError();
+}
+
 /**
  * Phase 2 (Postgres): same as the SQLite arm, but binds against the explicit
  * transaction `client` the store opened, so the record-family deletes run in
  * the SAME BEGIN/COMMIT as the store's schedule / device / row deletes. Returns
  * the deleted record count.
+ *
+ * The long part comes first and touches this connection only. None of its
+ * statements locks or changes a file or another connection's row: no foreign
+ * key leads from these tables to a file, and the triggers of `records` and
+ * `version_counter` write only this connection's row. The file bindings are
+ * therefore deleted after the locks. A sync of a connection that shares a file
+ * waits only from the locks to the commit.
  */
 export async function deleteConnectionRecordRowsPostgres(client: PostgresClient, connectorInstanceId: string) {
+  // For every lock below, also when the caller's transaction set no limit. Ends with the transaction.
+  await client.query(`SET LOCAL lock_timeout = '${connectorInstanceLockWaitMs()}ms'`);
   const countResult = await client.query<CountRow>(
     "SELECT COUNT(*)::int AS count FROM records WHERE connector_instance_id = $1",
     [connectorInstanceId]
@@ -7584,10 +7682,14 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
   const count = Number(countResult.rows[0]?.count || 0);
   await client.query("DELETE FROM record_changes WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query("DELETE FROM version_counter WHERE connector_instance_id = $1", [connectorInstanceId]);
+  await client.query("DELETE FROM connector_attention_records WHERE connector_instance_id = $1", [connectorInstanceId]);
+  await client.query("DELETE FROM records WHERE connector_instance_id = $1", [connectorInstanceId]);
+
+  await lockSharersAndFilesPostgres(client, connectorInstanceId);
   // RETURNING captures the blobs this delete unbound. Reclamation must be keyed
   // on that set, not on `blobs.connector_instance_id` — see
   // `deleteUnreferencedBlobsPostgres`. The blobs this connection stored join it,
-  // so the reclaim locks every blob the hand-on below may move in one ordered pass.
+  // so the reclaim covers every blob the hand-on below may move.
   const touched = await client.query<{ blob_id: string }>(
     `WITH unbound AS (DELETE FROM blob_bindings WHERE connector_instance_id = $1 RETURNING blob_id)
      SELECT blob_id FROM unbound
@@ -7600,10 +7702,8 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
     touched.rows.map((row) => row.blob_id)
   );
   // A shared blob this connection stored is handed on, as in the SQLite arm (SQLite's single writer cannot interleave
-  // its statements). The reclaim above locked it; this fresh statement chooses each heir once, so the heir is a
-  // connection that still binds the file once every delete it waited for has committed, and the source credited with
-  // a file's bytes is the one that becomes its holder. The reclaim's debits and these credits are applied together,
-  // in connector_instance_id order, after every blob lock is held.
+  // its statements). This fresh statement chooses each heir once, so the source credited with a file's bytes is the one
+  // that becomes its holder. The reclaim's debits and these credits are applied together, to rows locked already.
   const credits = await client.query<{ bytes: string; connector_id: string; connector_instance_id: string }>(
     SHARED_BLOB_HAND_ON_POSTGRES_SQL,
     [connectorInstanceId]
@@ -7612,8 +7712,6 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
     addStoredByDelta(storedBy, credit.connector_instance_id, credit.connector_id, Number(credit.bytes));
   }
   await applyStoredByDeltasPostgres(client, storedBy);
-  await client.query("DELETE FROM connector_attention_records WHERE connector_instance_id = $1", [connectorInstanceId]);
-  await client.query("DELETE FROM records WHERE connector_instance_id = $1", [connectorInstanceId]);
   return count;
 }
 

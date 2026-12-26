@@ -728,7 +728,9 @@ pub struct BrowserSessionInfo {
 
 /// Recursively compute directory size in bytes
 fn dir_size(path: &std::path::Path) -> u64 {
+    // Without a limit a very deep folder uses up the open files, and the rest would be left out of the size.
     walkdir::WalkDir::new(path)
+        .max_open(10)
         .into_iter()
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file())
