@@ -926,6 +926,11 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
   let definitiveBlockedHeartbeatSent = false;
   let observation: CollectorObservation | undefined;
   try {
+    // Until this run reads to the end, the last complete read must not speak for it, also when the process is killed.
+    // A read that was already unfinished keeps its state: only a new read changes it.
+    if ((outbox.readingDiagnostics(config.sourceInstanceId)?.state ?? "complete") === "complete") {
+      outbox.noteReading(config.sourceInstanceId, "incomplete", false);
+    }
     // Preflight refusals are attempts for this lane too. They run inside the try
     // so the catch below opens the failure barrier for each of them.
     const profileDeclarationError = collectionProfileDeclarationError(
@@ -1287,8 +1292,6 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       ...(config.runId ? { runId: config.runId } : {}),
       sourceInstanceId: config.sourceInstanceId,
     });
-    // A run that fails has not read the source. Without this, the last complete read would speak for every failed run.
-    outbox.noteReading(config.sourceInstanceId, "incomplete", false);
     // A throw after the "starting" heartbeat (connector child failure, unclean
     // exit, abort, protocol-parse error, drain transition error, …) would
     // otherwise leave "starting" as the last status the server ever saw — even

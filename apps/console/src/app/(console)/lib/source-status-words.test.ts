@@ -700,6 +700,15 @@ test("a rejected saved key asks for the key, never for another sync", () => {
   assert.deepEqual(result.action, { kind: "repair_sign_in", label: "Enter the key again", filled: true });
 });
 
+test("a source that stopped reading because its saved key was refused asks for the key", () => {
+  const rejected = { code: "invalid_credentials", message: "Steam rejected the key", origin: null, retryable: false };
+  const stopped = source({ ...fixture(25), connector_display_name: "Steam", source_binding_kind: "static_secret", credential_kind: "api_key", last_run: failedRun(rejected) });
+  const result = sourceStatusWords(stopped, { now: NOW });
+  assert.equal(result.words, "Steam didn’t accept the key.");
+  assert.equal(result.action?.kind, "repair_sign_in");
+  assert.equal(sourceStatusWords({ ...stopped, last_run: null }, { now: NOW }).row, 25);
+});
+
 test("a rejected saved username and password agrees with first sync: sign in again, not the key", () => {
   const rejected = { code: "invalid_credentials", message: "Venmo rejected the password", origin: null, retryable: false };
   const result = sourceStatusWords(source({ connector_display_name: "Venmo", source_binding_kind: "static_secret", credential_kind: "username_password", owner_state: blockedByMaintainer, last_run: failedRun(rejected), rendered_verdict: verdict("Can’t collect", [maintainerAction]) }), { now: NOW });

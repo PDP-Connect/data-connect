@@ -804,6 +804,8 @@ test("a connector that does not request coverage cannot submit a positive DONE v
       /emitted unrequested DONE coverage/u
     );
     assert.equal(harness.terminalCommits.length, 0);
+    const first = (harness.heartbeats[0]?.outbox as { reading?: Record<string, unknown> } | undefined)?.reading;
+    assert.equal(first?.state, "incomplete", "a run that is killed after its first check-in must not pass for a read");
     const reading = (harness.heartbeats.at(-1)?.outbox as { reading?: Record<string, unknown> } | undefined)?.reading;
     assert.equal(reading?.state, "incomplete", "a failed run must not pass for a read");
     assert.equal(reading?.last_complete_read_at, null);
