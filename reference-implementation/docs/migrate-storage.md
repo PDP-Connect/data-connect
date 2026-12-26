@@ -29,7 +29,7 @@ The actual decision hinges on **concurrency model**, not data volume. A 10 GB SQ
 3. **Target database reachable** and writable.
 
 4. **For Postgres targets:** pgvector extension installed in the target database.
-   - Reference deployment uses `pgvector/pgvector:pg16` container image.
+   - The Compose files use a `pgvector/pgvector` image: `pg18` for new servers, `pg16` for servers that were set up with 16.
    - Extension automatically loads with the schema bootstrap; no manual `CREATE EXTENSION` required.
    - If pgvector is missing, schema bootstrap will fail with a clear error.
 
@@ -551,7 +551,7 @@ These are reconstructed by the PDPP runtime on first boot after migration:
    tail -100 logs/pdpp.log  # or docker compose logs pdpp
    ```
    If you see "vector extension not found" or "sqlite-vec not available", install it:
-   - **Postgres:** Use a pgvector-enabled image (e.g., `pgvector/pgvector:pg16`).
+   - **Postgres:** Use a pgvector-enabled image (`pgvector/pgvector`) of the same PostgreSQL version that wrote your data.
    - **SQLite:** Ensure `sqlite-vec` npm package is in node_modules; if not, `npm install sqlite-vec`.
 3. If the index build is just slow, wait. Log output will show progress (e.g., "Building lexical_search_index: 1000/18420 rows..."). Typical rates: 1000–5000 rows/second depending on hardware.
 
