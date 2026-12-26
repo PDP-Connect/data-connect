@@ -705,7 +705,8 @@ test("a source that stopped reading because its saved key was refused asks for t
   const stopped = source({ ...fixture(25), connector_display_name: "Steam", source_binding_kind: "static_secret", credential_kind: "api_key", last_run: failedRun(rejected) });
   const result = sourceStatusWords(stopped, { now: NOW });
   assert.equal(result.words, "Steam didn’t accept the key.");
-  assert.equal(result.action?.kind, "repair_sign_in");
+  // The key is saved on the computer that holds the data, so the step is there.
+  assert.equal(result.action?.kind, "view_device");
   assert.equal(sourceStatusWords({ ...stopped, last_run: null }, { now: NOW }).row, 25);
 });
 

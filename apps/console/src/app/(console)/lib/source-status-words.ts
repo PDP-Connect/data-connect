@@ -1030,11 +1030,12 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
   const lifecycle = lifecycleRow(source, projection, options);
   // A problem that is already named has its own step. A removed, disconnected or paused source is not expected to read.
   if (lifecycle && (lifecycle.problem || [1, 3, 4, 10].includes(lifecycle.row))) return lifecycle;
-  const reading = source.local_device_progress?.reading_stopped;
+  const readsItself = source.source_kind === "local_device" && source.owner_state?.resolver !== "owner_paused";
+  const reading = readsItself ? source.local_device_progress?.reading_stopped : undefined;
   // A failed sync that names what the person must do has a better step than "look there".
   const failure = reading && source.last_run?.status === "failed" ? failedRunAnswer(source, options, name) : null;
-  if (failure?.needsOwner) return failure;
-  if (reading && source.source_kind === "local_device" && source.owner_state?.resolver !== "owner_paused") {
+  if (failure?.needsOwner) return { ...failure, action: failure.action ?? action("view_device", "View this device", false) };
+  if (reading) {
     const machine = reading.device_name ?? source.local_device_progress?.device_name ?? "the computer that holds this data";
     const when = formatWhen(reading.since, options);
     const text = `DataConnect isn’t reading new history from ${name} on ${machine}.${when ? ` It stopped ${when}.` : ""}`;
