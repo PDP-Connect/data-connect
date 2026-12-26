@@ -333,8 +333,8 @@ test("the request carries the model, sampling, tools and the thinking switch", (
 	assert.equal(on.model, "LiquidAI/LFM3-1.7B-GGUF");
 	assert.equal(on.reasoning_effort, undefined, "thinking on is the engine's default");
 	assert.deepEqual(
-		[on.temperature, on.top_k, on.repetition_penalty, on.max_tokens, on.top_p],
-		[0.1, 50, 1.1, 6144, undefined],
+		[on.temperature, on.top_k, on.repetition_penalty, on.max_tokens, on.top_p, on.min_p],
+		[0.1, 50, 1.1, 6144, 1, 0],
 	);
 	assert.deepEqual(on.tools?.[0], {
 		function: {
@@ -350,8 +350,8 @@ test("the request carries the model, sampling, tools and the thinking switch", (
 	});
 	assert.equal(off.reasoning_effort, "none");
 	assert.deepEqual(
-		[off.temperature, off.max_tokens, off.top_p],
-		[0.5, 256, 0.9],
+		[off.temperature, off.max_tokens, off.top_p, off.min_p],
+		[0.5, 256, 0.9, 0],
 	);
 	assert.equal(buildRequest(stock, { ...input, tools: [] }).tools, undefined);
 });
@@ -395,7 +395,7 @@ test("the thread goes to the engine with tool calls as JSON text and results as 
 	]);
 });
 
-test("the installed engine reads the thinking switch from the request", async () => {
+test("the installed engine reads the thinking switch and the sampling from the request", async () => {
 	// The engine ignores a field it does not know, so only its own reader shows a renamed one.
 	const manifest = createRequire(import.meta.url).resolve("webgllm/package.json");
 	const reader = new URL("dist/chat-completions.js", pathToFileURL(manifest));
@@ -406,9 +406,11 @@ test("the installed engine reads the thinking switch from the request", async ()
 		tools,
 	};
 	const planned = (thinking: boolean) =>
-		planCompletion(buildRequest(stock, { ...input, settings: { thinking } })).generate.thinking;
-	assert.equal(planned(false), false);
-	assert.equal(planned(true), undefined, "unset: the engine thinks by default");
+		planCompletion(buildRequest(stock, { ...input, settings: { thinking } })).generate;
+	assert.equal(planned(false).thinking, false);
+	assert.equal(planned(true).thinking, undefined, "unset: the engine thinks by default");
+	const { min_p, top_p } = planned(true).sampling;
+	assert.deepEqual({ min_p, top_p }, { min_p: 0, top_p: 1 }, "neither cuts a word the model could choose");
 });
 
 test("the settings read at the start of each turn win over the harness's", async () => {
