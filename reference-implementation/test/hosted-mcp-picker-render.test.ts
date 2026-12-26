@@ -345,7 +345,7 @@ test("the source picker keeps its posted field names and values", async () => {
     namedInputs.filter(([name]) => ["_csrf", "review_digest", "decision_digest", "client_id", "redirect_uri", "response_type", "scope", "state", "code_challenge", "code_challenge_method"].includes(name)),
     [
       ["_csrf", "csrf-token"],
-      ["review_digest", "sha256:9_-Ke1wSUeMseuSJdR5YeVVEHYD9CJZi1r_3UmhjewQ"],
+      ["review_digest", "sha256:woNYc5EqJJv98C_bWD8wGPV5Vm6HB70vPj1sO64uek4"],
       ["decision_digest", ""],
       ["client_id", "client_demo"],
       ["redirect_uri", "https://client.example/callback"],
@@ -815,15 +815,11 @@ test("empty connector set renders a calm owner message with no form controls", a
   assert.equal(html.includes("data-hosted-mcp-select-sources"), false, "no bulk toolbar in empty state");
 });
 
-// ── FIX 2: the picker's own purpose is never shown ───────────────────────────
-// The hosted-MCP authorize shortcut never receives `authorization_details`
-// from the client — this picker assigns its own fixed purpose to every grant it
-// issues. The app declared nothing, so the page shows no purpose at all: a purpose
-// shows only when the app declared it, worded as the app's own quoted words (as the
-// console words it). Neither the server's default sentence, its description, nor its
-// registry code may reach the owner.
+// ── The picker's own purpose is shown as the server's ───────────────────────
+// The app sends no `authorization_details` here: this picker writes one fixed purpose into every grant it issues. The
+// owner reads that purpose before approving, and reads that the server wrote it. It is never worded as the app's claim.
 
-test("picker never shows its own default purpose, as a server sentence or as the app's claim", async () => {
+test("picker shows its default purpose as the server's own words, never as the app's claim", async () => {
   const html = await renderPicker(makeCaps(), { client: CIMD_CLIENT_SELF_DESCRIBED });
   const seen = html
     .replace(/<(?:style|script)\b[\s\S]*?<\/(?:style|script)>/gi, " ")
@@ -831,7 +827,6 @@ test("picker never shows its own default purpose, as a server sentence or as the
   for (const text of [
     "Used for",
     "context for your AI assistant",
-    HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION,
     "says this is for",
     "says: “",
     "says it wants your data",
@@ -840,6 +835,9 @@ test("picker never shows its own default purpose, as a server sentence or as the
   ]) {
     assert.equal(seen.includes(text), false, `the default purpose reaches the owner as "${text}"`);
   }
+  assert.ok(
+    seen.includes(`did not say what it wants your data for. DataConnect recorded this purpose: “${HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION}”`)
+  );
   assert.equal(
     html.includes(HOSTED_MCP_PICKER_PURPOSE_CODE),
     false,
@@ -880,8 +878,8 @@ test("a purpose the app declared is shown as the app's claim, even when it match
   assert.equal(lines.split("ChatGPT says: “").length - 1, 2, "duplicate declared wording is shown once");
   assert.equal(
     renderPurposeLines(VOUCHED_CHATGPT, [{ declared: false, purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE, purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION }], ui),
-    "",
-    "a server-assigned default that the app did not declare stays hidden"
+    `<p class="pdpp-caption"><bdi>ChatGPT did not say what it wants your data for. DataConnect recorded this purpose: “${HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION}”</bdi></p>`,
+    "a purpose that the app did not state is shown as the server's"
   );
 });
 

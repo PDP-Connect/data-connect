@@ -5741,7 +5741,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
             {
               access_mode: "single_use",
               purpose_code: "https://pdpp.dev/purpose/personal_assistant",
-              purpose_description: "Delegate scoped personal data access to a local PDPP CLI client.",
+              purpose_description: "Let the command line tool on your computer read the data you choose.",
               source: { id: configuredSource.id },
               streams: [{ fields: ["*"], name: "*" }],
               type: "https://pdpp.dev/data-access",
@@ -5750,7 +5750,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           client_display: { name: clientName },
           client_id: clientId,
         },
-        { baseUrl, nativeManifest }
+        { baseUrl, nativeManifest, purposeSetByServer: true }
       );
     },
     now: () => Date.now(),

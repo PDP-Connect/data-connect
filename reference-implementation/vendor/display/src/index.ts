@@ -63,6 +63,7 @@ export {
   HOSTED_SINGLE_USE_TTL_MS,
   approvalPickerNote,
   approvalPurpose,
+  approvalServerPurpose,
   approvalRetention,
   approvalPlace,
   approvalServerPlace,

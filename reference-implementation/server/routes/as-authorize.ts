@@ -251,7 +251,7 @@ interface ConsentStoreOutput {
 interface ConsentStore {
   initiateGrant: (
     params: { client_id: string; authorization_details: unknown; client_display?: unknown },
-    opts: { baseUrl: string; nativeManifest: unknown }
+    opts: { baseUrl: string; nativeManifest: unknown; purposeSetByServer?: boolean }
   ) => Promise<ConsentStoreOutput>;
   parseRequestUri: (requestUri: string) => string | null;
 }
@@ -790,7 +790,11 @@ async function initiateGrantAndRedirect(
   const hostedMcp = isLocalMcpResource(req.query?.resource, ctx.resolveTrustedResourceBase?.(req));
   const output = await ctx.consentStore.initiateGrant(
     { authorization_details: hostedMcp ? withHostedMcpGrantVersion(details) : details, client_id: pkce.clientId, client_display: req.query?.client_display, ...(typeof req.query?.ui_locales === "string" ? { ui_locales: req.query.ui_locales } : {}) },
-    { baseUrl: ctx.resolvePublicUrl(req, explicitBaseUrl), nativeManifest: ctx.nativeManifest }
+    {
+      baseUrl: ctx.resolvePublicUrl(req, explicitBaseUrl),
+      nativeManifest: ctx.nativeManifest,
+      ...(authorizationDetails ? {} : { purposeSetByServer: true }),
+    }
   );
   const deviceCode = ctx.consentStore.parseRequestUri(output.request_uri);
   await ctx.stageOAuthAuthorizationCodeRequest({

@@ -855,7 +855,7 @@ export interface PickerConsentModel extends Record<string, unknown> {
     trust: string;
   };
   grantExpiry: { defaultId: string; options: Array<{ days: number | null; id: string; label: string }> };
-  purpose: { code: string; description: string };
+  purpose: { authorship?: "server"; code: string; description: string; statement?: string };
   retention: string;
   reviewDigest: string;
   sources: PickerConsentSource[];

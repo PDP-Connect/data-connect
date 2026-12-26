@@ -200,6 +200,8 @@ interface TraceContext {
 interface InitiateGrantOptions {
   /** Server-only provenance; never copied from the request body. */
   deviceAuthorization?: boolean;
+  /** This server wrote the purpose because the app stated none. Server-only; never copied from the request body. */
+  purposeSetByServer?: boolean;
   acceptedProviderNativeRevision?: AcceptedProviderNativeRevisionForConsent;
   /** Internal handle produced by provider-native onboarding. It is evidence, never a grant right. */
   acceptedRevisionReference?: string;
@@ -275,6 +277,8 @@ interface PendingRequest {
   manifest_version?: string | undefined;
   /** The account the owner chose for streams whose request names none. Set only by the signed-in owner. */
   owner_account_choice?: OwnerAccountChoice | undefined;
+  /** Present only when the app stated no purpose and this server wrote the one in `selection`. */
+  purpose_set_by?: "server" | undefined;
   request_kind: string;
   request_version: string;
   selection: GrantSelection;
@@ -1201,6 +1205,7 @@ const SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS = new Set([
   "client",
   "manifest_version",
   "owner_account_choice",
+  "purpose_set_by",
   "request_kind",
   "request_version",
   "selection",
@@ -2572,6 +2577,9 @@ function requireStructuredPendingRequestShape(request: unknown): asserts request
   }
   if (request.request_version !== "reference.v1") {
     throw bindingError("invalid_request", "request_version must be reference.v1");
+  }
+  if (request.purpose_set_by !== undefined && request.purpose_set_by !== "server") {
+    throw bindingError("invalid_request", "purpose_set_by must be server");
   }
   if (!isRecord(request.client)) {
     throw bindingError("invalid_request", "client is required");
@@ -5369,6 +5377,7 @@ function buildGrantIssuedEventInput({
     data: {
       access_mode: selection.access_mode,
       purpose_code: selection.purpose_code,
+      ...purposeProvenance(request),
       retention: selection.retention ?? null,
       source: describeGrantSource(grant),
       ...buildResolvedSnapshotEvidence(request, resolvedStreams),
@@ -5560,6 +5569,11 @@ function reviewedDisplayText(
   };
 }
 
+/** Nothing for a purpose the app stated itself. */
+function purposeProvenance(request: Pick<PendingRequest, "purpose_set_by">): { purpose_set_by?: "server" } {
+  return request.purpose_set_by === "server" ? { purpose_set_by: "server" } : {};
+}
+
 function buildApprovalReviewArtifact(input: {
   aiTrainingConsented: boolean | null;
   client: PendingRequestClient;
@@ -5579,6 +5593,7 @@ function buildApprovalReviewArtifact(input: {
     expires_at: input.expiresAt,
     purpose_code: selection.purpose_code,
     purpose_description: selection.purpose_description ?? null,
+    ...purposeProvenance(request),
     resolved_streams: reviewedStreams(input.resolvedStreams, snapshot),
     retention: selection.retention ?? null,
     selection_preset: selection.selection_preset ?? null,
@@ -5865,7 +5880,7 @@ function parsePersistedApprovalReviewRow(
   }
   const validation = validateResponse("reviewConsent", {
     body: {
-      approval_review: validateApprovalReviewFloorExtension(parsed),
+      approval_review: withoutApprovalReviewExtensions(parsed),
       approval_review_revision: row.approval_review_revision,
       batch: version === "reference.batch-approval-review.v1",
       request_uri: "urn:pdpp:pending-consent:review-validation",
@@ -5885,12 +5900,19 @@ function parsePersistedApprovalReviewRow(
 }
 
 // Extend the packaged closed review schema locally without relaxing other fields.
-// Validate only the optional extension here; the original artifact stays digest-bound.
-function validateApprovalReviewFloorExtension(review: Record<string, unknown>): Record<string, unknown> {
+// Validate only the optional extensions here (a floor for fields, a purpose this server wrote); the original artifact
+// stays digest-bound.
+function withoutApprovalReviewExtensions(review: Record<string, unknown>): Record<string, unknown> {
   const candidate = structuredClone(review);
   const sources = candidate.version === "reference.batch-approval-review.v1" ? candidate.sources : [candidate];
   if (!Array.isArray(sources)) return candidate;
   for (const source of sources) {
+    if (isRecord(source) && Object.hasOwn(source, "purpose_set_by")) {
+      if (source.purpose_set_by !== "server") {
+        throw bindingError("invalid_request", "Pending consent review is malformed; review the request again");
+      }
+      delete source.purpose_set_by;
+    }
     if (!isRecord(source) || !Array.isArray(source.resolved_streams)) continue;
     for (const stream of source.resolved_streams) {
       if (!isRecord(stream) || !Object.hasOwn(stream, "required_fields")) continue;
@@ -5917,9 +5939,9 @@ function withoutReviewFloor<T extends StreamSelection>(streams: T[]): T[] {
 function requireUnchangedApprovalReview(rebuilt: { artifactJson: string }, approved: Record<string, unknown>): void {
   const original = canonicalApprovalReviewJson(approved);
   if (rebuilt.artifactJson === original) return;
-  // Preserve legacy approvals only when they stated no floor. Every other term must still match.
-  const oldContract = canonicalApprovalReviewJson(validateApprovalReviewFloorExtension(approved));
-  if (oldContract === original && canonicalApprovalReviewJson(validateApprovalReviewFloorExtension(JSON.parse(rebuilt.artifactJson))) === original) return;
+  // Preserve legacy approvals only when they stated no extension. Every other term must still match.
+  const oldContract = canonicalApprovalReviewJson(withoutApprovalReviewExtensions(approved));
+  if (oldContract === original && canonicalApprovalReviewJson(withoutApprovalReviewExtensions(JSON.parse(rebuilt.artifactJson))) === original) return;
   throw bindingError("invalid_request", "Pending consent review is stale");
 }
 
@@ -9120,10 +9142,14 @@ async function initiateSingleGrant(
     if (preparedOpts.deviceAuthorization === true) {
       normalized.device_authorization = "issued";
     }
+    if (preparedOpts.purposeSetByServer === true) {
+      normalized.purpose_set_by = "server";
+    }
     const userCode = await createPendingConsent(deviceCode, normalized, expiresAt);
     const requestEventData = {
       access_mode: normalized.selection.access_mode || null,
       purpose_code: normalized.selection.purpose_code || null,
+      ...purposeProvenance(normalized),
       selection_preset: normalized.selection.selection_preset ?? null,
       source: describeSourceBinding(sourceBinding),
       stream_names: (normalized.selection.streams ?? []).map((stream) => stream.name),
@@ -12617,6 +12643,8 @@ function prepareChildGrantForPackage({
     data: {
       access_mode: selection.access_mode,
       purpose_code: selection.purpose_code,
+      // The assistant sent no purpose: the chooser that built this package wrote it.
+      purpose_set_by: "server",
       retention: selection.retention ?? null,
       // Review-revision/digest binding (AS-conformance #15): present only for
       // the hosted-MCP package flow, which computes it server-side over the

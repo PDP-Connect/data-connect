@@ -795,11 +795,14 @@ type ConsentScreenProps = {
 );
 
 /**
- * What the app said the request is for, worded as its claim (`approvalPurpose`). Only a purpose the
- * app declared shows: a request that declared none (the hosted picker assigns its own default) shows nothing.
+ * What the request is for: the app's own claim (`approvalPurpose`), or the server's words when the app stated
+ * no purpose and the server recorded one.
  */
 function purposeLine(model: ConsentScreenModel, vouchedName: string | null): string | undefined {
   const { purpose } = model;
+  if (purpose.authorship === "server") {
+    return purpose.statement;
+  }
   if (!purpose.declared) {
     return undefined;
   }

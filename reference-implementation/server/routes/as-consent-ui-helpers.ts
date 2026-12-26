@@ -69,6 +69,7 @@ import {
   approvalPickerNeedsSource,
   approvalPickerNote,
   approvalPurpose,
+  approvalServerPurpose,
   approvalRetention,
   approvalIdentity,
   approvalReviewHeadline,
@@ -318,7 +319,7 @@ export interface HostedMcpPickerRow {
 // `personal_ai_assistant`, was not a registry code.
 export const HOSTED_MCP_PICKER_PURPOSE_CODE = "https://pdpp.dev/purpose/agent_context";
 export const HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION =
-  "Provide selected personal data as context to this MCP client acting as your personal AI agent.";
+  "Give this assistant the data you choose, as context for your requests.";
 export const HOSTED_MCP_PICKER_DEFAULT_ACCESS_MODE = "continuous";
 export const HOSTED_MCP_PICKER_SUPPORTED_ACCESS_MODES: ReadonlySet<string> = new Set(["single_use", "continuous"]);
 
@@ -1052,9 +1053,14 @@ export async function buildHostedMcpConsentChallengeModel(
         label: option.label,
       })),
     },
-    // The picker assigns this purpose; the app declared none. `declared: false` keeps the console from
-    // showing it as the app's own words.
-    purpose: { code: HOSTED_MCP_PICKER_PURPOSE_CODE, declared: false, description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION },
+    // The picker assigns this purpose; the app declared none. The console shows `statement`, never the app's own words.
+    purpose: {
+      authorship: "server",
+      code: HOSTED_MCP_PICKER_PURPOSE_CODE,
+      declared: false,
+      description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION,
+      statement: approvalServerPurpose(sentenceSubject, HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION),
+    },
     recordIdentifiers: recordIdentifierDisclosure,
     retention: buildHostedMcpRetentionSentence(sentenceSubject),
     afterGrant: buildHostedMcpHeldDataDisclosure(sentenceSubject),
@@ -1650,15 +1656,16 @@ function renderConsentIntro(client: ConsentClientDisplay, title: string, ui: Con
 }
 
 /**
- * Each distinct purpose the app declared, worded as the console words it:
- * the description, else the purpose code. Provenance comes from the request,
+ * Each distinct purpose, worded as the console words it: one the app declared as its claim (the description, else
+ * the purpose code), one this server wrote as the server's. Provenance comes from the request,
  * not from whether its values happen to match the hosted picker default.
  * The subject of "<app> says: …" is the vouched name, or "This app" when DataConnect does not vouch for the name.
  */
 export function renderPurposeLines(client: ConsentTrustFacts, requests: ReadonlyArray<{ declared: boolean; purpose_description?: string | null; purpose_code?: string | null }>, ui: ConsentUiRenderer): string {
   const lines = new Set(requests
-    .filter(request => request.declared)
-    .map(request => approvalPurpose(consentSentenceName(client), request.purpose_description, request.purpose_code))
+    .map(request => request.declared
+      ? approvalPurpose(consentSentenceName(client), request.purpose_description, request.purpose_code)
+      : approvalServerPurpose(consentSentenceName(client), request.purpose_description || request.purpose_code || ""))
     .filter(Boolean));
   return [...lines].map(line => `<p class="pdpp-caption"><bdi>${ui.escapeHtml(line)}</bdi></p>`).join("");
 }
@@ -1966,6 +1973,8 @@ export interface PendingGrantRequestClientDisplay {
 
 export interface PendingGrantRequest {
   device_authorization?: string;
+  /** This server wrote the purpose; the app stated none. */
+  purpose_set_by?: "server" | undefined;
   /** The sources of a several-source request. */
   entries?: Array<{ selection?: PendingGrantRequest["selection"] }>;
   client?: {
@@ -2055,6 +2064,8 @@ interface SingleApprovalReviewArtifact {
   expires_at: string | null;
   purpose_code: string;
   purpose_description: string | null;
+  /** This server wrote the purpose; the app stated none. */
+  purpose_set_by?: "server";
   resolved_streams: ApprovalReviewStream[];
   retention: { max_duration?: string; on_expiry?: string } | null;
   selection_preset: string | null;
@@ -2639,6 +2650,7 @@ function renderReviewedSelectionFacts(
   const stated = [
     { label: "Purpose code", value: review.purpose_code },
     { label: "Purpose description", value: displayOptional(review.purpose_description) },
+    ...("purpose_set_by" in review ? [{ label: "Purpose set by", value: "DataConnect. The app did not state one." }] : []),
     { label: "Selection preset", value: displayOptional(review.selection_preset) },
     ...(display?.requestedMinimums ?? []).flatMap((minimum) => [
       ...(minimum.fields ? [{ label: `Minimum fields (${minimum.stream})`, value: minimum.fields.join(", ") }] : []),
@@ -3489,7 +3501,7 @@ ${hiddenInputs(hidden, ui)}
     body: [
       renderConsentIntro(client, title, ui),
       renderDecisionTerms({
-        identity: renderSingleConsentIdentity(client, ui, "", knownRedirectHost([returnTo])),
+        identity: renderSingleConsentIdentity(client, ui, renderPurposeLines(client, [PICKER_PURPOSE], ui), knownRedirectHost([returnTo])),
         duration: renderApprovalDuration(duration, ui),
         after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(client), ui, [buildHostedMcpRetentionSentence(consentSentenceName(client))], keep), renderFinalHeldDataDisclosure(consentSentenceName(client), ui)),
         read: renderConsentKinds(sources, ui),
@@ -3513,6 +3525,13 @@ ${hiddenInputs(hidden, ui)}
     title,
   });
 }
+
+/** What every page of the assistant chooser says about the purpose, which the assistant did not state. */
+const PICKER_PURPOSE = {
+  declared: false,
+  purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE,
+  purpose_description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION,
+};
 
 /** Said right before Allow, so it names the app only when DataConnect vouches for it, as the headline does. */
 function renderConsentCode(pending: PendingGrant, client: ConsentTrustFacts, ui: ConsentUiRenderer): string {
@@ -3583,7 +3602,7 @@ function renderReviewedSingleConsentHtml(
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
     renderDecisionTerms({
-      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...review, declared: true }], ui) + buildClientClaimsBlock(review.client_claims, ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui), renderReviewedSourceProvenance(review, ui)].join("\n"),
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...review, declared: review.purpose_set_by !== "server" }], ui) + buildClientClaimsBlock(review.client_claims, ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui), renderReviewedSourceProvenance(review, ui)].join("\n"),
       duration: renderApprovalDuration(duration, ui, review.access_mode),
       after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), review.retention)], undefined, true), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: renderConsentKinds(groups, ui) + renderUnavailableStreamNotice(pending),
@@ -3679,7 +3698,7 @@ ${options}
 </section>`;
   });
   const slices = request.entries ?? [request];
-  const purposes = slices.map((slice) => ({ ...slice.selection, declared: true }));
+  const purposes = slices.map((slice) => ({ ...slice.selection, declared: request.purpose_set_by !== "server" }));
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
     renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, purposes, ui), pending.returnHost),
@@ -3780,7 +3799,7 @@ export function renderPendingGrantConsentHtml(
   // CLIENT: the client's own claims about itself — its self-described app name
   // and the free-text purpose it stated. Rendered as claims, never as facts.
   const clientFactsRaw: Array<{ label: string; value?: unknown; html?: string }> = [...clientDisplay.clientFacts, ...unreadableReturnFacts(pending.returnHost)];
-  const clientPurpose = selection.purpose_description || selection.purpose_code;
+  const clientPurpose = request.purpose_set_by === "server" ? null : selection.purpose_description || selection.purpose_code;
   if (clientPurpose) {
     clientFactsRaw.push({ label: "Stated purpose", value: clientPurpose });
   }
@@ -3801,7 +3820,7 @@ export function renderPendingGrantConsentHtml(
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
     renderDecisionTerms({
-      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...selection, declared: true }], ui) + clientClaimsBlock, pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...selection, declared: request.purpose_set_by !== "server" }], ui) + clientClaimsBlock, pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
       duration: renderApprovalDuration(duration, ui, selection.access_mode),
       after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), selection.retention)]), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: renderConsentKinds(groups, ui, false, narrowing ? approvalNarrowNote : approvalReviewNote) + narrowing + renderUnavailableStreamNotice(pending),
@@ -5426,11 +5445,12 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     ? `${sourceFilter}${bulkControls}${hiddenTickedLine}<div class="hosted-ui-option-group">${options}</div>`
     : options;
   const introduction = clientDisplay ? renderConsentIntro(clientDisplay, pickerTitle, ui) : renderConsentPageIntro(pickerTitle, ui);
+  // The app's links end this page, under the sources.
+  const identityClient = clientDisplay ? { ...clientDisplay, policyLinks: [] } : { displayName: clientName, isUnverified: true, verifiedDomain: null, nameNotice: "This app did not provide a name." };
   const identity = renderSingleConsentIdentity(
-    // The app's links end this page, under the sources.
-    clientDisplay ? { ...clientDisplay, policyLinks: [] } : { displayName: clientName, isUnverified: true, verifiedDomain: null, nameNotice: "This app did not provide a name." },
+    identityClient,
     ui,
-    "",
+    renderPurposeLines(identityClient, [PICKER_PURPOSE], ui),
     knownRedirectHost([redirectUri])
   );
 

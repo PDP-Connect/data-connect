@@ -250,6 +250,11 @@ export function approvalPurpose(app: string, description?: string | null, code?:
   return phrase ? `${app} says it wants your data ${phrase}.${limit}` : "";
 }
 
+/** A purpose the app did not state: this server wrote it into the grant, so it is never quoted as the app's words. */
+export function approvalServerPurpose(app: string, description: string): string {
+  return `${app} did not say what it wants your data for. DataConnect recorded this purpose: “${description.trim()}”`;
+}
+
 export const recordIdentifierDisclosure =
   "Each record also shows its ID, its type and which data source it came from, even when you hide fields.";
 

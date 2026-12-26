@@ -3424,6 +3424,8 @@ export interface SingleConsentApprovalArtifact {
   expires_at: string | null;
   purpose_code: string;
   purpose_description: string | null;
+  /** The server wrote the purpose; the app stated none. */
+  purpose_set_by?: "server";
   resolved_streams: ReviewedStreamArtifact[];
   retention: { max_duration?: string; on_expiry?: string } | null;
   selection_preset: string | null;

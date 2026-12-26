@@ -12,7 +12,7 @@
  */
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import { approvalBreadth, approvalHeldDataDisclosure, approvalHeadlineName, approvalRetention, approvalSentenceName, approvalSelectionLimits, approvalTimeLimits, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
+import { approvalBreadth, approvalHeldDataDisclosure, approvalHeadlineName, approvalRetention, approvalSentenceName, approvalSelectionLimits, approvalServerPurpose, approvalTimeLimits, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
 import type {
   ConsentReviewFacts,
   ConsentScreenModel,
@@ -175,7 +175,9 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
     grantExpiry: { defaultId: "fixed", options: [] },
     purpose: {
       code: artifact.purpose_code,
-      declared: true,
+      ...(artifact.purpose_set_by === "server"
+        ? { authorship: "server" as const, declared: false, statement: approvalServerPurpose(sentenceName, artifact.purpose_description ?? artifact.purpose_code) }
+        : { declared: true }),
       description: artifact.purpose_description ?? "",
     },
     retention: approvalRetention(sentenceName, artifact.retention),

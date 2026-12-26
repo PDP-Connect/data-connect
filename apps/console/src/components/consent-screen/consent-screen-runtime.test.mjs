@@ -2008,7 +2008,7 @@ test("the editable and the fixed request draw the same who-is-asking block, with
   }
 });
 
-test("a purpose shows only when the app declared it, worded as the app’s claim", () => {
+test("a purpose the app declared is worded as the app’s claim", () => {
   const shown = (view) => {
     const root = view.container.cloneNode(true);
     for (const details of root.querySelectorAll("details")) details.remove();
@@ -2018,16 +2018,6 @@ test("a purpose shows only when the app declared it, worded as the app’s claim
   assert.match(shown(declared), /says(?:: “| it wants your data )/);
   assert.doesNotMatch(shown(declared), /says this is for/);
   assert.doesNotMatch(shown(declared), /Used for:/);
-  cleanup();
-  const assigned = render(createElement(ConsentScreen, {
-    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
-    model: {
-      ...structuredClone(model),
-      purpose: { authorship: "server", code: "x", description: "use the data you select as context for your AI assistant", statement: "Used for: use the data you select as context for your AI assistant." },
-    },
-    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
-  }));
-  assert.doesNotMatch(shown(assigned), /Used for:|says: “|says it wants your data|context for your AI assistant/);
 });
 
 // ─── Fixed lengths and custom cutoffs stay truthful before Allow ─────────────
@@ -2641,6 +2631,14 @@ test("a grouped removed data source shows its account name with its archive note
   // The service is already named in the group heading.
   const checkbox = view.getByRole("checkbox", { name: `scene-account, ${SAVED("3 records")}` });
   assert.doesNotMatch(checkbox.closest("section")?.textContent ?? "", /\(removed\)/);
+});
+
+test("a purpose that the server wrote is shown in the server's words", () => {
+  const statement = "This app did not say what it wants your data for. DataConnect recorded this purpose: “Example.”";
+  const sample = { ...buildConsentDemoModel("one"), purpose: { authorship: "server", code: "assist.search", declared: false, description: "Example.", statement } };
+  const view = pickerRegressionView(sample);
+  assert.ok(view.getByText(statement));
+  assert.equal(view.queryByText(/says: “|says it wants your data/), null);
 });
 
 test("a date limit shows its facts as soon as the person sets it", async () => {

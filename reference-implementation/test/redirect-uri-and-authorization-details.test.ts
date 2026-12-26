@@ -59,7 +59,7 @@ test("buildHostedMcpAuthorizationDetailsForConnector: wildcard continuous read d
       access_mode: "continuous",
       purpose_code: "https://pdpp.dev/purpose/agent_context",
       purpose_description:
-        "Provide selected personal data as context to this MCP client acting as your personal AI agent.",
+        "Give this assistant the data you choose, as context for your requests.",
       source: { id: "amazon" },
       streams: [{ fields: ["*"], name: "*" }],
       type: "https://pdpp.dev/data-access",

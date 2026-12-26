@@ -96,7 +96,7 @@ interface ConsentChallengeModel {
   challenge: string;
   client: { domain: string; logo: string | null; monogram: string; name: string; policyLinks: unknown[]; trust: string };
   grantExpiry: { defaultId: string; options: Array<{ days: number; id: string; label: string }> };
-  purpose: { code: string; description: string };
+  purpose: { authorship?: "server"; code: string; description: string; statement?: string };
   retention: string;
   reviewDigest: string;
   sources: ConsentChallengeModelSource[];
@@ -291,6 +291,8 @@ test("the consent challenge model carries the client, purpose, retention, and ev
     assert.equal(model.challenge, challenge, "the model names the challenge it answers for");
     assert.equal(model.client.name, "Hosted MCP test client", "the registered client_name is displayed");
     assert.equal(model.purpose.code, "https://pdpp.dev/purpose/agent_context");
+    assert.equal(model.purpose.authorship, "server");
+    assert.match(String(model.purpose.statement), /^This app did not say what it wants your data for\. DataConnect recorded this purpose: /);
     assert.equal(typeof model.retention, "string");
     assert.ok(model.retention.length > 0, "retention must be a rendered sentence, not empty");
     // A dynamically registered client's name is its own claim, so the sentence says "This app" and never repeats it.
