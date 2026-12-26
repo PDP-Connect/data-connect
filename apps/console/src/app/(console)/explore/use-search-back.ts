@@ -19,6 +19,8 @@ export interface SearchBackState {
   phase: "idle" | "searching" | "stopped" | "failed";
 }
 
+const NOTHING_YET = { backTo: null, cursor: null, phase: "idle" } as const;
+
 /**
  * Keeps a "Newest first" search going until the screen has new results or nothing is left, and stops when asked.
  * `onFound` shows the last screen again or a new one after it; the page then comes back with that screen's cursor.
@@ -34,22 +36,23 @@ export function useSearchBack({
 }): SearchBackState & { next: () => void; resume: () => void; stop: () => void } {
   const cursor = words?.cursor ?? null;
   const unfinished = Boolean(words?.searchedBackTo);
-  const [state, setState] = useState<SearchBackState & { cursor: string | null }>({ backTo: null, cursor: null, phase: "idle" });
+  const [state, setState] = useState<SearchBackState & { cursor: string | null }>(NOTHING_YET);
+  // State of an earlier screen is not this one's.
+  const current = state.cursor === cursor ? state : NOTHING_YET;
   const running = useRef<AbortController | null>(null);
   // Where a stopped or failed search goes on.
   const place = useRef<Place | null>(null);
 
-  const run = useEffectEvent((from: Place) => {
+  const run = (from: Place) => {
     running.current?.abort();
     const controller = new AbortController();
     running.current = controller;
     place.current = from;
-    setState({ backTo: words?.searchedBackTo ?? null, cursor, phase: "searching" });
     searchBack({
       ...from,
       onStep: (done) => {
         place.current = { cursor: done.cursor, read: "fill", screen: from.screen, tookMs: done.tookMs };
-        setState((now) => ({ ...now, backTo: done.searchedBackTo ?? now.backTo }));
+        setState((now) => ({ backTo: done.searchedBackTo ?? now.backTo, cursor, phase: "searching" }));
       },
       signal: controller.signal,
       step,
@@ -60,38 +63,36 @@ export function useSearchBack({
         if (last) onFound(last.cursor, from.screen);
       },
       () => {
-        if (!controller.signal.aborted) setState((now) => ({ ...now, phase: "failed" }));
+        if (!controller.signal.aborted) setState((now) => ({ backTo: now.backTo, cursor, phase: "failed" }));
       }
     );
-    return controller;
-  });
+  };
+  // A new cursor is a new screen. `tookMs` changes with every read of the same screen and must not restart it.
+  const runScreen = useEffectEvent((at: string) => run({ cursor: at, read: "fill", screen: "last", tookMs: words?.tookMs ?? 0 }));
 
   useEffect(() => {
     if (cursor === null) return;
     place.current = null;
-    if (unfinished) run({ cursor, read: "fill", screen: "last", tookMs: words?.tookMs ?? 0 });
-    return () => running.current?.abort();
-    // A new cursor is a new screen. `tookMs` changes with every read of the same screen and must not restart it.
+    if (unfinished) runScreen(cursor);
+    return () => {
+      running.current?.abort();
+      setState(NOTHING_YET);
+    };
   }, [cursor, unfinished]);
 
+  const press = (from: Place) => {
+    setState({ backTo: current.backTo, cursor, phase: "searching" });
+    run(from);
+  };
   const stop = () => {
     running.current?.abort();
-    setState((now) => ({ ...now, phase: "stopped" }));
+    setState({ backTo: current.backTo, cursor, phase: "stopped" });
   };
   const resume = () => {
-    const from = place.current;
-    if (from) start({ ...from });
+    if (place.current) press(place.current);
   };
   const next = () => {
-    if (cursor !== null) start({ cursor, read: "next", screen: "new", tookMs: 0 });
+    if (cursor !== null) press({ cursor, read: "next", screen: "new", tookMs: 0 });
   };
-  // An effect event may only be called from an effect, so a press sets what the effect below starts.
-  const [pressed, start] = useState<Place | null>(null);
-  useEffect(() => {
-    if (pressed) run(pressed);
-  }, [pressed]);
-
-  // State of an earlier screen is not this one's.
-  const current = state.cursor === cursor ? state : { backTo: null, phase: "idle" as const };
   return { backTo: current.backTo, next, phase: unfinished && current.phase === "idle" ? "searching" : current.phase, resume, stop };
 }
