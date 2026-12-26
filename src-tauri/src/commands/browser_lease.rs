@@ -225,13 +225,33 @@ mod tests {
 
     const SEGMENT: &str = "0123abcd";
 
+    #[cfg(target_os = "linux")]
+    fn has_command_line(pid: u32) -> bool {
+        std::fs::read(format!("/proc/{pid}/cmdline"))
+            .is_ok_and(|line| line.iter().any(|byte| *byte != 0))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn has_command_line(pid: u32) -> bool {
+        sysinfo::System::new_all().is_ok_and(|system| {
+            system
+                .process(sysinfo::Pid::from_u32(pid))
+                .is_some_and(|process| process.cmd().iter().any(|argument| !argument.is_empty()))
+        })
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn has_command_line(_pid: u32) -> bool {
+        true
+    }
+
     /// A real process, in its own group as the host starts browsers.
     struct TestBrowser(Child);
 
     impl TestBrowser {
         /// Like Chromium on Linux: all of its command line is one argument.
         fn start_joined(command_line: &str) -> Self {
-            Self(
+            Self::running(
                 Command::new("sh")
                     .arg0(command_line)
                     // Without arguments, `sh` reads this pipe, and waits.
@@ -245,7 +265,7 @@ mod tests {
         }
 
         fn start(profile_dir: &Path) -> Self {
-            Self(
+            Self::running(
                 Command::new("python3")
                     .args(["-c", "import time; time.sleep(60)", "browser"])
                     .arg(format!("--user-data-dir={}", profile_dir.display()))
@@ -256,6 +276,18 @@ mod tests {
                     .spawn()
                     .expect("start a test browser"),
             )
+        }
+
+        /// For a moment after its start a process has no command line yet, and
+        /// then nobody can tell which profile it uses.
+        fn running(child: Child) -> Self {
+            let browser = Self(child);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !has_command_line(browser.0.id()) {
+                assert!(Instant::now() < deadline, "the test browser has no command line");
+                std::thread::sleep(POLL_INTERVAL);
+            }
+            browser
         }
 
         fn is_running(&mut self) -> bool {
