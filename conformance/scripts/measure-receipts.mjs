@@ -34,8 +34,9 @@ export function stageSlice(source, out, planFile, suite, product) {
 }
 
 // The suite reports these as rules that were not run, although the part itself could not be set up: no test client had
-// its public document address, or the port for the client's callback was taken. Other `control:` reasons are normal.
-const setupReasons = new Set(["control:clients.client", "control:client-callback"]);
+// its public document address, the port for the client's callback was taken, or its set-up for authorization was
+// missing. Other `control:` reasons are normal.
+const setupReasons = new Set(["control:clients.client", "control:client-callback", "control:families.authorization"]);
 
 /** Why this part's own setup failed, one line per cause. Empty when it did not, or when the run left no assessment. */
 export function setupFailures(source) {

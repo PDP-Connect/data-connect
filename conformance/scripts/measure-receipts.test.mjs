@@ -31,6 +31,10 @@ test("a part whose own setup failed says why; a rule the suite cannot run is no 
   assert.deepEqual(setupFailures(part), ["control:client-callback: The callback listener could not bind port 31878."]);
   assess([row("control:clients.client", "No client.")]);
   assert.deepEqual(setupFailures(part), ["control:clients.client: No client."]);
+  assess([...normal, row("control:families.authorization", "The target supplies no authorization family adapter.")]);
+  assert.deepEqual(setupFailures(part), [
+    "control:families.authorization: The target supplies no authorization family adapter.",
+  ]);
 });
 
 test("stages only complete public receipts for the exact plan and checkout", (t) => {
