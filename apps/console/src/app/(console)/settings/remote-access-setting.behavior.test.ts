@@ -7,6 +7,7 @@ import test, { mock } from "node:test";
 import { JSDOM } from "jsdom";
 import * as React from "react";
 import { act, createElement } from "react";
+import { buttonClass } from "../components/button.tsx";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
 import { buildSettingsPractice } from "./settings-practice.ts";
@@ -449,7 +450,10 @@ test("a choice step answers the chosen value", async () => {
 test("an open step links out and is answered by Done", async () => {
   const route = needsYou({ kind: "open", words: { title: "Sign in", body: null, help: null }, link: "https://login.example.test/x" });
   const answers = await answered(route, async ({ press, text }) => {
-    assert.ok(document.querySelector('a[href="https://login.example.test/x"]'));
+    const page = document.querySelector('a[href="https://login.example.test/x"]');
+    const done = [...document.querySelectorAll("button")].find((node) => node.textContent === "Done");
+    assert.equal(page?.className, buttonClass({ tone: "filled" }), "opening the page comes first, so it is the main button");
+    assert.equal(done?.dataset.tone, "outlined");
     assert.match(text(), /Open the page/u);
     await press("Done");
   });
