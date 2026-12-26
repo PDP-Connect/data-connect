@@ -731,7 +731,22 @@ test("a multi-connection permission attributes reads to the right connection and
       occurred_at: "2026-11-24T01:00:00.000Z",
       data: { connector_instance_id: "cin_mail" },
     });
-    const apps = await spine.listAppAccess("owner_apps", NOW);
+    // Home asks for this list on every view: the events are read once, and give the times the reading projection gives.
+    const statements: string[] = [];
+    const counted: spine.SpineDatabase = {
+      prepare: (sql) => {
+        statements.push(sql);
+        return db.prepare(sql);
+      },
+    };
+    const apps = await spine.listAppAccessSqlite("owner_apps", NOW, counted);
+    assert.equal(statements.filter((sql) => /FROM spine_events e\b[^;]*disclosure\.served/u.test(sql)).length, 1);
+    const reading = await readAppReadingProjection("owner_apps", { first: "0001-01-01", last: "9999-12-30", offset: 0 }, "sqlite");
+    const latest = (times: (string | null | undefined)[]) => times.filter(Boolean).sort().at(-1);
+    assert.equal(
+      latest(apps.flatMap((entry) => entry.sources.map((source) => source.last_read_at))),
+      latest(reading.grants.map((grant) => grant.last_read_at)),
+    );
     const app = apps.find((entry) => entry.client_id === "app");
     assert.ok(app);
     const mail = app.sources.find((source) => source.source.connection_id === "cin_mail");
