@@ -84,6 +84,30 @@ test("a stretch the source could not give is read again from where it began, at 
 	assert.equal(source.saved(), TOTAL, "nothing was lost");
 });
 
+// ChatGPT saves its place past the whole list and notes each chat it had no time to open.
+test("items a run only noted wait for the schedule: a note alone does not start the next part", async (t) => {
+	const source = await install(t, "notes-rest", {}, "note-rest");
+	await source.connect();
+	assert.deepEqual(source.reads(), [part(0)]);
+	assert.equal(await source.page(), null);
+	await source.quietFor(6 * PAUSE);
+	await source.runsAfter(DAY);
+	assert.deepEqual(source.reads(), [part(0), part(1)]);
+});
+
+test("items a run noted are fetched by themselves when it also says that there is more", async (t) => {
+	const source = await install(t, "notes-rest-says-so", {}, "note-rest-and-say-so");
+	await source.connect();
+	assert.equal(await source.page(), "continuing");
+	await source.runsAfter(PAUSE, 4);
+	assert.deepEqual(source.reads().slice(0, 5), [0, 1, 2, 3, 4].map(part), "each item once, long before the daily check");
+	assert.equal(source.saved(), TOTAL);
+	// The last part may have been a run for noted items only: one more run then sees that nothing is left.
+	if ((await source.page()) !== null) await source.runsAfter(PAUSE);
+	assert.equal(await source.page(), null);
+	await source.quietFor(6 * PAUSE);
+});
+
 test("a source that always says there is more without getting further stops after three such runs, and the page can say so", async (t) => {
 	const source = await install(t, "endless", {}, "stuck");
 	await source.connect();
