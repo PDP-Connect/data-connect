@@ -1,0 +1,51 @@
+name: End the packaged app and start it again
+description: >-
+  End the app that install-and-launch-app started, wait until its server
+  answers no more, and start it again on the same data. The first start makes
+  the data folder; only a later start reads it. Needs APP_DATA_DIR, and on
+  Linux and Windows APP_PROGRAM.
+runs:
+  using: composite
+  steps:
+    - name: End the app (Linux and macOS)
+      if: runner.os != 'Windows'
+      shell: bash
+      run: |
+        set -euo pipefail
+        pkill -TERM -f "^${APP_PROGRAM:-/Applications/DataConnect.app/Contents/MacOS/}"
+
+    # A window that is closed leaves the app in the tray, so end its processes,
+    # as switching the computer off does.
+    - name: End the app (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $folder = Split-Path $env:APP_PROGRAM
+        Get-Process | Where-Object { $_.Path -like "$folder\*" } | Stop-Process -Force
+
+    - name: Wait until the app is gone
+      shell: bash
+      run: |
+        set -euo pipefail
+        port="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).port' "$APP_DATA_DIR/unified/console-port.json")"
+        for _ in {1..60}; do
+          if ! curl --silent --output /dev/null --max-time 5 "http://127.0.0.1:$port/"; then exit 0; fi
+          sleep 1
+        done
+        echo "::error::The app's server still answers a minute after the app was ended."
+        exit 1
+
+    - name: Start the app again (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: nohup xvfb-run --auto-servernum dbus-run-session -- "$APP_PROGRAM" >>"${EVIDENCE_DIR:-.}/app-output.log" 2>&1 &
+
+    - name: Start the app again (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: open --env "DATACONNECT_OWNER_PASSWORD=${DATACONNECT_OWNER_PASSWORD:-}" -a /Applications/DataConnect.app
+
+    - name: Start the app again (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: Start-Process -FilePath $env:APP_PROGRAM

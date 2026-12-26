@@ -11,8 +11,11 @@
 // Add page offers: a "supported" or "preview" release. iCal is a "development"
 // release today, so the server refuses to add it. WhatsApp takes a text file.
 //
+// With --after-restart it adds nothing: it signs in to the app that was ended
+// and started again, and expects the one source and its record to be there.
+//
 // Usage: DATACONNECT_OWNER_PASSWORD=<the password the app was started with>
-//   node scripts/add-source-acceptance.mjs --app-data-dir <dir>
+//   node scripts/add-source-acceptance.mjs --app-data-dir <dir> [--after-restart]
 
 import { parseArgs } from "node:util"
 import { readConsolePort } from "./clean-install-acceptance.mjs"
@@ -129,7 +132,7 @@ function expectStatus(answer, ...statuses) {
   return answer
 }
 
-export async function addSourceAndReadRecord({
+async function signIn({
   origin,
   password,
   limits: given = {},
@@ -159,19 +162,6 @@ export async function addSourceAndReadRecord({
           ? `the app did not answer (${cause ?? "no reason given"})`
           : error.message
       )
-    }
-  }
-
-  // Only an unreachable public registry is worth another try. Every other
-  // refusal is an answer about the app, and is reported at once.
-  async function untilRegistryAnswers(signal, progress, ask) {
-    for (;;) {
-      const answer = await ask()
-      if (!isRegistryUnreachable(answer)) return answer
-      progress.last = `the public connector registry is unreachable; ${describeAnswer(answer)}`
-      log(`waiting: ${progress.last}`)
-      await sleep(limits.registryRetry)
-      signal.throwIfAborted()
     }
   }
 
@@ -236,6 +226,74 @@ export async function addSourceAndReadRecord({
       200
     ).json.access_token
   })
+
+  return { cookie, limits, log, request, step, token }
+}
+
+async function readTheOneRecord({ limits, request, step, token }, connection) {
+  return step("read the record back", limits.read, async signal => {
+    const query = new URLSearchParams({
+      limit: "10",
+      connector_id: CONNECTOR,
+      connector_instance_id: connection,
+    })
+    const records =
+      expectStatus(
+        await request("GET", `/v1/streams/${STREAM}/records?${query}`, {
+          signal,
+          token,
+        }),
+        200
+      ).json?.data ?? []
+    if (records.length !== 1 || records[0].data?.content !== MESSAGE) {
+      throw new Error(
+        `expected exactly the one made-up message, got ${records.length} records: ${JSON.stringify(records).slice(0, 600)}`
+      )
+    }
+    return records[0]
+  })
+}
+
+export async function findSourceAfterRestart(app) {
+  const session = await signIn(app)
+  const { limits, request, step, token } = session
+  const connection = await step(
+    "find the source after the restart",
+    limits.read,
+    async signal => {
+      const sources =
+        expectStatus(
+          await request("GET", "/v1/owner/connections", { signal, token }),
+          200
+        ).json?.data ?? []
+      const [source] = sources
+      if (sources.length !== 1 || source.status !== "active") {
+        throw new Error(
+          `expected exactly the one added source, got ${sources.length}: ${JSON.stringify(sources.map(({ connector_id, status }) => ({ connector_id, status })))}`
+        )
+      }
+      return source.connection_id
+    }
+  )
+  return readTheOneRecord(session, connection)
+}
+
+export async function addSourceAndReadRecord(app) {
+  const session = await signIn(app)
+  const { cookie, limits, log, request, step, token } = session
+
+  // Only an unreachable public registry is worth another try. Every other
+  // refusal is an answer about the app, and is reported at once.
+  async function untilRegistryAnswers(signal, progress, ask) {
+    for (;;) {
+      const answer = await ask()
+      if (!isRegistryUnreachable(answer)) return answer
+      progress.last = `the public connector registry is unreachable; ${describeAnswer(answer)}`
+      log(`waiting: ${progress.last}`)
+      await sleep(limits.registryRetry)
+      signal.throwIfAborted()
+    }
+  }
 
   const release = await step(
     "read the list of connectors",
@@ -322,32 +380,15 @@ export async function addSourceAndReadRecord({
     }
   })
 
-  return step("read the record back", limits.read, async signal => {
-    const query = new URLSearchParams({
-      limit: "10",
-      connector_id: CONNECTOR,
-      connector_instance_id: upload.connection_id,
-    })
-    const records =
-      expectStatus(
-        await request("GET", `/v1/streams/${STREAM}/records?${query}`, {
-          signal,
-          token,
-        }),
-        200
-      ).json?.data ?? []
-    if (records.length !== 1 || records[0].data?.content !== MESSAGE) {
-      throw new Error(
-        `expected exactly the one made-up message, got ${records.length} records: ${JSON.stringify(records).slice(0, 600)}`
-      )
-    }
-    return records[0]
-  })
+  return readTheOneRecord(session, upload.connection_id)
 }
 
 async function main() {
   const { values } = parseArgs({
-    options: { "app-data-dir": { type: "string" } },
+    options: {
+      "app-data-dir": { type: "string" },
+      "after-restart": { type: "boolean", default: false },
+    },
   })
   const password = process.env.DATACONNECT_OWNER_PASSWORD
   if (!values["app-data-dir"] || !password) {
@@ -358,8 +399,14 @@ async function main() {
   const port = readConsolePort(values["app-data-dir"])
   if (port === null)
     throw new Error("The app has not written its port: it is not serving")
-  await addSourceAndReadRecord({ origin: `http://127.0.0.1:${port}`, password })
-  console.log("One source added and its record read: passed")
+  const app = { origin: `http://127.0.0.1:${port}`, password }
+  if (values["after-restart"]) {
+    await findSourceAfterRestart(app)
+    console.log("The source and its record are still there: passed")
+  } else {
+    await addSourceAndReadRecord(app)
+    console.log("One source added and its record read: passed")
+  }
 }
 
 if (isMainModule(import.meta.url, process.argv[1])) {

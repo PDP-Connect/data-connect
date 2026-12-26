@@ -1404,6 +1404,12 @@ describe("release workflow", () => {
     const step = readWorkflowStep(workflow, "Add a source and read its record")
     expect(step).toContain("scripts/add-source-acceptance.mjs")
     expect(step).not.toContain("continue-on-error")
+    // A second start reads the data of the first one, and can fail by itself.
+    const restart = workflow.indexOf("uses: ./.github/actions/restart-app")
+    expect(restart).toBeGreaterThan(workflow.indexOf(step))
+    expect(
+      readWorkflowStep(workflow, "Find the source and its record after the restart")
+    ).toContain("--after-restart")
   })
 
   it("publishes the Core image only from the release workflow", () => {
