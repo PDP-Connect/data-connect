@@ -72,7 +72,7 @@ export function StepCard({ step, busy, notDoneYet = false, onAnswer }: { step: S
       {step.title ? step.confirm ? <h2 className="rr-g-text-body font-medium">{step.title}</h2> : <h3 className="pdpp-label">{step.title}</h3> : null}
       {step.body ? <p className="rr-g-text-body">{step.body}</p> : null}
       {step.command ? (
-        <div className="grid gap-1">
+        <div className="rr-g-stack">
           <span className="rr-g-text-small text-muted-foreground">{COMMAND_LEAD}</span>
           <CopyAddress address={step.command} command />
         </div>
@@ -87,16 +87,6 @@ export function StepCard({ step, busy, notDoneYet = false, onAnswer }: { step: S
         <p className="rr-g-text-body" role="alert">
           {step.blockedNote}
         </p>
-      ) : null}
-      {step.confirm ? (
-        <div className="rr-g-buttons">
-          <Button disabled={busy} onClick={() => void send({ approve: true })} tone="filled" type="button">
-            {TURN_ON}
-          </Button>
-          <Button disabled={busy} onClick={() => void send({ approve: false })} tone="outlined" type="button">
-            {CANCEL}
-          </Button>
-        </div>
       ) : null}
       {step.kind === "approve" && !step.confirm ? (
         <>
@@ -127,17 +117,17 @@ export function StepCard({ step, busy, notDoneYet = false, onAnswer }: { step: S
               />
             </Fold>
           ) : null}
-          {step.byPerson ? null : (
-            <div className="rr-g-buttons">
-              <Button disabled={busy} onClick={() => void send({ approve: true })} tone="filled" type="button">
-                {ALLOW}
-              </Button>
-              <Button disabled={busy} onClick={() => void send({ approve: false })} tone="outlined" type="button">
-                {DONT_ALLOW}
-              </Button>
-            </div>
-          )}
         </>
+      ) : null}
+      {step.kind === "approve" && !step.byPerson ? (
+        <div className="rr-g-buttons">
+          <Button disabled={busy} onClick={() => void send({ approve: true })} tone="filled" type="button">
+            {step.confirm ? TURN_ON : ALLOW}
+          </Button>
+          <Button disabled={busy} onClick={() => void send({ approve: false })} tone="outlined" type="button">
+            {step.confirm ? CANCEL : DONT_ALLOW}
+          </Button>
+        </div>
       ) : null}
       {step.kind === "value" || step.kind === "secret" ? (
         <>

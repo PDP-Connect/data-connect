@@ -206,7 +206,8 @@ export function stepView(step: RouteStep): StepView {
   const technical = setupApproval && !plain;
   // The library gives a setup approval a help line only when the step is done elsewhere and goes on by itself. One it carries out has none.
   const byPerson = step.kind === "open" || (setupApproval && plain && step.reason === null && text(step.words.help) !== null);
-  const command = byPerson ? step.facts.find((fact) => fact.id === COMMAND_FACT) : undefined;
+  // Only a setup approval says what it runs. A command that came with another step stays off the page.
+  const command = byPerson && setupApproval ? step.facts.find((fact) => fact.id === COMMAND_FACT) : undefined;
   const sentences = changed ? changedWaySentences(step.disclosures) : [];
   return {
     kind: step.kind,
